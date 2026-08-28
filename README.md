@@ -33,7 +33,7 @@ molf — это вижен paneflow плюс три вещи, которых т�
   делаем, открытые вопросы.
 - [`docs/requirements/windowing.md`](docs/requirements/windowing.md) — оконная
   модель: вкладки, панели, сплиты, второе окно. Первое, что строится.
-- [`docs/references.md`](docs/references.md) — разбор семи проектов, на которые
+- [`docs/references.md`](docs/references.md) — разбор восьми проектов, на которые
   смотрим, и куда в них идти за чем.
 
 ## Состояние

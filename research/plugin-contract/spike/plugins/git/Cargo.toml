@@ -1,0 +1,20 @@
+[package]
+name = "molf-plugin-git"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# The same contract crate the host uses. That is the proof the contract is
+# data: it compiles both into the host and into the wasm module.
+molf-contract = { path = "../../protocol" }
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "abort"

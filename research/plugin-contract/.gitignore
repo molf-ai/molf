@@ -1,0 +1,5 @@
+target/
+.direnv/
+
+# Состояние, а не исходник.
+.molf-consent.json

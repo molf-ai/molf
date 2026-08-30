@@ -1,50 +1,81 @@
-# Инструкции для агентов
+# Instructions for agents
 
-## Что это за проект
+## What this project is
 
-molf — нативный терминальный воркспейс для кодинг-агентов: Rust, GPUI, один
-бинарник, без Electron. Мотивация — в [`README.md`](README.md).
+molf is a native terminal workspace for coding agents: Rust, GPUI, a single
+binary, no Electron. The motivation is in [`README.md`](README.md).
 
-## Где что лежит
+## Language rules
 
-| Документ | О чём |
+**Code is English. Documentation is Russian.**
+
+- **English**: everything inside source files — comments (`//`, `///`, `//!`),
+  identifiers, test names, commit-facing error messages, log strings meant for
+  developers. A reader of the code should never need Russian.
+- **Russian**: [`docs/`](docs/), [`research/`](research/) and the top-level
+  [`README.md`](README.md) — vision, requirements, the decision journal,
+  research notes. These are written for the project owner and read like prose,
+  not like reference material.
+- User-facing strings in the product are a separate question and are not
+  covered by this rule; decide them per feature.
+
+Write comments that explain **why**, not what. The code already says what it
+does; a comment earns its place by recording the reason a decision was made,
+the alternative that was rejected, or the trap that was hit.
+
+## Where things live
+
+| Document | About |
 |---|---|
-| [`docs/vision.md`](docs/vision.md) | Вижен, принципы, что делаем и чего не делаем, открытые вопросы |
-| [`docs/requirements/`](docs/requirements/) | Требования по подсистемам. Сейчас там одно: [`windowing.md`](docs/requirements/windowing.md) — оконная модель |
-| [`docs/decisions.md`](docs/decisions.md) | Журнал принятых решений: что решили, почему и какие альтернативы отпали |
-| [`docs/references.md`](docs/references.md) | Разбор восьми проектов в `references/`: что где решено и куда смотреть |
+| [`docs/vision.md`](docs/vision.md) | Vision, principles, what we build and what we refuse, open questions |
+| [`docs/requirements/`](docs/requirements/) | Requirements per subsystem. Currently one: [`windowing.md`](docs/requirements/windowing.md) — the window model |
+| [`docs/decisions.md`](docs/decisions.md) | Decision journal: what was decided, why, and which alternatives fell away |
+| [`docs/references.md`](docs/references.md) | A survey of the eight projects in `references/`: what is solved where, and where to look |
+| [`research/`](research/) | Investigations: the question, every option considered, measurements, spike code. The code is disposable; the record is not. Rules are in the folder's README |
 
-## Как работать
+## How to work
 
-**Три принципа важнее остальных: минимализм, кастомизируемость,
-расширяемость.** Ядро делает мало, но не закрывает двери. Ответ по умолчанию на
-новую фичу — «нет», пока не доказано обратное; а если фича прошла — она приходит
-вместе с ручками, которыми её двигают, переназначают и выключают. Что в ядре,
-что в плагине — раздел «Граница ядра и плагина» в
+**Three principles outrank the rest: minimalism, customisability,
+extensibility.** The core does little but closes no doors. The default answer
+to a new feature is "no" until proven otherwise; and a feature that passes
+arrives together with the knobs that move, rebind and disable it. What belongs
+in the core and what belongs in a plugin — see "Граница ядра и плагина" in
 [`docs/vision.md`](docs/vision.md).
 
-**Референсы — материал для чтения, а не источник для копирования.** Пока идёт
-реализация, порядок такой: сформулировать задачу → посмотреть, как её решали
-в референсах и на чём там споткнулись → **придумать свой вариант и сравнить**.
-Часто более простое решение лучше: у нас нет ни их истории, ни их обязательств
-перед пользователями. Если предлагаешь чужое решение — скажи, какую
-альтернативу рассмотрел и почему она хуже.
+**References are reading material, not a source to copy from.** While
+implementing, the order is: state the task → look at how others solved it and
+where they stumbled → **invent your own variant and compare**. A simpler
+solution often wins: we carry neither their history nor their obligations to
+users. If you propose someone else's solution, say which alternative you
+considered and why it is worse.
 
-Карта референсов — в [`docs/references.md`](docs/references.md). Читать её
-целиком не нужно: там есть таблица «куда идти за чем», по ней и ходить.
+The map of references is in [`docs/references.md`](docs/references.md). Do not
+read it end to end: it has a "where to go for what" table — use that.
 
-**Референсы read-only.** Внутри `references/` ничего не правим и не коммитим —
-там собственные git-репозитории, `.gitignore` исключает всю папку. Клонов в
-репозитории нет, команды для клонирования — в `docs/references.md`.
+**References are read-only.** Nothing inside `references/` is edited or
+committed — those are separate git repositories, and `.gitignore` excludes the
+whole folder. No clones live in this repository; the clone commands are in
+`docs/references.md`.
 
-**Открытые вопросы не решаются молча.** Список — в конце
-[`docs/vision.md`](docs/vision.md) и в разделе «Риски» каждого требования.
-Упёрся в такой вопрос — вынеси его владельцу проекта, а не выбирай сам.
+**Open questions are not settled silently.** The list is at the end of
+[`docs/vision.md`](docs/vision.md) and in the "Риски" section of every
+requirement. If you hit one, take it to the project owner instead of choosing
+yourself.
 
-**Принятое решение сразу идёт в журнал.** Как только вопрос закрыт — новая
-запись в [`docs/decisions.md`](docs/decisions.md) по шаблону оттуда: что
-решили, почему, какие альтернативы отпали и что это тянет за собой. Из списка
-открытых вопрос при этом убирается. Записи в журнале не переписываются:
-передумали — новая запись, старой статус «пересмотрено». Перед тем как
-предлагать решение, проверь журнал — возможно, вопрос уже закрыт и у отказа
-есть причина.
+**A settled question goes straight into the journal.** As soon as a question is
+closed, add an entry to [`docs/decisions.md`](docs/decisions.md) using the
+template there: what was decided, why, which alternatives fell away, and what
+it drags along. The question is removed from the open list at the same time.
+Journal entries are never rewritten: if you change your mind, add a new entry
+and mark the old one superseded. Before proposing a decision, check the
+journal — the question may already be closed, and the refusal may have a
+reason.
+
+**Measure before you diagnose.** "It lags" is a symptom, not a diagnosis. Take a
+stack sample or a timing breakdown first; hypotheses come after. This has
+already cost a day of chasing the wrong layer.
+
+**Do not blame the platform until you reproduce it on the platform's own
+example.** If a framework looks guilty, build the smallest example from its own
+repository and reproduce the problem there. If it does not reproduce, the bug is
+ours.

@@ -1,0 +1,24 @@
+{
+  "id": "git",
+  "name": "Source Control",
+  "version": "0.1.0",
+  "description": "Панель управления версиями: изменения, история, коммит",
+  "entry": "plugin.wasm",
+  "permissions": [
+    { "kind": "process_run", "programs": ["git"] }
+  ],
+  "contributes": {
+    "views": [
+      {
+        "id": "scm",
+        "title": "Source Control",
+        "icon": "branch",
+        "dock": "left"
+      }
+    ],
+    "commands": [
+      { "id": "refresh", "title": "Git: обновить", "default_key": "ctrl-shift-g" },
+      { "id": "commit", "title": "Git: закоммитить отмеченное" }
+    ]
+  }
+}

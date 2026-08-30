@@ -1,0 +1,17 @@
+[package]
+name = "molf-e2e"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+molf-contract.workspace = true
+molf-runtime.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+molf-port-wasmtime = { path = "../ports/wasmtime" }
+molf-port-wasmi = { path = "../ports/wasmi" }
+wasmtime = { version = "46", default-features = false, features = ["runtime", "cranelift"] }

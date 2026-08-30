@@ -1,0 +1,7 @@
+[toolchain]
+# GPUI требует свежий Rust.
+channel = "1.95.0"
+components = ["rust-src", "clippy", "rustfmt"]
+# Плагин собирается в wasm БЕЗ WASI: у модуля не должно быть ни одного импорта,
+# кроме памяти. Всё, что делается наружу, плагин просит эффектом, а не вызовом.
+targets = ["wasm32-unknown-unknown"]

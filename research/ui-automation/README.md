@@ -77,9 +77,17 @@ nix develop .. --command bash -c 'MOLF_SCENARIO=1 MOLF_DEMO_QUIT_MS=18000 ./run.
 
 ```sh
 cd research/ui-automation/spike
+nix develop .. --command cargo test          # без окна, 0.07 с
+nix develop .. --command ./scripts/live-tests  # живое окно, 7 с целиком
+```
+
+Первое не собирает драйвер вовсе: крейт живых тестов вынесен из
+`default-members`. Второе поднимает виртуальный дисплей, шину доступности и её
+реестр, а окно запускает сам тест — своё на каждый. Живой десктоп не участвует.
+
+Замеры снимаются отдельным инструментом, он же первый заход:
+
+```sh
 nix develop .. --command bash -c \
   'MOLF_DEMO_LINES=200 MOLF_DEMO_QUIT_MS=20000 ./run.sh --dump --press "Split pane"'
 ```
-
-Скрипт поднимает виртуальный дисплей, шину доступности и её реестр, запускает
-окно и натравливает на него драйвер. Живой десктоп не участвует.

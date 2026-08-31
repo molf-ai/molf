@@ -4,8 +4,10 @@
 //! Linux that means Xvfb + D-Bus + AT-SPI2, which `spike/integ.sh` sets up —
 //! it follows xa11y's own harness step for step.
 //!
-//! Run with: ./integ.sh
+//! Run with: ./scripts/live-tests
 //!
-//! All tests are `#[ignore]` — the harness runs them with `--ignored`.
+//! They are not `#[ignore]`: the crate is outside `default-members`, so an
+//! ordinary `cargo test` never builds it, and `#[ignore]` keeps its own
+//! meaning — a test that is temporarily broken.
 
 mod integ;

@@ -2,12 +2,11 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::integ as h;
+    use crate::integ::{self as h, AppUnderTest};
 
     #[test]
-    #[ignore = "needs a running window"]
     fn the_workspace_exposes_its_tabs() {
-        let app = h::app_root();
+        let app = AppUnderTest::launch();
 
         let names: Vec<_> = app
             .locator("tab")
@@ -21,10 +20,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a running window"]
     fn every_pane_holds_a_terminal() {
-        let app = h::app_root();
-        h::reset(&app);
+        let app = AppUnderTest::launch();
         app.locator("button[name='Split pane']").press().expect("press");
         h::wait_status(&app, "2 panes, tab agent");
 
@@ -33,13 +30,12 @@ mod tests {
             .elements()
             .expect("terminals");
 
-        assert_eq!(terminals.len(), 2, "one terminal per pane. App: {app}");
+        assert_eq!(terminals.len(), 2, "one terminal per pane. App: {}", *app);
     }
 
     #[test]
-    #[ignore = "needs a running window"]
     fn the_split_control_is_a_button() {
-        let app = h::app_root();
+        let app = AppUnderTest::launch();
 
         // Fails loudly if someone assembles the control by hand and it stops
         // being a button to the outside world.

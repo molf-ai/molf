@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Live tests: the built application, driven from outside.
+#
+# On Linux this first builds a private session — its own bus, display and
+# accessibility daemons — because without them nothing outside the process can
+# see a window. On macOS and Windows there is nothing to build: the tests
+# launch the binary themselves and talk to the platform's own accessibility
+# API, so this script is a thin wrapper there.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+cargo build --release -p molf-a11y-demo
+export MOLF_APP_BIN="$PWD/target/release/molf-a11y-demo"
+
+if [ "$(uname -s)" = Linux ]; then
+  # A private bus that dies with us; re-exec because it must wrap everything.
+  if [ -z "${MOLF_OWN_BUS:-}" ]; then
+    export MOLF_OWN_BUS=1
+    exec dbus-run-session -- "$0" "$@"
+  fi
+  # shellcheck source=scripts/setup-linux-a11y.sh
+  source "$PWD/scripts/setup-linux-a11y.sh"
+  trap 'jobs -p | xargs -r kill 2>/dev/null || true' EXIT
+fi
+
+# One at a time: the accessibility registry is shared, and so is the display.
+exec cargo test -p molf-live --release -- --test-threads=1 "$@"

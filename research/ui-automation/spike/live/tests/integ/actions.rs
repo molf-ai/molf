@@ -2,13 +2,11 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::integ as h;
+    use crate::integ::{self as h, AppUnderTest};
 
     #[test]
-    #[ignore = "needs a running window"]
     fn pressing_split_adds_a_pane() {
-        let app = h::app_root();
-        h::reset(&app);
+        let app = AppUnderTest::launch();
 
         app.locator("button[name='Split pane']").press().expect("press");
 
@@ -17,10 +15,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a running window"]
     fn pressing_a_tab_selects_it() {
-        let app = h::app_root();
-        h::reset(&app);
+        let app = AppUnderTest::launch();
 
         app.locator("tab[name='build']").press().expect("press");
 
@@ -28,10 +24,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a running window"]
     fn panes_are_capped_at_four() {
-        let app = h::app_root();
-        h::reset(&app);
+        let app = AppUnderTest::launch();
 
         for _ in 0..10 {
             app.locator("button[name='Split pane']").press().expect("press");

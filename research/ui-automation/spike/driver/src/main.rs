@@ -105,6 +105,17 @@ fn main() {
             "--dump" => dump = true,
             // The flag is global and outlives the process that set it, so a
             // measurement of "no assistive technology" has to clear it first.
+            // Turning it on without walking anything: other tools (xa11y and
+            // friends) do not raise the flag themselves.
+            "--on" => {
+                futures_lite::future::block_on(async {
+                    match announce_screen_reader(true).await {
+                        Ok(()) => println!("screen reader flag set"),
+                        Err(err) => println!("could not set the flag: {err}"),
+                    }
+                });
+                return;
+            }
             "--off" => {
                 futures_lite::future::block_on(async {
                     match announce_screen_reader(false).await {

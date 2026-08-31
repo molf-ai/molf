@@ -4,7 +4,7 @@
 //! Linux that means Xvfb + D-Bus + AT-SPI2, which `spike/integ.sh` sets up —
 //! it follows xa11y's own harness step for step.
 //!
-//! Run with: ./scripts/live-tests
+//! Run with: cargo xtask live
 //!
 //! They are not `#[ignore]`: the crate is outside `default-members`, so an
 //! ordinary `cargo test` never builds it, and `#[ignore]` keeps its own

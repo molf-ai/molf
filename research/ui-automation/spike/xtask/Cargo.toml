@@ -1,0 +1,16 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "xtask"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+# The accessibility flags are two D-Bus property writes; with zbus there is no
+# reason to shell out to `dbus-send`.
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+futures-lite = "2"

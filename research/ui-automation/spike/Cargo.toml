@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["demo", "driver", "live"]
+members = ["demo", "driver", "live", "xtask"]
 # Живые тесты не попадают в обычный `cargo test`: иначе быстрый цикл платил бы
 # компиляцией xa11y со всем стеком D-Bus всякий раз, когда его никто не звал.
 default-members = ["demo", "driver"]

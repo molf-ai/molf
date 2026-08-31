@@ -69,7 +69,7 @@ fn preflight() {
     #[cfg(target_os = "linux")]
     assert!(
         std::env::var("MOLF_A11Y_READY").is_ok(),
-        "live tests need the accessibility environment — run scripts/live-tests"
+        "live tests need the accessibility environment — run `cargo xtask live`"
     );
 }
 

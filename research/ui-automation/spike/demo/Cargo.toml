@@ -11,6 +11,9 @@ path = "src/main.rs"
 [dependencies]
 gpui.workspace = true
 gpui_platform.workspace = true
+# A real pty, because the question is whether a process inside a tab sees a
+# terminal — not whether we can pipe bytes.
+portable-pty = "0.9"
 
 [dev-dependencies]
 # Тесты без окна: своя платформа, детерминированный планировщик, ввод.

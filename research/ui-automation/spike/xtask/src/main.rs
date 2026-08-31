@@ -87,7 +87,7 @@ fn announce_assistive_technology(bus: &str) -> Result<()> {
     })
 }
 
-fn live() -> Result<()> {
+fn live(extra: Vec<String>) -> Result<()> {
     let status = Command::new("cargo")
         .args(["build", "--release", "-p", "molf-a11y-demo"])
         .status()?;
@@ -98,6 +98,7 @@ fn live() -> Result<()> {
     let mut tests = Command::new("cargo");
     tests
         .args(["test", "-p", "molf-live", "--release", "--", "--test-threads=1"])
+        .args(&extra)
         .env("MOLF_APP_BIN", std::env::current_dir()?.join("target/release/molf-a11y-demo"));
 
     let mut session = Session::default();
@@ -142,7 +143,9 @@ fn live() -> Result<()> {
 
 fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
-        Some("live") => live(),
+        // A bare `--` may arrive from the shell as well as from the alias;
+        // libtest would take it for a filter.
+        Some("live") => live(std::env::args().skip(2).filter(|arg| arg != "--").collect()),
         Some(other) => bail!("unknown task {other:?}; known tasks: live"),
         None => bail!("usage: cargo xtask live"),
     }

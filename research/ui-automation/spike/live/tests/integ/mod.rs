@@ -14,6 +14,7 @@ use std::{
 use xa11y::{App, AppExt, Element};
 
 pub mod actions;
+pub mod terminal;
 pub mod tree;
 
 /// A window of our own, gone when the test is.
@@ -24,6 +25,12 @@ pub struct AppUnderTest {
 
 impl AppUnderTest {
     pub fn launch() -> Self {
+        Self::launch_with(&[])
+    }
+
+    /// The same, with environment for the application — a tab is only
+    /// interesting when something is running inside it.
+    pub fn launch_with(environment: &[(&str, &str)]) -> Self {
         preflight();
 
         // `CARGO_BIN_EXE_*` only exists for binaries of the *same* package, so
@@ -32,7 +39,11 @@ impl AppUnderTest {
             concat!(env!("CARGO_MANIFEST_DIR"), "/../target/release/molf-a11y-demo").to_string()
         });
 
-        let process = Command::new(&binary)
+        let mut command = Command::new(&binary);
+        for (name, value) in environment {
+            command.env(name, value);
+        }
+        let process = command
             .env("MOLF_DEMO_QUIT_MS", "120000")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -44,7 +55,12 @@ impl AppUnderTest {
         let app = App::by_pid(process.id(), Duration::from_secs(10))
             .unwrap_or_else(|err| panic!("the window never registered: {err}"));
 
-        Self { process, app }
+        // Registering and being drawn are different moments: the process
+        // appears on the bus before its first frame fills the tree. Every test
+        // starts from a window that has actually rendered.
+        let fixture = Self { process, app };
+        wait_for(&fixture, "status", Duration::from_secs(10));
+        fixture
     }
 }
 
@@ -75,7 +91,12 @@ fn preflight() {
 
 /// Exactly one element for the selector — anything else is a test bug or a
 /// regression, and both should say so immediately.
+///
+/// It waits first: xa11y auto-waits when acting on an element, but reading is
+/// immediate, and with a fresh window per test the first read can arrive
+/// before the first frame.
 pub fn one(app: &App, selector: &str) -> Element {
+    wait_for(app, selector, Duration::from_secs(5));
     let found = app
         .locator(selector)
         .elements()
@@ -92,6 +113,26 @@ pub fn one(app: &App, selector: &str) -> Element {
 /// What the window says about its own layout.
 pub fn status(app: &App) -> String {
     one(app, "status").data().name.clone().unwrap_or_default()
+}
+
+/// Wait until a selector matches at least once, and hand back what matched.
+/// Output from a process arrives when it arrives; polling is the honest way to
+/// wait for it.
+pub fn wait_for(app: &App, selector: &str, within: Duration) -> Vec<String> {
+    let started = Instant::now();
+    loop {
+        let found = app.locator(selector).elements().unwrap_or_default();
+        if !found.is_empty() {
+            return found
+                .iter()
+                .filter_map(|element| element.data().name.clone())
+                .collect();
+        }
+        assert!(
+            started.elapsed() < within,
+            "nothing matched {selector:?} within {within:?}. App: {app}"
+        );
+    }
 }
 
 /// Wait until the status line says what it should. xa11y auto-waits for

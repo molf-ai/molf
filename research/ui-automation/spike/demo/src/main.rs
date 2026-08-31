@@ -15,6 +15,7 @@
 //! Environment:
 //!   MOLF_A11Y_DUMP=<path>   write the in-process tree dump there, every second
 //!   MOLF_DEMO_LINES=<n>     scrollback lines per terminal (default 6)
+//!   MOLF_DEMO_RUN=<cmd>     run the command in a real pty and show its output
 //!   MOLF_DEMO_FONT=<name>   font family (default "DejaVu Sans")
 //!   MOLF_DEMO_UNMARKED=1    draw the split button without a role or a label,
 //!                           to show what each layer of tests can still catch
@@ -33,6 +34,7 @@ use gpui::{
     AccessibleAction, App, Bounds, Context, Div, ElementId, FocusHandle, Role, SharedString,
     Stateful, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, text,
 };
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use gpui_platform::application;
 
 /// One control, named once.
@@ -106,14 +108,72 @@ impl Workbench {
             tabs: vec!["agent".into(), "build".into(), "shell".into()],
             active_tab: 0,
             panes: 1,
-            lines: (1..=std::env::var("MOLF_DEMO_LINES")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(6))
+            // With a live process the placeholder scrollback is only noise.
+            lines: (1..=if std::env::var("MOLF_DEMO_RUN").is_ok() {
+                0
+            } else {
+                std::env::var("MOLF_DEMO_LINES")
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(6)
+            })
                 .map(|n| SharedString::from(format!("$ line {n} of scrollback")))
                 .collect(),
             frames: Rc::new(RefCell::new(Frames::default())),
         };
+
+        // A process in a real pty, the way a tab will hold an agent. Output
+        // arrives on a plain channel and is drained on the foreground, because
+        // the reader has to block and the window must not.
+        if let Ok(command_line) = std::env::var("MOLF_DEMO_RUN") {
+            let (sender, receiver) = std::sync::mpsc::channel::<String>();
+
+            std::thread::spawn(move || {
+                let pty = native_pty_system();
+                let pair = pty
+                    .openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 })
+                    .expect("pty");
+                let mut command = CommandBuilder::new("sh");
+                command.args(["-c", &command_line]);
+                let mut child = pair.slave.spawn_command(command).expect("spawn");
+                drop(pair.slave);
+
+                let reader = pair.master.try_clone_reader().expect("reader");
+                let mut reader = std::io::BufReader::new(reader);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match std::io::BufRead::read_line(&mut reader, &mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            let text = line.trim_end_matches(['\r', '\n']).to_string();
+                            if sender.send(text).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let _ = child.wait();
+            });
+
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(50)).await;
+                    let arrived: Vec<_> = receiver.try_iter().collect();
+                    if arrived.is_empty() {
+                        continue;
+                    }
+                    let updated = this.update(cx, |this: &mut Self, cx| {
+                        this.lines.extend(arrived.into_iter().map(SharedString::from));
+                        cx.notify();
+                    });
+                    if updated.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
 
         // A steady redraw is the only way to measure what a frame costs while
         // assistive technology is attached: without it the window draws once

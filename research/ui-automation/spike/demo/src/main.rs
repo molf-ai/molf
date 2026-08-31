@@ -265,6 +265,22 @@ impl Render for Workbench {
                             })
                             .child(text!("Split pane")),
                     )
+                    // A control with no click handler at all: it exists to
+                    // answer whether a role alone is enough to be pressable
+                    // from outside, or whether the handler is what creates the
+                    // action.
+                    .child(
+                        div()
+                            .id("close")
+                            .focusable()
+                            .tab_stop(true)
+                            .role(Role::Button)
+                            .aria_label("Close tab")
+                            .px_3()
+                            .py_1()
+                            .bg(rgb(0x45475a))
+                            .child(text!("Close tab")),
+                    )
                     .child(
                         div()
                             .id("tabs")

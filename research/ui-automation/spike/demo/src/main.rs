@@ -28,10 +28,26 @@ use std::{
 };
 
 use gpui::{
-    AccessibleAction, App, Bounds, Context, FocusHandle, Role, SharedString, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, rgb, size, text,
+    AccessibleAction, App, Bounds, Context, Div, ElementId, FocusHandle, Role, SharedString,
+    Stateful, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, text,
 };
 use gpui_platform::application;
+
+/// One control, named once.
+///
+/// The label is the element's identity everywhere it can be looked for: the id
+/// inside GPUI, the debug selector that tests without a window use, and the
+/// accessible name that the outside world sees. Without this the same button
+/// is `"split"` in one layer and `"Split pane"` in the other, and the two
+/// layers drift apart the first time someone renames it.
+fn control(role: Role, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(ElementId::Name(label.clone()))
+        .role(role)
+        .aria_label(label.clone())
+        .debug_selector(move || label.to_string())
+}
 
 /// Frame intervals, kept so the demo can report what an animation actually
 /// cost. A screenshot cannot answer "does it stutter"; these numbers can.
@@ -122,16 +138,9 @@ impl Workbench {
     fn tab(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = index == self.active_tab;
         let label = self.tabs[index].clone();
-        div()
-            .id(("tab", index))
+        control(Role::Tab, label.clone())
             .focusable()
             .tab_stop(true)
-            .role(Role::Tab)
-            .aria_label(label.clone())
-            .debug_selector({
-                let label = label.clone();
-                move || format!("tab:{label}")
-            })
             .aria_selected(selected)
             .aria_position_in_set(index + 1)
             .aria_size_of_set(self.tabs.len())
@@ -160,20 +169,14 @@ impl Workbench {
     }
 
     fn pane(&self, index: usize) -> impl IntoElement + use<> {
-        div()
-            .id(("pane", index))
-            .role(Role::Pane)
-            .aria_label(SharedString::from(format!("Pane {}", index + 1)))
+        control(Role::Pane, format!("Pane {}", index + 1))
             .flex_1()
             .flex()
             .flex_col()
             .bg(rgb(0x11111b))
             .p_2()
             .child(
-                div()
-                    .id(("terminal", index))
-                    .role(Role::Terminal)
-                    .aria_label(SharedString::from(format!("Terminal in pane {}", index + 1)))
+                control(Role::Terminal, format!("Terminal in pane {}", index + 1))
                     .flex()
                     .flex_col()
                     .children(self.lines.iter().enumerate().map(|(line, content)| {
@@ -226,22 +229,15 @@ impl Render for Workbench {
             .bg(rgb(0x1e1e2e))
             .text_color(rgb(0xcdd6f4))
             .child(
-                div()
-                    .id("toolbar")
-                    .role(Role::Toolbar)
-                    .aria_label("Workspace toolbar")
+                control(Role::Toolbar, "Workspace toolbar")
                     .flex()
                     .items_center()
                     .gap_2()
                     .p_2()
                     .child(
-                        div()
-                            .id("split")
+                        control(Role::Button, "Split pane")
                             .focusable()
                             .tab_stop(true)
-                            .role(Role::Button)
-                            .aria_label("Split pane")
-                            .debug_selector(|| "split".into())
                             .px_3()
                             .py_1()
                             .bg(rgb(0x89b4fa))
@@ -270,32 +266,23 @@ impl Render for Workbench {
                     // from outside, or whether the handler is what creates the
                     // action.
                     .child(
-                        div()
-                            .id("close")
+                        control(Role::Button, "Close tab")
                             .focusable()
                             .tab_stop(true)
-                            .role(Role::Button)
-                            .aria_label("Close tab")
                             .px_3()
                             .py_1()
                             .bg(rgb(0x45475a))
                             .child(text!("Close tab")),
                     )
                     .child(
-                        div()
-                            .id("tabs")
-                            .role(Role::TabList)
-                            .aria_label("Open tabs")
+                        control(Role::TabList, "Open tabs")
                             .flex()
                             .gap_1()
                             .children(tabs),
                     ),
             )
             .child(
-                div()
-                    .id("splitter")
-                    .role(Role::Splitter)
-                    .aria_label("Pane layout")
+                control(Role::Splitter, "Pane layout")
                     .flex_1()
                     .flex()
                     .flex_row()
@@ -393,9 +380,10 @@ fn main() {
 /// GPUI fakes it whole. These run in CI, finish in milliseconds and depend on
 /// neither a compositor nor an accessibility bus.
 ///
-/// Note what the elements are found by: a debug selector, not the label the
-/// outside world sees. GPUI's test platform leaves accessibility switched off,
-/// so the same button is `"split"` here and `"Split pane"` outside.
+/// Note what the elements are found by: the same label the outside world sees.
+/// GPUI's test platform leaves accessibility switched off, so the lookup goes
+/// through a debug selector — but `control()` sets that selector from the
+/// label, so both layers spell the button the same way.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,7 +407,7 @@ mod tests {
 
         assert_eq!(workbench.read_with(&cx, |w, _| w.panes), 1);
 
-        let button = cx.debug_bounds("split").expect("the button was painted");
+        let button = cx.debug_bounds("Split pane").expect("the button was painted");
         cx.simulate_click(button.center(), Modifiers::none());
 
         assert_eq!(workbench.read_with(&cx, |w, _| w.panes), 2, "the pane was not added");
@@ -430,7 +418,7 @@ mod tests {
         let (window, mut cx) = open(cx);
         let workbench = window.root(&mut cx).unwrap();
 
-        let tab = cx.debug_bounds("tab:build").expect("the tab was painted");
+        let tab = cx.debug_bounds("build").expect("the tab was painted");
         cx.simulate_click(tab.center(), Modifiers::none());
 
         let (active, label) = workbench.read_with(&cx, |w, _| {
@@ -445,7 +433,7 @@ mod tests {
         let workbench = window.root(&mut cx).unwrap();
 
         for _ in 0..10 {
-            let button = cx.debug_bounds("split").expect("the button was painted");
+            let button = cx.debug_bounds("Split pane").expect("the button was painted");
             cx.simulate_click(button.center(), Modifiers::none());
         }
 

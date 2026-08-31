@@ -127,3 +127,55 @@ application "molf-a11y-demo"
 `group`, `Terminal` → `text_field`, и — неожиданно — корневой `Application` →
 `text_field`. Селекторы пишутся по этому словарю, а не по нашему; проверять
 его надо глазами по дампу, а не по догадке.
+
+## 31 августа 2026 · Как это делает сам xa11y
+
+Правильный вопрос был: а не выдумали ли мы лишнего с виртуальным дисплеем и
+шиной. Ответ — нет, и он прямо в шапке их собственных интеграционных тестов:
+
+> These tests require a running test application (xa11y-test-app) with an
+> accessibility provider. **On Linux, this means Xvfb + D-Bus + AT-SPI2.**
+> Run with: `cargo xtask test-integ`.
+> **All tests are `#[ignore]`** — the harness script runs them with `--ignored`.
+
+Их харнесс (`scripts/run_integ_tests.sh` и `scripts/setup_linux_a11y.sh`)
+делает по шагам: перезапускает себя под `dbus-run-session`, поднимает `Xvfb`
+на первом свободном дисплее, запускает `at-spi-bus-launcher
+--launch-immediately` и `at-spi2-registryd`, **выставляет двумя вызовами
+`dbus-send` флаги `org.a11y.Status.IsEnabled` и `ScreenReaderEnabled`**,
+стартует тестовое приложение, ждёт три секунды и запускает
+`cargo test … -- --ignored --test-threads=1`.
+
+То есть всё, что мы принимали за собственные подпорки — виртуальный дисплей,
+шина, реестр, флаг скринридера, ожидание регистрации, `#[ignore]` и
+однопоточный прогон — **это и есть предписанный способ**. Флаг мы поднимали
+своим драйвером просто потому, что он был под рукой; у них это `dbus-send`.
+
+Спайк переписан на их устройство целиком:
+
+* [`integ.sh`](spike/integ.sh) — их скрипт шаг в шаг, без единой нашей утилиты;
+* [`live/tests/integ_test.rs`](spike/live/tests/integ_test.rs) — один бинарь,
+  внутри `mod integ`;
+* [`live/tests/integ/mod.rs`](spike/live/tests/integ/mod.rs) — хелперы в их
+  духе: `app_root()`, `one()`, `status()`, `wait_status()`, `reset()`;
+* тематические модули `actions.rs` и `tree.rs` — как у них `actions`, `tree`,
+  `errors`, `multi_window`.
+
+Прогон `./integ.sh`: **шесть тестов, 0.21 с** (плюс шесть секунд на подъём
+окружения).
+
+Регресс с `MOLF_DEMO_UNMARKED=1` валит четыре теста из шести, и в панике видно
+всё нужное сразу — условие, селектор, кандидатов и дерево:
+
+```
+press: Timeout { elapsed: 5.05s, diagnosis: Diagnosis {
+  condition: "press target actionable (visible && enabled)",
+  selector: "button[name='Split pane']",
+  last_observed: "selector never matched",
+  candidates: ["button \"Reset layout\"", "button \"Close tab\""],
+  scope: application "molf-a11y-demo" → window → toolbar → static_text "Split pane" …
+```
+
+Наш `run.sh` и `scenario.rs` остаются в спайке как запись первого захода и как
+инструмент замеров: числа снимались ими, и `--on`/`--off` там всё ещё удобнее,
+чем `dbus-send`.

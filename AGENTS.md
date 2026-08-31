@@ -7,17 +7,26 @@ binary, no Electron. The motivation is in [`README.md`](README.md).
 
 ## Language rules
 
-**Code is English. Documentation is Russian.**
+**The product and the code are English. Documentation is Russian.**
 
 - **English**: everything inside source files — comments (`//`, `///`, `//!`),
   identifiers, test names, commit-facing error messages, log strings meant for
-  developers. A reader of the code should never need Russian.
+  developers — and everything a user of the app reads: labels, menus, errors,
+  notifications, command names, the settings schema. Neither a reader of the
+  code nor a user of the product should ever need Russian.
 - **Russian**: [`docs/`](docs/), [`research/`](research/) and the top-level
   [`README.md`](README.md) — vision, requirements, the decision journal,
   research notes. These are written for the project owner and read like prose,
   not like reference material.
-- User-facing strings in the product are a separate question and are not
-  covered by this rule; decide them per feature.
+- **No localisation machinery yet.** User-facing strings are plain English
+  literals in the code: no keys, no catalogue, no i18n layer. Localisation is a
+  later decision, taken when there is a language worth doing it for. Until
+  then, write each user-facing string whole instead of assembling it from
+  fragments, so that collecting them later stays cheap. See
+  [D3](docs/decisions.md#d3--интерфейс-приложения-на-английском-локализация-позже).
+- The plugin-contract spike in [`research/`](research/) predates this rule and
+  keeps its Russian strings. It is the record of an investigation, not the
+  product — do not retrofit it.
 
 Write comments that explain **why**, not what. The code already says what it
 does; a comment earns its place by recording the reason a decision was made,
@@ -64,12 +73,30 @@ yourself.
 
 **A settled question goes straight into the journal.** As soon as a question is
 closed, add an entry to [`docs/decisions.md`](docs/decisions.md) using the
-template there: what was decided, why, which alternatives fell away, and what
-it drags along. The question is removed from the open list at the same time.
-Journal entries are never rewritten: if you change your mind, add a new entry
-and mark the old one superseded. Before proposing a decision, check the
-journal — the question may already be closed, and the refusal may have a
-reason.
+template there: what was decided, why, which alternatives fell away, what it
+rests on, and what it drags along. The question is removed from the open list at
+the same time.
+
+**A journal entry is a dated hypothesis, not a law.** Entries are never deleted
+— the history is the point — but nothing in the journal is settled merely
+because it is written down. Two rules follow, and they outrank the comfort of a
+closed question:
+
+- **Every entry names what it rests on.** A decision holds only while its
+  premises hold: a version, a measurement, a limitation of some tool, another
+  decision. Write them down, and write down how to re-check them.
+- **Before leaning on a past conclusion, re-check its premises.** If one has
+  moved, the conclusion is void until it is earned again — start from the
+  question, not from the old answer. An entry whose ground has shifted gets a
+  note saying so, right where a reader will trip over it; the reasoning below is
+  left untouched.
+
+Rejections are the entries to distrust most. "Impossible", "unsupported", "does
+not fit" closes a door that nobody looks behind again, so it needs a stronger
+proof than a choice between two workable options — at minimum, a look at how the
+people who use that thing in production live with it. We have already paid for
+skipping that: a whole line of work was built on "WIT cannot express our tree",
+which was true about the naive form and false about the problem.
 
 **Measure before you diagnose.** "It lags" is a symptom, not a diagnosis. Take a
 stack sample or a timing breakdown first; hypotheses come after. This has

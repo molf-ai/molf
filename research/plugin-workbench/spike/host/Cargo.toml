@@ -1,0 +1,21 @@
+[package]
+name = "molf-workbench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Same pin as the first experiment, so the build cache is shared.
+gpui = { version = "0.2.2", git = "https://github.com/zed-industries/zed", rev = "f66ed399cdde86092af8af3dc7b418abf45f37f8" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "f66ed399cdde86092af8af3dc7b418abf45f37f8", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+# Without `parallel-compilation`: wasmtime otherwise brings up a rayon pool
+# sized to the machine — twenty-four threads to compile one 100 KB plugin.
+wasmtime = { version = "48", default-features = false, features = ["cranelift", "runtime", "std", "component-model", "component-model-async", "addr2line", "demangle", "gc", "gc-drc", "gc-null", "threads"] }
+wasmtime-wasi = "48"
+futures = "0.3"
+anyhow = "1"
+
+[profile.dev.package.gpui]
+opt-level = 3
+[profile.dev.package.gpui_platform]
+opt-level = 3

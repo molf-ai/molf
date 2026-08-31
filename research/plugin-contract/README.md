@@ -48,10 +48,12 @@
 команды и права — данные манифеста. Плагин, который не завёлся, остаётся
 видимым и отключаемым.
 
-Контракт целиком, с примерами того, что летит по проводу, — в
-[`spike/protocol/README.md`](spike/protocol/README.md). Устройство окна — в
-[`spike/host/README.md`](spike/host/README.md). Что перебрали и почему так —
-в [`log.md`](log.md), числа — в [`measurements.md`](measurements.md).
+Интерфейс целиком — словарь, кто чем владеет, три уровня расширения и разбор
+того, как ту же задачу решают VSCode, orca, herdr, Zellij, Zed и `gpui-shell`, —
+в [`interface.md`](interface.md). Контракт с примерами того, что летит по
+проводу, — в [`spike/protocol/README.md`](spike/protocol/README.md). Устройство
+окна — в [`spike/host/README.md`](spike/host/README.md). Что перебрали и почему
+так — в [`log.md`](log.md), числа — в [`measurements.md`](measurements.md).
 
 ## Числа на сегодня
 

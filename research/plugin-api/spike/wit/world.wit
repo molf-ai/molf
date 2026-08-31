@@ -1,0 +1,216 @@
+package molf:plugin@0.1.0;
+
+/// The vocabulary a plugin describes its panel with.
+///
+/// The tree is flat: `snapshot.nodes` is an arena and a node points at its
+/// children by index. WIT forbids a type that contains itself, and this is the
+/// standard way around it — the SDK still hands the author a tree.
+///
+/// Nothing here carries a colour or a pixel. A plugin names a role (`danger`,
+/// `dim`) and a step of the rhythm (`xs`, `sm`); what those mean is the theme's
+/// business, so switching themes never has to walk installed plugins.
+interface ui {
+    enum tone { normal, dim, accent, success, warning, danger }
+
+    enum icon {
+        branch, commit, plus, minus, dot, check, undo, refresh,
+        trash, alert, chevron-down, chevron-right, file, folder, search, gear,
+    }
+
+    enum direction { row, column }
+
+    /// Rhythm steps, not pixels: the host owns the scale.
+    enum space { none, hair, xs, sm, md, lg }
+
+    /// How a piece of text is meant to read, not how it looks.
+    enum text-role { body, caption, mono, heading }
+
+    enum border { none, bottom }
+
+    record style {
+        dir: direction,
+        gap: space,
+        grow: bool,
+        pad: space,
+        border: border,
+    }
+
+    record text {
+        value: string,
+        role: text-role,
+        tone: tone,
+        ellipsis: bool,
+    }
+
+    record button {
+        /// Action id sent back with the event.
+        id: string,
+        label: option<string>,
+        glyph: option<icon>,
+        tone: tone,
+        enabled: bool,
+        tooltip: option<string>,
+    }
+
+    /// A small action attached to a row or a section header — the plus on a
+    /// file line, the "stage everything" on a section.
+    record row-action {
+        id: string,
+        glyph: icon,
+        tooltip: option<string>,
+    }
+
+    record row {
+        /// Row id. It must mean the thing, not its place: the host keys
+        /// selection, scrolling and expansion by it, so a stable id is what
+        /// keeps them from resetting under a new snapshot.
+        id: string,
+        actions: list<row-action>,
+        /// `none` means no checkbox at all.
+        checked: option<bool>,
+        /// Whether the row can be opened. Children of an open row are its
+        /// child nodes in the arena.
+        expandable: bool,
+        open: bool,
+    }
+
+    /// A titled section with a count and its own actions.
+    record group {
+        id: string,
+        title: string,
+        badge: option<u32>,
+        actions: list<row-action>,
+        open: bool,
+    }
+
+    /// The host owns the buffer, the cursor, the selection and the clipboard;
+    /// the plugin only describes the field and reads its value from events.
+    record input {
+        id: string,
+        placeholder: option<string>,
+        multiline: bool,
+        /// Action id fired on Enter.
+        submit: option<string>,
+    }
+
+    variant kind {
+        stack(style),
+        label(text),
+        glyph(tuple<icon, tone>),
+        divider,
+        press(button),
+        item(row),
+        section(group),
+        field(input),
+    }
+
+    record node {
+        kind: kind,
+        children: list<u32>,
+    }
+
+    /// A whole panel. `root` indexes into `nodes`.
+    record snapshot {
+        nodes: list<node>,
+        root: u32,
+    }
+
+    /// The plugin's line in the status bar.
+    record status-item {
+        text: string,
+        glyph: option<icon>,
+        tone: tone,
+        /// Action id fired when it is clicked.
+        action: option<string>,
+    }
+
+    /// What the plugin hands back after every event: how the panel looks now,
+    /// and what it wants to say in the status bar.
+    record view {
+        panel: snapshot,
+        status: option<status-item>,
+    }
+}
+
+/// What the plugin may ask the host to do. These are ordinary imports: the
+/// plugin calls them and waits for the answer, so the code reads top to bottom.
+interface host {
+    use ui.{tone};
+
+    record output {
+        code: s32,
+        stdout: string,
+        stderr: string,
+    }
+
+    /// Run a program to completion.
+    run: func(program: string, args: list<string>) -> result<output, string>;
+
+    /// Say something to the human, in the host's own presentation — so a
+    /// plugin's message cannot be passed off as the application's.
+    notify: func(text: string, level: tone);
+
+    /// Put text into one of the plugin's own input fields. Needed for exactly
+    /// two things: clearing a field after submit and pre-filling a draft.
+    set-input: func(id: string, value: string);
+}
+
+interface events {
+    /// The value of an input field at the moment of an event. The host sends
+    /// these along, because the plugin has no other way to learn them: the
+    /// buffer belongs to the host, and a value carried in the snapshot would
+    /// race with whatever the human is typing.
+    record input-value {
+        id: string,
+        value: string,
+    }
+
+    record action-event {
+        id: string,
+        inputs: list<input-value>,
+    }
+
+    record row-event {
+        list-id: string,
+        row: string,
+        action: string,
+        inputs: list<input-value>,
+    }
+
+    record toggle-event {
+        list-id: string,
+        row: string,
+        checked: bool,
+    }
+
+    record expand-event {
+        list-id: string,
+        row: string,
+        open: bool,
+    }
+
+    /// Why the plugin is being called.
+    variant event {
+        /// The panel was shown. First event in a plugin's life.
+        activate,
+        /// A button was pressed or a command was chosen from the palette.
+        action(action-event),
+        /// An action on a list row or in a section header.
+        row-action(row-event),
+        /// A row checkbox was flipped.
+        toggle(toggle-event),
+        /// A row was opened or closed.
+        expand(expand-event),
+        /// The selection moved. Arrives coalesced.
+        select(string),
+    }
+}
+
+world plugin {
+    import host;
+    use ui.{view};
+    use events.{event};
+
+    /// Handle one event and describe the panel as it is now.
+    export handle: func(ev: event) -> view;
+}

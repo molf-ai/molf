@@ -5,6 +5,27 @@
 molf is a native terminal workspace for coding agents: Rust, GPUI, a single
 binary, no Electron. The motivation is in [`README.md`](README.md).
 
+## What stage we are at
+
+**The project is being designed, not written.** There is no product code in
+this repository yet — the tree is documents and experiments. Design happens two
+ways and only two: by reading the references, and by running experiments in
+[`research/`](research/). A question that cannot be answered by reading gets a
+spike, measurements and a written record of what was tried.
+
+**`docs/` holds what has been settled.** A decision or a requirement is written
+there once it has been earned — by an experiment, by a survey of references, or
+by something set at the start of the project — and from that moment it is the
+thing an implementation is measured against.
+
+**An experiment has its own documents, and they bind nothing.** A research
+folder carries its README, `log.md`, `measurements.md`, sometimes a design
+document for its spike. All of that describes the state of that experiment:
+what was tried, what it cost, what looked right on the day. It is not a target
+to build to — that is precisely what makes it an experiment. What survives
+moves into `docs/` as a decision or a requirement; the rest stays in
+`research/` as the record of what was ruled out and why.
+
 ## Language rules
 
 **The product and the code are English. Documentation is Russian.**
@@ -40,7 +61,7 @@ the alternative that was rejected, or the trap that was hit.
 | [`docs/requirements/`](docs/requirements/) | Requirements per subsystem. Currently one: [`windowing.md`](docs/requirements/windowing.md) — the window model |
 | [`docs/decisions.md`](docs/decisions.md) | Decision journal: what was decided, why, and which alternatives fell away |
 | [`docs/references.md`](docs/references.md) | A survey of the eight projects in `references/`: what is solved where, and where to look |
-| [`research/`](research/) | Investigations: the question, every option considered, measurements, spike code. The code is disposable; the record is not. Rules are in the folder's README |
+| [`research/`](research/) | Investigations: the question, every option considered, measurements, spike code. The code is disposable; the record is not. Its own documents describe an experiment, not a target — see "What stage we are at". Rules are in the folder's README |
 
 ## How to work
 

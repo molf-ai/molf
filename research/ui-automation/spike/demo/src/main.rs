@@ -16,6 +16,8 @@
 //!   MOLF_A11Y_DUMP=<path>   write the in-process tree dump there, every second
 //!   MOLF_DEMO_LINES=<n>     scrollback lines per terminal (default 6)
 //!   MOLF_DEMO_FONT=<name>   font family (default "DejaVu Sans")
+//!   MOLF_DEMO_UNMARKED=1    draw the split button without a role or a label,
+//!                           to show what each layer of tests can still catch
 //!   MOLF_DEMO_NO_A11Y_ACTION=1  drop the explicit Click handler on the button,
 //!                           to find out whether `on_click` alone is enough
 //!   MOLF_DEMO_ANIMATE=1     redraw continuously, to measure frame cost
@@ -201,6 +203,17 @@ impl Render for Workbench {
         let explicit_action = std::env::var("MOLF_DEMO_NO_A11Y_ACTION").is_err();
         let entity = cx.entity().downgrade();
 
+        // A regression on demand: the same button assembled by hand, with a
+        // debug selector but no role and no label. Tests without a window keep
+        // finding it; nothing outside the process can see it at all.
+        let split_button = if std::env::var("MOLF_DEMO_UNMARKED").is_ok() {
+            div().id("Split pane").debug_selector(|| "Split pane".into())
+        } else {
+            control(Role::Button, "Split pane")
+        }
+        .focusable()
+        .tab_stop(true);
+
         // Built eagerly: a lazy `map` would hold the borrow of `cx` until the
         // element tree is assembled, and the tree needs `cx` itself.
         let mut tabs = Vec::new();
@@ -235,9 +248,7 @@ impl Render for Workbench {
                     .gap_2()
                     .p_2()
                     .child(
-                        control(Role::Button, "Split pane")
-                            .focusable()
-                            .tab_stop(true)
+                        split_button
                             .px_3()
                             .py_1()
                             .bg(rgb(0x89b4fa))
@@ -260,6 +271,21 @@ impl Render for Workbench {
                                 })
                             })
                             .child(text!("Split pane")),
+                    )
+                    .child(
+                        control(Role::Button, "Reset layout")
+                            .focusable()
+                            .tab_stop(true)
+                            .px_3()
+                            .py_1()
+                            .bg(rgb(0x585b70))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.panes = 1;
+                                this.active_tab = 0;
+                                cx.notify();
+                            }))
+                            .child(text!("Reset layout")),
                     )
                     // A control with no click handler at all: it exists to
                     // answer whether a role alone is enough to be pressable

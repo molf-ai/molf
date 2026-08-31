@@ -42,11 +42,12 @@ sleep 4
 if [ -n "${MOLF_NO_DRIVER:-}" ]; then
   echo "-- no driver: measuring with accessibility switched off --"
   sleep "${MOLF_WAIT:-16}"
-elif [ -n "${MOLF_XA11Y:-}" ]; then
-  echo "-- xa11y --"
+elif [ -n "${MOLF_LIVE:-}" ]; then
+  echo "-- live tests --"
   "$here/target/release/molf-a11y-driver" --on >/dev/null
   sleep 1
-  "$here/target/release/molf-xa11y-try" || true
+  # One window, tests one after another: each of them resets the layout first.
+  cargo test -p molf-live --release -- --ignored --test-threads=1 --nocapture || true
 elif [ -n "${MOLF_SCENARIO:-}" ]; then
   echo "-- scenario --"
   "$here/target/release/molf-scenario" || true

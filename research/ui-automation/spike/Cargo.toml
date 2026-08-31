@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["demo", "driver", "xa11y-try"]
+members = ["demo", "driver", "live"]
 
 [workspace.package]
 version = "0.1.0"

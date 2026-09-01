@@ -430,6 +430,9 @@ impl Workspace {
 
     fn spawn_tab(&mut self, id: TabId, cwd: PathBuf, restore: Option<Vec<u8>>, cx: &mut Context<Self>) -> Option<Tab> {
         let mut launch = Launch::shell(cwd.clone());
+        if let Some(shell) = &self.config.terminal.shell {
+            launch.program = shell.clone();
+        }
         launch.scrollback = self.config.terminal.scrollback;
         launch.restore = restore;
         if let Some(setup) = &self.agent_setup {

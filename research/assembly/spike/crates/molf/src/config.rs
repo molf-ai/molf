@@ -59,11 +59,13 @@ pub struct TerminalSettings {
     pub font_family: String,
     pub font_size: f32,
     pub scrollback: usize,
+    /// A program instead of the login shell, e.g. `/usr/bin/fish`.
+    pub shell: Option<String>,
 }
 
 impl Default for TerminalSettings {
     fn default() -> Self {
-        Self { font_family: crate::fonts::MONO_FAMILY.to_string(), font_size: 13.0, scrollback: 10_000 }
+        Self { font_family: crate::fonts::MONO_FAMILY.to_string(), font_size: 13.0, scrollback: 10_000, shell: None }
     }
 }
 

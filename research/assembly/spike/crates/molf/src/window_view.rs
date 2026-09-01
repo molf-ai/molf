@@ -3,6 +3,11 @@
 //! The view owns no model. It reads the workspace, draws its own record, and
 //! turns every gesture into a workspace method — including the ones that end
 //! up changing another window, because a tab left for it.
+//!
+//! Everything movable moves by being carried: a tab by its label, a panel by
+//! its header. While something is carried, a hitbox over the whole window
+//! captures the pointer every frame and the move/up listeners sit at window
+//! level, so the gesture survives leaving the window (research/window-drag).
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -18,43 +23,56 @@ use molf_model::{
 
 use crate::{
     actions::*,
-    panels,
-    t,
+    panels, t,
     terminal_view::TerminalView,
     theme::Theme,
     workspace::Workspace,
 };
 
-pub const STATUS_H: f32 = 24.0;
-pub const TAB_H: f32 = 30.0;
-pub const HANDLE: f32 = 6.0;
-pub const GAP: f32 = 4.0;
-pub const HEADER_H: f32 = 28.0;
+pub const STATUS_H: f32 = 26.0;
+pub const TAB_H: f32 = 34.0;
+pub const HANDLE: f32 = 7.0;
+pub const GAP: f32 = 1.0;
+pub const HEADER_H: f32 = 30.0;
+/// How far from a window's edge a carried panel is offered a dock.
+const DOCK_BAND: f32 = 220.0;
 
 pub struct WindowView {
     pub id: WindowId,
     pub workspace: Entity<Workspace>,
     focus: FocusHandle,
-    drag: Option<Drag>,
-    /// A tab being carried by the mouse. Lives here, not in the workspace:
-    /// the gesture belongs to the window it started in, wherever it ends.
-    tab_drag: Option<TabDrag>,
+    /// A resize in progress: a divider or a dock edge.
+    resize: Option<Resize>,
+    /// A tab or a panel carried by the pointer.
+    carry: Option<Carrying>,
     notice: Option<String>,
     _observe: Subscription,
 }
 
-struct TabDrag {
-    tab: TabId,
-    start: Point<Pixels>,
-    /// A press is not a drag until the pointer has travelled a little.
-    moved: bool,
-    /// The pane under the pointer, for the highlight.
-    over: Option<PaneId>,
-}
-
-enum Drag {
+enum Resize {
     Divider { path: Vec<usize>, index: usize, axis: Axis, extent: f32, last: Point<Pixels> },
     Dock { side: DockSide, last: Point<Pixels> },
+}
+
+enum Carry {
+    Tab { tab: TabId, label: String, color: u8 },
+    Panel { kind: PanelKind, title: String },
+}
+
+/// Where a carried thing would land if released now.
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Pane { pane: PaneId, edge: Option<Direction> },
+    Dock(DockSide),
+}
+
+struct Carrying {
+    what: Carry,
+    start: Point<Pixels>,
+    at: Point<Pixels>,
+    /// A press is not a drag until the pointer has travelled a little.
+    moved: bool,
+    target: Option<Target>,
 }
 
 #[derive(Clone)]
@@ -68,107 +86,11 @@ pub struct TabInfo {
 impl WindowView {
     pub fn new(id: WindowId, workspace: Entity<Workspace>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _observe = cx.observe(&workspace, |_, _, cx| cx.notify());
-        Self { id, workspace, focus: cx.focus_handle(), drag: None, tab_drag: None, notice: None, _observe }
+        Self { id, workspace, focus: cx.focus_handle(), resize: None, carry: None, notice: None, _observe }
     }
 
     fn with_ws<R>(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Workspace, &mut Context<Workspace>) -> R) -> R {
         self.workspace.update(cx, f)
-    }
-
-    /// The area the pane tree fills, from the window size and the docks.
-    fn center(viewport: Size<Pixels>, docks: &Docks) -> Rect {
-        center_rect(f32::from(viewport.width), f32::from(viewport.height), docks)
-    }
-
-    // ------------------------------------------------------------ tab drag
-
-    fn drag_moved(&mut self, position: Point<Pixels>, viewport: Size<Pixels>, cx: &mut Context<Self>) {
-        let Some(drag) = &mut self.tab_drag else { return };
-        if !drag.moved {
-            let dx = f32::from(position.x - drag.start.x);
-            let dy = f32::from(position.y - drag.start.y);
-            if dx * dx + dy * dy < 16.0 {
-                return;
-            }
-            drag.moved = true;
-        }
-        let id = self.id;
-        let over = {
-            let ws = self.workspace.read(cx);
-            ws.pane_at(id, (f32::from(viewport.width), f32::from(viewport.height)), (f32::from(position.x), f32::from(position.y)))
-        };
-        if let Some(drag) = &mut self.tab_drag
-            && drag.over != over
-        {
-            drag.over = over;
-            cx.notify();
-        }
-    }
-
-    /// The pointer came up. Over one of our windows: the tab goes into the
-    /// pane there. Over none of them: the tab becomes a window where the
-    /// pointer is (W10). All arithmetic — windows live in one process and
-    /// their bounds are known (research/window-drag).
-    fn drag_dropped(&mut self, global: (f32, f32), cx: &mut Context<Self>) {
-        let Some(drag) = self.tab_drag.take() else { return };
-        cx.notify();
-        if !drag.moved {
-            return;
-        }
-        let id = self.id;
-        self.with_ws(cx, |ws, cx| match ws.window_at(global) {
-            Some((window, local)) => {
-                if let Some(pane) = ws.pane_at_bounds(window, local) {
-                    ws.attach(drag.tab, window, pane, None, cx);
-                }
-            }
-            None => ws.detach(id, drag.tab, Some(global), cx),
-        });
-    }
-
-    /// While a tab is carried: a hitbox over the whole window, the pointer
-    /// captured on it **every frame** (ids are fresh per frame), and the
-    /// move/up listeners at window level so events outside the window still
-    /// arrive — the two findings of research/window-drag, verbatim.
-    fn render_drag_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.tab_drag.as_ref()?;
-        let entity = cx.entity().downgrade();
-        Some(
-            canvas(
-                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                move |_, hitbox, window, _| {
-                    window.capture_pointer(hitbox.id);
-                    let viewport = window.viewport_size();
-                    let origin = window.bounds().origin;
-
-                    let on_move = entity.clone();
-                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                        if phase != DispatchPhase::Bubble {
-                            return;
-                        }
-                        let position = event.position;
-                        let _ = on_move.update(cx, |this, cx| this.drag_moved(position, viewport, cx));
-                    });
-
-                    let on_up = entity.clone();
-                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
-                            return;
-                        }
-                        let global = (f32::from(origin.x + event.position.x), f32::from(origin.y + event.position.y));
-                        let on_up = on_up.clone();
-                        // Deferred: the handler runs inside this window's
-                        // update, and the drop may touch another window.
-                        cx.defer(move |cx| {
-                            let _ = on_up.update(cx, |this, cx| this.drag_dropped(global, cx));
-                        });
-                    });
-                },
-            )
-            .absolute()
-            .size_full()
-            .into_any_element(),
-        )
     }
 
     fn active(&self, cx: &Context<Self>) -> Option<(PaneId, Option<TabId>, std::path::PathBuf)> {
@@ -219,7 +141,7 @@ impl WindowView {
         let viewport = window.viewport_size();
         self.with_ws(cx, |ws, cx| {
             let Some(record) = ws.windows.get(&id) else { return };
-            let center = Self::center(viewport, &record.docks);
+            let center = center_rect(f32::from(viewport.width), f32::from(viewport.height), &record.docks);
             let area = Rect { x: 0.0, y: 0.0, w: center.w, h: center.h };
             ws.focus_direction(id, direction, area, cx);
         });
@@ -296,13 +218,13 @@ impl WindowView {
         self.with_ws(cx, |ws, cx| ws.quit(cx));
     }
 
-    // ----------------------------------------------------------------- mouse
+    // ---------------------------------------------------------------- resize
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         let id = self.id;
         let position = event.position;
-        match &mut self.drag {
-            Some(Drag::Divider { path, index, axis, extent, last }) => {
+        match &mut self.resize {
+            Some(Resize::Divider { path, index, axis, extent, last }) => {
                 let delta_px = match axis {
                     Axis::Horizontal => f32::from(position.x - last.x),
                     Axis::Vertical => f32::from(position.y - last.y),
@@ -315,7 +237,7 @@ impl WindowView {
                 *last = position;
                 self.with_ws(cx, |ws, cx| ws.resize_divider(id, &path, index, delta, cx));
             }
-            Some(Drag::Dock { side, last }) => {
+            Some(Resize::Dock { side, last }) => {
                 let delta = match side {
                     DockSide::Left => f32::from(position.x - last.x),
                     DockSide::Right => f32::from(last.x - position.x),
@@ -333,9 +255,159 @@ impl WindowView {
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.drag.take().is_some() {
+        if self.resize.take().is_some() {
             cx.notify();
         }
+    }
+
+    // ----------------------------------------------------------------- carry
+
+    fn carry_moved(&mut self, position: Point<Pixels>, viewport: Size<Pixels>, cx: &mut Context<Self>) {
+        let Some(carry) = &mut self.carry else { return };
+        carry.at = position;
+        if !carry.moved {
+            let dx = f32::from(position.x - carry.start.x);
+            let dy = f32::from(position.y - carry.start.y);
+            if dx * dx + dy * dy < 16.0 {
+                return;
+            }
+            carry.moved = true;
+        }
+        let id = self.id;
+        let size = (f32::from(viewport.width), f32::from(viewport.height));
+        let local = (f32::from(position.x), f32::from(position.y));
+        let target = match &carry.what {
+            Carry::Tab { .. } => {
+                let ws = self.workspace.read(cx);
+                ws.pane_zone(id, size, local).map(|(pane, edge)| Target::Pane { pane, edge })
+            }
+            Carry::Panel { .. } => dock_band(size, local).map(Target::Dock),
+        };
+        if let Some(carry) = &mut self.carry {
+            carry.target = target;
+        }
+        cx.notify();
+    }
+
+    /// The pointer came up. A tab over one of our windows goes into the pane
+    /// there — split on an edge, into the strip otherwise; over none of them
+    /// it becomes a window where the pointer is (W10). A panel over a dock
+    /// band moves there. All arithmetic: windows live in one process and
+    /// their bounds are known.
+    fn carry_dropped(&mut self, global: (f32, f32), cx: &mut Context<Self>) {
+        let Some(carry) = self.carry.take() else { return };
+        cx.notify();
+        if !carry.moved {
+            return;
+        }
+        let id = self.id;
+        match carry.what {
+            Carry::Tab { tab, .. } => self.with_ws(cx, |ws, cx| match ws.window_at(global) {
+                Some((window, local)) => {
+                    let size = ws.windows.get(&window).map(|r| (r.bounds[2], r.bounds[3])).unwrap_or((1.0, 1.0));
+                    match ws.pane_zone(window, size, local) {
+                        Some((pane, Some(edge))) => ws.attach_split(tab, window, pane, edge, cx),
+                        Some((pane, None)) => ws.attach(tab, window, pane, None, cx),
+                        None => {}
+                    }
+                }
+                None => ws.detach(id, tab, Some(global), cx),
+            }),
+            Carry::Panel { kind, .. } => {
+                if let Some(Target::Dock(side)) = carry.target {
+                    self.with_ws(cx, |ws, cx| ws.move_panel(kind, side, cx));
+                }
+            }
+        }
+    }
+
+    /// While something is carried: a hitbox over the whole window, the
+    /// pointer captured on it **every frame** (ids are fresh per frame), the
+    /// move/up listeners at window level so events outside the window still
+    /// arrive — the two findings of research/window-drag, verbatim.
+    fn render_carry_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.carry.as_ref()?;
+        let entity = cx.entity().downgrade();
+        Some(
+            canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |_, hitbox, window, _| {
+                    window.capture_pointer(hitbox.id);
+                    let viewport = window.viewport_size();
+                    let origin = window.bounds().origin;
+
+                    let on_move = entity.clone();
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                        if phase != DispatchPhase::Bubble {
+                            return;
+                        }
+                        let position = event.position;
+                        let _ = on_move.update(cx, |this, cx| this.carry_moved(position, viewport, cx));
+                    });
+
+                    let on_up = entity.clone();
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                            return;
+                        }
+                        let global = (f32::from(origin.x + event.position.x), f32::from(origin.y + event.position.y));
+                        let on_up = on_up.clone();
+                        // Deferred: the handler runs inside this window's
+                        // update, and the drop may touch another window.
+                        cx.defer(move |cx| {
+                            let _ = on_up.update(cx, |this, cx| this.carry_dropped(global, cx));
+                        });
+                    });
+                },
+            )
+            .absolute()
+            .size_full()
+            .into_any_element(),
+        )
+    }
+
+    /// The label that follows the pointer.
+    fn render_ghost(&self, theme: &Theme) -> Option<AnyElement> {
+        let carry = self.carry.as_ref().filter(|c| c.moved)?;
+        let (label, color) = match &carry.what {
+            Carry::Tab { label, color, .. } => (label.clone(), Some(*color)),
+            Carry::Panel { title, .. } => (title.clone(), None),
+        };
+        Some(
+            div()
+                .absolute()
+                .left(carry.at.x + px(14.))
+                .top(carry.at.y + px(10.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(6.))
+                .bg(theme.surface_raised)
+                .border_1()
+                .border_color(theme.accent)
+                .text_size(px(12.5))
+                .text_color(theme.foreground)
+                .when_some(color, |el, color| el.child(Self::chip(theme, color)))
+                .child(SharedString::from(label))
+                .into_any_element(),
+        )
+    }
+
+    /// The band a carried panel is over, painted so the drop is legible.
+    fn render_dock_band(&self, viewport: Size<Pixels>, theme: &Theme) -> Option<AnyElement> {
+        let carry = self.carry.as_ref().filter(|c| c.moved)?;
+        let Some(Target::Dock(side)) = carry.target else { return None };
+        let (w, h) = (f32::from(viewport.width), f32::from(viewport.height));
+        let band = div().absolute().bg(theme.accent.opacity(0.10)).border_2().border_color(theme.accent.opacity(0.6));
+        let band = match side {
+            DockSide::Left => band.left_0().top_0().w(px(DOCK_BAND)).h(px(h - STATUS_H)),
+            DockSide::Right => band.right_0().top_0().w(px(DOCK_BAND)).h(px(h - STATUS_H)),
+            DockSide::Bottom => band.left_0().top(px(h - STATUS_H - DOCK_BAND)).w(px(w)).h(px(DOCK_BAND)),
+        };
+        Some(band.into_any_element())
     }
 
     // ---------------------------------------------------------------- pieces
@@ -351,7 +423,6 @@ impl WindowView {
         tree: &Tree,
         tabs: &BTreeMap<TabId, TabInfo>,
         active: bool,
-        single: bool,
         theme: &Arc<Theme>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -359,97 +430,134 @@ impl WindowView {
         let id = self.id;
         let t = theme.clone();
 
-        let strip = (!single).then(|| {
-            let mut strip = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .h(px(TAB_H))
-                .flex_none()
-                .bg(t.surface)
-                .border_b_1()
-                .border_color(t.border)
-                .overflow_hidden();
-            for (i, tab) in p.tabs.iter().enumerate() {
-                let tab = *tab;
-                let is_active = i == p.active;
-                let info = tabs.get(&tab);
-                let label = info.map(|i| i.label.clone()).unwrap_or_default();
-                let color = info.map(|i| i.color).unwrap_or(0);
-                let agent = info.and_then(|i| i.agent.clone());
-                strip = strip.child(
-                    div()
-                        .id(("tab", tab.0 as usize))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .px(px(12.))
-                        .h_full()
-                        .border_r_1()
-                        .border_color(t.border)
-                        .text_size(px(12.5))
-                        .text_color(if is_active { t.foreground } else { t.muted })
-                        .when(is_active, |el| el.bg(t.surface_raised))
-                        .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                this.tab_drag = Some(TabDrag { tab, start: event.position, moved: false, over: None });
-                                this.with_ws(cx, |ws, cx| ws.activate(tab, cx));
-                            }),
-                        )
-                        .child(Self::chip(&t, color))
-                        .child(SharedString::from(label))
-                        .when(agent.is_some(), |el| {
-                            el.child(div().w(px(6.)).h(px(6.)).rounded(px(3.)).bg(t.project(color)).flex_none())
-                        })
-                        .child(
-                            div()
-                                .id(("close", tab.0 as usize))
-                                .ml(px(4.))
-                                .text_color(t.muted)
-                                .hover(|s| s.text_color(t.foreground))
-                                .child("✕")
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.with_ws(cx, |ws, cx| ws.close_tab(tab, cx));
-                                    }),
-                                ),
-                        ),
-                );
-            }
-            let cwd_source = p.active_tab();
-            strip.child(
+        let mut strip = div()
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .h(px(TAB_H))
+            .flex_none()
+            .bg(t.surface)
+            .border_b_1()
+            .border_color(t.border)
+            .overflow_hidden();
+        for (i, tab) in p.tabs.iter().enumerate() {
+            let tab = *tab;
+            let is_active = i == p.active;
+            let info = tabs.get(&tab);
+            let label = info.map(|i| i.label.clone()).unwrap_or_default();
+            let color = info.map(|i| i.color).unwrap_or(0);
+            let agent = info.and_then(|i| i.agent.clone());
+            let line = t.project(color);
+            strip = strip.child(
                 div()
-                    .id(("plus", pane.0 as usize))
-                    .px(px(10.))
-                    .h_full()
+                    .id(("tab", tab.0 as usize))
+                    .relative()
                     .flex()
+                    .flex_row()
                     .items_center()
-                    .text_color(t.muted)
-                    .hover(|s| s.text_color(t.foreground))
+                    .gap(px(9.))
+                    .px(px(14.))
+                    .max_w(px(260.))
+                    .border_r_1()
+                    .border_color(t.border)
+                    .text_size(px(12.5))
+                    .text_color(if is_active { t.foreground } else { t.muted })
+                    .when(is_active, |el| el.bg(t.surface_raised))
+                    .hover(|s| s.bg(t.hover))
                     .cursor_pointer()
-                    .child("+")
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.with_ws(cx, |ws, cx| {
-                                let cwd = cwd_source
-                                    .and_then(|tab| ws.tabs.get(&tab))
-                                    .map(|tab| tab.cwd.clone())
-                                    .unwrap_or_else(crate::workspace::home);
-                                ws.new_terminal(id, pane, cwd, None, cx);
-                            });
+                        cx.listener({
+                            let label = label.clone();
+                            move |this, event: &MouseDownEvent, _, cx| {
+                                this.carry = Some(Carrying {
+                                    what: Carry::Tab { tab, label: label.clone(), color },
+                                    start: event.position,
+                                    at: event.position,
+                                    moved: false,
+                                    target: None,
+                                });
+                                this.with_ws(cx, |ws, cx| ws.activate(tab, cx));
+                            }
                         }),
+                    )
+                    // The project's colour as a line on top of the active
+                    // tab — the demo's way of saying where you are.
+                    .when(is_active, |el| {
+                        el.child(div().absolute().left_0().right_0().top_0().h(px(2.)).bg(if active { line } else { line.opacity(0.35) }))
+                    })
+                    .child(Self::chip(&t, color))
+                    .child(div().whitespace_nowrap().overflow_hidden().child(SharedString::from(label)))
+                    .when(agent.is_some(), |el| {
+                        el.child(div().w(px(6.)).h(px(6.)).rounded(px(3.)).bg(line).flex_none())
+                    })
+                    .child(
+                        div()
+                            .id(("close", tab.0 as usize))
+                            .ml(px(2.))
+                            .px(px(3.))
+                            .rounded(px(4.))
+                            .text_color(t.muted)
+                            .hover(|s| s.text_color(t.foreground).bg(t.surface_sunken))
+                            .child("✕")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.with_ws(cx, |ws, cx| ws.close_tab(tab, cx));
+                                }),
+                            ),
                     ),
-            )
-        });
+            );
+        }
+        let cwd_source = p.active_tab();
+        strip = strip.child(
+            div()
+                .id(("plus", pane.0 as usize))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .text_color(t.muted)
+                .hover(|s| s.text_color(t.foreground))
+                .cursor_pointer()
+                .child("+")
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.with_ws(cx, |ws, cx| {
+                            let cwd = cwd_source
+                                .and_then(|tab| ws.tabs.get(&tab))
+                                .map(|tab| tab.cwd.clone())
+                                .unwrap_or_else(crate::workspace::home);
+                            ws.new_terminal(id, pane, cwd, None, cx);
+                        });
+                    }),
+                ),
+        );
 
         let content = p.active_tab().and_then(|tab| tabs.get(&tab)).map(|info| info.view.clone());
-        let drop_target = self.tab_drag.as_ref().is_some_and(|d| d.moved && d.over == Some(pane));
+
+        // The drop zone of a carried tab: the whole pane for "into the
+        // strip", one half for a split on that side.
+        let zone = self
+            .carry
+            .as_ref()
+            .filter(|c| c.moved && matches!(c.what, Carry::Tab { .. }))
+            .and_then(|c| match c.target {
+                Some(Target::Pane { pane: over, edge }) if over == pane => Some(edge),
+                _ => None,
+            });
+        let overlay = zone.map(|edge| {
+            let base = div().absolute().bg(t.accent.opacity(0.12)).border_2().border_color(t.accent.opacity(0.7));
+            match edge {
+                None => base.left_0().top(px(TAB_H)).w(px(rect.w)).h(px(rect.h - TAB_H)),
+                Some(Direction::Left) => base.left_0().top(px(TAB_H)).w(px(rect.w / 2.0)).h(px(rect.h - TAB_H)),
+                Some(Direction::Right) => base.left(px(rect.w / 2.0)).top(px(TAB_H)).w(px(rect.w / 2.0)).h(px(rect.h - TAB_H)),
+                Some(Direction::Up) => base.left_0().top(px(TAB_H)).w(px(rect.w)).h(px((rect.h - TAB_H) / 2.0)),
+                Some(Direction::Down) => base.left_0().top(px(TAB_H + (rect.h - TAB_H) / 2.0)).w(px(rect.w)).h(px((rect.h - TAB_H) / 2.0)),
+            }
+        });
+
         div()
             .absolute()
             .left(px(rect.x))
@@ -459,34 +567,39 @@ impl WindowView {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .bg(t.background)
             .key_context("Pane")
-            .border_1()
-            .border_color(if drop_target { t.accent } else if active { t.accent.opacity(0.5) } else { t.border })
-            .when(drop_target, |el| el.bg(t.accent.opacity(0.06)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
                     this.with_ws(cx, |ws, cx| ws.activate_pane(id, pane, cx));
                 }),
             )
-            .children(strip)
+            .child(strip)
             .child(div().flex_1().min_h_0().w_full().children(content))
+            .children(overlay)
             .into_any_element()
     }
 
     fn render_divider(&self, path: Vec<usize>, index: usize, axis: Axis, rect: Rect, extent: f32, cx: &mut Context<Self>) -> AnyElement {
-        let mut el = div()
+        // A one-pixel gap is drawn; a wider invisible strip is what the
+        // pointer grabs.
+        let (x, y, w, h) = match axis {
+            Axis::Horizontal => (rect.x - HANDLE / 2.0, rect.y, HANDLE, rect.h),
+            Axis::Vertical => (rect.x, rect.y - HANDLE / 2.0, rect.w, HANDLE),
+        };
+        let el = div()
             .id(("divider", path.len() * 1000 + index))
             .absolute()
-            .left(px(rect.x))
-            .top(px(rect.y))
-            .w(px(rect.w.max(GAP)))
-            .h(px(rect.h.max(GAP)))
+            .left(px(x))
+            .top(px(y))
+            .w(px(w))
+            .h(px(h))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.drag = Some(Drag::Divider {
+                    this.resize = Some(Resize::Divider {
                         path: path.clone(),
                         index,
                         axis,
@@ -495,11 +608,11 @@ impl WindowView {
                     });
                 }),
             );
-        el = match axis {
+        match axis {
             Axis::Horizontal => el.cursor_col_resize(),
             Axis::Vertical => el.cursor_row_resize(),
-        };
-        el.into_any_element()
+        }
+        .into_any_element()
     }
 
     fn render_dock(&self, side: DockSide, docks: &Docks, theme: &Arc<Theme>, cx: &mut Context<Self>) -> AnyElement {
@@ -517,7 +630,7 @@ impl WindowView {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.drag = Some(Drag::Dock { side, last: event.position });
+                    this.resize = Some(Resize::Dock { side, last: event.position });
                 }),
             );
         match side {
@@ -563,6 +676,8 @@ impl WindowView {
         }
     }
 
+    /// A panel: a header that is its handle, and a body. No buttons to move
+    /// it — you carry it to the dock you want.
     fn render_panel(&self, kind: PanelKind, side: DockSide, theme: &Arc<Theme>, cx: &mut Context<Self>) -> AnyElement {
         let t = theme.clone();
         let id = self.id;
@@ -570,60 +685,58 @@ impl WindowView {
             PanelKind::Projects => t!("panel-projects"),
             PanelKind::Git => t!("panel-git"),
         };
-        let mut header = div()
+        let carried = self.carry.as_ref().is_some_and(|c| c.moved && matches!(c.what, Carry::Panel { kind: k, .. } if k == kind));
+        let header = div()
+            .id(("panel-header", kind as usize))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(6.))
-            .px(px(10.))
+            .gap(px(8.))
+            .px(px(12.))
             .h(px(HEADER_H))
             .flex_none()
             .border_b_1()
             .border_color(t.border)
-            .text_size(px(11.))
+            .text_size(px(11.5))
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(t.muted)
+            .text_color(if carried { t.accent } else { t.muted })
+            .cursor_grab()
+            .hover(|s| s.bg(t.hover))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener({
+                    let title = title.clone();
+                    move |this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.carry = Some(Carrying {
+                            what: Carry::Panel { kind, title: title.clone() },
+                            start: event.position,
+                            at: event.position,
+                            moved: false,
+                            target: None,
+                        });
+                        cx.notify();
+                    }
+                }),
+            )
             .child(SharedString::from(title))
-            .child(div().flex_1());
-        for (target, glyph, label) in [
-            (DockSide::Left, "◧", t!("dock-move-left")),
-            (DockSide::Bottom, "⬓", t!("dock-move-bottom")),
-            (DockSide::Right, "◨", t!("dock-move-right")),
-        ] {
-            if target == side {
-                continue;
-            }
-            header = header.child(
+            .child(div().flex_1())
+            .child(
                 div()
-                    .id(("move", kind as usize * 10 + target as usize))
-                    .px(px(3.))
+                    .id(("hide", kind as usize))
+                    .px(px(4.))
+                    .rounded(px(4.))
                     .cursor_pointer()
-                    .hover(|s| s.text_color(t.foreground))
-                    .child(glyph)
-                    .child(div().size_0().overflow_hidden().child(SharedString::from(label)))
+                    .hover(|s| s.text_color(t.foreground).bg(t.surface_sunken))
+                    .child("✕")
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            this.with_ws(cx, |ws, cx| ws.move_panel(kind, target, cx));
+                            cx.stop_propagation();
+                            this.with_ws(cx, |ws, cx| ws.toggle_dock(id, side, cx));
                         }),
                     ),
             );
-        }
-        header = header.child(
-            div()
-                .id(("hide", kind as usize))
-                .px(px(3.))
-                .cursor_pointer()
-                .hover(|s| s.text_color(t.foreground))
-                .child("✕")
-                .child(div().size_0().overflow_hidden().child(SharedString::from(t!("dock-hide"))))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.with_ws(cx, |ws, cx| ws.toggle_dock(id, side, cx));
-                    }),
-                ),
-        );
 
         let body = {
             let ws = self.workspace.read(cx);
@@ -641,6 +754,7 @@ impl WindowView {
             .min_w_0()
             .border_b_1()
             .border_color(t.border)
+            .when(carried, |el| el.opacity(0.5))
             .child(header)
             .child(div().flex_1().min_h_0().overflow_hidden().child(body))
             .into_any_element()
@@ -760,15 +874,12 @@ impl Render for WindowView {
             });
         }
 
-        let center = Self::center(viewport, &docks);
-        // The strip stays even for a lone tab: without client-side
-        // decorations there is nothing else to grab a tab by (log.md, п. 9).
-        let single = false;
+        let center = center_rect(f32::from(viewport.width), f32::from(viewport.height), &docks);
         let (rects, dividers) = tree.layout(Rect { x: 0.0, y: 0.0, w: center.w, h: center.h }, GAP);
 
         let mut panes: Vec<AnyElement> = Vec::new();
         for (pane, rect) in &rects {
-            panes.push(self.render_pane(*pane, *rect, &tree, &tabs, *pane == active_pane, single, &theme, cx));
+            panes.push(self.render_pane(*pane, *rect, &tree, &tabs, *pane == active_pane, &theme, cx));
         }
         for divider in dividers {
             let extent = match divider.axis {
@@ -778,15 +889,19 @@ impl Render for WindowView {
             panes.push(self.render_divider(divider.path, divider.index, divider.axis, divider.rect, extent, cx));
         }
 
-        let center_el = div().relative().flex_1().min_w_0().h_full().overflow_hidden().children(panes);
+        // The gap between panes is the border colour showing through.
+        let center_el = div().relative().flex_1().min_w_0().h_full().overflow_hidden().bg(theme.border).children(panes);
         let left = docks.left.open.then(|| self.render_dock(DockSide::Left, &docks, &theme, cx));
         let right = docks.right.open.then(|| self.render_dock(DockSide::Right, &docks, &theme, cx));
         let bottom = docks.bottom.open.then(|| self.render_dock(DockSide::Bottom, &docks, &theme, cx));
         let status = self.render_status(&theme, cx);
-        let drag_layer = self.render_drag_layer(cx);
+        let band = self.render_dock_band(viewport, &theme);
+        let carry_layer = self.render_carry_layer(cx);
+        let ghost = self.render_ghost(&theme);
 
         div()
             .id("window")
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -833,7 +948,9 @@ impl Render for WindowView {
             )
             .children(bottom)
             .child(status)
-            .children(drag_layer)
+            .children(band)
+            .children(carry_layer)
+            .children(ghost)
             .into_any_element()
     }
 }
@@ -844,4 +961,20 @@ pub fn center_rect(width: f32, height: f32, docks: &Docks) -> Rect {
     let right = if docks.right.open { docks.right.size } else { 0.0 };
     let bottom = if docks.bottom.open { docks.bottom.size } else { 0.0 };
     Rect { x: left, y: 0.0, w: (width - left - right).max(1.0), h: (height - STATUS_H - bottom).max(1.0) }
+}
+
+/// Which dock a point near a window's edge offers to a carried panel.
+fn dock_band(size: (f32, f32), local: (f32, f32)) -> Option<DockSide> {
+    let (w, h) = size;
+    if local.1 > h - STATUS_H {
+        None
+    } else if local.0 < DOCK_BAND {
+        Some(DockSide::Left)
+    } else if local.0 > w - DOCK_BAND {
+        Some(DockSide::Right)
+    } else if local.1 > h - STATUS_H - DOCK_BAND {
+        Some(DockSide::Bottom)
+    } else {
+        None
+    }
 }

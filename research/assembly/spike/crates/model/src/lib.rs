@@ -96,7 +96,14 @@ impl Docks {
     /// settings observers the way Zed's docks migrate themselves.
     pub fn move_panel(&mut self, panel: PanelKind, to: DockSide) {
         for side in DockSide::ALL {
-            self.get_mut(side).panels.retain(|p| *p != panel);
+            let dock = self.get_mut(side);
+            dock.panels.retain(|p| *p != panel);
+            // A dock with nothing in it is not a dock, it is a blank strip
+            // that still takes its width — found by dragging the only panel
+            // out of one.
+            if dock.panels.is_empty() {
+                dock.open = false;
+            }
         }
         let dock = self.get_mut(to);
         dock.panels.push(panel);
@@ -123,5 +130,22 @@ impl Docks {
     pub fn visible_panels(&self, side: DockSide) -> &[PanelKind] {
         let dock = self.get(side);
         if dock.open { &dock.panels } else { &[] }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_the_last_panel_out_closes_the_dock_it_left() {
+        let mut docks = Docks::default();
+        docks.move_panel(PanelKind::Projects, DockSide::Left);
+        docks.move_panel(PanelKind::Git, DockSide::Right);
+        assert!(docks.left.open && docks.right.open);
+        docks.move_panel(PanelKind::Projects, DockSide::Right);
+        assert!(!docks.left.open, "the emptied dock closed");
+        assert_eq!(docks.right.panels, vec![PanelKind::Git, PanelKind::Projects]);
+        assert_eq!(docks.side_of(PanelKind::Projects), Some(DockSide::Right));
     }
 }

@@ -130,6 +130,11 @@ pub struct Session {
     /// Milliseconds since `started`; an atomic so the reader thread never
     /// contends with the interface for it.
     last_output_ms: Arc<AtomicU64>,
+    /// Set by `kill`: whoever kills a session no longer wants to hear from
+    /// it, and the reader thread must not wake anyone on its way out. GPUI's
+    /// test scheduler treats a wake-up from a foreign thread as a failure,
+    /// and that is how this was found.
+    silenced: Arc<std::sync::atomic::AtomicBool>,
 }
 
 struct EngineHooks {
@@ -260,6 +265,7 @@ impl Session {
         let started = Instant::now();
         let exit = Arc::new(Mutex::new(None));
         let last_output_ms = Arc::new(AtomicU64::new(0));
+        let silenced = Arc::new(std::sync::atomic::AtomicBool::new(false));
         spawn_reader(
             id,
             master.try_clone()?,
@@ -270,6 +276,7 @@ impl Session {
             last_output_ms.clone(),
             started,
             listener,
+            silenced.clone(),
         );
 
         Ok(Self {
@@ -284,6 +291,7 @@ impl Session {
             meta,
             exit,
             last_output_ms,
+            silenced,
         })
     }
 
@@ -373,7 +381,9 @@ impl Session {
         self.launch.cwd.clone()
     }
 
+    /// End the program and stop listening to it: no event follows a kill.
     pub fn kill(&self) {
+        self.silenced.store(true, Ordering::SeqCst);
         unsafe { libc::kill(self.child, libc::SIGHUP) };
     }
 }
@@ -410,11 +420,13 @@ fn spawn_reader(
     last_output_ms: Arc<AtomicU64>,
     started: Instant,
     listener: Listener,
+    silenced: Arc<std::sync::atomic::AtomicBool>,
 ) {
     std::thread::Builder::new()
         .name(format!("pty-{}", id.0))
         .spawn(move || {
             let mut buf = vec![0u8; 65536];
+            let quiet = || silenced.load(Ordering::SeqCst);
             loop {
                 match reader.read(&mut buf) {
                     // EIO on the master means the child closed the slave.
@@ -424,7 +436,9 @@ fn spawn_reader(
                         meta.lock().unwrap().bytes += n as u64;
                         last_output_ms
                             .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
-                        listener(id, Event::Output);
+                        if !quiet() {
+                            listener(id, Event::Output);
+                        }
                     }
                 }
             }
@@ -441,8 +455,10 @@ fn spawn_reader(
                 -1
             };
             *exit.lock().unwrap() = Some(code);
-            listener(id, Event::Output);
-            listener(id, Event::Exited(code));
+            if !quiet() {
+                listener(id, Event::Output);
+                listener(id, Event::Exited(code));
+            }
         })
         .expect("pty reader thread");
 }
@@ -549,5 +565,32 @@ mod tests {
         assert_eq!(decode_pwd("file:///a/b"), Some(PathBuf::from("/a/b")));
         assert_eq!(decode_pwd("/plain"), Some(PathBuf::from("/plain")));
         assert_eq!(decode_pwd("file://h/a%20b/%C3%A9"), Some(PathBuf::from("/a b/é")));
+    }
+}
+
+#[cfg(test)]
+mod silence {
+    use super::*;
+    use std::sync::mpsc;
+
+    /// What the workspace tests rely on: a program that prints nothing sends
+    /// nothing until it is killed. If this fails, the pty thread is waking
+    /// the interface for a reason worth knowing.
+    #[test]
+    fn a_silent_program_sends_no_events_until_killed() {
+        let (tx, rx) = mpsc::channel();
+        let listener: Listener = Arc::new(move |_, event| {
+            let _ = tx.send(event);
+        });
+        let mut launch = Launch::shell("/tmp");
+        launch.program = "cat".to_string();
+        let session = Session::spawn(SessionId(9), launch, listener).expect("spawn");
+        std::thread::sleep(Duration::from_millis(400));
+        let early: Vec<Event> = rx.try_iter().collect();
+        assert!(early.is_empty(), "events before anything happened: {early:?}");
+        session.kill();
+        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err(), "nothing after a kill");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!session.is_alive());
     }
 }

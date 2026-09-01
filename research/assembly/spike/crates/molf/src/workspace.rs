@@ -685,11 +685,67 @@ impl Workspace {
     }
 
     pub fn pane_at(&self, window: WindowId, size: (f32, f32), local: (f32, f32)) -> Option<PaneId> {
+        self.pane_zone(window, size, local).map(|(pane, _)| pane)
+    }
+
+    /// The pane under a window-local point and, if the point is near one of
+    /// its edges, the side a drop would split it on (W7). The outer quarter
+    /// of each side is the edge; the tab strip and the middle are "into the
+    /// strip".
+    pub fn pane_zone(&self, window: WindowId, size: (f32, f32), local: (f32, f32)) -> Option<(PaneId, Option<Direction>)> {
         let record = self.windows.get(&window)?;
         let center = crate::window_view::center_rect(size.0, size.1, &record.docks);
         let (rects, _) = record.tree.layout(Rect { x: 0.0, y: 0.0, w: center.w, h: center.h }, crate::window_view::GAP);
         let point = (local.0 - center.x, local.1 - center.y);
-        rects.into_iter().find(|(_, rect)| rect.contains(point.0, point.1)).map(|(pane, _)| pane)
+        let (pane, rect) = rects.into_iter().find(|(_, rect)| rect.contains(point.0, point.1))?;
+        let (fx, fy) = ((point.0 - rect.x) / rect.w.max(1.0), (point.1 - rect.y) / rect.h.max(1.0));
+        if point.1 - rect.y < crate::window_view::TAB_H {
+            return Some((pane, None));
+        }
+        let edge = if fx < 0.25 {
+            Some(Direction::Left)
+        } else if fx > 0.75 {
+            Some(Direction::Right)
+        } else if fy < 0.25 {
+            Some(Direction::Up)
+        } else if fy > 0.75 {
+            Some(Direction::Down)
+        } else {
+            None
+        };
+        Some((pane, edge))
+    }
+
+    /// Drop a tab on a pane's edge: the pane splits and the new pane holds
+    /// the tab. A tab dropped on the edge of the pane it alone occupies stays
+    /// where it is — there is nothing to split.
+    pub fn attach_split(&mut self, tab: TabId, window: WindowId, pane: PaneId, direction: Direction, cx: &mut Context<Self>) {
+        let Some(source) = self.window_of(tab) else { return };
+        let Some(target) = self.windows.get(&window) else { return };
+        let Some(target_pane) = target.tree.pane(pane) else { return };
+        if target_pane.tabs.len() == 1 && target_pane.tabs[0] == tab {
+            return;
+        }
+        if let Some(record) = self.windows.get_mut(&source) {
+            record.tree.remove_tab(tab);
+            if record.tree.pane(record.active_pane).is_none() {
+                record.active_pane = record.tree.first_pane();
+            }
+        }
+        let target = self.windows.get_mut(&window).expect("checked");
+        if target.tree.pane(pane).is_none() {
+            // Removing the tab collapsed the very pane we meant to split.
+            let first = target.tree.first_pane();
+            target.tree.insert_tab(first, tab, None);
+            target.active_pane = first;
+        } else if let Some(new_pane) = target.tree.split(pane, direction) {
+            target.tree.insert_tab(new_pane, tab, None);
+            target.active_pane = new_pane;
+        }
+        if source != window {
+            self.close_window_if_empty(source, cx);
+        }
+        self.activate(tab, cx);
     }
 
     // ----------------------------------------------------------------- docks
@@ -994,7 +1050,11 @@ mod tests {
     fn workspace(cx: &mut TestAppContext) -> (Entity<Workspace>, tempfile::TempDir) {
         let temp = tempfile::tempdir().unwrap();
         let paths = Paths { config_dir: temp.path().join("config"), state_dir: temp.path().join("state") };
-        let config = config::load(&paths);
+        let mut config = config::load(&paths);
+        // A program that prints nothing: output arrives on the pty thread and
+        // wakes the foreground executor from there, which GPUI's test
+        // scheduler rightly calls non-deterministic. `cat` on a tty waits.
+        config.terminal.shell = Some("cat".into());
         let theme = Arc::new(Theme::dark());
         let ws = cx.new(|cx| Workspace::new(config, paths, theme, Vec::new(), cx));
         (ws, temp)
@@ -1073,11 +1133,12 @@ mod tests {
         cx.run_until_parked();
         ws.update(cx, |ws, _| ws.writer.flush());
 
-        let (again, _) = {
+        let again = {
             let paths = Paths { config_dir: temp.path().join("config"), state_dir: temp.path().join("state") };
-            let config = config::load(&paths);
+            let mut config = config::load(&paths);
+            config.terminal.shell = Some("cat".into());
             let theme = Arc::new(Theme::dark());
-            (cx.new(|cx| Workspace::new(config, paths, theme, Vec::new(), cx)), ())
+            cx.new(|cx| Workspace::new(config, paths, theme, Vec::new(), cx))
         };
         again.update(cx, |ws, cx| ws.bootstrap(temp.path().to_path_buf(), false, cx));
         cx.run_until_parked();

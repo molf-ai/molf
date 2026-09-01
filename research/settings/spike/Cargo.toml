@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = ["core", "host"]
+# The plugin builds for wasm and has its own profile — it is not part of the
+# host workspace, the same split the plugin-api spike uses.
+exclude = ["plugins/scm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[profile.release]
+debug = 1

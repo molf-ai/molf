@@ -1,0 +1,31 @@
+#!/bin/sh
+# A stand-in for Claude Code: honours --settings by running the hooks it finds
+# there, in the order a short turn would fire them.
+settings=""
+while [ $# -gt 0 ]; do
+  case "$1" in --settings) settings="$2"; shift ;; esac
+  shift
+done
+[ -n "$settings" ] || { echo "fake claude: no --settings, so no hooks"; exit 0; }
+hook() {
+  python3 - "$settings" "$1" "$2" <<'PY'
+import json, subprocess, sys
+config = json.load(open(sys.argv[1]))
+for entry in config.get("hooks", {}).get(sys.argv[2], []):
+    for hook in entry.get("hooks", []):
+        subprocess.run(hook["command"], shell=True, input=sys.argv[3].encode())
+PY
+}
+echo "fake claude, hooks from $settings"
+hook SessionStart '{"session_id":"fake"}'
+sleep 0.5
+hook UserPromptSubmit '{"prompt":"fix the tests"}'
+echo "thinking..."; sleep 2
+hook Notification '{"notification_type":"permission_prompt","message":"Allow Bash(cargo test)?"}'
+echo "waiting for permission..."; sleep 3
+hook PostToolUse '{"tool_name":"Bash"}'
+sleep 1
+hook Stop '{}'
+echo "turn done"; sleep 3
+hook SessionEnd '{}'
+echo "bye"

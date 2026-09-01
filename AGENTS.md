@@ -39,12 +39,41 @@ moves into `docs/` as a decision or a requirement; the rest stays in
   [`README.md`](README.md) — vision, requirements, the decision journal,
   research notes. These are written for the project owner and read like prose,
   not like reference material.
-- **No localisation machinery yet.** User-facing strings are plain English
-  literals in the code: no keys, no catalogue, no i18n layer. Localisation is a
-  later decision, taken when there is a language worth doing it for. Until
-  then, write each user-facing string whole instead of assembling it from
-  fragments, so that collecting them later stays cheap. See
+- **User-facing strings live in catalogues, never as literals at the point of
+  display.** A string a person reads is written in `i18n/<lang>/<crate>.ftl` and
+  named in the code by its key: `t!("tab-close")`, `t!("agent-exited", code =
+  code)`. A typo in the key is a compile error. The interface stays English;
+  other catalogues may or may not exist, and an untranslated message falls back
+  to English on its own. See
+  [D11](docs/decisions.md#d11--локализация-на-i18n-embed-проверки-своим-гейтом) and
+  [D8](docs/decisions.md#d8--локализация-заводится-сразу-каталогами-i18n-embed),
+  which revise the second half of
   [D3](docs/decisions.md#d3--интерфейс-приложения-на-английском-локализация-позже).
+
+  What the compiler checks is that the key exists. Everything else is checked
+  by the catalogue gate (`tests/catalogue.rs` in the spike): a message nothing
+  displays, a translation of a message that is gone, a translation that
+  substitutes different variables. **Keep the gate green** — without it the
+  catalogue rots quietly, and it is the only reason this arrangement is worth
+  more than plain literals.
+
+  Six things a translatable string must never do — each of them was found in
+  real code, ours or a reference's, and each one makes translation impossible
+  rather than merely awkward:
+
+  1. no case transformation of visible text (`to_uppercase()`) — case is a
+     property of presentation, and in Turkish `i` does not uppercase to `I`;
+  2. a label is never derived from an identifier — it is declared where the
+     command is declared;
+  3. no words or ready-made fragments substituted into a format slot: every
+     variant of a sentence is written whole, and the branching happens outside;
+  4. no countable noun assembled from a number and a suffix — each grammatical
+     form is a separate whole string;
+  5. no padding, alignment or status glyphs inside the literal;
+  6. slots are named (`{count}`, never `{}`).
+
+  Strings that cross the plugin boundary are not covered by this rule — a
+  plugin owns its own text. See `research/i18n/`.
 - The plugin-contract spike in [`research/`](research/) predates this rule and
   keeps its Russian strings. It is the record of an investigation, not the
   product — do not retrofit it.

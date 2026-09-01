@@ -1,0 +1,7 @@
+// `.molf/settings.json` next to a repository: the strongest layer, because it
+// describes the work, not the person.
+{
+  "terminal": {
+    "scrollback_lines": 50000
+  }
+}

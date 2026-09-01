@@ -1,0 +1,24 @@
+[package]
+name = "molf-plugin-scm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+# The whole point of the comparison: with `push` the plugin has to parse the
+# section itself, and a JSON parser inside wasm is not free. `pull` needs none.
+default = ["push"]
+push = ["dep:serde_json"]
+
+[dependencies]
+wit-bindgen = "0.48"
+serde_json = { version = "1", optional = true }
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "abort"

@@ -1,0 +1,12 @@
+
+#: src/main.rs:8
+msgid "Plugin is not responding"
+msgstr ""
+
+#: src/main.rs:9
+msgid "plugin restarted ({count})"
+msgstr ""
+
+#: src/main.rs:10
+msgid "Source Control"
+msgstr ""

@@ -1,0 +1,592 @@
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:50
+msgid "."
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:51
+msgid "CARGO_MANIFEST_DIR"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:54
+msgid "plugins/git/plugin.wasm"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:60
+msgid "--repo"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:65
+msgid "--plugin"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:70
+msgid "--deadline-ms"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:75
+msgid "--probe"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:76
+#, rust-format
+msgid "unknown argument: {other}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:84
+msgid "/proc/self/status"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:88
+msgid "VmRSS:"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:102
+#, rust-format
+msgid "plugin failed to load: {e}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:107
+#, rust-format
+msgid "plugin: {}   {:.1}    {:.1}  {:.1}  (+{:.1})"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:115
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:120
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:182
+msgid "git"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:121
+msgid "scm"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:122
+msgid "Source Control"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:140
+msgid "molf    "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:173
+msgid "MOLF_WAKE_TEST"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:183
+msgid "status"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:183
+msgid "--porcelain=v1"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:201
+#, rust-format
+msgid ":  {:.2} ,  notify {:.2} "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/main.rs:213
+msgid "window"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/bin/tick.rs:44
+#, rust-format
+msgid " #{}:   {:.1} "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/bin/tick.rs:51
+#, rust-format
+msgid " {}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/bin/tick.rs:62
+#, rust-format
+msgid " {i}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/bin/tick.rs:63
+#, rust-format
+msgid " {}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/bin/tick.rs:73
+msgid "MOLF_TICK_MS"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/bin/tick.rs:74
+msgid "MOLF_TICK_HEAVY"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/bin/tick.rs:75
+msgid "MOLF_TICK_FONT"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/bin/tick.rs:77
+#, rust-format
+msgid ":  {pause} ,   {heavy},  {}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/bin/tick.rs:78
+msgid " "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/bin/tick.rs:87
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/bin/tick.rs:109
+#, rust-format
+msgid "   {late:.1} "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:48
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/convert.rs:106
+msgid "panel"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:56
+msgid "u:"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:56
+msgid "s:"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:76
+#, rust-format
+msgid "   {name}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:79
+#, rust-format
+msgid "   {name}: {detail}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:86
+msgid "      "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:88
+#, rust-format
+msgid " {}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:108
+msgid "  "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:108
+#, rust-format
+msgid " {row}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:110
+msgid "  "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:110
+msgid "    "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:134
+msgid "    "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:136
+#, rust-format
+msgid "  {before},  {}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:139
+msgid " "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:139
+msgid "   "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:144
+msgid "no-such-action"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:148
+msgid "    "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:148
+msgid " "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:153
+msgid "refresh"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:158
+#, rust-format
+msgid "  : {}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/probe.rs:162
+#, rust-format
+msgid "  {passed},  {failed}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/fonts.rs:23
+msgid "IBM Plex Sans"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/fonts.rs:26
+msgid "Lilex"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/fonts.rs:28
+msgid "../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/fonts.rs:29
+msgid "../assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/fonts.rs:30
+msgid "../assets/fonts/lilex/Lilex-Regular.ttf"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/fonts.rs:43
+#, rust-format
+msgid "embedded fonts failed to register: {err}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:14
+msgid "+"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:15
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:16
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:17
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:18
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:19
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:20
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:21
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:22
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/shell.rs:97
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/terminal_view.rs:64
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:23
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:24
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:25
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:26
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:27
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:28
+msgid "!"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/icons.rs:29
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/shell.rs:85
+msgid "view-terminal"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/shell.rs:119
+#, rust-format
+msgid "view-{plugin}-{view}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/terminal_view.rs:32
+#, rust-format
+msgid "zsh  {short}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/terminal_view.rs:34
+msgid "$ claude"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/terminal_view.rs:35
+msgid "   Source Control."
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/terminal_view.rs:36
+msgid "   wasm  ;  ."
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/terminal_view.rs:38
+msgid "$ git status --short"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/terminal_view.rs:39
+msgid "     ,   "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/terminal_view.rs:40
+msgid "$ "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/metrics.rs:50
+#, rust-format
+msgid "{:.1} "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/metrics.rs:51
+msgid " "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/metrics.rs:54
+#, rust-format
+msgid " {:.1}  =  {:.1} +  {:.1} +  {:.1} +  {:.1}    {painted}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/ui/limits.rs:38
+#, rust-format
+msgid "{got} nodes, cap is {MAX_NODES}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/ui/limits.rs:41
+#, rust-format
+msgid "depth {got}, cap is {MAX_DEPTH}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/input/field.rs:82
+msgid "backspace"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/input/field.rs:85
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/input/field.rs:89
+msgid "enter"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/input/field.rs:90
+msgid "space"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/input/field.rs:117
+#, rust-format
+msgid "{}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/panel/view.rs:170
+#, rust-format
+msgid "btn-{id}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/panel/view.rs:228
+#, rust-format
+msgid "input-{id}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/panel/view.rs:283
+#, rust-format
+msgid "group-{id}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/panel/view.rs:315
+#, rust-format
+msgid "ga-{gid}-{aid}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/panel/view.rs:385
+#, rust-format
+msgid "row-{list}-{}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/panel/view.rs:406
+#, rust-format
+msgid "exp-{list}-{}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/panel/view.rs:440
+#, rust-format
+msgid "chk-{list}-{}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/panel/view.rs:453
+msgid ""
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/panel/view.rs:484
+#, rust-format
+msgid "ra-{list}-{}-{aid}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/panel/view.rs:530
+msgid "    "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/panel/view.rs:534
+msgid "panel-scroll"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/status_bar.rs:88
+#, rust-format
+msgid " :   1000    {:.0} "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/status_bar.rs:138
+msgid "status-plugin"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/status_bar.rs:168
+msgid "  "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/status_bar.rs:170
+#, rust-format
+msgid "  ({count})"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/status_bar.rs:172
+msgid " "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/status_bar.rs:173
+msgid "  "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/status_bar.rs:209
+#, rust-format
+msgid " {}   {:.0} "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/status_bar.rs:219
+#, rust-format
+msgid "{}   {:.1} "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/component.rs:48
+#, rust-format
+msgid "run {program} {}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/component.rs:48
+msgid " "
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/component.rs:100
+#, rust-format
+msgid "engine: {e}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/component.rs:106
+#, rust-format
+msgid "wasi: {e}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/component.rs:108
+#, rust-format
+msgid "linker: {e}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/component.rs:123
+#, rust-format
+msgid "read {}: {e}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/component.rs:128
+msgid "{key:016x}.cwasm"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/component.rs:144
+#, rust-format
+msgid "component {}: {e}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/component.rs:173
+#, rust-format
+msgid "instantiate: {e}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/component.rs:194
+msgid "wasmtime/component"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/component.rs:213
+msgid "interrupt"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/port.rs:41
+msgid "plugin interrupted: it stopped responding"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/port.rs:42
+#, rust-format
+msgid "plugin crashed: {s}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/port.rs:43
+#, rust-format
+msgid "transport is broken: {s}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/supervisor.rs:71
+#, rust-format
+msgid "molf-plugin-{id}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/supervisor.rs:145
+msgid "plugin thread"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/mod.rs:27
+msgid "../wit"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/mod.rs:28
+msgid "plugin"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/watchdog.rs:62
+#, rust-format
+msgid "molf-watchdog-{name}"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/watchdog.rs:76
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/watchdog.rs:77
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/watchdog.rs:97
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/watchdog.rs:101
+msgid "watchdog mutex"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/watchdog.rs:107
+msgid "watchdog thread"
+msgstr ""
+
+#: /home/volandevovan/workspace/personal/projects/molf/research/plugin-workbench/spike/host/src/plugin/convert.rs:190
+msgid "row() called on a node that is not a row"
+msgstr ""

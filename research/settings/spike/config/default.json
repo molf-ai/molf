@@ -1,0 +1,16 @@
+// What ships inside the binary. Never read from disk, so it cannot be broken —
+// and it is the only layer that is complete: every key a subsystem can read is
+// here with a value, which is what makes a missing user key a non-event.
+{
+  "window": {
+    "restore_on_start": true,
+    "confirm_on_close": true
+  },
+  "terminal": {
+    "font_size": 14,
+    "font_family": "molf Mono",
+    "scrollback_lines": 10000,
+    "option_as_meta": false
+  },
+  "plugins": {}
+}

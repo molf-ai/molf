@@ -1,0 +1,6 @@
+[workspace]
+resolver = "2"
+members = ["state_model", "v0_empty", "v1_json_fsync", "v2_json_plain", "v3_redb", "v4_sqlite", "v5_debounced"]
+
+[profile.release]
+strip = true

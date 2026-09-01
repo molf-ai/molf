@@ -1,0 +1,29 @@
+=== base ===
+cargo_tree_unique_crates: 1 (tree lines: 1)
+build_seconds: 1.7
+binary_bytes: 288336
+    Finished `release` profile [optimized] target(s) in 1.73s
+Plugin is not responding
+
+=== ri18n ===
+cargo_tree_unique_crates: 78 (tree lines: 109)
+build_seconds: 7.4
+binary_bytes: 328592
+    Finished `release` profile [optimized] target(s) in 7.35s
+Plugin is not responding
+
+=== embed ===
+cargo_tree_unique_crates: 86 (tree lines: 136)
+build_seconds: 7.1
+binary_bytes: 495992
+    Finished `release` profile [optimized] target(s) in 7.12s
+Plugin is not responding
+
+=== ftmpl ===
+cargo_tree_unique_crates: 58 (tree lines: 84)
+build_seconds: 6.3
+binary_bytes: 491424
+    Finished `release` profile [optimized] target(s) in 6.28s
+Plugin is not responding
+
+DONE

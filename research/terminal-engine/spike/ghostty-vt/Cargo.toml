@@ -1,0 +1,10 @@
+[package]
+name = "ghostty-vt"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Hand-written FFI over libghostty-vt, shared by the benchmark and the GPUI
+# demo. Kept apart from both so neither drags the other's dependencies: the
+# window does not need alacritty, and the benchmark does not need GPUI.
+[dependencies]

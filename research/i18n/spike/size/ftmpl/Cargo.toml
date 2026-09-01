@@ -1,0 +1,13 @@
+[package]
+name = "ftmpl"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+fluent-templates = "0.13"
+
+[profile.release]
+strip = true
+lto = true
+opt-level = "z"
+panic = "abort"

@@ -1,0 +1,6 @@
+# Корпуса пересобираются make_corpus.sh из клонов в references/ — десятки
+# мегабайт в репозитории ради этого держать незачем.
+corpus/
+target/
+vt-out*/
+bench/target/

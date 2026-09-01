@@ -3,3 +3,16 @@
 references/
 
 /target
+
+# Артефакты сборки спайков: cargo, готовая libghostty-vt, кеши zig и nix.
+target/
+vt-out*/
+.cache/
+.direnv/
+result
+*.cwasm
+# Снимки экранов сессий и сокеты, которые приложение пишет при запуске.
+*.snap
+*.sock
+# Полный лог предупреждений xgettext из research/i18n — 400 КБ шума.
+research/i18n/spike/xg_err.txt

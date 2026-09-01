@@ -1,0 +1,8 @@
+[package]
+name = "v5_debounced"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+state_model = { path = "../state_model", features = ["json"] }
+serde_json = "1"

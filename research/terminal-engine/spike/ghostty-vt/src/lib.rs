@@ -1,0 +1,547 @@
+//! libghostty-vt behind hand-written declarations.
+//!
+//! Deliberately not bindgen: the point of the spike is to find out how much of
+//! the C API a terminal host actually touches. Twenty-five functions is the
+//! answer — fifteen to run and snapshot a terminal, ten more to read the grid
+//! for a renderer — and a generated 177 KB `bindings.rs` (what paneflow
+//! carries) would have hidden that.
+
+#![allow(non_camel_case_types)]
+
+use std::ffi::c_void;
+use std::os::raw::c_int;
+
+pub type Terminal = *mut c_void;
+pub type Formatter = *mut c_void;
+pub type Decoder = *mut c_void;
+pub type Result_ = c_int;
+
+pub const SUCCESS: Result_ = 0;
+
+// GhosttyTerminalOption
+const OPT_SCROLLBACK_MAX_LINES: c_int = 28;
+const OPT_SCROLLBACK_MAX_BYTES: c_int = 27;
+const OPT_CONTINUATION_MAX_BYTES: c_int = 31;
+
+// GhosttyTerminalData
+const DATA_SCROLLBACK_ROWS: c_int = 15;
+const DATA_TOTAL_ROWS: c_int = 14;
+
+// GhosttyTerminalCompressionMode
+const COMPRESSION_FULL: c_int = 1;
+
+#[repr(C)]
+#[derive(Default)]
+struct ScreenExtra {
+    size: usize,
+    cursor: bool,
+    style: bool,
+    hyperlink: bool,
+    protection: bool,
+    kitty_keyboard: bool,
+    charsets: bool,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct TerminalExtra {
+    size: usize,
+    palette: bool,
+    modes: bool,
+    scrolling_region: bool,
+    tabstops: bool,
+    pwd: bool,
+    keyboard: bool,
+    screen: ScreenExtra,
+}
+
+#[repr(C)]
+struct FormatterOptions {
+    size: usize,
+    emit: c_int,
+    unwrap: bool,
+    trim: bool,
+    extra: TerminalExtra,
+    selection: *const c_void,
+}
+
+unsafe extern "C" {
+    fn ghostty_terminal_new(
+        allocator: *const c_void,
+        terminal: *mut Terminal,
+        cols: u16,
+        rows: u16,
+    ) -> Result_;
+    fn ghostty_terminal_free(terminal: Terminal);
+    fn ghostty_terminal_set(terminal: Terminal, option: c_int, value: *const c_void) -> Result_;
+    fn ghostty_terminal_get(terminal: Terminal, data: c_int, out: *mut c_void) -> Result_;
+    fn ghostty_terminal_vt_write(terminal: Terminal, data: *const u8, len: usize);
+    fn ghostty_terminal_resize(
+        terminal: Terminal,
+        cols: u16,
+        rows: u16,
+        cell_width_px: u32,
+        cell_height_px: u32,
+    ) -> Result_;
+    fn ghostty_terminal_compress(
+        terminal: Terminal,
+        mode: c_int,
+        out_result: *mut c_int,
+    ) -> Result_;
+
+    fn ghostty_snapshot_encode_alloc(
+        terminal: Terminal,
+        allocator: *const c_void,
+        out_ptr: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> Result_;
+    fn ghostty_snapshot_decoder_new_buf(
+        allocator: *const c_void,
+        decoder: *mut Decoder,
+        ptr: *const u8,
+        len: usize,
+    ) -> Result_;
+    fn ghostty_snapshot_decoder_decode(decoder: Decoder, terminal: *mut Terminal) -> Result_;
+    fn ghostty_snapshot_decoder_free(decoder: Decoder);
+
+    fn ghostty_formatter_terminal_new(
+        allocator: *const c_void,
+        formatter: *mut Formatter,
+        terminal: Terminal,
+        options: FormatterOptions,
+    ) -> Result_;
+    fn ghostty_formatter_format_alloc(
+        formatter: Formatter,
+        allocator: *const c_void,
+        out_ptr: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> Result_;
+    fn ghostty_formatter_free(formatter: Formatter);
+
+    fn ghostty_free(allocator: *const c_void, ptr: *mut u8, len: usize);
+}
+
+pub struct Term {
+    raw: Terminal,
+}
+
+impl Term {
+    pub fn new(cols: u16, rows: u16, scrollback_lines: usize) -> Self {
+        let mut raw: Terminal = std::ptr::null_mut();
+        let rc = unsafe { ghostty_terminal_new(std::ptr::null(), &mut raw, cols, rows) };
+        assert_eq!(rc, SUCCESS, "ghostty_terminal_new");
+
+        // Both limits are live by default; the byte limit would cut history
+        // long before the line limit we are comparing against, so it is lifted
+        // and only the line limit stays.
+        let lines = scrollback_lines;
+        let rc = unsafe {
+            ghostty_terminal_set(
+                raw,
+                OPT_SCROLLBACK_MAX_LINES,
+                &lines as *const usize as *const c_void,
+            )
+        };
+        assert_eq!(rc, SUCCESS, "set scrollback lines");
+        let rc =
+            unsafe { ghostty_terminal_set(raw, OPT_SCROLLBACK_MAX_BYTES, std::ptr::null()) };
+        assert_eq!(rc, SUCCESS, "clear scrollback bytes");
+
+        Self { raw }
+    }
+
+    pub fn feed(&mut self, data: &[u8]) {
+        unsafe { ghostty_terminal_vt_write(self.raw, data.as_ptr(), data.len()) };
+    }
+
+    /// Without this a snapshot taken mid-sequence is refused: the engine only
+    /// keeps the parser's unfinished input if it was told to before that input
+    /// arrived. This is the whole difference between "detach when the output
+    /// happens to be idle" and "detach at any byte".
+    pub fn track_continuation(&mut self, max_bytes: usize) {
+        let value = max_bytes;
+        let rc = unsafe {
+            ghostty_terminal_set(
+                self.raw,
+                OPT_CONTINUATION_MAX_BYTES,
+                &value as *const usize as *const c_void,
+            )
+        };
+        assert_eq!(rc, SUCCESS, "set continuation max bytes");
+    }
+
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        let rc = unsafe { ghostty_terminal_resize(self.raw, cols, rows, 8, 16) };
+        assert_eq!(rc, SUCCESS, "ghostty_terminal_resize");
+    }
+
+    pub fn scrollback_rows(&self) -> usize {
+        let mut out: usize = 0;
+        let rc = unsafe {
+            ghostty_terminal_get(
+                self.raw,
+                DATA_SCROLLBACK_ROWS,
+                &mut out as *mut usize as *mut c_void,
+            )
+        };
+        assert_eq!(rc, SUCCESS, "scrollback rows");
+        out
+    }
+
+    pub fn total_rows(&self) -> usize {
+        let mut out: usize = 0;
+        let rc = unsafe {
+            ghostty_terminal_get(
+                self.raw,
+                DATA_TOTAL_ROWS,
+                &mut out as *mut usize as *mut c_void,
+            )
+        };
+        assert_eq!(rc, SUCCESS, "total rows");
+        out
+    }
+
+    /// LZ4-compress every cold history page. Returns the scheduling result.
+    pub fn compress(&mut self) -> c_int {
+        let mut result: c_int = 0;
+        let rc = unsafe { ghostty_terminal_compress(self.raw, COMPRESSION_FULL, &mut result) };
+        assert_eq!(rc, SUCCESS, "ghostty_terminal_compress");
+        result
+    }
+
+    pub fn snapshot(&self) -> Vec<u8> {
+        let mut ptr: *mut u8 = std::ptr::null_mut();
+        let mut len: usize = 0;
+        let rc =
+            unsafe { ghostty_snapshot_encode_alloc(self.raw, std::ptr::null(), &mut ptr, &mut len) };
+        assert_eq!(rc, SUCCESS, "ghostty_snapshot_encode_alloc");
+        let out = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
+        unsafe { ghostty_free(std::ptr::null(), ptr, len) };
+        out
+    }
+
+    pub fn restore(bytes: &[u8]) -> Self {
+        let mut decoder: Decoder = std::ptr::null_mut();
+        let rc = unsafe {
+            ghostty_snapshot_decoder_new_buf(
+                std::ptr::null(),
+                &mut decoder,
+                bytes.as_ptr(),
+                bytes.len(),
+            )
+        };
+        assert_eq!(rc, SUCCESS, "ghostty_snapshot_decoder_new_buf");
+        let mut raw: Terminal = std::ptr::null_mut();
+        let rc = unsafe { ghostty_snapshot_decoder_decode(decoder, &mut raw) };
+        assert_eq!(rc, SUCCESS, "ghostty_snapshot_decoder_decode");
+        unsafe { ghostty_snapshot_decoder_free(decoder) };
+        Self { raw }
+    }
+
+    /// Plain-text dump of the active screen, used to cross-check the engines.
+    pub fn dump(&self) -> String {
+        self.format(0, false)
+    }
+
+    /// The same screen as VT sequences: colors, styles and hyperlinks included.
+    /// This is what a remote client could be handed to reproduce the screen
+    /// without knowing anything about the engine.
+    pub fn dump_vt(&self) -> String {
+        self.format(1, true)
+    }
+
+    fn format(&self, emit: c_int, extras: bool) -> String {
+        let options = FormatterOptions {
+            size: std::mem::size_of::<FormatterOptions>(),
+            emit,
+            unwrap: false,
+            trim: false,
+            extra: TerminalExtra {
+                size: std::mem::size_of::<TerminalExtra>(),
+                palette: extras,
+                modes: extras,
+                scrolling_region: extras,
+                tabstops: extras,
+                pwd: extras,
+                keyboard: extras,
+                screen: ScreenExtra {
+                    size: std::mem::size_of::<ScreenExtra>(),
+                    cursor: extras,
+                    style: extras,
+                    hyperlink: extras,
+                    protection: extras,
+                    kitty_keyboard: extras,
+                    charsets: extras,
+                },
+            },
+            selection: std::ptr::null(),
+        };
+        let mut formatter: Formatter = std::ptr::null_mut();
+        let rc = unsafe {
+            ghostty_formatter_terminal_new(
+                std::ptr::null(),
+                &mut formatter,
+                self.raw,
+                options,
+            )
+        };
+        assert_eq!(rc, SUCCESS, "ghostty_formatter_terminal_new");
+
+        let mut ptr: *mut u8 = std::ptr::null_mut();
+        let mut len: usize = 0;
+        let rc =
+            unsafe { ghostty_formatter_format_alloc(formatter, std::ptr::null(), &mut ptr, &mut len) };
+        assert_eq!(rc, SUCCESS, "ghostty_formatter_format_alloc");
+        let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) }).into_owned();
+        unsafe {
+            ghostty_free(std::ptr::null(), ptr, len);
+            ghostty_formatter_free(formatter);
+        }
+        text
+    }
+}
+
+// The handle is an opaque pointer, so Rust refuses to move it across threads
+// on its own. libghostty-vt documents the terminal as not thread-safe and puts
+// the duty of serialising access on the caller — a Mutex does exactly that,
+// and this is the assertion that we are the caller who took that duty. Note
+// what is *not* claimed: no Sync, so two threads still cannot read it at once.
+unsafe impl Send for Term {}
+
+impl Term {
+    /// For the renderer, which needs the handle but must not own it.
+    pub fn raw(&self) -> Terminal {
+        self.raw
+    }
+}
+
+impl Drop for Term {
+    fn drop(&mut self) {
+        unsafe { ghostty_terminal_free(self.raw) };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reading the grid for a renderer.
+//
+// The renderer never touches the terminal itself: it updates a render state
+// from it (that call is the only one needing the terminal lock), then walks
+// rows and cells off that snapshot.
+// ---------------------------------------------------------------------------
+
+pub type RenderState = *mut c_void;
+pub type RowIterator = *mut c_void;
+pub type RowCells = *mut c_void;
+
+// GhosttyRenderStateData
+const RS_DATA_ROW_ITERATOR: c_int = 4;
+const RS_DATA_COLOR_BACKGROUND: c_int = 5;
+const RS_DATA_COLOR_FOREGROUND: c_int = 6;
+const RS_DATA_CURSOR_VISIBLE: c_int = 11;
+const RS_DATA_CURSOR_VIEWPORT_HAS_VALUE: c_int = 14;
+const RS_DATA_CURSOR_VIEWPORT_X: c_int = 15;
+const RS_DATA_CURSOR_VIEWPORT_Y: c_int = 16;
+
+// GhosttyRenderStateRowData
+const ROW_DATA_CELLS: c_int = 3;
+
+// GhosttyRenderStateRowCellsData
+const CELLS_DATA_BG_COLOR: c_int = 5;
+const CELLS_DATA_FG_COLOR: c_int = 6;
+const CELLS_DATA_GRAPHEMES_UTF8: c_int = 9;
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+#[repr(C)]
+struct Buffer {
+    ptr: *mut u8,
+    cap: usize,
+    len: usize,
+}
+
+unsafe extern "C" {
+    fn ghostty_render_state_new(allocator: *const c_void, state: *mut RenderState) -> Result_;
+    fn ghostty_render_state_free(state: RenderState);
+    fn ghostty_render_state_update(state: RenderState, terminal: Terminal) -> Result_;
+    fn ghostty_render_state_get(state: RenderState, data: c_int, out: *mut c_void) -> Result_;
+    fn ghostty_render_state_row_iterator_new(
+        allocator: *const c_void,
+        out_iterator: *mut RowIterator,
+    ) -> Result_;
+    fn ghostty_render_state_row_iterator_free(iterator: RowIterator);
+    fn ghostty_render_state_row_iterator_next(iterator: RowIterator) -> bool;
+    fn ghostty_render_state_row_get(iterator: RowIterator, data: c_int, out: *mut c_void)
+        -> Result_;
+    fn ghostty_render_state_row_cells_new(
+        allocator: *const c_void,
+        out_cells: *mut RowCells,
+    ) -> Result_;
+    fn ghostty_render_state_row_cells_next(cells: RowCells) -> bool;
+    fn ghostty_render_state_row_cells_get(cells: RowCells, data: c_int, out: *mut c_void)
+        -> Result_;
+    fn ghostty_render_state_row_cells_free(cells: RowCells);
+}
+
+/// One run of cells that share colors — what a renderer actually wants, since
+/// drawing 80 separate one-character elements per row is how a terminal ends
+/// up slower than the program printing into it.
+#[derive(Clone, Debug)]
+pub struct Span {
+    pub text: String,
+    pub fg: Option<Rgb>,
+    pub bg: Option<Rgb>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Frame {
+    pub rows: Vec<Vec<Span>>,
+    pub fg: Rgb,
+    pub bg: Rgb,
+    pub cursor: Option<(u16, u16)>,
+}
+
+pub struct Renderer {
+    state: RenderState,
+    iterator: RowIterator,
+    cells: RowCells,
+}
+
+impl Renderer {
+    pub fn new() -> Self {
+        let mut state: RenderState = std::ptr::null_mut();
+        let rc = unsafe { ghostty_render_state_new(std::ptr::null(), &mut state) };
+        assert_eq!(rc, SUCCESS, "ghostty_render_state_new");
+        let mut iterator: RowIterator = std::ptr::null_mut();
+        let rc = unsafe { ghostty_render_state_row_iterator_new(std::ptr::null(), &mut iterator) };
+        assert_eq!(rc, SUCCESS, "row_iterator_new");
+        let mut cells: RowCells = std::ptr::null_mut();
+        let rc = unsafe { ghostty_render_state_row_cells_new(std::ptr::null(), &mut cells) };
+        assert_eq!(rc, SUCCESS, "row_cells_new");
+        Self { state, iterator, cells }
+    }
+
+    /// Consumes the terminal's dirty state. Everything after this call reads
+    /// the render state, not the terminal — which is what lets the terminal
+    /// lock be released immediately.
+    pub fn update(&mut self, term: &Term) {
+        let rc = unsafe { ghostty_render_state_update(self.state, term.raw()) };
+        assert_eq!(rc, SUCCESS, "render_state_update");
+    }
+
+    pub fn frame(&mut self) -> Frame {
+        let mut frame = Frame::default();
+        unsafe {
+            ghostty_render_state_get(
+                self.state,
+                RS_DATA_COLOR_FOREGROUND,
+                &mut frame.fg as *mut Rgb as *mut c_void,
+            );
+            ghostty_render_state_get(
+                self.state,
+                RS_DATA_COLOR_BACKGROUND,
+                &mut frame.bg as *mut Rgb as *mut c_void,
+            );
+
+            let mut visible = false;
+            let mut has_pos = false;
+            ghostty_render_state_get(
+                self.state,
+                RS_DATA_CURSOR_VISIBLE,
+                &mut visible as *mut bool as *mut c_void,
+            );
+            ghostty_render_state_get(
+                self.state,
+                RS_DATA_CURSOR_VIEWPORT_HAS_VALUE,
+                &mut has_pos as *mut bool as *mut c_void,
+            );
+            if visible && has_pos {
+                let (mut x, mut y): (u16, u16) = (0, 0);
+                ghostty_render_state_get(
+                    self.state,
+                    RS_DATA_CURSOR_VIEWPORT_X,
+                    &mut x as *mut u16 as *mut c_void,
+                );
+                ghostty_render_state_get(
+                    self.state,
+                    RS_DATA_CURSOR_VIEWPORT_Y,
+                    &mut y as *mut u16 as *mut c_void,
+                );
+                frame.cursor = Some((x, y));
+            }
+
+            // The handle is passed by address, not by value: the call fills
+            // in a pre-allocated iterator rather than taking ownership of one
+            // (example/c-vt-render does the same).
+            let rc = ghostty_render_state_get(
+                self.state,
+                RS_DATA_ROW_ITERATOR,
+                &mut self.iterator as *mut RowIterator as *mut c_void,
+            );
+            assert_eq!(rc, SUCCESS, "row iterator");
+
+            let mut utf8 = [0u8; 32];
+            while ghostty_render_state_row_iterator_next(self.iterator) {
+                let rc = ghostty_render_state_row_get(
+                    self.iterator,
+                    ROW_DATA_CELLS,
+                    &mut self.cells as *mut RowCells as *mut c_void,
+                );
+                assert_eq!(rc, SUCCESS, "row cells");
+
+                let mut spans: Vec<Span> = Vec::new();
+                while ghostty_render_state_row_cells_next(self.cells) {
+                    let mut fg = Rgb::default();
+                    let fg = (ghostty_render_state_row_cells_get(
+                        self.cells,
+                        CELLS_DATA_FG_COLOR,
+                        &mut fg as *mut Rgb as *mut c_void,
+                    ) == SUCCESS)
+                        .then_some(fg);
+                    let mut bg = Rgb::default();
+                    let bg = (ghostty_render_state_row_cells_get(
+                        self.cells,
+                        CELLS_DATA_BG_COLOR,
+                        &mut bg as *mut Rgb as *mut c_void,
+                    ) == SUCCESS)
+                        .then_some(bg);
+
+                    let mut buffer = Buffer { ptr: utf8.as_mut_ptr(), cap: utf8.len(), len: 0 };
+                    let rc = ghostty_render_state_row_cells_get(
+                        self.cells,
+                        CELLS_DATA_GRAPHEMES_UTF8,
+                        &mut buffer as *mut Buffer as *mut c_void,
+                    );
+                    // An empty cell is not an error: it is a space.
+                    let text = if rc == SUCCESS && buffer.len > 0 {
+                        String::from_utf8_lossy(&utf8[..buffer.len]).into_owned()
+                    } else {
+                        " ".to_string()
+                    };
+
+                    match spans.last_mut() {
+                        Some(last) if last.fg == fg && last.bg == bg => last.text.push_str(&text),
+                        _ => spans.push(Span { text, fg, bg }),
+                    }
+                }
+                frame.rows.push(spans);
+            }
+        }
+        frame
+    }
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        unsafe {
+            ghostty_render_state_row_cells_free(self.cells);
+            ghostty_render_state_row_iterator_free(self.iterator);
+            ghostty_render_state_free(self.state);
+        }
+    }
+}

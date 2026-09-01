@@ -1,0 +1,24 @@
+[package]
+name = "molf-settings"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+schemars = "1"
+anyhow = "1"
+# One crate covers both jobs: lenient parsing that keeps byte ranges (so an
+# error knows its line) and a CST that can edit the file without losing the
+# user's comments. Zed needs `serde_json_lenient` plus tree-sitter for the same
+# pair.
+jsonc-parser = { version = "0.33", features = ["serde", "serde_json", "cst"] }
+# Turns "invalid type: string" into "window.padding: invalid type" — the path
+# is what lets a single bad key be dropped instead of the whole section.
+serde_path_to_error = "0.1"
+notify = "8"
+notify-debouncer-full = "0.7"
+
+[dev-dependencies]
+tempfile = "3"

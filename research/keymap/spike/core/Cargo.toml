@@ -1,0 +1,21 @@
+[package]
+name = "molf-keymap"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+anyhow.workspace = true
+# JSONC without a parser of our own. Chosen over `serde_json_lenient` (what Zed
+# reads keymaps with) because it keeps byte ranges: an error can say *where*,
+# which is the one thing Zed's keymap loader gave up on.
+# `cst` is what lets a rebind from the settings screen leave the user's file
+# looking like the user's file: comments, order and indentation survive.
+jsonc-parser = { version = "0.33", features = ["serde", "serde_json", "cst"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

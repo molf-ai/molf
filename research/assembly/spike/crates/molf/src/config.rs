@@ -1,0 +1,131 @@
+//! Settings and keymaps: where the files are, what is in them, and the typed
+//! sections the rest of the application reads. All of it sits on the crates
+//! carried over from research/settings and research/keymap.
+
+use std::path::{Path, PathBuf};
+
+use gpui::App;
+use molf_keymap::{Commands, Keymaps, Layer as KeyLayer, Platform};
+use molf_model::DockSide;
+use molf_settings::{Layer, Settings};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+const DEFAULTS: &str = include_str!("../config/default.json");
+const KEYMAP_DEFAULT: &str = include_str!("../keymaps/default.json");
+const KEYMAP_LINUX: &str = include_str!("../keymaps/default-linux.json");
+const KEYMAP_MACOS: &str = include_str!("../keymaps/default-macos.json");
+
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub config_dir: PathBuf,
+    pub state_dir: PathBuf,
+}
+
+impl Paths {
+    /// `--config-dir` / `--state-dir` win; otherwise XDG, otherwise `~`.
+    pub fn from_args(args: &[String]) -> Self {
+        let value = |name: &str| {
+            args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(PathBuf::from)
+        };
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+        let config_dir = value("--config-dir").unwrap_or_else(|| {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".config"))
+                .join("molf")
+        });
+        let state_dir = value("--state-dir").unwrap_or_else(|| {
+            std::env::var_os("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".local/state"))
+                .join("molf")
+        });
+        Self { config_dir, state_dir }
+    }
+
+    pub fn settings(&self) -> PathBuf {
+        self.config_dir.join("settings.json")
+    }
+
+    pub fn keymap(&self) -> PathBuf {
+        self.config_dir.join("keymap.json")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct TerminalSettings {
+    pub font_family: String,
+    pub font_size: f32,
+    pub scrollback: usize,
+}
+
+impl Default for TerminalSettings {
+    fn default() -> Self {
+        Self { font_family: crate::fonts::MONO_FAMILY.to_string(), font_size: 13.0, scrollback: 10_000 }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct DockSettings {
+    pub projects: DockSide,
+    pub git: DockSide,
+}
+
+impl Default for DockSettings {
+    fn default() -> Self {
+        Self { projects: DockSide::Left, git: DockSide::Right }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub terminal: TerminalSettings,
+    pub docks: DockSettings,
+    pub problems: Vec<String>,
+}
+
+pub fn load(paths: &Paths) -> Config {
+    let user = std::fs::read_to_string(paths.settings()).unwrap_or_default();
+    let mut settings = Settings::load(&[(Layer::Default, DEFAULTS), (Layer::User, user.as_str())]);
+    let terminal: TerminalSettings = settings.section("terminal");
+    let docks: DockSettings = settings.section("docks");
+    let problems = settings.problems().iter().map(|p| p.to_string()).collect();
+    Config { terminal, docks, problems }
+}
+
+/// Where a panel lives is a preference: it goes to the user's file, edited in
+/// place so their comments survive (research/settings, `edit.rs`).
+pub fn write_dock(paths: &Paths, panel: &str, side: DockSide) -> anyhow::Result<()> {
+    let path = paths.settings();
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let side = serde_json::to_value(side)?;
+    let updated = molf_settings::edit::set(&text, &format!("docks.{panel}"), side)?;
+    std::fs::create_dir_all(paths.config_dir.as_path())?;
+    std::fs::write(&path, updated)?;
+    Ok(())
+}
+
+/// Bind the keys: shipped defaults, the platform's, the user's. Returns the
+/// problems, each with a line, for the status bar.
+pub fn apply_keymap(cx: &mut App, paths: &Paths) -> Vec<String> {
+    let commands = Commands::from_app(cx);
+    let user = std::fs::read_to_string(paths.keymap()).unwrap_or_default();
+    let platform = match Platform::current() {
+        Platform::Macos => KEYMAP_MACOS,
+        _ => KEYMAP_LINUX,
+    };
+    // A missing user file is not a broken one: it simply contributes nothing.
+    let mut layers = vec![(KeyLayer::Default, KEYMAP_DEFAULT), (KeyLayer::Platform, platform)];
+    if !user.trim().is_empty() {
+        layers.push((KeyLayer::User, user.as_str()));
+    }
+    let keymaps = Keymaps::apply(cx, &commands, &layers);
+    keymaps.problems.iter().map(|p| format!("keymap {p}")).collect()
+}
+
+pub fn ensure_dir(path: &Path) {
+    let _ = std::fs::create_dir_all(path);
+}

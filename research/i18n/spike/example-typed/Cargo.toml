@@ -1,0 +1,17 @@
+[package]
+name = "molf-i18n-typed"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fluent-typed = "0.9"
+
+[build-dependencies]
+fluent-typed = { version = "0.9", features = ["build"] }
+
+[profile.release]
+strip = true
+lto = true
+opt-level = "z"
+panic = "abort"

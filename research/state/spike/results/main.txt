@@ -1,0 +1,56 @@
+===== v1_json_fsync =====
+write_latency n=1000 p50=4772.8 p90=5482.0 p99=8740.4 max=14571.1 (us)
+disk after 1000 writes:
+30884	data/main-v1_json_fsync
+   30884 state.json
+startup_open_read n=50 p50=35.9 p90=43.8 p99=118.0 max=118.0 (us)
+startup_last_gen 1000
+throughput writes=571 secs=3.001 wps=190.2
+===== v2_json_plain =====
+write_latency n=1000 p50=60.8 p90=79.6 p99=180.7 max=849.0 (us)
+disk after 1000 writes:
+30884	data/main-v2_json_plain
+   30884 state.json
+startup_open_read n=50 p50=43.4 p90=49.0 p99=92.6 max=92.6 (us)
+startup_last_gen 1000
+throughput writes=38795 secs=3.000 wps=12931.4
+===== v3_redb =====
+write_latency n=1000 p50=705.1 p90=1302.0 p99=1739.5 max=4622.1 (us)
+disk after 1000 writes:
+131072	data/main-v3_redb
+   131072 state.redb
+startup_open_read n=50 p50=679.5 p90=736.6 p99=1807.8 max=1807.8 (us)
+startup_last_gen 1000
+throughput writes=3598 secs=3.000 wps=1199.2
+===== v4_sqlite =====
+write_latency n=1000 p50=151.9 p90=219.0 p99=5849.1 max=7349.3 (us)
+disk after 1000 writes:
+73728	data/main-v4_sqlite
+   73728 state.sqlite
+startup_open_read n=50 p50=251.1 p90=325.3 p99=669.4 max=669.4 (us)
+startup_last_gen 1000
+throughput writes=9649 secs=3.000 wps=3216.3
+== in-operation disk size (writer runs ~3s, then SIGKILL, files left as-is) ==
+-- v3_redb (writes completed: 3233)
+   249856 state.redb
+-- v4_sqlite (writes completed: 9366)
+   73728 state.sqlite
+   32768 state.sqlite-shm
+   4152992 state.sqlite-wal
+-- v1_json_fsync (writes completed: 609)
+   30879 state.json
+   30889 state.json.tmp
+-- v2_json_plain (writes completed: 45237)
+   30893 state.json
+== fsync cost ==
+fsync_small_file n=1000 p50=2555.8 p90=2828.8 p99=3084.2 max=4294.0 (us)
+== disk size right after ~1000 writes, process killed (files as-is) ==
+-- v3_redb (writes completed: 1020)
+   249856 state.redb
+-- v4_sqlite (writes completed: 1032)
+   73728 state.sqlite
+   32768 state.sqlite-shm
+   4152992 state.sqlite-wal
+sync_all_after_append n=1000 p50=2545.2 p90=2854.4 p99=3073.8 max=4647.0 (us)
+sync_all_inplace n=1000 p50=2546.2 p90=2854.5 p99=3105.2 max=3894.9 (us)
+sync_data_inplace n=1000 p50=598.3 p90=1310.6 p99=1398.4 max=5393.2 (us)

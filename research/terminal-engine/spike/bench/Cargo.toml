@@ -1,0 +1,21 @@
+[package]
+name = "engine-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# One host, two engines, one corpus. Anything that differs between the runs
+# other than the engine itself would make the numbers meaningless, so parsing,
+# timing and reporting all live here and the engines only expose feed/resize/
+# snapshot/dump.
+[dependencies]
+alacritty_terminal = "0.26.0"
+serde_json = "1"
+postcard = { version = "1", features = ["alloc"] }
+avt = "0.18"
+libc = "0.2"
+ghostty-vt = { path = "../ghostty-vt" }
+
+[profile.release]
+debug = false
+lto = "thin"

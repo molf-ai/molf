@@ -1,0 +1,34 @@
+package molf:settings@0.1.0;
+
+/// What a plugin may ask the host about its own settings.
+///
+/// The path is relative to the plugin's own section: a plugin asks for
+/// `"remote"`, never for `"plugins.scm.remote"`. It cannot name another
+/// plugin's section, and it cannot see the host's — not by a permission check,
+/// but because there is no way to spell it.
+interface config {
+    /// Typed readers, one per kind. They exist instead of a single JSON
+    /// getter for a measured reason: a plugin that has to parse JSON carries a
+    /// parser, and that parser costs 32 КБ of the artefact (measurements.md).
+    /// With these, a plugin that only reads a few flags carries nothing.
+    get-string: func(path: string) -> option<string>;
+    get-bool: func(path: string) -> option<bool>;
+    get-number: func(path: string) -> option<f64>;
+
+    /// The escape hatch for structured settings — a list, a nested object.
+    /// Returns JSON text, and the plugin brings its own parser. Kept because
+    /// forbidding structure would push plugin authors into encoding lists in
+    /// comma-separated strings, which is worse than 32 КБ.
+    get-json: func(path: string) -> option<string>;
+}
+
+world plugin {
+    import config;
+
+    /// Push: the host hands the whole section over when it changes. Returns
+    /// what the plugin made of it, so a test can see the value arrived.
+    export configure: func(section: string) -> string;
+
+    /// Pull: the plugin asks for one key when it needs it.
+    export describe: func() -> string;
+}

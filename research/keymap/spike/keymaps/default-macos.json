@@ -1,0 +1,15 @@
+// macOS defaults. `cmd` is free inside a terminal — no pty carries it — so the
+// application lives there, and the chords follow what iTerm2 and Terminal.app
+// taught people rather than translating the Linux ones modifier for modifier.
+[
+  {
+    "bindings": {
+      "cmd-t": "workspace::NewTerminal",
+      "cmd-w": "workspace::CloseTab",
+      "cmd-p": "workspace::CommandPalette",
+      // iTerm2's split chords, which is what a mac user's hands already know.
+      "cmd-d": "workspace::SplitRight",
+      "cmd-shift-d": "workspace::SplitDown"
+    }
+  }
+]

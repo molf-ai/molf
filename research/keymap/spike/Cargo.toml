@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+# Same pin as the other spikes: GPUI moves fast and the whole point of these
+# measurements is that they can be repeated against a known revision.
+gpui = { version = "0.2.2", git = "https://github.com/zed-industries/zed", rev = "f66ed399cdde86092af8af3dc7b418abf45f37f8" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "f66ed399cdde86092af8af3dc7b418abf45f37f8", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+molf-keymap = { path = "core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+anyhow = "1"
+
+[profile.release]
+debug = 1

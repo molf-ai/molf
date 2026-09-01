@@ -1,0 +1,15 @@
+// Defaults shipped inside the binary. Never read from disk, so never broken.
+{
+  "terminal": {
+    // Both families travel inside the binary (D2); any other name falls back to them.
+    "font_family": "Lilex",
+    "font_size": 13,
+    "scrollback": 10000
+  },
+  // Where each panel lives. A panel moved from the interface rewrites the
+  // user's file, not this one.
+  "docks": {
+    "projects": "left",
+    "git": "right"
+  }
+}

@@ -1,0 +1,17 @@
+// The file a person owns. Comments included, because a setting with nowhere to
+// write down "why" is a setting nobody remembers changing.
+{
+  "$schema": "molf://schemas/settings",
+
+  "terminal": {
+    // Bigger on this monitor.
+    "font_size": 16
+  },
+
+  "plugins": {
+    "scm": {
+      "auto_fetch": true,
+      "remote": "upstream"
+    }
+  }
+}

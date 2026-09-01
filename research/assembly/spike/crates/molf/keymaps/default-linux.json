@@ -1,0 +1,25 @@
+// Linux and Windows defaults. `ctrl` alone belongs to whatever runs in the pty,
+// so the application takes `ctrl-shift` — the same zone GNOME Terminal, Tilix,
+// Alacritty and Ghostty already use (D6).
+[
+  {
+    "bindings": {
+      "ctrl-shift-t": "workspace::NewTerminal",
+      "ctrl-shift-w": "workspace::CloseTab",
+      "ctrl-shift-p": "workspace::CommandPalette",
+      "ctrl-shift-d": "workspace::SplitRight",
+      "ctrl-shift-e": "workspace::SplitDown",
+      "ctrl-shift-left": "workspace::FocusLeft",
+      "ctrl-shift-right": "workspace::FocusRight",
+      "ctrl-shift-up": "workspace::FocusUp",
+      "ctrl-shift-down": "workspace::FocusDown",
+      "ctrl-shift-pageup": "workspace::MoveTabLeft",
+      "ctrl-shift-pagedown": "workspace::MoveTabRight",
+      "ctrl-shift-n": "workspace::DetachTab",
+      "ctrl-shift-b": "workspace::ToggleProjects",
+      "ctrl-shift-g": "workspace::ToggleGit",
+      "ctrl-shift-j": "workspace::ToggleBottomDock",
+      "ctrl-shift-q": "workspace::Quit"
+    }
+  }
+]

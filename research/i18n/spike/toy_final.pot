@@ -1,0 +1,31 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-08-31 23:05+0300\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=CHARSET\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: /tmp/claude-1000/-home-volandevovan-workspace-personal-projects-molf/934a1f19-c675-4af4-ab45-7c5d28adaf20/scratchpad/i18n-bench/xg/src/main.rs:8
+msgid "Plugin is not responding"
+msgstr ""
+
+#: /tmp/claude-1000/-home-volandevovan-workspace-personal-projects-molf/934a1f19-c675-4af4-ab45-7c5d28adaf20/scratchpad/i18n-bench/xg/src/main.rs:9
+#, rust-format
+msgid "plugin restarted ({count})"
+msgstr ""
+
+#: /tmp/claude-1000/-home-volandevovan-workspace-personal-projects-molf/934a1f19-c675-4af4-ab45-7c5d28adaf20/scratchpad/i18n-bench/xg/src/main.rs:10
+msgid "Source Control"
+msgstr ""

@@ -1,0 +1,7 @@
+{
+  "id": "scm",
+  "commands": [
+    { "id": "commit", "title": "Commit staged changes", "key": "ctrl-alt-c", "context": "Workspace" },
+    { "id": "refresh", "title": "Refresh source control" }
+  ]
+}

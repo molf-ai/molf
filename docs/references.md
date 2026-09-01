@@ -29,7 +29,11 @@ molf: у нас другой план — минимальное ядро и п�
 | Архитектура GPUI-приложения с терминалом | `references/paneflow/ARCHITECTURE.md` |
 | Раскладка панелей, N-арное дерево | `references/paneflow/src-app/src/layout/` |
 | Перехват агентских CLI, хуки состояния | `references/paneflow/crates/paneflow-{shim,ai-hook}/` |
-| Движок терминала | `references/alacritty/alacritty_terminal/`, `references/ghostty/src/terminal/` |
+| Движок терминала | `references/alacritty/alacritty_terminal/`, `references/ghostty/src/terminal/`; выбран `libghostty-vt`, см. [D13](decisions.md#d13--движок-терминала--libghostty-vt-вендоренный-и-собираемый-zigом) |
+| C API libghostty-vt и рабочие примеры к нему | `references/ghostty/include/ghostty/vt/`, `references/ghostty/example/c-vt-*` |
+| Отрисовка терминала на GPUI | `references/paneflow/src-app/src/terminal/element/`, `references/zed/crates/terminal_view/src/terminal_element.rs` |
+| Обвязка libghostty-vt из Rust: сессия, ввод, снимок кадра | `references/paneflow/crates/paneflow-terminal-ghostty/`, `references/herdr/src/ghostty/` |
+| Отдача сессии наружу диффом кадров | `references/herdr/src/protocol/render_ansi.rs`, `references/herdr/src/server/render_stream.rs` |
 | Система плагинов, права, супервизия воркеров | `references/orca/src/{main,shared}/plugins/` |
 | Манифест плагина без SDK, панель как PTY-команда | `references/herdr/docs/next/website/src/content/docs/plugins.mdx` |
 | Socket API, статусы агентов, ожидание блокировки | `references/herdr/docs/next/api/herdr-api.schema.json` |
@@ -94,11 +98,27 @@ git clone --depth 1 https://github.com/alacritty/alacritty
   бинарное дерево даёт кривые пропорции.
 - Батчер репейнтов на 4 мс и push-события вместо поллинга: поллинг сайдбара
   раз в 500 мс давал им 6–8 лишних перерисовок в секунду.
+- **Единственный референс, который делает ровно нашу связку: GPUI поверх
+  `libghostty-vt`.** Свой `Element` вместо дерева элементов, двухфазное
+  `begin/end_update` (замок над терминалом держится только на первой фазе),
+  три состояния грязи с проходом по грязным строкам, кадр как `Arc<[Cell]>`,
+  слияние фоновых прямоугольников по горизонтали и вертикали, `SharedString`
+  в текстовых ранах ради refcount вместо копии, блочные символы квадами.
+  Кодирование клавиш отдано движку и укладывается в 273 строки. Разбор с
+  цифрами — в [`research/terminal-engine/log.md`](../research/terminal-engine/log.md), п. 10.
+  Читать это как список проверенных чужих приёмов, а не как проект нашего
+  рендерера: у них терминал сидит в панели и никуда не уезжает, у нас вкладка
+  переезжает между окнами, живёт без окна и однажды поедет на телефон.
 
 **Где споткнулись:**
 
-- Сохранение сессии отложили как «слишком сложно» и потеряли всю работу при
-  первом же рестарте. Самый дорогой урок из всего набора.
+- ~~Сохранение сессии отложили как «слишком сложно» и потеряли всю работу при
+  первом же рестарте. Самый дорогой урок из всего набора.~~ **Неверно,
+  проверено 2026-08-31 по тому же клону:** `src-app/src/app/session.rs` —
+  1662 строки, debounce 150 мс, temp+rename, бэкапы повреждённого файла,
+  схема v2 с миграцией; `session.json` есть в их CHANGELOG с 0.5.9
+  (18 июня 2026). Не сохраняется только скроллбэк. Читать эту папку стоит
+  ровно наоборот — как готовый разбор того, где и когда писать состояние.
 - Плагинов нет вообще, расширяемость — только мост между панелями. Ровно та
   дыра, ради которой существует molf.
 - Голоса и удалённого доступа нет.

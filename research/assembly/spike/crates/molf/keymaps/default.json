@@ -1,0 +1,15 @@
+// Defaults that are the same on every operating system.
+//
+// Short on purpose: the policy is molf-first — whatever is declared here
+// belongs to the application, terminal or not — so the length of these files is
+// the whole safety mechanism (research/keymap).
+[
+  {
+    "context": "Pane",
+    "bindings": {
+      // A pty cannot carry either of these: both are a plain tab byte.
+      "ctrl-tab": "workspace::NextTab",
+      "ctrl-shift-tab": "workspace::PrevTab"
+    }
+  }
+]

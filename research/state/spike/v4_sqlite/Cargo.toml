@@ -1,0 +1,8 @@
+[package]
+name = "v4_sqlite"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+state_model = { path = "../state_model" }
+rusqlite = { version = "0.37", features = ["bundled"] }

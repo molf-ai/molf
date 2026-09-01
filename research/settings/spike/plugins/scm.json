@@ -1,0 +1,19 @@
+{
+  "id": "scm",
+  "settings": {
+    "type": "object",
+    "properties": {
+      "auto_fetch": {
+        "type": "boolean",
+        "default": false,
+        "description": "Fetch from the remote every few minutes"
+      },
+      "remote": {
+        "type": "string",
+        "default": "origin",
+        "description": "Which remote to work against"
+      }
+    },
+    "additionalProperties": false
+  }
+}

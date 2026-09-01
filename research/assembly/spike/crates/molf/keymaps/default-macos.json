@@ -1,0 +1,22 @@
+// macOS defaults. `cmd` is free inside a terminal — no pty carries it — so the
+// application lives there, and the chords follow what iTerm2 taught people.
+[
+  {
+    "bindings": {
+      "cmd-t": "workspace::NewTerminal",
+      "cmd-w": "workspace::CloseTab",
+      "cmd-p": "workspace::CommandPalette",
+      "cmd-d": "workspace::SplitRight",
+      "cmd-shift-d": "workspace::SplitDown",
+      "cmd-alt-left": "workspace::FocusLeft",
+      "cmd-alt-right": "workspace::FocusRight",
+      "cmd-alt-up": "workspace::FocusUp",
+      "cmd-alt-down": "workspace::FocusDown",
+      "cmd-shift-n": "workspace::DetachTab",
+      "cmd-b": "workspace::ToggleProjects",
+      "cmd-g": "workspace::ToggleGit",
+      "cmd-j": "workspace::ToggleBottomDock",
+      "cmd-q": "workspace::Quit"
+    }
+  }
+]

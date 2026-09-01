@@ -1,0 +1,15 @@
+// Linux and Windows defaults. `ctrl` alone belongs to whatever runs in the pty,
+// so the application takes `ctrl-shift` — the same zone GNOME Terminal, Tilix,
+// Alacritty and Ghostty already use, and for the same reason Ghostty states in
+// its own source: "ctrl+c is to kill the process".
+[
+  {
+    "bindings": {
+      "ctrl-shift-t": "workspace::NewTerminal",
+      "ctrl-shift-w": "workspace::CloseTab",
+      "ctrl-shift-p": "workspace::CommandPalette",
+      "ctrl-shift-right": "workspace::SplitRight",
+      "ctrl-shift-down": "workspace::SplitDown"
+    }
+  }
+]

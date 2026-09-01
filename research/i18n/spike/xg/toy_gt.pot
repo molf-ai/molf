@@ -1,0 +1,8 @@
+
+#: gt.rs:2
+msgid "Hello from gettext call"
+msgstr ""
+
+#: gt.rs:3
+msgid "Hello from gettext macro"
+msgstr ""

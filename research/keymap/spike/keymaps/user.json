@@ -1,0 +1,25 @@
+// The user's file. Strongest layer: it wins at equal context depth, and its
+// `null` silences everything weaker.
+[
+  {
+    "bindings": {
+      // Taking a key away from the shell is possible — and it is the user's
+      // call, not ours. ctrl-k is readline's kill-line; after this line it
+      // opens the palette instead.
+      "ctrl-k": "workspace::CommandPalette",
+      // Dropping a default outright.
+      "ctrl-shift-w": null,
+      // Binding a plugin command by name, exactly like a built-in one.
+      "ctrl-shift-g": "scm::commit"
+    }
+  },
+  {
+    // ...and giving one back. Since molf-first means a declared key belongs to
+    // the application everywhere, this is how a key returns to the pty: as an
+    // ordinary binding, in a file the user owns.
+    "context": "Terminal",
+    "bindings": {
+      "ctrl-shift-p": ["terminal::SendKeystroke", "ctrl-shift-p"]
+    }
+  }
+]

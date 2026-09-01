@@ -47,6 +47,7 @@ pub struct WindowView {
     carry: Option<Carrying>,
     notice: Option<String>,
     _observe: Subscription,
+    _appearance: Subscription,
 }
 
 enum Resize {
@@ -84,9 +85,24 @@ pub struct TabInfo {
 }
 
 impl WindowView {
-    pub fn new(id: WindowId, workspace: Entity<Workspace>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(id: WindowId, workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _observe = cx.observe(&workspace, |_, _, cx| cx.notify());
-        Self { id, workspace, focus: cx.focus_handle(), resize: None, carry: None, notice: None, _observe }
+        // GPUI's own signal: the platform reports the desktop's light/dark
+        // choice (the portal, on Linux) and calls this when it changes. The
+        // palettes are ours — GPUI has none; Zed keeps its in a crate of its
+        // own — so the workspace swaps them.
+        let _appearance = window.observe_window_appearance({
+            let workspace = workspace.clone();
+            move |window, cx| {
+                let appearance = window.appearance();
+                workspace.update(cx, |ws, cx| ws.set_appearance(appearance, cx));
+            }
+        });
+        // The portal answers after the window opened: ask once now too.
+        let appearance = window.appearance();
+        let ws = workspace.clone();
+        cx.defer(move |cx| ws.update(cx, |ws, cx| ws.set_appearance(appearance, cx)));
+        Self { id, workspace, focus: cx.focus_handle(), resize: None, carry: None, notice: None, _observe, _appearance }
     }
 
     fn with_ws<R>(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Workspace, &mut Context<Workspace>) -> R) -> R {
@@ -874,17 +890,6 @@ impl Render for WindowView {
             });
         }
 
-        // The platform tells the window when the desktop switches theme; the
-        // window tells the workspace. Deferred: the theme swap redraws all.
-        let appearance = window.appearance();
-        if self.workspace.read(cx).config.appearance.theme == crate::config::ThemeChoice::System
-            && theme.kind != crate::theme::Kind::of(appearance)
-        {
-            let workspace = self.workspace.clone();
-            window.defer(cx, move |_, cx| {
-                workspace.update(cx, |ws, cx| ws.set_appearance(appearance, cx));
-            });
-        }
 
         let center = center_rect(f32::from(viewport.width), f32::from(viewport.height), &docks);
         let (rects, dividers) = tree.layout(Rect { x: 0.0, y: 0.0, w: center.w, h: center.h }, GAP);

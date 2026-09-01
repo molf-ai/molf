@@ -8,6 +8,10 @@
     // null: the login shell from the password database, never a polluted $SHELL.
     "shell": null
   },
+  // "system" follows the desktop's light/dark choice; "dark" or "light" pins one.
+  "appearance": {
+    "theme": "system"
+  },
   // Where each panel lives. A panel moved from the interface rewrites the
   // user's file, not this one.
   "docks": {

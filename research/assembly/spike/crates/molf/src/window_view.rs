@@ -874,6 +874,18 @@ impl Render for WindowView {
             });
         }
 
+        // The platform tells the window when the desktop switches theme; the
+        // window tells the workspace. Deferred: the theme swap redraws all.
+        let appearance = window.appearance();
+        if self.workspace.read(cx).config.appearance.theme == crate::config::ThemeChoice::System
+            && theme.kind != crate::theme::Kind::of(appearance)
+        {
+            let workspace = self.workspace.clone();
+            window.defer(cx, move |_, cx| {
+                workspace.update(cx, |ws, cx| ws.set_appearance(appearance, cx));
+            });
+        }
+
         let center = center_rect(f32::from(viewport.width), f32::from(viewport.height), &docks);
         let (rects, dividers) = tree.layout(Rect { x: 0.0, y: 0.0, w: center.w, h: center.h }, GAP);
 

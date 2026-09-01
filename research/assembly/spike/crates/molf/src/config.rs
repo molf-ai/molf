@@ -82,10 +82,28 @@ impl Default for DockSettings {
     }
 }
 
+/// `system` follows the desktop (the portal's colour scheme on Linux);
+/// `dark` and `light` pin one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(default)]
+pub struct AppearanceSettings {
+    pub theme: ThemeChoice,
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub terminal: TerminalSettings,
     pub docks: DockSettings,
+    pub appearance: AppearanceSettings,
     pub problems: Vec<String>,
 }
 
@@ -94,8 +112,9 @@ pub fn load(paths: &Paths) -> Config {
     let mut settings = Settings::load(&[(Layer::Default, DEFAULTS), (Layer::User, user.as_str())]);
     let terminal: TerminalSettings = settings.section("terminal");
     let docks: DockSettings = settings.section("docks");
+    let appearance: AppearanceSettings = settings.section("appearance");
     let problems = settings.problems().iter().map(|p| p.to_string()).collect();
-    Config { terminal, docks, problems }
+    Config { terminal, docks, appearance, problems }
 }
 
 /// Where a panel lives is a preference: it goes to the user's file, edited in

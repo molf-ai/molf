@@ -51,7 +51,12 @@ fn main() {
             eprintln!("{problem}");
         }
 
-        let theme = Arc::new(Theme::dark());
+        let kind = match config.appearance.theme {
+            config::ThemeChoice::System => theme::Kind::of(cx.window_appearance()),
+            config::ThemeChoice::Dark => theme::Kind::Dark,
+            config::ThemeChoice::Light => theme::Kind::Light,
+        };
+        let theme = Arc::new(Theme::for_kind(kind));
         let workspace = cx.new(|cx| Workspace::new(config, paths.clone(), theme, problems, cx));
         cx.set_global(WorkspaceHandle(workspace.clone()));
 

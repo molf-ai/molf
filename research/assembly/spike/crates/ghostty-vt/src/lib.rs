@@ -24,6 +24,8 @@ const OPT_WRITE_PTY: c_int = 1;
 const OPT_BELL: c_int = 2;
 const OPT_TITLE_CHANGED: c_int = 5;
 const OPT_PWD_CHANGED: c_int = 25;
+const OPT_COLOR_FOREGROUND: c_int = 11;
+const OPT_COLOR_BACKGROUND: c_int = 12;
 const OPT_SCROLLBACK_MAX_LINES: c_int = 28;
 const OPT_SCROLLBACK_MAX_BYTES: c_int = 27;
 const OPT_DESKTOP_NOTIFICATION: c_int = 29;
@@ -217,6 +219,16 @@ impl Term {
             );
         }
         self.hooks = Some(boxed);
+    }
+
+    /// The colours a program gets when it asks for none — the theme's, so a
+    /// light interface does not hold a black terminal. OSC 10/11 overrides
+    /// from the program still win, as they should.
+    pub fn set_default_colors(&mut self, fg: Rgb, bg: Rgb) {
+        unsafe {
+            ghostty_terminal_set(self.raw, OPT_COLOR_FOREGROUND, &fg as *const Rgb as *const c_void);
+            ghostty_terminal_set(self.raw, OPT_COLOR_BACKGROUND, &bg as *const Rgb as *const c_void);
+        }
     }
 
     /// The title the program set with OSC 0/2; empty if it never did.

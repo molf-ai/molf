@@ -417,6 +417,25 @@ impl Workspace {
         cx.quit();
     }
 
+    /// The desktop switched between light and dark (or the first frame
+    /// learned which it is). Every terminal gets the new defaults too.
+    pub fn set_appearance(&mut self, appearance: gpui::WindowAppearance, cx: &mut Context<Self>) {
+        let kind = match self.config.appearance.theme {
+            config::ThemeChoice::System => crate::theme::Kind::of(appearance),
+            config::ThemeChoice::Dark => crate::theme::Kind::Dark,
+            config::ThemeChoice::Light => crate::theme::Kind::Light,
+        };
+        if self.theme.kind == kind {
+            return;
+        }
+        self.theme = Arc::new(Theme::for_kind(kind));
+        for tab in self.tabs.values() {
+            tab.session.set_colors(self.theme.terminal_fg, self.theme.terminal_bg);
+            tab.view.update(cx, |view, cx| view.refresh(cx));
+        }
+        cx.notify();
+    }
+
     pub fn window_bounds_changed(&mut self, id: WindowId, bounds: [f32; 4]) {
         if let Some(record) = self.windows.get_mut(&id)
             && record.bounds != bounds
@@ -435,6 +454,7 @@ impl Workspace {
         }
         launch.scrollback = self.config.terminal.scrollback;
         launch.restore = restore;
+        launch.colors = Some((self.theme.terminal_fg, self.theme.terminal_bg));
         if let Some(setup) = &self.agent_setup {
             let path = std::env::var("PATH").unwrap_or_default();
             launch.env.push(("PATH".into(), format!("{}:{path}", setup.shim_dir.display())));

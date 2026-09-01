@@ -54,6 +54,8 @@ pub struct Launch {
     /// An engine snapshot to decode before the program starts: the screen and
     /// history come back, and the new program writes into a past.
     pub restore: Option<Vec<u8>>,
+    /// Default foreground and background, from the theme.
+    pub colors: Option<(Rgb, Rgb)>,
 }
 
 impl Launch {
@@ -68,6 +70,7 @@ impl Launch {
             rows: 24,
             scrollback: 10_000,
             restore: None,
+            colors: None,
         }
     }
 }
@@ -217,6 +220,9 @@ impl Session {
         // Before any input: a snapshot taken mid-sequence is refused unless the
         // engine was told to keep the parser's tail in advance (D13).
         term.track_continuation(4096);
+        if let Some((fg, bg)) = launch.colors {
+            term.set_default_colors(fg, bg);
+        }
         term.resize(cols, rows);
 
         let mut master_fd: libc::c_int = -1;
@@ -338,6 +344,11 @@ impl Session {
     /// True when OSC 133 marks say the cursor sits at a shell prompt.
     pub fn at_prompt(&self) -> bool {
         self.term.lock().unwrap().cursor_at_prompt()
+    }
+
+    /// The theme changed under a running program.
+    pub fn set_colors(&self, fg: Rgb, bg: Rgb) {
+        self.term.lock().unwrap().set_default_colors(fg, bg);
     }
 
     pub fn meta(&self) -> Meta {

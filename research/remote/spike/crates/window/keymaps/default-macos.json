@@ -1,0 +1,28 @@
+// macOS defaults. `cmd` is free inside a terminal — no pty carries it — so the
+// application lives there, and the chords follow what iTerm2 taught people.
+[
+  {
+    "bindings": {
+      "cmd-t": "workspace::NewTerminal",
+      "cmd-w": "workspace::CloseTab",
+      // ⌘P finds a session, as it finds a file elsewhere; ⌘⇧P is the palette.
+      "cmd-p": "workspace::SwitchSession",
+      "cmd-shift-p": "workspace::CommandPalette",
+      "cmd-o": "workspace::NewProject",
+      "cmd-shift-m": "projects::MoveSession",
+      "cmd-d": "workspace::SplitRight",
+      "cmd-shift-d": "workspace::SplitDown",
+      "cmd-shift-n": "workspace::DetachTab",
+      "cmd-b": "workspace::FocusProjects",
+      "cmd-g": "workspace::ToggleGit",
+      "cmd-j": "workspace::ToggleBottomDock",
+      "cmd-q": "workspace::Quit"
+    }
+  },
+  {
+    "context": "ProjectsList",
+    "bindings": {
+      "cmd-t": "projects::NewTerminalAtCursor"
+    }
+  }
+]

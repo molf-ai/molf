@@ -1,0 +1,23 @@
+[package]
+name = "molf-client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The window's half: a connection and a copy of every screen it watches. It
+# depends on the daemon crate only for the "start one if none answers" path —
+# in the product that is the same binary in a second role.
+[dependencies]
+molf-proto.workspace = true
+molf-daemon = { path = "../daemon" }
+anyhow.workspace = true
+schemars.workspace = true
+serde_json.workspace = true
+
+[lib]
+name = "molf_client"
+path = "src/lib.rs"
+
+[[bin]]
+name = "molf"
+path = "src/main.rs"

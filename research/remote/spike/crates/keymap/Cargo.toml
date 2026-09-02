@@ -1,0 +1,16 @@
+[package]
+name = "molf-keymap"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+anyhow.workspace = true
+jsonc-parser.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

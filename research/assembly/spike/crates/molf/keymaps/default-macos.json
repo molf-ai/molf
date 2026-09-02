@@ -5,14 +5,24 @@
     "bindings": {
       "cmd-t": "workspace::NewTerminal",
       "cmd-w": "workspace::CloseTab",
-      "cmd-p": "workspace::CommandPalette",
+      // ⌘P finds a session, as it finds a file elsewhere; ⌘⇧P is the palette.
+      "cmd-p": "workspace::SwitchSession",
+      "cmd-shift-p": "workspace::CommandPalette",
+      "cmd-o": "workspace::NewProject",
+      "cmd-shift-m": "projects::MoveSession",
       "cmd-d": "workspace::SplitRight",
       "cmd-shift-d": "workspace::SplitDown",
       "cmd-shift-n": "workspace::DetachTab",
-      "cmd-b": "workspace::ToggleProjects",
+      "cmd-b": "workspace::FocusProjects",
       "cmd-g": "workspace::ToggleGit",
       "cmd-j": "workspace::ToggleBottomDock",
       "cmd-q": "workspace::Quit"
+    }
+  },
+  {
+    "context": "ProjectsList",
+    "bindings": {
+      "cmd-t": "projects::NewTerminalAtCursor"
     }
   }
 ]

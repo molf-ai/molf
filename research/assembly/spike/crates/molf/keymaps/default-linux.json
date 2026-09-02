@@ -6,14 +6,26 @@
     "bindings": {
       "ctrl-shift-t": "workspace::NewTerminal",
       "ctrl-shift-w": "workspace::CloseTab",
-      "ctrl-shift-p": "workspace::CommandPalette",
+      // The session switcher sits where ⌘P sits on macOS; the command
+      // palette, which is not built yet, has no default key here.
+      "ctrl-shift-p": "workspace::SwitchSession",
+      "ctrl-shift-o": "workspace::NewProject",
+      "ctrl-shift-m": "projects::MoveSession",
       "ctrl-shift-d": "workspace::SplitRight",
       "ctrl-shift-e": "workspace::SplitDown",
       "ctrl-shift-n": "workspace::DetachTab",
-      "ctrl-shift-b": "workspace::ToggleProjects",
+      "ctrl-shift-b": "workspace::FocusProjects",
       "ctrl-shift-g": "workspace::ToggleGit",
       "ctrl-shift-j": "workspace::ToggleBottomDock",
       "ctrl-shift-q": "workspace::Quit"
+    }
+  },
+  {
+    // With the cursor in the list, the same key opens the terminal from the
+    // row under it: in that project, beside that session, or free.
+    "context": "ProjectsList",
+    "bindings": {
+      "ctrl-shift-t": "projects::NewTerminalAtCursor"
     }
   }
 ]

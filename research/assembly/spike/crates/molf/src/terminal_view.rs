@@ -30,6 +30,9 @@ pub struct TerminalView {
     /// Set by whoever activated the tab; the next render takes the focus.
     /// Focus is a window property and the workspace has no window in hand.
     pub wants_focus: bool,
+    /// Called on every key that reaches the pty: typing into a terminal is
+    /// looking at it, which is what acknowledges a finished agent turn.
+    pub on_input: Option<Arc<dyn Fn(&mut App)>>,
     pub renders: u64,
     /// Render time, summed, for the trace: what a frame of this renderer costs.
     pub render_ns: u128,
@@ -46,6 +49,7 @@ impl TerminalView {
             focus: cx.focus_handle(),
             font_size,
             wants_focus: false,
+            on_input: None,
             renders: 0,
             render_ns: 0,
         }
@@ -68,20 +72,28 @@ impl TerminalView {
 
     /// Whatever no binding claimed goes to the pty — molf-first (D9) in one
     /// line: bindings are matched before this handler is reached.
-    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, _: &mut Context<Self>) {
+    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let bytes = keys::encode(&event.keystroke);
         if !bytes.is_empty() {
             self.session.write(&bytes);
+            self.typed(cx);
         }
     }
 
     /// A key the user gave back to the shell in their keymap.
-    fn send_keystroke(&mut self, action: &SendKeystroke, _: &mut Window, _: &mut Context<Self>) {
+    fn send_keystroke(&mut self, action: &SendKeystroke, _: &mut Window, cx: &mut Context<Self>) {
         if let Ok(keystroke) = Keystroke::parse(&action.0) {
             let bytes = keys::encode(&keystroke);
             if !bytes.is_empty() {
                 self.session.write(&bytes);
+                self.typed(cx);
             }
+        }
+    }
+
+    fn typed(&self, cx: &mut Context<Self>) {
+        if let Some(on_input) = &self.on_input {
+            on_input(cx);
         }
     }
 }

@@ -3,6 +3,7 @@
 //! the workspace owns what they show.
 
 pub mod git;
+pub mod project_dialogs;
 pub mod projects;
 pub mod terminal;
 

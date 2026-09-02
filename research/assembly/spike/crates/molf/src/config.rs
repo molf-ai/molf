@@ -109,11 +109,44 @@ impl Default for AppearanceSettings {
     }
 }
 
+/// Where the terminal's live title (OSC 0/2) is allowed to show. Never in
+/// the list or on the tab — that is what D21 rules out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LiveTitle {
+    Never,
+    #[default]
+    Tooltip,
+}
+
+/// The knobs of the projects list (D20, D21). Every automatic move of the
+/// list has one, so a person who dislikes it can switch it off rather than
+/// fight it.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct ProjectsSettings {
+    /// An agent started in another project moves the session's home there.
+    pub move_on_agent_start: bool,
+    /// The first prompt of an agent run names a session that has no name.
+    pub names_from_prompt: bool,
+    pub live_title: LiveTitle,
+    /// How long the cwd must sit in another project before the session is
+    /// marked as being elsewhere.
+    pub elsewhere_after_seconds: f64,
+}
+
+impl Default for ProjectsSettings {
+    fn default() -> Self {
+        Self { move_on_agent_start: true, names_from_prompt: true, live_title: LiveTitle::Tooltip, elsewhere_after_seconds: 5.0 }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub terminal: TerminalSettings,
     pub docks: DockSettings,
     pub appearance: AppearanceSettings,
+    pub projects: ProjectsSettings,
     pub problems: Vec<String>,
 }
 
@@ -123,8 +156,9 @@ pub fn load(paths: &Paths) -> Config {
     let terminal: TerminalSettings = settings.section("terminal");
     let docks: DockSettings = settings.section("docks");
     let appearance: AppearanceSettings = settings.section("appearance");
+    let projects: ProjectsSettings = settings.section("projects");
     let problems = settings.problems().iter().map(|p| p.to_string()).collect();
-    Config { terminal, docks, appearance, problems }
+    Config { terminal, docks, appearance, projects, problems }
 }
 
 /// One value into the user's file, edited in place so their comments survive

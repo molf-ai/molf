@@ -175,19 +175,23 @@ impl Hooks for EngineHooks {
     }
 }
 
-/// OSC 7 carries a URI (`file://host/path`), OSC 9;9 and OSC 1337 a bare path.
-/// The host part is dropped: a directory on another machine is not one we can
-/// open, and every shell integration in the wild sends the local hostname.
+/// OSC 7 carries a URI, OSC 9;9 and OSC 1337 a bare path. The URI is
+/// `file://host/path` from most shell integrations and
+/// `kitty-shell-cwd://host/path` from kitty's, which chose its own scheme so
+/// that terminals mishandling `file://` hosts would ignore it. Any
+/// `scheme://host/path` is read the same way; the host is dropped: a
+/// directory on another machine is not one we can open, and every
+/// integration in the wild sends the local hostname.
 pub fn decode_pwd(raw: &str) -> Option<PathBuf> {
     if raw.is_empty() {
         return None;
     }
-    let path = match raw.strip_prefix("file://") {
-        Some(rest) => {
+    let path = match raw.split_once("://") {
+        Some((scheme, rest)) if !scheme.is_empty() && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')) => {
             let slash = rest.find('/')?;
             percent_decode(&rest[slash..])
         }
-        None => raw.to_string(),
+        _ => raw.to_string(),
     };
     Some(PathBuf::from(path))
 }
@@ -412,6 +416,8 @@ fn default_env(id: SessionId) -> Vec<(String, String)> {
         // No terminfo of our own ships, so the name every program knows.
         ("TERM".to_string(), "xterm-256color".to_string()),
         ("COLORTERM".to_string(), "truecolor".to_string()),
+        ("TERM_PROGRAM".to_string(), "molf".to_string()),
+        ("TERM_PROGRAM_VERSION".to_string(), env!("CARGO_PKG_VERSION").to_string()),
         ("MOLF_SESSION".to_string(), id.0.to_string()),
     ]
 }
@@ -579,6 +585,8 @@ mod tests {
         assert_eq!(decode_pwd("file:///a/b"), Some(PathBuf::from("/a/b")));
         assert_eq!(decode_pwd("/plain"), Some(PathBuf::from("/plain")));
         assert_eq!(decode_pwd("file://h/a%20b/%C3%A9"), Some(PathBuf::from("/a b/é")));
+        assert_eq!(decode_pwd("kitty-shell-cwd://desktop/home/v/work/uprj"), Some(PathBuf::from("/home/v/work/uprj")));
+        assert_eq!(decode_pwd("kitty-shell-cwd://desktop"), None, "no path after the host");
     }
 }
 

@@ -14,6 +14,7 @@ mod fonts;
 mod git;
 mod i18n;
 mod keys;
+mod names;
 mod panels;
 mod panels_registry;
 mod terminal_view;
@@ -33,10 +34,13 @@ fn main() {
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let paths = Paths::from_args(&args);
     let fresh = args.iter().any(|a| a == "--fresh");
+    // Canonical, because the folder's last component becomes the session's
+    // default name, and `..` has no name.
     let cwd = value("--cwd")
         .map(PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(workspace::home);
+        .and_then(|dir| std::fs::canonicalize(&dir).ok().or(Some(dir)))
+        .unwrap_or_else(workspace::home_dir);
     let quit_after: Option<u64> = std::env::var("MOLF_QUIT_MS").ok().and_then(|v| v.parse().ok());
 
     gpui_platform::application().with_assets(gpui_component_assets::Assets).run(move |cx: &mut App| {

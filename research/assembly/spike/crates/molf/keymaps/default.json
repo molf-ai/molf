@@ -14,5 +14,36 @@
       "shift-tab": ["terminal::SendKeystroke", "shift-tab"],
       "ctrl-c": ["terminal::SendKeystroke", "ctrl-c"]
     }
+  },
+  {
+    // The projects list under the keyboard. Plain keys: nothing here reaches
+    // a terminal, the list has the focus.
+    "context": "ProjectsList",
+    "bindings": {
+      "up": "projects::SelectPrevious",
+      "down": "projects::SelectNext",
+      "left": "projects::Collapse",
+      "right": "projects::Expand",
+      "enter": "projects::Activate",
+      "f2": "projects::Rename",
+      "delete": "projects::Close",
+      "escape": "projects::LeaveList"
+    }
+  },
+  {
+    // The session switcher: Enter goes there (the palette's own binding),
+    // the secondary modifier with Enter brings the session into this window.
+    "context": "SessionSwitcher",
+    "bindings": {
+      "secondary-enter": "projects::BringSelected"
+    }
+  },
+  {
+    // The new-project dialog: Enter creates. The field lets Enter through
+    // and the dialog would take it as "close"; this binding sits between.
+    "context": "NewProjectDialog",
+    "bindings": {
+      "enter": "projects::ConfirmDialog"
+    }
   }
 ]

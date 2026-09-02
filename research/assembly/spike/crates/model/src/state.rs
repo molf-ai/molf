@@ -19,7 +19,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{TabId, WindowId};
 
-pub const VERSION: u32 = 2;
+/// 3: sessions carry a home project and the three rungs of their name.
+/// 4: projects are bookmarks a person made (D22) — the list is what they
+/// registered, a session's home may be absent, and `pinned` means nothing.
+/// A file from 3 still loads: only its pinned projects are taken, the rest
+/// were folders sessions happened to open in.
+pub const VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -51,11 +56,30 @@ pub struct WindowState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionState {
     pub tab: TabId,
+    /// The window that shows the session, or showed it last.
     #[serde(default = "first_window")]
     pub window: WindowId,
+    /// Whether a dock shows it. A closed tab (D23) is a running session
+    /// that no window shows; it comes back closed.
+    #[serde(default = "yes")]
+    pub shown: bool,
     pub cwd: PathBuf,
+    /// The home project's root. Absent in a version-2 file: derived from
+    /// `cwd` on load.
+    #[serde(default)]
+    pub home: Option<PathBuf>,
+    /// The terminal's live title at the time of the write. Kept for the
+    /// tooltip until the restored shell sets a new one.
     #[serde(default)]
     pub title: String,
+    /// The three rungs of the name ladder, so a restart keeps the name a
+    /// person typed and the one the first prompt gave.
+    #[serde(default)]
+    pub default_name: Option<String>,
+    #[serde(default)]
+    pub prompt_name: Option<String>,
+    #[serde(default)]
+    pub user_name: Option<String>,
     /// Name of the engine snapshot file under `sessions/`, if one was written.
     #[serde(default)]
     pub screen: Option<String>,
@@ -65,9 +89,17 @@ fn first_window() -> WindowId {
     WindowId(1)
 }
 
+fn yes() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectState {
     pub root: PathBuf,
+    /// A name the person typed; absent means the folder's name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Version 3 only: which of the automatic projects the person kept.
     #[serde(default)]
     pub pinned: bool,
     #[serde(default)]

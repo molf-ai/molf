@@ -18,6 +18,14 @@ there once it has been earned — by an experiment, by a survey of references, o
 by something set at the start of the project — and from that moment it is the
 thing an implementation is measured against.
 
+**`docs/spec/` is the specification of the first version.** It says what is
+built and how it behaves, subsystem by subsystem, and every statement in it is
+marked «закреплено», «допущение» or «фаза 2». Implementation follows the spec
+and its order of work (`docs/spec/architecture.md`); each spec file has a table
+of what is taken from `research/` and what is not — nothing outside those
+tables is taken. An assumption («допущение») that turns out wrong is raised
+with the project owner, not silently replaced in code.
+
 **An experiment has its own documents, and they bind nothing.** A research
 folder carries its README, `log.md`, `measurements.md`, sometimes a design
 document for its spike. All of that describes the state of that experiment:
@@ -86,6 +94,7 @@ the alternative that was rejected, or the trap that was hit.
 
 | Document | About |
 |---|---|
+| [`docs/spec/`](docs/spec/README.md) | Specification of the first version: architecture, daemon, protocol, terminal, windowing, projects, git, settings, keymap, state, i18n, plugins, testing, phase 2. Start with its `README.md` |
 | [`docs/vision.md`](docs/vision.md) | Vision, principles, what we build and what we refuse, open questions |
 | [`docs/requirements/`](docs/requirements/) | Requirements per subsystem. Currently one: [`windowing.md`](docs/requirements/windowing.md) — the window model |
 | [`docs/decisions.md`](docs/decisions.md) | Decision journal: what was decided, why, and which alternatives fell away |

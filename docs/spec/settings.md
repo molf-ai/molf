@@ -105,8 +105,10 @@
 
 ## Кто читает
 
-**S12. Файл читает только окно; демону настройки едут по проводу** —
-допущение по A5 и PR17. Демон `settings.json` **не читает**: после
+**S12. Настройки человека читает окно; демону они едут по проводу** —
+закреплено с уточнением (ответ владельца 2026-09-03; A5, PR17). Настройки
+демона как службы — отдельный файл на его машине (S17). Демон
+`settings.json` **не читает**: после
 рукопожатия и при каждом изменении файла окно шлёт `Configure { sections }`
 с секциями, которые исполняет демон, — `terminal.shell`,
 `terminal.scrollback`, `terminal.shell_integration`, всю секцию `projects.*`,
@@ -120,6 +122,35 @@
 с разными настройками побеждает последний приславший — как с размером
 экрана (DM10). В удалённом сценарии это единственный способ донести настройки
 человека до чужой машины.
+
+**S17. `daemon.json` — настройки демона как службы** — закреплено (ответ
+владельца 2026-09-03: демон должен быть настраиваем, в том числе из
+интерфейса — удалённый доступ, токены). Это свойства **машины и службы**, а не
+человека, поэтому файл лежит в каталоге настроек на машине демона, тот же
+JSONC со схемой `schemas/daemon.json`, тот же загрузчик и тот же вотч; демон
+читает его сам при старте и при изменении. Правится двумя путями: руками и
+из окна вызовом `ConfigureDaemon { patch }` (PR11): демон правит файл через
+CST у себя, так что окно на ноутбуке настроит демон на сервере, не имея
+доступа к его диску. Ключи первой версии — минимум; всё про сеть появится
+вместе с удалённым доступом (F2), но место у него есть с первого дня:
+
+```jsonc
+{
+  "$schema": "./schemas/daemon.json",
+  // "error", "warn", "info" or "debug" — the daemon's own log.  [допущение]
+  "log_level": "info",
+  // Seconds without sessions and clients before the daemon exits (DM4).
+  "idle_exit_seconds": 1,
+  // Seconds between engine snapshots of changed sessions (DM13).
+  "snapshot_interval_seconds": 5,
+  // Phase 2: listen address, TLS, allowed identities, tokens (F2).
+  "remote": {}
+}
+```
+
+Граница простая: если настройка имеет смысл без единого окна (демон под
+`systemd --user` на сервере), она здесь; если она про то, как человек видит и
+работает, — в `settings.json`.
 
 ## Каталог ключей первой версии
 
@@ -142,10 +173,9 @@
     // Inject OSC 7 / OSC 133 integration into bash, zsh and fish through the
     // pty environment (T17). false: /proc polling only.           [допущение]
     "shell_integration": true,
-    // The 16 ANSI colours: "auto" follows appearance.mode, "dark" and "light"
-    // pin one built-in palette, an array of 16 "#rrggbb" strings replaces it
-    // (T12).                                                       [допущение]
-    "palette": "auto",
+    // The 16 ANSI colours come from the theme (T12); an array of 16 "#rrggbb"
+    // strings replaces them for every theme.                       [закреплено]
+    "palette": null,
     // Ask before pasting text that contains a newline (T6).        [допущение]
     "confirm_multiline_paste": true,
     // Linux only: selection goes to the primary selection, middle click
@@ -289,8 +319,7 @@
 ## Открыто
 
 1. **Слой проекта** — фаза 2; порядок (поверх пользователя) записан в S3.
-2. **Настройки на машине демона при удалённом сценарии** — фаза 2: демон
-   читает свой файл, окно свой, и что делать с ключом, который есть в обоих,
-   не решено.
+2. **Ключи `daemon.json` для удалённого доступа** — фаза 2 (F2): адрес,
+   TLS, личности, токены; форма секции `remote` не спроектирована.
 3. **Уведомление плагина об изменении настроек**: `configure` целиком или
    опрос — по выбору автора в манифесте, не проверено на живом плагине.

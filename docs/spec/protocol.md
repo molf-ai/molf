@@ -46,7 +46,8 @@ map.projects  map.sessions           # карта: проекты, дома, и�
 agent.events                          # хуки агента (DM15)
 git.watch  git.status  git.stage  git.commit     # сервис git (DM19)
 plugin.manifests  plugin.panels  plugin.events   # хост плагинов (PL5)
-daemon.configure                      # настройки от смотрящего (PR17)
+daemon.configure                      # настройки человека от смотрящего (PR17)
+daemon.settings                       # настройки демона как службы (S17)
 window.open                           # A4: просьба открыть окно
 daemon.shutdown
 ```
@@ -125,6 +126,8 @@ daemon.shutdown
 | `GitWatch { root }`, `GitUnwatch { root }` | `git.watch` | `Ok`; включает опрос, пока есть смотрящие (G3) |
 | `GitStatus { root }`, `GitStage`, `GitUnstage`, `GitCommit { root, message, paths? }` | `git.*` | [`git.md`](git.md) |
 | `Configure { sections }` | `daemon.configure` | `Ok`; PR17 |
+| `DaemonSettings` | `daemon.settings` | `DaemonSettings { values, problems }` — содержимое `daemon.json` с провенансом (S17) |
+| `ConfigureDaemon { patch }` | `daemon.settings` | `Ok`; демон правит `daemon.json` через CST у себя, применяет и рассылает `Update::DaemonSettings` |
 | `PluginEvent { plugin, event }` | `plugin.events` | `Ok`; PL7 |
 | `PluginManifests` | `plugin.manifests` | список манифестов и состояний плагинов |
 | `OpenWindow { cwd }` | `window.open` | `Ok`; демон пересылает окну (A4) |
@@ -146,7 +149,7 @@ Input::Focus { session, focused }              # для focus-reporting
 
 **PR13. Обновления** — `Update::{Screen, SessionAdded, SessionChanged,
 SessionExited, Meta, Agent, Map, Git, PluginPanel, PluginNotify,
-PluginManifests, OpenWindow}`. `PluginPanel { plugin, view, set_inputs }` —
+PluginManifests, DaemonSettings, OpenWindow}`. `PluginPanel { plugin, view, set_inputs }` —
 панель и элемент полосы состояния из `view` плюс накопленные за вызов
 `set-input`; `PluginNotify { plugin, text, level }` — из импорта `notify`
 (PL6). `Meta` — заголовок, каталог, звонок и

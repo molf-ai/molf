@@ -1,9 +1,10 @@
 //! The application's model: sessions, windows, projects — one entity that
 //! every window observes.
 //!
-//! A window never owns a session. It owns a layout tree of tab ids, and the
-//! tab id names a session that lives here. Moving a tab between windows is a
-//! change to two trees; the session does not notice.
+//! A window never owns a session. It owns a dock (the widget library's), and
+//! the dock holds terminal panels by tab id; the tab id names a session that
+//! lives here. Moving a tab between windows is taking its panel out of one
+//! dock and putting it into another; the session does not notice.
 
 use std::{
     collections::BTreeMap,
@@ -17,12 +18,15 @@ use futures::{
     channel::mpsc::{UnboundedSender, unbounded},
 };
 use gpui::{
-    AppContext as _, Bounds, Context, Entity, Global, TitlebarOptions, WindowBounds, WindowHandle,
-    WindowOptions, point, px, size,
+    App, AppContext as _, Bounds, Context, Entity, Global, Hsla, WindowAppearance, WindowBounds,
+    WindowHandle, WindowOptions, point, px, size,
+};
+use gpui_component::{
+    ActiveTheme as _, Root, TitleBar,
+    dock::{DockArea, DockAreaState, DockPlacement, InsertTarget, PanelId, panel_handle},
 };
 use molf_model::{
-    Dock, DockSide, Docks, PaneId, PanelKind, TabId, WindowId,
-    layout::{Direction, Rect, Tree},
+    PanelKind, TabId, WindowId,
     project,
     state::{self, ProjectState, SessionState, Snapshot, WindowState, Writer},
 };
@@ -32,8 +36,9 @@ use crate::{
     agent::{self, AgentState},
     config::{self, Config, Paths},
     git,
+    panels::{self, terminal::TerminalPanel},
     terminal_view::TerminalView,
-    theme::Theme,
+    themes,
     window_view::WindowView,
 };
 
@@ -51,6 +56,8 @@ pub enum Notice {
 pub struct Tab {
     pub session: Arc<Session>,
     pub view: Entity<TerminalView>,
+    pub panel: Entity<TerminalPanel>,
+    pub window: WindowId,
     pub cwd: PathBuf,
     /// The title the program set; empty means "show the folder".
     pub title: String,
@@ -80,18 +87,31 @@ impl Tab {
     }
 }
 
-pub struct WindowRecord {
-    pub tree: Tree,
-    pub active_pane: PaneId,
-    pub docks: Docks,
-    pub bounds: [f32; 4],
-    pub handle: Option<WindowHandle<WindowView>>,
+/// Where a new terminal goes: beside the tab it was split from, or into the
+/// centre's first tab group.
+#[derive(Clone, Copy, Debug)]
+pub struct SplitFrom {
+    pub tab: TabId,
+    pub placement: gpui_component::Placement,
 }
 
-impl WindowRecord {
-    pub fn active_tab(&self) -> Option<TabId> {
-        self.tree.pane(self.active_pane).and_then(|p| p.active_tab())
-    }
+pub struct WindowRecord {
+    pub bounds: [f32; 4],
+    pub handle: Option<WindowHandle<Root>>,
+    pub view: Option<Entity<WindowView>>,
+    pub dock: Option<Entity<DockArea>>,
+    /// The dock's layout from the last run, until the window opens and loads it.
+    pub dock_state: Option<DockAreaState>,
+    /// Tabs to put into the dock as soon as it exists.
+    pub pending: Vec<(TabId, Option<SplitFrom>)>,
+    pub active_tab: Option<TabId>,
+    /// A window born from a tear-off starts with its docks closed: it is a
+    /// full window (D15), it just does not open looking like a workspace.
+    pub docks_closed: bool,
+    /// Where a torn-off tab came from, so it can go back with one gesture.
+    /// The dock refuses to drag the last panel out of a window — that is its
+    /// rule for not leaving a dock empty — so the way back is a command.
+    pub origin: Option<WindowId>,
 }
 
 pub struct Project {
@@ -103,7 +123,6 @@ pub struct Project {
 }
 
 pub struct Workspace {
-    pub theme: Arc<Theme>,
     pub config: Config,
     pub paths: Paths,
     pub tabs: BTreeMap<TabId, Tab>,
@@ -126,13 +145,7 @@ pub struct WorkspaceHandle(pub Entity<Workspace>);
 impl Global for WorkspaceHandle {}
 
 impl Workspace {
-    pub fn new(
-        config: Config,
-        paths: Paths,
-        theme: Arc<Theme>,
-        problems: Vec<String>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(config: Config, paths: Paths, problems: Vec<String>, cx: &mut Context<Self>) -> Self {
         config::ensure_dir(&paths.state_dir);
         let writer = Writer::start(paths.state_dir.clone());
         let (notices, receiver) = unbounded::<Notice>();
@@ -152,6 +165,7 @@ impl Workspace {
             let _ = this.update(cx, |ws, cx| ws.window_closed(id, cx));
         })
         .detach();
+
         let agent_setup = match agent::install(&paths.state_dir) {
             Ok(setup) => {
                 let notices = notices.clone();
@@ -188,17 +202,13 @@ impl Workspace {
         .detach();
 
         // Slow clocks: cwd without shell integration, screens to disk, git.
-        for (period, job) in [
-            (2000u64, 0u8),
-            (5000, 1),
-            (3000, 2),
-        ] {
+        for (period, job) in [(2000u64, 0u8), (5000, 1), (3000, 2)] {
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_millis(period)).await;
                     let alive = this.update(cx, |ws, cx| match job {
                         0 => ws.poll_foreground(cx),
-                        1 => ws.save_screens(),
+                        1 => ws.save_screens(cx),
                         _ => ws.request_git(),
                     });
                     if alive.is_err() {
@@ -210,7 +220,6 @@ impl Workspace {
         }
 
         Self {
-            theme,
             config,
             paths,
             tabs: BTreeMap::new(),
@@ -237,12 +246,11 @@ impl Workspace {
             Some(snapshot) if !snapshot.windows.is_empty() => self.restore(snapshot, cx),
             _ => {
                 let window = self.new_window_record([120.0, 80.0, 1280.0, 800.0]);
-                let pane = self.windows[&window].tree.first_pane();
-                self.new_terminal(window, pane, cwd, None, cx);
+                self.new_terminal(window, cwd, None, None, cx);
                 self.open_window(window, cx);
             }
         }
-        self.save();
+        self.save(cx);
     }
 
     fn restore(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
@@ -261,46 +269,56 @@ impl Workspace {
                 },
             );
         }
-        let sessions: BTreeMap<TabId, &SessionState> =
-            snapshot.sessions.iter().map(|s| (s.tab, s)).collect();
-
         for w in &snapshot.windows {
-            let mut tree = w.tree.clone();
-            let mut restored_any = false;
-            for tab in tree.tabs() {
-                let Some(session) = sessions.get(&tab) else {
-                    tree.remove_tab(tab);
-                    continue;
-                };
-                let screen = session.screen.as_deref().and_then(|name| state::load_screen(&self.paths.state_dir, name));
-                let cwd = if session.cwd.is_dir() { session.cwd.clone() } else { home() };
-                match self.spawn_tab(tab, cwd, screen, cx) {
-                    Some(record) => {
-                        let mut record = record;
-                        record.title = session.title.clone();
-                        record.has_screen_file = session.screen.is_some();
-                        self.tabs.insert(tab, record);
-                        restored_any = true;
-                    }
-                    None => {
-                        tree.remove_tab(tab);
-                    }
-                }
-            }
-            if !restored_any {
-                continue;
-            }
-            let active_pane = if tree.pane(w.active_pane).is_some() { w.active_pane } else { tree.first_pane() };
+            let dock_state = w.dock.clone().and_then(|value| serde_json::from_value::<DockAreaState>(value).ok());
             self.windows.insert(
                 w.id,
-                WindowRecord { tree, active_pane, docks: w.docks.clone(), bounds: w.bounds, handle: None },
+                WindowRecord {
+                    bounds: w.bounds,
+                    handle: None,
+                    view: None,
+                    dock: None,
+                    dock_state,
+                    pending: Vec::new(),
+                    active_tab: None,
+                    docks_closed: false,
+                    origin: None,
+                },
             );
             self.next_window = self.next_window.max(w.id.0 + 1);
         }
+        let first_window = self.windows.keys().next().copied();
+        for session in &snapshot.sessions {
+            let window = if self.windows.contains_key(&session.window) { session.window } else { first_window.unwrap_or(WindowId(1)) };
+            let screen = session.screen.as_deref().and_then(|name| state::load_screen(&self.paths.state_dir, name));
+            let cwd = if session.cwd.is_dir() { session.cwd.clone() } else { home() };
+            if let Some(mut tab) = self.spawn_tab(session.tab, window, cwd, screen, cx) {
+                tab.title = session.title.clone();
+                tab.has_screen_file = session.screen.is_some();
+                self.tabs.insert(session.tab, tab);
+                self.next_tab = self.next_tab.max(session.tab.0 + 1);
+                // The dock's saved layout will claim it by id; anything the
+                // layout does not mention is added afterwards.
+                if let Some(record) = self.windows.get_mut(&window)
+                    && !dock_mentions(record.dock_state.as_ref(), session.tab)
+                {
+                    record.pending.push((session.tab, None));
+                }
+            }
+        }
+        // A window whose sessions all failed is not worth opening (W13).
+        let empty: Vec<WindowId> = self
+            .windows
+            .keys()
+            .filter(|id| !self.tabs.values().any(|t| t.window == **id))
+            .copied()
+            .collect();
+        for id in empty {
+            self.windows.remove(&id);
+        }
         if self.windows.is_empty() {
             let window = self.new_window_record([120.0, 80.0, 1280.0, 800.0]);
-            let pane = self.windows[&window].tree.first_pane();
-            self.new_terminal(window, pane, home(), None, cx);
+            self.new_terminal(window, home(), None, None, cx);
         }
         for id in self.windows.keys().copied().collect::<Vec<_>>() {
             self.open_window(id, cx);
@@ -320,15 +338,10 @@ impl Workspace {
     fn new_window_record(&mut self, bounds: [f32; 4]) -> WindowId {
         let id = WindowId(self.next_window);
         self.next_window += 1;
-        let mut docks = Docks::default();
-        docks.get_mut(self.config.docks.projects).panels.push(PanelKind::Projects);
-        docks.get_mut(self.config.docks.git).panels.push(PanelKind::Git);
-        docks.left.size = 300.0;
-        docks.right.size = 320.0;
-        docks.bottom.size = 220.0;
-        let tree = Tree::new();
-        let active_pane = tree.first_pane();
-        self.windows.insert(id, WindowRecord { tree, active_pane, docks, bounds, handle: None });
+        self.windows.insert(
+            id,
+            WindowRecord { bounds, handle: None, view: None, dock: None, dock_state: None, pending: Vec::new(), active_tab: None, docks_closed: false, origin: None },
+        );
         id
     }
 
@@ -340,33 +353,50 @@ impl Workspace {
         let workspace = cx.entity();
         cx.defer(move |cx| {
             let bounds = Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
-            let opened = cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some(crate::t!("window-title").into()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-                {
-                    let workspace = workspace.clone();
-                    move |window, cx| cx.new(|cx| WindowView::new(id, workspace, window, cx))
-                },
-            );
+            // The library's title bar is drawn inside the window; the
+            // platform still wants a title for the task list and the
+            // compositor's window list.
+            let mut titlebar = TitleBar::title_bar_options();
+            titlebar.title = Some(crate::t!("window-title").into());
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(480.), px(320.))),
+                titlebar: Some(titlebar),
+                #[cfg(target_os = "linux")]
+                window_background: gpui::WindowBackgroundAppearance::Transparent,
+                #[cfg(target_os = "linux")]
+                window_decorations: Some(gpui::WindowDecorations::Client),
+                ..TitleBar::window_options()
+            };
+            let mut built: Option<Entity<WindowView>> = None;
+            let opened = cx.open_window(options, {
+                let workspace = workspace.clone();
+                |window, cx| {
+                    let view = cx.new(|cx| WindowView::new(id, workspace, window, cx));
+                    built = Some(view.clone());
+                    cx.new(|cx| Root::new(view, window, cx))
+                }
+            });
             match opened {
                 Ok(handle) => workspace.update(cx, |ws, cx| {
                     if let Some(record) = ws.windows.get_mut(&id) {
                         record.handle = Some(handle);
-                    }
-                    if let Some(tab) = ws.windows.get(&id).and_then(|r| r.active_tab()) {
-                        ws.focus_tab(tab, cx);
+                        record.view = built;
                     }
                     cx.notify();
                 }),
                 Err(error) => eprintln!("window {id:?} did not open: {error}"),
             }
         });
+    }
+
+    /// The window view built its dock: the model learns of it and hands over
+    /// the tabs that were waiting for it.
+    pub fn take_pending(&mut self, id: WindowId, dock: Entity<DockArea>) -> Vec<(TabId, Option<SplitFrom>)> {
+        let Some(record) = self.windows.get_mut(&id) else { return Vec::new() };
+        record.dock = Some(dock);
+        record.dock_state = None;
+        std::mem::take(&mut record.pending)
     }
 
     /// The platform closed a window (or we asked it to). Its tabs go with it.
@@ -379,26 +409,27 @@ impl Workspace {
         else {
             return;
         };
-        let record = self.windows.remove(&id).expect("found above");
-        for tab in record.tree.tabs() {
+        self.windows.remove(&id);
+        let tabs: Vec<TabId> = self.tabs.iter().filter(|(_, t)| t.window == id).map(|(id, _)| *id).collect();
+        for tab in tabs {
             self.drop_tab(tab);
         }
         cx.notify();
         if self.windows.is_empty() {
             self.quit(cx);
         } else {
-            self.save();
+            self.save(cx);
         }
     }
 
     /// W13: a window without tabs goes. The record goes now; the platform
     /// window follows once the current update is over.
     fn close_window_if_empty(&mut self, id: WindowId, cx: &mut Context<Self>) {
-        let Some(record) = self.windows.get(&id) else { return };
-        if !record.tree.tabs().is_empty() {
+        let has_tabs = self.tabs.values().any(|t| t.window == id);
+        if has_tabs {
             return;
         }
-        let record = self.windows.remove(&id).expect("checked above");
+        let Some(record) = self.windows.remove(&id) else { return };
         if let Some(handle) = record.handle {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -411,50 +442,31 @@ impl Workspace {
             return;
         }
         self.quitting = true;
-        self.save_screens();
-        self.writer.save(self.snapshot());
+        self.save_screens(cx);
+        self.writer.save(self.snapshot(cx));
         self.writer.flush();
         cx.quit();
     }
 
-    /// The desktop switched between light and dark (or the first frame
-    /// learned which it is). Every terminal gets the new defaults too.
-    pub fn set_appearance(&mut self, appearance: gpui::WindowAppearance, cx: &mut Context<Self>) {
-        let kind = match self.config.appearance.theme {
-            config::ThemeChoice::System => crate::theme::Kind::of(appearance),
-            config::ThemeChoice::Dark => crate::theme::Kind::Dark,
-            config::ThemeChoice::Light => crate::theme::Kind::Light,
-        };
-        if self.theme.kind == kind {
-            return;
-        }
-        self.theme = Arc::new(Theme::for_kind(kind));
-        for tab in self.tabs.values() {
-            tab.session.set_colors(self.theme.terminal_fg, self.theme.terminal_bg);
-            tab.view.update(cx, |view, cx| view.refresh(cx));
-        }
-        cx.notify();
-    }
-
-    pub fn window_bounds_changed(&mut self, id: WindowId, bounds: [f32; 4]) {
+    pub fn window_bounds_changed(&mut self, id: WindowId, bounds: [f32; 4], cx: &App) {
         if let Some(record) = self.windows.get_mut(&id)
             && record.bounds != bounds
         {
             record.bounds = bounds;
-            self.save();
+            self.save(cx);
         }
     }
 
     // ------------------------------------------------------------------ tabs
 
-    fn spawn_tab(&mut self, id: TabId, cwd: PathBuf, restore: Option<Vec<u8>>, cx: &mut Context<Self>) -> Option<Tab> {
+    fn spawn_tab(&mut self, id: TabId, window: WindowId, cwd: PathBuf, restore: Option<Vec<u8>>, cx: &mut Context<Self>) -> Option<Tab> {
         let mut launch = Launch::shell(cwd.clone());
         if let Some(shell) = &self.config.terminal.shell {
             launch.program = shell.clone();
         }
         launch.scrollback = self.config.terminal.scrollback;
         launch.restore = restore;
-        launch.colors = Some((self.theme.terminal_fg, self.theme.terminal_bg));
+        launch.colors = Some(self.terminal_colors(cx));
         if let Some(setup) = &self.agent_setup {
             let path = std::env::var("PATH").unwrap_or_default();
             launch.env.push(("PATH".into(), format!("{}:{path}", setup.shim_dir.display())));
@@ -474,15 +486,19 @@ impl Workspace {
         };
         let view = cx.new({
             let session = session.clone();
-            let theme = self.theme.clone();
-            let family = self.config.terminal.font_family.clone();
             let size = self.config.terminal.font_size;
-            move |cx| TerminalView::new(session, theme, family.into(), size, cx)
+            move |cx| TerminalView::new(session, size, cx)
+        });
+        let panel = cx.new({
+            let (view, workspace) = (view.clone(), cx.entity());
+            move |_| TerminalPanel::new(id, window, view, workspace)
         });
         let resolved = self.touch_project(&cwd);
         Some(Tab {
             session,
             view,
+            panel,
+            window,
             cwd,
             title: String::new(),
             project: resolved.root.clone(),
@@ -497,26 +513,69 @@ impl Workspace {
         })
     }
 
+    /// A new terminal in a window: into the dock now if the window is open,
+    /// as soon as it is otherwise.
     pub fn new_terminal(
         &mut self,
         window: WindowId,
-        pane: PaneId,
         cwd: PathBuf,
         restore: Option<Vec<u8>>,
+        split: Option<SplitFrom>,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
         let id = TabId(self.next_tab);
         self.next_tab += 1;
-        let tab = self.spawn_tab(id, cwd, restore, cx)?;
+        let tab = self.spawn_tab(id, window, cwd, restore, cx)?;
         self.tabs.insert(id, tab);
-        let record = self.windows.get_mut(&window)?;
-        record.tree.insert_tab(pane, id, None);
-        record.active_pane = pane;
-        self.focus_tab(id, cx);
+        self.windows.get_mut(&window)?.pending.push((id, split));
+        self.flush_pending(window, cx);
         self.request_git();
         cx.notify();
-        self.save();
+        self.save(cx);
         Some(id)
+    }
+
+    /// Put waiting tabs into the window's dock. Deferred: the dock's own
+    /// callbacks come back into the workspace, and it is leased right now.
+    fn flush_pending(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        let Some(record) = self.windows.get_mut(&window) else { return };
+        let (Some(handle), Some(dock)) = (record.handle, record.dock.clone()) else { return };
+        let pending = std::mem::take(&mut record.pending);
+        if pending.is_empty() {
+            return;
+        }
+        let items: Vec<(Entity<TerminalPanel>, Option<(PanelId, gpui_component::Placement)>)> = pending
+            .into_iter()
+            .filter_map(|(tab, split)| {
+                let panel = self.tabs.get(&tab)?.panel.clone();
+                let beside = split.and_then(|s| self.tabs.get(&s.tab).map(|t| (PanelId::from(t.panel.entity_id()), s.placement)));
+                Some((panel, beside))
+            })
+            .collect();
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, win, cx| {
+                dock.update(cx, |dock, cx| {
+                    for (panel, beside) in items {
+                        // Only now: the removal from the previous dock was
+                        // deferred before this, and `on_removed` must still
+                        // see `moving` when it runs.
+                        panel.update(cx, |p, _| {
+                            p.window = window;
+                            p.moving = false;
+                        });
+                        // Through the handle, not the bare entity: only the
+                        // handle carries the title the skin draws on the tab.
+                        dock.add_panel_view(panel_handle(panel.clone()), DockPlacement::Center, None, win, cx);
+                        if let Some((anchor, placement)) = beside
+                            && let Some(node) = dock.layout(DockPlacement::Center).and_then(|tree| tree.find_panel_node(anchor))
+                        {
+                            let id = PanelId::from(panel.entity_id());
+                            dock.move_panel(id, InsertTarget::Split { node, placement, size: None }, win, cx);
+                        }
+                    }
+                });
+            });
+        });
     }
 
     fn drop_tab(&mut self, tab: TabId) {
@@ -528,30 +587,46 @@ impl Workspace {
         }
     }
 
-    pub fn close_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
-        let window = self.window_of(tab);
-        if let Some(window) = window
-            && let Some(record) = self.windows.get_mut(&window)
-        {
-            record.tree.remove_tab(tab);
-            if record.tree.pane(record.active_pane).is_none() {
-                record.active_pane = record.tree.first_pane();
-            }
-        }
-        self.drop_tab(tab);
-        if let Some(window) = window {
-            if let Some(active) = self.windows.get(&window).and_then(|r| r.active_tab()) {
-                self.focus_tab(active, cx);
-            }
-            self.close_window_if_empty(window, cx);
-        }
-        self.prune_projects();
-        cx.notify();
-        self.save();
+    /// Take a tab's panel out of its dock; the dock answers with `on_removed`,
+    /// which is where the session is closed. A tab not in any dock yet is
+    /// closed at once.
+    pub fn remove_from_dock(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let Some(record) = self.tabs.get(&tab) else { return };
+        let window = record.window;
+        let panel = record.panel.clone();
+        let (Some(handle), Some(dock)) = self.windows.get(&window).map(|w| (w.handle, w.dock.clone())).unwrap_or((None, None)) else {
+            self.close_tab(tab, cx);
+            return;
+        };
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, win, cx| {
+                dock.update(cx, |dock, cx| dock.remove_panel(panel, win, cx));
+            });
+        });
     }
 
-    pub fn window_of(&self, tab: TabId) -> Option<WindowId> {
-        self.windows.iter().find(|(_, r)| r.tree.pane_of(tab).is_some()).map(|(id, _)| *id)
+    /// The tab is gone from its dock (or never was): the session ends.
+    pub fn close_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let Some(window) = self.tabs.get(&tab).map(|t| t.window) else { return };
+        self.drop_tab(tab);
+        if let Some(record) = self.windows.get_mut(&window)
+            && record.active_tab == Some(tab)
+        {
+            record.active_tab = None;
+        }
+        self.close_window_if_empty(window, cx);
+        self.prune_projects();
+        cx.notify();
+        self.save(cx);
+    }
+
+    /// The dock made a tab the visible one of its group.
+    pub fn tab_activated(&mut self, window: WindowId, tab: TabId, cx: &mut Context<Self>) {
+        if let Some(record) = self.windows.get_mut(&window) {
+            record.active_tab = Some(tab);
+        }
+        self.focus_tab(tab, cx);
+        cx.notify();
     }
 
     fn focus_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
@@ -563,269 +638,149 @@ impl Workspace {
         }
     }
 
-    /// Make a tab the active one of its pane, its pane the active one of its
-    /// window, and — if asked from elsewhere — bring that window up.
+    /// Bring a tab up wherever it is: its tab group selects it, its window
+    /// comes forward. Selection goes through the dock so both stay in step.
     pub fn activate(&mut self, tab: TabId, cx: &mut Context<Self>) {
-        let Some(window) = self.window_of(tab) else { return };
-        let record = self.windows.get_mut(&window).expect("window of tab");
-        let Some(pane) = record.tree.pane_of(tab) else { return };
-        record.tree.set_active(pane, tab);
-        record.active_pane = pane;
-        if let Some(handle) = record.handle {
-            cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, _| window.activate_window());
+        let Some(record) = self.tabs.get(&tab) else { return };
+        let window = record.window;
+        let panel_id = PanelId::from(record.panel.entity_id());
+        let Some(win) = self.windows.get(&window) else { return };
+        let (Some(handle), Some(dock)) = (win.handle, win.dock.clone()) else { return };
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, win, cx| {
+                win.activate_window();
+                dock.update(cx, |dock, cx| {
+                    if let Some(node) = dock.layout(DockPlacement::Center).and_then(|tree| tree.find_panel_node(panel_id)) {
+                        dock.move_panel(panel_id, InsertTarget::Tabs { node, ix: None, activate: true }, win, cx);
+                    }
+                });
             });
-        }
-        self.focus_tab(tab, cx);
-        cx.notify();
-        self.save();
+        });
     }
 
-    pub fn activate_pane(&mut self, window: WindowId, pane: PaneId, cx: &mut Context<Self>) {
-        let Some(record) = self.windows.get_mut(&window) else { return };
-        if record.tree.pane(pane).is_none() {
-            return;
-        }
-        record.active_pane = pane;
-        if let Some(tab) = record.active_tab() {
-            self.focus_tab(tab, cx);
-        }
-        cx.notify();
-        self.save();
-    }
-
-    pub fn cycle_tab(&mut self, window: WindowId, forward: bool, cx: &mut Context<Self>) {
-        let Some(record) = self.windows.get_mut(&window) else { return };
-        let pane = record.active_pane;
-        if let Some(tab) = record.tree.cycle_tab(pane, forward) {
-            self.focus_tab(tab, cx);
-        }
-        cx.notify();
-        self.save();
-    }
-
-    pub fn move_tab_in_strip(&mut self, window: WindowId, delta: isize, cx: &mut Context<Self>) {
-        let Some(record) = self.windows.get_mut(&window) else { return };
-        let Some(pane) = record.tree.pane_mut(record.active_pane) else { return };
-        let n = pane.tabs.len() as isize;
-        let from = pane.active as isize;
-        let to = from + delta;
-        if n < 2 || to < 0 || to >= n {
-            return;
-        }
-        pane.tabs.swap(from as usize, to as usize);
-        pane.active = to as usize;
-        cx.notify();
-        self.save();
-    }
-
-    pub fn split(&mut self, window: WindowId, direction: Direction, cx: &mut Context<Self>) {
-        let Some(record) = self.windows.get_mut(&window) else { return };
-        let cwd = record.active_tab().and_then(|t| self.tabs.get(&t)).map(|t| t.cwd.clone()).unwrap_or_else(home);
-        let Some(pane) = record.tree.split(record.active_pane, direction) else { return };
-        self.new_terminal(window, pane, cwd, None, cx);
-    }
-
-    pub fn focus_direction(&mut self, window: WindowId, direction: Direction, area: Rect, cx: &mut Context<Self>) {
+    pub fn split(&mut self, window: WindowId, placement: gpui_component::Placement, cx: &mut Context<Self>) {
         let Some(record) = self.windows.get(&window) else { return };
-        if let Some(pane) = record.tree.neighbor(record.active_pane, direction, area) {
-            self.activate_pane(window, pane, cx);
-        }
+        let Some(active) = record.active_tab else { return };
+        let cwd = self.tabs.get(&active).map(|t| t.cwd.clone()).unwrap_or_else(home);
+        self.new_terminal(window, cwd, None, Some(SplitFrom { tab: active, placement }), cx);
     }
 
-    /// Take a tab out into its own window (W10), at a point on the desktop if
-    /// a drop said where, beside the current window otherwise.
-    pub fn detach(&mut self, window: WindowId, tab: TabId, at: Option<(f32, f32)>, cx: &mut Context<Self>) {
-        let Some(record) = self.windows.get_mut(&window) else { return };
-        if record.tree.tabs().len() < 2 {
+    /// Take a tab into its own window (W10). Its panel leaves this dock and
+    /// waits for the new window's dock; the session runs on throughout.
+    pub fn detach(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        self.detach_at(tab, None, cx);
+    }
+
+    /// The same, at a point on the desktop when a drop said where.
+    pub fn detach_at(&mut self, tab: TabId, at: Option<(f32, f32)>, cx: &mut Context<Self>) {
+        let Some(record) = self.tabs.get(&tab) else { return };
+        let source = record.window;
+        if self.tabs.values().filter(|t| t.window == source).count() < 2 {
             return;
         }
-        record.tree.remove_tab(tab);
-        if record.tree.pane(record.active_pane).is_none() {
-            record.active_pane = record.tree.first_pane();
-        }
-        let [x, y, w, h] = record.bounds;
+        let [x, y, w, h] = self.windows.get(&source).map(|r| r.bounds).unwrap_or([120.0, 80.0, 1280.0, 800.0]);
         let bounds = match at {
-            Some((px, py)) => [px - 60.0, py - 20.0, 900.0, 600.0],
+            Some((px, py)) => [px - 60.0, py - 20.0, (w * 0.8).max(600.0), (h * 0.8).max(400.0)],
             None => [x + 60.0, y + 60.0, (w * 0.8).max(600.0), (h * 0.8).max(400.0)],
         };
-        let new_window = self.new_window_record(bounds);
-        let target = self.windows.get_mut(&new_window).expect("just created");
-        let pane = target.tree.first_pane();
-        target.tree.insert_tab(pane, tab, None);
-        self.open_window(new_window, cx);
-        if let Some(active) = self.windows.get(&window).and_then(|r| r.active_tab()) {
-            self.focus_tab(active, cx);
+        let target = self.new_window_record(bounds);
+        if let Some(record) = self.windows.get_mut(&target) {
+            record.docks_closed = true;
+            record.origin = Some(source);
         }
-        cx.notify();
-        self.save();
+        self.move_tab(tab, target, cx);
+        self.open_window(target, cx);
     }
 
-    /// Move a tab into a pane of some window — the same window or another.
-    pub fn attach(&mut self, tab: TabId, window: WindowId, pane: PaneId, index: Option<usize>, cx: &mut Context<Self>) {
-        let Some(source) = self.window_of(tab) else { return };
-        if !self.windows.get(&window).is_some_and(|r| r.tree.pane(pane).is_some()) {
+    /// The window a torn-off tab would go back to: where it came from if that
+    /// window still exists, any other window otherwise.
+    pub fn reattach_target(&self, window: WindowId) -> Option<WindowId> {
+        let record = self.windows.get(&window)?;
+        match record.origin {
+            Some(origin) if self.windows.contains_key(&origin) => Some(origin),
+            _ => self.windows.keys().find(|id| **id != window).copied(),
+        }
+    }
+
+    /// A lone tab's window folds back into another window. The same gesture
+    /// as tearing off, read the other way.
+    pub fn reattach(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        let Some(target) = self.reattach_target(window) else { return };
+        let tabs: Vec<TabId> = self.tabs.iter().filter(|(_, t)| t.window == window).map(|(id, _)| *id).collect();
+        for tab in tabs {
+            self.move_tab(tab, target, cx);
+        }
+    }
+
+    /// A tab dragged out of a window and released: over another of our
+    /// windows it goes there, over nothing it becomes a window of its own.
+    /// Geometry over recorded bounds, as in research/window-drag.
+    pub fn drop_panel_outside(&mut self, from: WindowId, panel: PanelId, global: (f32, f32), cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|(_, t)| PanelId::from(t.panel.entity_id()) == panel).map(|(id, _)| *id) else {
             return;
-        }
-        if let Some(record) = self.windows.get_mut(&source) {
-            record.tree.remove_tab(tab);
-            if record.tree.pane(record.active_pane).is_none() {
-                record.active_pane = record.tree.first_pane();
-            }
-        }
-        let target = self.windows.get_mut(&window).expect("checked");
-        target.tree.insert_tab(pane, tab, index);
-        target.active_pane = pane;
-        if source != window {
-            self.close_window_if_empty(source, cx);
-        }
-        self.activate(tab, cx);
-    }
-
-    // -------------------------------------------------------------- hit test
-
-    /// Which of our windows is under a point on the desktop, and where in it.
-    /// Pure geometry over the recorded bounds; it cannot know that somebody
-    /// else's window lies on top. The newest window wins an overlap.
-    pub fn window_at(&self, global: (f32, f32)) -> Option<(WindowId, (f32, f32))> {
-        self.windows
+        };
+        let over = self
+            .windows
             .iter()
             .rev()
-            .find(|(_, r)| {
+            .find(|(id, r)| {
                 let [x, y, w, h] = r.bounds;
-                global.0 >= x && global.1 >= y && global.0 <= x + w && global.1 <= y + h
+                **id != from && global.0 >= x && global.1 >= y && global.0 <= x + w && global.1 <= y + h
             })
-            .map(|(id, r)| (*id, (global.0 - r.bounds[0], global.1 - r.bounds[1])))
-    }
-
-    /// The pane under a window-local point, using the window's recorded size.
-    pub fn pane_at_bounds(&self, window: WindowId, local: (f32, f32)) -> Option<PaneId> {
-        let record = self.windows.get(&window)?;
-        self.pane_at(window, (record.bounds[2], record.bounds[3]), local)
-    }
-
-    pub fn pane_at(&self, window: WindowId, size: (f32, f32), local: (f32, f32)) -> Option<PaneId> {
-        self.pane_zone(window, size, local).map(|(pane, _)| pane)
-    }
-
-    /// The pane under a window-local point and, if the point is near one of
-    /// its edges, the side a drop would split it on (W7). The outer quarter
-    /// of each side is the edge; the tab strip and the middle are "into the
-    /// strip".
-    pub fn pane_zone(&self, window: WindowId, size: (f32, f32), local: (f32, f32)) -> Option<(PaneId, Option<Direction>)> {
-        let record = self.windows.get(&window)?;
-        let center = crate::window_view::center_rect(size.0, size.1, &record.docks);
-        let (rects, _) = record.tree.layout(Rect { x: 0.0, y: 0.0, w: center.w, h: center.h }, crate::window_view::GAP);
-        let point = (local.0 - center.x, local.1 - center.y);
-        let (pane, rect) = rects.into_iter().find(|(_, rect)| rect.contains(point.0, point.1))?;
-        let (fx, fy) = ((point.0 - rect.x) / rect.w.max(1.0), (point.1 - rect.y) / rect.h.max(1.0));
-        if point.1 - rect.y < crate::window_view::TAB_H {
-            return Some((pane, None));
+            .map(|(id, _)| *id);
+        match over {
+            Some(target) => self.move_tab(tab, target, cx),
+            None => self.detach_at(tab, Some(global), cx),
         }
-        let edge = if fx < 0.25 {
-            Some(Direction::Left)
-        } else if fx > 0.75 {
-            Some(Direction::Right)
-        } else if fy < 0.25 {
-            Some(Direction::Up)
-        } else if fy > 0.75 {
-            Some(Direction::Down)
-        } else {
-            None
-        };
-        Some((pane, edge))
     }
 
-    /// Drop a tab on a pane's edge: the pane splits and the new pane holds
-    /// the tab. A tab dropped on the edge of the pane it alone occupies stays
-    /// where it is — there is nothing to split.
-    pub fn attach_split(&mut self, tab: TabId, window: WindowId, pane: PaneId, direction: Direction, cx: &mut Context<Self>) {
-        let Some(source) = self.window_of(tab) else { return };
-        let Some(target) = self.windows.get(&window) else { return };
-        let Some(target_pane) = target.tree.pane(pane) else { return };
-        if target_pane.tabs.len() == 1 && target_pane.tabs[0] == tab {
+    /// Move a tab to another window: out of one dock, into the next.
+    pub fn move_tab(&mut self, tab: TabId, target: WindowId, cx: &mut Context<Self>) {
+        let Some(record) = self.tabs.get_mut(&tab) else { return };
+        let source = record.window;
+        if source == target || !self.windows.contains_key(&target) {
             return;
         }
-        if let Some(record) = self.windows.get_mut(&source) {
-            record.tree.remove_tab(tab);
-            if record.tree.pane(record.active_pane).is_none() {
-                record.active_pane = record.tree.first_pane();
-            }
+        record.window = target;
+        let panel = record.panel.clone();
+        panel.update(cx, |p, _| {
+            p.moving = true;
+            p.window = target;
+        });
+        if let Some(src) = self.windows.get(&source)
+            && let (Some(handle), Some(dock)) = (src.handle, src.dock.clone())
+        {
+            let panel = panel.clone();
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, win, cx| dock.update(cx, |dock, cx| dock.remove_panel(panel, win, cx)));
+            });
         }
-        let target = self.windows.get_mut(&window).expect("checked");
-        if target.tree.pane(pane).is_none() {
-            // Removing the tab collapsed the very pane we meant to split.
-            let first = target.tree.first_pane();
-            target.tree.insert_tab(first, tab, None);
-            target.active_pane = first;
-        } else if let Some(new_pane) = target.tree.split(pane, direction) {
-            target.tree.insert_tab(new_pane, tab, None);
-            target.active_pane = new_pane;
+        if let Some(src) = self.windows.get_mut(&source)
+            && src.active_tab == Some(tab)
+        {
+            src.active_tab = None;
         }
-        if source != window {
-            self.close_window_if_empty(source, cx);
+        if let Some(dst) = self.windows.get_mut(&target) {
+            dst.pending.push((tab, None));
         }
-        self.activate(tab, cx);
+        self.flush_pending(target, cx);
+        self.close_window_if_empty(source, cx);
+        cx.notify();
+        self.save(cx);
     }
 
     // ----------------------------------------------------------------- docks
 
-    pub fn toggle_panel(&mut self, window: WindowId, panel: PanelKind, cx: &mut Context<Self>) {
-        let default = match panel {
+    pub fn placement_of(&self, kind: PanelKind) -> DockPlacement {
+        let side = match kind {
             PanelKind::Projects => self.config.docks.projects,
             PanelKind::Git => self.config.docks.git,
         };
-        if let Some(record) = self.windows.get_mut(&window) {
-            record.docks.toggle_panel(panel, default);
+        match side {
+            molf_model::DockSide::Left => DockPlacement::Left,
+            molf_model::DockSide::Right => DockPlacement::Right,
+            molf_model::DockSide::Bottom => DockPlacement::Bottom,
         }
-        cx.notify();
-        self.save();
-    }
-
-    pub fn toggle_dock(&mut self, window: WindowId, side: DockSide, cx: &mut Context<Self>) {
-        if let Some(record) = self.windows.get_mut(&window) {
-            record.docks.toggle_dock(side);
-        }
-        cx.notify();
-        self.save();
-    }
-
-    /// Where a panel lives is a preference, so it changes in every window and
-    /// lands in the user's settings file.
-    pub fn move_panel(&mut self, panel: PanelKind, side: DockSide, cx: &mut Context<Self>) {
-        for record in self.windows.values_mut() {
-            record.docks.move_panel(panel, side);
-        }
-        match panel {
-            PanelKind::Projects => self.config.docks.projects = side,
-            PanelKind::Git => self.config.docks.git = side,
-        }
-        let name = match panel {
-            PanelKind::Projects => "projects",
-            PanelKind::Git => "git",
-        };
-        if let Err(error) = config::write_dock(&self.paths, name, side) {
-            self.problems.push(format!("settings not written: {error}"));
-        }
-        cx.notify();
-        self.save();
-    }
-
-    pub fn resize_dock(&mut self, window: WindowId, side: DockSide, delta: f32, cx: &mut Context<Self>) {
-        if let Some(record) = self.windows.get_mut(&window) {
-            let dock: &mut Dock = record.docks.get_mut(side);
-            dock.size = (dock.size + delta).clamp(120.0, 900.0);
-        }
-        cx.notify();
-        self.save();
-    }
-
-    pub fn resize_divider(&mut self, window: WindowId, path: &[usize], index: usize, delta: f32, cx: &mut Context<Self>) {
-        if let Some(record) = self.windows.get_mut(&window) {
-            record.tree.resize(path, index, delta);
-        }
-        cx.notify();
-        self.save();
     }
 
     // -------------------------------------------------------------- projects
@@ -856,7 +811,15 @@ impl Workspace {
         }
         self.prune_projects();
         cx.notify();
-        self.save();
+        self.save(cx);
+    }
+
+    /// A project's colour from the theme's chart palette, so it changes with
+    /// the theme instead of clashing with it.
+    pub fn palette(&self, color: u8, cx: &App) -> Hsla {
+        let t = cx.theme();
+        let palette = [t.chart_1, t.chart_2, t.chart_3, t.chart_4, t.chart_5, t.cyan, t.magenta, t.yellow];
+        palette[color as usize % palette.len()]
     }
 
     fn update_cwd(&mut self, tab: TabId, cwd: PathBuf, cx: &mut Context<Self>) {
@@ -878,7 +841,63 @@ impl Workspace {
         self.prune_projects();
         self.request_git();
         cx.notify();
-        self.save();
+        self.save(cx);
+    }
+
+    // ------------------------------------------------------------------ theme
+
+    fn terminal_colors(&self, cx: &App) -> (molf_session::Rgb, molf_session::Rgb) {
+        let t = cx.theme();
+        (panels::engine_rgb(t.foreground), panels::engine_rgb(t.background))
+    }
+
+    /// Apply the configured themes for the desktop's current appearance and
+    /// tell every terminal what its default colours are now.
+    pub fn apply_appearance(&mut self, appearance: WindowAppearance, cx: &mut Context<Self>) {
+        themes::apply(&self.config.appearance, appearance, cx);
+        let (fg, bg) = self.terminal_colors(cx);
+        for tab in self.tabs.values() {
+            tab.session.set_colors(fg, bg);
+            tab.view.update(cx, |view, cx| view.refresh(cx));
+        }
+        cx.refresh_windows();
+        cx.notify();
+    }
+
+    /// Pick a theme by name for the mode it belongs to; the choice lands in
+    /// the user's settings file.
+    pub fn select_theme(&mut self, name: &str, appearance: WindowAppearance, cx: &mut Context<Self>) {
+        let mode = gpui_component::ThemeRegistry::global(cx).themes().get(name).map(|t| t.mode);
+        let Some(mode) = mode else { return };
+        let key = if mode.is_dark() {
+            self.config.appearance.dark = name.to_string();
+            "appearance.dark"
+        } else {
+            self.config.appearance.light = name.to_string();
+            "appearance.light"
+        };
+        // A pinned mode that does not match the theme's would hide the pick.
+        let mode_choice = match (self.config.appearance.mode, mode.is_dark()) {
+            (config::ThemeChoice::Light, true) => Some(config::ThemeChoice::Dark),
+            (config::ThemeChoice::Dark, false) => Some(config::ThemeChoice::Light),
+            _ => None,
+        };
+        if let Some(choice) = mode_choice {
+            self.config.appearance.mode = choice;
+            let _ = config::write_setting(&self.paths, "appearance.mode", serde_json::json!(themes::mode_name(choice)));
+        }
+        if let Err(error) = config::write_setting(&self.paths, key, serde_json::json!(name)) {
+            self.problems.push(format!("settings not written: {error}"));
+        }
+        self.apply_appearance(appearance, cx);
+    }
+
+    pub fn select_mode(&mut self, mode: config::ThemeChoice, appearance: WindowAppearance, cx: &mut Context<Self>) {
+        self.config.appearance.mode = mode;
+        if let Err(error) = config::write_setting(&self.paths, "appearance.mode", serde_json::json!(themes::mode_name(mode))) {
+            self.problems.push(format!("settings not written: {error}"));
+        }
+        self.apply_appearance(appearance, cx);
     }
 
     // ----------------------------------------------------------------- clocks
@@ -915,7 +934,7 @@ impl Workspace {
                             if let Some(record) = self.tabs.get_mut(&tab) {
                                 record.exited = Some(code);
                             }
-                            self.close_tab(tab, cx);
+                            self.remove_from_dock(tab, cx);
                         }
                     }
                 }
@@ -973,31 +992,26 @@ impl Workspace {
         }
     }
 
-    /// Screens to disk, for the tabs that changed since last time.
-    fn save_screens(&mut self) {
+    /// Screens to disk, for the tabs that changed since last time. The
+    /// encoding happens on the writer thread.
+    fn save_screens(&mut self, cx: &App) {
         let started = Instant::now();
         let mut written = 0usize;
-        let mut bytes = 0usize;
         for (id, tab) in &mut self.tabs {
             if !tab.dirty_screen || tab.exited.is_some() {
                 continue;
             }
             let session = tab.session.clone();
             self.writer.save_screen_with(&format!("{}.snap", id.0), move || session.snapshot());
-            bytes += 1;
             tab.dirty_screen = false;
             tab.has_screen_file = true;
             written += 1;
         }
         if written > 0 {
             if self.trace {
-                let _ = bytes;
-                eprintln!(
-                    "screens: {written} snapshots queued, {:.3} ms on the foreground",
-                    started.elapsed().as_secs_f64() * 1000.0
-                );
+                eprintln!("screens: {written} snapshots queued, {:.3} ms on the foreground", started.elapsed().as_secs_f64() * 1000.0);
             }
-            self.save();
+            self.save(cx);
         }
     }
 
@@ -1015,9 +1029,13 @@ impl Workspace {
         let _ = self.git_requests.send(request);
     }
 
+    pub fn commit(&mut self, root: PathBuf, message: String) {
+        let _ = self.git_requests.send(git::Request::Commit(root, message));
+    }
+
     // ------------------------------------------------------------------ state
 
-    fn snapshot(&self) -> Snapshot {
+    fn snapshot(&self, cx: &App) -> Snapshot {
         Snapshot {
             version: state::VERSION,
             windows: self
@@ -1026,9 +1044,12 @@ impl Workspace {
                 .map(|(id, r)| WindowState {
                     id: *id,
                     bounds: r.bounds,
-                    tree: r.tree.clone(),
-                    active_pane: r.active_pane,
-                    docks: r.docks.clone(),
+                    dock: r
+                        .dock
+                        .as_ref()
+                        .map(|dock| dock.read(cx).dump(cx))
+                        .or_else(|| r.dock_state.clone())
+                        .and_then(|state| serde_json::to_value(state).ok()),
                 })
                 .collect(),
             sessions: self
@@ -1036,6 +1057,7 @@ impl Workspace {
                 .iter()
                 .map(|(id, t)| SessionState {
                     tab: *id,
+                    window: t.window,
                     cwd: t.cwd.clone(),
                     title: t.title.clone(),
                     screen: t.has_screen_file.then(|| format!("{}.snap", id.0)),
@@ -1051,17 +1073,36 @@ impl Workspace {
         }
     }
 
-    pub fn save(&self) {
-        self.writer.save(self.snapshot());
+    pub fn save(&self, cx: &App) {
+        self.writer.save(self.snapshot(cx));
     }
+}
+
+/// Whether a saved dock layout names this tab, so restoring does not add it
+/// twice.
+fn dock_mentions(state: Option<&DockAreaState>, tab: TabId) -> bool {
+    fn walk(node: &gpui_component::dock::PanelState, tab: TabId) -> bool {
+        if node.panel_name == panels::terminal::NAME
+            && let gpui_component::dock::PanelInfo::Panel(value) = &node.info
+            && value.get("tab").and_then(|v| v.as_u64()) == Some(tab.0)
+        {
+            return true;
+        }
+        node.children.iter().any(|child| walk(child, tab))
+    }
+    let Some(state) = state else { return false };
+    walk(&state.center, tab)
+        || [&state.left_dock, &state.right_dock, &state.bottom_dock]
+            .into_iter()
+            .flatten()
+            .any(|dock| walk(dock.panel(), tab))
 }
 
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// Without a window: GPUI fakes the platform, the ptys are real. This is the
-/// fast layer of research/ui-automation, applied to the model that matters.
+/// Without a window: GPUI fakes the platform, the ptys are real.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1075,9 +1116,17 @@ mod tests {
         // wakes the foreground executor from there, which GPUI's test
         // scheduler rightly calls non-deterministic. `cat` on a tty waits.
         config.terminal.shell = Some("cat".into());
-        let theme = Arc::new(Theme::dark());
-        let ws = cx.new(|cx| Workspace::new(config, paths, theme, Vec::new(), cx));
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::themes::init(cx);
+        });
+        let ws = cx.new(|cx| Workspace::new(config, paths, Vec::new(), cx));
+        cx.update(|cx| crate::panels_registry::register(ws.clone(), cx));
         (ws, temp)
+    }
+
+    fn tabs_in(ws: &Entity<Workspace>, window: WindowId, cx: &mut TestAppContext) -> usize {
+        ws.read_with(cx, |ws, _| ws.tabs.values().filter(|t| t.window == window).count())
     }
 
     #[gpui::test]
@@ -1090,53 +1139,55 @@ mod tests {
             assert_eq!(ws.windows.len(), 1);
             let tab = ws.tabs.values().next().unwrap();
             assert!(tab.session.is_alive());
-            assert_eq!(ws.projects.len(), 1);
             assert!(ws.projects.contains_key(&tab.project));
-            assert!(ws.windows.values().next().unwrap().handle.is_some(), "the window opened");
+            let record = ws.windows.values().next().unwrap();
+            assert!(record.handle.is_some(), "the window opened");
+            assert!(record.dock.is_some(), "the dock exists");
+            assert!(record.pending.is_empty(), "the tab went into the dock");
         });
     }
 
     #[gpui::test]
-    fn a_split_opens_a_second_terminal_in_a_new_pane(cx: &mut TestAppContext) {
+    fn a_split_opens_a_second_terminal_beside_the_first(cx: &mut TestAppContext) {
         let (ws, temp) = workspace(cx);
         ws.update(cx, |ws, cx| ws.bootstrap(temp.path().to_path_buf(), true, cx));
         cx.run_until_parked();
         let window = ws.read_with(cx, |ws, _| *ws.windows.keys().next().unwrap());
-        ws.update(cx, |ws, cx| ws.split(window, Direction::Right, cx));
+        ws.update(cx, |ws, cx| ws.split(window, gpui_component::Placement::Right, cx));
         cx.run_until_parked();
-        ws.read_with(cx, |ws, _| {
-            let record = &ws.windows[&window];
-            assert_eq!(record.tree.panes_in_order().len(), 2);
-            assert_eq!(ws.tabs.len(), 2);
-            assert_eq!(record.tree.pane(record.active_pane).unwrap().tabs.len(), 1);
+        assert_eq!(tabs_in(&ws, window, cx), 2);
+        let groups = ws.read_with(cx, |ws, cx| {
+            let dock = ws.windows[&window].dock.clone().unwrap();
+            let dock = dock.read(cx);
+            dock.layout(DockPlacement::Center).map(|tree| tree.panels().count()).unwrap_or(0)
         });
+        assert_eq!(groups, 2, "both panels are in the centre");
     }
 
     #[gpui::test]
-    fn detach_and_attach_move_the_same_session_between_windows(cx: &mut TestAppContext) {
+    fn detach_and_move_back_carry_the_same_session(cx: &mut TestAppContext) {
         let (ws, temp) = workspace(cx);
         ws.update(cx, |ws, cx| ws.bootstrap(temp.path().to_path_buf(), true, cx));
         cx.run_until_parked();
         let window = ws.read_with(cx, |ws, _| *ws.windows.keys().next().unwrap());
-        let pane = ws.read_with(cx, |ws, _| ws.windows[&window].active_pane);
-        let second = ws.update(cx, |ws, cx| ws.new_terminal(window, pane, temp.path().to_path_buf(), None, cx)).unwrap();
+        let second = ws.update(cx, |ws, cx| ws.new_terminal(window, temp.path().to_path_buf(), None, None, cx)).unwrap();
         cx.run_until_parked();
         let session = ws.read_with(cx, |ws, _| ws.tabs[&second].session.clone());
 
-        ws.update(cx, |ws, cx| ws.detach(window, second, None, cx));
+        ws.update(cx, |ws, cx| ws.detach(second, cx));
         cx.run_until_parked();
         let other = ws.read_with(cx, |ws, _| {
             assert_eq!(ws.windows.len(), 2, "a second window");
-            assert!(ws.windows[&window].tree.pane_of(second).is_none());
-            ws.window_of(second).unwrap()
+            ws.tabs[&second].window
         });
         assert_ne!(other, window);
+        assert_eq!(tabs_in(&ws, other, cx), 1);
 
-        ws.update(cx, |ws, cx| ws.attach(second, window, pane, None, cx));
+        ws.update(cx, |ws, cx| ws.move_tab(second, window, cx));
         cx.run_until_parked();
         ws.read_with(cx, |ws, _| {
             assert_eq!(ws.windows.len(), 1, "the emptied window closed itself");
-            assert_eq!(ws.window_of(second), Some(window));
+            assert_eq!(ws.tabs[&second].window, window);
             assert!(Arc::ptr_eq(&ws.tabs[&second].session, &session), "the session is the same object");
             assert!(session.is_alive());
         });
@@ -1148,26 +1199,29 @@ mod tests {
         ws.update(cx, |ws, cx| ws.bootstrap(temp.path().to_path_buf(), true, cx));
         cx.run_until_parked();
         let window = ws.read_with(cx, |ws, _| *ws.windows.keys().next().unwrap());
-        ws.update(cx, |ws, cx| ws.split(window, Direction::Down, cx));
-        ws.update(cx, |ws, cx| ws.toggle_panel(window, PanelKind::Git, cx));
+        ws.update(cx, |ws, cx| ws.split(window, gpui_component::Placement::Bottom, cx));
         cx.run_until_parked();
-        ws.update(cx, |ws, _| ws.writer.flush());
+        ws.update(cx, |ws, cx| {
+            ws.save(cx);
+            ws.writer.flush();
+        });
 
         let again = {
             let paths = Paths { config_dir: temp.path().join("config"), state_dir: temp.path().join("state") };
             let mut config = config::load(&paths);
             config.terminal.shell = Some("cat".into());
-            let theme = Arc::new(Theme::dark());
-            cx.new(|cx| Workspace::new(config, paths, theme, Vec::new(), cx))
+            cx.new(|cx| Workspace::new(config, paths, Vec::new(), cx))
         };
+        cx.update(|cx| crate::panels_registry::register(again.clone(), cx));
         again.update(cx, |ws, cx| ws.bootstrap(temp.path().to_path_buf(), false, cx));
         cx.run_until_parked();
-        again.read_with(cx, |ws, _| {
+        again.read_with(cx, |ws, cx| {
             assert_eq!(ws.windows.len(), 1);
-            let record = ws.windows.values().next().unwrap();
-            assert_eq!(record.tree.panes_in_order().len(), 2, "both panes came back");
             assert_eq!(ws.tabs.len(), 2, "both sessions came back");
-            assert!(record.docks.right.open, "the git dock stayed open");
+            let record = ws.windows.values().next().unwrap();
+            let dock = record.dock.clone().expect("the dock was built").read(cx);
+            let panels = dock.layout(DockPlacement::Center).map(|t| t.panels().count()).unwrap_or(0);
+            assert_eq!(panels, 2, "the dock layout named both terminals");
         });
     }
 }

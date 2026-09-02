@@ -443,6 +443,9 @@ fn spawn_reader(
                     // EIO on the master means the child closed the slave.
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        if std::env::var_os("MOLF_TRACE_PTY").is_some() {
+                            eprintln!("pty-{}: {} bytes: {:?}", id.0, n, String::from_utf8_lossy(&buf[..n.min(80)]));
+                        }
                         term.lock().unwrap().feed(&buf[..n]);
                         meta.lock().unwrap().bytes += n as u64;
                         last_output_ms

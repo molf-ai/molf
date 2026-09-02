@@ -93,10 +93,20 @@ pub enum ThemeChoice {
     Light,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+/// The widget library's model: one light theme, one dark theme, and a mode
+/// that picks between them — `system` following the desktop.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct AppearanceSettings {
-    pub theme: ThemeChoice,
+    pub mode: ThemeChoice,
+    pub light: String,
+    pub dark: String,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self { mode: ThemeChoice::System, light: "Default Light".into(), dark: "Default Dark".into() }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -117,15 +127,14 @@ pub fn load(paths: &Paths) -> Config {
     Config { terminal, docks, appearance, problems }
 }
 
-/// Where a panel lives is a preference: it goes to the user's file, edited in
-/// place so their comments survive (research/settings, `edit.rs`).
-pub fn write_dock(paths: &Paths, panel: &str, side: DockSide) -> anyhow::Result<()> {
-    let path = paths.settings();
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let side = serde_json::to_value(side)?;
-    let updated = molf_settings::edit::set(&text, &format!("docks.{panel}"), side)?;
+/// One value into the user's file, edited in place so their comments survive
+/// (research/settings, `edit.rs`).
+pub fn write_setting(paths: &Paths, path: &str, value: serde_json::Value) -> anyhow::Result<()> {
+    let file = paths.settings();
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let updated = molf_settings::edit::set(&text, path, value)?;
     std::fs::create_dir_all(paths.config_dir.as_path())?;
-    std::fs::write(&path, updated)?;
+    std::fs::write(&file, updated)?;
     Ok(())
 }
 

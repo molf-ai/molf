@@ -12,9 +12,10 @@ use gpui::{
     App, Context, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, Rgba, SharedString,
     Window, canvas, div, font, prelude::*, px, rgb,
 };
+use gpui_component::ActiveTheme as _;
 use molf_session::{Frame, Rgb, Session};
 
-use crate::{actions::SendKeystroke, keys, theme::Theme};
+use crate::{actions::SendKeystroke, keys};
 
 fn colour(c: Rgb) -> Rgba {
     rgb(((c.r as u32) << 16) | ((c.g as u32) << 8) | c.b as u32)
@@ -25,8 +26,6 @@ pub struct TerminalView {
     frame: Frame,
     grid: (u16, u16),
     focus: FocusHandle,
-    theme: Arc<Theme>,
-    font_family: SharedString,
     font_size: f32,
     /// Set by whoever activated the tab; the next render takes the focus.
     /// Focus is a window property and the workspace has no window in hand.
@@ -37,13 +36,7 @@ pub struct TerminalView {
 }
 
 impl TerminalView {
-    pub fn new(
-        session: Arc<Session>,
-        theme: Arc<Theme>,
-        font_family: SharedString,
-        font_size: f32,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(session: Arc<Session>, font_size: f32, cx: &mut Context<Self>) -> Self {
         let frame = session.frame();
         let grid = session.size();
         Self {
@@ -51,8 +44,6 @@ impl TerminalView {
             frame,
             grid,
             focus: cx.focus_handle(),
-            theme,
-            font_family,
             font_size,
             wants_focus: false,
             renders: 0,
@@ -126,7 +117,7 @@ impl TerminalView {
             window.focus(&self.focus, cx);
         }
 
-        let font = font(self.font_family.clone());
+        let font = font(cx.theme().mono_font_family.clone());
         let font_id = window.text_system().resolve_font(&font);
         let cell_width = window
             .text_system()

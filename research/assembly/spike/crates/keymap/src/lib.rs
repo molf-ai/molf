@@ -38,7 +38,10 @@ impl Keymaps {
         layers: &[(Layer, &str)],
     ) -> Self {
         let mut this = Self::default();
-        cx.clear_key_bindings();
+        // Nothing is cleared: the widget library installed its own bindings
+        // (an input field's editing keys, a menu's arrows) before us, and they
+        // stay. Ours are added on top; a context that is deeper on the focus
+        // path wins, which is how the terminal keeps `tab` and `ctrl-c`.
 
         // Weakest first: default → plugin → user.
         let mut ordered: Vec<_> = layers.iter().collect();

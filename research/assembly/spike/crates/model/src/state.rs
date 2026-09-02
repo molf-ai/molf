@@ -17,9 +17,9 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Docks, PaneId, TabId, WindowId, layout::Tree};
+use crate::{TabId, WindowId};
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -42,21 +42,27 @@ pub struct WindowState {
     pub id: WindowId,
     /// x, y, width, height in logical pixels.
     pub bounds: [f32; 4],
-    pub tree: Tree,
-    pub active_pane: PaneId,
+    /// The dock's own layout dump (gpui-component's `DockAreaState`), kept
+    /// opaque here: the model does not own the layout any more, the dock does.
     #[serde(default)]
-    pub docks: Docks,
+    pub dock: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionState {
     pub tab: TabId,
+    #[serde(default = "first_window")]
+    pub window: WindowId,
     pub cwd: PathBuf,
     #[serde(default)]
     pub title: String,
     /// Name of the engine snapshot file under `sessions/`, if one was written.
     #[serde(default)]
     pub screen: Option<String>,
+}
+
+fn first_window() -> WindowId {
+    WindowId(1)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

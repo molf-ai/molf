@@ -11,6 +11,9 @@ path = "src/main.rs"
 [dependencies]
 gpui.workspace = true
 gpui_platform.workspace = true
+# The widget library and its icons. Themes ship as JSON in `themes/`.
+gpui-component.workspace = true
+gpui-component-assets.workspace = true
 molf-session.workspace = true
 molf-model.workspace = true
 molf-settings.workspace = true

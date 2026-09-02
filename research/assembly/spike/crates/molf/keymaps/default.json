@@ -5,11 +5,14 @@
 // the whole safety mechanism (research/keymap).
 [
   {
-    "context": "Pane",
+    // The widget library binds `tab`, `shift-tab` and `ctrl-c` on the window
+    // root (focus navigation, copy). A terminal needs all three as bytes, and
+    // a binding in the deeper context wins.
+    "context": "Terminal",
     "bindings": {
-      // A pty cannot carry either of these: both are a plain tab byte.
-      "ctrl-tab": "workspace::NextTab",
-      "ctrl-shift-tab": "workspace::PrevTab"
+      "tab": ["terminal::SendKeystroke", "tab"],
+      "shift-tab": ["terminal::SendKeystroke", "shift-tab"],
+      "ctrl-c": ["terminal::SendKeystroke", "ctrl-c"]
     }
   }
 ]

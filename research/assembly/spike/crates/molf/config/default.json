@@ -8,9 +8,12 @@
     // null: the login shell from the password database, never a polluted $SHELL.
     "shell": null
   },
-  // "system" follows the desktop's light/dark choice; "dark" or "light" pins one.
+  // `mode` is "system" (follow the desktop), "light" or "dark"; `light` and
+  // `dark` name the themes used in each mode (see the palette menu for names).
   "appearance": {
-    "theme": "system"
+    "mode": "system",
+    "light": "Default Light",
+    "dark": "Default Dark"
   },
   // Where each panel lives. A panel moved from the interface rewrites the
   // user's file, not this one.

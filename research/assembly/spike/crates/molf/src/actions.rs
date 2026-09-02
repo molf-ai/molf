@@ -2,7 +2,6 @@
 //! static); the keymap names them `workspace::SplitRight` and so on.
 
 use gpui::{Action, actions};
-use molf_model::{DockSide, PanelKind};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -15,26 +14,10 @@ actions!(
         NewTerminal,
         /// Close the active tab.
         CloseTab,
-        /// Focus the next tab in the pane.
-        NextTab,
-        /// Focus the previous tab in the pane.
-        PrevTab,
         /// Split the active pane to the right.
         SplitRight,
         /// Split the active pane downwards.
         SplitDown,
-        /// Focus the pane to the left.
-        FocusLeft,
-        /// Focus the pane to the right.
-        FocusRight,
-        /// Focus the pane above.
-        FocusUp,
-        /// Focus the pane below.
-        FocusDown,
-        /// Move the active tab one place left in its strip.
-        MoveTabLeft,
-        /// Move the active tab one place right in its strip.
-        MoveTabRight,
         /// Take the active tab into a new window.
         DetachTab,
         /// Show or hide the projects panel.
@@ -54,10 +37,23 @@ actions!(
     ]
 );
 
-/// Move a panel to another dock. `["workspace::MovePanel", {"panel": "git", "side": "bottom"}]`.
+/// Use a theme by name for the mode it belongs to.
 #[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema, Action)]
-#[action(namespace = workspace)]
-pub struct MovePanel {
-    pub panel: PanelKind,
-    pub side: DockSide,
+#[action(namespace = appearance)]
+pub struct SelectTheme {
+    pub name: String,
+}
+
+/// `system`, `light` or `dark`.
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema, Action)]
+#[action(namespace = appearance)]
+pub struct SelectMode {
+    pub mode: String,
+}
+
+/// Pin or unpin a project by its root path.
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema, Action)]
+#[action(namespace = projects)]
+pub struct TogglePin {
+    pub root: String,
 }

@@ -53,6 +53,7 @@ pub enum Request {
     Status(PathBuf),
     Stage(PathBuf, String),
     Unstage(PathBuf, String),
+    Commit(PathBuf, String),
 }
 
 /// Start the thread. Results go to `deliver` as (worktree root, status).
@@ -70,6 +71,10 @@ pub fn start(deliver: impl Fn(PathBuf, Status) + Send + 'static) -> Sender<Reque
                     }
                     Request::Unstage(root, path) => {
                         let _ = git(&root, &["restore", "--staged", "--", &path]);
+                        root
+                    }
+                    Request::Commit(root, message) => {
+                        let _ = git(&root, &["commit", "-q", "-m", &message]);
                         root
                     }
                 };

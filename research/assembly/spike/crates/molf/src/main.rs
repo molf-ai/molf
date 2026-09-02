@@ -1,4 +1,5 @@
-//! molf, assembled: the pieces of nine research folders in one window.
+//! molf, assembled: the pieces of nine research folders in one window, on
+//! gpui-component's dock, widgets and themes.
 //!
 //!   molf [--cwd DIR] [--config-dir DIR] [--state-dir DIR] [--fresh]
 //!
@@ -14,17 +15,17 @@ mod git;
 mod i18n;
 mod keys;
 mod panels;
+mod panels_registry;
 mod terminal_view;
-mod theme;
+mod themes;
 mod window_view;
 mod workspace;
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use gpui::{App, AppContext as _};
 
 use config::Paths;
-use theme::Theme;
 use workspace::{Workspace, WorkspaceHandle};
 
 fn main() {
@@ -38,11 +39,15 @@ fn main() {
         .unwrap_or_else(workspace::home);
     let quit_after: Option<u64> = std::env::var("MOLF_QUIT_MS").ok().and_then(|v| v.parse().ok());
 
-    gpui_platform::application().run(move |cx: &mut App| {
+    gpui_platform::application().with_assets(gpui_component_assets::Assets).run(move |cx: &mut App| {
         // Before any window: a font that is always there costs nothing to
         // resolve, and a font that is missing costs a great deal (D2).
         fonts::register(cx);
         i18n::follow_system_language();
+        // The widget library first: it installs its own bindings and globals,
+        // and ours go on top.
+        gpui_component::init(cx);
+        themes::init(cx);
 
         let config = config::load(&paths);
         let mut problems = config.problems.clone();
@@ -50,15 +55,11 @@ fn main() {
         for problem in &problems {
             eprintln!("{problem}");
         }
+        themes::apply(&config.appearance, cx.window_appearance(), cx);
 
-        let kind = match config.appearance.theme {
-            config::ThemeChoice::System => theme::Kind::of(cx.window_appearance()),
-            config::ThemeChoice::Dark => theme::Kind::Dark,
-            config::ThemeChoice::Light => theme::Kind::Light,
-        };
-        let theme = Arc::new(Theme::for_kind(kind));
-        let workspace = cx.new(|cx| Workspace::new(config, paths.clone(), theme, problems, cx));
+        let workspace = cx.new(|cx| Workspace::new(config, paths.clone(), problems, cx));
         cx.set_global(WorkspaceHandle(workspace.clone()));
+        panels_registry::register(workspace.clone(), cx);
 
         workspace.update(cx, |ws, cx| ws.bootstrap(cwd, fresh, cx));
 

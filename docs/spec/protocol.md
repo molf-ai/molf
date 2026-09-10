@@ -6,7 +6,9 @@
 
 Источники: [`research/remote`](../../research/remote/) (`spike/crates/proto`,
 `log.md` пп. 3–5, `measurements.md`); ответы владельца 2026-09-02 (ввод
-событиями, размер экрана); D24 (снимки плагинов по тому же проводу).
+событиями, размер экрана); D24 (снимки плагинов по тому же проводу); D38–D40
+и [`plugins.md`](plugins.md) PL22–PL28 (представления, вызовы, операции —
+PR20–PR21); согласование владельца 2026-09-10.
 
 ## Транспорт и рукопожатие
 
@@ -22,10 +24,13 @@ WebSocket, не своё: телефону оно нужно в любом сл�
 разбирается браузером без библиотеки) и `msgpack` (то же, меньше байт; окно
 просит его). Кодировка фиксирована на всю жизнь соединения.
 
-**PR3. Первые сообщения** — `ClientHello { protocol, client, capabilities }`
-и `ServerHello { protocol, daemon, capabilities, uptime_secs }`. `daemon` —
-строка версии сборки; `uptime_secs` отличает тот же демон от нового на том же
-сокете.
+**PR3. Первые сообщения** — `ClientHello { protocol, client, capabilities,
+instance }` и `ServerHello { protocol, daemon, capabilities, uptime_secs,
+run }`. `daemon` — строка версии сборки; `uptime_secs` отличает тот же демон
+от нового на том же сокете. `instance` — случайный идентификатор запуска
+клиента, `run` — запуска демона (допущение, PR20): по ним привязываются
+действия плагинов, чтобы повтор после рестарта любой стороны не стал новым
+действием; `uptime_secs` идентификатором не служит.
 
 ## Версионирование
 
@@ -46,7 +51,8 @@ map.projects  map.sessions           # карта: проекты, дома, и�
 agent.events                          # хуки агента (DM15)
 git.watch  git.status  git.stage  git.commit     # сервис git (DM19)
 git.context  git.watch-errors                   # проект расширения: PR18–PR19
-plugin.manifests  plugin.panels  plugin.events   # хост плагинов (PL5)
+plugin.manifests  plugin.views  plugin.invocations  plugin.commands  plugin.events
+                                      # хост плагинов (PL5, PR20–PR21)
 daemon.configure                      # настройки человека от смотрящего (PR17)
 daemon.settings                       # настройки демона как службы (S17)
 window.open                           # A4: просьба открыть окно
@@ -131,8 +137,13 @@ daemon.shutdown
 | `Configure { sections }` | `daemon.configure` | `Ok`; PR17 |
 | `DaemonSettings` | `daemon.settings` | `DaemonSettings { values, problems }` — содержимое `daemon.json` с провенансом (S17) |
 | `ConfigureDaemon { patch }` | `daemon.settings` | `Ok`; демон правит `daemon.json` через CST у себя, применяет и рассылает `Update::DaemonSettings` |
-| `PluginEvent { plugin, event }` | `plugin.events` | `Ok`; PL7 |
-| `PluginManifests` | `plugin.manifests` | список манифестов и состояний плагинов |
+| `PluginManifests`, `PluginRestart { plugin }` | `plugin.manifests` | список манифестов и состояний; перезагрузка runtime (PL9, PL25) |
+| `PluginOpen { plugin, key, session?, locale, surfaces }` | `plugin.views` | `PluginView { view, context, revision }`; PR20 |
+| `PluginFollow { view, session? }`, `PluginSurfaces { view, surfaces }`, `PluginClose { view }` | `plugin.views` | `Ok`; PR20 |
+| `PluginAction { view, context_revision, action, fields, nonce, run }` | `plugin.invocations` | `Accepted { invocation }` или `Error { stale \| no_such_view \| refused \| limit \| outcome_unknown }`; PR20 |
+| `PluginCommand { plugin, command, session?, view?, context_revision?, origin, locale, nonce, run }` | `plugin.commands` | `Accepted { invocation }`; для команды с `context = "view"` — `view` и ревизия обязательны, проверяются как у `PluginAction`; PR20, K11 |
+| `PluginCancel { invocation }` | `plugin.invocations` | `Ok`; отмена принята, завершение придёт `PluginInvocation`; PR20 |
+| `PluginInvocations { plugin? }`, `PluginLookup { nonce, run }` | `plugin.invocations` | `Invocations { … }` / `Known { invocation, state } \| OutcomeUnknown \| NotAccepted`; оба подписывают соединение на квитанции названных вызовов; PR20 |
 | `OpenWindow { cwd }` | `window.open` | `Ok`; демон пересылает окну (A4) |
 | `Shutdown` | `daemon.shutdown` | `Ok`, затем закрытие |
 
@@ -151,11 +162,11 @@ Input::Focus { session, focused }              # для focus-reporting
 правды о режимах, окно о них не знает. Ввод — позиционный кортеж (PR7).
 
 **PR13. Обновления** — `Update::{Screen, SessionAdded, SessionChanged,
-SessionExited, Meta, Agent, Map, Git, GitContext, GitError, PluginPanel, PluginNotify,
-PluginManifests, DaemonSettings, OpenWindow}`. `PluginPanel { plugin, view, set_inputs }` —
-панель и элемент полосы состояния из `view` плюс накопленные за вызов
-`set-input`; `PluginNotify { plugin, text, level }` — из импорта `notify`
-(PL6). `Meta` — заголовок, каталог, звонок и
+SessionExited, Meta, Agent, Map, Git, GitContext, GitError, PluginSnapshot,
+PluginInvocation, PluginSetField, PluginNotify, PluginEvent, PluginReveal,
+PluginManifests, DaemonSettings, OpenWindow}`. Сообщения плагинов — PR21:
+снимок адресован представлению, квитанция вызова — отдельное сообщение,
+**снимок не квитанция** (PL6). `Meta` — заголовок, каталог, звонок и
 `modes` (мышь включена программой, alt-screen, bracketed paste — то, что окну
 нужно знать, чтобы решать, кому отдать колесо и клик, T5); `Map` — проекты и
 дома целиком (карта маленькая, дельта не нужна); `Git { root, branch,
@@ -275,10 +286,90 @@ message }`. Старые данные становятся устаревшим�
 Ответ действия связывается с его `Request.id`, захваченным корнем и редакцией
 черновика; завершение коммита A не очищает новый текст A или черновик B.
 
+
+**PR20. Представления и вызовы плагинов** — допущение (D38–D39; PL22–PL25).
+Возможности `plugin.views`, `plugin.invocations`, `plugin.commands`
+добавляются без смены `PROTOCOL`.
+
+Представления. `PluginOpen` создаёт представление, привязанное к
+соединению; `key` — непрозрачная строка клиента (устойчивый ключ поверхности
+для черновиков, демон её не читает); `session` — id активной сессии, не путь;
+`surfaces` ⊆ {`panel`, `status`}. Ответ несёт контекст, разрешённый демоном
+(cwd, проект по DM18, worktree по G2/G10, локаль клиента), и его `revision`.
+`PluginFollow` меняет сессию, за которой следует представление;
+`PluginSurfaces` — видимые поверхности (скрытие панели представление не
+закрывает); `PluginClose` закрывает. Разрыв соединения закрывает все его
+представления; при восстановлении клиент открывает их заново с теми же
+`key`, `ViewId` новые. Лимиты — PL28.
+
+Действия. `PluginAction` принимается до побочного эффекта: демон проверяет
+представление, `context_revision` (расхождение — `stale`), право и лимиты и
+отвечает `Accepted { invocation }`. `fields` — значения всех полей
+представления с ревизиями: у представления один счётчик, клиент увеличивает
+его при любом изменении любого поля и при пересоздании поля, пара
+`(field, revision)` внутри представления не повторяется. `PluginCommand` —
+то же для команды палитры: `origin` — непрозрачная строка клиента, которой
+он потом узнает своё окно в квитанции и `PluginReveal`; `locale` — локаль
+клиента; `session` — активная сессия, если `context` команды `session`;
+`view` и `context_revision` — обязательны, если `context` команды `view`
+(при нескольких представлениях одного плагина иначе не определить нужное),
+и проверяются как у `PluginAction`: чужое соединение → `no_such_view`,
+устаревшая ревизия → `stale`.
+
+Дедупликация и поиск. `nonce` — монотонный счётчик на `instance` клиента,
+назначается в его единственном исходящем потоке (PR14), поэтому упорядочен.
+`run` — идентификатор запуска демона из `ServerHello`: чужой `run` →
+`refused`, так повтор старой мутации на новом демоне запрещён протоколом.
+Демон хранит на каждый `instance` наибольший принятый `nonce` и записи
+недавних действий с хэшем содержимого: тот же `nonce` с той же записью →
+прежний `invocation`; тот же `nonce` с другим содержимым → ошибка;
+`nonce ≤ max` без записи → `outcome_unknown`; `nonce > max` → новое
+действие. **Клиент никогда не переотправляет действие автоматически**: не
+получив ответа, после reconnect он зовёт `PluginLookup { nonce, run }` и
+получает `Known { invocation, state }`, `OutcomeUnknown` (запись вытеснена
+**или `run` в запросе не совпадает с текущим** — новый демон не может знать,
+что делал старый, и `NotAccepted` в этом случае не отвечает) или
+`NotAccepted` (только при совпадающем `run`, когда `nonce > max` для этого
+`instance`, то есть демон достоверно знает, что не принимал). Записи
+дедупликации и история вызовов для интерфейса — разные хранилища с разными
+потолками.
+
+Вызовы. `PluginCancel` принимает отмену службой операций без участия wasm и
+отвечает `Ok` немедленно; терминальное состояние приходит `PluginInvocation`
+только после подтверждённой остановки и очистки эффектов (PL24).
+`PluginInvocations` возвращает живые и недавно завершённые вызовы с
+журналами эффектов; состояния — `running`, `cancelling`, `interrupted`,
+`settled`, `finished { outcome }` (PL24). `PluginInvocation` на каждую смену
+состояния получают **наблюдатели** вызова: соединение-источник и каждое
+соединение, назвавшее этот вызов в `PluginLookup`, `PluginInvocations` или
+`PluginCancel` — так клиент после reconnect, нашедший работающий вызов и
+отменивший его, получает итог. Наблюдение восстанавливает только квитанции:
+UI-эффекты (`PluginNotify`, `PluginSetField`, `PluginReveal`) адресованы
+исходному соединению и автоматически в новое окно не переезжают. Если
+наблюдателей нет, квитанции копятся в записи вызова.
+
+**PR21. Снимки, квитанции и эффекты** — допущение (PL6–PL7, PL27):
+
+| сообщение | что несёт | правила доставки |
+|---|---|---|
+| `PluginSnapshot { view, context_revision, revision, snapshot }` | панель и/или элемент полосы состояния представления | одинаковый снимок не шлётся, кроме смены `context_revision`; последний ожидающий снимок представления замещает предыдущий; клиент игнорирует меньшую ревизию |
+| `PluginInvocation { invocation, plugin, state, outcome?, effects[] }` | квитанция вызова с журналом эффектов | соединению-источнику; не сливается и не теряется; `settled` сохраняет прерванный исход |
+| `PluginSetField { view, field, value, context_revision, expected }` | условная правка поля | клиент применяет, только если обе ревизии совпали; иначе молча отбрасывает и отвечать не обязан — поэтому в журнале эффектов вызова правка поля значится `sent` или `target-gone`, не «применена» (PL24) |
+| `PluginNotify { plugin, text, level, invocation?, view? }` | уведомление с именем плагина и причиной | только соединению-источнику владельца |
+| `PluginEvent { plugin, text, level }` | событие плагина без источника (`emit`) | каждому **подключённому** соединению с `plugin.events`; без подключённых — строка в журнале демона, хранения и повторной выдачи позже подключившимся нет (открыто); GUI показывает по своим настройкам уведомлений, прочие клиенты подписываются явно |
+| `PluginReveal { plugin, origin?, view?, session }` | просьба показать сессию в окне-источнике | постановка в очередь живого соединения-источника; ответа клиента нет; при мёртвом соединении плагин получает `target-gone` |
+| `PluginManifests` | список плагинов с манифестами и состояниями (`loading`, `ready`, `disabled`, `failed { reason }`, `unsupported { api }`, `not_responding`) | при подключении и при каждом изменении |
+
+Поток соединения никогда не ждёт wasm: вызовы плагинов ставятся в очередь
+хоста, готовые ответы попадают в исходящую очередь соединения (A6).
+Терминальный ввод (`Input`) остаётся вне этого пути и не ждёт ни задач
+плагинов, ни их перерисовки.
+
 ## Что берём из research, что нет
 
 | откуда | берём | не берём |
 |---|---|---|
+| `plugin-system/spike/crates/proto` (`plugin`) и `lab-probe` | адресация `view` + `epoch` как основа PR20; `SessionInfo` для созданной сессии; probe MessagePack и JSON как образец теста | плоский снимок панели; опрос снимков раз в 200 мс |
 | `remote/spike/crates/proto` | `messages.rs`, `screen.rs`, `wire.rs`, тесты совместимости, `molf schema` как основа | `Input { data: bytes }` заменяется PR12; PR18–PR19 в этом спайке не реализованы |
 | `remote/log.md` п. 3 | отказ от protobuf, postcard, CBOR — и его доводы | — |
 
@@ -305,6 +396,15 @@ message }`. Старые данные становятся устаревшим�
    приходит как `GitError`, восстановление — как `Git`.
 9. Без `git.context`/`git.watch-errors` соответствующие сообщения не уходят;
    более старые участники сохраняют существующие `GitWatch`/`GitStatus`.
+10. PR20 в обеих кодировках: `PluginOpen` → контекст с worktree; `PluginFollow`
+    на сессию в другом проекте → новый `revision`, действие со старым →
+    `stale`; повтор `nonce` → тот же `invocation`; тот же `nonce` с другим
+    содержимым → ошибка; `PluginLookup` после reconnect → `Known`; чужой `run`
+    → `refused`.
+11. PR21: снимок с прежним содержимым не приходит, при смене контекста —
+    приходит; `PluginSetField` с устаревшей ревизией не применяется;
+    `PluginInvocation` доходит при заполненной очереди снимков; `PluginReveal`
+    в мёртвое соединение → `target-gone` плагину, сессия жива.
 
 ## Открыто
 
@@ -315,4 +415,8 @@ message }`. Старые данные становятся устаревшим�
 4. **PR18–PR19** — форма предложена, проверки выше ещё не выполнены.
    Лимиты обхода, снимка и числа подписок, автоматическое переобнаружение,
    темп метаданных и отображение частичного результата требуют эксперимента.
-   WIT-доставка этих данных плагину уточняется отдельно с PL7–PL8.
+   WIT-доставка этих данных плагину в v1 не делается (PL7, «Открыто» в
+   `plugins.md`).
+5. **PR20–PR21** — форма согласована с владельцем 2026-09-10, проверки 10–11
+   не выполнены; потолки записей дедупликации и истории, ответ клиента на
+   `PluginReveal` и политика показа `PluginEvent` — до эксперимента.

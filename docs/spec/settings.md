@@ -143,6 +143,15 @@ CST у себя, так что окно на ноутбуке настроит �
   "idle_exit_seconds": 1,
   // Seconds between engine snapshots of changed sessions (DM13).
   "snapshot_interval_seconds": 5,
+  // Plugin host limits (PL28): properties of the daemon as a service, not of
+  // the person, so they do not depend on the last client's `Configure`.  [допущение]
+  "plugins": {
+    "processes_per_plugin": 4, "processes_total": 16,
+    "invocations_per_plugin": 64, "invocation_history": 16,
+    "process_output_bytes": 1048576, "process_args_bytes": 65536,
+    "process_timeout_ms": 30000, "process_timeout_max_ms": 600000,
+    "views_per_plugin": 64, "views_total": 256
+  },
   // Phase 2: listen address, TLS, allowed identities, tokens (F2).
   "remote": {}
 }
@@ -237,9 +246,11 @@ CST у себя, так что окно на ноутбуке настроит �
 ```
 
 Под `plugins.<id>` у каждого плагина два хостовых ключа: `enabled` (умолчание
-`true`; `false` выгружает плагин, его панель остаётся видимой и подписанной
-«Disabled») и `deny` (список имён возможностей из манифеста, которые не
-выдаются, даже если плагин их просит — PL15). Остальное — по схеме манифеста.
+`true`; `false` выгружает плагин и отменяет его живые операции, его панель
+остаётся видимой и подписанной «Disabled») и `deny` (список возможностей из
+манифеста, которые не выдаются, даже если плагин их просит: `"process"`,
+`"sessions:input"`, `"dirs:sessions"` — PL15; отзыв `process` останавливает
+живые операции, PL25). Остальное — по схеме манифеста.
 
 Ключ, которого здесь нет, в первой версии не существует. Новый ключ
 появляется вместе с фичей и с записью в этот файл.

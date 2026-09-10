@@ -2,6 +2,10 @@
 set -euo pipefail
 lab_root="$(cd "$(dirname "$0")/.." && pwd)"
 lab_demo="${MOLF_LAB_DEMO:-$(mktemp -d /tmp/molf-plugin-demo.XXXXXX)}"
+mkdir -p "$lab_demo"
+# macOS resolves /tmp to /private/tmp in foreground process metadata. Keep the
+# launch roots identical so restoring the second window does not duplicate it.
+lab_demo="$(cd "$lab_demo" && pwd -P)"
 mkdir -p "$lab_demo/runtime/molf-plugin-lab" "$lab_demo/config" "$lab_demo/state"
 chmod 700 "$lab_demo/runtime"
 if [ ! -d "$lab_demo/repos" ]; then python3 "$lab_root/scripts/fixtures.py" "$lab_demo/repos"; fi

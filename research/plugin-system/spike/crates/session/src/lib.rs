@@ -230,7 +230,7 @@ impl Session {
         term.resize(cols, rows);
 
         let mut master_fd: libc::c_int = -1;
-        let size = winsize(cols, rows);
+        let mut size = winsize(cols, rows);
         let program = CString::new(launch.program.as_str())?;
         let mut argv: Vec<CString> = vec![program.clone()];
         for arg in &launch.args {
@@ -243,7 +243,7 @@ impl Session {
         let cwd = CString::new(launch.cwd.to_string_lossy().as_bytes())?;
 
         let pid = unsafe {
-            libc::forkpty(&mut master_fd, std::ptr::null_mut(), std::ptr::null(), &size)
+            libc::forkpty(&mut master_fd, std::ptr::null_mut(), std::ptr::null_mut(), &mut size)
         };
         if pid < 0 {
             return Err(std::io::Error::last_os_error());
@@ -387,16 +387,14 @@ impl Session {
         self.started.elapsed().saturating_sub(last)
     }
 
-    /// Who holds the terminal: the foreground process group of the pty, read
-    /// from the kernel and `/proc`. Linux only, and that is fine for a spike.
+    /// Resolve the foreground group through the platform, so changing a shell's
+    /// directory does not depend on that shell emitting OSC 7.
     pub fn foreground(&self) -> Option<Foreground> {
         let pgid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
         if pgid <= 0 {
             return None;
         }
-        let comm = std::fs::read_to_string(format!("/proc/{pgid}/comm")).ok()?;
-        let cwd = std::fs::read_link(format!("/proc/{pgid}/cwd")).ok();
-        Some(Foreground { pid: pgid, comm: comm.trim().to_string(), cwd })
+        foreground_process(pgid)
     }
 
     /// The working directory as best we know it: what the shell reported, or
@@ -436,6 +434,35 @@ fn default_env(id: SessionId) -> Vec<(String, String)> {
         ("MOLF_SESSION".to_string(), id.0.to_string()),
     ]
 }
+
+#[cfg(target_os = "linux")]
+fn foreground_process(pid: libc::pid_t) -> Option<Foreground> {
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
+    Some(Foreground { pid, comm: comm.trim().to_string(), cwd })
+}
+
+#[cfg(target_os = "macos")]
+fn foreground_process(pid: libc::pid_t) -> Option<Foreground> {
+    use std::{ffi::CStr, os::unix::ffi::OsStrExt};
+    let mut name = [0u8; 1024];
+    let count = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+    if count <= 0 { return None; }
+    let comm = CStr::from_bytes_until_nul(&name).ok()?.to_string_lossy().into_owned();
+    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of_val(&info) as i32;
+    let count = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&mut info as *mut libc::proc_vnodepathinfo).cast(), size) };
+    let cwd = if count == size {
+        // The kernel ABI uses a fixed NUL-terminated byte path; non-UTF-8 names
+        // must stay bytes until the UI boundary.
+        let bytes = unsafe { std::slice::from_raw_parts(info.pvi_cdir.vip_path.as_ptr().cast::<u8>(), 1024) };
+        CStr::from_bytes_until_nul(bytes).ok().map(|p| PathBuf::from(std::ffi::OsStr::from_bytes(p.to_bytes())))
+    } else { None };
+    Some(Foreground { pid, comm, cwd })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn foreground_process(_: libc::pid_t) -> Option<Foreground> { None }
 
 fn winsize(cols: u16, rows: u16) -> libc::winsize {
     libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: cols * 8, ws_ypixel: rows * 16 }
@@ -580,12 +607,14 @@ mod tests {
         let listener: Listener = Arc::new(move |_, event| {
             let _ = tx.send(event);
         });
+        // Darwin's /bin/sh retains its process for the last command. Replace it
+        // explicitly so the foreground group leader is the program under test.
         let session =
-            Session::spawn(SessionId(3), launch("cd /tmp && sleep 0.5"), listener).expect("spawn");
+            Session::spawn(SessionId(3), launch("cd /tmp && exec sleep 0.5"), listener).expect("spawn");
         std::thread::sleep(Duration::from_millis(150));
         let foreground = session.foreground().expect("a foreground process");
         assert_eq!(foreground.comm, "sleep");
-        assert_eq!(foreground.cwd.as_deref(), Some(Path::new("/tmp")));
+        assert_eq!(foreground.cwd, Some(Path::new("/tmp").canonicalize().unwrap()));
         for event in rx.iter() {
             if matches!(event, Event::Exited(_)) {
                 break;

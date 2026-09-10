@@ -79,3 +79,45 @@ nix develop path:./research/plugin-system --command bash research/plugin-system/
 
 Снимки и transport.txt последнего прогона относятся к
 `/tmp/molf-plugin-ui.mdlHQH`. Тестовый GUI, Xvfb и daemon после проверки остановлены.
+
+## macOS, 2026-09-10
+
+Машина: Apple M1, 8 CPU, 16 GiB RAM; macOS 26.5 (Darwin 25.5.0), Apple SDK
+26.2, Rust 1.95.0, Zig 0.16.0. Те же Cargo.lock и версии GPUI/Wasmtime.
+Нативный бинарник проверен через `file`: `Mach-O 64-bit executable arm64`.
+
+Первая Cargo release-сборка GUI и client, `-j 2`, заняла 12 min 55 s, включая
+загрузку Cargo-зависимостей. Установка toolchain, получение Nix-окружения и
+предварительная сборка Ghostty в это время не входят. Это один запуск,
+не сравнительный benchmark. Повторить сборку — по [инструкции MacBook](macos.md).
+
+После подготовки окружения и WASM-компонентов:
+
+```sh
+cd ~/workspace/personal/projects/molf/research/plugin-system
+GHOSTTY_VT_LIB_DIR="$PWD/spike/vt-out/lib" cargo test --locked --release \
+  --manifest-path spike/Cargo.toml -p molf-session -p molf-plugin-runtime -j 2 -- --nocapture
+```
+
+[Финальный вывод](evidence/macos-tests.txt): 4 backend-теста прошли за 3,69 s,
+6 PTY-тестов — за 1,01 s. Первый прогон нашёл две непереносимые предпосылки
+тестовых fixtures; исправления и причина записаны в [журнале](log.md).
+
+Запуск и повторное открытие:
+
+```sh
+MOLF_LAB_DEMO=/tmp/molf-macos-smoke-501 MOLF_QUIT_MS=8000 ./Launch.command
+spike/target/release/lab-probe \
+  /private/tmp/molf-macos-smoke-501/runtime/molf-plugin-lab/daemon.sock \
+  /private/tmp/molf-macos-smoke-501/repos/aurora
+MOLF_LAB_DEMO=/tmp/molf-macos-smoke-501 MOLF_QUIT_MS=5000 ./Launch.command
+MOLF_LAB_DEMO=/tmp/molf-macos-smoke-501 ./Stop.command
+```
+
+Оба процесса GUI завершились с кодом 0. В `state/state.json` после повторного
+открытия ровно два окна; у каждого построен dock с Terminal, Git и Runbook;
+две shell sessions остались при своих канонических root. `lab-probe` вернул
+PASS для MessagePack/JSON, typed reveal, настоящего PTY-вывода, captured root,
+закрытия/открытия view и явной отмены. `Stop.command` остановил daemon.
+Полный визуальный проход с вводом и снимками по-прежнему относится к Linux/Xvfb;
+этот macOS-прогон проверяет сборку, запуск, восстановление и backend.

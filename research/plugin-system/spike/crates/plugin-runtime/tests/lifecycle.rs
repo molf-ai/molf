@@ -34,12 +34,16 @@ fn lab() -> (Lab, tempfile::TempDir, String, String) {
     let a = temp
         .path()
         .join("repos/aurora")
+        .canonicalize()
+        .unwrap()
         .to_str()
         .unwrap()
         .to_string();
     let b = temp
         .path()
         .join("repos/borealis")
+        .canonicalize()
+        .unwrap()
         .to_str()
         .unwrap()
         .to_string();

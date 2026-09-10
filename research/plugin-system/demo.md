@@ -1,5 +1,7 @@
 # Запуск и сценарии
 
+Для MacBook — [запуск двойным кликом и пересборка](macos.md).
+
 Из `research/plugin-system`:
 
 ```sh
@@ -8,7 +10,7 @@ nix develop path:. --command bash scripts/demo.sh
 ```
 
 Для сборки нужен установленный target `wasm32-wasip2`. Скрипт использует Cargo.lock
-и локальный cache (`--offline`). На чистой машине сначала загрузить зависимости.
+и Cargo cache; `MOLF_OFFLINE=1` запрещает загрузку зависимостей.
 Ghostty берётся из своего `spike/vt-out/lib` или уже собранного
 `research/terminal-engine/spike/vt-out/lib`, как в исходном remote spike.
 

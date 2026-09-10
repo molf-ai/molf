@@ -15,22 +15,25 @@
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs { inherit system; };
-        gpuiLibs = with pkgs; [
+        gpuiLibs = pkgs.lib.optionals pkgs.stdenv.isLinux (with pkgs; [
           wayland libxkbcommon libxcb libx11 libxcursor
           vulkan-loader vulkan-headers fontconfig freetype openssl
-        ];
-        tools = with pkgs; [
-          pkg-config cmake gcc jq git
+        ]);
+        tools = (with pkgs; [
+          pkg-config cmake jq git python3
           zig_0_16                       # libghostty-vt from the clone in references/
+        ]) ++ pkgs.lib.optionals pkgs.stdenv.isLinux (with pkgs; [
+          gcc
           at-spi2-core dbus xvfb         # live tests: bus, registry, display
           xdotool imagemagick            # synthetic input and screenshots
           hyperfine
-        ];
+        ]);
       in {
         devShells.default = pkgs.mkShell {
           packages = tools ++ gpuiLibs;
           env = {
             RUST_BACKTRACE = "0";
+          } // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
             # GPUI dlopens vulkan and wayland; pkg-config cannot help with that.
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath gpuiLibs;
             MOLF_ATSPI_LIBEXEC = "${pkgs.at-spi2-core}/libexec";

@@ -1,0 +1,48 @@
+   Compiling molf-session v0.1.0 (/Users/user/Workspace/personal/projects/molf/research/plugin-system/spike/crates/session)
+    Finished `release` profile [optimized + debuginfo] target(s) in 1.82s
+     Running unittests src/lib.rs (spike/target/release/deps/molf_plugin_runtime-518d0ee06ed19377)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/lifecycle.rs (spike/target/release/deps/lifecycle-ca91829cda36284d)
+
+running 4 tests
+/private/var/folders/f4/17v3xfmj75ggvfq1c0ln5h0r0000gn/T/.tmpDP1YjB/repos
+/private/var/folders/f4/17v3xfmj75ggvfq1c0ln5h0r0000gn/T/.tmp3ibPFk/repos
+/private/var/folders/f4/17v3xfmj75ggvfq1c0ln5h0r0000gn/T/.tmpBCw0Z2/repos
+/private/var/folders/f4/17v3xfmj75ggvfq1c0ln5h0r0000gn/T/.tmpIoDzJJ/repos
+cancel_group_ms=6.345
+test jobs_survive_owner_disconnect_cancel_as_groups_and_bound_both_pipes ... ok
+test completion_carries_submitted_field_revision ... ok
+test traps_and_reload_isolate_plugins_and_do_not_replay_running_jobs ... ok
+git_accept_ms=0.051; two windows share owner 10; commit target and dedup PASS
+test real_git_commit_captures_target_and_deduplicates_while_views_change ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.69s
+
+     Running unittests src/lib.rs (spike/target/release/deps/molf_session-072b8ff748e91f8a)
+
+running 6 tests
+test tests::pwd_uris_decode ... ok
+test tests::output_title_pwd_and_exit_arrive_as_events ... ok
+test tests::a_snapshot_brings_the_screen_back_into_a_new_session ... ok
+test tests::the_foreground_process_is_visible_from_the_kernel ... ok
+test scroll_tests::the_viewport_moves_through_history ... ok
+test silence::a_silent_program_sends_no_events_until_killed ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+   Doc-tests molf_plugin_runtime
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests molf_session
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

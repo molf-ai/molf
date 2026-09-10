@@ -1,0 +1,40 @@
+[package]
+name = "molf-window"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "molf-window"
+path = "src/main.rs"
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+# The widget library and its icons. Themes ship as JSON in `themes/`.
+gpui-component.workspace = true
+gpui-component-assets.workspace = true
+molf-client.workspace = true
+molf-daemon = { path = "../daemon" }
+molf-proto.workspace = true
+molf-model.workspace = true
+molf-settings.workspace = true
+molf-keymap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+anyhow.workspace = true
+futures.workspace = true
+# Localisation as decided in D11/D12: catalogues inside the binary, keys
+# checked at compile time, nothing read from disk.
+i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
+i18n-embed-fl = "0.10"
+rust-embed = "8"
+once_cell = "1"
+unic-langid = "0.9"
+fluent-bundle = "0.16"
+
+[dev-dependencies]
+fluent-syntax = "0.12"
+gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3"

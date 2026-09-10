@@ -1,0 +1,17 @@
+[package]
+name = "molf-plugin-runtime"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+wasmtime = "=48.0.1"
+wasmtime-wasi = "=48.0.1"
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+molf-proto.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,29 @@
+package molf:plugin-lab@0.1.0;
+
+interface types {
+    record context { view: u64, epoch: u64, root: string }
+    record action { context: context, name: string, value: string, revision: u64 }
+    record command { program: string, args: list<string>, label: string, timeout-ms: u32 }
+    record completion { operation: u64, code: s32, stdout: list<u8>, stderr: list<u8>, cancelled: bool, truncated: bool }
+    record job { id: u64, label: string, state: string, tail: string, session: option<u64> }
+    record button { action: string, label: string, enabled: bool }
+    record row { text: string, detail: string, buttons: list<button> }
+    record panel { title: string, subtitle: string, input: option<string>, buttons: list<button>, rows: list<row> }
+}
+
+interface host {
+    use types.{command};
+    // The host supplies the captured invocation context, including across await.
+    start: func(command: command) -> result<u64, string>;
+    clear-input: func(revision: u64);
+    reveal-job: func(job: u64) -> result<_, string>;
+}
+
+world plugin {
+    import host;
+    use types.{action, completion, context, job, panel};
+    export dispatch: func(action: action);
+    export completed: func(completion: completion);
+    // Read-only by contract; the host rejects imports from this entry point.
+    export render: func(context: context, jobs: list<job>) -> panel;
+}

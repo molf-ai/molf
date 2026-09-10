@@ -1,0 +1,1 @@
+PASS: MessagePack + JSON, typed reveal, real PTY output, captured root, close/reopen, explicit cancellation

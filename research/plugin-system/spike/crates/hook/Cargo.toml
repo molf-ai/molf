@@ -1,0 +1,11 @@
+[package]
+name = "molf-hook"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# No dependencies on purpose: an agent runs this on every event, and it must
+# start in a millisecond and never fail loudly.
+[[bin]]
+name = "molf-hook"
+path = "src/main.rs"

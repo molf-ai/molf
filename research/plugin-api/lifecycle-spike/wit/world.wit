@@ -1,0 +1,23 @@
+package molf:lifecycle-probe@0.1.0;
+
+interface types {
+    record context { view: u64, epoch: u64, root: string }
+    record action { task: u64, view: u64, epoch: u64, field-revision: u64, delay-ms: u32 }
+    record completion { operation: u64, output: result<string, string> }
+    variant event { context(context), start(action), blocking(action), done(completion), close(u64), ping }
+    record panel { view: u64, epoch: u64, root: string, value: string }
+    record clear { view: u64, epoch: u64, field-revision: u64 }
+    record answer { panels: list<panel>, clears: list<clear>, finished: list<u64> }
+}
+
+interface host {
+    // Operations are owned by a task whose origin the host already recorded.
+    start: func(task: u64, delay-ms: u32) -> result<u64, string>;
+    blocking: func(task: u64, delay-ms: u32) -> result<string, string>;
+}
+
+world probe {
+    import host;
+    use types.{event, answer};
+    export handle: func(event: event) -> answer;
+}

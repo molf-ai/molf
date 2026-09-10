@@ -1,0 +1,4 @@
+[toolchain]
+# GPUI at our pin needs a recent compiler; the same channel every other spike uses.
+channel = "1.95.0"
+components = ["rust-src", "clippy", "rustfmt"]

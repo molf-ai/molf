@@ -112,6 +112,7 @@
 рукопожатия и при каждом изменении файла окно шлёт `Configure { sections }`
 с секциями, которые исполняет демон, — `terminal.shell`,
 `terminal.scrollback`, `terminal.shell_integration`, всю секцию `projects.*`,
+всю секцию `git.*` (обнаружение и темп статуса живут в демоне, G3, G11),
 `plugins.<id>.enabled`, `plugins.<id>.deny` и секции плагинов `plugins.<id>.*`,
 которые демон отдаёт плагинам (PL3). Демон применяет их к новым сессиям и к
 карте и запоминает последнюю конфигурацию в своём состоянии (ST3), чтобы
@@ -150,6 +151,8 @@ CST у себя, так что окно на ноутбуке настроит �
     "invocations_per_plugin": 64, "invocation_history": 16,
     "process_output_bytes": 1048576, "process_args_bytes": 65536,
     "process_timeout_ms": 30000, "process_timeout_max_ms": 600000,
+    // Network limits (PL29) appear here once the execution model is chosen;
+    // no number is fixed yet.  [открыто]
     "views_per_plugin": 64, "views_total": 256
   },
   // Phase 2: listen address, TLS, allowed identities, tokens (F2).
@@ -237,6 +240,21 @@ CST у себя, так что окно на ноутбуке настроит �
     // (the agent asks for something), "done" (waiting and turn finished).
     //                                                              [закреплено]
     "notify": "done"
+  },
+  // How the daemon looks for repositories inside the Source Control scope
+  // (G10, G11). Numbers are starting points, not measurements.     [допущение]
+  "git": {
+    // Levels below the scope root to walk; the root itself is level 0.
+    "discovery_depth": 3,
+    // Directory names never entered. Names starting with a dot are skipped
+    // as well and are not listed here.
+    "discovery_excludes": ["node_modules", "target", "vendor", "dist",
+                           "build", ".venv", "__pycache__"],
+    // Repositories a single walk may report before it stops and marks the
+    // result partial.
+    "discovery_max_repos": 64,
+    // Seconds between `git status` polls of a watched worktree (G3).
+    "status_interval_seconds": 3
   },
   // One object per installed plugin, keyed by its id. "enabled" and "deny"
   // belong to the host; everything else is the plugin's own schema.

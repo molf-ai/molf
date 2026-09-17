@@ -220,7 +220,7 @@ impl Plugin for Showcase {
                 ViewEvent::Action { id: Act::Watch, .. } => self.watching = !self.watching,
                 // Nothing handles `Act::Docs`: the host opens a `link` and never tells us.
                 // A row that declared itself `lazy` made a promise; this calls it in.
-                ViewEvent::Expand { part: Part::Tree, row } => self.list_dir(Some(&row), cx),
+                ViewEvent::Expansion { part: Part::Tree, row, open: true } => self.list_dir(Some(&row), cx),
                 // The log panel carries an input field, and what a person types there
                 // comes back as its own event — never as a row of the log.
                 ViewEvent::Stdin { part: Part::Output, text } => {

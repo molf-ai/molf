@@ -134,7 +134,7 @@ match cx.process().run(git).label("git rev-parse").call(ms(300)) {
 плагин говорит `Event::Host`: `Started`, `Config`, `InputWhileBusy`. Всё, что
 несёт `ViewId`, приходит одним конвертом `Event::View { view, event }`, и
 обработчик окон в `update` — один `match` по `ViewEvent`: `Opened`, `Context`,
-`Closed`, `Action`, `Expand`, `Stdin`, `Submit`. Ответ, адресованный тому же
+`Closed`, `Action`, `Expansion`, `Stdin`, `Submit`. Ответ, адресованный тому же
 окну, уходит через `cx.view(view)`: `commands_enabled`, `reveal_session`,
 `reject`; то, что для всех окон, — через `cx.shell()`.
 
@@ -152,7 +152,7 @@ match cx.process().run(git).label("git rev-parse").call(ms(300)) {
 
 | архетип | что показывает | где |
 |---|---|---|
-| `list` + дерево | содержимое рабочего каталога; `parent` вешает строку, `lazy` обещает детей | `ui.list(Part::Tree)`, `ViewEvent::Expand` → `Showcase::list_dir` |
+| `list` + дерево | содержимое рабочего каталога; `parent` вешает строку, `lazy` обещает детей | `ui.list(Part::Tree)`, `ViewEvent::Expansion { open: true }` → `Showcase::list_dir` |
 | `table` | история запусков: сортировка, поиск, фасет по исходу | `ui.table(Part::Runs)` |
 | `log` (канал процесса) | вывод эхо-сервера и поле ввода к нему | `ui.log(Part::Output).channel(…).input(field::line(…))` |
 | `log` (свой канал) | наши собственные строки | `ui.log(Part::Pipeline)` |

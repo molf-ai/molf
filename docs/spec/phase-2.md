@@ -251,6 +251,25 @@ graphics, чтобы программы получали правильные о
   отложены D9 до заметного роста умолчаний;
 - **демон под `systemd --user`** и переживание logout — вместе с F2.
 
+## Плагины: отложенное с записанной формой
+
+**F11.** — фаза 2 по итогам разбора 42 чужих плагинов (2026-09-17, D51,
+`research/plugin-execution/reports/decision-coverage.md`). Форма записана,
+чтобы v1 не закрыл дверь; ни одно не строится, пока нет плагина, который
+без него не пишется, и, где сказано, экрана согласия F4.
+
+| что | форма | условие |
+|---|---|---|
+| наблюдение фокуса и активности (WakaTime, Pomodoro, presence) | `interface presence { take-event }`, `focus(client, session?)`, `activity(client, session, at-ms)` ≤ 1/с, без содержимого | единственное право, которое только смотрит на человека: вместе с карточкой F4 |
+| сортировка у плагина, превью по курсору | `notify::sort` → `sort(part, col, asc)`; `notify::cursor` → `cursor(part, key?)` ≤ 10/с | второй потребитель |
+| окружение сессий проекта (Dev Containers, venv, Nix, SSH) | `sessions.env-set(scope: all \| project(path), vars: list<(string, arg)>)`; роль `session-wrap { project, command } → command`, дедлайн 200 мс, отказ = пропуск | значок «сессия обёрнута плагином X» у сессии; роль проверять **после** безвредной (обработчик ссылок F5) |
+| матчеры вывода (порты, места `file:line`, диагностика из сессии агента) | манифест `matchers = [{ id, regex, scope = own \| all }]`; `interface matches { take-match }`, `match { session, matcher, text, captures, clicked, at-ms }` | один механизм с обработчиком ссылок F5; шаблоны видны в карточке, байты не отдаются |
+| труба из CLI (`molf plugin send <id> <msg>`) | `interface pipe { take-message }`, канал `pipe` | сценарий zjstatus-подобных виджетов |
+| прогресс из `job` | канал `jobs`, `take-progress`; `JobCx::emit(bytes)` | `core` заморожен, новое — новым каналом |
+| приёмник OAuth-редиректа | `net.callback(label) -> (id, url)`, `net-event::callback(id, query)` на эфемерном порту, аудит без значений | единственное входящее соединение; иначе `code` виден в журнале процесса-моста |
+| вклад в агента (MCP-серверы плагина) | роль `agent-context { project } → list<command>` | ядро узнаёт форматы конфигов агентов |
+| «закрыть свою панель», модальный пикер | вместе с PL20 | — |
+
 ## Что не снято числами
 
 **F10.** Замеры, которых нет, и без которых решения фазы 2 не принимаются:

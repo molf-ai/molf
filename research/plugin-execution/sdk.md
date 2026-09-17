@@ -84,12 +84,13 @@ impl Plugin for Hello {
 enum Event {
     /// Про самого плагина, от демона.
     Host(HostEvent),          // Started { resources, cold, last_error }, Config,
-                              // Command(Act), InputWhileBusy { dropped }
+                              // Command { id: Act, context, origin }, InputWhileBusy { dropped }
     /// Про одно окно. Всё, что несёт `ViewId`, здесь и только здесь.
     View { view: ViewId, event: ViewEvent },
                               // Opened { context }, Context { context }, Visible(bool), Closed,
                               // Action { part, id: Act, rows }, Submit { part, row, fields },
-                              // Selection { part, keys }, Expand { part, row },
+                              // Selection { part, keys }, Expansion { part, row, open },
+                              // Query { part, text }, More { part },
                               // Moved { part, key, before }, Stdin { part, text }
     /// Ответы на то, что плагин попросил. Имя варианта это имя полки в `cx`.
     Timer(Tag),                                                // cx.timer()
@@ -111,9 +112,11 @@ enum Event {
 
 | полка | что там | кому адресовано |
 |---|---|---|
-| `cx.view(v)` | `dirty()`, `reject(part, ..)`, `reveal_session(s)`, `notify(tone, msg)`, `commands_enabled(&[Act])` | одно окно |
+| `cx.view(v)` | `dirty()`, `reject(part, ..)`, `reveal_session(s)`, `open_path(path, line)`, `notify(tone, msg)`, `commands_enabled(&[Act])`, `notices(..)` | одно окно |
+| `cx.origin(o)` | то же, что `cx.view(v)`, кроме `dirty`/`reject`: адресат команды палитры без панели | клиент, нажавший команду |
 | `cx.views()` | карта открытых окон и их контекстов | чтение |
 | `cx.shell()` | `notify(tone, msg)`, `open_url`, `commands_enabled(&[Act])` | все окна |
+| `cx.status(items)`, `cx.notices(list)` | полоса состояния и баннеры плагина, не представления; работают без единой панели | все клиенты |
 | `cx.timer()`, `cx.watch(..)`, `cx.process()`, `cx.download()`, `cx.net()`, `cx.job(..)`, `cx.sessions()` | билдеры; ответ в `then` или в `Event` с тем же именем | демон |
 | `cx.agents()` | `list()`, `info(s)`, только чтение | все сессии |
 | `cx.settings()`, `cx.store()`, `cx.secrets()`, `cx.paths()`, `cx.now()`, `cx.platform()` | чтение без ожидания | сам плагин |
@@ -123,7 +126,9 @@ enum Event {
 Три следствия. Обработчик окна это один `match` по `ViewEvent`, и `view`
 уже в руках: `Event::View { view, event } => match event { .. }`. Команда
 палитры с контекстом окна приходит как `ViewEvent::Action` с пустыми `rows`,
-команда без контекста как `HostEvent::Command(Act)`. Плагин, который создаёт
+команда без контекста окна как `HostEvent::Command { id, context, origin }`:
+`context` захвачен при нажатии (сессия, cwd, проект по `context = "session"`
+манифеста), `origin` — куда отвечать через `cx.origin(o)`. Плагин, который создаёт
 сессии, видит только свои через `Event::Session`; наблюдатель всех агентов
 импортирует `agents` и получает `Event::Agent`, и это отдельная строка в его
 карточке.
@@ -317,7 +322,7 @@ for (id, ctx) in cx.views() { … }
 События представления приходят под `Event::View { view, event }`, и
 `ViewId` нигде больше не встречается: `ViewEvent::Opened { context }`,
 `Context { context }`, `Visible(bool)`, `Closed`, `Selection { part, keys }`,
-`Expand { part, row }`, `Submit { part, row, fields }`, `Stdin { part, text }`,
+`Expansion { part, row, open }`, `Submit { part, row, fields }`, `Stdin { part, text }`,
 `Moved { part, key, before }`, `Action { part, id, rows }`. `rows` всегда
 содержит строку под курсором, когда выделения нет; команда манифеста с
 контекстом окна приходит с пустым `rows`, команда без контекста как
@@ -391,7 +396,7 @@ fn render(&self, view: &View, ui: &mut Ui) {
 **Строки и части.** `row(key).parent(p).lazy().title(l).subtitle(l).chips([..])
 .icon(i).tone(t).moment(t).facet(k, v).actions([..]).detail(part)`; `parent`,
 `subtitle`, `detail` принимают `Into<Option<_>>`, близнецов `*_opt` нет. Дерево
-это `parent` и `lazy`, раскрытие хранит хост, `ViewEvent::Expand` приходит, когда
+это `parent` и `lazy`, раскрытие хранит хост, `ViewEvent::Expansion` приходит, когда
 строка обещала детей. `tab(part, title).count(n).closable()`. `ui.detail(part)
 .title(l).subtitle(l).pair(k, v).body(part).actions([..])`, `.copy()` у пары.
 `ui.split(part, Axis::Column).parts([("a", 0.35), ("b", 0.65)])`.
@@ -572,3 +577,62 @@ fn stuck_after_ten_minutes() {
 - **`Err` из `update` не отменяет снимок.** Баннер с ошибкой меняет окно,
   состояние могло измениться наполовину: `dirty` уходит и после `Err`.
   `cx.clean()` и `reject` его гасят, как и раньше.
+
+## Уточнения после сорока двух плагинов
+
+Разбор 42 чужих плагинов ([`reports/coverage-30.md`](reports/coverage-30.md))
+показал шесть пробелов оболочки ценой в одну функцию каждый и несколько
+мелочей. Внесено в контракт и сюда; решения по спорным местам — в
+[`reports/decision-coverage.md`](reports/decision-coverage.md).
+
+- **Открыть файл на строке.** `cx.view(v).open_path(path, line)` и
+  `cx.origin(o).open_path(..)`: хост открывает тем, чем открывает сам molf
+  (`$EDITOR` сессией с `reuse`); плагин о редакторе не знает и `vim +N` в
+  сессию больше не печатает.
+- **Команда без панели знает контекст.** `HostEvent::Command { id, context:
+  Option<Context>, origin }`; `cx.origin(origin).reveal_session(s)`,
+  `.send_text(..)` через сессию из `context.session()`, `.notify(..)`.
+  «Активной сессии» как цели по-прежнему нет: цель названа в письме.
+- **Статус и баннеры без панели.** `cx.status([status::item(..)])` и
+  `cx.notices([notice(..)])` принадлежат плагину и видны в каждом клиенте;
+  `ui.status(..)` и `ui.notice(..)` в `render` остаются для того, что
+  относится к одному окну. Плагин-наблюдатель на двадцать строк без
+  `render` теперь честно имеет строку состояния.
+- **Скопировать.** `act(Act::Copy, m!(copy)).copy(text)` на части и
+  `.copy(|r: &Row| r.url.clone()).at(ROW)` на строке, как `link`: без круга
+  в гостя. Чтение буфера обмена не даётся.
+- **Секрет через процесс.** `cmd("psql").env_secret("PGPASSWORD", &token)`,
+  `.arg_secret(&token)`: значение подставляет хост при `exec`, в аудите
+  `<secret:key>`. `cx.process().run(cmd("op").args(["read", ref])).sensitive()`:
+  вывод приходит плагину, в журнал идёт `<redacted N bytes>`; дальше
+  `cx.secrets().set(key, &value)`.
+- **Случайность.** `molf::random::bytes(n)`, `nonce()`, `pkce()` поверх
+  `wasi:random`; `Backoff` джиттер теперь настоящий.
+- **Сессии.** `info.pid` (DAP `runInTerminal`), `info.foreground`,
+  `cx.sessions().rename(s, name)`; `Signal::Stop`, `Signal::Cont`.
+- **Запрос-ответ по трубе.** `proc.request(msg).timeout(ms).then(|this, cx,
+  reply| ..)`: SDK держит карту `id → замыкание` и таймер, LSP, DAP и MCP
+  свою больше не пишут; `proc.notify(msg)` без ответа. Обрамление
+  `Framing::JsonDocs` для многострочных документов подряд.
+- **Живой запрос и окно строк.** `ui.list(..).search(Search::Ask)` →
+  `ViewEvent::Query { part, text }` (дебаунс 150 мс у хоста, только
+  последний; часть показывает «ищу» до следующего `commit`), для пикеров и
+  поиска за пределами присланного. `.notify(Notify::MORE)` →
+  `ViewEvent::More { part }`, когда человек дошёл до конца окна строк:
+  потолок 10 000 становится окном. `ViewEvent::Expansion { part, row, open }`
+  вместо `Expand`: схлопывание тоже приходит, вотчи на схлопнутых узлах
+  гасятся. Сортировка у плагина и превью по курсору — фаза 2.
+- **Колонка `percent`**, `field::multiselect`; живой формы нет, ошибка после
+  отправки через `reject`; `dirs = ["home:.ssh"]` в манифесте (каталоги
+  настроек ядра плагину не даются); `cx.net()` умеет `patch`/`delete`.
+- **Опрос — один долгий процесс**, не `run` по таймеру: `spawn(cmd("sh").args(["-c",
+  "while :; do ps ...; sleep 1; done"])).stdout(Framing::Lines)` или
+  программа с собственным циклом (`docker stats`, `top -b`). Бюджет `run` —
+  60 в минуту со всплеском 20, и каждый запуск — строка аудита; опрос раз в
+  секунду через `run` это шестьдесят строк в минуту, а не работа.
+- **Что записано словами.** `run` возвращает тело до потолка, сверх — `spawn`
+  с `Sink::File`. Черновик хоста сильнее `field.value` из `render`, пока
+  форма не отправлена или не сброшена `.reset()`. `cx.now()` — стенные
+  часы, таймеры монотонные. `open_url` — только `http`, `https`, `mailto`.
+  Поток токенов без `\n`: `ui.log().channel(..)` на процессе с
+  `Framing::Raw` дописывает последнюю строку, проверить приёмкой.

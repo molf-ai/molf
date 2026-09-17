@@ -118,11 +118,19 @@ interface core {
 interface shell {
     type view-id = u64;
     enum notice-tone { info, warn, error }
-    notify: func(tone: notice-tone, text: message);
-    reveal-session: func(view: view-id, session: u64);
+    /// Кому адресовано: окну представления или клиенту, из которого пришла
+    /// команда палитры без панели (`origin` в `view.command`).
+    variant target { view(view-id), origin(u64), all }
+    notify: func(t: target, tone: notice-tone, text: message);
+    reveal-session: func(t: target, session: u64) -> result<_, error>;
+    /// Открыть файл на строке тем, чем открывает сам molf (`$EDITOR` сессией
+    /// с повторным использованием); плагин о редакторе не знает.
+    open-path: func(t: target, path: string, line: option<u32>) -> result<_, error>;
+    /// Только `http`, `https`, `mailto`; остальное `denied`.
     open-url: func(url: string) -> result<_, error>;
-    /// Какие команды манифеста сейчас имеют смысл (палитра гасит остальные).
-    commands-enabled: func(view: view-id, ids: list<string>);
+    /// Какие команды манифеста сейчас имеют смысл (палитра гасит остальные);
+    /// `all` для команд без контекста окна.
+    commands-enabled: func(t: target, ids: list<string>);
 }
 
 /// Быстрый: события представления и публикация. Меняется вместе со
@@ -141,6 +149,13 @@ interface view {
     record submit { input: input, part: string, row: option<string>,
                     fields: list<tuple<string, string>> }
     record stdin { input: input, part: string, text: string }
+    /// Команда с `context = "view"` приходит как `action` с пустыми `rows`.
+    /// С `context = "session"` или `"none"` — сюда: `context` захвачен в
+    /// момент нажатия (сессия, cwd, проект), `origin` — клиент, куда
+    /// отвечать через `shell.target::origin`. «Активной сессии» как цели
+    /// эффекта по-прежнему нет (D40): цель названа в письме.
+    record command { id: string, origin: u64, context: option<context>,
+                     age-ms: u32 }
     record render-requested { view: view-id, seq: u64 }
 
     /// channel "view"
@@ -149,9 +164,11 @@ interface view {
         opened(opened), closed(view-id), context(opened), visible(tuple<view-id, bool>),
         render-requested(render-requested),
         action(action), submit(submit), stdin(stdin),
-        command(tuple<input, string>),                   // команда манифеста; SDK отдаёт как action
+        command(command),                                // команда манифеста без окна
         selection(tuple<input, string, list<string>>),   // part, keys
-        expand(tuple<input, string, string>),            // part, row key (lazy)
+        expansion(tuple<input, string, string, bool>),   // part, row key, open: раскрыли или схлопнули
+        query(tuple<input, string, string>),             // part, текст живого запроса (search = ask)
+        more(tuple<input, string>),                      // part: человек дошёл до конца окна строк
         moved(tuple<input, string, string, option<string>>), // part, key, before
     }
     /// Вырезано после ревизии примеров: field-changed, filter, sort, tab,
@@ -228,11 +245,13 @@ interface types {
 
 interface actions {
     use types.{message, icon};
-    enum shape { press, toggle, confirm, form, link }
+    enum shape { press, toggle, confirm, form, link, copy }
     flags places { part, row, empty }
     record action { id: string, title: message, shape: shape,
                     form: option<string>, question: option<message>, on: option<bool>,
                     href: option<string>, key: option<string>,
+                    /// Для `copy` на части: текст; на строке берётся `row.copy`.
+                    copy: option<string>,
                     danger: bool, enabled: bool, at: places }   // умолчание at = part
 }
 
@@ -244,20 +263,25 @@ interface rows {
     record row { key: string, parent: option<string>, lazy: bool,
                  cells: list<cell>, tone: tone,
                  facets: list<tuple<string, string>>,
-                 actions: list<string>, detail: option<part-id> }
+                 actions: list<string>, detail: option<part-id>,
+                 copy: option<string> }                        // текст для `shape::copy` на строке
     variant patch { reset(list<row>), upsert(list<row>), drop(list<string>), clear }
     enum select { none, single, multi }
     record facet { id: string, title: message, values: list<tuple<string, message>> }
     record empty-state { title: message, body: option<message> }   // кнопки: action.at::empty
-    flags notify { selection, expansion }
+    flags notify { selection, expansion, more }
+    /// `host` — фильтрует хост по тому, что уже прислано; `ask` — текст
+    /// запроса уходит плагину (`view-event::query`, дебаунс 150 мс у хоста,
+    /// только последний), а часть показывает «ищу», пока не придёт `commit`.
+    enum search { none, host, ask }
 }
 
 interface list {
     use types.{view-id, part-id, message};
     use actions.{action};
-    use rows.{patch, select, facet, empty-state, notify};
+    use rows.{patch, select, facet, empty-state, notify, search};
     record spec { title: option<message>, actions: list<action>, facets: list<facet>,
-                  search: bool, select: select, reorder: bool, notify: notify,
+                  search: search, select: select, reorder: bool, notify: notify,
                   empty: option<empty-state> }
     publish: func(view: view-id, part: part-id, spec: spec, rows: patch);
 }
@@ -265,12 +289,12 @@ interface list {
 interface table {
     use types.{view-id, part-id, message};
     use actions.{action};
-    use rows.{patch, select, facet, empty-state, notify};
-    enum format { text, number, bytes, moment, span, chip, icon }
+    use rows.{patch, select, facet, empty-state, notify, search};
+    enum format { text, number, bytes, moment, span, chip, icon, percent }
     record column { id: string, title: message, format: format,
                     width: option<u32>, sortable: bool }
     record spec { columns: list<column>, sort: option<tuple<string, bool>>,
-                  actions: list<action>, facets: list<facet>, search: bool,
+                  actions: list<action>, facets: list<facet>, search: search,
                   select: select, notify: notify, empty: option<empty-state> }
     publish: func(view: view-id, part: part-id, spec: spec, rows: patch);
 }
@@ -304,7 +328,9 @@ interface form {
     record choice { value: string, title: message }
     record num { min: option<f64>, max: option<f64>, step: option<f64>, int: bool }
     variant kind { line, multiline(u32), secret, number(num), toggle,
-                   select(list<choice>), path(bool), span }
+                   select(list<choice>), multiselect(list<choice>), path(bool), span }
+    /// Живой формы нет: `field-changed` вырезан, зависимость полей —
+    /// фаза 2; ошибку после отправки возвращает `reject`, черновик уцелевает.
     record field { id: string, title: message, help: option<message>,
                    required: bool, kind: kind, value: option<string>,
                    placeholder: option<message>, error: option<message> }
@@ -355,7 +381,9 @@ interface status {
     /// Кнопка полосы состояния это запись действия: у неё есть подпись и ключ.
     record item { id: string, icon: option<icon>, text: option<message>,
                   tone: tone, action: option<action> }
-    publish: func(view: view-id, items: list<item>);
+    /// Полоса состояния принадлежит плагину, не представлению: плагин без
+    /// панели тоже имеет строку. Показывает каждый клиент по своим настройкам.
+    publish: func(items: list<item>);
 }
 
 interface notices {
@@ -365,7 +393,9 @@ interface notices {
     /// Кнопки это записи действий, а не идентификаторы: у кнопки есть подпись.
     record notice { id: string, tone: tone, title: message, body: option<label>,
                     progress: option<progress>, actions: list<action>, dismissible: bool }
-    publish: func(view: view-id, notices: list<notice>);
+    /// `none` — баннеры плагина у каждого клиента (плагин без панели);
+    /// `some(view)` — баннеры этого представления.
+    publish: func(view: option<view-id>, notices: list<notice>);
 }
 ```
 
@@ -381,12 +411,16 @@ package molf:host@0.1.0;
 
 interface common {
     variant owner { view(u64), plugin }
-    record command { program: string, args: list<string>, cwd: option<string>,
-                     env: list<tuple<string, string>>, env-inherit: bool }
-    enum framing { raw, lines, content-length, json-lines }
+    /// `secret(key)` подставляет значение из `secrets` при `exec`; в аудит
+    /// и журнал попадает `<secret:key>`, значение — никогда.
+    variant arg { text(string), secret(string) }
+    record command { program: string, args: list<arg>, cwd: option<string>,
+                     env: list<tuple<string, arg>>, env-inherit: bool }
+    /// `json-docs` — многострочные документы подряд (`kubectl -o json -w`).
+    enum framing { raw, lines, content-length, json-lines, json-docs }
     enum overflow { stall, drop-oldest }
     enum on-adopt { keep, restart, kill }
-    enum signal { hup, int, term, kill, usr1, usr2 }
+    enum signal { hup, int, term, kill, usr1, usr2, stop, cont }
     variant error { denied(string), limit(u32), tag-taken(u64),
                     no-such(u64), invalid(string), io(string) }
 }
@@ -401,8 +435,11 @@ interface proc {
                         tag: option<string>, on-adopt: on-adopt,
                         ring-lines: option<u32>,        // потолок кольца канала процесса
                         label: string }
+    /// `sensitive`: вывод отдаётся плагину, а в канал журнала идёт только
+    /// `<redacted N bytes>` — для `op read`, `aws sts` и прочих, чей вывод
+    /// и есть секрет; дальше плагин кладёт его в `secrets.set`.
     record run-spec { cmd: command, stdin: option<list<u8>>, timeout-ms: option<u32>,
-                      once: option<string>, label: string }
+                      once: option<string>, label: string, sensitive: bool }
     record completion { id: u64, code: option<s32>, signal: option<signal>,
                         stdout: list<u8>, stderr: list<u8>, truncated: bool,
                         cancelled: bool, timed-out: bool, replayed: bool }
@@ -473,12 +510,14 @@ interface sessions {
     record create-spec { cmd: command, name: option<string>,
                          tags: list<tuple<string, string>>, reuse-tag: option<string> }
     record info { id: u64, name: string, cwd: string, alive: bool,
-                  by-plugin: bool, tags: list<tuple<string, string>> }
+                  by-plugin: bool, tags: list<tuple<string, string>>,
+                  pid: option<u32>, foreground: option<string> }   // pid shell'а, имя переднего процесса
     create: func(o: owner, s: create-spec) -> result<u64, error>;
     list: func(tags: list<tuple<string, string>>, mine: bool) -> list<info>;
     send-text: func(o: owner, s: u64, text: string, submit: bool) -> result<_, error>;
     send-signal: func(o: owner, s: u64, sig: signal) -> result<_, error>;
     close: func(o: owner, s: u64, force: bool) -> result<_, error>;
+    rename: func(o: owner, s: u64, name: string) -> result<_, error>;
     /// Хвост экрана как канал журнала (потолок частоты у хоста).
     tail-channel: func(s: u64, lines: u32) -> result<u64, error>;
     /// channel "sessions": только сессии, созданные этим плагином.
@@ -555,6 +594,7 @@ world plugin {
     import molf:ui/list;      // и другие архетипы по потребности
     import molf:host/proc;    // и другие ресурсы по потребности; `agents` только у наблюдателей
     import wasi:cli/environment@0.2.0;   // std
+    import wasi:random/random@0.2.0;     // PKCE, `state`, джиттер backoff
     import wasi:filesystem/types@0.2.0;  // preopen папок плагина
     export wasi:cli/run@0.2.0;           // точка входа: fn main()
 }

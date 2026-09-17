@@ -1,0 +1,6 @@
+[workspace]
+members = ["molf", "molf-macros", "plugin", "host"]
+resolver = "2"
+
+[profile.release]
+opt-level = "z"

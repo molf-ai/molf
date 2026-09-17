@@ -178,3 +178,30 @@ Extism: блокирующая хост-функция 100 мс держит г�
 Не-wasm движки (дельта к пустому бинарнику 344 КБ): `mlua` +478 КиБ (по
 умолчанию открыт `os.execute`), `rquickjs` +1,19 МиБ (прерывание за 50 мс,
 лимит памяти есть), `rhai` +3,02 МиБ, `deno_core` +47,7 МиБ и tokio.
+
+## 10. Форма SDK на компиляторе (`spike/sdkspike/`)
+
+wit-bindgen 0.51, wasmtime 48.0.1, rustc 1.95.0, `wasm32-wasip2`. Гость
+170 211 Б с `opt-level = "z"`. Сценарий из 51 проверки, 0 провалов.
+
+| вопрос | результат |
+|---|---|
+| `then(\|this, cx, out\| ..)` с `this: &mut Self`, `'static` | компилируется: `Box<dyn FnOnce(&mut P, &mut Cx<P>, Result<Completion>) -> Result<()>>` в таблице `Cx`, цикл вынимает по `seq` и зовёт с `&mut plugin`; вложенный `then` из замыкания и `move`-захват `String` работают |
+| часть, которой нет в следующем `render` | SDK шлёт `drop-part` сам: форма коммита исчезла после `committed = true`, хост получил `DropPart { commit }` без строчки в плагине |
+| `#[derive(Tag)] enum Alarm { Tick, Linger(u64) }` и т. п. | на проводе `tick`, `linger:1`, `slot:7`, `log:git`; декод в `Event::Timer(Alarm::Linger(v))` и `ViewEvent::Action { part: Part::Log(name), .. }`; неизвестная строка не доходит до `update`, пишется `debug` |
+| `call(200)` без ответа | `Err(TimedOut)` через 200,2 мс, из `update` в журнал |
+| `Err` из `update` | журнал и `dirty` всё равно: баннер меняет окно |
+| `cx.clean()` в ветке таймера | `dirty` не уходит |
+| `cx.view(v).reject(..)` | `dirty` не уходит, черновик у хоста |
+
+Что пришлось поменять в форме, чтобы собралось:
+
+- `enum Act` автора и трейт `Act` SDK в одном пространстве имён не живут:
+  прелюдия экспортирует дерайвы, маркерные трейты лежат в `molf::marker`.
+- `Event` типизирован плагином (`Event<P>` с `P::Act`, `P::Timer`, `P::Part`
+  из ассоциированных типов `impl Plugin`); `#[molf::plugin]` заводит алиасы
+  `type Event = molf::Event<Git>` и `ViewEvent`, поэтому автор пишет `Event`
+  без `<Self>`, как в `sdk.md`.
+- `Result<Completion>` в `then` это доставка, не итог команды: неудачный
+  `git status` приходит `Ok(Completion { ok: false })`, и `check()?` нужен,
+  как в `sdk.md` и записано.

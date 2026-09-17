@@ -1,0 +1,9 @@
+[package]
+name = "molf"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+wit-bindgen = "=0.51.0"
+molf-macros = { path = "../molf-macros" }

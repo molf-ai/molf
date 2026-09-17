@@ -1,0 +1,40 @@
+package molf:sdkspike@0.1.0;
+
+// The smallest contract that exercises the three open questions of the SDK:
+// closures stored across `wait`, parts dropped by diff, identifiers derived
+// from the contract string. Everything else is left out on purpose.
+interface core {
+    record action { view: u64, part: string, id: string, rows: list<string> }
+    record submit { view: u64, part: string, fields: list<tuple<string, string>> }
+    record reply { seq: u64, ok: bool, payload: string }
+    variant letter {
+        started,
+        view-opened(u64),
+        view-closed(u64),
+        action(action),
+        submit(submit),
+        timer(string),
+        reply(reply),
+        render-requested(tuple<u64, u64>),
+        shutdown,
+    }
+    wait: func() -> letter;
+    wait-for: func(seq: u64, deadline-ms: u32) -> option<reply>;
+
+    run: func(program: string, args: list<string>) -> u64;
+    timer-after: func(ms: u32, tag: string);
+    timer-cancel: func(tag: string);
+    dirty: func();
+
+    begin: func(view: u64, seq: u64);
+    publish: func(view: u64, part: string, body: string);
+    drop-part: func(view: u64, part: string);
+    set-root: func(view: u64, part: string);
+    commit: func(view: u64, seq: u64);
+    reject: func(view: u64, part: string, field: string, msg: string);
+    log: func(msg: string);
+}
+
+world plugin {
+    import core;
+}

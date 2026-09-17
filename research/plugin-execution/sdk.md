@@ -553,3 +553,22 @@ fn stuck_after_ten_minutes() {
   рисуется без значка. `cx.platform()` с `os`, `arch`, `triple()`.
 - **`WatchId: PartialEq`**, `Event::Watch { watch, event: WatchEvent::Changed { changes, dropped } }`.
 - **`cx.view(v).reject(part, errors)` принимает `Part`**, как и `ui.form(part, ..)`.
+
+## Уточнения после спайка
+
+`spike/sdkspike/` собрал эту форму на настоящем `wit-bindgen` и прогнал
+гит-панель через 51 проверку (`measurements.md` §10). Три поправки.
+
+- **Прелюдия экспортирует дерайвы, не трейты.** `#[derive(Act)] enum Act`
+  и трейт `Act` в одном пространстве имён не живут; маркерные трейты лежат
+  в `molf::marker`, автор их не называет.
+- **Событие типизировано плагином.** `impl Plugin` объявляет `type Act`,
+  `type Timer`, `type Part`; `#[molf::plugin]` заводит алиасы `Event` и
+  `ViewEvent` для этого плагина, поэтому `fn update(&mut self, ev: Event, ..)`
+  пишется как здесь. Плагину с несколькими перечислениями тегов (`Res`,
+  `Alarm`, `Work`) нужен ассоциированный тип на каждый источник, а не один
+  `Tag`: `Event::Timer(Alarm::..)` и `proc.tag() -> Option<Res>` это разные
+  типы, и это правильно.
+- **`Err` из `update` не отменяет снимок.** Баннер с ошибкой меняет окно,
+  состояние могло измениться наполовину: `dirty` уходит и после `Err`.
+  `cx.clean()` и `reject` его гасят, как и раньше.

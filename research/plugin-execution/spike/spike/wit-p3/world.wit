@@ -1,0 +1,7 @@
+package molf:p3@0.1.0;
+
+world plug {
+    /// Fetches a URL through wasi:http@0.3 and returns "status body-bytes".
+    export fetch: async func(url: string) -> string;
+    export ping: async func() -> u64;
+}

@@ -1,0 +1,9 @@
+[package]
+name = "vspike3-host"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[dependencies]
+anyhow = "1"
+wasmtime = "=48.0.1"
+wasmtime-wasi = "=48.0.1"

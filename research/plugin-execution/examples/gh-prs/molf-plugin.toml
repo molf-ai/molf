@@ -1,0 +1,51 @@
+id = "gh-prs"
+name = "%name%"
+version = "0.1.0"
+api = ">=0.1, <0.2"
+repository = "https://github.com/molf-sh/molf-gh-prs"
+
+[contributes]
+panel = { id = "prs", title = "%panel-title%", dock = "right", icon = "git-pull-request" }
+commands = [
+  { id = "refresh", title = "%cmd-refresh%", key = "ctrl-shift-p", context = "view" },
+  { id = "sign-in", title = "%cmd-sign-in%", context = "none" },
+]
+
+# JSON Schema of `plugins.gh-prs.*`.
+[contributes.settings]
+type = "object"
+additionalProperties = false
+
+[contributes.settings.properties.interval_s]
+type = "integer"
+minimum = 30
+default = 60
+description = "%set-interval%"
+
+[contributes.settings.properties.orgs]
+type = "array"
+items = { type = "string" }
+default = []
+description = "%set-orgs%"
+
+[contributes.settings.properties.gh_host]
+type = "string"
+default = "github.com"
+description = "%set-gh-host%"
+
+[capabilities]
+# Only what the component's import list cannot say by itself: which interfaces
+# the plugin imports is read out of the `.wasm` and shown to the person before
+# it ever runs, so this section names programs, hosts and folders — and nothing
+# that would merely repeat the imports.
+#
+# `git fetch` and `git switch` for the checkout action, in the worktree of the
+# view that asked. Nothing else is ever launched.
+programs = ["git"]
+# Both halves of github.com, spelled out, because subdomains are never implied.
+# An Enterprise `gh_host` is NOT covered by this list and will be refused: a
+# static manifest cannot name a host that lives in the person's settings. See
+# the open question in README.md.
+net = ["github.com", "api.github.com"]
+# The worktree of the view, for the checkout action.
+dirs = ["projects"]

@@ -1,0 +1,7 @@
+[workspace]
+members = ["host-http", "host-base", "host-wait", "host-acm", "host-p3", "host-proc"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+strip = true

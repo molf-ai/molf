@@ -1,0 +1,45 @@
+### host-core + core_guest (msgpack)
+--- imports the module asks for ---
+  env::stream_read
+  env::http_request
+--- end imports ---
+snapshot: 20 nodes, root 0, wire 854 bytes, first row Some("#1200 Fix the thing that broke in the daemon")
+kinds: [Stack, Tabs, Text, Text, Text, Field, Items, Row, Row, Row, Row, Row, Row, Row, Row, Row, Row, Row, Badge, Progress]
+render round trip (call + copy + decode to host structs): 8.954µs (20000 calls)
+decode alone: 1.692µs
+host import round trip (bytes in, bytes out): 234ns
+stream via own import: 11300000 bytes, 140698 lines, chunk 4096 B -> 9.78585ms (1154.7 MB/s)
+stream via own import: 11300000 bytes, 141215 lines, chunk 65536 B -> 9.796771ms (1153.4 MB/s)
+epoch interrupt after 503.516329ms: error while executing at wasm backtrace:
+    0:   0x615b - <unknown>!<wasm function 82>
+memory limit: error while executing at wasm backtrace:
+engine 58.308µs, compile 35.567082ms, instantiate 45.405µs, host calls 20000, sink 1320000
+
+### host-core + core_guest_postcard
+--- imports the module asks for ---
+  env::http_request
+--- end imports ---
+snapshot: 20 nodes, root 0, wire 777 bytes, first row Some("#1200 Fix the thing that broke in the daemon")
+kinds: [Stack, Tabs, Text, Text, Text, Field, Items, Row, Row, Row, Row, Row, Row, Row, Row, Row, Row, Row, Badge, Progress]
+render round trip (call + copy + decode to host structs): 4.597µs (20000 calls)
+decode alone: 912ns
+host import round trip (bytes in, bytes out): 215ns
+engine 27.271µs, compile 15.67243ms, instantiate 34.374µs, host calls 20000, sink 1320000
+
+### host-comp-wasi + comp_guest
+snapshot: 20 nodes, root 0, first row Some("#1200 Fix the thing that broke in the daemon")
+render round trip (call + Canonical ABI lift to host structs): 3.758µs (20000 calls)
+host import round trip (string in, string out): 371ns
+engine 67.365µs, compile 32.739817ms, instantiate 66.774µs, host calls 20000, sink 920000
+
+### drift: component host with a variant inserted, old guest
+Error: type-checking export func `render`
+
+Caused by:
+    0: type mismatch for field nodes
+    1: type mismatch for field kind
+    2: expected enum of 11 names, found 10 names
+### drift: core host (postcard) with a variant inserted, old guest
+snapshot: 20 nodes, root 0, wire 777 bytes, first row Some("#1200 Fix the thing that broke in the daemon")
+kinds: [Stack, Field, Text, Text, Text, Button, Tabs, Row, Row, Row, Row, Row, Row, Row, Row, Row, Row, Row, Items, Badge]
+render round trip (call + copy + decode to host structs): 3.945µs (20000 calls)

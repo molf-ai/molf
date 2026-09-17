@@ -1,0 +1,14 @@
+package molf:spike@0.1.0;
+
+// The single duplex channel of architecture A, reduced to two calls.
+// `recv` blocks the guest thread until the host has a frame or cancels.
+interface host {
+    recv: func() -> result<string, string>;
+    send: func(msg: string);
+    // Stands in for any long host-side operation the guest waits on.
+    blocking-sleep: func(ms: u32) -> result<_, string>;
+}
+
+world plugin {
+    import host;
+}

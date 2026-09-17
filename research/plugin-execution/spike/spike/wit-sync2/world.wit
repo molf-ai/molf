@@ -1,0 +1,11 @@
+package molf:acm@0.1.0;
+
+interface host {
+    sleep: func(ms: u32) -> u64;
+}
+
+world plug {
+    import host;
+    export work: func(ms: u32) -> u64;
+    export ping: func() -> u64;
+}

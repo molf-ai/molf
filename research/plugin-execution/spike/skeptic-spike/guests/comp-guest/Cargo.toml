@@ -1,0 +1,10 @@
+[package]
+name = "comp-guest"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "=0.51.0"

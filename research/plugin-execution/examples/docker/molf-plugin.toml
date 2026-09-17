@@ -1,0 +1,29 @@
+id = "docker"
+name = "%name%"
+version = "0.1.0"
+api = ">=0.1, <0.2"
+repository = "https://github.com/example/molf-docker"
+
+[contributes]
+panel = { id = "docker", title = "%panel-title%", dock = "bottom", icon = "container" }
+status = true
+commands = [
+  { id = "compose-up",   title = "%cmd-compose-up%",   context = "view" },
+  { id = "compose-down", title = "%cmd-compose-down%", context = "view" },
+]
+
+[contributes.settings]
+type = "object"
+properties.host = { type = "string", default = "", description = "%s-host%" }
+properties.context = { type = "string", default = "", description = "%s-context%" }
+properties.log_lines = { type = "integer", default = 5000, minimum = 100, maximum = 50000 }
+properties.window_s = { type = "integer", default = 300, minimum = 30, maximum = 3600 }
+
+[capabilities]
+# Only what the component's import list cannot show. The host reads processes,
+# sessions and the window straight out of the `.wasm` imports and shows them to
+# a person before install; repeating them here is a second list to disagree
+# with. What is left is the programs we may run and the folders we may read.
+programs = ["docker"]
+# To find a compose file next to the project of the window's context.
+dirs = ["projects"]

@@ -1,0 +1,14 @@
+package molf:proc@0.1.0;
+
+interface host {
+    use wasi:io/streams@0.2.12.{input-stream};
+
+    /// Starts a child process and hands its stdout to the guest as a live
+    /// stream resource, not as a finished buffer.
+    spawn: func(cmd: string) -> input-stream;
+}
+
+world proc {
+    import host;
+    export drain: func(cmd: string) -> string;
+}

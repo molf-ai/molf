@@ -1,0 +1,31 @@
+id = "showcase"
+name = "%name%"
+version = "0.1.0"
+api = ">=0.1, <0.2"
+repository = "https://github.com/example/molf-showcase"
+
+[contributes]
+panel = { id = "showcase", title = "%panel-title%", dock = "right", icon = "beaker" }
+status = true
+commands = [
+  { id = "head",  title = "%cmd-head%",  key = "ctrl-shift-h", context = "view" },
+  { id = "shell", title = "%cmd-shell%", context = "view" },
+]
+
+[contributes.settings]
+type = "object"
+properties.ping_ms = { type = "integer", default = 1000, minimum = 100, maximum = 60000 }
+properties.asset_url = { type = "string", default = "https://assets.example.com/demo.gz" }
+properties.asset_sha256 = { type = "string", default = "" }
+
+[capabilities]
+# Only what the component's import list cannot show. Processes, sessions,
+# timers, the watcher, secrets, downloads and the window are imports, and the
+# host reads them out of the `.wasm` before it instantiates anything; a second
+# list here is only a list to disagree with. What is left is the programs we
+# may run, the hosts we may reach and the folders we may read.
+programs = ["python3", "git", "ls", "mkdir", "bash"]
+# Both hosts must be listed: a release redirects to a CDN, and the host checks
+# the redirect target again. That is visible to a person before install.
+net = ["api.github.com", "assets.example.com"]
+dirs = ["projects"]

@@ -1,0 +1,35 @@
+# The host reads the manifest without instantiating the plugin: name, commands,
+# rights and the settings schema are known before any code runs. Strings are
+# `%key%` references into i18n/en.ftl.
+id = "swarm"
+name = "%name%"
+version = "0.1.0"
+api = ">=0.1, <0.2"
+repository = "https://github.com/example/molf-swarm"
+
+[contributes]
+panel = { id = "swarm", title = "%panel-title%", dock = "right", icon = "swarm" }
+# Slots are static: there is no dynamic command registration. What makes sense
+# right now the plugin says through `commands-enabled`. A command id is a variant
+# of the `Act` enumeration in the code, so a panel button and a palette command
+# arrive through the same `ViewEvent::Action` arm.
+commands = [
+  { id = "start",    title = "%cmd-start%",    key = "ctrl-shift-s", context = "view" },
+  { id = "stop-all", title = "%cmd-stop-all%", context = "view" },
+  { id = "report",   title = "%cmd-report%",   context = "view" },
+]
+
+[contributes.settings]              # JSON Schema of the plugins.swarm section
+type = "object"
+properties.max_parallel = { type = "integer", minimum = 1, default = 3, title = "%set-max-parallel%" }
+properties.stuck_after  = { type = "string", format = "duration", default = "10m", title = "%set-stuck-after%" }
+properties.base         = { type = "string", default = "main", title = "%set-base%" }
+properties.worktrees    = { type = "string", default = "../worktrees", title = "%set-worktrees%" }
+
+# Which subsystems the plugin asks for, the host reads from the component's
+# import list; that list is both the version and the rights. What stays here is
+# only what imports cannot show: which programs run, which hosts the network
+# reaches, which directories are needed.
+[capabilities]
+programs = ["git", "claude", "codex", "aider"]
+dirs     = ["projects"]             # tasks.yaml, worktree, swarm-report.md

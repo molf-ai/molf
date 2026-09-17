@@ -1,0 +1,62 @@
+id = "lsp-diag"
+name = "%name%"
+version = "0.1.0"
+api = ">=0.1, <0.2"
+repository = "https://github.com/molf-sh/molf-lsp-diag"
+
+[contributes]
+panel = { id = "diags", title = "%panel-title%", dock = "bottom", icon = "warning" }
+status = true
+commands = [
+  { id = "restart", title = "%cmd-restart%", key = "ctrl-shift-l", context = "view" },
+  { id = "update",  title = "%cmd-update%",  context = "none" },
+]
+
+# JSON Schema of `plugins.lsp-diag.*`. The host validates and renders the
+# settings page from this, so the plugin never parses a string it did not ask
+# for and a typo in settings.json is caught before the plugin sees it.
+[contributes.settings]
+type = "object"
+additionalProperties = false
+
+[contributes.settings.properties.server_path]
+type = ["string", "null"]
+default = null
+description = "%set-server-path%"
+
+[contributes.settings.properties.min_severity]
+type = "string"
+enum = ["error", "warning", "info", "hint"]
+default = "warning"
+description = "%set-min-severity%"
+
+[contributes.settings.properties.exclude]
+type = "array"
+items = { type = "string" }
+default = ["target/**", "vendor/**"]
+description = "%set-exclude%"
+
+[contributes.settings.properties.editor]
+type = "string"
+default = "vim +{line} {file}"
+description = "%set-editor%"
+
+[capabilities]
+# Only what the component's import list cannot say by itself. Which interfaces
+# the plugin uses — processes, timers, the watcher, sessions — the host reads
+# out of the `.wasm` before instantiating it; repeating that here would be a
+# second list to keep in step, and it was already out of step in three plugins.
+#
+# What we actually launch. A description for `molf plugin list`, not a fence.
+programs = ["rust-analyzer"]
+# Release metadata, the checksum file and the asset CDN. Three names, spelled
+# out, because subdomains are never implied — and the download follows
+# redirects, so the CDN host has to be here or the redirect is refused.
+net = [
+  "api.github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+]
+# Project roots: the server's cwd and the watcher's root both come from the
+# view's worktree, and both must be inside something we declared.
+dirs = ["projects"]

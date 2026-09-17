@@ -1,0 +1,29 @@
+compile: 18.31762ms
+T6 instance up + first round trip: 1.43564ms
+T1 1000 round trips: 5.469132ms total, 5.469 us each
+T1 20000 round trips: 122.125988ms total, 6.106 us each
+T1d 2000 round trips of 256 B: 5.308 us each (48 MB/s)
+T1d 2000 round trips of 4096 B: 7.295 us each (561 MB/s)
+T1d 2000 round trips of 65536 B: 13.330 us each (4917 MB/s)
+T1b wasi file write from the loop: messages seen: 27002
+T1c graceful exit: true; guest log:
+---
+guest: up
+guest: channel closed: closed
+---
+T2 kill while parked in recv: 173.222µs, err = true
+T3 kill while parked in a blocking import: 130.523µs, err = true, log = "guest: up"
+T4 epoch cuts a counting loop after 490.284956ms, err = true
+T4b idle 2 s (100 ticks) then a message: Ok("pong")
+T5 4 instances up: 151.141µs; 4 x 20000 round trips in parallel: 138.737136ms (6.937 us each)
+T7 before 32 instances: VmRSS:	   35216 kB
+T7 32 instances up and answering: 2.064089ms
+T7 with 32 idle instances: VmRSS:	   39540 kB
+T7 all 32 killed and joined: 1.636995ms
+T7 after teardown: VmRSS:	   38656 kB
+
+Конфигурация: wasmtime 48.0.1, wit-bindgen 0.51, wasm32-wasip2, release opt-level="z".
+Хост СИНХРОННЫЙ: Config без async, add_to_linker_sync, один std::thread на инстанцию,
+Command::instantiate + wasi_cli_run().call_run(). Гость — bin-крейт с fn main(),
+единственное ожидание — импорт recv (Mutex+Condvar на стороне хоста).
+Эпоха: тик 20 мс, бюджет 25 тиков, ПЕРЕВЗВОД дедлайна при каждом возврате из импорта.

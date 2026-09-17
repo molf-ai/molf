@@ -1,0 +1,26 @@
+package molf:skeptic@0.1.0;
+
+interface ui {
+  enum kind { stack, row, text, mono, divider, button, field, tabs, items, badge, progress }
+  record node {
+    kind: kind,
+    text: option<string>,
+    id: option<string>,
+    children: list<u32>,
+  }
+  record snapshot {
+    nodes: list<node>,
+    root: u32,
+  }
+}
+
+interface host {
+  http-request: func(req: string) -> string;
+}
+
+world plugin {
+  use ui.{snapshot};
+  import host;
+  export render: func() -> snapshot;
+  export fetch: func(req: string) -> string;
+}

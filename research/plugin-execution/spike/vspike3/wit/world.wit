@@ -1,0 +1,19 @@
+package molf:spike3@0.1.0;
+
+interface mailbox {
+    record delivery { channel: u32, seq: u64 }
+    channels: func() -> list<tuple<string, u32>>;
+    recv: func() -> result<delivery, u32>;
+}
+
+interface proc {
+    record spawn-spec { program: string, args: list<string> }
+    variant proc-event { started(u64), exited(s32) }
+    spawn: func(spec: spawn-spec) -> u64;
+    take-event: func() -> option<proc-event>;
+}
+
+world plugin {
+    import mailbox;
+    import proc;
+}

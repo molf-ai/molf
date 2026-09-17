@@ -1,0 +1,15 @@
+[package]
+name = "molf-runner"
+version = "0.1.0"
+edition = "2021"
+
+# A plugin is one component for wasm32-wasip2: `cargo build --release --target wasm32-wasip2`.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+molf = "0.1"
+serde = { version = "1", features = ["derive"] }
+# `just --dump --dump-format json` and package.json are read as JSON; plugin
+# state needs no JSON of its own, it goes through `cx.store()`.
+serde_json = "1"

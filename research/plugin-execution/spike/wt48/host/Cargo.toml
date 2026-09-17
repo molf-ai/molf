@@ -1,0 +1,9 @@
+[package]
+name = "wt48host"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+wasmtime = { version = "48", default-features = false, features = ["cranelift", "runtime", "component-model", "std"] }
+anyhow = "1"
+wasmtime-wasi = "48"

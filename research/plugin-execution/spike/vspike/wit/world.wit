@@ -1,0 +1,20 @@
+package molf:spike@0.1.0;
+
+interface host {
+    variant request {
+        alpha,
+        beta(string),
+    }
+
+    variant event {
+        one,
+        two(string),
+    }
+
+    send-req: func(r: request);
+    recv-ev: func() -> event;
+}
+
+world plugin {
+    import host;
+}

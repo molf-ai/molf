@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["host-core", "host-comp", "host-comp-wasi", "host-comp-drift", "host-core-drift", "host-p1"]
+
+[profile.release]
+opt-level = 3
+strip = true

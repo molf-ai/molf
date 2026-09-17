@@ -1,0 +1,22 @@
+package molf:wait@0.1.0;
+
+interface host {
+    /// Host blocks the calling thread for `ms` and only then returns.
+    sleep-blocking: func(ms: u32) -> u64;
+    /// Host starts work and returns immediately with an id.
+    start: func(ms: u32) -> u64;
+    /// Non-blocking check of a started operation.
+    poll: func(id: u64) -> bool;
+}
+
+world plug {
+    import host;
+    /// Calls sleep-blocking: the guest stack sits inside a host import.
+    export work: func(ms: u32) -> u64;
+    /// Returns at once; used to probe whether the instance is reachable.
+    export ping: func() -> u64;
+    /// Pure compute, used to probe epoch interruption.
+    export spin: func(rounds: u64) -> u64;
+    /// Start + drain via poll, the current molf model.
+    export event-style: func(ms: u32) -> u64;
+}

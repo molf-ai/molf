@@ -1,0 +1,12 @@
+[package]
+name = "wakiprobe"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+waki = { version = "0.5", features = ["json"] }
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1

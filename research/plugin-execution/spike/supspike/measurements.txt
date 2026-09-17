@@ -1,0 +1,24 @@
+supspike — приборы надзора. Замеры 13 сентября 2026.
+wasmtime 48.0.1, wit-bindgen 0.51, wasm32-wasip2; синхронный хост, поток на инстанцию.
+Эпоха: тик 20 мс, бюджет 25 тиков (500 мс), перевзвод при возврате из ЖДУЩЕГО импорта.
+Гость: SDK-обёртка над recv отвечает на ping, минуя код автора.
+Запуск: supspike-host <guest.wasm>
+
+Q3 idle 3 s, ping every 250 ms: n=12, p50=52 us, p95=73 us, max=76 us, worst unanswered=0 ms, supervisor cpu=92.423µs
+Q1/Q2 burn 20 ms/frame, 4 s: ping p50=0 ms p95=19 ms max=19 ms (n=16), worst unanswered=0 ms | hi-lane wait p95=19 ms max=19 ms | lo-lane wait p95=740 ms max=780 ms | clicks offered=13 dropped=0 | queue hi=0 lo=0 | cpu share=20 % | trapped=false
+Q1/Q2 burn 50 ms/frame, 4 s: ping p50=49 ms p95=49 ms max=49 ms (n=16), worst unanswered=0 ms | hi-lane wait p95=49 ms max=49 ms | lo-lane wait p95=1850 ms max=1950 ms | clicks offered=13 dropped=0 | queue hi=0 lo=0 | cpu share=50 % | trapped=false
+Q1/Q2 burn 200 ms/frame, 4 s: ping p50=149 ms p95=199 ms max=199 ms (n=16), worst unanswered=0 ms | hi-lane wait p95=199 ms max=199 ms | lo-lane wait p95=4000 ms max=4200 ms | clicks offered=13 dropped=0 | queue hi=0 lo=18 | cpu share=105 % | trapped=false
+Q1/Q2 burn 450 ms/frame, 4 s: ping p50=399 ms p95=449 ms max=449 ms (n=8), worst unanswered=250 ms | hi-lane wait p95=449 ms max=449 ms | lo-lane wait p95=4050 ms max=4050 ms | clicks offered=13 dropped=6 | queue hi=0 lo=30 | cpu share=101 % | trapped=false
+Q4 runaway loop: ping unanswered for 300 ms at Some(301.623094ms); epoch trap at 502.880854ms; trap = true
+Q6 soft interrupt of a 30 s host call: 32.361µs, guest said Ok("interrupted: interrupted"); alive afterwards: Ok("pong 7"); instance kept = true
+Q7 guest ignores the soft interrupt (still running = true); escalation to a trap: 183.201µs, trap = true
+Q8 shared cap 48 MB, two instances: base 2176 KB; first asked 24 MB -> Ok("alloced 24") (used 26752 KB); second asked 24 MB -> Err(Timeout); second instance dead = true, first still answering = Ok("pong 8")
+Q9 epoch callback (sync host): first "wedged" report at Some(490.486394ms), deadlines seen = 4, trap at 1.995477476s, trap = true
+Q5 ping round trip on an idle guest: 8.743µs each (2000 probes)
+
+Разброс по пяти прогонам:
+  Q3 ping на простое: p50 35-73 мкс, max 67-104 мкс; сторож 87-116 мкс CPU на 12 проб за 3 с
+  Q5 обмен ping/pong: 6,0-7,2 мкс
+  Q6 мягкое прерывание долгого хостового вызова: 25-49 мкс, инстанция жива
+  Q7 эскалация в трап, если гость игнорирует мягкое: 92-283 мкс
+  Q9 первый отчёт эпохи 490-496 мс, трап ровно на 2,00 с

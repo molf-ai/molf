@@ -1,0 +1,22 @@
+package molf:plugin@0.1.0;
+
+interface types {
+  type operation-id = u64;
+  record node { kind: string, text: string, children: list<u32> }
+  record snapshot { nodes: list<node>, root: u32 }
+}
+
+interface hostops {
+  use types.{operation-id};
+  process-start: func(cmd: string) -> operation-id;
+}
+
+world plugin {
+  use types.{snapshot};
+  import hostops;
+  export render: func() -> snapshot;
+  export echo: func(s: string) -> string;
+  export bump: func() -> string;
+  export call-host: func(cmd: string) -> string;
+  export spin-forever: func() -> string;
+}

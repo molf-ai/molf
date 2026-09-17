@@ -1,0 +1,11 @@
+package molf:waitprobe@0.1.0;
+
+interface host {
+    sleep-blocking: func(ms: u32) -> u32;
+    sleep-async: func(ms: u32) -> u32;
+}
+
+world probe {
+    import host;
+    export handle: func(mode: u32, ms: u32) -> u32;
+}

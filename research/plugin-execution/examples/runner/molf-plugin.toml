@@ -1,0 +1,44 @@
+# The host reads the manifest without instantiating the plugin: name, commands,
+# rights and the settings schema are known before any code runs. Strings are
+# `%key%` references into i18n/en.ftl.
+id = "runner"
+name = "%name%"
+version = "0.1.0"
+api = ">=0.1, <0.2"
+repository = "https://github.com/example/molf-runner"
+
+[contributes]
+panel = { id = "runner", title = "%panel-title%", dock = "bottom", icon = "play" }
+# The nine favourite slots are static, like every command: which recipe sits on
+# which slot is decided by the favourites order on disk, empty slots are disabled
+# through `commands-enabled`, and the keymap window lists them even while the
+# plugin is off. The ids are the `Act` enumeration in wire form: `cancel-all`
+# and `slot:1`…`slot:9`. A command reaches the code as the same `ViewEvent::Action`
+# a button does.
+commands = [
+  { id = "cancel-all", title = "%cmd-cancel-all%", key = "ctrl-shift-c", context = "view" },
+  { id = "slot:1", title = "%cmd-slot-1%", key = "alt-1", context = "view" },
+  { id = "slot:2", title = "%cmd-slot-2%", key = "alt-2", context = "view" },
+  { id = "slot:3", title = "%cmd-slot-3%", key = "alt-3", context = "view" },
+  { id = "slot:4", title = "%cmd-slot-4%", key = "alt-4", context = "view" },
+  { id = "slot:5", title = "%cmd-slot-5%", key = "alt-5", context = "view" },
+  { id = "slot:6", title = "%cmd-slot-6%", key = "alt-6", context = "view" },
+  { id = "slot:7", title = "%cmd-slot-7%", key = "alt-7", context = "view" },
+  { id = "slot:8", title = "%cmd-slot-8%", key = "alt-8", context = "view" },
+  { id = "slot:9", title = "%cmd-slot-9%", key = "alt-9", context = "view" },
+]
+
+[contributes.settings]              # JSON Schema of the plugins.runner section
+type = "object"
+properties.shell  = { type = "string", default = "sh", title = "%set-shell%" }
+properties.env    = { type = "object", additionalProperties = { type = "string" }, default = {}, title = "%set-env%" }
+properties.watch  = { type = "object", additionalProperties = { type = "array", items = { type = "string" } }, default = {}, title = "%set-watch%" }
+properties.log_mb = { type = "integer", minimum = 1, maximum = 64, default = 5, title = "%set-log-mb%" }
+
+# Which subsystems the plugin asks for, the host reads from the component's
+# import list; that list is both the version and the rights. What stays here is
+# only what imports cannot show: which programs run, which hosts the network
+# reaches, which directories are needed.
+[capabilities]
+programs = ["sh", "just", "npm", "make", "cargo"]
+dirs     = ["projects"]             # justfile, package.json, Makefile, Cargo.toml, .env

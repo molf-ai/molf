@@ -1,0 +1,20 @@
+package molf:acm@0.1.0;
+
+interface host {
+    /// Native component-model async: the host may return later, and the guest
+    /// task is not pinned to a fiber while it waits.
+    sleep: async func(ms: u32) -> u64;
+    /// Guest calls this after its wait completes; host counts calls.
+    done: func(tag: u32);
+}
+
+world plug {
+    import host;
+    export work: async func(ms: u32) -> u64;
+    /// Waits, then reports via `done`.
+    export work-then-done: async func(ms: u32, tag: u32) -> u64;
+    export ping: async func() -> u64;
+    export spin: async func(rounds: u64) -> u64;
+    /// Waits by blocking on a WASI 0.2 pollable instead of an async import.
+    export p2-wait: async func(ms: u64) -> u64;
+}

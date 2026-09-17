@@ -1,0 +1,8 @@
+[package]
+name = "http-raw"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+wasip2 = "2.0.0"

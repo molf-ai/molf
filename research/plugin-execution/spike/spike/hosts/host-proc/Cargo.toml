@@ -1,0 +1,11 @@
+[package]
+name = "host-proc"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+wasmtime = "=48.0.1"
+wasmtime-wasi = "=48.0.1"
+wasmtime-wasi-io = "=48.0.1"
+tokio = { version = "1", features = ["rt", "process", "io-util", "macros"] }

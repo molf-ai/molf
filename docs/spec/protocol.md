@@ -302,6 +302,16 @@ message }`. Старые данные становятся устаревшим�
 представления; при восстановлении клиент открывает их заново с теми же
 `key`, `ViewId` новые. Лимиты — PL28.
 
+**Пересмотрено 2026-09-17 (D45, D48).** Вызовов и квитанций у плагинов
+больше нет: действие — письмо в ящик плагина без `Accepted` и
+`PluginInvocation`, его судьба видна по часам готовности (PL9) и журналу
+(PL33); `PluginCancel`, `PluginInvocations`, `PluginLookup`, `PluginSetField`
+снимаются; вместо `PluginSnapshot` — публикация частями и патчами строк
+(`PluginPublish { view, seq, parts, root }`, `PluginPatch { view, part,
+patch }`, `PluginDropPart`), `PluginReject { view, part, errors }` для форм.
+Абзацы ниже описывают прежнюю модель и переписываются в PR20–PR21 после
+сквозного прогона (`plugins.md`, приёмка 1).
+
 Действия. `PluginAction` принимается до побочного эффекта: демон проверяет
 представление, `context_revision` (расхождение — `stale`), право и лимиты и
 отвечает `Accepted { invocation }`. `fields` — значения всех полей

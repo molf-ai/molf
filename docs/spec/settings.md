@@ -113,8 +113,9 @@
 с секциями, которые исполняет демон, — `terminal.shell`,
 `terminal.scrollback`, `terminal.shell_integration`, всю секцию `projects.*`,
 всю секцию `git.*` (обнаружение и темп статуса живут в демоне, G3, G11),
-`plugins.<id>.enabled`, `plugins.<id>.deny` и секции плагинов `plugins.<id>.*`,
-которые демон отдаёт плагинам (PL3). Демон применяет их к новым сессиям и к
+`plugins.<id>.enabled`, `deny`, `allow` и предметные ключи `plugins.<id>.*`.
+Хостовые ключи обрабатывает демон, плагину доступны только предметные (PL32).
+`plugins.<id>.ui` остаётся в окне и по PR17 не передаётся. Демон применяет их к новым сессиям и к
 карте и запоминает последнюю конфигурацию в своём состоянии (ST3), чтобы
 сессия, заведённая из командной строки без окна, жила по тем же правилам.
 Всё остальное — шрифт, размер, палитра, тема, доки, уведомления, язык —
@@ -140,25 +141,54 @@ CST у себя, так что окно на ноутбуке настроит �
   "$schema": "./schemas/daemon.json",
   // "error", "warn", "info" or "debug" — the daemon's own log.  [допущение]
   "log_level": "info",
-  // Seconds without sessions and clients before the daemon exits (DM4).
+  // Seconds without sessions, clients or active plugin work before exit (DM4).
   "idle_exit_seconds": 1,
   // Seconds between engine snapshots of changed sessions (DM13).
   "snapshot_interval_seconds": 5,
   // Plugin host limits (PL28): properties of the daemon as a service, not of
   // the person, so they do not depend on the last client's `Configure`.  [допущение]
   "plugins": {
-    "processes_per_plugin": 4, "processes_total": 16,
-    "invocations_per_plugin": 64, "invocation_history": 16,
-    "process_output_bytes": 1048576, "process_args_bytes": 65536,
-    "process_timeout_ms": 30000, "process_timeout_max_ms": 600000,
-    // Network limits (PL29) appear here once the execution model is chosen;
-    // no number is fixed yet.  [открыто]
-    "views_per_plugin": 64, "views_total": 256
+    "limits": {
+      "wasm_bytes_per_plugin": 67108864, "wasm_bytes_total": 268435456,
+      "host_bytes_per_plugin": 67108864, "host_bytes_total": 268435456,
+      "processes_per_plugin": 8, "processes_total": 32,
+      "sessions_per_plugin": 32,
+      "jobs_per_plugin": 2, "jobs_total": 8, "resources_per_plugin": 256,
+      "views_per_plugin": 64, "views_total": 256, "parts_per_view": 128,
+      "part_rows": 10000, "ui_publish_bytes": 8388608,
+      "ui_publishes_per_second": 30,
+      "mailbox_bytes": 4194304, "frame_bytes": 1048576, "line_bytes": 65536,
+      "run_output_bytes": 1048576, "run_timeout_ms": 30000,
+      "run_timeout_max_ms": 600000, "process_args_bytes": 65536,
+      "process_args_count": 128, "process_ring_lines": 2000,
+      "net_concurrent_per_plugin": 4, "net_concurrent_total": 16,
+      "net_body_bytes": 8388608, "net_timeout_ms": 30000,
+      "net_stream_idle_ms": 120000, "net_redirects": 5,
+      "download_bytes": 536870912, "unpacked_bytes": 1073741824,
+      "archive_entries": 100000,
+      "once_keys_per_plugin": 4096, "once_results_per_plugin": 128,
+      "journal_lines_per_second": 200, "journal_burst": 1000,
+      "artifact_bytes": 33554432, "catalogue_bytes": 2097152
+    },
+    "supervision": {
+      "busy_ms": 300, "reject_input_ms": 1000,
+      "interrupt_offer_ms": 10000, "stop_ms": 120000,
+      "restart_reset_ms": 600000, "restart_limit": 3,
+      "process_kill_grace_ms": 2000
+    }
   },
   // Phase 2: listen address, TLS, allowed identities, tokens (F2).
   "remote": {}
 }
 ```
+
+Числа `plugins.limits` и `plugins.supervision` — допущения D54, проверяются
+нагрузочной приёмкой PL. Лимиты — общий учёт, а не отдельный StoreLimits на
+каждый job. При уменьшении ниже текущего потребления новые ресурсы отвергаются,
+кэши/очереди сокращаются безопасным способом; если это невозможно, служебные
+ресурсы/гость останавливаются с причиной. Пользовательские сессии из-за изменения
+лимита не убиваются, новые не создаются до освобождения бюджета. Новый порог
+не превращает частичный UI или усечённый протокольный кадр в корректные данные.
 
 Граница простая: если настройка имеет смысл без единого окна (демон под
 `systemd --user` на сервере), она здесь; если она про то, как человек видит и
@@ -263,15 +293,23 @@ CST у себя, так что окно на ноутбуке настроит �
 }
 ```
 
-Под `plugins.<id>` у каждого плагина два хостовых ключа: `enabled` (умолчание
-`true`; `false` выгружает плагин и отменяет его живые операции, его панель
-остаётся видимой и подписанной «Disabled») и `deny` (список возможностей из
-манифеста, которые не выдаются, даже если плагин их просит: `"process"`,
-`"sessions:input"`, `"dirs:sessions"` — PL15; отзыв `process` останавливает
-живые операции, PL25). Остальное — по схеме манифеста.
+Под `plugins.<id>` зарезервированы хостовые ключи (D53–D54, детали — допущение):
 
-Ключ, которого здесь нет, в первой версии не существует. Новый ключ
-появляется вместе с фичей и с записью в этот файл.
+| ключ | умолчание и смысл |
+|---|---|
+| enabled | true; false закрывает runtime и служебные ресурсы, сохраняет пользовательские сессии; панель остаётся с подписью Disabled |
+| deny | []; native запрещает proc и sessions, отдельные proc/sessions/net/agents/secrets и dirs:<декларация> — PL15 |
+| allow | []; добавочные сетевые хосты пользователя для net/download |
+| ui.panel.visible / ui.panel.dock | true / место из манифеста; left/right/bottom |
+| ui.status.visible / ui.status.order | true / 0; порядок между плагинами, при равенстве plugin-id |
+| ui.status.hidden_items | []; стабильные item-id, отдельно от фоновой работы |
+| ui.notices.visible | true; скрывает баннеры плагина, не ошибки ядра или карточку надзора |
+
+Остальные свойства принадлежат предметной схеме плагина. Вклады UI не ездят к
+демону; enabled/deny/allow применяются хостом, не интерпретируются гостем.
+Схема плагина с попыткой определить эти зарезервированные имена не принимается.
+Действия переназначаются в keymap (K11), не внутри ui. Новый ключ сопровождает
+свою фичу и вносится в этот файл; ключей старой модели invocation нет.
 
 ## Окно настроек
 
@@ -304,13 +342,13 @@ CST у себя, так что окно на ноутбуке настроит �
 удалённый плагин оставляет один опознаваемый узел. Схему плагин приносит в
 манифесте (PL14), и она попадает в `schemas/settings.json` (S6).
 
-**S16. Плагин видит только свою секцию, по относительному пути** —
-закреплено (`research/settings`, п. 7.3): в контракте нет способа назвать
-`plugins.other.key` — путь всегда относительный. Геттеры типизированные —
-`get-string`, `get-bool`, `get-number`, `get-json` — потому что секция
-текстом требует парсера JSON в плагине (32 КБ артефакта); изменение секции
-приходит событием `configure` с секцией целиком (push), по выбору автора.
-Контракт целиком — [`plugins.md`](plugins.md), PL3.
+**S16. Плагин видит только свою предметную секцию** — закреплено D53,
+форма — допущение. Типизированные get-string/get-bool/get-number/get-json
+используют путь относительно plugins.<id>, не принимают чужой namespace и
+не раскрывают enabled/deny/allow/ui. Изменение посылает событие config,
+SDK перечитывает типизированные значения. Push всей секции текстом и выбор
+модели обновления полем манифеста не входят в v1. Схема объединяет ключи ядра
+и предметные ключи с проверкой конфликтов до установки (S15, PL13).
 
 ## Что берём из research, что нет
 
@@ -350,5 +388,5 @@ CST у себя, так что окно на ноутбуке настроит �
 1. **Слой проекта** — фаза 2; порядок (поверх пользователя) записан в S3.
 2. **Ключи `daemon.json` для удалённого доступа** — фаза 2 (F2): адрес,
    TLS, личности, токены; форма секции `remote` не спроектирована.
-3. **Уведомление плагина об изменении настроек**: `configure` целиком или
-   опрос — по выбору автора в манифесте, не проверено на живом плагине.
+3. **Настройки плагина**: проверить config, зарезервированные поля, отзыв
+   прав и обновление preopen с перезапуском поколения на живом плагине (PL).

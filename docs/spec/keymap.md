@@ -97,7 +97,7 @@ GPUI матчит биндинги раньше обработчика клав�
 | `NewProjectDialog` | диалог «New project…» (P1) |
 | `SettingsWindow` | окно настроек (S14) |
 | `KeymapWindow` | окно биндов (K13) |
-| `Viewer` / `GitPanel` | просмотрщик и список Git; ввод не уходит в соседний терминал |
+| `Viewer` / `GitPanel` / `FilesPanel` | просмотрщик, список Git и дерево Files; ввод не уходит в соседний терминал |
 | `PluginPanel` | фаза 2: поверхность расширения |
 
 `os == linux` / `os == macos` в предикате контекста доступны (GPUI кладёт
@@ -197,15 +197,22 @@ GPUI матчит биндинги раньше обработчика клав�
 
 | пространство | команды |
 |---|---|
-| `workspace` | `NewTerminal`, `CloseWindow`, `CloseTab`, `SplitRight`, `SplitDown`, `DetachTab`, `MoveTabToWindow { tab, window }`, `NextTab`, `PreviousTab`, `MoveTabLeft`, `MoveTabRight`, `ActivateTab(n)`, `FocusPane { dir }`, `MoveTabToPane { dir }`, `ToggleProjects`, `FocusProjects`, `NewProject`, `ToggleGit`, `ToggleLeftDock`, `ToggleRightDock`, `ToggleBottomDock`, `CommandPalette`, `SwitchSession`, `OpenWindow`, `Quit`, `QuitAndStopSessions` |
+| `workspace` | `NewTerminal`, `CloseWindow`, `CloseTab`, `SplitRight`, `SplitDown`, `DetachTab`, `MoveTabToWindow { tab, window }`, `NextTab`, `PreviousTab`, `MoveTabLeft`, `MoveTabRight`, `ActivateTab(n)`, `FocusPane { dir }`, `MoveTabToPane { dir }`, `ToggleProjects`, `FocusProjects`, `NewProject`, `ToggleGit`, `ToggleFiles`, `FocusFiles`, `ToggleLeftDock`, `ToggleRightDock`, `ToggleBottomDock`, `CommandPalette`, `SwitchSession`, `OpenWindow`, `Quit`, `QuitAndStopSessions` |
 | `projects` | `SelectNext`, `SelectPrevious`, `Collapse`, `Expand`, `Activate`, `Rename`, `Close`, `LeaveList`, `NewTerminalAtCursor`, `MoveSession`, `BringSelected`, `ConfirmDialog`; с параметром сессии — `RenameSession`, `NewProjectFromSession`, `BringHere`, `OpenInNewWindow`, `CloseSession`; с параметром проекта — `RenameProject`, `RemoveProject`, `CloseAllSessions`, `OpenFolder` |
 | `terminal` | `SendKeystroke(keystroke)`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom`, `ClearScrollback` †, `RestartSession` |
 | `appearance` | `SelectTheme { name }`, `SelectMode { mode }` |
 | `settings` | `Open`, `OpenFile` |
 | `keymap` | `Open`, `OpenFile`, `CancelRecording` |
 | `git` | `OpenDiff`, `OpenFile`, `Stage`, `Unstage`, `Commit`, `Refresh`, `PinRepository`; цель/версия по G4 |
+| `files` | `OpenFolder`, `SelectNext`, `SelectPrevious`, `Expand`, `Collapse`, `Open`, `OpenInSplit`, `RevealActiveFile`, `Refresh`; цель — root/path V11/V12 |
 | `viewer` | `Find`, `FindNext`, `FindPrevious`, `NextChange`, `PreviousChange`, `ShowSource`, `ShowPreview`, `SelectLanguage`; доступность зависит от типа V |
 | `plugin` (фаза 2) | `Run { plugin, command }` — манифестные команды; `RunAction { plugin, surface, part, action }` — динамические действия в контексте фокуса (K11) |
+
+**Допущение D63:** в `FilesPanel` Up/Down выбирают строку, Right/Left
+раскрывают/сворачивают ветку (у листа — переход к родителю), Enter открывает
+выбранный файл. Остальные действия доступны через палитру/меню и назначаемые
+бинды; отдельный глобальный хоткей Files пока не закреплён. Строки команд
+и меню объявляются в каталогах L, не выводятся из имени команды.
 
 Параметризованные команды в файле пишутся массивом:
 `["workspace::ActivateTab", 3]`, `["terminal::SendKeystroke", "ctrl-shift-c"]`.

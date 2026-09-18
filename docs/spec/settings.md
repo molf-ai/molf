@@ -93,10 +93,15 @@ scrollback — по поддержанному безопасному механ
     "bell": "visual", "palette": null, "cursor": "block"
   },
   "viewer": { "font_family": "Lilex", "font_size": 13, "wrap": false },
-  "docks": { "projects": "left", "git": "right" },
+  "files": { "icons": true, "show_hidden": true },
+  "docks": { "projects": "left", "files": "left", "git": "right" },
   "agent": { "notify": "done" }
 }
 ```
+
+Files можно скрывать и перемещать средствами дока; `files.icons` отключает
+иконки, `files.show_hidden` переключает dotfiles (D63/V11). Эти GUI-настройки
+применяются live; корень/раскрытие относятся к состоянию окна ST5, не defaults.
 
 appearance.light/dark задают имена встроенных тем по D14; не воспроизводить
 в спеке копию всего каталога. Primary selection отсутствует на macOS, не
@@ -115,11 +120,25 @@ appearance.light/dark задают имена встроенных тем по D
     "shell": null, "scrollback": 10000, "shell_integration": true
   },
   "projects": { "names_from_prompt": true, "live_title": "tooltip", "elsewhere_after_seconds": 5 },
-  "git": { "status_interval_seconds": 3 }
+  "watch": {
+    "mode": "auto",
+    "reconcile_interval_seconds": 60,
+    "poll_interval_seconds": 3
+  }
 }
 ```
 
 Настроек записи вывода на диск и normal/private в v1 нет (D62).
+**Закреплено D64:** для Git/документов и каталогов Files (V12) `watch.mode=auto` использует native
+watcher с контрольной сверкой и автоматическим fallback; `poll` позволяет
+явно выбрать polling на FS с ненадёжными событиями. Это не переключение на
+хуки агента и не отключение проверок Stage. **Допущение схемы/чисел:** ключи
+выше; оба интервала положительные, 60 с — контрольная сверка при исправном
+наблюдении, 3 с — резервный polling. Новые интервалы применяются без перезапуска
+PTY; смена режима пересоздаёт подписки с проверкой поколений. Старый
+`git.status_interval_seconds` из спайка не переносится. Debounce и бюджеты
+регистраций остаются внутренними допущениями G3/G11; отдельных ручек для
+каждого счётчика нет. Наблюдение конфигурации S11 от этих ключей не зависит.
 Нет авто-переноса проекта, discovery_depth/excludes, будущих remote tokens,
 40 отдельных PL лимитов и сложной supervision-лестницы в каталоге первого релиза.
 Внутренние ограничения ресурсов обязательны и измеряются; публичные ручки

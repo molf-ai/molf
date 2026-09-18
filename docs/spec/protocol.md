@@ -117,7 +117,7 @@ GUI просит interval_ms (обычно 16 мс), демон ограничи
 
 ## Каталог вызовов
 
-**PR11. Каталог v1** — закреплены действия D56–D60; точные новые поля —
+**PR11. Каталог v1** — закреплены действия D56–D60/D63; точные новые поля —
 допущение до протокольного опыта. Request.id связывает ответ с исходной целью.
 
 | вызов | результат/правило |
@@ -132,6 +132,7 @@ GUI просит interval_ms (обычно 16 мс), демон ограничи
 | GitContextWatch / Refresh / Unwatch | активный корень + явные pins, PR18 |
 | GitWatch / GitUnwatch / GitStatus | выбранный видимый корень, PR19 |
 | GitStage / GitUnstage / GitCommit | явный root/identity, operation_id и ожидаемая версия G4; Commit без paths/авто-stage |
+| DirectoryList / DirectoryWatch / DirectoryUnwatch | допущение wire-формы V12: host/root/path, request, revision, continuation; только запрошенные ветки, явный признак неполной порции и состояния ошибки; границы путей проверяет демон |
 | DocumentOpen / DocumentClose / DocumentRefresh | адрес источника V; редакция, текст/диапазоны/статус или диагностическая ошибка |
 | DaemonSettings / ConfigureDaemon { expected_revision, patch } | S17; конфликт возвращается без затирания файла |
 | RegisterGui / OpenWindow { request_id, cwd? } | A1/A4, восстановление без cwd; подтверждение создания окна |
@@ -206,11 +207,16 @@ ready/missing/inaccessible/not-repository. Рекурсивного Scanning/Inc
 Обновление сохраняет выбор/черновик по root, не переключает пользователя с
 явно выбранного pin из-за чужого cwd. Reconnect заново подписывается.
 
-**PR19. Статус и мутации Git** — закреплено G3–G4, форма допущение.
-Один активный опрос на выбранный видимый worktree, общий для подписчиков;
-последняя отписка панели останавливает полный status. DocumentOpen diff
+**PR19. Статус и мутации Git** — закреплено G3–G4/D64, форма допущение.
+Один незавершённый запрос status на выбранный видимый worktree, общий для
+подписчиков; источник обновления — watcher с контрольной сверкой/fallback G3.
+Последняя отписка панели останавливает полный status и её рекурсивное наблюдение. DocumentOpen diff
 независимо удерживает наблюдение HEAD/index по G3 до DocumentClose; изменение
 передаётся document revision/status даже без GitWatch. Ошибка показывает stale/error, не clean.
+Причина деградации наблюдения и режим polling доступны в состоянии обновления
+соответствующего объекта; конкретные поля — допущение wire-формы. Сырые FS-события
+и API общего watcher клиенту не передаются; GUI получает прежние предметные
+status/document revisions. Backend A19 не является новым видом подписки GUI.
 GitStage/Unstage/Commit адресуют root и его identity, явные пути и ожидаемые
 версии index/HEAD/document в зависимости от операции. Принято — не завершено:
 operation_id связывает progress/result. Поздний успех не очищает другой root

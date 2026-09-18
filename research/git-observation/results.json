@@ -1,0 +1,391 @@
+{
+  "platform": "Linux-7.2.6-x86_64-with-glibc2.42",
+  "python": "3.12.13",
+  "git": "git version 2.54.0",
+  "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+  "timings": {
+    "1000": {
+      "clean": {
+        "wall_median_ms": 6.485,
+        "wall_max_ms": 7.184,
+        "child_cpu_median_ms": 6.642,
+        "stdout_bytes": 10,
+        "samples_ms": [
+          6.869,
+          6.831,
+          6.18,
+          6.72,
+          7.076,
+          6.236,
+          6.62,
+          6.327,
+          6.467,
+          6.276,
+          6.298,
+          6.808,
+          6.46,
+          7.184,
+          6.485
+        ]
+      },
+      "one_modified": {
+        "wall_median_ms": 6.372,
+        "wall_max_ms": 7.083,
+        "child_cpu_median_ms": 6.518,
+        "stdout_bytes": 31,
+        "samples_ms": [
+          5.96,
+          5.799,
+          6.876,
+          7.083,
+          6.554,
+          6.193,
+          5.976,
+          6.234,
+          6.67,
+          6.271,
+          6.467,
+          5.948,
+          6.679,
+          6.372,
+          6.911
+        ]
+      },
+      "plus_1000_untracked": {
+        "wall_median_ms": 7.129,
+        "wall_max_ms": 7.75,
+        "child_cpu_median_ms": 7.359,
+        "stdout_bytes": 21921,
+        "samples_ms": [
+          7.097,
+          7.031,
+          7.75,
+          7.315,
+          7.175,
+          7.467,
+          7.129,
+          6.894,
+          6.823,
+          6.931,
+          7.462,
+          7.547,
+          7.557,
+          7.095,
+          6.961
+        ]
+      },
+      "watch_setup": {
+        "directories": 42,
+        "wall_ms": 1.206
+      }
+    },
+    "10000": {
+      "clean": {
+        "wall_median_ms": 36.937,
+        "wall_max_ms": 39.041,
+        "child_cpu_median_ms": 49.486,
+        "stdout_bytes": 10,
+        "samples_ms": [
+          36.746,
+          36.093,
+          36.435,
+          36.293,
+          37.288,
+          36.697,
+          37.757,
+          36.131,
+          36.795,
+          37.058,
+          36.937,
+          39.041,
+          38.873,
+          38.262,
+          37.666
+        ]
+      },
+      "one_modified": {
+        "wall_median_ms": 36.937,
+        "wall_max_ms": 38.248,
+        "child_cpu_median_ms": 48.982,
+        "stdout_bytes": 31,
+        "samples_ms": [
+          37.136,
+          36.937,
+          37.376,
+          38.248,
+          36.386,
+          36.357,
+          35.744,
+          37.632,
+          36.597,
+          36.658,
+          37.053,
+          36.709,
+          37.042,
+          36.737,
+          37.398
+        ]
+      },
+      "plus_1000_untracked": {
+        "wall_median_ms": 37.43,
+        "wall_max_ms": 38.478,
+        "child_cpu_median_ms": 49.882,
+        "stdout_bytes": 21921,
+        "samples_ms": [
+          37.325,
+          36.803,
+          37.808,
+          36.625,
+          37.381,
+          37.18,
+          37.43,
+          38.478,
+          37.294,
+          37.788,
+          37.733,
+          37.113,
+          38.057,
+          38.195,
+          37.52
+        ]
+      },
+      "watch_setup": {
+        "directories": 222,
+        "wall_ms": 7.137
+      }
+    },
+    "50000": {
+      "clean": {
+        "wall_median_ms": 27.458,
+        "wall_max_ms": 30.408,
+        "child_cpu_median_ms": 88.966,
+        "stdout_bytes": 10,
+        "samples_ms": [
+          26.603,
+          27.024,
+          27.525,
+          26.809,
+          26.897,
+          29.773,
+          30.408,
+          27.74,
+          28.926,
+          27.458,
+          26.937,
+          29.269,
+          27.986,
+          26.73,
+          27.197
+        ]
+      },
+      "one_modified": {
+        "wall_median_ms": 27.575,
+        "wall_max_ms": 30.423,
+        "child_cpu_median_ms": 90.609,
+        "stdout_bytes": 31,
+        "samples_ms": [
+          27.704,
+          28.642,
+          27.32,
+          27.39,
+          26.955,
+          29.247,
+          28.333,
+          30.423,
+          29.453,
+          26.649,
+          27.575,
+          27.368,
+          26.637,
+          26.711,
+          27.944
+        ]
+      },
+      "plus_1000_untracked": {
+        "wall_median_ms": 28.698,
+        "wall_max_ms": 29.831,
+        "child_cpu_median_ms": 91.018,
+        "stdout_bytes": 21921,
+        "samples_ms": [
+          29.664,
+          27.938,
+          28.793,
+          28.758,
+          27.406,
+          27.042,
+          27.722,
+          28.852,
+          27.727,
+          28.698,
+          29.82,
+          28.113,
+          29.831,
+          29.342,
+          28.121
+        ]
+      },
+      "watch_setup": {
+        "directories": 1022,
+        "wall_ms": 30.301
+      }
+    }
+  },
+  "filesystem": "ext2/ext3",
+  "notifications": {
+    "watch_ids": {
+      "root": 1,
+      "git": 2,
+      "parent": 3,
+      "file": 4
+    },
+    "two_different_contents_same_status": true,
+    "first_write": [
+      {
+        "wd": 3,
+        "mask": "0x2",
+        "name": "a.txt"
+      },
+      {
+        "wd": 4,
+        "mask": "0x2",
+        "name": ""
+      },
+      {
+        "wd": 3,
+        "mask": "0x2",
+        "name": "a.txt"
+      },
+      {
+        "wd": 4,
+        "mask": "0x2",
+        "name": ""
+      },
+      {
+        "wd": 3,
+        "mask": "0x8",
+        "name": "a.txt"
+      },
+      {
+        "wd": 4,
+        "mask": "0x8",
+        "name": ""
+      }
+    ],
+    "second_write": [
+      {
+        "wd": 3,
+        "mask": "0x2",
+        "name": "a.txt"
+      },
+      {
+        "wd": 4,
+        "mask": "0x2",
+        "name": ""
+      },
+      {
+        "wd": 3,
+        "mask": "0x2",
+        "name": "a.txt"
+      },
+      {
+        "wd": 4,
+        "mask": "0x2",
+        "name": ""
+      },
+      {
+        "wd": 3,
+        "mask": "0x8",
+        "name": "a.txt"
+      },
+      {
+        "wd": 4,
+        "mask": "0x8",
+        "name": ""
+      }
+    ],
+    "atomic_replace": [
+      {
+        "wd": 3,
+        "mask": "0x100",
+        "name": "replacement.tmp"
+      },
+      {
+        "wd": 3,
+        "mask": "0x2",
+        "name": "replacement.tmp"
+      },
+      {
+        "wd": 3,
+        "mask": "0x8",
+        "name": "replacement.tmp"
+      },
+      {
+        "wd": 3,
+        "mask": "0x40",
+        "name": "replacement.tmp"
+      },
+      {
+        "wd": 3,
+        "mask": "0x80",
+        "name": "a.txt"
+      },
+      {
+        "wd": 4,
+        "mask": "0x4",
+        "name": ""
+      },
+      {
+        "wd": 4,
+        "mask": "0x400",
+        "name": ""
+      },
+      {
+        "wd": 4,
+        "mask": "0x8000",
+        "name": ""
+      }
+    ],
+    "write_after_replace": [
+      {
+        "wd": 3,
+        "mask": "0x2",
+        "name": "a.txt"
+      },
+      {
+        "wd": 3,
+        "mask": "0x8",
+        "name": "a.txt"
+      }
+    ],
+    "no_optional_locks_events": [],
+    "ordinary_status_events": [
+      {
+        "wd": 2,
+        "mask": "0x100",
+        "name": "index.lock"
+      },
+      {
+        "wd": 2,
+        "mask": "0x2",
+        "name": "index.lock"
+      },
+      {
+        "wd": 2,
+        "mask": "0x8",
+        "name": "index.lock"
+      },
+      {
+        "wd": 2,
+        "mask": "0x40",
+        "name": "index.lock"
+      },
+      {
+        "wd": 2,
+        "mask": "0x80",
+        "name": "index"
+      }
+    ],
+    "index_changed_by_no_optional_locks": false,
+    "index_changed_by_ordinary_status": true
+  }
+}

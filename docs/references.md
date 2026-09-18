@@ -23,6 +23,7 @@ molf: у нас другой план — минимальное ядро и п�
 
 | Задача | Смотреть |
 |---|---|
+| Дерево файлов, иконки, форматы просмотра | `references/zed/crates/{project_panel,file_icons,markdown_preview,image_viewer}/`; разбор границ переноса — `research/file-browser/log.md` |
 | Панели, вкладки, сплиты, второе окно | `references/zed/crates/workspace/` |
 | Терминал внутри GPUI-приложения | `references/zed/crates/{terminal,terminal_view}/` |
 | Сам GPUI | `references/zed/crates/gpui/` |

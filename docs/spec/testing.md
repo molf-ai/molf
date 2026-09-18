@@ -91,6 +91,8 @@
 | disk | atomic write метаданных/раскладки; сбой каждого шага, ENOSPC/permission, corrupt/newer schema, last-valid и явная ошибка |
 | projects/adapters | ручной дом, nested/worktrees, поздний hook, no-hooks unknown, Codex/Claude real-CLI отдельно от подменного агента |
 | Git | literal pathspec, unborn/detached/conflicts/rename/non-UTF8, stale diff/index/HEAD, external mutation при скрытой Git-панели и открытом diff, hooks/signing, unknown outcome без повторного commit |
+| watcher (D64) | работа без агента/hooks; burst, событие во время запроса, установка/new directory/atomic-save, потерянное событие, overflow и лимит watches; fallback и восстановление; одинаковый status при разном тексте; общие подписки двух окон, последняя отписка, late result; no-optional-locks без цикла самообновления |
+| files (D63) | дерево вне Git, неизменённый файл, иконки/fallback, клавиатура, скрытие/перенос, восстановление, большая папка/порции, поздний ответ после смены root, symlink/отказ доступа, снятие подписок; V11–V13 |
 | viewing | отсутствующий/удалённый файл, atomic-save/rename, reverse-order reads, неверная кодировка/бинарный/большой файл, дифы index/HEAD, синтаксис fallback, Markdown без сетевых эффектов |
 | settings/keymap | daemon ownership, expected revision, watch rename/delete, CST comments, last-valid, обе платформы, null/reset, фокус Viewer vs Terminal |
 | i18n/UI model | catalogue gate; общий TabId, восстановление каждого kind, фокус после закрытия, keyboard parity, уведомление целевой сессии |
@@ -113,7 +115,11 @@
 
 Измерять cold/warm startup, p50/p95/max ввода и переключения, GUI frame time,
 PTY drain, чтение/разбор/отрисовку документа отдельно, RSS/потоки, idle wakeups,
-трафик и backlog. Цели: A8, открыть уже кэшированный файл/переключить вкладку
+трафик и backlog. Для watcher по D64 дополнительно измерять поток записей
+и сборку, установку на большом дереве, число каталогов/watches, число
+Git-запусков и время от записи до актуального status/документа. Изолированная
+цена status не доказывает стоимость всей системы. Цели: A8; открытие уже
+кэшированного файла/переключение вкладки
 p95 ≤ 100 мс — **непроверенное** начальное допущение. Холодный диск отдельно.
 При превышении сперва timing/stack sample, потом выбор механизма.
 
@@ -147,7 +153,7 @@ seq и 18–21 КБ repaint — базисы конкретных спайков
 | `measure` | `assembly` | память, потоки, покой, поток вывода | TS7 |
 | `terminal` | новый | выделение, вставка, поиск, ссылка, интеграция оболочки | [`terminal.md`](terminal.md) |
 | `keys` | новый | клавиатурный паритет: сценарий 5 из `windowing.md` без мыши | [`windowing.md`](windowing.md) 5 |
-| `viewing` | новый | файл/diff/Markdown обновляются без скачков, stale Stage не захватывает новый файл, восстановление адреса без записи контента | G/V/ST |
+| `viewing` | новый | Files открывает текст/Markdown вне Git; файл/diff/Markdown обновляются без скачков, stale Stage не захватывает новый файл, восстановление адреса без записи контента | G/V/ST |
 | `settings` | новый | окно настроек и биндов: правка пишется в файл с сохранением комментариев, сброс удаляет строку | [`settings.md`](settings.md), [`keymap.md`](keymap.md) |
 
 Сводка по слоям: слой 1 покрывает модель, протокол, сессии, настройки,

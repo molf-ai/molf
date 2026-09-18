@@ -1,0 +1,120 @@
+// Use an existing Playwright installation; the preview itself has no dependencies.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const { pathToFileURL } = require('node:url');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+(async () => {
+  const browser = await chromium.launch({headless:true, ...(process.env.CHROMIUM_PATH ? {executablePath:process.env.CHROMIUM_PATH} : {})});
+  try {
+    const page = await browser.newPage({viewport:{width:1440,height:1000}});
+    const errors=[], requests=[];
+    page.on('pageerror', e=>errors.push(e.message));
+    page.on('request', r=>{if(/^https?:/.test(r.url())) requests.push(r.url());});
+    await page.goto(pathToFileURL(path.join(__dirname,'index.html')).href);
+    await page.evaluate(()=>document.fonts.ready);
+    const output=process.env.REVIEW_SCREENSHOTS || '/tmp/molf-spec-preview';
+    fs.mkdirSync(output,{recursive:true});
+    const nav=async name=>page.locator(`.nav [data-page="${name}"]`).click();
+    const scene=async name=>page.locator(`#page-workspace [data-scene="${name}"]`).click();
+    const action=async name=>page.locator(`#page-workspace [data-act="${name}"]`).first().click();
+    const text=async selector=>page.locator(selector).innerText();
+    await nav('workspace');
+    for (const name of ['initial','agents','git','markdown','settings','keys','windows','disconnect']) {
+      await scene(name);
+      assert(await page.locator('#product').isVisible());
+    }
+    await scene('initial');
+    await action('split');
+    assert.equal(await page.locator('#product .pane').count(),2);
+    assert.match(await text('#product'),/Shell s4/);
+    await scene('agents');
+    await action('hide-a');
+    assert.match(await text('.projects'),/not open/);
+    await action('select-a');
+    await action('stop');
+    await page.locator('[data-confirm-stop]').click();
+    assert.match(await text('#product'),/Stopped by user/);
+    await action('restart-a');
+    assert.match(await text('#product'),/Previous process ended/);
+    await scene('git');
+    await page.locator('[data-event="changed"]').click();
+    await action('stage');
+    assert.match(await text('.git-panel'),/Nothing staged/);
+    await action('refresh');
+    await action('stage');
+    assert.equal(await page.locator('[data-act="commit"]').isEnabled(),true);
+    await action('commit');
+    await page.locator('[data-commit="draft"]').click();
+    assert.equal(await page.locator('#commit-draft').inputValue(),'Follow-up change');
+    await action('stage');
+    await action('commit');
+    await page.locator('[data-commit="unknown"]').click();
+    assert.match(await text('.git-panel'),/Unknown outcome/);
+    assert.equal(await page.locator('[data-terminal]').isDisabled(),true);
+    await action('reconnect');
+    await scene('markdown');
+    await action('open-file'); await action('preview');
+    assert.equal(await page.locator('.markdown').isVisible(),true);
+    await action('source');
+    assert.match(await text('.doc-content'),/# Session lifecycle/);
+    await action('pin');
+    await page.locator('#commit-draft').fill('Aurora draft');
+    await page.locator('#repo-select').selectOption('beacon');
+    await page.locator('#commit-draft').fill('Beacon draft');
+    await page.locator('#repo-select').selectOption('aurora');
+    assert.equal(await page.locator('#commit-draft').inputValue(),'Aurora draft');
+    await scene('settings');
+    await page.locator('#font-size').fill('17');await page.locator('#font-size').dispatchEvent('change');
+    assert.match(await text('#product'),/your settings.json/);
+    await action('font-reset');assert.equal(await page.locator('#font-size').inputValue(),'13');
+    await scene('keys');await action('record-key');await page.locator('#demo-key-conflict').click();
+    assert.match(await text('#product'),/Conflict/);await action('key-reset');
+    assert.doesNotMatch(await text('#product'),/Conflict/);
+    await scene('git');await page.evaluate(()=>document.getElementById('toast').textContent='');await page.screenshot({path:path.join(output,'workspace-desktop.png'),fullPage:true});
+    await nav('architecture'); await page.locator('[data-node="documents"]').click();
+    assert.match(await text('.node-detail'),/внешний Git/);
+    await nav('lifecycle'); await page.locator('[data-life="daemon"]').click();
+    assert.match(await text('.life-result'),/Утрачен/);
+    await nav('plugins');
+    await page.locator('[data-voice="start"]').click();await page.locator('[data-voice="switch"]').click();await page.locator('[data-voice="final"]').click();
+    assert.match(await text('#page-plugins'),/исходную сессию A без Enter/);
+    await page.locator('[data-voice="start"]').click();await page.locator('[data-voice="change"]').click();await page.locator('[data-voice="final"]').click();
+    assert.match(await text('#page-plugins'),/Итог оставлен черновиком/);
+    await page.locator('[data-voice="start"]').click();await page.locator('[data-voice="cancel"]').click();await page.locator('[data-voice="final"]').click();
+    assert.match(await text('#page-plugins'),/Поздний Final отброшен/);
+    await nav('review');
+    assert.equal(await page.locator('.review-card').count(),30);
+    await page.locator('[data-verdict="history"]').selectOption('question');
+    await page.locator('[data-note="history"]').fill('Нужна проверка ожиданий после рестарта. <script>throw Error()</script>');
+    await page.reload();
+    assert.equal(await page.locator('[data-verdict="history"]').inputValue(),'question');
+    assert.match(await page.locator('[data-note="history"]').inputValue(),/<script>/);
+    const downloadPromise=page.waitForEvent('download');await page.locator('#export-json').click();
+    const download=await downloadPromise;const exported=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+    assert.equal(exported.notes.history.verdict,'question');
+    await page.locator('#import-json').click();await page.locator('#review-file').setInputFiles({name:'review.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(exported))});
+    await page.locator('#apply-import').click();
+    await page.locator('#review-status').selectOption('flagged');assert.equal(await page.locator('.review-card').count(),1);
+    await page.locator('#open-sources').click();
+    assert.match(await text('#source-lines'),/Спецификация molf/);
+    await page.locator('#source-select').selectOption('docs/spec/state.md');
+    await page.locator('#source-find').fill('ST14');
+    assert(await page.locator('.source-line.match').count()>0);
+    await page.keyboard.press('Escape');assert.equal(await page.locator('#modal').isHidden(),true);
+    const sourceCheck=await page.evaluate(()=>({missing:DATA.decisions.flatMap(d=>d.refs).filter(([p,n])=>!DATA.sources[p]||!DATA.sources[p].includes(n)),specs:Object.keys(DATA.sources).filter(p=>p.startsWith('docs/spec/')).length}));
+    assert.equal(sourceCheck.specs,16);assert.deepEqual(sourceCheck.missing,[]);
+    for (const width of [1440,1024,736,390,320]) {
+      await page.setViewportSize({width,height:950});
+      for (const id of ['overview','workspace','architecture','lifecycle','plugins','evidence','review']) {
+        await nav(id);
+        const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
+        if(overflow) console.log(await page.evaluate(()=>[...document.querySelectorAll('main *')].filter(x=>x.getBoundingClientRect().right>innerWidth+1).map(x=>({tag:x.tagName,cls:x.className,text:x.textContent.slice(0,160),width:x.getBoundingClientRect().width})).slice(0,10)));
+        assert.equal(overflow,false,`${id} overflows at ${width}`);
+      }
+      if(width===390){await nav('workspace');await scene('git');await page.evaluate(()=>document.getElementById('toast').textContent='');await page.screenshot({path:path.join(output,'workspace-mobile.png'),fullPage:true});}
+    }
+    assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
+    console.log(JSON.stringify({result:'PASS',checks:'8 scenes; session lifecycle; stale Stage; commit outcomes; per-root draft; Markdown; settings; key conflict; voice target/cancel; notes reload/export/import; source reader; 7 pages × 5 widths',browser:browser.version(),runtimeErrors:errors,networkRequests:requests,screenshots:output},null,2));
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});

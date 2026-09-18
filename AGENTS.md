@@ -94,9 +94,9 @@ the alternative that was rejected, or the trap that was hit.
 
 | Document | About |
 |---|---|
-| [`docs/spec/`](docs/spec/README.md) | Specification of the first version: architecture, daemon, protocol, terminal, windowing, projects, git, settings, keymap, state, i18n, plugins, testing, phase 2. Start with its `README.md` |
+| [`docs/spec/`](docs/spec/README.md) | Specification of the first version: architecture, daemon, protocol, terminal, windowing, projects, git, viewing, settings, keymap, state, i18n, plugins, testing, phase 2. Start with its `README.md` |
 | [`docs/vision.md`](docs/vision.md) | Vision, principles, what we build and what we refuse, open questions |
-| [`docs/requirements/`](docs/requirements/) | Requirements per subsystem. Currently one: [`windowing.md`](docs/requirements/windowing.md) — the window model |
+| [`docs/requirements/`](docs/requirements/) | Requirements per subsystem: [`windowing.md`](docs/requirements/windowing.md) — the window model; [`projects.md`](docs/requirements/projects.md) — projects and sessions |
 | [`docs/decisions.md`](docs/decisions.md) | Decision journal: what was decided, why, and which alternatives fell away |
 | [`docs/references.md`](docs/references.md) | A survey of the eight projects in `references/`: what is solved where, and where to look |
 | [`research/`](research/) | Investigations: the question, every option considered, measurements, spike code. The code is disposable; the record is not. Its own documents describe an experiment, not a target — see "What stage we are at". Rules are in the folder's README |

@@ -12,14 +12,21 @@
 
 ## Файлы и слои
 
-**K1. `keymap.json`, JSONC, секции с контекстом** — закреплено (D1,
-`research/keymap`, п. 2.2). Массив секций
-`{ "context": "Terminal", "bindings": { "ctrl-shift-c": "terminal::Copy" } }`;
-секция без `context` действует везде. Значение — имя команды, массив
-`["команда", аргумент]` для параметризованных команд или `null` — отвязка
-(п. 2.3: человек отвязывает клавишу на той же строке, где она привязана).
-Первая строка — `"$schema": "./schemas/keymap.json"`; схема генерируется из
-реестра команд (K8) и пишется на диск вместе со схемой настроек (S6).
+**K1. keymap.json — JSONC-объект** — закреплено форматом D60/S6.
+`$schema` и `bindings` находятся в одном объекте; bindings — массив секций.
+Пример (имена команды/контекста — English):
+
+```json
+{
+  "$schema": "./schemas/keymap.json",
+  "bindings": [
+    { "context": "Terminal", "bindings": { "ctrl-shift-c": "terminal::Copy" } }
+  ]
+}
+```
+Секция без context действует везде; значение — имя, [имя, аргумент] или null
+для отвязки. Нельзя добавить свойство $schema в корневой массив. Старый формат
+исследования не является уже выпущенным продуктовым форматом для миграции.
 
 **K2. Четыре слоя** — закреплено (D9, `research/keymap`, пп. 3.4, 9, 10):
 
@@ -27,7 +34,7 @@
 2. `default-linux.json` или `default-macos.json` — платформенные, в бинарнике;
    **платформа — параметр загрузчика, не `cfg!`**, чтобы оба набора
    проверялись тестами на одной машине;
-3. просьбы плагинов из манифестов (K7);
+3. просьбы плагинов из манифестов — следующая итерация, сейчас слой пуст;
 4. `keymap.json` пользователя.
 
 Более поздний слой сильнее. Переопределение из интерфейса — строка в слое 4;
@@ -90,7 +97,8 @@ GPUI матчит биндинги раньше обработчика клав�
 | `NewProjectDialog` | диалог «New project…» (P1) |
 | `SettingsWindow` | окно настроек (S14) |
 | `KeymapWindow` | окно биндов (K13) |
-| `PluginPanel` | панель плагина под фокусом (PL6); плагин просит клавиши только для него |
+| `Viewer` / `GitPanel` | просмотрщик и список Git; ввод не уходит в соседний терминал |
+| `PluginPanel` | фаза 2: поверхность расширения |
 
 `os == linux` / `os == macos` в предикате контекста доступны (GPUI кладёт
 `os` в контекст) — для точечных правок в пользовательском файле, не для
@@ -129,8 +137,8 @@ GPUI матчит биндинги раньше обработчика клав�
 | `ctrl-pageup` / `ctrl-pagedown` | `workspace::PreviousTab` / `NextTab` | |
 | `ctrl-shift-pageup` / `ctrl-shift-pagedown` | `workspace::MoveTabLeft` / `MoveTabRight` | |
 | `alt-1` … `alt-9` | `["workspace::ActivateTab", N]`; `alt-9` — последняя † | |
-| `ctrl-shift-up/down/left/right` | `workspace::FocusPaneUp/Down/Left/Right` | по геометрии, не по дереву (W14) |
-| `ctrl-shift-alt-up/down/left/right` | `workspace::MoveTabToPaneUp/Down/Left/Right` | |
+| `ctrl-shift-up/down/left/right` | `workspace::FocusPane { dir }` | по геометрии, не по дереву (W14) |
+| `ctrl-shift-alt-up/down/left/right` | `workspace::MoveTabToPane { dir }` | |
 | `ctrl-shift-p` | `workspace::CommandPalette` † | в сборке здесь был переключатель; палитра теперь в v1, привычка Ghostty и VS Code важнее |
 | `ctrl-shift-space` | `workspace::SwitchSession` † | |
 | `ctrl-shift-o` | `workspace::NewProject` | |
@@ -139,7 +147,7 @@ GPUI матчит биндинги раньше обработчика клав�
 | `ctrl-shift-g` | `workspace::ToggleGit` | |
 | `ctrl-shift-j` | `workspace::ToggleBottomDock` | |
 | `ctrl-shift-c` / `ctrl-shift-v` | `terminal::Copy` / `Paste` | `Terminal` |
-| `ctrl-shift-f` | `terminal::Find` | `Terminal`, `SearchBar` |
+| `ctrl-shift-f` | `terminal::Find` | `Terminal`, `SearchBar`; в `Viewer` — `viewer::Find` |
 | `ctrl-,` | `settings::Open` † | как у Ghostty и VS Code; в обычном режиме pty получил бы просто `,` |
 | `ctrl-shift-q` | `workspace::Quit` | закрыть окна, сессии живут (DM5) |
 
@@ -158,8 +166,8 @@ GPUI матчит биндинги раньше обработчика клав�
 | `cmd-shift-[` / `cmd-shift-]` | `workspace::PreviousTab` / `NextTab` |
 | `cmd-shift-left` / `cmd-shift-right` † | `workspace::MoveTabLeft` / `MoveTabRight` |
 | `cmd-1` … `cmd-9` | `["workspace::ActivateTab", N]` |
-| `cmd-alt-up/down/left/right` | `workspace::FocusPane*` |
-| `cmd-alt-shift-up/down/left/right` | `workspace::MoveTabToPane*` |
+| `cmd-alt-up/down/left/right` | `workspace::FocusPane { dir }` |
+| `cmd-alt-shift-up/down/left/right` | `workspace::MoveTabToPane { dir }` |
 | `cmd-shift-p` | `workspace::CommandPalette` |
 | `cmd-p` | `workspace::SwitchSession` |
 | `cmd-o` | `workspace::NewProject` |
@@ -168,7 +176,7 @@ GPUI матчит биндинги раньше обработчика клав�
 | `cmd-g` | `workspace::ToggleGit` |
 | `cmd-j` | `workspace::ToggleBottomDock` |
 | `cmd-c` / `cmd-v` | `terminal::Copy` / `Paste` |
-| `cmd-f` | `terminal::Find` |
+| `cmd-f` | `terminal::Find` в Terminal, `viewer::Find` в Viewer |
 | `cmd-,` | `settings::Open` |
 | `cmd-q` | `workspace::Quit` |
 
@@ -189,41 +197,25 @@ GPUI матчит биндинги раньше обработчика клав�
 
 | пространство | команды |
 |---|---|
-| `workspace` | `NewTerminal`, `CloseTab`, `SplitRight`, `SplitDown`, `DetachTab`, `MoveTabToWindow { tab, window }`, `NextTab`, `PreviousTab`, `MoveTabLeft`, `MoveTabRight`, `ActivateTab(n)`, `FocusPaneUp/Down/Left/Right`, `MoveTabToPaneUp/Down/Left/Right`, `ToggleProjects`, `FocusProjects`, `NewProject`, `ToggleGit`, `ToggleLeftDock`, `ToggleRightDock`, `ToggleBottomDock`, `CommandPalette`, `SwitchSession`, `OpenWindow`, `Quit`, `QuitAndStopSessions` |
+| `workspace` | `NewTerminal`, `CloseWindow`, `CloseTab`, `SplitRight`, `SplitDown`, `DetachTab`, `MoveTabToWindow { tab, window }`, `NextTab`, `PreviousTab`, `MoveTabLeft`, `MoveTabRight`, `ActivateTab(n)`, `FocusPane { dir }`, `MoveTabToPane { dir }`, `ToggleProjects`, `FocusProjects`, `NewProject`, `ToggleGit`, `ToggleLeftDock`, `ToggleRightDock`, `ToggleBottomDock`, `CommandPalette`, `SwitchSession`, `OpenWindow`, `Quit`, `QuitAndStopSessions` |
 | `projects` | `SelectNext`, `SelectPrevious`, `Collapse`, `Expand`, `Activate`, `Rename`, `Close`, `LeaveList`, `NewTerminalAtCursor`, `MoveSession`, `BringSelected`, `ConfirmDialog`; с параметром сессии — `RenameSession`, `NewProjectFromSession`, `BringHere`, `OpenInNewWindow`, `CloseSession`; с параметром проекта — `RenameProject`, `RemoveProject`, `CloseAllSessions`, `OpenFolder` |
-| `terminal` | `SendKeystroke(keystroke)`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom`, `ClearScrollback` † |
+| `terminal` | `SendKeystroke(keystroke)`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom`, `ClearScrollback` †, `RestartSession` |
 | `appearance` | `SelectTheme { name }`, `SelectMode { mode }` |
 | `settings` | `Open`, `OpenFile` |
 | `keymap` | `Open`, `OpenFile`, `CancelRecording` |
-| `plugin` | `Run { plugin, command }` — манифестные команды; `RunAction { plugin, surface, part, action }` — динамические действия в контексте фокуса (K11) |
+| `git` | `OpenDiff`, `OpenFile`, `Stage`, `Unstage`, `Commit`, `Refresh`, `PinRepository`; цель/версия по G4 |
+| `viewer` | `Find`, `FindNext`, `FindPrevious`, `NextChange`, `PreviousChange`, `ShowSource`, `ShowPreview`, `SelectLanguage`; доступность зависит от типа V |
+| `plugin` (фаза 2) | `Run { plugin, command }` — манифестные команды; `RunAction { plugin, surface, part, action }` — динамические действия в контексте фокуса (K11) |
 
 Параметризованные команды в файле пишутся массивом:
 `["workspace::ActivateTab", 3]`, `["terminal::SendKeystroke", "ctrl-shift-c"]`.
 
-**K11. Команды плагинов** — закреплено (`research/keymap`, п. 3): в файле и
-в палитре — `<plugin-id>::<command>` наравне со встроенными; человек не знает,
-кто команду реализовал. Внутри загрузчик превращает такое имя в
-`plugin::Run { plugin, command }`; слушать его можно только типизированным
-`on_action::<Run>` (`on_boxed_action` отдаёт экземпляр регистрации, не
-нажатия). Просьба плагина о клавише из манифеста — слой 3: пользователь
-сильнее плагина, плагин не отберёт клавишу у ядра, но займёт свободную;
-отключился плагин — исчез слой. **Два плагина, просящие одну клавишу в одном
-контексте, не получают её оба**, проблема идёт в строку состояния —
-допущение по образцу orca. Имя команды плагина — `%key%` из его каталога
-(L8), переводит хост. Команда без панели доставляется PluginCommand с захваченным контекстом и
-origin окна. Команда context=view требует представление под фокусом и его
-ревизию; недоступная приглушена с причиной. Queued подтверждает только
-доставку (PR20), исход показывает плагин; при разрыве мутация не повторяется.
-
-**Динамические действия — допущение D54.** Адрес `(plugin, surface, part/item,
-action)` регистрируется окном из публикации и доступен как plugin::RunAction.
-Поверхность — panel/status/notice; part для status/notice означает item-id.
-Стабильный адрес доступен окну биндов; подпись берётся из каталога действия,
-не из id. Действие не требует отдельной записи в 32 командах манифеста.
-Пропавшая часть/строка делает команду недоступной, другая цель не выбирается.
-Action.key — просьба того же слоя 3; пользовательский бинд сильнее. Row-action
-использует выбор или строку под курсором, пустой контекст не превращается в
-действие над всеми строками. Подтверждение и клавиатурный фокус — у окна.
+**K11. Команды плагинов** — фаза 2 (D59). Манифест даёт стабильные имена,
+подписи из каталога и контекст. Пользовательский слой сильнее всех;
+расширение не отбирает занятый бинд ядра. Конфликт расширений показывается,
+не разрешается случайным порядком загрузки. Выключение убирает вклад расширения,
+но сохраняет пользовательскую привязку как недоступную. Конкретный API действий
+строится вместе с PL; большой динамический registry D54 не обязателен заранее.
 
 **K12. Палитра — в v1** — закреплено (ответ владельца). `Command` из
 gpui-component; строка — имя команды (K10), клавиша с источником, для
@@ -236,11 +228,10 @@ gpui-component; строка — имя команды (K10), клавиша с 
 
 ## Окно биндов
 
-**K13. Окно биндов — в v1** — закреплено (ответ владельца). Внешний вид —
-по дизайну владельца; поведение:
+**K13. Окно биндов — в v1** — закреплено (ответ владельца). Начальный вид — допущение UX2 для проверки владельцем; поведение:
 
-- открывается `keymap::Open`; строки — все команды из K10 и команды
-  установленных плагинов; колонки: имя, идентификатор, клавиша, контекст,
+- открывается `keymap::Open`; строки — все команды из K10; команды
+  установленных плагинов добавятся в фазе 2; колонки: имя, идентификатор, клавиша, контекст,
   источник («platform default», «plugin `<id>`», «your keymap.json»);
 - поиск по имени, идентификатору и клавише;
 - переназначение — клик по клавише, запись нажатия (`keymap::CancelRecording`
@@ -260,7 +251,7 @@ gpui-component; строка — имя команды (K10), клавиша с 
 | откуда | берём | не берём |
 |---|---|---|
 | `keymap/spike/core/src/file.rs` | загрузчик слоёв, `Platform` как параметр, `Problem` с местом, did-you-mean | — |
-| `keymap/spike/core/src/commands.rs` | реестр ядра и плагинов, `Source`, `plugin_wishes` | — |
+| `keymap/spike/core/src/commands.rs` | реестр ядра, Source; plugin_wishes следующей итерацией | новый формат корневого объекта задаёт K1 |
 | `keymap/spike/core/src/edit.rs` | `rebind`, `unbind`, `reset` через CST | — |
 | `keymap/spike/core/src/schema.rs` | схема `keymap.json` из реестра | — |
 | `keymap/spike/tools/` | `occupied.sh`, `clash.py` — как инструмент пересмотра D6 | — |
@@ -273,13 +264,13 @@ gpui-component; строка — имя команды (K10), клавиша с 
    доходят до оболочки; `ctrl-shift-t` открывает вкладку, а оболочка ничего не
    получает.
 2. `["terminal::SendKeystroke", "ctrl-shift-t"]` в пользовательском файле →
-   `ctrl-shift-t` уходит в pty как `ctrl-t`; удаление строки возвращает
+   `ctrl-shift-t` уходит в pty как `ctrl-t` в legacy keyboard mode; kitty enhanced mode проверяется отдельно. Удаление строки возвращает
    умолчание без перезапуска.
 3. Файл с `workspace::SplitRigth` и `not-a-key` → две проблемы с местами и
    подсказкой, остальные строки работают.
 4. Загрузчик с `Platform::MacOs` на Linux-машине грузит `default-macos.json`
    без ошибок; тест проверяет оба набора.
-5. Плагин просит `ctrl-shift-g` → она остаётся у `workspace::ToggleGit`;
+5. **Следующая итерация:** плагин просит `ctrl-shift-g` → она остаётся у `workspace::ToggleGit`;
    просит `ctrl-shift-y` → получает; пользователь переназначает `ctrl-shift-y`
    на своё → плагин её теряет, в окне биндов источник «your keymap.json».
 6. Палитра: `ctrl-shift-p`, набрать «split» → две команды с клавишами;

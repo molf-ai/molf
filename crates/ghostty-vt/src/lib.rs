@@ -4,12 +4,25 @@
 //! count of functions a host touches was part of that measurement) and extended
 //! with what a workspace needs beyond a benchmark: the callbacks the engine
 //! fires for a title, a working directory, a bell and a desktop notification,
-//! the write-back channel for VT queries, and the semantic-prompt flag.
+//! the write-back channel for VT queries, and the semantic-prompt flag; the
+//! encoders for keys, the mouse, a paste and focus (`input`); and reading the
+//! grid by address — a range of text, a search, the content as a stream, the
+//! hyperlinks of the viewport (`grid`).
+//!
+//! Nothing of the engine's leaves this crate: every type in the public
+//! interface is declared here, and every C struct mirrored here is checked
+//! against the engine's own description of its ABI (`tests::layout`).
 
 #![allow(non_camel_case_types)]
 
 use std::ffi::c_void;
 use std::os::raw::c_int;
+
+mod grid;
+mod input;
+
+pub use grid::{Direction, Pos, SearchAnchor, SearchMatch};
+pub use input::{KeyAction, KeyEvent, MouseAction, MouseButton, MouseEvent, mods};
 
 pub type Terminal = *mut c_void;
 pub type Formatter = *mut c_void;
@@ -17,6 +30,7 @@ pub type Decoder = *mut c_void;
 pub type Result_ = c_int;
 
 pub const SUCCESS: Result_ = 0;
+const OUT_OF_SPACE: Result_ = -3;
 
 // GhosttyTerminalOption
 const OPT_USERDATA: c_int = 0;
@@ -26,12 +40,21 @@ const OPT_TITLE_CHANGED: c_int = 5;
 const OPT_PWD_CHANGED: c_int = 25;
 const OPT_COLOR_FOREGROUND: c_int = 11;
 const OPT_COLOR_BACKGROUND: c_int = 12;
+const OPT_COLOR_PALETTE: c_int = 14;
 const OPT_SCROLLBACK_MAX_LINES: c_int = 28;
 const OPT_SCROLLBACK_MAX_BYTES: c_int = 27;
 const OPT_DESKTOP_NOTIFICATION: c_int = 29;
 const OPT_CONTINUATION_MAX_BYTES: c_int = 31;
 
 // GhosttyTerminalData
+const DATA_COLS: c_int = 1;
+const DATA_ROWS: c_int = 2;
+const DATA_ACTIVE_SCREEN: c_int = 6;
+const DATA_KITTY_KEYBOARD_FLAGS: c_int = 8;
+const DATA_MOUSE_TRACKING: c_int = 11;
+const DATA_COLOR_PALETTE_DEFAULT: c_int = 25;
+const DATA_MODE: c_int = 37;
+const DATA_VT_GROUND: c_int = 38;
 const DATA_TITLE: c_int = 12;
 const DATA_PWD: c_int = 13;
 const DATA_TOTAL_ROWS: c_int = 14;
@@ -46,9 +69,13 @@ struct BorrowedString {
     len: usize,
 }
 
-/// `GhosttyTerminalDesktopNotification`: two borrowed strings.
+/// `GhosttyTerminalDesktopNotification`: two borrowed strings behind the
+/// size every growable struct of the engine starts with. Mirrored without
+/// it, the title was read from where the size is — found by the layout test,
+/// before any program had sent OSC 9 to find it the other way.
 #[repr(C)]
 struct DesktopNotification {
+    size: usize,
     title: BorrowedString,
     body: BorrowedString,
 }
@@ -212,11 +239,23 @@ struct RawScrollbar {
     len: u64,
 }
 
+/// `GhosttyTerminalModeConfig`: a mode number going in, its value coming out.
+#[repr(C)]
+struct ModeConfig {
+    mode: u16,
+    value: bool,
+}
+
 pub struct Term {
     raw: Terminal,
     /// Owned here so the userdata pointer the engine holds stays valid for
     /// exactly as long as the terminal does.
     hooks: Option<Box<Box<dyn Hooks>>>,
+    encoders: input::Encoders,
+    history: grid::HistoryWatch,
+    /// A scrollback clear that arrived while the parser was inside a
+    /// sequence, waiting for the first `feed` that ends outside one.
+    pending_clear: bool,
 }
 
 /// What the engine tells the host while it parses. Every call happens inside
@@ -256,7 +295,17 @@ impl Term {
             unsafe { ghostty_terminal_set(raw, OPT_SCROLLBACK_MAX_BYTES, std::ptr::null()) };
         assert_eq!(rc, SUCCESS, "clear scrollback bytes");
 
-        Self { raw, hooks: None }
+        Self::wrap(raw)
+    }
+
+    fn wrap(raw: Terminal) -> Self {
+        Self {
+            raw,
+            hooks: None,
+            encoders: input::Encoders::new(),
+            history: grid::HistoryWatch::new(raw),
+            pending_clear: false,
+        }
     }
 
     /// Install the callbacks. The engine keeps one userdata pointer for all of
@@ -297,6 +346,73 @@ impl Term {
         }
     }
 
+    /// The sixteen ANSI colours, from the theme (T12). The engine takes a
+    /// whole 256-entry palette or nothing, so the other 240 — the colour cube
+    /// and the grey ramp, which no theme restyles — are read back from its
+    /// own default and sent along. Colours a program set with OSC 4 stay its
+    /// own until it resets them, the same way OSC 10/11 survive
+    /// `set_default_colors`.
+    pub fn set_palette(&mut self, ansi: [Rgb; 16]) {
+        let mut palette = [Rgb::default(); 256];
+        let rc = unsafe {
+            ghostty_terminal_get(
+                self.raw,
+                DATA_COLOR_PALETTE_DEFAULT,
+                palette.as_mut_ptr() as *mut c_void,
+            )
+        };
+        assert_eq!(rc, SUCCESS, "default palette");
+        palette[..16].copy_from_slice(&ansi);
+        let rc =
+            unsafe { ghostty_terminal_set(self.raw, OPT_COLOR_PALETTE, palette.as_ptr() as *const c_void) };
+        assert_eq!(rc, SUCCESS, "set palette");
+    }
+
+    /// True while the program has any mouse tracking mode on — the moment the
+    /// mouse stops belonging to the window (T5).
+    pub fn mouse_reporting(&self) -> bool {
+        let mut out = false;
+        let rc = unsafe {
+            ghostty_terminal_get(self.raw, DATA_MOUSE_TRACKING, &mut out as *mut bool as *mut c_void)
+        };
+        rc == SUCCESS && out
+    }
+
+    /// A DEC private mode by its number.
+    fn mode(&self, number: u16) -> bool {
+        let mut config = ModeConfig { mode: number & 0x7fff, value: false };
+        let rc = unsafe {
+            ghostty_terminal_get(self.raw, DATA_MODE, &mut config as *mut ModeConfig as *mut c_void)
+        };
+        rc == SUCCESS && config.value
+    }
+
+    fn kitty_keyboard_flags(&self) -> u8 {
+        let mut out = 0u8;
+        unsafe {
+            ghostty_terminal_get(self.raw, DATA_KITTY_KEYBOARD_FLAGS, &mut out as *mut u8 as *mut c_void)
+        };
+        out
+    }
+
+    /// True between sequences: the only moment bytes of our own can be
+    /// written without landing inside the program's.
+    fn at_ground(&self) -> bool {
+        let mut out = true;
+        unsafe { ghostty_terminal_get(self.raw, DATA_VT_GROUND, &mut out as *mut bool as *mut c_void) };
+        out
+    }
+
+    /// Columns and rows, as the engine has them.
+    pub fn size(&self) -> (u16, u16) {
+        let (mut cols, mut rows) = (0u16, 0u16);
+        unsafe {
+            ghostty_terminal_get(self.raw, DATA_COLS, &mut cols as *mut u16 as *mut c_void);
+            ghostty_terminal_get(self.raw, DATA_ROWS, &mut rows as *mut u16 as *mut c_void);
+        }
+        (cols, rows)
+    }
+
     /// The title the program set with OSC 0/2; empty if it never did.
     pub fn title(&self) -> String {
         read_string(self.raw, DATA_TITLE)
@@ -322,7 +438,17 @@ impl Term {
     }
 
     pub fn feed(&mut self, data: &[u8]) {
+        self.feed_own(data);
+        if self.pending_clear {
+            self.clear_scrollback();
+        }
+    }
+
+    /// Bytes of our own making, which need no second look for a deferred
+    /// clear — one of them is that clear.
+    fn feed_own(&mut self, data: &[u8]) {
         unsafe { ghostty_terminal_vt_write(self.raw, data.as_ptr(), data.len()) };
+        self.history.check(self.raw);
     }
 
     /// Without this a snapshot taken mid-sequence is refused: the engine only
@@ -344,6 +470,7 @@ impl Term {
     pub fn resize(&mut self, cols: u16, rows: u16) {
         let rc = unsafe { ghostty_terminal_resize(self.raw, cols, rows, 8, 16) };
         assert_eq!(rc, SUCCESS, "ghostty_terminal_resize");
+        self.history.invalidate(self.raw);
     }
 
     /// Moves the viewport. Cheap: it is an offset, not a copy.
@@ -447,26 +574,30 @@ impl Term {
         let rc = unsafe { ghostty_snapshot_decoder_decode(decoder, &mut raw) };
         assert_eq!(rc, SUCCESS, "ghostty_snapshot_decoder_decode");
         unsafe { ghostty_snapshot_decoder_free(decoder) };
-        Self { raw, hooks: None }
+        Self::wrap(raw)
     }
 
     /// Plain-text dump of the active screen, used to cross-check the engines.
     pub fn dump(&self) -> String {
-        self.format(0, false)
+        String::from_utf8_lossy(&self.format_bytes(0, false, false)).into_owned()
     }
 
     /// The same screen as VT sequences: colors, styles and hyperlinks included.
     /// This is what a remote client could be handed to reproduce the screen
     /// without knowing anything about the engine.
     pub fn dump_vt(&self) -> String {
-        self.format(1, true)
+        String::from_utf8_lossy(&self.format_bytes(1, true, false)).into_owned()
     }
 
-    fn format(&self, emit: c_int, extras: bool) -> String {
+    /// `extras` is everything that is state of the terminal rather than
+    /// content: palette, modes, scrolling region, tab stops, pwd, keyboard
+    /// flags, cursor. Cell styles and hyperlinks are content and are emitted
+    /// either way.
+    fn format_bytes(&self, emit: c_int, extras: bool, unwrap: bool) -> Vec<u8> {
         let options = FormatterOptions {
             size: std::mem::size_of::<FormatterOptions>(),
             emit,
-            unwrap: false,
+            unwrap,
             trim: false,
             extra: TerminalExtra {
                 size: std::mem::size_of::<TerminalExtra>(),
@@ -504,12 +635,14 @@ impl Term {
         let rc =
             unsafe { ghostty_formatter_format_alloc(formatter, std::ptr::null(), &mut ptr, &mut len) };
         assert_eq!(rc, SUCCESS, "ghostty_formatter_format_alloc");
-        let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) }).into_owned();
+        let bytes = if ptr.is_null() { Vec::new() } else { unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec() };
         unsafe {
-            ghostty_free(std::ptr::null(), ptr, len);
+            if !ptr.is_null() {
+                ghostty_free(std::ptr::null(), ptr, len);
+            }
             ghostty_formatter_free(formatter);
         }
-        text
+        bytes
     }
 }
 
@@ -587,6 +720,9 @@ impl Term {
 
 impl Drop for Term {
     fn drop(&mut self) {
+        // The pin first: freed while its terminal lives, it unregisters
+        // itself; the other order works too, but only by the engine's grace.
+        self.history.free();
         unsafe { ghostty_terminal_free(self.raw) };
     }
 }
@@ -607,17 +743,26 @@ pub type RowCells = *mut c_void;
 const RS_DATA_ROW_ITERATOR: c_int = 4;
 const RS_DATA_COLOR_BACKGROUND: c_int = 5;
 const RS_DATA_COLOR_FOREGROUND: c_int = 6;
+const RS_DATA_CURSOR_VISUAL_STYLE: c_int = 10;
 const RS_DATA_CURSOR_VISIBLE: c_int = 11;
+const RS_DATA_CURSOR_BLINKING: c_int = 12;
 const RS_DATA_CURSOR_VIEWPORT_HAS_VALUE: c_int = 14;
 const RS_DATA_CURSOR_VIEWPORT_X: c_int = 15;
 const RS_DATA_CURSOR_VIEWPORT_Y: c_int = 16;
+
+// GhosttyRenderStateCursorVisualStyle
+const CURSOR_STYLE_BAR: c_int = 0;
+const CURSOR_STYLE_UNDERLINE: c_int = 2;
 
 // GhosttyRenderStateRowData
 const ROW_DATA_CELLS: c_int = 3;
 
 // GhosttyRenderStateRowCellsData
+const CELLS_DATA_RAW: c_int = 1;
+const CELLS_DATA_STYLE: c_int = 2;
 const CELLS_DATA_BG_COLOR: c_int = 5;
 const CELLS_DATA_FG_COLOR: c_int = 6;
+const CELLS_DATA_HAS_STYLING: c_int = 8;
 const CELLS_DATA_GRAPHEMES_UTF8: c_int = 9;
 
 #[repr(C)]
@@ -633,6 +778,36 @@ struct Buffer {
     ptr: *mut u8,
     cap: usize,
     len: usize,
+}
+
+/// `GhosttyStyleColor`. The value is a union of a palette index, an RGB
+/// triple and eight bytes of padding; only its size matters here, because the
+/// colours are read already resolved and this struct is never looked into.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct StyleColor {
+    tag: c_int,
+    value: u64,
+}
+
+/// `GhosttyStyle`, read for its flags.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Style {
+    size: usize,
+    fg_color: StyleColor,
+    bg_color: StyleColor,
+    underline_color: StyleColor,
+    bold: bool,
+    italic: bool,
+    faint: bool,
+    blink: bool,
+    inverse: bool,
+    invisible: bool,
+    strikethrough: bool,
+    overline: bool,
+    /// `GHOSTTY_SGR_UNDERLINE_*`: zero is none, the rest are kinds of line.
+    underline: c_int,
 }
 
 unsafe extern "C" {
@@ -658,14 +833,38 @@ unsafe extern "C" {
     fn ghostty_render_state_row_cells_free(cells: RowCells);
 }
 
-/// One run of cells that share colors — what a renderer actually wants, since
+/// Attribute bits of a [`Span`]. Inverse and invisible are not among them:
+/// both are only colours, and the colours of a span are already final.
+pub mod attrs {
+    pub const BOLD: u8 = 1;
+    pub const ITALIC: u8 = 2;
+    /// Any kind of underline; the kinds are not told apart.
+    pub const UNDERLINE: u8 = 4;
+    pub const STRIKETHROUGH: u8 = 8;
+    pub const FAINT: u8 = 16;
+}
+
+/// One run of cells that look alike — what a renderer actually wants, since
 /// drawing 80 separate one-character elements per row is how a terminal ends
-/// up slower than the program printing into it.
-#[derive(Clone, Debug)]
+/// up slower than the program printing into it. A run ends where a colour, an
+/// attribute or the hyperlink changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
     pub text: String,
     pub fg: Option<Rgb>,
     pub bg: Option<Rgb>,
+    /// Bits of [`attrs`].
+    pub attrs: u8,
+    /// The address of the OSC 8 hyperlink the run belongs to (T9).
+    pub link: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CursorShape {
+    #[default]
+    Block,
+    Bar,
+    Underline,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -673,13 +872,22 @@ pub struct Frame {
     pub rows: Vec<Vec<Span>>,
     pub fg: Rgb,
     pub bg: Rgb,
+    /// `None` when the program hid it or it is scrolled out of view.
     pub cursor: Option<(u16, u16)>,
+    /// What the program chose with DECSCUSR, or the engine's default: a
+    /// block that does not blink (T13).
+    pub cursor_shape: CursorShape,
+    pub cursor_blink: bool,
 }
 
 pub struct Renderer {
     state: RenderState,
     iterator: RowIterator,
     cells: RowCells,
+    /// Hyperlinks of the viewport, taken together with the render state: the
+    /// render API does not carry them, and the grid they are read from is
+    /// only the same grid while the terminal is still borrowed.
+    links: Vec<grid::LinkRun>,
 }
 
 impl Renderer {
@@ -693,7 +901,7 @@ impl Renderer {
         let mut cells: RowCells = std::ptr::null_mut();
         let rc = unsafe { ghostty_render_state_row_cells_new(std::ptr::null(), &mut cells) };
         assert_eq!(rc, SUCCESS, "row_cells_new");
-        Self { state, iterator, cells }
+        Self { state, iterator, cells, links: Vec::new() }
     }
 
     /// Consumes the terminal's dirty state. Everything after this call reads
@@ -702,6 +910,7 @@ impl Renderer {
     pub fn update(&mut self, term: &Term) {
         let rc = unsafe { ghostty_render_state_update(self.state, term.raw()) };
         assert_eq!(rc, SUCCESS, "render_state_update");
+        self.links = term.viewport_links();
     }
 
     pub fn frame(&mut self) -> Frame {
@@ -745,6 +954,25 @@ impl Renderer {
                 frame.cursor = Some((x, y));
             }
 
+            let mut shape: c_int = 1;
+            ghostty_render_state_get(
+                self.state,
+                RS_DATA_CURSOR_VISUAL_STYLE,
+                &mut shape as *mut c_int as *mut c_void,
+            );
+            // The hollow block is how an unfocused cursor is drawn, which is
+            // the window's knowledge, not the engine's; here it is a block.
+            frame.cursor_shape = match shape {
+                CURSOR_STYLE_BAR => CursorShape::Bar,
+                CURSOR_STYLE_UNDERLINE => CursorShape::Underline,
+                _ => CursorShape::Block,
+            };
+            ghostty_render_state_get(
+                self.state,
+                RS_DATA_CURSOR_BLINKING,
+                &mut frame.cursor_blink as *mut bool as *mut c_void,
+            );
+
             // The handle is passed by address, not by value: the call fills
             // in a pre-allocated iterator rather than taking ownership of one
             // (example/c-vt-render does the same).
@@ -756,6 +984,7 @@ impl Renderer {
             assert_eq!(rc, SUCCESS, "row iterator");
 
             let mut utf8 = [0u8; 32];
+            let mut y: u16 = 0;
             while ghostty_render_state_row_iterator_next(self.iterator) {
                 let rc = ghostty_render_state_row_get(
                     self.iterator,
@@ -765,21 +994,80 @@ impl Renderer {
                 assert_eq!(rc, SUCCESS, "row cells");
 
                 let mut spans: Vec<Span> = Vec::new();
+                let mut x: u16 = 0;
                 while ghostty_render_state_row_cells_next(self.cells) {
+                    // A wide character is one piece of text two columns
+                    // wide, and whoever draws the run places it by that
+                    // width. The cell behind it is not a space after it: put
+                    // into the text, it would push everything that follows
+                    // one column to the right.
+                    let mut raw = 0u64;
+                    let rc = ghostty_render_state_row_cells_get(
+                        self.cells,
+                        CELLS_DATA_RAW,
+                        &mut raw as *mut u64 as *mut c_void,
+                    );
+                    if rc == SUCCESS && grid::is_spacer(raw) {
+                        x += 1;
+                        continue;
+                    }
+
                     let mut fg = Rgb::default();
-                    let fg = (ghostty_render_state_row_cells_get(
+                    let mut fg = (ghostty_render_state_row_cells_get(
                         self.cells,
                         CELLS_DATA_FG_COLOR,
                         &mut fg as *mut Rgb as *mut c_void,
                     ) == SUCCESS)
                         .then_some(fg);
                     let mut bg = Rgb::default();
-                    let bg = (ghostty_render_state_row_cells_get(
+                    let mut bg = (ghostty_render_state_row_cells_get(
                         self.cells,
                         CELLS_DATA_BG_COLOR,
                         &mut bg as *mut Rgb as *mut c_void,
                     ) == SUCCESS)
                         .then_some(bg);
+
+                    // Most cells of most screens have no style at all, and a
+                    // flag is cheaper to ask for than seventy-two bytes.
+                    let mut styled = false;
+                    ghostty_render_state_row_cells_get(
+                        self.cells,
+                        CELLS_DATA_HAS_STYLING,
+                        &mut styled as *mut bool as *mut c_void,
+                    );
+                    let mut attrs = 0u8;
+                    if styled {
+                        let mut style = Style { size: std::mem::size_of::<Style>(), ..Style::default() };
+                        let rc = ghostty_render_state_row_cells_get(
+                            self.cells,
+                            CELLS_DATA_STYLE,
+                            &mut style as *mut Style as *mut c_void,
+                        );
+                        if rc == SUCCESS {
+                            for (on, bit) in [
+                                (style.bold, attrs::BOLD),
+                                (style.italic, attrs::ITALIC),
+                                (style.underline != 0, attrs::UNDERLINE),
+                                (style.strikethrough, attrs::STRIKETHROUGH),
+                                (style.faint, attrs::FAINT),
+                            ] {
+                                if on {
+                                    attrs |= bit;
+                                }
+                            }
+                            // The engine resolves palette indices but leaves
+                            // inverse to the renderer. It is resolved here so
+                            // that no client has to know the rule: swapped,
+                            // with the screen's own colours standing in for
+                            // "default".
+                            if style.inverse {
+                                (fg, bg) = (Some(bg.unwrap_or(frame.bg)), Some(fg.unwrap_or(frame.fg)));
+                            }
+                            if style.invisible {
+                                fg = Some(bg.unwrap_or(frame.bg));
+                            }
+                        }
+                    }
 
                     let mut buffer = Buffer { ptr: utf8.as_mut_ptr(), cap: utf8.len(), len: 0 };
                     let rc = ghostty_render_state_row_cells_get(
@@ -794,15 +1082,36 @@ impl Renderer {
                         " ".to_string()
                     };
 
+                    let link = self
+                        .links
+                        .iter()
+                        .find(|run| run.row == y && run.first <= x && x <= run.last)
+                        .map(|run| run.uri.as_str());
+
                     match spans.last_mut() {
-                        Some(last) if last.fg == fg && last.bg == bg => last.text.push_str(&text),
-                        _ => spans.push(Span { text, fg, bg }),
+                        Some(last)
+                            if last.fg == fg
+                                && last.bg == bg
+                                && last.attrs == attrs
+                                && last.link.as_deref() == link =>
+                        {
+                            last.text.push_str(&text)
+                        }
+                        _ => spans.push(Span { text, fg, bg, attrs, link: link.map(str::to_string) }),
                     }
+                    x += 1;
                 }
                 frame.rows.push(spans);
+                y += 1;
             }
         }
         frame
+    }
+}
+
+impl Default for Renderer {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -821,11 +1130,4 @@ impl Drop for Renderer {
 }
 
 #[cfg(test)]
-mod abi {
-    use super::*;
-
-    #[test]
-    fn the_scroll_structures_match_the_engine_header() {
-        Term::assert_scroll_abi();
-    }
-}
+mod tests;

@@ -1,50 +1,88 @@
-//! Noticing that the file changed.
+//! Noticing that a file changed (S11).
 //!
 //! The trap here is well known and everyone steps in it once: editors do not
 //! write files, they replace them — write a temporary, `rename` over the
-//! original. An inotify watch on the *file* follows the old inode and goes
-//! quiet forever. So the watch is on the **directory**, and the file name is a
-//! filter.
+//! original. A watch on the *file* follows the old inode and goes quiet
+//! forever. So the watch is on the **directory**, and the names are a filter.
+//!
+//! Events are treated as "something happened here", nothing more. Which paths
+//! an event carries differs between a write, a rename-save and a delete, and
+//! between backends; re-reading three small files and comparing their content
+//! with what was last reported is cheaper than being right about all of that,
+//! and it makes repeated events for one save collapse by themselves.
 
 use std::{
+    collections::HashMap,
+    fs,
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, channel},
     time::Duration,
 };
 
-use anyhow::Result;
 use notify::RecursiveMode;
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 
-pub struct Watcher {
-    /// Dropping the debouncer stops the thread, so it has to stay alive.
+use crate::file::Content;
+
+/// One "save" is several syscalls, and every editor spells it differently;
+/// this is how long the directory has to stay quiet before the files are read.
+pub const DEBOUNCE: Duration = Duration::from_millis(100);
+
+/// Keeps the watch alive; dropping it stops the watch.
+pub struct Watch {
     _debouncer: Debouncer<notify::RecommendedWatcher, RecommendedCache>,
-    pub changes: Receiver<PathBuf>,
 }
 
-/// Watch a directory, report changes to the named files.
-///
-/// The debounce is what keeps a "save" from arriving three times: one write is
-/// several syscalls, and every editor spells that differently.
-pub fn watch(directory: &Path, names: Vec<String>, debounce: Duration) -> Result<Watcher> {
-    let (sender, changes) = channel();
+impl Watch {
+    /// Watch `directory` and call `on_change(name, content)` whenever the
+    /// content of one of `names` differs from what was last seen — including a
+    /// file appearing (`Text`), disappearing (`Absent`) and becoming
+    /// unreadable. The state at the moment of the call is the baseline and is
+    /// not reported — so start the watch *before* opening the stores (or
+    /// `reload` them after): a save that lands between the two is then either
+    /// in what the store read or in what the watch reports, never in neither.
+    ///
+    /// The callback runs on the watcher's thread and gets the content itself,
+    /// so what the owner applies is exactly what was compared here. Settings
+    /// and the keymap share one watch: they live in one directory.
+    pub fn start(
+        directory: &Path,
+        names: &[&str],
+        debounce: Duration,
+        mut on_change: impl FnMut(&str, Content) + Send + 'static,
+    ) -> notify::Result<Watch> {
+        // A directory that does not exist cannot be watched, and the first
+        // thing a person does is create a file in it.
+        fs::create_dir_all(directory).map_err(notify::Error::io)?;
 
-    let mut debouncer = new_debouncer(debounce, None, move |result: DebounceEventResult| {
-        let Ok(events) = result else { return };
-        for event in events {
-            for path in &event.paths {
-                let matches = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| names.iter().any(|wanted| wanted == name));
-                if matches {
-                    let _ = sender.send(path.clone());
+        let directory: PathBuf = directory.to_path_buf();
+        let mut seen: HashMap<String, String> = names
+            .iter()
+            .map(|name| {
+                (
+                    name.to_string(),
+                    Content::read(&directory.join(name)).revision(),
+                )
+            })
+            .collect();
+
+        let watched = directory.clone();
+        // An error from the backend (a queue overflow, say) means events were
+        // lost, which is one more reason to look — so the result is ignored
+        // and the files are compared either way.
+        let mut debouncer = new_debouncer(debounce, None, move |_: DebounceEventResult| {
+            for (name, revision) in seen.iter_mut() {
+                let content = Content::read(&watched.join(name));
+                let current = content.revision();
+                if *revision != current {
+                    *revision = current;
+                    on_change(name, content);
                 }
             }
-        }
-    })?;
+        })?;
+        debouncer.watch(&directory, RecursiveMode::NonRecursive)?;
 
-    debouncer.watch(directory, RecursiveMode::NonRecursive)?;
-
-    Ok(Watcher { _debouncer: debouncer, changes })
+        Ok(Watch {
+            _debouncer: debouncer,
+        })
+    }
 }

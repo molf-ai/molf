@@ -1,63 +1,205 @@
-//! The schema that makes the user's editor explain the file back to them.
+//! The schemas that make a person's editor explain the file back to them (S6).
 //!
-//! Sections register themselves; the schema is assembled from whatever is
-//! registered at the moment it is asked for. That is the only way a plugin's
-//! settings can be completed and validated in an editor that knows nothing
-//! about the plugin: the host writes the file out and points `$schema` at it.
+//! Generated from the same types that parse the files, so the two cannot
+//! drift, and carrying the same defaults the binary ships (S2). Written next
+//! to the config, where the `$schema` line of each file points.
 
-use std::collections::BTreeMap;
+use std::{fs, io, path::Path};
 
-use schemars::{JsonSchema, SchemaGenerator};
+use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 
-/// One named section of `settings.json`.
-#[derive(Default)]
-pub struct Sections {
-    core: BTreeMap<String, Value>,
-    plugins: BTreeMap<String, Value>,
-    generator: SchemaGenerator,
+use crate::{DaemonSettings, Document, GuiSettings, Platform, atomic, document};
+
+/// The JSON Schema of one settings file on one platform.
+pub fn document_schema<T: Document>(platform: Platform) -> Value {
+    let generator = SchemaSettings::draft2020_12().into_generator();
+    let mut schema = generator.into_root_schema_for::<T>().to_value();
+
+    schema["title"] = json!(T::TITLE);
+    schema["properties"]["$schema"] = json!({ "type": "string" });
+    // Every key has a default, so none is required in the person's file; the
+    // type says "required" only because the merged tree always has them all.
+    strip_required(&mut schema);
+    for key in T::absent_on(platform) {
+        remove_property(&mut schema, key);
+    }
+    inject_defaults(&mut schema, &document::defaults::<T>(platform));
+    schema
 }
 
-impl Sections {
-    /// A subsystem registers its own type. The schema comes from the same
-    /// struct that will later parse the section, so the two cannot drift.
-    pub fn register<T: JsonSchema>(&mut self, name: &str) {
-        let schema = self.generator.subschema_for::<T>();
-        self.core.insert(name.to_string(), schema.to_value());
+/// Write `settings.json` and `daemon.json` into `schemas_dir`. The keymap's
+/// schema is written by the keymap crate with `write_if_changed`.
+pub fn write_all(schemas_dir: &Path, platform: Platform) -> io::Result<()> {
+    write_if_changed(
+        &schemas_dir.join(GuiSettings::FILE_NAME),
+        &document_schema::<GuiSettings>(platform),
+    )?;
+    write_if_changed(
+        &schemas_dir.join(DaemonSettings::FILE_NAME),
+        &document_schema::<DaemonSettings>(platform),
+    )?;
+    Ok(())
+}
+
+/// Write the schema unless the file already says exactly this. Returns whether
+/// it wrote.
+///
+/// Both the window and the daemon call this on every start; rewriting an
+/// identical file would wake every editor that has the schema open, and every
+/// watcher on the config directory, for nothing.
+pub fn write_if_changed(path: &Path, schema: &Value) -> io::Result<bool> {
+    let mut text = serde_json::to_string_pretty(schema).map_err(io::Error::other)?;
+    text.push('\n');
+    if fs::read_to_string(path).is_ok_and(|existing| existing == text) {
+        return Ok(false);
     }
+    atomic::write(path, text.as_bytes())?;
+    Ok(true)
+}
 
-    /// A plugin registers a schema it wrote by hand in its manifest. The host
-    /// has no type for it and does not need one — it only has to nest it under
-    /// the plugin's id so nothing can collide.
-    pub fn register_plugin(&mut self, id: &str, schema: Value) {
-        self.plugins.insert(id.to_string(), schema);
+fn strip_required(node: &mut Value) {
+    match node {
+        Value::Object(object) => {
+            if object.get("type").is_some_and(|kind| kind == "object") {
+                object.retain(|key, _| key != "required");
+            }
+            object.values_mut().for_each(strip_required);
+        }
+        Value::Array(items) => items.iter_mut().for_each(strip_required),
+        _ => {}
     }
+}
 
-    pub fn build(&mut self) -> Value {
-        let mut properties: BTreeMap<String, Value> = self.core.clone().into_iter().collect();
+/// The object schema that describes the section at `pointer`, following one
+/// `$ref` into `$defs` if the property is a reference.
+fn resolve(schema: &Value, pointer: &str) -> Option<String> {
+    let node = schema.pointer(pointer)?;
+    match node.get("$ref").and_then(Value::as_str) {
+        Some(reference) => reference.strip_prefix('#').map(str::to_string),
+        None => Some(pointer.to_string()),
+    }
+}
 
-        // Plugins live under one roof rather than at the top level. VSCode puts
-        // extension keys beside built-in ones (`myExt.setting`), which reads
-        // well until two extensions and the host argue over a name; a single
-        // `plugins` object makes ownership obvious and collisions impossible.
-        properties.insert(
-            "plugins".to_string(),
-            json!({
-                "type": "object",
-                "description": "Settings of installed plugins, by plugin id",
-                "properties": self.plugins.clone().into_iter().collect::<BTreeMap<_, _>>(),
-                "additionalProperties": true,
-            }),
+fn remove_property(schema: &mut Value, key: &str) {
+    let mut pointer = String::new();
+    let mut parts = key.split('.').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            if let Some(Value::Object(properties)) =
+                schema.pointer_mut(&format!("{pointer}/properties"))
+            {
+                properties.retain(|name, _| name != part);
+            }
+            return;
+        }
+        match resolve(schema, &format!("{pointer}/properties/{part}")) {
+            Some(next) => pointer = next,
+            None => return,
+        }
+    }
+}
+
+/// Put the shipped default next to every leaf. A `default` beside a `$ref` is
+/// valid in 2020-12, and it is the property — not the shared definition — that
+/// has a default: two docks share one `DockSide` and differ in where they are.
+fn inject_defaults(schema: &mut Value, defaults: &Value) {
+    fn walk(schema: &mut Value, pointer: &str, defaults: &Value) {
+        let Some(object) = defaults.as_object() else {
+            return;
+        };
+        for (key, value) in object {
+            let property = format!("{pointer}/properties/{key}");
+            if value.is_object() {
+                if let Some(section) = resolve(schema, &property) {
+                    walk(schema, &section, value);
+                }
+            } else if let Some(Value::Object(node)) = schema.pointer_mut(&property) {
+                node.insert("default".to_string(), value.clone());
+            }
+        }
+    }
+    walk(schema, "", defaults);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schema_carries_the_shipped_defaults() {
+        let schema = document_schema::<GuiSettings>(Platform::Linux);
+        assert_eq!(
+            schema["$defs"]["TerminalLook"]["properties"]["font_size"]["default"],
+            13
         );
-        properties.insert("$schema".to_string(), json!({ "type": "string" }));
+        assert_eq!(
+            schema["$defs"]["Docks"]["properties"]["git"]["default"],
+            "right"
+        );
+        assert_eq!(
+            schema["$defs"]["Docks"]["properties"]["files"]["default"],
+            "left"
+        );
+        assert_eq!(
+            schema["$defs"]["Appearance"]["properties"]["dark"]["default"],
+            "Default Dark"
+        );
+        assert!(schema["properties"]["$schema"].is_object());
+        assert!(
+            schema.get("required").is_none(),
+            "a user file may omit everything"
+        );
 
-        json!({
-            "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "title": "molf settings",
-            "type": "object",
-            "properties": properties,
-            "additionalProperties": false,
-            "$defs": self.generator.definitions().clone(),
-        })
+        let daemon = document_schema::<DaemonSettings>(Platform::Linux);
+        assert_eq!(daemon["properties"]["log_level"]["default"], "info");
+        assert_eq!(
+            daemon["$defs"]["WatchSettings"]["properties"]["poll_interval_seconds"]["minimum"],
+            1
+        );
+    }
+
+    #[test]
+    fn schema_describes_the_palette() {
+        let schema = document_schema::<GuiSettings>(Platform::Linux);
+        let palette = &schema["$defs"]["TerminalLook"]["properties"]["palette"];
+        let text = palette.to_string();
+        assert!(
+            text.contains("\"minItems\":16") && text.contains("\"maxItems\":16"),
+            "{text}"
+        );
+        assert!(text.contains("#[0-9a-fA-F]{6}"), "{text}");
+    }
+
+    #[test]
+    fn macos_has_no_primary_selection_knob() {
+        let linux = document_schema::<GuiSettings>(Platform::Linux);
+        let macos = document_schema::<GuiSettings>(Platform::MacOs);
+        let knob = |schema: &Value| {
+            schema["$defs"]["TerminalLook"]["properties"]
+                .get("primary_selection")
+                .is_some()
+        };
+        assert!(knob(&linux));
+        assert!(!knob(&macos));
+    }
+
+    #[test]
+    fn schemas_are_written_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("schemas");
+        write_all(&dir, Platform::Linux).unwrap();
+
+        let path = dir.join("settings.json");
+        let schema = document_schema::<GuiSettings>(Platform::Linux);
+        let before = fs::metadata(&path).unwrap().modified().unwrap();
+        assert!(
+            !write_if_changed(&path, &schema).unwrap(),
+            "same content is not rewritten"
+        );
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before);
+
+        assert!(write_if_changed(&path, &document_schema::<GuiSettings>(Platform::MacOs)).unwrap());
+        assert!(dir.join("daemon.json").exists());
     }
 }

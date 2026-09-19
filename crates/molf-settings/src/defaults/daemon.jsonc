@@ -1,0 +1,39 @@
+// Defaults of the daemon's settings (S17). Shipped inside the binary and never
+// read from disk. `daemon.json` on the daemon's machine overrides them key by
+// key; a window edits that file only through the daemon (PR17).
+{
+  // "error", "warn", "info", "debug" or "trace".
+  "log_level": "info",
+  // How long the daemon stays up with no sessions, clients or work left.
+  "idle_exit_seconds": 1,
+  "terminal": {
+    // null: the login shell from the password database, never a polluted
+    // $SHELL. Applies to new sessions only.
+    "shell": null,
+    // Lines kept per session, in the daemon's memory only (D62).
+    "scrollback": 10000,
+    "shell_integration": true
+  },
+  // The projects list is a map, not a live feed: only a person's action
+  // changes its structure. These are the automatic moves it still makes.
+  "projects": {
+    // The first prompt of an agent run names a session that has no name yet.
+    "names_from_prompt": true,
+    // Where the title a shell sets may appear: "tooltip" or "never". It is
+    // never the session's name.
+    "live_title": "tooltip",
+    // How long a session's folder must sit in another project before the list
+    // marks the session as being elsewhere.
+    "elsewhere_after_seconds": 5
+  },
+  // Watching the file system for Git, documents and Files (D64).
+  "watch": {
+    // "auto": the native watcher with a control sweep and automatic fallback.
+    // "poll": polling only, for file systems whose events cannot be trusted.
+    "mode": "auto",
+    // The control sweep while native watching is healthy. Positive.
+    "reconcile_interval_seconds": 60,
+    // The polling period when polling is in use. Positive.
+    "poll_interval_seconds": 3
+  }
+}

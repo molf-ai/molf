@@ -1,0 +1,89 @@
+// Linux defaults (K8); Windows, if it ever appears, shares them. `ctrl` alone
+// belongs to whatever runs in the pty, so the application takes `ctrl-shift` —
+// the zone GNOME Terminal, Tilix, Alacritty and Ghostty already use, and one a
+// program in a legacy-mode terminal could not tell from plain `ctrl` anyway (D6).
+//
+// Sections with a context come after the section without one: at equal depth
+// the later binding wins, and a binding without a context is as deep as any.
+{
+  "bindings": [
+    {
+      "bindings": {
+        "ctrl-shift-t": "workspace::NewTerminal",
+        "ctrl-shift-w": "workspace::CloseTab",
+        "ctrl-shift-d": "workspace::SplitRight",
+        "ctrl-shift-e": "workspace::SplitDown",
+        "ctrl-shift-n": "workspace::DetachTab",
+
+        // Outside the zone, for the habit of GNOME Terminal and kitty. The
+        // price is named in K5: vim inside loses ctrl-pageup, readline loses
+        // alt-digit as a numeric argument.
+        "ctrl-pageup": "workspace::PreviousTab",
+        "ctrl-pagedown": "workspace::NextTab",
+        "ctrl-shift-pageup": "workspace::MoveTabLeft",
+        "ctrl-shift-pagedown": "workspace::MoveTabRight",
+        "alt-1": ["workspace::ActivateTab", 1],
+        "alt-2": ["workspace::ActivateTab", 2],
+        "alt-3": ["workspace::ActivateTab", 3],
+        "alt-4": ["workspace::ActivateTab", 4],
+        "alt-5": ["workspace::ActivateTab", 5],
+        "alt-6": ["workspace::ActivateTab", 6],
+        "alt-7": ["workspace::ActivateTab", 7],
+        "alt-8": ["workspace::ActivateTab", 8],
+        // Nine is the last tab, however many there are — as in a browser.
+        "alt-9": ["workspace::ActivateTab", 9],
+
+        "ctrl-shift-up": ["workspace::FocusPane", { "dir": "up" }],
+        "ctrl-shift-down": ["workspace::FocusPane", { "dir": "down" }],
+        "ctrl-shift-left": ["workspace::FocusPane", { "dir": "left" }],
+        "ctrl-shift-right": ["workspace::FocusPane", { "dir": "right" }],
+        "ctrl-shift-alt-up": ["workspace::MoveTabToPane", { "dir": "up" }],
+        "ctrl-shift-alt-down": ["workspace::MoveTabToPane", { "dir": "down" }],
+        "ctrl-shift-alt-left": ["workspace::MoveTabToPane", { "dir": "left" }],
+        "ctrl-shift-alt-right": ["workspace::MoveTabToPane", { "dir": "right" }],
+
+        // Where Ghostty and VS Code keep the palette.
+        "ctrl-shift-p": "workspace::CommandPalette",
+        "ctrl-shift-space": "workspace::SwitchSession",
+        "ctrl-shift-o": "workspace::NewProject",
+        "ctrl-shift-m": "projects::MoveSession",
+        "ctrl-shift-b": "workspace::FocusProjects",
+        "ctrl-shift-g": "workspace::ToggleGit",
+        "ctrl-shift-j": "workspace::ToggleBottomDock",
+        // In legacy mode a pty would have received a plain comma.
+        "ctrl-,": "settings::Open",
+        // Closes the windows; the sessions live on in the daemon.
+        "ctrl-shift-q": "workspace::Quit"
+      }
+    },
+    {
+      "context": "Terminal",
+      "bindings": {
+        "ctrl-shift-c": "terminal::Copy",
+        "ctrl-shift-v": "terminal::Paste",
+        "ctrl-shift-f": "terminal::Find"
+      }
+    },
+    {
+      // From the search field the same key selects the query again.
+      "context": "SearchBar",
+      "bindings": {
+        "ctrl-shift-f": "terminal::Find"
+      }
+    },
+    {
+      "context": "Viewer",
+      "bindings": {
+        "ctrl-shift-f": "viewer::Find"
+      }
+    },
+    {
+      // With the cursor in the list, the same key opens the terminal from the
+      // row under it: in that project, beside that session, or free.
+      "context": "ProjectsList",
+      "bindings": {
+        "ctrl-shift-t": "projects::NewTerminalAtCursor"
+      }
+    }
+  ]
+}

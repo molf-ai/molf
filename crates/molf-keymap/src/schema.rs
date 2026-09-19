@@ -1,71 +1,87 @@
-//! The schema that makes the user's editor complete command names for them.
+//! The schema that makes a person's editor complete command names for them
+//! (S6, K1).
 //!
-//! It is generated, never written: the list of commands is whatever the binary
-//! linked in plus whatever plugins are installed, and a hand-written schema
-//! would be wrong the moment either changes. This is the part that pays for
-//! `$schema` in the first line of the file (D1).
+//! Generated from the registry, never written: a hand-written list of commands
+//! would be wrong the moment one is added. This is the part that pays for the
+//! `$schema` line of `keymap.json`.
 
-use gpui::App;
+use std::{io, path::Path};
+
 use serde_json::{Value, json};
 
-use crate::commands::{Commands, Source};
+use crate::{
+    context::CONTEXTS,
+    registry::{ArgType, Args, COMMANDS},
+};
 
-/// Build a JSON Schema for a keymap file.
-///
-/// A command with no arguments is a plain string; a command with arguments is
-/// `[name, arguments]`, and its argument schema comes from the action's own
-/// type — the same `schemars` derive that the action already carries. Plugin
-/// commands have no type, so they appear as names only.
-pub fn keymap_schema(cx: &App, commands: &Commands) -> Value {
-    let mut generator = schemars::SchemaGenerator::default();
-    let mut names = Vec::new();
-    let mut with_arguments = Vec::new();
+/// The file name under `schemas/`, the same as the file it describes.
+pub const SCHEMA_FILE: &str = "keymap.json";
 
-    for command in commands.all() {
-        let name = command.name.as_str();
-        let described = json!({
-            "const": name,
-            "description": command.title,
-        });
-        names.push(described);
+/// A command without arguments is a plain string; a command with arguments is
+/// `[name, argument]`, and the argument's schema comes from the declaration.
+pub fn keymap_schema() -> Value {
+    let argument = |kind: &ArgType| match kind {
+        ArgType::Number => json!({ "type": "integer", "minimum": 0 }),
+        ArgType::String => json!({ "type": "string" }),
+        ArgType::Choice(choices) => json!({ "enum": choices }),
+    };
 
-        if command.source != Source::Builtin {
-            continue;
-        }
-        if let Some(Some(schema)) = cx.action_schema_by_name(name, &mut generator) {
-            with_arguments.push(json!({
-                "type": "array",
-                "prefixItems": [{ "const": name }, schema],
-                "minItems": 2,
-                "maxItems": 2,
-            }));
-        }
+    let mut plain = Vec::new();
+    let mut with_argument = Vec::new();
+    for spec in COMMANDS {
+        let arguments = match spec.args {
+            Args::None => {
+                plain.push(json!(spec.id));
+                continue;
+            }
+            Args::Value(_, kind) => argument(&kind),
+            Args::Fields(fields) => json!({
+                "type": "object",
+                "properties": fields.iter().map(|(name, kind)| (name.to_string(), argument(kind))).collect::<serde_json::Map<_, _>>(),
+                "required": fields.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                "additionalProperties": false,
+            }),
+        };
+        with_argument.push(json!({
+            "type": "array",
+            "prefixItems": [{ "const": spec.id }, arguments],
+            "items": false,
+            "minItems": 2,
+        }));
     }
+
+    let mut actions = vec![json!({ "enum": plain })];
+    actions.extend(with_argument);
+    actions.push(json!({ "type": "null" }));
 
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "molf keymap",
-        "type": "array",
-        "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "context": {
-                    "type": "string",
-                    "description": "Where these keys apply, e.g. `Terminal && mode == alt`",
-                },
-                "bindings": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "$schema": { "type": "string" },
+            "bindings": {
+                "type": "array",
+                "items": {
                     "type": "object",
-                    "additionalProperties": {
-                        "oneOf": [
-                            { "anyOf": names },
-                            { "anyOf": with_arguments },
-                            { "type": "null", "description": "Unbind this key" },
-                        ],
+                    "additionalProperties": false,
+                    "properties": {
+                        // Suggestions, not a closed list: a predicate may
+                        // combine names, and the widget library has its own.
+                        "context": { "type": "string", "examples": CONTEXTS },
+                        "bindings": {
+                            "type": "object",
+                            "additionalProperties": { "anyOf": actions },
+                        },
                     },
                 },
             },
         },
-        "$defs": generator.take_definitions(true),
     })
+}
+
+/// Write the schema into `schemas_dir` unless it is already there unchanged.
+pub fn write(schemas_dir: &Path) -> io::Result<bool> {
+    molf_settings::schema::write_if_changed(&schemas_dir.join(SCHEMA_FILE), &keymap_schema())
 }

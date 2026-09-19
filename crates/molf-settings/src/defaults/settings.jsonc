@@ -1,0 +1,53 @@
+// Defaults of the window's own settings (S13). Shipped inside the binary and
+// never read from disk, so they cannot be broken. `settings.json` next to the
+// schemas overrides them key by key; this is the one catalogue of defaults —
+// the schema and the settings tab show exactly these values (S2).
+{
+  "appearance": {
+    // "system" follows the desktop; "light" and "dark" pin the mode.
+    "mode": "system",
+    // "system" follows the locale of the session, otherwise a language tag.
+    "language": "system",
+    // The built-in theme used in each mode, by name.
+    "light": "Default Light",
+    "dark": "Default Dark"
+  },
+  "terminal": {
+    // Lilex travels inside the binary (D2); any other name falls back to it.
+    "font_family": "Lilex",
+    "font_size": 13,
+    // Ask before pasting text that contains a line break.
+    "confirm_multiline_paste": true,
+    // Linux only: a selection lands in the primary selection and the middle
+    // button pastes it. The key does not exist on macOS.
+    "primary_selection": true,
+    // "visual" flashes the pane border and marks the tab; "none" does nothing.
+    "bell": "visual",
+    // null takes the sixteen ANSI colours from the theme; otherwise exactly
+    // sixteen "#rrggbb" strings, which then override any theme.
+    "palette": null,
+    // "block", "bar" or "underline". A program that sets its own shape wins.
+    "cursor": "block"
+  },
+  "viewer": {
+    "font_family": "Lilex",
+    "font_size": 13,
+    "wrap": false
+  },
+  "files": {
+    "icons": true,
+    "show_hidden": true
+  },
+  // Which dock each panel lives in: "left", "right" or "bottom". Moving a
+  // panel from the interface rewrites the user's file, never this one.
+  "docks": {
+    "projects": "left",
+    "files": "left",
+    "git": "right"
+  },
+  "agent": {
+    // When to notify: an agent is "waiting" for an answer, has "done" its
+    // turn (which includes waiting), or "never".
+    "notify": "done"
+  }
+}

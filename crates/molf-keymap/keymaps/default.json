@@ -1,0 +1,88 @@
+// Defaults that are the same on every operating system (K7).
+//
+// Short on purpose: the policy is molf-first — whatever is declared here
+// belongs to the application, terminal or not — so the length of these files is
+// the whole safety mechanism (K5). Every key below is inside a context that has
+// the focus to itself; nothing here can take a key from a program in a pty
+// except the three lines that exist to give keys back to it.
+{
+  "bindings": [
+    {
+      "context": "Terminal",
+      "bindings": {
+        // The widget library binds these three on the window root (focus
+        // navigation, copy). A terminal needs them as bytes, and a binding in
+        // the deeper context wins.
+        "tab": ["terminal::SendKeystroke", "tab"],
+        "shift-tab": ["terminal::SendKeystroke", "shift-tab"],
+        "ctrl-c": ["terminal::SendKeystroke", "ctrl-c"],
+        // Scrollback, as in every terminal on Linux. A program on the
+        // alternate screen that wants shift-pageup is rare enough to pay for it.
+        "shift-pageup": "terminal::ScrollPageUp",
+        "shift-pagedown": "terminal::ScrollPageDown",
+        "shift-home": "terminal::ScrollToTop",
+        "shift-end": "terminal::ScrollToBottom"
+      }
+    },
+    {
+      // The search field above a terminal.
+      "context": "SearchBar",
+      "bindings": {
+        "enter": "terminal::FindNext",
+        "shift-enter": "terminal::FindPrevious",
+        "escape": "terminal::CloseSearch"
+      }
+    },
+    {
+      // The projects list under the keyboard. Plain keys: nothing here reaches
+      // a terminal, the list has the focus.
+      "context": "ProjectsList",
+      "bindings": {
+        "up": "projects::SelectPrevious",
+        "down": "projects::SelectNext",
+        "left": "projects::Collapse",
+        "right": "projects::Expand",
+        "enter": "projects::Activate",
+        "f2": "projects::Rename",
+        "delete": "projects::Close",
+        "escape": "projects::LeaveList"
+      }
+    },
+    {
+      // The Files tree: the same hands as the projects list. On a leaf, left
+      // goes to the parent.
+      "context": "FilesPanel",
+      "bindings": {
+        "up": "files::SelectPrevious",
+        "down": "files::SelectNext",
+        "left": "files::Collapse",
+        "right": "files::Expand",
+        "enter": "files::Open"
+      }
+    },
+    {
+      // The session switcher: Enter goes to the session (the palette's own
+      // binding); with the secondary modifier it brings the session here.
+      "context": "SessionSwitcher",
+      "bindings": {
+        "secondary-enter": "projects::BringSelected"
+      }
+    },
+    {
+      // The new-project dialog: Enter creates. The field lets Enter through
+      // and the dialog would take it as "close"; this binding sits between.
+      "context": "NewProjectDialog",
+      "bindings": {
+        "enter": "projects::ConfirmDialog"
+      }
+    },
+    {
+      // While the keymap window records a keystroke, Escape is the one key
+      // that cannot be recorded.
+      "context": "KeymapWindow",
+      "bindings": {
+        "escape": "keymap::CancelRecording"
+      }
+    }
+  ]
+}

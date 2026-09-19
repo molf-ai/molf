@@ -84,14 +84,14 @@
 
 | область | существенная проверка |
 |---|---|
-| protocol/client | JSON/MessagePack, unknown Request→unsupported, snapshot+cursor, новый run, stale incarnation, bounded queue/resync, atomic paste, InputRejected с корреляцией и без автоматического повтора; все коды PR8 в обеих кодировках |
+| protocol/client | JSON/MessagePack, unknown Request→unsupported, snapshot+cursor, новый run, stale incarnation, объединение обновлений/resync/реальное переполнение, atomic paste, InputRejected с корреляцией и без автоматического повтора; все коды PR8 в обеих кодировках |
 | session/engine | настоящий PTY, C ABI размеров, resize/reflow, IME/press-release, foreground Linux/macOS, exit vs kill, новые чистые режимы после Restart |
 | lifecycle/state | конкурентный startup GUI/daemon; status не стартует; GUI crash сохраняет PTY; daemon crash не объявляет старый процесс живым; Shutdown не restart |
 | terminal history | marker только в stdout/input не появляется в state/windows/log/temp/backup; закрытие вкладки/последнего окна/Quit/GUI crash сохраняет scrollback в живом демоне; daemon restart теряет вывод, но сохраняет метаданные (D62) |
 | disk | atomic write метаданных/раскладки; сбой каждого шага, ENOSPC/permission, corrupt/newer schema, last-valid и явная ошибка |
 | projects/adapters | ручной дом, nested/worktrees, поздний hook, no-hooks unknown, Codex/Claude real-CLI отдельно от подменного агента |
 | Git | literal pathspec, unborn/detached/conflicts/rename/non-UTF8, stale diff/index/HEAD, external mutation при скрытой Git-панели и открытом diff, hooks/signing, unknown outcome без повторного commit |
-| watcher (D64) | работа без агента/hooks; burst, событие во время запроса, установка/new directory/atomic-save, потерянное событие, overflow и лимит watches; fallback и восстановление; одинаковый status при разном тексте; общие подписки двух окон, последняя отписка, late result; no-optional-locks без цикла самообновления |
+| watcher (D64) | работа без агента/hooks; burst, событие во время запроса, установка/new directory/atomic-save, потерянное событие, overflow и системный лимит watches; fallback и восстановление; одинаковый status при разном тексте; общие подписки двух окон, последняя отписка, late result; no-optional-locks без цикла самообновления |
 | files (D63) | дерево вне Git, неизменённый файл, иконки/fallback, клавиатура, скрытие/перенос, восстановление, большая папка/порции, поздний ответ после смены root, symlink/отказ доступа, снятие подписок; V11–V13 |
 | viewing | отсутствующий/удалённый файл, atomic-save/rename, reverse-order reads, неверная кодировка/бинарный/большой файл, дифы index/HEAD, синтаксис fallback, Markdown без сетевых эффектов |
 | settings/keymap | daemon ownership, expected revision, watch rename/delete, CST comments, last-valid, обе платформы, null/reset, фокус Viewer vs Terminal |
@@ -109,8 +109,8 @@
 (Codex, Claude Code, build, shell, 2 idle), scrollback 10 000 строк; проект
 с двумя соседними репозиториями и одним вложенным, один активный status;
 файл до 1 МиБ/диф 5 000 строк. Это выбранная фикстура, не данные пользователя.
-Стресс отдельно: 20 сессий, 4 непрерывно выводят, изменяемый файл до лимита V9,
-частые atomic-save и одновременно ввод/перенос вкладки. X11 — функциональный
+Стресс отдельно: 20 сессий, 4 непрерывно выводят, изменяемые файлы
+возрастающего размера, включая больше прежних 4 МиБ, частые atomic-save и одновременно ввод/перенос вкладки. X11 — функциональный
 прогон, macOS — сборка/слой 1; интерактивную плавность меряем на живом GPU.
 
 Измерять cold/warm startup, p50/p95/max ввода и переключения, GUI frame time,
@@ -129,7 +129,9 @@ seq и 18–21 КБ repaint — базисы конкретных спайков
 фиксированной машине сохраняется baseline с версиями и распределением;
 регрессии сравниваются там, шумный общий CI не падает по произвольным миллисекундам.
 Никакого обещания «0 мс стоимости доступности» или универсальных 4 КБ на кадр.
-Пороговые лимиты документов V9 проверяются здесь до закрепления.
+Проверяется поведение V9 без предварительных квот. Новое ограничение по A20
+должно сопровождаться воспроизводящим проблему опытом и проверкой поведения
+на границе; произвольный порог не подменяет устранение причины.
 
 ## Сценарии приёмки
 

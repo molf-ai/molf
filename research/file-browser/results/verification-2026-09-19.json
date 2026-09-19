@@ -1,0 +1,52 @@
+{
+  "date": "2026-09-19",
+  "platform": "Linux 7.2.6 x86_64; AMD Ryzen 9 7900X; Xvfb 1280x900",
+  "rust_tests": {
+    "passed": 22,
+    "failed": 0
+  },
+  "clippy": "passed with -D warnings after fixes",
+  "rustfmt": "passed",
+  "source_sha256": {
+    "flake.lock": "0cbba850ef857194a782f0e816f28674da9409769a3a27de36e370216f31b61d",
+    "flake.nix": "a2e94ad5f0f2373a17f7c712406649ba70cb76a3f6a34be29fb487608d6fd24f",
+    "rust-toolchain.toml": "55e2d9a2b01610054e4818d33311769411136546613ba6b0708b032a0e646e1f",
+    "spike/Cargo.lock": "1eb49174c83f118907d00f6b759da64d7d8890188c264c0063991b6c7c46e02c",
+    "spike/Cargo.toml": "1ecc3f94985a67b0974ecf7e7fae22d93376c74ba8feb66a20aa1f2fe18ad42c",
+    "spike/build_vt.sh": "ae4066eab02191e342952e0a975f68518d56c101a26b9b92d7f3b884d738a97e",
+    "spike/crates/ghostty-vt/src/lib.rs": "e510364d90b355f13175a4555d186cbc7c4694b8c2bfd01b67398a46d1562511",
+    "spike/crates/ghostty-vt/tests/keys.rs": "474acb7e5de0560cbc8740e76b1b1b8cc774ea919ad91b5c6789cb75dc7415ad",
+    "spike/crates/session/src/lib.rs": "2f6527d2c4f52ef774fabcfc38116dec28ba5f76283ba5928ee6d62d16c23a8f",
+    "spike/examples/measure.rs": "b3c1f4771d7dc9bde0cdabdd9efc560a9a49ea52ad1bcfdeb6c16419d56812af",
+    "spike/i18n/en/molf_files_spike.ftl": "838cf1d2f71cb73c69305d243a758dc25bf7c213c7a5fd638d936d9e45c9c717",
+    "spike/scripts/live.py": "78b6a8019d05403fc26ec51c05e32976974d351c2e5168f97ae48dedbf57de9c",
+    "spike/src/fonts.rs": "69a15ac19b16fc8867f75fe9a448b25777cba6cd34be4fa0dced208dac621c13",
+    "spike/src/fs.rs": "b16cd2308116ac564bfb275d7d9eee17682f5bdfb77f57a89482ceee38aef40d",
+    "spike/src/gui.rs": "2bdfe494ed3ecdcf0074a645111a9af7f325fccec889f3a8932e50a5e3425c1a",
+    "spike/src/i18n.rs": "dfcd543193dba6da6a934acf67675f5bbff4a7e5d0da2328de66e18603ccc931",
+    "spike/src/keys.rs": "9de1eaa9d29656b1bf7ad0ddb5dfc3a6d3de5cb5fc05f0c1e0ac172c4b284151",
+    "spike/src/lib.rs": "3c9a2c0d94b38761be98d8b1e8066d808896fd1f74aa2a2675d9542b23e39a53",
+    "spike/src/main.rs": "16dcb8caf1c2071c83be0a618cc4c3970f1528c6b8a9f03693cdf7210da4fd47",
+    "spike/src/model.rs": "46234a1bc7b4c41c3ea5612657e21f7f325e0b9c8ef99b3e04e73eae53cd54c5",
+    "spike/src/state.rs": "200097933bde4dd961938f2aab65c4dd7f06ee2a47653045f5ef0a57761cb46b",
+    "spike/src/terminal.rs": "778cc5140afcc3c93b04571531e9f5b22988ed5e5b0665228226f6d7813feeb0",
+    "spike/src/watch.rs": "a20e07482eb9b11144e81ce86cfaab009189a0cee95cae1d0234922c76c09ad0",
+    "spike/src/wire.rs": "ca4932e27dd1ac23801adf4c97b1897bd2adbc08cc6008912c5f65561853b967",
+    "spike/tests/catalogue.rs": "f2f68fa3d64c7e4c05dcb116eedd12d8a8067e2da00c5866a97b3a4ba18ddad4",
+    "spike/tests/daemon.rs": "9c589234b2e200f6501e57b4356fd82471e0d57441809147dadbb87099daea1c",
+    "spike/tests/service.rs": "13ae41907d8fdb99856364bac9c75bd8877bf8b0a2396808c38ae0e3aa6266c9",
+    "spike/tests/state.rs": "27d106f59c8f7efb89107100474518b075a203c2b5e75fd72ef3542c5d66a633"
+  },
+  "live_checks": [
+    "tree",
+    "file",
+    "repeat-open",
+    "read-only",
+    "hidden-reload",
+    "keyboard-nested",
+    "split",
+    "terminal",
+    "metadata-only",
+    "kill-restore-missing"
+  ]
+}

@@ -1,0 +1,46 @@
+[package]
+name = "molf-files-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = []
+gui = ["dep:gpui", "dep:gpui_platform", "dep:gpui-component", "dep:gpui-component-assets", "dep:i18n-embed", "dep:i18n-embed-fl", "dep:rust-embed", "dep:once_cell", "dep:futures", "dep:molf-session"]
+
+[dependencies]
+molf-session = { path = "crates/session", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+notify = "8"
+gpui = { version = "0.2.2", git = "https://github.com/zed-industries/zed", optional = true }
+gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"], optional = true }
+gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "14ba7869c9adb3c0684b604f1d1394858a98de2b", optional = true }
+gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "14ba7869c9adb3c0684b604f1d1394858a98de2b", optional = true }
+i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"], optional = true }
+i18n-embed-fl = { version = "0.10", optional = true }
+rust-embed = { version = "8", optional = true }
+once_cell = { version = "1", optional = true }
+futures = { version = "0.3", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+fluent-syntax = "0.12"
+
+[profile.release]
+debug = 1
+
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["."]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+ghostty-vt = { path = "crates/ghostty-vt" }
+libc = "0.2"

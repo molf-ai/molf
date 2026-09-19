@@ -1,0 +1,9 @@
+[package]
+name = "molf-session"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ghostty-vt.workspace = true
+libc.workspace = true

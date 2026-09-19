@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+# GPUI has no `rev` on purpose (A10): the commit is held by Cargo.lock, and the
+# spelling must match gpui-component's own — two spellings of one repository are
+# two sources to cargo, and two sources are two copies of GPUI that share no type.
+gpui = { version = "0.2.2", git = "https://github.com/zed-industries/zed" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "14ba7869c9adb3c0684b604f1d1394858a98de2b" }
+gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "14ba7869c9adb3c0684b604f1d1394858a98de2b" }
+
+ghostty-vt = { path = "crates/ghostty-vt" }
+molf-session = { path = "crates/molf-session" }
+molf-proto = { path = "crates/molf-proto" }
+molf-model = { path = "crates/molf-model" }
+molf-settings = { path = "crates/molf-settings" }
+molf-keymap = { path = "crates/molf-keymap" }
+molf-client = { path = "crates/molf-client" }
+molf-daemon = { path = "crates/molf-daemon" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rmp-serde = "1.3"
+serde_bytes = "0.11"
+schemars = "1"
+jsonc-parser = { version = "0.33", features = ["serde", "serde_json", "cst"] }
+serde_path_to_error = "0.1"
+notify = "8"
+notify-debouncer-full = "0.7"
+futures = "0.3"
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+anyhow = "1"
+libc = "0.2"
+
+[profile.dev.package.gpui]
+opt-level = 3
+[profile.dev.package.gpui_platform]
+opt-level = 3
+
+[profile.release]
+# A stack in the daemon's log is worth the bytes (A16).
+debug = 1

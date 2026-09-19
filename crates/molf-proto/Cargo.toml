@@ -1,0 +1,22 @@
+[package]
+name = "molf-proto"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The protocol and nothing else: no pty, no engine, no window. A browser
+# client is written against this crate's documentation, not against its code,
+# so anything platform-shaped that leaks in here is a bug.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rmp-serde.workspace = true
+serde_bytes.workspace = true
+tungstenite.workspace = true
+# The schema is printed by the binary, not kept beside it: herdr's trick, and
+# the reason is that a schema in a file drifts from the build while one the
+# build prints cannot. A client written in something other than Rust reads it.
+schemars.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

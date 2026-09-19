@@ -9,3 +9,15 @@ publish.workspace = true
 [[bin]]
 name = "molf-hook"
 path = "src/main.rs"
+
+# Tests only, and the reason they live here rather than in `molf-agents`: cargo
+# hands the path of a built binary (`CARGO_BIN_EXE_molf-hook`) to the tests of
+# the package that owns it. The end-to-end path — shim, generated hooks, this
+# binary, the socket — can only be driven from where the binary is.
+[dev-dependencies]
+molf-agents = { path = "../molf-agents" }
+serde_json = "1"
+tempfile = "3"
+# What Codex itself parses `-c` values with; the tests read the generated
+# overrides the way the CLI will.
+toml = "0.9"

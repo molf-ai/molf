@@ -1,0 +1,17 @@
+[package]
+name = "molf-agents"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# DM15: the built-in adapters for Claude Code and Codex — the shims that attach
+# molf's hooks to one run of a CLI, and the socket their hooks report to.
+# Knows nothing about sessions, the map or the protocol: it hands the daemon
+# addressed signals and the daemon decides what they mean.
+[dependencies]
+serde_json = "1"
+# poll(2): one thread over many hook connections, see `listen`.
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

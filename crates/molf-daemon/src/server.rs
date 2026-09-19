@@ -258,6 +258,13 @@ impl Connection {
         let Some(session) = entry.live().filter(|s| s.is_alive()) else {
             return self.outbox.update(reject(CallError::failed("the process has ended")));
         };
+        let answers = matches!(
+            &input.3,
+            InputEvent::Key(key) if key.action != molf_proto::KeyAction::Release
+        ) || matches!(&input.3, InputEvent::Text { .. } | InputEvent::Paste { .. });
+        if answers {
+            self.hub.typed_into(&entry);
+        }
         let outcome = match input.3 {
             InputEvent::Key(key) => session.input_key(&molf_session::Key {
                 key: key.key,

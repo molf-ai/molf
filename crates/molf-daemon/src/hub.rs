@@ -925,6 +925,27 @@ impl Hub {
         }
     }
 
+    /// The person typed into the session. Neither CLI says anything between a
+    /// permission being granted and the tool finishing, so an answer typed at
+    /// a waiting agent is what ends "waiting" (DM15).
+    pub fn typed_into(&self, entry: &Arc<Entry>) {
+        let changed = {
+            let mut meta = entry.meta.lock().unwrap();
+            match meta.agent.as_mut() {
+                Some(agent) if agent.state == AgentState::Waiting => {
+                    agent.state = AgentState::Working;
+                    agent.what = None;
+                    agent.seen = true;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if changed {
+            self.changed(entry);
+        }
+    }
+
     /// One hook of an agent adapter, already translated into our terms.
     pub fn agent_event(self: &Arc<Self>, event: molf_agents::HookEvent) {
         use molf_agents::Signal;

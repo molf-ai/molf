@@ -9,7 +9,7 @@
 use gpui::{App, SharedString, WindowAppearance};
 use gpui_component::{Theme, ThemeMode, ThemeRegistry};
 
-use crate::config::{AppearanceSettings, ThemeChoice};
+use molf_settings::gui::{Appearance, Mode};
 
 /// Every theme file from gpui-component, verbatim (see `themes/NOTICE`).
 const EMBEDDED: &[(&str, &str)] = &[
@@ -53,7 +53,7 @@ pub fn available(cx: &App) -> Vec<(SharedString, ThemeMode)> {
 
 /// Install the two named themes and pick the mode. Fonts are ours on top of
 /// any theme: the families travel inside the binary (D2).
-pub fn apply(settings: &AppearanceSettings, appearance: WindowAppearance, cx: &mut App) {
+pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) {
     let (light, dark) = {
         let registry = ThemeRegistry::global(cx);
         let light = registry.themes().get(settings.light.as_str()).cloned().unwrap_or_else(|| registry.default_light_theme().clone());
@@ -64,9 +64,9 @@ pub fn apply(settings: &AppearanceSettings, appearance: WindowAppearance, cx: &m
     theme.light_theme = light;
     theme.dark_theme = dark;
     let mode = match settings.mode {
-        ThemeChoice::System => ThemeMode::from(appearance),
-        ThemeChoice::Light => ThemeMode::Light,
-        ThemeChoice::Dark => ThemeMode::Dark,
+        Mode::System => ThemeMode::from(appearance),
+        Mode::Light => ThemeMode::Light,
+        Mode::Dark => ThemeMode::Dark,
     };
     Theme::change(mode, None, cx);
     let theme = Theme::global_mut(cx);
@@ -75,10 +75,3 @@ pub fn apply(settings: &AppearanceSettings, appearance: WindowAppearance, cx: &m
     Theme::sync_base(cx);
 }
 
-pub fn mode_name(mode: ThemeChoice) -> &'static str {
-    match mode {
-        ThemeChoice::System => "system",
-        ThemeChoice::Light => "light",
-        ThemeChoice::Dark => "dark",
-    }
-}

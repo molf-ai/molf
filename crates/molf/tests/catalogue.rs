@@ -53,17 +53,23 @@ fn rust_sources(dir: &Path, out: &mut Vec<String>) {
     }
 }
 
+/// Keys the code shows: every literal handed to `t!`, however the call is
+/// wrapped across lines, plus the command labels the registry names (K10) —
+/// those are shown through `i18n::label`, by a key that is data, so the gate
+/// is the only thing that can vouch for them.
 fn keys_used() -> Vec<String> {
     let mut sources = Vec::new();
     rust_sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut sources);
-    let mut used = Vec::new();
+    let mut used: Vec<String> = molf_keymap::registry::label_keys().into_iter().map(str::to_string).collect();
     for text in sources {
         let mut rest = text.as_str();
-        while let Some(start) = rest.find("t!(\"") {
-            rest = &rest[start + 4..];
-            if let Some(end) = rest.find('"') {
-                used.push(rest[..end].to_string());
-                rest = &rest[end..];
+        while let Some(start) = rest.find("t!(") {
+            rest = &rest[start + 3..];
+            let trimmed = rest.trim_start();
+            if let Some(literal) = trimmed.strip_prefix('"')
+                && let Some(end) = literal.find('"')
+            {
+                used.push(literal[..end].to_string());
             }
         }
     }
@@ -72,10 +78,48 @@ fn keys_used() -> Vec<String> {
     used
 }
 
+fn english() -> BTreeMap<String, Vec<String>> {
+    messages(&Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n/en/molf.ftl"))
+}
+
 #[test]
 fn every_message_in_the_catalogue_is_shown_by_the_code() {
-    let english = messages(&Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n/en/molf.ftl"));
+    let english = english();
     let used = keys_used();
     let dead: Vec<&String> = english.keys().filter(|key| !used.contains(key)).collect();
     assert!(dead.is_empty(), "in the catalogue but never shown: {dead:?}");
+}
+
+/// `fl!` checks literals at compile time; a command's label is named by the
+/// registry, so this is where a missing one is caught.
+#[test]
+fn every_command_label_the_registry_names_has_a_message() {
+    let english = english();
+    let missing: Vec<&str> = molf_keymap::registry::label_keys().into_iter().filter(|key| !english.contains_key(*key)).collect();
+    assert!(missing.is_empty(), "commands without a label in the catalogue: {missing:?}");
+}
+
+/// A translation may lag behind English (what is missing falls back, phrase by
+/// phrase), but it may not keep a message English no longer has, and it may
+/// not substitute other variables than English does (L6).
+#[test]
+fn translations_follow_the_english_catalogue() {
+    let english = english();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n");
+    for entry in fs::read_dir(&root).expect("i18n").flatten() {
+        let language = entry.file_name().to_string_lossy().into_owned();
+        let file = entry.path().join("molf.ftl");
+        if language == "en" || !file.is_file() {
+            continue;
+        }
+        let translated = messages(&file);
+        let orphans: Vec<&String> = translated.keys().filter(|key| !english.contains_key(*key)).collect();
+        assert!(orphans.is_empty(), "{language}: translations of messages that are gone: {orphans:?}");
+        for (key, variables) in &translated {
+            assert_eq!(variables, &english[key], "{language}: `{key}` substitutes other variables than English");
+        }
+        let untranslated = english.keys().filter(|key| !translated.contains_key(*key)).count();
+        // A report, not a failure.
+        println!("{language}: {untranslated} of {} messages fall back to English", english.len());
+    }
 }

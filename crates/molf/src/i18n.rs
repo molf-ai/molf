@@ -21,11 +21,28 @@ pub static LOADER: Lazy<FluentLanguageLoader> = Lazy::new(|| {
 
 /// Pick the language the system asks for, once, before the window opens.
 pub fn follow_system_language() {
-    let requested = DesktopLanguageRequester::requested_languages();
+    select("system");
+}
+
+/// `appearance.language`: `"system"` or a BCP-47 tag (L2). What is not
+/// translated falls back to English phrase by phrase, never to a key.
+pub fn select(language: &str) {
+    let requested = match language.parse::<unic_langid::LanguageIdentifier>() {
+        Ok(tag) if language != "system" => vec![tag],
+        _ => DesktopLanguageRequester::requested_languages(),
+    };
     let _ = i18n_embed::select(&*LOADER, &Catalogues, &requested);
     // Selecting rebuilds the bundles and turns bidi isolation back on: it has
-    // to be switched off again after every `select` (research/i18n).
+    // to be switched off again after every `select`, or substitutions grow
+    // invisible U+2068/U+2069 that end up in the clipboard and in tests.
     LOADER.set_use_isolating(false);
+}
+
+/// A message by a key that is not a literal: a command's label comes from the
+/// registry, where it is declared next to the command (K10). The catalogue
+/// gate checks that every such key exists, since `fl!` cannot.
+pub fn label(key: &str) -> String {
+    LOADER.get(key)
 }
 
 /// The one way to name a string. A typo in the key is a compile error.

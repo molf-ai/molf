@@ -1,0 +1,19 @@
+[package]
+name = "live"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Outside `default-members` on purpose (TS2): `#[ignore]` would keep these
+# tests from running but not from *building*, and the quick loop would pay for
+# zbus and atspi every time nobody asked for them. Run with `cargo xtask live`.
+
+[lib]
+name = "live"
+path = "src/lib.rs"
+
+[dependencies]
+# One API over AT-SPI and AXUIElement, with Playwright-like selectors and a
+# tree dump in every failure.
+xa11y = "0.13"
+libc.workspace = true

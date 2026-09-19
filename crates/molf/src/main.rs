@@ -1,113 +1,81 @@
-//! molf, assembled, on a daemon: the window from `research/assembly` with its
-//! sessions moved out of the process.
+//! molf: one executable, three roles (A1).
 //!
-//!   molf-window [--daemon] [--cwd DIR] [--config-dir DIR] [--state-dir DIR]
-//!               [--fresh] [--json]
+//!   molf [DIR] | molf --cwd DIR     the window: connect to the daemon (start
+//!                                   one if none answers), restore the windows,
+//!                                   and with DIR open one more in that folder
+//!   molf --daemon                   the service that owns the sessions
+//!   molf status|list|spawn|stop|schema
+//!                                   the command line (DM22)
 //!
-//! `--daemon` is the same executable in its other role, which is what the
-//! window spawns when nothing answers on the socket. Everything else is a
-//! window: it connects, adopts whatever sessions the daemon already has, and
-//! starts one only if there are none.
+//! Every role takes `--config-dir`, `--state-dir` and `--runtime-dir` (A9), so
+//! a test or a portable install never touches the person's own files.
 //!
-//! Environment:
-//!   MOLF_QUIT_MS=<ms>   quit after N milliseconds (screenshots, measurements)
-//!   MOLF_TRACE=1        print what the background does and what it costs
+//! Environment (diagnostics only):
+//!   MOLF_QUIT_MS=<ms>   close the window after N milliseconds (scenarios)
+//!   MOLF_A11Y_READY=1   set by `cargo xtask live`: the accessibility bus is up
 
-mod actions;
-mod agent;
-mod config;
+mod cli;
+mod errors;
 mod fonts;
-mod git;
+mod gui;
 mod i18n;
-mod keys;
-mod names;
-mod panels;
-mod panels_registry;
-mod terminal_view;
 mod themes;
-mod window_view;
-mod workspace;
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
-use gpui::{App, AppContext as _};
-use molf_client::Client;
-use molf_proto::Encoding;
+use molf_settings::paths::Dirs;
 
-use config::Paths;
-use workspace::{Workspace, WorkspaceHandle};
+/// Flags that take a value, so that the value is not mistaken for DIR.
+const VALUE_FLAGS: &[&str] = &["--cwd", "--config-dir", "--state-dir", "--runtime-dir", "--project"];
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("--daemon") {
-        if let Err(error) = molf_daemon::run() {
+    let dirs = Dirs::resolve(&args);
+
+    if args.iter().any(|a| a == "--daemon") {
+        if let Err(error) = molf_daemon::run(dirs) {
             eprintln!("daemon: {error}");
+            std::process::exit(1);
         }
         return;
     }
+
+    i18n::follow_system_language();
+    let first = positional(&args);
+    if let Some(command) = first.as_deref().filter(|word| cli::COMMANDS.contains(word)) {
+        std::process::exit(cli::run(command, &args, &dirs));
+    }
+
+    // `molf DIR` and `molf --cwd DIR` mean the same. A path that does not
+    // resolve is an error here and now — never a window in the home folder
+    // under another name (A1).
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
-    let paths = Paths::from_args(&args);
-    let fresh = args.iter().any(|a| a == "--fresh");
-    // Canonical, because the folder's last component becomes the session's
-    // default name, and `..` has no name.
-    let cwd = value("--cwd")
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_dir().ok())
-        .and_then(|dir| std::fs::canonicalize(&dir).ok().or(Some(dir)))
-        .unwrap_or_else(workspace::home_dir);
-    let quit_after: Option<u64> = std::env::var("MOLF_QUIT_MS").ok().and_then(|v| v.parse().ok());
-
-    // The daemon first: without one there is nowhere for a session to live,
-    // and a window that opened anyway would be a window that lies.
-    let encoding =
-        if args.iter().any(|a| a == "--json") { Encoding::Json } else { Encoding::MessagePack };
-    let (client, updates) = match Client::open(encoding) {
-        Ok(pair) => pair,
-        Err(error) => {
-            eprintln!("no daemon: {error}");
-            std::process::exit(1);
-        }
+    let cwd = match value("--cwd").or(first) {
+        None => None,
+        Some(typed) => match std::fs::canonicalize(&typed).ok().filter(|dir| dir.is_dir()) {
+            Some(dir) => Some(dir),
+            None => {
+                eprintln!("{}", t!("cli-no-such-folder", path = typed));
+                std::process::exit(2);
+            }
+        },
     };
-    println!(
-        "daemon {} · protocol {} · {} · {}",
-        client.hello.daemon,
-        client.hello.protocol,
-        encoding.name(),
-        client.hello.capabilities.join(" ")
-    );
+    std::process::exit(gui::run(dirs, cwd.map(PathBuf::from), &args));
+}
 
-    gpui_platform::application().with_assets(gpui_component_assets::Assets).run(move |cx: &mut App| {
-        // Before any window: a font that is always there costs nothing to
-        // resolve, and a font that is missing costs a great deal (D2).
-        fonts::register(cx);
-        i18n::follow_system_language();
-        // The widget library first: it installs its own bindings and globals,
-        // and ours go on top.
-        gpui_component::init(cx);
-        themes::init(cx);
-
-        let config = config::load(&paths);
-        let mut problems = config.problems.clone();
-        problems.extend(config::apply_keymap(cx, &paths));
-        for problem in &problems {
-            eprintln!("{problem}");
+/// The first argument that is neither a flag nor a flag's value.
+fn positional(args: &[String]) -> Option<String> {
+    let mut skip = false;
+    for arg in args {
+        if skip {
+            skip = false;
+        } else if VALUE_FLAGS.contains(&arg.as_str()) {
+            skip = true;
+        } else if arg == "--" {
+            return None;
+        } else if !arg.starts_with('-') {
+            return Some(arg.clone());
         }
-        themes::apply(&config.appearance, cx.window_appearance(), cx);
-
-        let workspace =
-            cx.new(|cx| Workspace::new(config, paths.clone(), problems, client, updates, cx));
-        cx.set_global(WorkspaceHandle(workspace.clone()));
-        panels_registry::register(workspace.clone(), cx);
-
-        workspace.update(cx, |ws, cx| ws.bootstrap(cwd, fresh, cx));
-
-        if let Some(ms) = quit_after {
-            let workspace = workspace.clone();
-            cx.spawn(async move |cx| {
-                cx.background_executor().timer(Duration::from_millis(ms)).await;
-                let _ = cx.update(|cx| workspace.update(cx, |ws, cx| ws.quit(cx)));
-            })
-            .detach();
-        }
-    });
+    }
+    None
 }

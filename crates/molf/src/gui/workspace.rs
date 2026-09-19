@@ -654,6 +654,10 @@ impl Workspace {
                         record.handle = Some(handle.into());
                     }
                     ws.retitle(cx);
+                    // A window that exists is part of the layout from this
+                    // moment, not from its first resize: a crash right after a
+                    // tear-off must bring both windows back (W16, W27).
+                    ws.save(cx);
                 }),
                 Err(error) => {
                     eprintln!("window not opened: {error}");

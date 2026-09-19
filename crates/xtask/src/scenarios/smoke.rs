@@ -84,7 +84,9 @@ fn run(stage: &mut Stage) {
 
     stage.key("ctrl-shift-n");
     stage.wait_until("the detached tab has a window of its own", SOON, |stage| stage.windows_of(first).len() == 2);
-    stage.window_named("^molf — 2$", SOON);
+    // The dash is matched loosely: GPUI writes UTF-8 into the legacy WM_NAME,
+    // which xdotool reads as Latin-1, so the em dash is not an em dash there.
+    stage.window_named("^molf .+ 2$", SOON);
     stage.shot("detached");
 
     let layout = stage.dirs().state.join("windows.json");

@@ -183,6 +183,14 @@ impl WindowView {
             }
         });
 
+        // A window nobody has clicked in yet still answers its keys: without a
+        // focused node GPUI dispatches to the root alone, and every command of
+        // the window would be dead until the first click.
+        let this = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let _ = this.update(cx, |view, cx| view.focus_active_tab(window, cx));
+        });
+
         Self {
             id,
             workspace,

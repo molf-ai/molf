@@ -22,7 +22,7 @@
           pkg-config cmake gcc jq git
           zig_0_16                       # libghostty-vt is built by build.rs (A11)
           at-spi2-core dbus xvfb         # live tests: bus, registry, display
-          xdotool imagemagick            # synthetic input and screenshots
+          xdotool imagemagick xclip      # synthetic input, screenshots, the clipboard
           hyperfine
         ];
       in {

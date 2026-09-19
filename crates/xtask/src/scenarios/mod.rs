@@ -10,6 +10,7 @@
 mod planned;
 mod selftest;
 mod smoke;
+mod terminal;
 mod window;
 
 use crate::scenario::Stage;
@@ -40,7 +41,7 @@ pub const ALL: &[Scenario] = &[
     window::SCENARIO,
     planned::TRAFFIC,
     planned::MEASURE,
-    planned::TERMINAL,
+    terminal::SCENARIO,
     planned::KEYS,
     planned::VIEWING,
     planned::SETTINGS,

@@ -12,6 +12,10 @@ path = "src/main.rs"
 anyhow.workspace = true
 # Process groups and signals: whatever a task starts must die with it (TS3).
 libc.workspace = true
+# A scenario reads a session's screen the way any observer does (DM10): over
+# the protocol, touching neither its size nor its scroll position.
+molf-client.workspace = true
+molf-proto.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The accessibility flags are two D-Bus property writes; with zbus there is no

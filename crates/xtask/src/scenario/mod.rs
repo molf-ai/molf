@@ -21,6 +21,7 @@
 // expectation fails and goes away with it.
 #![expect(dead_code, reason = "helpers for scenarios that are registered and not written yet")]
 
+mod observe;
 mod journal;
 mod keys;
 
@@ -420,6 +421,25 @@ impl Stage {
     /// The daemon serving this run's runtime directory, found by its command
     /// line: it detaches from the window that starts it, so it is nobody's
     /// child.
+    /// What a session shows right now, as text, read over the protocol as an
+    /// observer: the screen of the person is neither resized nor scrolled by
+    /// looking at it (DM10). `None` when there is no daemon or no such session.
+    pub fn screen(&mut self, ordinal: u32) -> Option<String> {
+        observe::screen(&self.dirs.runtime.join("daemon.sock"), ordinal)
+    }
+
+    /// Waits for text to be on a session's screen.
+    pub fn wait_for_screen(&mut self, label: &str, ordinal: u32, needle: &str, within: Duration) -> bool {
+        let needle = needle.to_string();
+        self.wait_until(label, within, move |stage| stage.screen(ordinal).is_some_and(|text| text.contains(&needle)))
+    }
+
+    /// The daemon's list as the protocol gives it, for what `molf list` does
+    /// not print (the live folder of a session, its agent's state).
+    pub fn session_infos(&mut self) -> Vec<molf_proto::SessionInfo> {
+        observe::sessions(&self.dirs.runtime.join("daemon.sock"))
+    }
+
     pub fn daemon_pid(&self) -> Option<u32> {
         let runtime = &self.dirs.runtime;
         procs::processes(|args| {
@@ -610,6 +630,31 @@ impl Stage {
 
     /// The whole display into `OUT/NN-label.png`. One step — "screenshots
     /// were saved" is an assertion like any other.
+    /// Puts text on the X clipboard the way another application would, with
+    /// `xclip` if the environment has it and `xsel` otherwise.
+    pub fn set_clipboard(&mut self, text: &str) -> bool {
+        use std::io::Write as _;
+        for (program, args) in [("xclip", vec!["-selection", "clipboard"]), ("xsel", vec!["--clipboard", "--input"])] {
+            let child = std::process::Command::new(program)
+                .args(&args)
+                .env("DISPLAY", &self.environment.display.name)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            if let Ok(mut child) = child {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                // xclip stays behind to own the selection; it is not waited for.
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                self.note(&format!("clipboard set through {program}"));
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn shot(&mut self, label: &str) -> Option<PathBuf> {
         self.shots += 1;
         let file = format!("{:02}-{label}.png", self.shots);

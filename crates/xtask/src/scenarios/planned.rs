@@ -120,24 +120,6 @@ pub const MEASURE: Scenario = planned(
     ],
 );
 
-pub const TERMINAL: Scenario = planned(
-    "terminal",
-    "new",
-    "selection, paste, search, a link, shell integration",
-    "terminal.md acceptance 3–7",
-    &[
-        "launch with /bin/sh pinned; `echo alpha beta gamma`",
-        "double-click `beta` (point from the window's geometry), ctrl-shift-c, ctrl-shift-v → the prompt holds `beta` → screenshot",
-        "paste three lines → the confirmation appears → screenshot; enter accepts",
-        "`seq 1 2000`; ctrl-shift-f, type `1234`, → the match is on screen and highlighted → screenshot; enter, escape",
-        "`echo https://example.com`; ctrl + hover underlines it → screenshot (the click's browser is not asserted)",
-        "OSC 8 link by printf → same",
-        "relaunch with the default shell and integration on: `cd /tmp` → the list row shows /tmp within 500 ms → screenshot",
-        "with `terminal.shell_integration: false`: the same within 4 s, read from /proc",
-        "the marked output of every step is in no file the application wrote (D62)",
-    ],
-);
-
 pub const KEYS: Scenario = planned(
     "keys",
     "new",

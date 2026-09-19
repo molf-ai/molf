@@ -72,8 +72,24 @@ pub struct MapChanged;
 /// Something for the status bar to say.
 pub struct Notice(pub String);
 
+/// `daemon.json` changed; the Settings tab re-reads it.
+pub struct DaemonSettingsChanged;
+
 pub enum TabContent {
     Terminal(Entity<TerminalView>),
+    /// A file, a diff or Markdown: one read-only viewer for all three (V1).
+    Document(Entity<super::viewer::DocumentView>),
+    Settings(Entity<super::settings_tab::SettingsTab>),
+    Keymap(Entity<super::keymap_tab::KeymapTab>),
+}
+
+impl TabContent {
+    pub fn terminal(&self) -> Option<&Entity<TerminalView>> {
+        match self {
+            TabContent::Terminal(view) => Some(view),
+            _ => None,
+        }
+    }
 }
 
 pub struct Tab {
@@ -150,6 +166,13 @@ pub struct Workspace {
     pub recent: Vec<SessionId>,
     pub problems: Vec<String>,
     dir_watches: HashMap<(PathBuf, PathBuf), usize>,
+    /// Open documents by the id the daemon knows them under, so an update
+    /// finds its viewer and a late one finds nobody (V3).
+    pub documents: HashMap<u64, WeakEntity<super::viewer::DocumentView>>,
+    next_document: u64,
+    deferred_documents: Vec<(TabId, TabAddress, WindowId)>,
+    pub keymap: molf_keymap::Keymap,
+    pub daemon_settings: Option<molf_proto::DaemonSettingsSnapshot>,
     saved: Option<WindowsState>,
     writer: Writer,
     next_tab: u64,
@@ -164,9 +187,10 @@ pub struct Workspace {
 
 impl EventEmitter<MapChanged> for Workspace {}
 impl EventEmitter<Notice> for Workspace {}
+impl EventEmitter<DaemonSettingsChanged> for Workspace {}
 
 impl Workspace {
-    pub fn new(dirs: Dirs, settings: Store<GuiSettings>, launch_cwd: Option<PathBuf>, json: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(dirs: Dirs, settings: Store<GuiSettings>, keymap: molf_keymap::Keymap, launch_cwd: Option<PathBuf>, json: bool, cx: &mut Context<Self>) -> Self {
         let mut problems = Vec::new();
         let saved = match molf_model::persist::load::<WindowsState>(&dirs.windows_state_file()) {
             Loaded::Ok(state) => Some(state),
@@ -218,6 +242,11 @@ impl Workspace {
             recent: Vec::new(),
             problems,
             dir_watches: HashMap::new(),
+            documents: HashMap::new(),
+            next_document: 1,
+            deferred_documents: Vec::new(),
+            keymap,
+            daemon_settings: None,
             saved,
             next_tab,
             next_window,
@@ -325,8 +354,11 @@ impl Workspace {
     fn on_closed(&mut self, intended: bool, cx: &mut Context<Self>) {
         cx.global_mut::<Daemon>().set(None);
         for tab in self.tabs.values() {
-            let TabContent::Terminal(view) = &tab.content;
-            view.update(cx, |view, cx| view.connection_changed(false, cx));
+            match &tab.content {
+                TabContent::Terminal(view) => view.update(cx, |view, cx| view.connection_changed(false, cx)),
+                TabContent::Document(view) => view.update(cx, |view, cx| view.connection_changed(false, cx)),
+                TabContent::Settings(_) | TabContent::Keymap(_) => {}
+            }
         }
         if self.quitting {
             return;
@@ -373,22 +405,29 @@ impl Workspace {
         }
         let look = self.look(cx);
         for tab in self.tabs.values() {
-            let TabContent::Terminal(view) = &tab.content;
-            let info = tab.session().and_then(|s| self.session(s)).cloned();
-            view.update(cx, |view, cx| {
-                if let Some(info) = info {
-                    view.set_info(info, cx);
+            match &tab.content {
+                TabContent::Terminal(view) => {
+                    let info = tab.session().and_then(|s| self.session(s)).cloned();
+                    view.update(cx, |view, cx| {
+                        if let Some(info) = info {
+                            view.set_info(info, cx);
+                        }
+                        view.set_look(look.clone(), cx);
+                        view.connection_changed(true, cx);
+                    });
                 }
-                view.set_look(look.clone(), cx);
-                view.connection_changed(true, cx);
-            });
+                // Every document is opened again: the ids and revisions of
+                // the old connection mean nothing to a new one (PR16).
+                TabContent::Document(view) => view.update(cx, |view, cx| view.connection_changed(true, cx)),
+                TabContent::Settings(_) | TabContent::Keymap(_) => {}
+            }
         }
     }
 
     fn on_update(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
             Update::Screen { delta } => {
-                if let Some(Tab { content: TabContent::Terminal(view), .. }) = self.tab_of(delta.session) {
+                if let Some(view) = self.tab_of(delta.session).and_then(|t| t.content.terminal()) {
                     view.update(cx, |view, cx| view.apply_delta(&delta, cx));
                 }
             }
@@ -400,7 +439,7 @@ impl Workspace {
                     // repaints neither the list nor the tab (P13).
                     session.title = title.clone();
                 }
-                if let Some(Tab { content: TabContent::Terminal(view), .. }) = self.tab_of(meta.session) {
+                if let Some(view) = self.tab_of(meta.session).and_then(|t| t.content.terminal()) {
                     view.update(cx, |view, cx| view.apply_meta(&meta, cx));
                 }
                 if meta.bell {
@@ -445,7 +484,7 @@ impl Workspace {
             Some(slot) => *slot = session.clone(),
             None => self.sessions.push(session.clone()),
         }
-        if let Some(Tab { content: TabContent::Terminal(view), .. }) = self.tab_of(session.id) {
+        if let Some(view) = self.tab_of(session.id).and_then(|t| t.content.terminal()) {
             view.update(cx, |view, cx| view.set_info(session.clone(), cx));
         }
         super::notify::agent_changed(self, before.as_ref(), &session, cx);
@@ -534,7 +573,16 @@ impl Workspace {
                     self.next_tab = self.next_tab.max(tab.id.0 + 1);
                     // A session the daemon no longer has is not replaced by
                     // another one that happens to look alike (W27).
-                    let TabAddress::Terminal { session } = tab.address else { continue };
+                    let session = match tab.address {
+                        TabAddress::Terminal { session } => session,
+                        // A viewer comes back by its address; what it shows
+                        // is read again from the daemon, and a file that is
+                        // gone shows as missing rather than vanishing (V10).
+                        other => {
+                            self.deferred_documents.push((tab.id, other, id));
+                            continue;
+                        }
+                    };
                     if self.session(session).is_none() || self.by_session.contains_key(&session) {
                         continue;
                     }
@@ -653,6 +701,7 @@ impl Workspace {
                     if let Some(record) = ws.windows.get_mut(&id) {
                         record.handle = Some(handle.into());
                     }
+                    ws.build_deferred_documents(id, cx);
                     ws.retitle(cx);
                     // A window that exists is part of the layout from this
                     // moment, not from its first resize: a crash right after a
@@ -814,11 +863,15 @@ impl Workspace {
     /// never the terminal's title (P13).
     fn describe_tab(&self, id: TabId, cx: &App) -> Option<TabInfo> {
         let tab = self.tabs.get(&id)?;
+        match &tab.content {
+            TabContent::Terminal(_) => {}
+            TabContent::Document(view) => return Some(view.read(cx).describe(cx)),
+            TabContent::Settings(view) => return Some(view.read(cx).describe(cx)),
+            TabContent::Keymap(view) => return Some(view.read(cx).describe(cx)),
+        }
         let session = tab.session().and_then(|s| self.session(s))?;
         let project = session.home.as_ref().and_then(|home| self.project(home.as_path()));
-        let bell = match &tab.content {
-            TabContent::Terminal(view) => view.read(cx).bell,
-        };
+        let bell = tab.content.terminal().is_some_and(|view| view.read(cx).bell);
         let name = if session.name.is_empty() { t!("tab-untitled") } else { session.name.clone() };
         Some(TabInfo {
             label: SharedString::from(name),
@@ -1041,8 +1094,17 @@ impl Workspace {
     fn hide_or_drop(&mut self, tab: TabId, cx: &mut Context<Self>) {
         let Some(entry) = self.tabs.get_mut(&tab) else { return };
         let window = entry.window.take();
-        match &entry.content {
-            TabContent::Terminal(view) => view.update(cx, |view, cx| view.detach(cx)),
+        // A terminal's tab stays, hidden, for as long as its session exists
+        // (D23). Anything else has nothing to stay for once it is out of sight.
+        let keep = match &entry.content {
+            TabContent::Terminal(view) => {
+                view.update(cx, |view, cx| view.detach(cx));
+                true
+            }
+            _ => false,
+        };
+        if !keep {
+            self.forget_tab(tab, cx);
         }
         if let Some(window) = window {
             if let Some(record) = self.windows.get_mut(&window)
@@ -1067,18 +1129,29 @@ impl Workspace {
                 return;
             }
         }
-        let Some(entry) = self.tabs.remove(&tab) else { return };
-        if let Some(session) = entry.session() {
-            self.by_session.remove(&session);
-        }
-        let forgotten = panel_id(&entry.panel, cx);
-        TabRegistry::forget(cx, forgotten);
-        if let Some(window) = entry.window {
+        let window = self.tabs.get(&tab).and_then(|t| t.window);
+        self.forget_tab(tab, cx);
+        if let Some(window) = window {
             self.close_window_if_empty(window, cx);
         }
         cx.emit(MapChanged);
         self.save(cx);
         cx.notify();
+    }
+
+    /// The tab stops existing: its registrations go, and a document tells the
+    /// daemon it is no longer interested (V9).
+    fn forget_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let Some(entry) = self.tabs.remove(&tab) else { return };
+        if let Some(session) = entry.session() {
+            self.by_session.remove(&session);
+        }
+        if let TabContent::Document(view) = &entry.content {
+            let document = view.update(cx, |view, cx| view.close(cx));
+            self.documents.remove(&document);
+        }
+        let forgotten = panel_id(&entry.panel, cx);
+        TabRegistry::forget(cx, forgotten);
     }
 
     /// Carries a tab to another window (W22). The target is made sure of
@@ -1155,11 +1228,15 @@ impl Workspace {
     pub fn settings_changed(&mut self, cx: &mut Context<Self>) {
         let look = self.look(cx);
         for tab in self.tabs.values() {
-            let TabContent::Terminal(view) = &tab.content;
-            view.update(cx, |view, cx| {
-                view.set_look(look.clone(), cx);
-                view.send_colors(cx);
-            });
+            match &tab.content {
+                TabContent::Terminal(view) => view.update(cx, |view, cx| {
+                    view.set_look(look.clone(), cx);
+                    view.send_colors(cx);
+                }),
+                TabContent::Document(view) => view.update(cx, |_, cx| cx.notify()),
+                TabContent::Settings(view) => view.update(cx, |_, cx| cx.notify()),
+                TabContent::Keymap(view) => view.update(cx, |_, cx| cx.notify()),
+            }
         }
         cx.emit(MapChanged);
         cx.notify();
@@ -1268,6 +1345,14 @@ impl Workspace {
 
 // ---------------------------------------------------------------- files and documents
 impl Workspace {
+    /// The daemon's settings moved — by a window's edit or by an editor. Kept
+    /// for the Settings tab, which shows them next to the window's own (S14).
+    pub fn daemon_settings_changed(&mut self, snapshot: molf_proto::DaemonSettingsSnapshot, cx: &mut Context<Self>) {
+        self.daemon_settings = Some(snapshot);
+        cx.emit(DaemonSettingsChanged);
+        cx.notify();
+    }
+
     /// Several windows may have the same folder open; the daemon's watch is
     /// one per client, so the count is kept here (V12).
     pub fn watch_directory(&mut self, root: &Path, folder: &Path, cx: &mut Context<Self>) {
@@ -1293,8 +1378,92 @@ impl Workspace {
         }
     }
 
-    /// Opens a file, a diff or a settings page as an ordinary tab (V2). The
-    /// same address again activates the tab that is there; `split` asks for a
-    /// second showing beside it (V11).
-    pub fn open_document(&mut self, _window: WindowId, _address: TabAddress, _split: bool, _cx: &mut Context<Self>) {}
+    /// A fresh id for a document, unique within this connection's lifetime.
+    pub fn next_document_id(&mut self) -> u64 {
+        let id = self.next_document;
+        self.next_document += 1;
+        id
+    }
+
+    /// Opens a file, a diff, Settings or Keyboard shortcuts as an ordinary tab
+    /// (V2): its own TabId, the same split, move, close and restore as a
+    /// terminal. The same address again activates the tab that is already
+    /// there in this window; `split` asks for a second showing beside it (V11).
+    pub fn open_document(&mut self, window: WindowId, address: TabAddress, split: bool, cx: &mut Context<Self>) {
+        if !self.windows.contains_key(&window) {
+            return;
+        }
+        if !split
+            && let Some(existing) = self.tabs.values().find(|t| t.window == Some(window) && t.address.same_target(&address)).map(|t| t.id)
+        {
+            return self.activate_tab(existing, cx);
+        }
+        let beside = self.windows.get(&window).and_then(|r| r.active_tab);
+        let id = TabId(self.next_tab);
+        self.next_tab += 1;
+        self.make_document_tab(id, address, window, cx);
+        let split = split.then_some(()).and(beside).map(|beside| SplitFrom { beside, placement: gpui_component::Placement::Right });
+        self.place_tab(id, window, split, cx);
+    }
+
+    /// Builds the tab and its panel; the view itself needs a window, so it is
+    /// made inside the window it is for.
+    fn make_document_tab(&mut self, id: TabId, address: TabAddress, window: WindowId, cx: &mut Context<Self>) {
+        let Some(handle) = self.windows.get(&window).and_then(|r| r.handle) else {
+            // The window is still being built (a restore): the tab is made
+            // once it exists.
+            self.deferred_documents.push((id, address, window));
+            return;
+        };
+        let workspace = cx.entity();
+        let document = self.next_document_id();
+        let built = handle.update(cx, |_, win, cx| {
+            let (content, focus) = match &address {
+                TabAddress::Settings => {
+                    let view = cx.new(|cx| super::settings_tab::SettingsTab::new(workspace.clone(), win, cx));
+                    let focus = view.focus_handle(cx);
+                    (TabContent::Settings(view), focus)
+                }
+                TabAddress::Keymap => {
+                    let view = cx.new(|cx| super::keymap_tab::KeymapTab::new(workspace.clone(), win, cx));
+                    let focus = view.focus_handle(cx);
+                    (TabContent::Keymap(view), focus)
+                }
+                _ => {
+                    let view = cx.new(|cx| super::viewer::DocumentView::new(workspace.clone(), window, id, document, address.clone(), win, cx));
+                    let focus = view.focus_handle(cx);
+                    (TabContent::Document(view), focus)
+                }
+            };
+            (content, focus)
+        });
+        let Ok((content, focus)) = built else { return };
+        let any: AnyView = match &content {
+            TabContent::Terminal(view) => view.clone().into(),
+            TabContent::Document(view) => view.clone().into(),
+            TabContent::Settings(view) => view.clone().into(),
+            TabContent::Keymap(view) => view.clone().into(),
+        };
+        if let TabContent::Document(view) = &content {
+            self.documents.insert(document, view.downgrade());
+        }
+        let workspace = cx.entity();
+        let panel = cx.new(|_| TabPanel::new(id, window, any, focus, workspace));
+        let weak = cx.weak_entity();
+        let registered = panel_id(&panel, cx);
+        TabRegistry::register(cx, registered, move |cx| weak.upgrade().and_then(|ws| ws.read(cx).describe_tab(id, cx)));
+        self.tabs.insert(id, Tab { id, address, window: None, panel, content });
+    }
+
+    /// Documents of a restored layout, made as soon as their window exists.
+    pub fn build_deferred_documents(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.deferred_documents).into_iter().partition(|(_, _, w)| *w == window);
+        self.deferred_documents = rest;
+        for (id, address, window) in mine {
+            self.make_document_tab(id, address, window, cx);
+            if self.tabs.contains_key(&id) {
+                self.place_tab(id, window, None, cx);
+            }
+        }
+    }
 }

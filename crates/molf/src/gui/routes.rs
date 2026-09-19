@@ -9,6 +9,9 @@ use molf_proto::Update;
 use super::workspace::Workspace;
 
 pub fn deliver(workspace: &mut Workspace, update: Update, cx: &mut Context<Workspace>) {
+    let git_panels = |workspace: &Workspace| -> Vec<_> {
+        workspace.windows.values().filter_map(|r| r.git_panel.clone()).filter_map(|p| p.upgrade()).collect()
+    };
     match update {
         Update::DirectoryChanged { root, path } => {
             let panels: Vec<_> = workspace.windows.values().filter_map(|r| r.files_panel.clone()).filter_map(|p| p.upgrade()).collect();
@@ -16,6 +19,28 @@ pub fn deliver(workspace: &mut Workspace, update: Update, cx: &mut Context<Works
                 panel.update(cx, |panel, cx| panel.directory_changed(root.as_path(), path.as_path(), cx));
             }
         }
+        Update::Document(state) => {
+            // A document that was closed in the meantime has nobody here.
+            if let Some(view) = workspace.documents.get(&state.document).and_then(|v| v.upgrade()) {
+                view.update(cx, |view, cx| view.apply(state, cx));
+            }
+        }
+        Update::GitContext { id, revision, roots } => {
+            for panel in git_panels(workspace) {
+                panel.update(cx, |panel, cx| panel.on_context(id, revision, &roots, cx));
+            }
+        }
+        Update::GitStatus(status) => {
+            for panel in git_panels(workspace) {
+                panel.update(cx, |panel, cx| panel.on_status(&status, cx));
+            }
+        }
+        Update::GitOperation(operation) => {
+            for panel in git_panels(workspace) {
+                panel.update(cx, |panel, cx| panel.on_operation(&operation, cx));
+            }
+        }
+        Update::DaemonSettings(snapshot) => workspace.daemon_settings_changed(snapshot, cx),
         _ => {}
     }
 }

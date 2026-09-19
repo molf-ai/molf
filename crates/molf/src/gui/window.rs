@@ -586,6 +586,28 @@ impl WindowView {
         super::dialogs::confirm_stop_everything(self.workspace.clone(), window, cx);
     }
 
+    fn on_open_settings(&mut self, _: &molf_keymap::registry::actions::settings::Open, _: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id;
+        self.with_ws(cx, |ws, cx| ws.open_document(id, super::state::TabAddress::Settings, false, cx));
+    }
+
+    fn on_open_keymap(&mut self, _: &molf_keymap::registry::actions::keymap::Open, _: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id;
+        self.with_ws(cx, |ws, cx| ws.open_document(id, super::state::TabAddress::Keymap, false, cx));
+    }
+
+    /// "Open settings.json": the file in whatever the desktop opens it with,
+    /// on this machine — no text editor of our own for the sake of it (S14).
+    fn on_open_settings_file(&mut self, _: &molf_keymap::registry::actions::settings::OpenFile, _: &mut Window, cx: &mut Context<Self>) {
+        let path = self.workspace.read(cx).dirs.settings_file();
+        open_config_file(&path, NEW_SETTINGS_FILE, cx);
+    }
+
+    fn on_open_keymap_file(&mut self, _: &molf_keymap::registry::actions::keymap::OpenFile, _: &mut Window, cx: &mut Context<Self>) {
+        let path = self.workspace.read(cx).dirs.keymap_file();
+        open_config_file(&path, molf_keymap::edit::NEW_FILE, cx);
+    }
+
     fn on_select_theme(&mut self, action: &SelectTheme, window: &mut Window, cx: &mut Context<Self>) {
         super::appearance::select_theme(&self.workspace, &action.name, window, cx);
     }
@@ -828,6 +850,10 @@ impl Render for WindowView {
             .on_action(cx.listener(Self::on_close_window))
             .on_action(cx.listener(Self::on_quit))
             .on_action(cx.listener(Self::on_quit_and_stop))
+            .on_action(cx.listener(Self::on_open_settings))
+            .on_action(cx.listener(Self::on_open_keymap))
+            .on_action(cx.listener(Self::on_open_settings_file))
+            .on_action(cx.listener(Self::on_open_keymap_file))
             .on_action(cx.listener(Self::on_select_theme))
             .on_action(cx.listener(Self::on_select_mode))
             .on_drag_move(cx.listener(Self::on_drag_move))
@@ -841,4 +867,20 @@ impl Render for WindowView {
             .children(dialog_layer)
             .children(notification_layer)
     }
+}
+
+/// What `settings.json` starts as: the schema line and nothing else. Copying the
+/// defaults in would turn every one of them into the person's own override, and
+/// tomorrow's better default would never reach them (S9).
+const NEW_SETTINGS_FILE: &str = "{\n  \"$schema\": \"./schemas/settings.json\"\n}\n";
+
+/// A file a person is about to edit has to exist first.
+fn open_config_file(path: &std::path::Path, initial: &str, cx: &mut App) {
+    if !path.exists() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, initial);
+    }
+    cx.open_with_system(path);
 }

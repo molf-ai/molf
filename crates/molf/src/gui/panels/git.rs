@@ -21,8 +21,21 @@ pub struct GitPanel {
 
 impl GitPanel {
     pub fn new(window: WindowId, workspace: Entity<Workspace>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        let this = cx.weak_entity();
+        workspace.update(cx, |ws, _| {
+            if let Some(record) = ws.windows.get_mut(&window) {
+                record.git_panel = Some(this);
+            }
+        });
         Self { workspace, window, focus: cx.focus_handle() }
     }
+
+    /// The repositories this window may look at (PR18). `id` is the window's.
+    pub fn on_context(&mut self, _id: u32, _revision: u64, _roots: &[molf_proto::GitRootInfo], _cx: &mut Context<Self>) {}
+
+    pub fn on_status(&mut self, _status: &molf_proto::GitStatusInfo, _cx: &mut Context<Self>) {}
+
+    pub fn on_operation(&mut self, _operation: &molf_proto::GitOperation, _cx: &mut Context<Self>) {}
 }
 
 impl EventEmitter<PanelEvent> for GitPanel {}

@@ -34,12 +34,28 @@
 //! not evolve casually, so they are positional tuples: no field names on the
 //! wire, and a change to them is a change of protocol version.
 
+pub mod document;
+pub mod error;
+pub mod git;
+pub mod input;
 pub mod messages;
+pub mod path;
 pub mod screen;
+pub mod session;
+pub mod settings;
+/// Transport plumbing both ends of a local connection share.
+pub mod wake;
 pub mod wire;
 
+pub use document::*;
+pub use error::*;
+pub use git::*;
+pub use input::*;
 pub use messages::*;
+pub use path::WirePath;
 pub use screen::*;
+pub use session::*;
+pub use settings::*;
 pub use wire::{Encoding, Framed, ProtocolError};
 
 /// Bumped only when an old peer can no longer make sense of the stream at all.
@@ -60,15 +76,31 @@ pub const CAPABILITIES: &[&str] = &[
     "session.input",
     "session.resize",
     "session.kill",
+    "session.restart",
+    // Moving the viewport through history. The history itself never crosses
+    // the wire: what comes back is the screen the viewport now shows.
+    "session.scroll",
+    "session.search",
+    "session.selection",
+    "session.colors",
     "screen.delta",
     // A delta that says "the viewport moved up by n" instead of resending
     // every row. Optional because a client that ignores the field would draw
     // a wrong screen rather than a slow one.
     "screen.scroll",
-    // Moving the viewport through history. The history itself never crosses
-    // the wire: what comes back is the screen the viewport now shows.
-    "session.scroll",
-    "session.colors",
+    // OSC 8 addresses inside spans (T9). Sent only to a client that named it.
+    "screen.links",
+    "map.projects",
+    "map.sessions",
+    "agent.events",
+    "git.context",
+    "git.status",
+    "git.stage",
+    "git.commit",
+    "document.open",
+    "document.directory",
+    "daemon.settings",
+    "window.open",
     "daemon.shutdown",
 ];
 

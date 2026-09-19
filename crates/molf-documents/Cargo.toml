@@ -1,0 +1,34 @@
+[package]
+name = "molf-documents"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# V: the daemon's read-only document service. Knows the wire types, the
+# observation API and git's plumbing; knows nothing about connections, GPUI or
+# the layout.
+[dependencies]
+molf-proto.workspace = true
+molf-watch.workspace = true
+molf-model.workspace = true
+libc.workspace = true
+
+# Content versions of working files ("sha256:<hex>"), which is also what Stage
+# is checked against (G4). MIT OR Apache-2.0.
+sha2 = "0.10"
+# Line diff of the two sides. Apache-2.0.
+similar = "2.7"
+
+# V6. All MIT. The grammars depend on `tree-sitter-language` only, so the
+# runtime version is ours to pick; the parser ABI they were generated with
+# (14/15) is inside what 0.26 loads. Highlighting runs on plain queries —
+# why not `tree-sitter-highlight` is at the top of `src/highlight.rs`.
+tree-sitter = "0.26"
+tree-sitter-rust = "0.24"
+tree-sitter-json = "0.24"
+tree-sitter-toml-ng = "0.7"
+tree-sitter-md = "0.5"
+tree-sitter-bash = "0.25"
+
+[dev-dependencies]
+tempfile = "3"

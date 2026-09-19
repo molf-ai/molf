@@ -4,13 +4,25 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# Everything that must sit on the machine where the code lives: ptys, the
-# terminal engine, the screens, and the socket that serves them.
+# Everything that must sit on the machine where the code lives (A2): ptys and
+# the terminal engine, the map of projects and sessions, agent hooks, git,
+# documents, file observation and the daemon's own settings. No GPUI here —
+# this crate builds on a server where there will never be a window.
 [dependencies]
 molf-proto.workspace = true
 molf-session.workspace = true
+molf-model.workspace = true
+molf-settings.workspace = true
+molf-watch.workspace = true
+molf-git.workspace = true
+molf-documents.workspace = true
+molf-agents = { path = "../molf-agents" }
 serde.workspace = true
 serde_json.workspace = true
 tungstenite.workspace = true
 anyhow.workspace = true
 libc.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+molf-client.workspace = true

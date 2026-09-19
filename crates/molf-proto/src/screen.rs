@@ -14,15 +14,42 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::messages::SessionId;
+use crate::session::SessionId;
 
 /// A run of cells that share colours: text, foreground, background.
 ///
 /// `0xRRGGBB`, and `None` for "the screen default" — the default travels once
 /// per delta instead of once per run, which on a plain shell prompt is most of
 /// the row.
+///
+/// Then the attribute bits ([`attrs`]) and the OSC 8 address the run belongs
+/// to, which only a client that named `screen.links` ever sees (T9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Span(pub String, pub Option<u32>, pub Option<u32>);
+pub struct Span(pub String, pub Option<u32>, pub Option<u32>, pub u8, pub Option<String>);
+
+/// Attribute bits of a [`Span`]. Inverse video is not here: the engine has
+/// already swapped the colours by the time a span exists.
+pub mod attrs {
+    pub const BOLD: u8 = 1;
+    pub const ITALIC: u8 = 2;
+    pub const UNDERLINE: u8 = 4;
+    pub const STRIKETHROUGH: u8 = 8;
+    pub const FAINT: u8 = 16;
+}
+
+impl Span {
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self(text.into(), None, None, 0, None)
+    }
+
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+
+    pub fn link(&self) -> Option<&str> {
+        self.4.as_deref()
+    }
+}
 
 /// One changed row: its index in the viewport, and what it now contains.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -34,6 +61,10 @@ pub struct Row(pub u16, pub Vec<Span>);
 pub struct Screen {
     pub rows: Vec<Vec<Span>>,
     pub cursor: Option<(u16, u16)>,
+    /// What the program asked for with DECSCUSR (T13): 0 — nothing, the
+    /// window's own setting applies; 1 block, 2 bar, 3 underline.
+    pub cursor_shape: u8,
+    pub cursor_blink: bool,
     pub fg: u32,
     pub bg: u32,
     pub scrollback: crate::Scrollbar,
@@ -53,6 +84,10 @@ pub struct Screen {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ScreenDelta {
     pub session: SessionId,
+    /// Which process drew this. A screen of the shell that was here before a
+    /// restart must not be painted over the new one.
+    #[serde(default)]
+    pub incarnation: u32,
     /// Increases by one per screen the daemon has produced for this session.
     /// The client echoes it back so the daemon knows what to diff against.
     pub generation: u64,
@@ -74,7 +109,9 @@ pub struct ScreenDelta {
     pub scroll: u16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<Row>,
-    /// Absent means the cursor did not move. `[]` means it is hidden.
+    /// Absent means the cursor did not change. `[]` means it is hidden;
+    /// otherwise `[x, y, shape, blink]` with the shape numbered as in
+    /// [`Screen::cursor_shape`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Vec<u16>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,9 +132,9 @@ fn is_zero(value: &u16) -> bool {
     *value == 0
 }
 
-fn wire_cursor(cursor: Option<(u16, u16)>) -> Option<Vec<u16>> {
-    Some(match cursor {
-        Some((x, y)) => vec![x, y],
+fn wire_cursor(screen: &Screen) -> Option<Vec<u16>> {
+    Some(match screen.cursor {
+        Some((x, y)) => vec![x, y, screen.cursor_shape as u16, screen.cursor_blink as u16],
         None => Vec::new(),
     })
 }
@@ -120,6 +157,7 @@ pub struct ScreenTracker {
     known: Option<Screen>,
     generation: u64,
     scroll_allowed: bool,
+    links_allowed: bool,
     sent_cols: Option<u16>,
     sent_rows: Option<u16>,
 }
@@ -130,7 +168,20 @@ impl ScreenTracker {
     /// to an unshifted screen and draw something subtly wrong, which is worse
     /// than drawing something expensive. The capability list is what decides.
     pub fn new(scroll: bool) -> Self {
-        Self { known: None, generation: 0, scroll_allowed: scroll, sent_cols: None, sent_rows: None }
+        Self {
+            known: None,
+            generation: 0,
+            scroll_allowed: scroll,
+            links_allowed: false,
+            sent_cols: None,
+            sent_rows: None,
+        }
+    }
+
+    /// Link addresses go only to a client that said it understands them.
+    pub fn with_links(mut self, links: bool) -> Self {
+        self.links_allowed = links;
+        self
     }
 
     /// Forgets what the peer knows. The next delta will be a full screen.
@@ -147,7 +198,18 @@ impl ScreenTracker {
     /// Produces the update to send, or `None` when nothing changed at all —
     /// which is the common case once a shell is sitting at a prompt, and the
     /// reason an idle session costs nothing on the wire.
-    pub fn delta(&mut self, session: SessionId, screen: &Screen) -> Option<ScreenDelta> {
+    pub fn delta(&mut self, session: SessionId, incarnation: u32, screen: &Screen) -> Option<ScreenDelta> {
+        let stripped;
+        let screen = if self.links_allowed || !screen.rows.iter().flatten().any(|s| s.4.is_some()) {
+            screen
+        } else {
+            let mut copy = screen.clone();
+            for span in copy.rows.iter_mut().flatten() {
+                span.4 = None;
+            }
+            stripped = copy;
+            &stripped
+        };
         let cols = screen.rows.iter().map(|r| row_width(r)).max().unwrap_or(0);
         let rows_total = screen.rows.len() as u16;
 
@@ -164,7 +226,11 @@ impl ScreenTracker {
             }
         };
 
-        let cursor_moved = self.known.as_ref().map(|k| k.cursor != screen.cursor).unwrap_or(true);
+        let cursor_moved = self
+            .known
+            .as_ref()
+            .map(|k| (k.cursor, k.cursor_shape, k.cursor_blink) != (screen.cursor, screen.cursor_shape, screen.cursor_blink))
+            .unwrap_or(true);
         let colours_moved =
             self.known.as_ref().map(|k| k.fg != screen.fg || k.bg != screen.bg).unwrap_or(true);
         let geometry_moved = self.sent_cols != Some(cols) || self.sent_rows != Some(rows_total);
@@ -183,13 +249,14 @@ impl ScreenTracker {
         self.generation += 1;
         let delta = ScreenDelta {
             session,
+            incarnation,
             generation: self.generation,
             cols: (geometry_moved || full).then_some(cols),
             rows_total: (geometry_moved || full).then_some(rows_total),
             full,
             scroll,
             rows,
-            cursor: cursor_moved.then(|| wire_cursor(screen.cursor)).flatten(),
+            cursor: cursor_moved.then(|| wire_cursor(screen)).flatten(),
             fg: (colours_moved || full).then_some(screen.fg),
             bg: (colours_moved || full).then_some(screen.bg),
             scrollback: (scrollback_moved || full).then_some(screen.scrollback),
@@ -303,7 +370,11 @@ impl ScreenReplica {
         // Absent fields mean unchanged, so nothing is written back for them.
         if let Some(cursor) = &delta.cursor {
             self.screen.cursor = match cursor.as_slice() {
-                [x, y] => Some((*x, *y)),
+                [x, y, rest @ ..] => {
+                    self.screen.cursor_shape = rest.first().copied().unwrap_or(0) as u8;
+                    self.screen.cursor_blink = rest.get(1).copied().unwrap_or(0) != 0;
+                    Some((*x, *y))
+                }
                 _ => None,
             };
         }
@@ -330,8 +401,10 @@ mod tests {
 
     fn screen(lines: &[&str]) -> Screen {
         Screen {
-            rows: lines.iter().map(|l| vec![Span(l.to_string(), None, None)]).collect(),
+            rows: lines.iter().map(|l| vec![Span::plain(*l)]).collect(),
             cursor: Some((0, 0)),
+            cursor_shape: 0,
+            cursor_blink: false,
             fg: 0xc0c0c0,
             bg: 0x000000,
             scrollback: Default::default(),
@@ -341,11 +414,11 @@ mod tests {
     #[test]
     fn the_first_delta_is_the_whole_screen_and_the_next_is_only_what_moved() {
         let mut tracker = ScreenTracker::new(true);
-        let first = tracker.delta(SessionId(1), &screen(&["one", "two", "three"])).unwrap();
+        let first = tracker.delta(SessionId(1), 1, &screen(&["one", "two", "three"])).unwrap();
         assert!(first.full);
         assert_eq!(first.rows.len(), 3);
 
-        let second = tracker.delta(SessionId(1), &screen(&["one", "CHANGED", "three"])).unwrap();
+        let second = tracker.delta(SessionId(1), 1, &screen(&["one", "CHANGED", "three"])).unwrap();
         assert!(!second.full);
         assert_eq!(second.rows.len(), 1, "only the row that moved");
         assert_eq!(second.rows[0].0, 1);
@@ -355,8 +428,8 @@ mod tests {
     fn an_idle_session_produces_nothing() {
         let mut tracker = ScreenTracker::new(true);
         let picture = screen(&["prompt$ "]);
-        tracker.delta(SessionId(1), &picture).unwrap();
-        assert!(tracker.delta(SessionId(1), &picture).is_none());
+        tracker.delta(SessionId(1), 1, &picture).unwrap();
+        assert!(tracker.delta(SessionId(1), 1, &picture).is_none());
     }
 
     #[test]
@@ -365,7 +438,7 @@ mod tests {
         let mut replica = ScreenReplica::default();
         for step in 0..20 {
             let picture = screen(&["header", &format!("line {step}"), "footer"]);
-            if let Some(delta) = tracker.delta(SessionId(1), &picture) {
+            if let Some(delta) = tracker.delta(SessionId(1), 1, &picture) {
                 assert!(replica.apply(&delta), "step {step}");
             }
             assert_eq!(replica.screen.rows, picture.rows, "step {step}");
@@ -376,9 +449,9 @@ mod tests {
     fn a_missed_delta_is_refused_rather_than_applied_out_of_order() {
         let mut tracker = ScreenTracker::new(true);
         let mut replica = ScreenReplica::default();
-        replica.apply(&tracker.delta(SessionId(1), &screen(&["a", "b"])).unwrap());
-        let skipped = tracker.delta(SessionId(1), &screen(&["a", "c"])).unwrap();
-        let next = tracker.delta(SessionId(1), &screen(&["a", "d"])).unwrap();
+        replica.apply(&tracker.delta(SessionId(1), 1, &screen(&["a", "b"])).unwrap());
+        let skipped = tracker.delta(SessionId(1), 1, &screen(&["a", "c"])).unwrap();
+        let next = tracker.delta(SessionId(1), 1, &screen(&["a", "d"])).unwrap();
         drop(skipped);
         assert!(!replica.apply(&next), "a gap must be visible, not papered over");
     }
@@ -391,11 +464,11 @@ mod tests {
         let mut tracker = ScreenTracker::new(true);
         let before: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = before.iter().map(String::as_str).collect();
-        tracker.delta(SessionId(1), &screen(&refs)).unwrap();
+        tracker.delta(SessionId(1), 1, &screen(&refs)).unwrap();
 
         let after: Vec<String> = (1..41).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = after.iter().map(String::as_str).collect();
-        let delta = tracker.delta(SessionId(1), &screen(&refs)).unwrap();
+        let delta = tracker.delta(SessionId(1), 1, &screen(&refs)).unwrap();
         assert_eq!(delta.scroll, 1);
         assert_eq!(delta.rows.len(), 1, "only the row that came in from below");
     }
@@ -405,10 +478,10 @@ mod tests {
         let mut tracker = ScreenTracker::new(false);
         let before: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = before.iter().map(String::as_str).collect();
-        tracker.delta(SessionId(1), &screen(&refs)).unwrap();
+        tracker.delta(SessionId(1), 1, &screen(&refs)).unwrap();
         let after: Vec<String> = (1..41).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = after.iter().map(String::as_str).collect();
-        let delta = tracker.delta(SessionId(1), &screen(&refs)).unwrap();
+        let delta = tracker.delta(SessionId(1), 1, &screen(&refs)).unwrap();
         assert_eq!(delta.scroll, 0);
         assert_eq!(delta.rows.len(), 40, "expensive, but never wrong");
     }
@@ -423,7 +496,7 @@ mod tests {
             lines.push(format!("line {step}"));
             let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
             let picture = screen(&refs);
-            if let Some(delta) = tracker.delta(SessionId(1), &picture) {
+            if let Some(delta) = tracker.delta(SessionId(1), 1, &picture) {
                 assert!(replica.apply(&delta), "step {step}");
             }
             assert_eq!(replica.screen.rows, picture.rows, "step {step}");
@@ -433,8 +506,8 @@ mod tests {
     #[test]
     fn a_resize_falls_back_to_a_full_screen() {
         let mut tracker = ScreenTracker::new(true);
-        tracker.delta(SessionId(1), &screen(&["a", "b", "c"])).unwrap();
-        let after = tracker.delta(SessionId(1), &screen(&["a", "b"])).unwrap();
+        tracker.delta(SessionId(1), 1, &screen(&["a", "b", "c"])).unwrap();
+        let after = tracker.delta(SessionId(1), 1, &screen(&["a", "b"])).unwrap();
         assert!(after.full);
     }
 }

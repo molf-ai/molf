@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The window is being rebuilt against the new protocol; it rejoins the default
+# build as soon as it compiles again.
+exclude = []
 
 [workspace.package]
 version = "0.1.0"
@@ -24,6 +27,9 @@ molf-settings = { path = "crates/molf-settings" }
 molf-keymap = { path = "crates/molf-keymap" }
 molf-client = { path = "crates/molf-client" }
 molf-daemon = { path = "crates/molf-daemon" }
+molf-watch = { path = "crates/molf-watch" }
+molf-git = { path = "crates/molf-git" }
+molf-documents = { path = "crates/molf-documents" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -32,7 +38,7 @@ serde_bytes = "0.11"
 schemars = "1"
 jsonc-parser = { version = "0.33", features = ["serde", "serde_json", "cst"] }
 serde_path_to_error = "0.1"
-notify = "8"
+notify = "8.2"
 notify-debouncer-full = "0.7"
 futures = "0.3"
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }

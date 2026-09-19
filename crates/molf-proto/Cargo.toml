@@ -13,6 +13,9 @@ serde_json.workspace = true
 rmp-serde.workspace = true
 serde_bytes.workspace = true
 tungstenite.workspace = true
+# For `wake`: a pipe and `poll`, so a connection thread can sleep on its socket
+# and still be woken by another thread.
+libc.workspace = true
 # The schema is printed by the binary, not kept beside it: herdr's trick, and
 # the reason is that a schema in a file drifts from the build while one the
 # build prints cannot. A client written in something other than Rust reads it.

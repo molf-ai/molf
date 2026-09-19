@@ -1,0 +1,20 @@
+[package]
+name = "molf-git"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# G: the daemon's git service. Runs `git`, links no git library, knows no GPUI.
+[dependencies]
+molf-proto.workspace = true
+molf-watch.workspace = true
+# `project::resolve`: worktree, git dir and common dir from three small files,
+# without a git process (G2, G10).
+molf-model.workspace = true
+libc.workspace = true
+# The content a person reviewed is named by its SHA-256 (G4); the documents
+# service computes the same string on its side.
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"

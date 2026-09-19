@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Everything but `crates/live` (TS2): the quick loop must not pay for building
+# xa11y and the AT-SPI stack. Cargo has no "all except", so the product crates
+# are taken by their common prefix — a new `molf-*` crate joins by itself.
+# `--workspace` ignores this list; that is why CI says `--exclude live` (TS9).
+default-members = ["crates/molf", "crates/molf-*", "crates/ghostty-vt", "crates/xtask"]
 # The window is being rebuilt against the new protocol; it rejoins the default
 # build as soon as it compiles again.
 exclude = []

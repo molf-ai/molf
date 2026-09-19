@@ -4050,6 +4050,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "unic-langid",
+ "unicode-width",
 ]
 
 [[package]]

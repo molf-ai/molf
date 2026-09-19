@@ -1,0 +1,61 @@
+#!/bin/sh
+# A stand-in for Claude Code, for scenarios only (TS8 `agent`). It honours
+# `--settings FILE` the way the real CLI does: by running the hook commands it
+# finds there, with the event's JSON on stdin, in the order a short turn fires
+# them. It parses nothing else and talks to no network.
+#
+# Knobs, all optional:
+#   FAKE_AGENT_VERSION   what `--version` prints (the adapter reads it, DM15)
+#   FAKE_AGENT_PACE      seconds between the beats of the turn (default 2)
+#   FAKE_AGENT_LATE=1    fire one more `Stop` from a detached child two seconds
+#                        after exiting — the late hook of an old run, which
+#                        must not touch the shell that follows (projects.md 5)
+#
+# jq and not python: jq is in the nix shell (A14), python is not.
+settings=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version | -v)
+      echo "${FAKE_AGENT_VERSION:-2.1.0} (Claude Code)"
+      exit 0
+      ;;
+    --settings)
+      settings="$2"
+      shift
+      ;;
+    --settings=*) settings="${1#--settings=}" ;;
+  esac
+  shift
+done
+[ -n "$settings" ] || {
+  echo "fake claude: no --settings, so no hooks"
+  exit 0
+}
+pace="${FAKE_AGENT_PACE:-2}"
+
+# hook EVENT JSON: every command registered for EVENT, fed JSON on stdin.
+hook() {
+  jq -r --arg event "$1" '.hooks[$event][]?.hooks[]?.command' "$settings" | while IFS= read -r command; do
+    printf '%s' "$2" | sh -c "$command"
+  done
+}
+
+echo "fake claude, hooks from $settings"
+hook SessionStart '{"session_id":"fake","source":"startup"}'
+sleep 0.5
+hook UserPromptSubmit '{"session_id":"fake","prompt":"fix the tests"}'
+echo "thinking..."
+sleep "$pace"
+hook Notification '{"session_id":"fake","notification_type":"permission_prompt","message":"Allow Bash(cargo test)?"}'
+echo "waiting for permission..."
+sleep "$pace"
+hook PostToolUse '{"session_id":"fake","tool_name":"Bash"}'
+sleep 1
+hook Stop '{"session_id":"fake"}'
+echo "turn done"
+sleep "$pace"
+hook SessionEnd '{"session_id":"fake","reason":"exit"}'
+if [ -n "${FAKE_AGENT_LATE:-}" ]; then
+  (sleep 2 && hook Stop '{"session_id":"fake"}') >/dev/null 2>&1 &
+fi
+echo "bye"

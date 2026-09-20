@@ -24,8 +24,8 @@ use gpui_component::{
 use molf_client::Client;
 use molf_keymap::actions::git::*;
 use molf_proto::{
-    Call, CallResult, DiffSide, Freshness, GitChange, GitContextSource, GitOperation,
-    GitOperationKind, GitOutcome, GitRootInfo, GitRootState, GitStageExpectation, GitStatusInfo,
+    Call, DiffSide, Freshness, GitChange, GitContextSource, GitOperation,
+    GitOutcome, GitRootInfo, GitRootState, GitStageExpectation, GitStatusInfo,
     Observation, WirePath,
 };
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
@@ -58,7 +58,6 @@ pub struct GitPanel {
     message: Entity<TextareaState>,
     message_root: Option<PathBuf>,
     message_snapshot: String,
-    commit_messages: HashMap<String, String>,
     collapsed: [bool; 2],
     _message_subscription: Subscription,
     operations: HashMap<PathBuf, GitOperation>,
@@ -134,7 +133,6 @@ impl GitPanel {
             message,
             message_root: None,
             message_snapshot: String::new(),
-            commit_messages: HashMap::new(),
             collapsed: [false; 2],
             _message_subscription: message_subscription,
             operations: HashMap::new(),
@@ -151,19 +149,16 @@ impl GitPanel {
             _ => true,
         };
         if changed_client {
-            for operation in self.operations.values_mut() {
-                if operation.outcome == GitOutcome::Running {
-                    operation.outcome = GitOutcome::Unknown;
-                }
-            }
             self.client = input.client;
-            self.check_operations(cx);
             self.source = None;
             self.watched = None;
             if let Some(status) = &mut self.status {
                 Arc::make_mut(status).freshness = Freshness::Stale;
             }
         }
+        let operations = &self.workspace.read(cx).git_operations;
+        let changed_operations = &self.operations != operations;
+        if changed_operations { self.operations = operations.clone(); }
         let changed_source =
             self.visible && self.client.is_some() && self.source.as_ref() != Some(&input.source);
         if changed_source {
@@ -185,7 +180,7 @@ impl GitPanel {
             .map(String::as_str)
             .unwrap_or("")
             != self.message_snapshot;
-        if changed_client || changed_source || draft_changed {
+        if changed_client || changed_source || draft_changed || changed_operations {
             cx.notify();
         }
     }
@@ -308,79 +303,8 @@ impl GitPanel {
         cx.notify();
     }
 
-    pub fn on_operation(&mut self, operation: &GitOperation, cx: &mut Context<Self>) {
-        let root = operation.root.0.clone();
-        let accept = match self.operations.get(&root) {
-            Some(previous) if previous.operation_id == operation.operation_id => {
-                matches!(previous.outcome, GitOutcome::Running | GitOutcome::Unknown)
-            }
-            _ => operation.outcome == GitOutcome::Running,
-        };
-        if accept {
-            if matches!(
-                operation.outcome,
-                GitOutcome::Failed { .. } | GitOutcome::Cancelled
-            ) {
-                self.commit_messages.remove(&operation.operation_id);
-            }
-            if matches!(operation.outcome, GitOutcome::Succeeded { .. }) {
-                if let Some(submitted) = self.commit_messages.remove(&operation.operation_id) {
-                    let cleared = self.workspace.update(cx, |ws, cx| {
-                        if ws.commit_drafts.get(&root) == Some(&submitted) {
-                            ws.commit_drafts.remove(&root);
-                            cx.notify();
-                            let workspace = cx.weak_entity();
-                            cx.defer(move |cx| {
-                                let _ = workspace.update(cx, |ws, cx| ws.save(cx));
-                            });
-                            true
-                        } else {
-                            false
-                        }
-                    });
-                    if cleared && self.message_root.as_ref() == Some(&root) {
-                        self.message_root = None;
-                    }
-                }
-            }
-            self.operations.insert(root, operation.clone());
-            cx.notify();
-        }
-    }
-
     fn check_operations(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else {
-            return;
-        };
-        let pending: Vec<_> = self
-            .operations
-            .values()
-            .filter(|op| op.outcome == GitOutcome::Unknown)
-            .cloned()
-            .collect();
-        for operation in pending {
-            let connection = client.clone();
-            let reply = client.request(Call::GitOperationOutcome {
-                operation_id: operation.operation_id.clone(),
-            });
-            cx.spawn(async move |this, cx| {
-                if let Ok(CallResult::GitOperation(result)) = reply.await {
-                    let _ = this.update(cx, |this, cx| {
-                        if this
-                            .client
-                            .as_ref()
-                            .is_some_and(|current| Arc::ptr_eq(current, &connection))
-                            && this.operations.get(operation.root.as_path()).is_some_and(
-                                |current| current.operation_id == operation.operation_id,
-                            )
-                        {
-                            this.on_operation(&result, cx);
-                        }
-                    });
-                }
-            })
-            .detach();
-        }
+        self.workspace.update(cx, |ws, cx| ws.git_check_operations(cx));
     }
 
     fn can_mutate(&self, side: DiffSide) -> bool {
@@ -414,9 +338,6 @@ impl GitPanel {
         if !self.can_mutate(side) {
             return;
         }
-        let Some(client) = self.client.clone() else {
-            return;
-        };
         let status = self.status.as_ref().unwrap();
         let mut paths = Vec::new();
         for (_, path) in &self.selection {
@@ -439,10 +360,6 @@ impl GitPanel {
         let expected = GitStageExpectation::Status {
             revision: status.revision,
         };
-        let kind = match side {
-            DiffSide::Staged => GitOperationKind::Unstage,
-            DiffSide::Changes => GitOperationKind::Stage,
-        };
         let call = match side {
             DiffSide::Staged => Call::GitUnstage {
                 operation_id: operation_id.clone(),
@@ -459,16 +376,7 @@ impl GitPanel {
                 expected,
             },
         };
-        self.operations.insert(
-            root.0.clone(),
-            GitOperation {
-                operation_id: operation_id.clone(),
-                root: root.clone(),
-                kind,
-                outcome: GitOutcome::Running,
-            },
-        );
-        self.send_mutation(client, call, root, operation_id, cx);
+        self.send_mutation(call, cx);
     }
 
     fn can_commit(&self, cx: &App) -> bool {
@@ -494,7 +402,6 @@ impl GitPanel {
         if !self.can_commit(cx) {
             return;
         }
-        let client = self.client.clone().unwrap();
         let status = self.status.as_ref().unwrap();
         let root = status.root.clone();
         let operation_id = uuid::Uuid::new_v4().to_string();
@@ -507,61 +414,13 @@ impl GitPanel {
             expected_head: status.head.clone(),
             expected_index: status.index_version.clone(),
         };
-        self.commit_messages.insert(operation_id.clone(), message);
-        self.operations.insert(
-            root.0.clone(),
-            GitOperation {
-                operation_id: operation_id.clone(),
-                root: root.clone(),
-                kind: GitOperationKind::Commit,
-                outcome: GitOutcome::Running,
-            },
-        );
-        self.send_mutation(client, call, root, operation_id, cx);
+        self.send_mutation(call, cx);
     }
 
-    fn send_mutation(
-        &mut self,
-        client: Arc<Client>,
-        call: Call,
-        root: WirePath,
-        operation_id: String,
-        cx: &mut Context<Self>,
-    ) {
+    fn send_mutation(&mut self, call: Call, cx: &mut Context<Self>) {
+        self.workspace.update(cx, |ws, cx| ws.git_mutate(call, cx));
+        self.operations = self.workspace.read(cx).git_operations.clone();
         cx.notify();
-        let reply = client.request(call);
-        cx.spawn(async move |this, cx| {
-            let result = reply.await;
-            let _ = this.update(cx, |this, cx| {
-                if !this
-                    .client
-                    .as_ref()
-                    .is_some_and(|current| Arc::ptr_eq(current, &client))
-                {
-                    return;
-                }
-                let Some(operation) = this.operations.get_mut(root.as_path()) else {
-                    return;
-                };
-                if operation.operation_id != operation_id
-                    || operation.outcome != GitOutcome::Running
-                {
-                    return;
-                }
-                operation.outcome = match result {
-                    Ok(CallResult::Accepted {
-                        operation_id: accepted,
-                    }) if accepted == operation_id => return,
-                    Ok(CallResult::Error(error)) => GitOutcome::Failed { error },
-                    _ => GitOutcome::Unknown,
-                };
-                if matches!(operation.outcome, GitOutcome::Failed { .. }) {
-                    this.commit_messages.remove(&operation_id);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {

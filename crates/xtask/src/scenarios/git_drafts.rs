@@ -45,6 +45,7 @@ fn run(stage: &mut Stage) {
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).is_ok(),
     );
     stage.write_config("daemon.json", PLAIN_SHELL);
+    stage.write_config("keymap.json", r#"{"bindings":[{"bindings":{"ctrl-alt-w":"workspace::CloseWindow"}}]}"#);
     let windows = json!({"version":1,"windows":[
         {"id":1,"git":{"pins":[root],"selected":root}},
         {"id":2,"git":{"pins":[root],"selected":root}}
@@ -149,4 +150,26 @@ fn run(stage: &mut Stage) {
         },
     );
     stage.shot("other-window-cleared");
+    stage.expect("write third revision", fs::write(root.join("file.txt"), "third\n").is_ok());
+    git(stage, &root, &["add", "file.txt"]);
+    stage.expect("reset hook gate", fs::remove_file(root.join(".git/release-hook")).is_ok());
+    stage.expect("reset hook signal", fs::remove_file(root.join(".git/hook-entered")).is_ok());
+    stage.settle(800);
+    focus_field(stage, 0);
+    stage.key("ctrl-enter");
+    stage.wait_until("third commit is inside the hook", SOON, |_| root.join(".git/hook-entered").exists());
+    stage.key("ctrl-alt-w");
+    stage.wait_until("initiating window is closed", SOON, |stage| stage.windows_of(app).len() == 1);
+    stage.expect("release commit after its window closed", fs::write(root.join(".git/release-hook"), "go").is_ok());
+    stage.wait_until("closed window's commit succeeds", SOON, |_| {
+        Command::new("git").current_dir(&root).args(["log", "-1", "--format=%s"])
+            .output().is_ok_and(|out| out.stdout == b"Fresh after clear\n")
+    });
+    stage.wait_until("closed window's submitted draft is cleared", SOON, |stage| {
+        fs::read(stage.dirs().state.join("windows.json")).ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .is_some_and(|state| state["commit_drafts"][root.to_str().unwrap()].is_null())
+    });
+    focus_field(stage, 1);
+    stage.shot("commit-after-window-close");
 }

@@ -10,6 +10,8 @@
 
 #[path = "git_bridge.rs"]
 mod git_bridge;
+#[path = "git_operations.rs"]
+mod git_operations;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -169,6 +171,8 @@ pub struct Workspace {
     pub windows: BTreeMap<WindowId, WindowRecord>,
     /// The window that was in front last, to raise on `molf` with no DIR (A1).
     pub last_active: Option<WindowId>,
+    pub git_operations: HashMap<PathBuf, molf_proto::GitOperation>,
+    git_commit_messages: HashMap<String, String>,
     pub commit_drafts: BTreeMap<PathBuf, String>,
     /// Sessions by when they were last looked at, newest first (P20).
     pub recent: Vec<SessionId>,
@@ -252,6 +256,8 @@ impl Workspace {
             removed_during_spawn: Default::default(),
             windows: BTreeMap::new(),
             last_active: saved.as_ref().and_then(|s| s.last_active).map(WindowId),
+            git_operations: HashMap::new(),
+            git_commit_messages: HashMap::new(),
             commit_drafts: saved.as_ref().map(|s| s.commit_drafts.clone()).unwrap_or_default(),
             recent: Vec::new(),
             problems,
@@ -362,6 +368,7 @@ impl Workspace {
         self.sessions = sessions;
         self.map = map;
         self.link_state = LinkState::Connected;
+        self.git_check_operations(cx);
         if !self.restored {
             self.restored = true;
             self.restore(cx);
@@ -374,6 +381,11 @@ impl Workspace {
 
     fn on_closed(&mut self, intended: bool, cx: &mut Context<Self>) {
         self.git_control = None;
+        for operation in self.git_operations.values_mut() {
+            if operation.outcome == molf_proto::GitOutcome::Running {
+                operation.outcome = molf_proto::GitOutcome::Unknown;
+            }
+        }
         cx.global_mut::<Daemon>().set(None);
         for tab in self.tabs.values() {
             match &tab.content {

@@ -36,10 +36,7 @@ pub fn deliver(workspace: &mut Workspace, update: Update, cx: &mut Context<Works
             let panels = git_panels(workspace);
             cx.defer(move |cx| { for panel in panels { panel.update(cx, |panel, cx| panel.on_status(&status, cx)); } });
         }
-        Update::GitOperation(operation) => {
-            let panels = git_panels(workspace);
-            cx.defer(move |cx| { for panel in panels { panel.update(cx, |panel, cx| panel.on_operation(&operation, cx)); } });
-        }
+        Update::GitOperation(operation) => workspace.git_operation_update(operation, cx),
         Update::DaemonSettings(snapshot) => workspace.daemon_settings_changed(snapshot, cx),
         _ => {}
     }

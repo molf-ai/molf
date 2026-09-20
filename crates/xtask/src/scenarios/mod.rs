@@ -20,6 +20,7 @@ mod keymap_ui;
 mod viewer_ui;
 mod git_ui;
 mod git_roots;
+mod git_drafts;
 mod markdown_ui;
 
 use crate::scenario::Stage;
@@ -56,6 +57,7 @@ pub const ALL: &[Scenario] = &[
     viewer_ui::SCENARIO,
     git_ui::SCENARIO,
     git_roots::SCENARIO,
+    git_drafts::SCENARIO,
     markdown_ui::SCENARIO,
     planned::TRAFFIC,
     planned::MEASURE,

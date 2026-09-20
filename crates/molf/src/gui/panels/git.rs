@@ -55,6 +55,7 @@ pub struct GitPanel {
     selected: Option<(DiffSide, WirePath)>,
     message: Entity<TextareaState>,
     message_root: Option<PathBuf>,
+    message_snapshot: String,
     commit_messages: HashMap<String, String>,
     collapsed: [bool; 2],
     _message_subscription: Subscription,
@@ -90,12 +91,17 @@ impl GitPanel {
             if matches!(event, InputEvent::Change) {
                 if let Some(root) = this.message_root.clone() {
                     let value = this.message.read(cx).value().to_string();
+                    if value == this.message_snapshot {
+                        return;
+                    }
+                    this.message_snapshot = value.clone();
                     this.workspace.update(cx, |ws, cx| {
                         if value.is_empty() {
                             ws.commit_drafts.remove(&root);
                         } else {
                             ws.commit_drafts.insert(root, value);
                         }
+                        cx.notify();
                         let workspace = cx.weak_entity();
                         cx.defer(move |cx| {
                             let _ = workspace.update(cx, |ws, cx| ws.save(cx));
@@ -123,6 +129,7 @@ impl GitPanel {
             selected: None,
             message,
             message_root: None,
+            message_snapshot: String::new(),
             commit_messages: HashMap::new(),
             collapsed: [false; 2],
             _message_subscription: message_subscription,
@@ -153,7 +160,9 @@ impl GitPanel {
                 Arc::make_mut(status).freshness = Freshness::Stale;
             }
         }
-        if self.visible && self.client.is_some() && self.source.as_ref() != Some(&input.source) {
+        let changed_source =
+            self.visible && self.client.is_some() && self.source.as_ref() != Some(&input.source);
+        if changed_source {
             self.source = Some(input.source.clone());
             self.revision += 1;
             self.context_loading = true;
@@ -165,7 +174,14 @@ impl GitPanel {
             };
             self.workspace.update(cx, |ws, cx| ws.git_control(call, cx));
         }
-        if changed_client {
+        let draft_changed = self
+            .selected_root
+            .as_ref()
+            .and_then(|root| self.workspace.read(cx).commit_drafts.get(root))
+            .map(String::as_str)
+            .unwrap_or("")
+            != self.message_snapshot;
+        if changed_client || changed_source || draft_changed {
             cx.notify();
         }
     }
@@ -302,6 +318,7 @@ impl GitPanel {
                     let cleared = self.workspace.update(cx, |ws, cx| {
                         if ws.commit_drafts.get(&root) == Some(&submitted) {
                             ws.commit_drafts.remove(&root);
+                            cx.notify();
                             let workspace = cx.weak_entity();
                             cx.defer(move |cx| {
                                 let _ = workspace.update(cx, |ws, cx| ws.save(cx));
@@ -928,14 +945,15 @@ impl Panel for GitPanel {
 }
 impl Render for GitPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.message_root != self.selected_root {
+        let draft = self
+            .selected_root
+            .as_ref()
+            .and_then(|root| self.workspace.read(cx).commit_drafts.get(root))
+            .cloned()
+            .unwrap_or_default();
+        if self.message_root != self.selected_root || self.message_snapshot != draft {
             self.message_root = self.selected_root.clone();
-            let draft = self
-                .selected_root
-                .as_ref()
-                .and_then(|root| self.workspace.read(cx).commit_drafts.get(root))
-                .cloned()
-                .unwrap_or_default();
+            self.message_snapshot = draft.clone();
             self.message
                 .update(cx, |input, cx| input.set_value(draft, window, cx));
         }

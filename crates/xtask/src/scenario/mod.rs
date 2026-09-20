@@ -548,6 +548,14 @@ impl Stage {
         }
     }
 
+    /// Raise before pointer input when restored windows overlap on Xvfb.
+    pub fn raise(&mut self, window: &Window) -> bool {
+        match &window.0 {
+            Some(id) => self.act("raise the window", &["windowraise", id]),
+            None => self.journal.step("raise the window", Err("there is no window".into())),
+        }
+    }
+
     /// Where the window is on the display. No step is recorded.
     pub fn geometry(&mut self, window: &Window) -> Option<Geometry> {
         let id = window.0.as_deref()?;

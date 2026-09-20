@@ -8,6 +8,12 @@ pub struct Prepared {
 }
 
 pub fn prepare(source: &str) -> Prepared {
+    // CommonMark HTML needs '<' and images need '!['. Without either,
+    // there is nothing to neutralize; avoid building a second full AST before
+    // TextView parses the same document for rendering.
+    if !source.contains('<') && !source.contains("![") {
+        return Prepared { text: source.to_owned(), images: false };
+    }
     let Ok(tree) = markdown::to_mdast(source, &ParseOptions::gfm()) else {
         return Prepared {
             text: literal(source),
@@ -141,6 +147,21 @@ mod tests {
         inspect(&markdown::to_mdast(&prepared.text, &ParseOptions::gfm()).unwrap());
         assert!(prepared.text.contains("**strong**"));
         assert!(prepared.text.starts_with("# Heading"));
+    }
+    #[test]
+    fn resource_free_markdown_is_passed_through_exactly() {
+        let source = "# Heading\n\n[link](next.md) **bold** `code` &lt;img src=x&gt;\n";
+        let prepared = prepare(source);
+        assert_eq!(prepared.text, source);
+        assert!(!prepared.images);
+    }
+    #[test]
+    fn resources_nested_in_links_and_lists_still_get_neutralized() {
+        let source = "- [![nested][pic]](page.md)\n\n[pic]: local.png\n\n<!-- hidden -->\n";
+        let prepared = prepare(source);
+        assert!(prepared.images);
+        assert!(prepared.text.contains("\\!\\[nested"));
+        assert!(prepared.text.contains("\\<\\!\\-\\-"));
     }
     #[test]
     fn relative_links_stay_at_the_document_host_and_root() {

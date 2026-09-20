@@ -26,6 +26,7 @@ schemars.workspace = true
 anyhow.workspace = true
 futures.workspace = true
 unicode-width = "0.2"
+markdown = "1.0"
 # Localisation as decided in D11/D12: catalogues inside the binary, keys
 # checked at compile time, nothing read from disk.
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }

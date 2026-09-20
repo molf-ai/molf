@@ -7,8 +7,8 @@
 //! every tab has its own close button (which closes the tab, never the
 //! session — D23), a project dot, an agent dot, and the name from the ladder.
 //!
-//! Everything else about a tab group — frame, content, drop indicator — is
-//! delegated to the library's skin, so a change there is a change here.
+//! Frames and drop indicators use the library skin. Markdown preview paints
+//! without the content cache to preserve native text selection (I14).
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
@@ -176,7 +176,12 @@ impl TabGroupRenderer for MolfTabs {
     }
 
     fn render_active_panel(&self, panel: gpui::AnyView, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> AnyElement {
-        self.library.render_active_panel(panel, group, window, cx)
+        let live_paint = panel.clone().downcast::<super::tabs::TabPanel>().ok().is_some_and(|panel| panel.read(cx).requires_live_paint(cx));
+        if !live_paint { return self.library.render_active_panel(panel, group, window, cx); }
+        // In the live dock integration, cached replay clears preview selection
+        // between frames. The standalone widget does not reproduce it (I14).
+        if group.is_collapsed() { return gpui::Empty.into_any_element(); }
+        div().id("tab-content").overflow_y_scroll().overflow_x_hidden().flex_1().child(div().absolute().size_full().child(panel)).into_any_element()
     }
 
     fn render_drop_indicator(&self, indicator: DropIndicator, window: &mut Window, cx: &mut App) -> Option<AnyElement> {

@@ -134,14 +134,16 @@ impl FilesPanel {
 
     fn persist(&self, cx: &mut Context<Self>) {
         let (root, expanded, selected, window) = (self.root.clone(), self.expanded.iter().cloned().collect(), self.selected.clone(), self.window);
-        self.workspace.update(cx, |ws, cx| {
+        self.workspace.update(cx, |ws, _| {
             if let Some(record) = ws.windows.get_mut(&window) {
                 record.files.root = root;
                 record.files.expanded = expanded;
                 record.files.selected = selected;
             }
-            ws.save(cx);
         });
+        // Dock serialization reads every panel; wait until this panel is released.
+        let workspace = self.workspace.clone();
+        cx.defer(move |cx| workspace.read(cx).save(cx));
     }
 
     // ------------------------------------------------------------ listing
@@ -158,6 +160,7 @@ impl FilesPanel {
         let Some(client) = self.workspace.read(cx).client(cx) else { return };
         let request = self.next_request;
         self.next_request += 1;
+        let first_load = !self.folders.contains_key(&folder);
         let state = self.folders.entry(folder.clone()).or_default();
         state.loading = true;
         state.request = request;
@@ -169,7 +172,9 @@ impl FilesPanel {
             continuation,
         });
         // Watched while it is open and the panel is there (V12).
-        self.workspace.update(cx, |ws, cx| ws.watch_directory(&root, &folder, cx));
+        if first_load {
+            self.workspace.update(cx, |ws, cx| ws.watch_directory(&root, &folder, cx));
+        }
         cx.spawn(async move |this, cx| {
             let result = reply.await;
             let _ = this.update(cx, |panel, cx| {

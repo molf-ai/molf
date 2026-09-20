@@ -8,6 +8,7 @@ mod daemon;
 mod dialogs;
 mod dock_ops;
 mod dock_skin;
+mod config;
 mod keymap_tab;
 mod link;
 mod look;
@@ -54,17 +55,10 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, args: &[String]) -> i32 {
         let _ = molf_keymap::schema::write(&dirs.schemas_dir());
 
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), platform);
-        let installed = molf_keymap::install(cx, keymap.loaded());
-        let mut problems: Vec<String> = settings.snapshot().problems.iter().map(|p| format!("settings.json:{}:{}: {}", p.line, p.column, p.message)).collect();
-        problems.extend(keymap.loaded().problems.iter().map(|p| format!("keymap.json:{}:{}: {}", p.line, p.column, p.message)));
-        problems.extend(installed.iter().map(|p| format!("keymap.json:{}:{}: {}", p.line, p.column, p.message)));
-        for problem in &problems {
-            eprintln!("{problem}");
-        }
 
         cx.set_global(daemon::Daemon::default());
         let workspace = cx.new(|cx| workspace::Workspace::new(dirs.clone(), settings, keymap, cwd.clone(), json, cx));
-        workspace.update(cx, |ws, _| ws.problems.extend(problems));
+        workspace.update(cx, |ws, cx| ws.watch_config(cx));
         panels::register(workspace.clone(), cx);
 
         if let Some(ms) = quit_after {

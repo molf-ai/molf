@@ -15,9 +15,12 @@ pub fn deliver(workspace: &mut Workspace, update: Update, cx: &mut Context<Works
     match update {
         Update::DirectoryChanged { root, path } => {
             let panels: Vec<_> = workspace.windows.values().filter_map(|r| r.files_panel.clone()).filter_map(|p| p.upgrade()).collect();
-            for panel in panels {
-                panel.update(cx, |panel, cx| panel.directory_changed(root.as_path(), path.as_path(), cx));
-            }
+            // Reloading requests the client from Workspace after this delivery releases it.
+            cx.defer(move |cx| {
+                for panel in panels {
+                    panel.update(cx, |panel, cx| panel.directory_changed(root.as_path(), path.as_path(), cx));
+                }
+            });
         }
         Update::Document(state) => {
             // A document that was closed in the meantime has nobody here.
@@ -26,19 +29,16 @@ pub fn deliver(workspace: &mut Workspace, update: Update, cx: &mut Context<Works
             }
         }
         Update::GitContext { id, revision, roots } => {
-            for panel in git_panels(workspace) {
-                panel.update(cx, |panel, cx| panel.on_context(id, revision, &roots, cx));
-            }
+            let panels = git_panels(workspace);
+            cx.defer(move |cx| { for panel in panels { panel.update(cx, |panel, cx| panel.on_context(id, revision, &roots, cx)); } });
         }
         Update::GitStatus(status) => {
-            for panel in git_panels(workspace) {
-                panel.update(cx, |panel, cx| panel.on_status(&status, cx));
-            }
+            let panels = git_panels(workspace);
+            cx.defer(move |cx| { for panel in panels { panel.update(cx, |panel, cx| panel.on_status(&status, cx)); } });
         }
         Update::GitOperation(operation) => {
-            for panel in git_panels(workspace) {
-                panel.update(cx, |panel, cx| panel.on_operation(&operation, cx));
-            }
+            let panels = git_panels(workspace);
+            cx.defer(move |cx| { for panel in panels { panel.update(cx, |panel, cx| panel.on_operation(&operation, cx)); } });
         }
         Update::DaemonSettings(snapshot) => workspace.daemon_settings_changed(snapshot, cx),
         _ => {}

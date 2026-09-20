@@ -8,6 +8,9 @@
 //! sessions are shown at all, where Files and Source Control are looking. That
 //! is what `windows.json` keeps.
 
+#[path = "git_bridge.rs"]
+mod git_bridge;
+
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -134,6 +137,7 @@ pub struct WindowRecord {
     pub dock_state: Option<serde_json::Value>,
     pub active_tab: Option<TabId>,
     pub git: GitPanelState,
+    pub git_context: Option<u32>,
     pub files: FilesPanelState,
     /// Tabs waiting for this window's dock to exist.
     pub pending: Vec<(TabId, Option<SplitFrom>)>,
@@ -158,6 +162,10 @@ pub struct Workspace {
     pub map: MapSnapshot,
     pub tabs: BTreeMap<TabId, Tab>,
     by_session: HashMap<SessionId, TabId>,
+    pending_spawns: usize,
+    // Only needed while replies may race SessionRemoved; cleared once all
+    // outstanding launches have answered, not a lifetime tombstone archive.
+    removed_during_spawn: std::collections::HashSet<SessionId>,
     pub windows: BTreeMap<WindowId, WindowRecord>,
     /// The window that was in front last, to raise on `molf` with no DIR (A1).
     pub last_active: Option<WindowId>,
@@ -165,12 +173,16 @@ pub struct Workspace {
     /// Sessions by when they were last looked at, newest first (P20).
     pub recent: Vec<SessionId>,
     pub problems: Vec<String>,
+    pub config_problems: Vec<String>,
+    pub(super) config_watch: Option<molf_settings::watch::Watch>,
     dir_watches: HashMap<(PathBuf, PathBuf), usize>,
+    git_control: Option<git_bridge::Control>,
+    next_git_context: u32,
     /// Open documents by the id the daemon knows them under, so an update
     /// finds its viewer and a late one finds nobody (V3).
     pub documents: HashMap<u64, WeakEntity<super::viewer::DocumentView>>,
     next_document: u64,
-    deferred_documents: Vec<(TabId, TabAddress, WindowId)>,
+    deferred_documents: Vec<(TabId, TabAddress, WindowId, u32)>,
     pub keymap: molf_keymap::Keymap,
     pub daemon_settings: Option<molf_proto::DaemonSettingsSnapshot>,
     saved: Option<WindowsState>,
@@ -236,12 +248,18 @@ impl Workspace {
             map: MapSnapshot::default(),
             tabs: BTreeMap::new(),
             by_session: HashMap::new(),
+            pending_spawns: 0,
+            removed_during_spawn: Default::default(),
             windows: BTreeMap::new(),
             last_active: saved.as_ref().and_then(|s| s.last_active).map(WindowId),
             commit_drafts: saved.as_ref().map(|s| s.commit_drafts.clone()).unwrap_or_default(),
             recent: Vec::new(),
             problems,
+            config_problems: Vec::new(),
+            config_watch: None,
             dir_watches: HashMap::new(),
+            git_control: None,
+            next_git_context: 1,
             documents: HashMap::new(),
             next_document: 1,
             deferred_documents: Vec::new(),
@@ -331,6 +349,9 @@ impl Workspace {
             }
             let Ok(CallResult::Sessions { sessions, map }) = client.request(Call::SubscribeSessions).await else { return };
             let _ = this.update(cx, |ws, cx| ws.on_snapshot(sessions, map, new_run, cx));
+            if let Ok(CallResult::DaemonSettings(snapshot)) = client.request(Call::DaemonSettings).await {
+                let _ = this.update(cx, |ws, cx| ws.daemon_settings_changed(snapshot, cx));
+            }
         })
         .detach();
     }
@@ -352,6 +373,7 @@ impl Workspace {
     }
 
     fn on_closed(&mut self, intended: bool, cx: &mut Context<Self>) {
+        self.git_control = None;
         cx.global_mut::<Daemon>().set(None);
         for tab in self.tabs.values() {
             match &tab.content {
@@ -449,6 +471,9 @@ impl Workspace {
             Update::SessionAdded { session } | Update::SessionChanged { session } => self.upsert_session(session, cx),
             Update::SessionExited { .. } => {}
             Update::SessionRemoved { session } => {
+                if self.pending_spawns > 0 {
+                    self.removed_during_spawn.insert(session);
+                }
                 self.sessions.retain(|s| s.id != session);
                 self.recent.retain(|s| *s != session);
                 if let Some(tab) = self.by_session.get(&session).copied() {
@@ -532,7 +557,7 @@ impl Workspace {
                         .tabs
                         .values()
                         .filter(|tab| tab.window == Some(*id))
-                        .map(|tab| TabState { id: tab.id, address: tab.address.clone(), top_line: 0 })
+                        .map(|tab| TabState { id: tab.id, address: tab.address.clone(), top_line: match &tab.content { TabContent::Document(view) => view.read(cx).top_line(cx), _ => 0 } })
                         .collect(),
                     active: record.active_tab,
                     git: record.git.clone(),
@@ -579,7 +604,7 @@ impl Workspace {
                         // is read again from the daemon, and a file that is
                         // gone shows as missing rather than vanishing (V10).
                         other => {
-                            self.deferred_documents.push((tab.id, other, id));
+                            self.deferred_documents.push((tab.id, other, id, tab.top_line));
                             continue;
                         }
                     };
@@ -652,6 +677,7 @@ impl Workspace {
             dock_state: None,
             active_tab: None,
             git: Default::default(),
+            git_context: None,
             files: Default::default(),
             pending: Vec::new(),
             docks_closed: false,
@@ -672,6 +698,10 @@ impl Workspace {
     }
 
     fn open_window(&mut self, id: WindowId, cx: &mut Context<Self>) {
+        self.open_window_with_tab(id, None, cx);
+    }
+
+    fn open_window_with_tab(&mut self, id: WindowId, transfer: Option<TabId>, cx: &mut Context<Self>) {
         let Some(record) = self.windows.get(&id) else { return };
         let [x, y, w, h] = record.bounds;
         let bounds = Bounds::new(point(px(x), px(y)), size(px(w.max(480.)), px(h.max(320.))));
@@ -700,6 +730,9 @@ impl Workspace {
                 Ok(handle) => workspace.update(cx, |ws, cx| {
                     if let Some(record) = ws.windows.get_mut(&id) {
                         record.handle = Some(handle.into());
+                    }
+                    if let Some(tab) = transfer {
+                        ws.move_tab_now(tab, id, cx);
                     }
                     ws.build_deferred_documents(id, cx);
                     ws.retitle(cx);
@@ -778,9 +811,10 @@ impl Workspace {
     }
 
     fn forget_window(&mut self, id: WindowId, cx: &mut Context<Self>) {
+        self.git_window_closed(id, cx);
         let here: Vec<TabId> = self.tabs.values().filter(|t| t.window == Some(id)).map(|t| t.id).collect();
         for tab in here {
-            self.hide_or_drop(tab, cx);
+            self.hide_or_drop(tab, true, cx);
         }
         self.windows.remove(&id);
         if self.last_active == Some(id) {
@@ -807,7 +841,9 @@ impl Workspace {
         } else if let Some(view) = self.windows.get(&id).and_then(|r| r.view.clone()).and_then(|v| v.upgrade())
             && let Some(handle) = self.windows.get(&id).and_then(|r| r.handle)
         {
-            let _ = handle.update(cx, |_, window, cx| view.update(cx, |view, cx| view.focus_after_close(window, cx)));
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| view.update(cx, |view, cx| view.focus_after_close(window, cx)));
+            });
         }
     }
 
@@ -927,6 +963,8 @@ impl Workspace {
             cx.emit(Notice(t!("session-not-connected")));
             return;
         };
+        self.pending_spawns += 1;
+        let run = client.hello.run.clone();
         let colors = self.look(cx).colors;
         let reply = client.request(Call::Spawn(Spawn {
             cwd: WirePath::new(source.cwd),
@@ -941,16 +979,25 @@ impl Workspace {
         }));
         cx.spawn(async move |this, cx| {
             let result = reply.await;
-            let _ = this.update(cx, |ws, cx| match result {
-                Ok(CallResult::Spawned { session }) => {
-                    let id = session.id;
-                    ws.upsert_session(session, cx);
-                    ws.show_session(id, window, split, cx);
+            let _ = this.update(cx, |ws, cx| {
+                match result {
+                    Ok(CallResult::Spawned { session })
+                        if ws.run.as_ref() == Some(&run)
+                            && !matches!(session.lifecycle, Lifecycle::Exited { .. })
+                            && !ws.removed_during_spawn.contains(&session.id) => {
+                        let id = session.id;
+                        ws.upsert_session(session, cx);
+                        ws.show_session(id, window, split, cx);
+                    }
+                    // A folder that is gone is an error with a name, not a shell
+                    // in some other folder (DM11).
+                    Ok(CallResult::Error(error)) => cx.emit(Notice(crate::errors::describe(&error))),
+                    _ => {}
                 }
-                // A folder that is gone is an error with a name, not a shell
-                // in some other folder (DM11).
-                Ok(CallResult::Error(error)) => cx.emit(Notice(crate::errors::describe(&error))),
-                _ => {}
+                ws.pending_spawns -= 1;
+                if ws.pending_spawns == 0 {
+                    ws.removed_during_spawn.clear();
+                }
             });
         })
         .detach();
@@ -1017,6 +1064,15 @@ impl Workspace {
     }
 
     pub fn activate_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        // Input callbacks still own their Window. Re-entering it through its
+        // handle would fail, so finish the callback before editing the dock.
+        let workspace = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |ws, cx| ws.activate_tab_now(tab, cx));
+        });
+    }
+
+    fn activate_tab_now(&mut self, tab: TabId, cx: &mut Context<Self>) {
         let Some(entry) = self.tabs.get(&tab) else { return };
         let Some(record) = entry.window.and_then(|w| self.windows.get(&w)) else { return };
         let (Some(dock), Some(handle)) = (record.dock.clone(), record.handle) else { return };
@@ -1026,9 +1082,7 @@ impl Workspace {
             dock.update(cx, |dock, cx| {
                 // Through the dock, so that its idea of the active tab and
                 // ours stay one.
-                if let Some(node) = dock.layout(DockPlacement::Center).and_then(|tree| tree.find_panel_node(id)) {
-                    dock.move_panel(id, InsertTarget::Tabs { node, ix: None, activate: true }, window, cx);
-                }
+                super::dock_ops::activate(dock, id, window, cx);
             });
             window.activate_window();
             window.focus(&panel.focus_handle(cx), cx);
@@ -1038,16 +1092,27 @@ impl Workspace {
     /// A click in the list: the session becomes active in *its* window, and
     /// that window comes up (P14). A closed tab opens where the click was.
     pub fn activate_session(&mut self, session: SessionId, here: WindowId, cx: &mut Context<Self>) {
-        match self.tab_of(session).and_then(|t| t.window.map(|_| t.id)) {
-            Some(tab) => self.activate_tab(tab, cx),
-            None => self.show_session(session, here, None, cx),
-        }
+        let workspace = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |ws, cx| {
+                match ws.tab_of(session).and_then(|t| t.window.map(|_| t.id)) {
+                    Some(tab) => ws.activate_tab_now(tab, cx),
+                    None => ws.show_session(session, here, None, cx),
+                }
+            });
+        });
     }
 
     /// The dock says a tab became the active one of its group.
     pub fn tab_activated(&mut self, window: WindowId, tab: TabId, cx: &mut Context<Self>) {
+        // Activation is deferred by the panel; a move may already have made
+        // a notification from the old dock obsolete.
+        if self.tabs.get(&tab).and_then(|entry| entry.window) != Some(window) {
+            return;
+        }
         let Some(record) = self.windows.get_mut(&window) else { return };
-        if record.active_tab == Some(tab) {
+        let session = self.tabs.get(&tab).and_then(Tab::session);
+        if record.active_tab == Some(tab) && (session.is_none() || self.recent.first().copied() == session) {
             return;
         }
         record.active_tab = Some(tab);
@@ -1065,33 +1130,47 @@ impl Workspace {
 
     /// "Close tab" (D23): out of the window; a terminal's session runs on.
     pub fn close_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let workspace = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |ws, cx| ws.close_tab_now(tab, cx));
+        });
+    }
+
+    fn close_tab_now(&mut self, tab: TabId, cx: &mut Context<Self>) {
         self.take_out_of_dock(tab, Removal::Hide, cx);
     }
 
-    fn take_out_of_dock(&mut self, tab: TabId, removal: Removal, cx: &mut Context<Self>) {
-        let Some(entry) = self.tabs.get(&tab) else { return };
+    fn take_out_of_dock(&mut self, tab: TabId, removal: Removal, cx: &mut Context<Self>) -> bool {
+        let Some(entry) = self.tabs.get(&tab) else { return false };
         let panel = entry.panel.clone();
         let record = entry.window.and_then(|w| self.windows.get(&w));
         let (Some(dock), Some(handle)) = (record.and_then(|r| r.dock.clone()), record.and_then(|r| r.handle)) else {
             self.tab_removed_from_dock(tab, removal, cx);
-            return;
+            return true;
         };
         panel.update(cx, |panel, _| panel.removal = removal);
-        let _ = handle.update(cx, |_, window, cx| dock.update(cx, |dock, cx| dock.remove_panel(panel.clone(), window, cx)));
+        match handle.update(cx, |_, window, cx| dock.update(cx, |dock, cx| dock.remove_panel(panel.clone(), window, cx))) {
+            Ok(()) => true,
+            Err(error) => {
+                panel.update(cx, |panel, _| panel.removal = Removal::Hide);
+                eprintln!("could not remove tab from its window: {error}");
+                false
+            }
+        }
     }
 
     /// The dock let go of a panel, and this is why.
     pub fn tab_removed_from_dock(&mut self, tab: TabId, removal: Removal, cx: &mut Context<Self>) {
         match removal {
             Removal::Move => {}
-            Removal::Hide => self.hide_or_drop(tab, cx),
-            Removal::Drop => self.drop_tab(tab, cx),
+            Removal::Hide => self.hide_or_drop(tab, true, cx),
+            Removal::Drop => self.hide_or_drop(tab, false, cx),
         }
     }
 
     /// A terminal tab that leaves a window stays, hidden, as long as its
     /// session exists. Anything else has nothing to stay for.
-    fn hide_or_drop(&mut self, tab: TabId, cx: &mut Context<Self>) {
+    fn hide_or_drop(&mut self, tab: TabId, keep_terminal: bool, cx: &mut Context<Self>) {
         let Some(entry) = self.tabs.get_mut(&tab) else { return };
         let window = entry.window.take();
         // A terminal's tab stays, hidden, for as long as its session exists
@@ -1099,7 +1178,7 @@ impl Workspace {
         let keep = match &entry.content {
             TabContent::Terminal(view) => {
                 view.update(cx, |view, cx| view.detach(cx));
-                true
+                keep_terminal
             }
             _ => false,
         };
@@ -1113,6 +1192,17 @@ impl Workspace {
                 record.active_tab = None;
             }
             self.close_window_if_empty(window, cx);
+            if let Some(record) = self.windows.get(&window)
+                && let (Some(handle), Some(view)) = (record.handle, record.view.clone().and_then(|v| v.upgrade()))
+                && self.tabs.values().any(|entry| entry.window == Some(window))
+            {
+                // The removed terminal's focus handle still lives with the
+                // hidden session. Hand focus to the remaining tab so keys do
+                // not disappear into an entity that is no longer rendered.
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| view.update(cx, |view, cx| view.focus_active_tab(window, cx)));
+                });
+            }
         }
         cx.emit(MapChanged);
         self.save(cx);
@@ -1122,18 +1212,12 @@ impl Workspace {
     fn drop_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
         let Some(entry) = self.tabs.get(&tab) else { return };
         if entry.window.is_some() {
-            // Still in a dock: taken out first, and this runs again from the
-            // dock's own "removed".
+            // The dock's removal callback completes disposal, after the
+            // panel has left the layout and the next tab has become active.
             self.take_out_of_dock(tab, Removal::Drop, cx);
-            if self.tabs.get(&tab).is_some_and(|t| t.window.is_some()) {
-                return;
-            }
+            return;
         }
-        let window = self.tabs.get(&tab).and_then(|t| t.window);
         self.forget_tab(tab, cx);
-        if let Some(window) = window {
-            self.close_window_if_empty(window, cx);
-        }
         cx.emit(MapChanged);
         self.save(cx);
         cx.notify();
@@ -1157,11 +1241,20 @@ impl Workspace {
     /// Carries a tab to another window (W22). The target is made sure of
     /// first; only then does the tab leave where it was.
     pub fn move_tab(&mut self, tab: TabId, target: WindowId, cx: &mut Context<Self>) {
+        let workspace = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |ws, cx| ws.move_tab_now(tab, target, cx));
+        });
+    }
+
+    fn move_tab_now(&mut self, tab: TabId, target: WindowId, cx: &mut Context<Self>) {
         let Some(source) = self.tabs.get(&tab).and_then(|t| t.window) else { return };
         if source == target || !self.windows.contains_key(&target) {
             return;
         }
-        self.take_out_of_dock(tab, Removal::Move, cx);
+        if !self.take_out_of_dock(tab, Removal::Move, cx) {
+            return;
+        }
         if let Some(entry) = self.tabs.get_mut(&tab) {
             entry.window = None;
         }
@@ -1169,6 +1262,15 @@ impl Workspace {
             && record.active_tab == Some(tab)
         {
             record.active_tab = None;
+        }
+        // The focus handle travels with the panel. Give the source its own
+        // focus before focusing the destination, so shortcuts work on return.
+        if let Some(record) = self.windows.get(&source)
+            && let (Some(handle), Some(view)) = (record.handle, record.view.clone().and_then(|v| v.upgrade()))
+        {
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| view.update(cx, |view, cx| view.focus_active_tab(window, cx)));
+            });
         }
         self.place_tab(tab, target, None, cx);
         self.raise(target, cx);
@@ -1179,6 +1281,13 @@ impl Workspace {
     /// the platform can say where (X11), and wherever the compositor likes
     /// when it cannot (Wayland — an accepted degradation, W22).
     pub fn detach(&mut self, tab: TabId, at: Option<(f32, f32)>, cx: &mut Context<Self>) {
+        let workspace = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |ws, cx| ws.detach_now(tab, at, cx));
+        });
+    }
+
+    fn detach_now(&mut self, tab: TabId, at: Option<(f32, f32)>, cx: &mut Context<Self>) {
         let Some(source) = self.tabs.get(&tab).and_then(|t| t.window) else { return };
         let base = self.windows.get(&source).map(|r| r.bounds).unwrap_or(DEFAULT_BOUNDS);
         let bounds = match at {
@@ -1191,8 +1300,9 @@ impl Workspace {
         record.docks_closed = true;
         record.came_from = Some(source);
         self.windows.insert(id, record);
-        self.move_tab(tab, id, cx);
-        self.open_window(id, cx);
+        // Keep the source intact until the native target window exists.
+        // Failure to create it must not hide the tab or close its old window.
+        self.open_window_with_tab(id, Some(tab), cx);
     }
 
     /// From a window holding one tab: put it back where it was taken from.
@@ -1233,9 +1343,11 @@ impl Workspace {
                     view.set_look(look.clone(), cx);
                     view.send_colors(cx);
                 }),
-                TabContent::Document(view) => view.update(cx, |_, cx| cx.notify()),
-                TabContent::Settings(view) => view.update(cx, |_, cx| cx.notify()),
-                TabContent::Keymap(view) => view.update(cx, |_, cx| cx.notify()),
+                // An editor may be the caller. Notify without borrowing it
+                // again while its edit callback still owns the entity.
+                TabContent::Document(view) => App::notify(cx, view.entity_id()),
+                TabContent::Settings(view) => App::notify(cx, view.entity_id()),
+                TabContent::Keymap(view) => App::notify(cx, view.entity_id()),
             }
         }
         cx.emit(MapChanged);
@@ -1390,6 +1502,13 @@ impl Workspace {
     /// terminal. The same address again activates the tab that is already
     /// there in this window; `split` asks for a second showing beside it (V11).
     pub fn open_document(&mut self, window: WindowId, address: TabAddress, split: bool, cx: &mut Context<Self>) {
+        let workspace = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |ws, cx| ws.open_document_now(window, address, split, cx));
+        });
+    }
+
+    fn open_document_now(&mut self, window: WindowId, address: TabAddress, split: bool, cx: &mut Context<Self>) {
         if !self.windows.contains_key(&window) {
             return;
         }
@@ -1412,7 +1531,7 @@ impl Workspace {
         let Some(handle) = self.windows.get(&window).and_then(|r| r.handle) else {
             // The window is still being built (a restore): the tab is made
             // once it exists.
-            self.deferred_documents.push((id, address, window));
+            self.deferred_documents.push((id, address, window, 0));
             return;
         };
         let workspace = cx.entity();
@@ -1457,11 +1576,12 @@ impl Workspace {
 
     /// Documents of a restored layout, made as soon as their window exists.
     pub fn build_deferred_documents(&mut self, window: WindowId, cx: &mut Context<Self>) {
-        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.deferred_documents).into_iter().partition(|(_, _, w)| *w == window);
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.deferred_documents).into_iter().partition(|(_, _, w, _)| *w == window);
         self.deferred_documents = rest;
-        for (id, address, window) in mine {
+        for (id, address, window, top_line) in mine {
             self.make_document_tab(id, address, window, cx);
-            if self.tabs.contains_key(&id) {
+            if let Some(tab) = self.tabs.get(&id) {
+                if let TabContent::Document(view) = &tab.content { view.update(cx, |view, _| view.restore_line(top_line)); }
                 self.place_tab(id, window, None, cx);
             }
         }

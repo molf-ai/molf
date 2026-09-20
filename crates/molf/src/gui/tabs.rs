@@ -7,7 +7,7 @@
 //! three different situations, so the panel is told beforehand which one it
 //! is (D15, D23).
 
-use gpui::{AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Window, div, prelude::*};
+use gpui::{AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Window, div, prelude::*};
 use gpui_component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 
 use super::{
@@ -36,11 +36,22 @@ pub struct TabPanel {
     workspace: Entity<Workspace>,
     /// What the next "removed" from the dock means.
     pub removal: Removal,
+    focus_window: Option<gpui::WindowId>,
+    focus_subscription: Option<Subscription>,
 }
 
 impl TabPanel {
     pub fn new(tab: TabId, window: WindowId, content: AnyView, focus: FocusHandle, workspace: Entity<Workspace>) -> Self {
-        Self { tab, window, content, focus, workspace, removal: Removal::Hide }
+        Self { tab, window, content, focus, workspace, removal: Removal::Hide, focus_window: None, focus_subscription: None }
+    }
+
+    pub fn requires_live_paint(&self, cx: &App) -> bool {
+        self.content.clone().downcast::<super::viewer::DocumentView>().ok().is_some_and(|view| view.read(cx).is_preview())
+    }
+
+    fn report_active(&self, cx: &mut Context<Self>) {
+        let (workspace, window, tab) = (self.workspace.clone(), self.window, self.tab);
+        cx.defer(move |cx| workspace.update(cx, |ws, cx| ws.tab_activated(window, tab, cx)));
     }
 }
 
@@ -69,8 +80,7 @@ impl BasePanel for TabPanel {
         if !active {
             return;
         }
-        let (workspace, window, tab) = (self.workspace.clone(), self.window, self.tab);
-        cx.defer(move |cx| workspace.update(cx, |ws, cx| ws.tab_activated(window, tab, cx)));
+        self.report_active(cx);
     }
 
     fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -90,7 +100,17 @@ impl Panel for TabPanel {
 }
 
 impl Render for TabPanel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_window != Some(window.window_handle().window_id()) {
+            self.focus_window = Some(window.window_handle().window_id());
+            // Each split has an active tab, but the workspace needs the one
+            // receiving input. The dock emits no activation when focus moves
+            // between already-active tabs in different splits.
+            self.focus_subscription = Some(cx.on_focus_in(&self.focus, window, |this, _, cx| this.report_active(cx)));
+            if self.focus.contains_focused(window, cx) {
+                self.report_active(cx);
+            }
+        }
         div().size_full().child(self.content.clone())
     }
 }

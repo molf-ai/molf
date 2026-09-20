@@ -124,6 +124,8 @@ GPUI матчит биндинги раньше обработчика клав�
 | `SessionSwitcher` | `secondary-enter` | `projects::BringSelected` |
 | `NewProjectDialog` | `enter` | `projects::ConfirmDialog` |
 | `KeymapWindow` | `escape` † | `keymap::CancelRecording` |
+| `GitPanel` | `up` / `down` † | `git::SelectPrevious` / `SelectNext` |
+| `GitPanel` | `enter` / `alt-enter` † | `git::OpenDiff` / `OpenFile` |
 
 **K8. Linux (`default-linux.json`; Windows, если появится, — тот же файл).**
 Закреплено сборкой и ответами владельца; † — допущение спеки.
@@ -132,6 +134,7 @@ GPUI матчит биндинги раньше обработчика клав�
 |---|---|---|
 | `ctrl-shift-t` | `workspace::NewTerminal` | везде; в `ProjectsList` — `projects::NewTerminalAtCursor` |
 | `ctrl-shift-w` | `workspace::CloseTab` | |
+| `ctrl-w` | `workspace::CloseTab` | только `Viewer`, `SettingsWindow`, `KeymapWindow`; в терминале остаётся оболочке (уточнение владельца 2026-09-20) |
 | `ctrl-shift-d` / `ctrl-shift-e` | `workspace::SplitRight` / `SplitDown` | |
 | `ctrl-shift-n` | `workspace::DetachTab` | в окне с одной вкладкой — вернуть, откуда взяли (W22) |
 | `ctrl-pageup` / `ctrl-pagedown` | `workspace::PreviousTab` / `NextTab` | |
@@ -203,10 +206,14 @@ GPUI матчит биндинги раньше обработчика клав�
 | `appearance` | `SelectTheme { name }`, `SelectMode { mode }` |
 | `settings` | `Open`, `OpenFile` |
 | `keymap` | `Open`, `OpenFile`, `CancelRecording` |
-| `git` | `OpenDiff`, `OpenFile`, `Stage`, `Unstage`, `Commit`, `Refresh`, `PinRepository`; цель/версия по G4 |
+| `git` | `SelectNext`, `SelectPrevious`, `OpenDiff`, `OpenFile`, `Stage`, `Unstage`, `Commit`, `Refresh`, `PinRepository`; цель/версия по G4 |
 | `files` | `OpenFolder`, `SelectNext`, `SelectPrevious`, `Expand`, `Collapse`, `Open`, `OpenInSplit`, `RevealActiveFile`, `Refresh`; цель — root/path V11/V12 |
 | `viewer` | `Find`, `FindNext`, `FindPrevious`, `NextChange`, `PreviousChange`, `ShowSource`, `ShowPreview`, `SelectLanguage`; доступность зависит от типа V |
 | `plugin` (фаза 2) | `Run { plugin, command }` — манифестные команды; `RunAction { plugin, surface, part, action }` — динамические действия в контексте фокуса (K11) |
+
+**Допущение UX G7 (проверено `git-ui`, 2026-09-20):** Up/Down выбирают
+строку вместе с секцией Staged/Changes; Enter открывает её diff, Alt+Enter —
+рабочий файл. Бинды находятся в общем слое и переназначаются обычным способом.
 
 **Допущение D63:** в `FilesPanel` Up/Down выбирают строку, Right/Left
 раскрывают/сворачивают ветку (у листа — переход к родителю), Enter открывает

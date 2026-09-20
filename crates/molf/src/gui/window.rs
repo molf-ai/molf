@@ -513,10 +513,13 @@ impl WindowView {
 
     pub fn focus_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let panel = self.active_tab(cx).and_then(|t| self.workspace.read(cx).tabs.get(&t).map(|t| t.panel.clone()));
-        match panel {
-            Some(panel) => window.focus(&panel.focus_handle(cx), cx),
-            None => window.focus(&self.focus, cx),
-        }
+        let focus = panel.map(|panel| panel.focus_handle(cx)).or_else(|| {
+            // Dock activation is reported after layout changes. Closing a
+            // document can reach here before Workspace knows its successor.
+            let dock = self.dock.read(cx);
+            dock_ops::center_groups(dock).into_iter().find_map(|group| dock_ops::group_focus(dock, group, cx))
+        });
+        window.focus(focus.as_ref().unwrap_or(&self.focus), cx);
     }
 
     fn on_toggle_files(&mut self, _: &ToggleFiles, window: &mut Window, cx: &mut Context<Self>) {
@@ -537,6 +540,8 @@ impl WindowView {
             self.toggle(placement, window, cx);
         } else {
             self.reveal(PanelKind::Git, window, cx);
+            let panel = self.workspace.read(cx).windows.get(&self.id).and_then(|record| record.git_panel.as_ref()).and_then(|panel| panel.upgrade());
+            if let Some(panel) = panel { window.focus(&panel.focus_handle(cx), cx); }
         }
     }
 
@@ -557,7 +562,7 @@ impl WindowView {
     }
 
     fn on_palette(&mut self, _: &CommandPalette, window: &mut Window, cx: &mut Context<Self>) {
-        super::palette::open(self.workspace.clone(), self.focus.clone(), window, cx);
+        super::palette::open(self.workspace.clone(), self.id, self.focus.clone(), window, cx);
     }
 
     fn on_switch_session(&mut self, _: &SwitchSession, window: &mut Window, cx: &mut Context<Self>) {
@@ -619,7 +624,7 @@ impl WindowView {
     // ------------------------------------------------------------ pieces
 
     fn render_title_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (title, subtitle, window_label, light, dark, mode, can_reattach) = {
+        let (title, subtitle, window_label, mode, can_reattach) = {
             let ws = self.workspace.read(cx);
             let session = self.active_tab(cx).and_then(|t| ws.tabs.get(&t)).and_then(Tab::session).and_then(|s| ws.session(s));
             let project = session.and_then(|s| s.home.as_ref()).and_then(|h| ws.project(h.as_path()));
@@ -635,11 +640,12 @@ impl WindowView {
             // The number the list calls this window by (P15).
             let window_label = (ws.windows.len() > 1).then(|| t!("session-in-window", n = self.id.0));
             let appearance = &ws.settings.settings().appearance;
-            (title, subtitle, window_label, appearance.light.clone(), appearance.dark.clone(), appearance.mode, ws.reattach_target(self.id).is_some())
+            (title, subtitle, window_label, appearance.mode, ws.reattach_target(self.id).is_some())
         };
         let muted = cx.theme().muted_foreground;
         let border = cx.theme().border;
         let all_themes = themes::available(cx);
+        let active_theme = if cx.theme().mode.is_dark() { cx.theme().dark_theme.name.clone() } else { cx.theme().light_theme.name.clone() };
 
         TitleBar::new()
             .child(
@@ -679,14 +685,14 @@ impl WindowView {
                             .on_click(cx.listener(|this, _, window, cx| this.on_switch_session(&SwitchSession, window, cx))),
                     )
                     .child(
-                        Button::new("theme").icon(IconName::Palette).small().ghost().tooltip(t!("theme-menu")).dropdown_menu(move |menu, _, _| {
-                            let mut menu = menu
-                                .menu_with_check(t!("theme-mode-system"), mode == Mode::System, Box::new(SelectMode { mode: AppearanceMode::System }))
-                                .menu_with_check(t!("theme-mode-light"), mode == Mode::Light, Box::new(SelectMode { mode: AppearanceMode::Light }))
-                                .menu_with_check(t!("theme-mode-dark"), mode == Mode::Dark, Box::new(SelectMode { mode: AppearanceMode::Dark }))
-                                .separator();
-                            for (name, theme_mode) in &all_themes {
-                                let current = if theme_mode.is_dark() { dark == name.as_ref() } else { light == name.as_ref() };
+                        Button::new("theme").icon(IconName::Palette).small().ghost().tooltip(t!("theme-menu")).dropdown_menu(move |menu, window, cx| {
+                            let mut menu = menu.submenu(t!("theme-mode-menu"), window, cx, move |menu, _, _| {
+                                menu.menu_with_check(t!("theme-mode-system"), mode == Mode::System, Box::new(SelectMode { mode: AppearanceMode::System }))
+                                    .menu_with_check(t!("theme-mode-light"), mode == Mode::Light, Box::new(SelectMode { mode: AppearanceMode::Light }))
+                                    .menu_with_check(t!("theme-mode-dark"), mode == Mode::Dark, Box::new(SelectMode { mode: AppearanceMode::Dark }))
+                            }).separator();
+                            for (name, _) in &all_themes {
+                                let current = *name == active_theme;
                                 menu = menu.menu_with_check(name.clone(), current, Box::new(SelectTheme { name: name.to_string() }));
                             }
                             menu.scrollable(true).max_h(px(520.))
@@ -756,7 +762,8 @@ impl WindowView {
         };
         let summary = t!("status-summary", projects = ws.map.projects.len(), sessions = ws.sessions.len());
         let windows = t!("status-windows", count = ws.windows.len());
-        let problems = (!ws.problems.is_empty()).then(|| t!("status-problems", count = ws.problems.len()));
+        let problem_count = ws.problems.len() + ws.config_problems.len();
+        let problems = (problem_count > 0).then(|| t!("status-problems", count = problem_count));
         let color = project.map(|p| ws.project_color(p.color, cx));
         let theme = cx.theme();
         let warning = theme.warning;
@@ -875,7 +882,7 @@ impl Render for WindowView {
 const NEW_SETTINGS_FILE: &str = "{\n  \"$schema\": \"./schemas/settings.json\"\n}\n";
 
 /// A file a person is about to edit has to exist first.
-fn open_config_file(path: &std::path::Path, initial: &str, cx: &mut App) {
+pub(super) fn open_config_file(path: &std::path::Path, initial: &str, cx: &mut App) {
     if !path.exists() {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);

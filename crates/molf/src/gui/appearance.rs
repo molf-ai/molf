@@ -10,14 +10,12 @@ use serde_json::json;
 use super::workspace::{Notice, Workspace};
 use crate::themes;
 
-fn apply(workspace: &Entity<Workspace>, edits: Vec<Edit>, window: &mut Window, cx: &mut App) {
-    let appearance = window.appearance();
+fn apply(workspace: &Entity<Workspace>, edits: Vec<Edit>, _window: &mut Window, cx: &mut App) {
     workspace.update(cx, |ws, cx| {
         let revision = ws.settings.snapshot().revision.clone();
         match ws.settings.apply(&revision, &edits) {
             Ok(_) => {
-                themes::apply(&ws.settings.settings().appearance, appearance, cx);
-                ws.settings_changed(cx);
+                ws.apply_config(true, cx);
             }
             // Not saved is never shown as saved (S10).
             Err(error) => cx.emit(Notice(crate::errors::describe_settings(&error))),
@@ -26,11 +24,16 @@ fn apply(workspace: &Entity<Workspace>, edits: Vec<Edit>, window: &mut Window, c
 }
 
 pub fn select_theme(workspace: &Entity<Workspace>, name: &str, window: &mut Window, cx: &mut App) {
-    // A theme belongs to the mode it was made for: choosing a dark theme sets
-    // the dark slot, and the light one stays what it was.
-    let dark = themes::available(cx).iter().find(|(n, _)| n.as_ref() == name).is_some_and(|(_, mode)| mode.is_dark());
+    // Choosing a named theme must make it visible immediately, including
+    // when it belongs to the other mode. Keep that mode's other slot intact.
+    let available = themes::available(cx);
+    let Some((_, mode)) = available.iter().find(|(n, _)| n.as_ref() == name) else { return };
+    let dark = mode.is_dark();
     let key = if dark { "dark" } else { "light" };
-    apply(workspace, vec![Edit::Set { path: vec!["appearance".into(), key.into()], value: json!(name) }], window, cx);
+    apply(workspace, vec![
+        Edit::Set { path: vec!["appearance".into(), key.into()], value: json!(name) },
+        Edit::Set { path: vec!["appearance".into(), "mode".into()], value: json!(key) },
+    ], window, cx);
 }
 
 pub fn select_mode(workspace: &Entity<Workspace>, mode: AppearanceMode, window: &mut Window, cx: &mut App) {

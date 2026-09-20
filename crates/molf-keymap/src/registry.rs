@@ -369,6 +369,8 @@ commands! {
     }
 
     git {
+        SelectNext () in "GitPanel", hidden => "cmd-git-select-next";
+        SelectPrevious () in "GitPanel", hidden => "cmd-git-select-previous";
         OpenDiff () in "GitPanel" => "cmd-git-open-diff";
         OpenFile () in "GitPanel" => "cmd-git-open-file";
         Stage () in "GitPanel" => "cmd-git-stage";

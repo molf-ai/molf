@@ -78,6 +78,12 @@
       }
     },
     {
+      "context": "Viewer || SettingsWindow || KeymapWindow",
+      "bindings": {
+        "ctrl-w": "workspace::CloseTab"
+      }
+    },
+    {
       // With the cursor in the list, the same key opens the terminal from the
       // row under it: in that project, beside that session, or free.
       "context": "ProjectsList",

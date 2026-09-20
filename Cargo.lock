@@ -4037,6 +4037,7 @@ dependencies = [
  "gpui_platform",
  "i18n-embed",
  "i18n-embed-fl",
+ "markdown",
  "molf-client",
  "molf-daemon",
  "molf-keymap",
@@ -9249,6 +9250,7 @@ dependencies = [
  "libc",
  "molf-client",
  "molf-proto",
+ "serde_json",
  "zbus",
 ]
 

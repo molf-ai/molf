@@ -1,74 +1,683 @@
-//! The read-only viewer: a file, a diff, Markdown (V1–V10). One tab kind for
-//! all three, fed by the daemon's document service.
-
-use gpui::{App, Context, Entity, FocusHandle, Focusable, Render, SharedString, Window, div, prelude::*};
-use molf_proto::{Call, DocumentState};
+//! Read-only documents: the daemon owns bytes, versions and syntax ranges.
+mod markdown;
+mod presentation;
 
 use super::{
     dock_skin::TabInfo,
-    state::{TabAddress, TabId, WindowId},
+    state::{TabAddress, TabId, ViewMode, WindowId},
     workspace::Workspace,
 };
+use crate::t;
+use gpui::{
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, Render, SharedString,
+    Subscription, Task, Window, div, point, prelude::*, px,
+};
+use gpui_component::{
+    ActiveTheme as _, Sizable as _,
+    button::Button,
+    h_flex,
+    input::{Editor, EditorState, Position},
+    menu::{DropdownMenu as _, PopupMenuItem},
+    text::{TextView, TextViewState},
+    v_flex,
+};
+use molf_client::Client;
+use molf_keymap::actions::viewer::{
+    Find, FindNext, FindPrevious, NextChange, PreviousChange, ShowPreview, ShowSource,
+};
+use molf_proto::{
+    Call, CallResult, DiffSideLabel, DocumentBody, DocumentSource, DocumentState, DocumentStatus,
+    WirePath,
+};
+use presentation::Presentation;
+use std::sync::Arc;
 
 pub struct DocumentView {
     workspace: Entity<Workspace>,
-    #[allow(dead_code)]
-    window: WindowId,
-    #[allow(dead_code)]
     tab: TabId,
-    /// The id the daemon knows this document under, on this connection.
     document: u64,
     address: TabAddress,
-    focus: FocusHandle,
+    editor: Entity<EditorState>,
+    preview: Entity<TextViewState>,
+    preview_pending: Option<markdown::Prepared>,
+    preview_images: bool,
+    client: Option<Arc<Client>>,
     state: Option<DocumentState>,
+    body: Option<Arc<DocumentBody>>,
+    presentation: Arc<Presentation>,
+    pending: Option<Arc<Presentation>>,
+    preparation: Option<Task<()>>,
+    connected: bool,
+    restored_line: u32,
+    wrap: Option<bool>,
+    zoom: f32,
+    _subscription: Subscription,
 }
 
 impl DocumentView {
-    pub fn new(workspace: Entity<Workspace>, window: WindowId, tab: TabId, document: u64, address: TabAddress, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self { workspace, window, tab, document, address, focus: cx.focus_handle(), state: None }
+    pub fn new(
+        workspace: Entity<Workspace>,
+        _: WindowId,
+        tab: TabId,
+        document: u64,
+        address: TabAddress,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .line_number(true)
+                .folding(false)
+                .soft_wrap(false)
+        });
+        let preview = cx.new(|cx| TextViewState::markdown("", cx));
+        let presentation = Arc::new(Presentation::default());
+        editor.update(cx, |editor, cx| {
+            editor.set_readonly(true, cx);
+            editor.set_highlighter_factory(presentation::factory(presentation.clone()), cx);
+        });
+        let ws = workspace.downgrade();
+        let subscription = cx.observe(&editor, move |_, _, cx| {
+            let ws = ws.clone();
+            // Saving reads this view. The input callback must have released
+            // it before the workspace snapshots the current reading position.
+            cx.defer(move |cx| {
+                let _ = ws.update(cx, |ws, cx| ws.save(cx));
+            });
+        });
+        {
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.open(cx));
+            });
+        }
+        Self {
+            workspace,
+            tab,
+            document,
+            address,
+            editor,
+            preview,
+            preview_pending: None,
+            preview_images: false,
+            client: None,
+            state: None,
+            body: None,
+            presentation,
+            pending: None,
+            preparation: None,
+            connected: false,
+            restored_line: 0,
+            wrap: None,
+            zoom: 1.,
+            _subscription: subscription,
+        }
     }
 
-    pub fn address(&self) -> &TabAddress {
-        &self.address
+    fn open(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.workspace.read(cx).client(cx) else {
+            return;
+        };
+        if let Some(old) = self.client.take() {
+            let _ = old.request(Call::DocumentClose {
+                document: self.document,
+            });
+        }
+        let old = self.document;
+        let view = cx.weak_entity();
+        self.document = self.workspace.update(cx, |ws, _| {
+            ws.documents.remove(&old);
+            let id = ws.next_document_id();
+            ws.documents.insert(id, view);
+            id
+        });
+        self.preparation = None;
+        self.pending = None;
+        self.state = None;
+        self.connected = true;
+        let (source, language) = match &self.address {
+            TabAddress::File {
+                root,
+                path,
+                language,
+                ..
+            } => (
+                DocumentSource::File {
+                    root: WirePath::new(root),
+                    path: WirePath::new(path),
+                },
+                language.clone(),
+            ),
+            TabAddress::Diff {
+                root,
+                path,
+                orig_path,
+                side,
+            } => (
+                DocumentSource::Diff {
+                    root: WirePath::new(root),
+                    path: WirePath::new(path),
+                    orig_path: orig_path.as_ref().map(WirePath::new),
+                    side: *side,
+                },
+                None,
+            ),
+            _ => return,
+        };
+        let id = self.document;
+        let reply = client.request(Call::DocumentOpen {
+            document: id,
+            source,
+            language,
+        });
+        self.client = Some(client);
+        cx.spawn(async move |this, cx| {
+            if let Ok(CallResult::Error(error)) = reply.await {
+                let _ = this.update(cx, |this, cx| {
+                    if this.document == id {
+                        this.state = Some(DocumentState {
+                            document: id,
+                            status: DocumentStatus::Error,
+                            error: Some(error),
+                            ..Default::default()
+                        });
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     pub fn describe(&self, _: &App) -> TabInfo {
-        let label = match &self.address {
-            TabAddress::File { path, .. } | TabAddress::Diff { path, .. } => {
-                path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-            }
-            _ => String::new(),
+        let path = match &self.address {
+            TabAddress::File { path, .. } | TabAddress::Diff { path, .. } => Some(path),
+            _ => None,
         };
-        TabInfo { label: SharedString::from(label), tooltip: None, color: None, agent: None, bell: false, dimmed: false }
+        TabInfo {
+            label: SharedString::from(
+                path.and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            ),
+            tooltip: path.map(|p| SharedString::from(p.display().to_string())),
+            color: None,
+            agent: None,
+            bell: false,
+            dimmed: false,
+        }
+    }
+    pub fn top_line(&self, cx: &App) -> u32 {
+        self.editor
+            .read(cx)
+            .visible_row_range()
+            .map(|r| r.start as u32)
+            .unwrap_or(self.restored_line)
+    }
+    pub fn restore_line(&mut self, line: u32) {
+        self.restored_line = line;
     }
 
-    /// An update of this document from the daemon (V3).
-    pub fn apply(&mut self, state: DocumentState, cx: &mut Context<Self>) {
+    pub fn apply(&mut self, mut state: DocumentState, cx: &mut Context<Self>) {
+        if state.document != self.document
+            || self
+                .state
+                .as_ref()
+                .is_some_and(|current| state.revision < current.revision)
+        {
+            return;
+        }
+        if let Some(body) = state.body.take() {
+            let body = Arc::new(body);
+            self.body = Some(body.clone());
+            let id = self.document;
+            let revision = state.revision;
+            let is_markdown = state.language.as_deref() == Some("markdown");
+            self.preparation = Some(cx.spawn(async move |this, cx| {
+                let (prepared, preview) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let prepared = Arc::new(presentation::prepare(&body));
+                        let preview = is_markdown.then(|| markdown::prepare(&prepared.text));
+                        (prepared, preview)
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.document == id
+                        && this.state.as_ref().is_some_and(|s| s.revision == revision)
+                    {
+                        this.pending = Some(prepared);
+                        this.preview_pending = preview;
+                        cx.notify();
+                    }
+                });
+            }));
+        }
         self.state = Some(state);
         cx.notify();
     }
 
-    pub fn connection_changed(&mut self, _connected: bool, cx: &mut Context<Self>) {
+    pub fn connection_changed(&mut self, connected: bool, cx: &mut Context<Self>) {
+        self.connected = connected;
+        if connected {
+            {
+                let view = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |this, cx| this.open(cx));
+                });
+            }
+        }
         cx.notify();
     }
-
-    /// Tells the daemon nobody is looking any more; returns the document id.
-    pub fn close(&mut self, cx: &mut Context<Self>) -> u64 {
-        if let Some(client) = self.workspace.read(cx).client(cx) {
-            let _ = client.request(Call::DocumentClose { document: self.document });
+    pub fn close(&mut self, _: &mut Context<Self>) -> u64 {
+        self.preparation = None;
+        if let Some(client) = self.client.take() {
+            let _ = client.request(Call::DocumentClose {
+                document: self.document,
+            });
         }
         self.document
+    }
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if let Some(client) = &self.client {
+            let _ = client.request(Call::DocumentRefresh {
+                document: self.document,
+            });
+        }
+        cx.notify();
+    }
+    fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
+        self.mode(ViewMode::Source, window, cx);
+        self.editor
+            .update(cx, |editor, cx| editor.open_search(false, cx));
+    }
+    fn change(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.editor.read(cx).cursor_position().line as usize;
+        let lines = &self.presentation.changes;
+        let line = if forward {
+            lines.iter().find(|line| **line > at).or(lines.first())
+        } else {
+            lines.iter().rev().find(|line| **line < at).or(lines.last())
+        };
+        if let Some(line) = line {
+            let line = *line as u32;
+            self.editor.update(cx, |editor, cx| {
+                editor.set_cursor_position(Position::new(line, 0), window, cx)
+            });
+        }
+    }
+    pub(super) fn is_preview(&self) -> bool {
+        matches!(
+            &self.address,
+            TabAddress::File {
+                mode: ViewMode::Preview,
+                ..
+            }
+        ) && self
+            .state
+            .as_ref()
+            .is_some_and(|s| s.language.as_deref() == Some("markdown"))
+    }
+
+    fn mode(&mut self, mode: ViewMode, window: &mut Window, cx: &mut Context<Self>) {
+        if let TabAddress::File { mode: current, .. } = &mut self.address {
+            *current = mode;
+            let address = self.address.clone();
+            let tab = self.tab;
+            let workspace = self.workspace.clone();
+            cx.defer(move |cx| {
+                workspace.update(cx, |ws, cx| {
+                    if let Some(tab) = ws.tabs.get_mut(&tab) {
+                        tab.address = address;
+                    }
+                    ws.save(cx);
+                })
+            });
+            window.focus(&self.editor.focus_handle(cx), cx);
+            cx.notify();
+        }
+    }
+
+    fn follow_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        let TabAddress::File { root, path, .. } = &self.address else {
+            return;
+        };
+        match markdown::link(path, url) {
+            markdown::Link::External(url) => cx.open_url(&url),
+            markdown::Link::File(path) => {
+                let mode = if path
+                    .extension()
+                    .is_some_and(|ext| ext == "md" || ext == "markdown")
+                {
+                    ViewMode::Preview
+                } else {
+                    ViewMode::Source
+                };
+                let address = TabAddress::File {
+                    root: root.clone(),
+                    path,
+                    mode,
+                    language: None,
+                };
+                let tab = self.tab;
+                self.workspace.update(cx, |ws, cx| {
+                    if let Some(window) = ws.tabs.get(&tab).and_then(|tab| tab.window) {
+                        ws.open_document(window, address, false, cx);
+                    }
+                });
+            }
+            markdown::Link::Fragment(_) | markdown::Link::Unsupported => {
+                self.workspace.update(cx, |_, cx| {
+                    cx.emit(super::workspace::Notice(t!("viewer-link-unsupported")))
+                });
+            }
+        }
+    }
+
+    fn language(&mut self, language: Option<String>, cx: &mut Context<Self>) {
+        if let TabAddress::File {
+            language: current, ..
+        } = &mut self.address
+        {
+            *current = language;
+            let address = self.address.clone();
+            let tab = self.tab;
+            let workspace = self.workspace.clone();
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                workspace.update(cx, |ws, cx| {
+                    if let Some(tab) = ws.tabs.get_mut(&tab) {
+                        tab.address = address;
+                    }
+                    ws.save(cx);
+                });
+                let _ = view.update(cx, |this, cx| this.open(cx));
+            });
+        }
     }
 }
 
 impl Focusable for DocumentView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.editor.focus_handle(cx)
+    }
+}
+
+fn status(status: DocumentStatus) -> String {
+    match status {
+        DocumentStatus::Loading => t!("viewer-loading"),
+        DocumentStatus::Ready => t!("viewer-ready"),
+        DocumentStatus::Stale => t!("viewer-stale"),
+        DocumentStatus::Missing => t!("viewer-missing"),
+        DocumentStatus::Unsupported => t!("viewer-unsupported"),
+        DocumentStatus::TooLarge => t!("viewer-too-large"),
+        DocumentStatus::Error | DocumentStatus::Unknown => t!("viewer-error"),
+    }
+}
+fn side(label: DiffSideLabel, version: &str) -> String {
+    match label {
+        DiffSideLabel::Head => t!("viewer-side-head", version = version),
+        DiffSideLabel::Index => t!("viewer-side-index", version = version),
+        DiffSideLabel::Worktree => t!("viewer-side-worktree", version = version),
     }
 }
 
 impl Render for DocumentView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().id("viewer").size_full().key_context("Viewer").track_focus(&self.focus)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings = self.workspace.read(cx).settings.settings().viewer.clone();
+        if self.wrap != Some(settings.wrap) {
+            self.wrap = Some(settings.wrap);
+            self.editor.update(cx, |editor, cx| {
+                editor.set_soft_wrap(settings.wrap, window, cx)
+            });
+        }
+        if let Some(presentation) = self.pending.take() {
+            let changed = presentation.text != self.presentation.text;
+            let offset = self.editor.read(cx).scroll_offset();
+            let line_height = self
+                .editor
+                .read(cx)
+                .line_height()
+                .unwrap_or(px(settings.font_size * self.zoom * 1.5));
+            let restored = self.restored_line;
+            self.restored_line = 0;
+            let prepared = presentation.clone();
+            self.editor.update(cx, |editor, cx| {
+                if changed {
+                    editor.set_value(SharedString::from(prepared.text.clone()), window, cx);
+                    // Replacing the body clears the old selection; it must
+                    // never copy different bytes under the same highlight.
+                    editor.set_scroll_offset(
+                        if restored > 0 {
+                            point(offset.x, -line_height * restored as f32)
+                        } else {
+                            offset
+                        },
+                        cx,
+                    );
+                }
+                editor.set_highlighter_factory(presentation::factory(prepared), cx);
+            });
+            self.presentation = presentation;
+        }
+        if let Some(prepared) = self.preview_pending.take() {
+            self.preview_images = prepared.images;
+            self.preview.update(cx, |preview, cx| {
+                preview.clear_selection(cx);
+                preview.set_text(&prepared.text, cx);
+            });
+        }
+        let preview_mode = self.is_preview();
+        let state = self.state.as_ref();
+        let current = state.map(|s| s.status).unwrap_or(DocumentStatus::Loading);
+        let info = if self.connected {
+            status(current)
+        } else {
+            t!("viewer-disconnected")
+        };
+        let language = state
+            .and_then(|s| s.language.clone())
+            .unwrap_or_else(|| t!("viewer-language-plain"));
+        let error = state
+            .and_then(|s| s.error.as_ref())
+            .map(crate::errors::describe);
+        let sides = match self.body.as_deref() {
+            Some(DocumentBody::Diff { old, new, .. }) => {
+                Some((side(old.label, &old.version), side(new.label, &new.version)))
+            }
+            _ => None,
+        };
+        let owner = cx.weak_entity();
+        let mut languages = vec![(None, t!("viewer-language-auto"))];
+        languages.extend(
+            [
+                ("text", t!("viewer-language-plain")),
+                ("rust", t!("viewer-language-rust")),
+                ("json", t!("viewer-language-json")),
+                ("jsonc", t!("viewer-language-jsonc")),
+                ("toml", t!("viewer-language-toml")),
+                ("markdown", t!("viewer-language-markdown")),
+                ("shell", t!("viewer-language-shell")),
+            ]
+            .map(|(id, label)| (Some(id.to_string()), label)),
+        );
+        let markdown = state.is_some_and(|s| s.language.as_deref() == Some("markdown"));
+        let toolbar = h_flex()
+            .gap_2()
+            .p_2()
+            .flex_wrap()
+            .child(div().flex_1().text_sm().child(info))
+            .when(markdown, |bar| {
+                bar.child(
+                    Button::new("source")
+                        .small()
+                        .label(t!("viewer-source"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.mode(ViewMode::Source, window, cx)
+                        })),
+                )
+                .child(
+                    Button::new("preview")
+                        .small()
+                        .label(t!("viewer-preview"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.mode(ViewMode::Preview, window, cx)
+                        })),
+                )
+            })
+            .child(
+                Button::new("refresh")
+                    .small()
+                    .label(t!("viewer-refresh"))
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+            )
+            .child(
+                Button::new("find")
+                    .small()
+                    .label(t!("cmd-viewer-find"))
+                    .on_click(cx.listener(|this, _, window, cx| this.find(&Find, window, cx))),
+            )
+            .child(
+                Button::new("language")
+                    .small()
+                    .label(language)
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for (id, label) in &languages {
+                            let owner = owner.clone();
+                            let id = id.clone();
+                            menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
+                                move |_, _, cx| {
+                                    let _ =
+                                        owner.update(cx, |this, cx| this.language(id.clone(), cx));
+                                },
+                            ));
+                        }
+                        menu
+                    }),
+            )
+            .child(
+                Button::new("zoom-out")
+                    .small()
+                    .label(t!("viewer-zoom-out"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.zoom = (this.zoom / 1.1).max(0.4);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("zoom-in")
+                    .small()
+                    .label(t!("viewer-zoom-in"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.zoom = (this.zoom * 1.1).min(4.);
+                        cx.notify();
+                    })),
+            );
+        v_flex()
+            .id("viewer")
+            .size_full()
+            .key_context(if preview_mode {
+                "Viewer TextView"
+            } else {
+                "Viewer"
+            })
+            .when(preview_mode, |view| {
+                view.track_focus(&self.editor.focus_handle(cx))
+            })
+            .on_action(cx.listener(|this, _: &ShowSource, window, cx| {
+                this.mode(ViewMode::Source, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowPreview, window, cx| {
+                this.mode(ViewMode::Preview, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &gpui_component::input::SelectAll, _, cx| {
+                    if this.is_preview() {
+                        this.preview
+                            .update(cx, |preview, cx| preview.select_all(cx));
+                        cx.notify();
+                    } else {
+                        cx.propagate();
+                    }
+                }),
+            )
+            .on_action(cx.listener(|this, _: &gpui_component::input::Copy, _, cx| {
+                if this.is_preview() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                        this.preview.read(cx).selected_text(),
+                    ));
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(Self::find))
+            .on_action(cx.listener(|this, _: &FindNext, _, cx| {
+                this.editor.update(cx, |editor, cx| {
+                    editor.next_search_match(cx);
+                });
+            }))
+            .on_action(cx.listener(|this, _: &FindPrevious, _, cx| {
+                this.editor.update(cx, |editor, cx| {
+                    editor.previous_search_match(cx);
+                });
+            }))
+            .on_action(
+                cx.listener(|this, _: &NextChange, window, cx| this.change(true, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &PreviousChange, window, cx| this.change(false, window, cx)),
+            )
+            .child(toolbar)
+            .when_some(sides, |view, (old, new)| {
+                view.child(h_flex().px_2().gap_4().text_xs().child(old).child(new))
+            })
+            .when_some(error, |view, error| {
+                view.child(
+                    div()
+                        .px_2()
+                        .text_sm()
+                        .text_color(cx.theme().warning)
+                        .child(error),
+                )
+            })
+            .when(preview_mode && self.preview_images, |view| {
+                view.child(
+                    div()
+                        .px_2()
+                        .text_sm()
+                        .child(t!("viewer-images-unavailable")),
+                )
+            })
+            .child(div().flex_1().min_h_0().child(if preview_mode {
+                let owner = cx.weak_entity();
+                TextView::new(&self.preview)
+                    .selectable(true)
+                    .scrollable(true)
+                    .text_size(px(settings.font_size * self.zoom))
+                    .on_link_click(move |url, _, _, cx| {
+                        let _ = owner.update(cx, |this, cx| this.follow_link(url, cx));
+                    })
+                    .into_any_element()
+            } else {
+                Editor::new(&self.editor)
+                    .h_full()
+                    .readonly(true)
+                    .bordered(false)
+                    .font_family(settings.font_family)
+                    .text_size(px(settings.font_size * self.zoom))
+                    .into_any_element()
+            }))
+            .child(
+                div()
+                    .p_1()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t!(
+                        "viewer-metadata",
+                        bytes = state.map(|s| s.size).unwrap_or(0),
+                        revision = state.map(|s| s.revision).unwrap_or(0)
+                    )),
+            )
     }
 }

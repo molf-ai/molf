@@ -68,6 +68,7 @@ pub struct Screen {
     pub fg: u32,
     pub bg: u32,
     pub scrollback: crate::Scrollbar,
+    pub history_revision: u64,
 }
 
 /// What actually goes out.
@@ -122,6 +123,9 @@ pub struct ScreenDelta {
     /// session nobody is scrolling is never.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scrollback: Option<crate::Scrollbar>,
+    /// Address-space revision captured with the cells, for selection reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_revision: Option<u64>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -236,12 +240,14 @@ impl ScreenTracker {
         let geometry_moved = self.sent_cols != Some(cols) || self.sent_rows != Some(rows_total);
         let scrollback_moved =
             self.known.as_ref().map(|k| k.scrollback != screen.scrollback).unwrap_or(true);
+        let history_moved = self.known.as_ref().is_none_or(|known| known.history_revision != screen.history_revision);
         if rows.is_empty()
             && scroll == 0
             && !cursor_moved
             && !colours_moved
             && !geometry_moved
             && !scrollback_moved
+            && !history_moved
         {
             return None;
         }
@@ -260,6 +266,7 @@ impl ScreenTracker {
             fg: (colours_moved || full).then_some(screen.fg),
             bg: (colours_moved || full).then_some(screen.bg),
             scrollback: (scrollback_moved || full).then_some(screen.scrollback),
+            history_revision: (history_moved || full).then_some(screen.history_revision),
         };
         self.known = Some(screen.clone());
         self.sent_cols = Some(cols);
@@ -390,6 +397,9 @@ impl ScreenReplica {
         if let Some(scrollback) = delta.scrollback {
             self.screen.scrollback = scrollback;
         }
+        if let Some(revision) = delta.history_revision {
+            self.screen.history_revision = revision;
+        }
         self.generation = delta.generation;
         true
     }
@@ -408,7 +418,25 @@ mod tests {
             fg: 0xc0c0c0,
             bg: 0x000000,
             scrollback: Default::default(),
+            history_revision: 0,
         }
+    }
+
+    #[test]
+    fn a_new_row_address_space_is_sent_even_when_cells_are_identical() {
+        let mut tracker = ScreenTracker::new(true);
+        let mut picture = screen(&["unchanged"]);
+        picture.history_revision = 3;
+        let mut replica = ScreenReplica::default();
+        assert!(replica.apply(&tracker.delta(SessionId(1), 1, &picture).unwrap()));
+        assert_eq!(replica.screen.history_revision, 3);
+        picture.history_revision = 4;
+        let delta = tracker.delta(SessionId(1), 1, &picture).unwrap();
+        assert!(delta.rows.is_empty());
+        assert_eq!(delta.history_revision, Some(4));
+        assert!(replica.apply(&delta));
+        assert_eq!(replica.screen.history_revision, 4);
+        assert!(tracker.delta(SessionId(1), 1, &picture).is_none());
     }
 
     #[test]

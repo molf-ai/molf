@@ -34,8 +34,8 @@ pub fn pump_once(hub: &Hub) {
             continue;
         }
         let Some(session) = entry.live() else { continue };
-        let frame = session.frame();
-        entry.publish(to_screen(&frame, session.scrollbar()));
+        let (frame, bar, revision) = session.frame_snapshot();
+        entry.publish(to_screen(&frame, bar, revision));
     }
 }
 
@@ -51,7 +51,7 @@ pub fn scrollbar(bar: molf_session::Scrollbar) -> Scrollbar {
     Scrollbar { total: bar.total, offset: bar.offset, len: bar.len }
 }
 
-pub fn to_screen(frame: &molf_session::Frame, bar: molf_session::Scrollbar) -> Screen {
+pub fn to_screen(frame: &molf_session::Frame, bar: molf_session::Scrollbar, history_revision: u64) -> Screen {
     Screen {
         rows: frame
             .rows
@@ -75,5 +75,6 @@ pub fn to_screen(frame: &molf_session::Frame, bar: molf_session::Scrollbar) -> S
         fg: rgb(frame.fg),
         bg: rgb(frame.bg),
         scrollback: scrollbar(bar),
+        history_revision,
     }
 }

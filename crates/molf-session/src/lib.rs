@@ -439,12 +439,19 @@ impl Session {
     /// The current screen, from the engine's render state. The terminal lock
     /// is held for the update only; the walk over cells happens after it.
     pub fn frame(&self) -> Frame {
+        self.frame_snapshot().0
+    }
+
+    /// The row address space must describe the exact cells being published.
+    /// Reading it after releasing the terminal lock races resize and eviction.
+    pub fn frame_snapshot(&self) -> (Frame, Scrollbar, u64) {
         let mut renderer = self.renderer.lock().unwrap();
-        {
+        let (scrollbar, revision) = {
             let term = self.term.lock().unwrap();
             renderer.update(&term);
-        }
-        renderer.frame()
+            (term.scrollbar(), term.history_revision())
+        };
+        (renderer.frame(), scrollbar, revision)
     }
 
     /// Both halves of a resize: the grid reflows, the program is told (W2).

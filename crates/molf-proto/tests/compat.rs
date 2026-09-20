@@ -197,6 +197,7 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
         fg: Some(0xc0c0c0),
         bg: Some(0),
         scrollback: Some(Scrollbar { total: 100, offset: 76, len: 24 }),
+        history_revision: Some(7),
     };
     for back in round_trip(&delta) {
         assert_eq!(back, delta);
@@ -238,6 +239,7 @@ fn git_and_document_updates_round_trip() {
         error: None,
     });
     let document = Update::Document(DocumentState {
+        mutation: None,
         document: 12,
         revision: 3,
         status: DocumentStatus::TooLarge,

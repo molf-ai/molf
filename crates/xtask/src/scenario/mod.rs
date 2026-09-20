@@ -582,6 +582,33 @@ impl Stage {
 
     // ── input ──────────────────────────────────────────────────────────────
 
+    /// Install fixture-only Unicode keysyms before the app reads the XKB map.
+    /// xdotool's temporary mappings race the client's map notifications.
+    pub fn map_text_keys(&mut self, text: &str) -> bool {
+        let mut symbols: Vec<char> = text.chars().filter(|c| !c.is_ascii()).collect();
+        symbols.sort_unstable();
+        symbols.dedup();
+        let mut query = Command::new("xmodmap");
+        self.apply_env(&mut query);
+        let output = match query.arg("-pke").output() {
+            Ok(output) if output.status.success() => output,
+            _ => return self.expect("read fixture keyboard map", false),
+        };
+        let keymap = String::from_utf8_lossy(&output.stdout);
+        let unused: Vec<_> = keymap.lines().filter_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            value.trim().is_empty().then(|| key.trim().to_string())
+        }).collect();
+        if unused.len() < symbols.len() { return self.expect("enough unused fixture keycodes", false); }
+        let mut command = Command::new("xmodmap");
+        self.apply_env(&mut command);
+        for (key, symbol) in unused.into_iter().zip(symbols) {
+            command.arg("-e").arg(format!("{key} = U{:04X}", symbol as u32));
+        }
+        let success = command.output().is_ok_and(|output| output.status.success());
+        self.expect("install stable Unicode fixture keysyms", success)
+    }
+
     /// Types into whatever has the focus.
     pub fn type_text(&mut self, text: &str) -> bool {
         self.act(&format!("type {text:?}"), &["type", "--delay", TYPE_DELAY_MS, "--", text])

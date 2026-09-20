@@ -31,6 +31,7 @@ const WINDOW: Duration = Duration::from_secs(30);
 const SOON: Duration = Duration::from_secs(10);
 
 fn run(stage: &mut Stage) {
+    stage.map_text_keys("привет-мир-marker");
     stage.write_config("daemon.json", r#"{ "terminal": { "shell": "/bin/sh", "shell_integration": false } }"#);
     let app = stage.launch("window", &["--cwd", "/tmp"]);
     let window = stage.window_of(app, WINDOW);
@@ -43,6 +44,10 @@ fn run(stage: &mut Stage) {
     stage.wait_until("Cyrillic comes back as typed", SOON, |stage| {
         stage.screen(1).is_some_and(|text| text.lines().any(|line| line.trim() == "привет-мир-marker"))
     });
+
+    let unicode_screen = stage.screen(1);
+    stage.note(&format!("Unicode fixture screen: {unicode_screen:?}"));
+    stage.shot("unicode");
 
     // Acceptance 3: a double click takes a word, and the clipboard brings it
     // back to the prompt.
@@ -65,7 +70,7 @@ fn run(stage: &mut Stage) {
     stage.settle(300);
     stage.shot("word-selected");
     stage.key("ctrl-shift-c");
-    stage.settle(200);
+    stage.wait_until("clipboard contains the selected word", SOON, |stage| stage.clipboard().as_deref() == Some("beta"));
     stage.type_text("echo pasted-");
     stage.key("ctrl-shift-v");
     stage.settle(300);
@@ -95,6 +100,13 @@ fn run(stage: &mut Stage) {
     stage.type_text("1234");
     stage.wait_for_screen("the match from the middle of history is on screen", 1, "1234", SOON);
     stage.shot("search");
+    stage.key("ctrl-a");
+    stage.type_text("99");
+    stage.wait_for_screen("changed query finds the preceding match", 1, "1199", SOON);
+    stage.key("enter");
+    stage.wait_for_screen("Enter advances to the next match", 1, "1299", SOON);
+    stage.key("shift-enter");
+    stage.wait_for_screen("Shift Enter returns to the previous match", 1, "1199", SOON);
     stage.key("escape");
     stage.wait_for_screen("escape returns to the bottom", 1, "2000", SOON);
 
@@ -116,10 +128,17 @@ fn run(stage: &mut Stage) {
 
     // Acceptance 7, first half: with integration the shell says where it is.
     stage.cli(&["stop"]);
+    stage.settle(300);
+    stage.shot("disconnected");
+    let still_open = !stage.windows_of(app).is_empty();
+    stage.expect("daemon stop keeps the disconnected GUI open", still_open);
+    stage.key("ctrl-shift-q");
     stage.wait_exit(app, SOON);
     stage.write_config("daemon.json", r#"{ "terminal": { "shell": "/bin/bash", "shell_integration": true } }"#);
     let again = stage.launch("window-integrated", &["--cwd", "/tmp"]);
-    let window = stage.window_of(again, WINDOW);
+    let _ = stage.window_of(again, WINDOW);
+    let window = stage.window_named("^molf .+ 2$", WINDOW);
+    stage.raise(&window);
     stage.focus(&window);
     stage.settle(1500);
     stage.type_line("cd /etc");

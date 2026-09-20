@@ -193,6 +193,7 @@ impl TerminalView {
             self.attach(cx);
             return;
         }
+        self.history_changed(self.replica.screen.history_revision);
         self.drop_selection_if_touched(&before);
         cx.notify();
     }
@@ -239,6 +240,7 @@ impl TerminalView {
                 if let Ok(CallResult::Screen { screen }) = result {
                     view.replica = ScreenReplica::default();
                     view.replica.apply(&screen);
+                    view.history_changed(view.replica.screen.history_revision);
                     view.attached = true;
                     // The panel may have been resized while the call was out.
                     if (view.info.cols, view.info.rows) != view.grid {
@@ -634,7 +636,6 @@ impl TerminalView {
             let field = cx.new(|cx| InputState::new(window, cx).placeholder(t!("search-placeholder")));
             let subscription = cx.subscribe_in(&field, window, |this, _, event: &FieldEvent, _, cx| match event {
                 FieldEvent::Change => this.search_changed(cx),
-                FieldEvent::PressEnter { .. } => this.search_step(SearchDirection::Backward, cx),
                 _ => {}
             });
             self.search = Some(Search { field, revision: 0, found: None, current: None, _subscription: subscription });
@@ -846,6 +847,9 @@ impl Render for TerminalView {
             };
             h_flex()
                 .key_context("SearchBar")
+                .on_action(cx.listener(Self::on_find_next))
+                .on_action(cx.listener(Self::on_find_previous))
+                .on_action(cx.listener(Self::on_close_search))
                 .w_full()
                 .gap(px(6.))
                 .p(px(4.))

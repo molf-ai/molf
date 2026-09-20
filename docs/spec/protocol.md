@@ -95,12 +95,15 @@ Operation outcome `unknown` несёт ту же причину, но не об�
 
 **PR9. Дельта экрана** — закреплено (`screen.rs`):
 
-- `ScreenDelta { session, incarnation, generation, cols?, rows_total?, full, scroll, rows, cursor?, fg?, bg?, scrollback? }`;
+- `ScreenDelta { session, incarnation, generation, cols?, rows_total?, full, scroll, rows, cursor?, fg?, bg?, scrollback?, history_revision? }`;
 - строка — `Row(index, Vec<Span>)`, пробег — `Span(text, fg?, bg?, link?)` c
   `0xRRGGBB`, `None` значит «цвет экрана по умолчанию»; `link` — адрес OSC 8,
   уходит только клиенту, назвавшему `screen.links` (T9);
 - **чего не менялось, того нет на проводе**: отсутствующее поле значит
   «оставь как было», не «ноль»;
+- `history_revision` — версия адресного пространства строк для ReadSelection
+  (D74). Захватывается вместе с ячейками и scrollback под одной блокировкой;
+  передаётся в full и при изменении, даже если видимый текст прежний;
 - `scroll` — «видимая часть уехала вверх на n, потом применяй строки»;
   уходит только клиенту, назвавшему `screen.scroll`; иначе — целые строки,
   дорого, но никогда неверно;

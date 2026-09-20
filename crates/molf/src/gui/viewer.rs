@@ -40,7 +40,11 @@ pub struct DocumentView {
     editor: Entity<EditorState>,
     preview: Entity<TextViewState>,
     preview_pending: Option<markdown::Prepared>,
+    preview_preparation: Option<Task<()>>,
+    preview_requested: Option<u64>,
+    preview_generation: u64,
     preview_images: bool,
+    preview_resident: bool,
     preview_scroll: gpui::ScrollHandle,
     restored_preview_offset: Option<f32>,
     client: Option<Arc<Client>>,
@@ -111,7 +115,11 @@ impl DocumentView {
             editor,
             preview,
             preview_pending: None,
+            preview_preparation: None,
+            preview_requested: None,
+            preview_generation: 0,
             preview_images: false,
+            preview_resident: false,
             preview_scroll: gpui::ScrollHandle::new(),
             restored_preview_offset: None,
             client: None,
@@ -257,28 +265,23 @@ impl DocumentView {
             return;
         }
         if let Some(body) = state.body.take() {
+            self.cancel_preview();
             self.pending = None;
             self.rendered_revision = 0;
             let body = Arc::new(body);
             self.body = Some(body.clone());
             let id = self.document;
             let revision = state.revision;
-            let is_markdown = state.language.as_deref() == Some("markdown");
             self.preparation = Some(cx.spawn(async move |this, cx| {
-                let (prepared, preview) = cx
+                let prepared = cx
                     .background_executor()
-                    .spawn(async move {
-                        let prepared = Arc::new(presentation::prepare(&body));
-                        let preview = is_markdown.then(|| markdown::prepare(&prepared.text));
-                        (prepared, preview)
-                    })
+                    .spawn(async move { Arc::new(presentation::prepare(&body)) })
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     if this.document == id
                         && this.state.as_ref().is_some_and(|s| s.revision == revision)
                     {
                         this.pending = Some(prepared);
-                        this.preview_pending = preview;
                         cx.notify();
                     }
                 });
@@ -302,6 +305,7 @@ impl DocumentView {
     }
     pub fn close(&mut self, _: &mut Context<Self>) -> u64 {
         self.preparation = None;
+        self.cancel_preview();
         if let Some(client) = self.client.take() {
             let _ = client.request(Call::DocumentClose {
                 document: self.document,
@@ -364,6 +368,34 @@ impl DocumentView {
             });
         }
     }
+    fn cancel_preview(&mut self) {
+        self.preview_generation = self.preview_generation.wrapping_add(1);
+        self.preview_preparation = None;
+        self.preview_pending = None;
+        self.preview_requested = None;
+    }
+
+    fn prepare_preview(&mut self, cx: &mut Context<Self>) {
+        let revision = self.rendered_revision;
+        if revision == 0 || self.preview_requested == Some(revision) { return; }
+        self.preview_requested = Some(revision);
+        let generation = self.preview_generation;
+        let presentation = self.presentation.clone();
+        self.preview_preparation = Some(cx.spawn(async move |this, cx| {
+            let prepared = cx.background_executor().spawn(async move {
+                markdown::prepare(&presentation.text)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.is_preview() && this.preview_generation == generation
+                    && this.preview_requested == Some(revision)
+                {
+                    this.preview_pending = Some(prepared);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     pub(super) fn is_preview(&self) -> bool {
         matches!(
             &self.address,
@@ -519,14 +551,26 @@ impl Render for DocumentView {
             });
             self.presentation = presentation;
         }
-        if let Some(prepared) = self.preview_pending.take() {
-            self.preview_images = prepared.images;
-            self.preview.update(cx, |preview, cx| {
-                preview.clear_selection(cx);
-                preview.set_text(&prepared.text, cx);
-            });
-        }
         let preview_mode = self.is_preview();
+        if preview_mode {
+            self.prepare_preview(cx);
+            if let Some(prepared) = self.preview_pending.take() {
+                self.preview_images = prepared.images;
+                self.preview_resident = true;
+                self.preview.update(cx, |preview, cx| {
+                    preview.clear_selection(cx);
+                    preview.set_text(&prepared.text, cx);
+                });
+            }
+        } else if self.preview_requested.is_some() || self.preview_resident {
+            self.restored_preview_offset = Some(self.preview_offset());
+            self.cancel_preview();
+            // Drop the widget's parse task and tree, not just its visible
+            // element. Source should not retain a second document model.
+            self.preview = cx.new(|cx| TextViewState::markdown("", cx));
+            self.preview_images = false;
+            self.preview_resident = false;
+        }
         let state = self.state.as_ref();
         let current = state.map(|s| s.status).unwrap_or(DocumentStatus::Loading);
         let info = if self.connected {

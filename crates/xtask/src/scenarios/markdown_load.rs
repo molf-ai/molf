@@ -23,12 +23,14 @@ fn run(stage: &mut Stage) {
     let root = stage.out().join("fixture");
     stage.expect("create fixture directory", fs::create_dir_all(&root).is_ok());
     stage.write_config("daemon.json", PLAIN_SHELL);
+    let mode = std::env::var("MOLF_LOAD_MODE").unwrap_or_else(|_| "preview".into());
+    assert!(matches!(mode.as_str(), "source" | "preview"), "MOLF_LOAD_MODE must be source or preview");
     let mut results = Vec::new();
     let sizes = std::env::var("MOLF_LOAD_BLOCKS").ok().map(|value| vec![value.parse::<usize>().expect("MOLF_LOAD_BLOCKS must be an integer")]).unwrap_or_else(|| vec![150, 1500, 15000]);
     for blocks in sizes {
         let text = (0..blocks).map(|line| format!("Paragraph {line}: **bold text** and a [link](next.md) with a fixed amount of content for the load probe.\n\n")).collect::<String>();
         stage.expect("write Markdown fixture", fs::write(root.join("load.md"), &text).is_ok());
-        let saved = json!({"version":1,"windows":[{"id":1,"active":1,"tabs":[{"id":1,"kind":"file","root":root,"path":"load.md","mode":"preview"}]}],"last_active":1,"next_tab":2,"next_window":2});
+        let saved = json!({"version":1,"windows":[{"id":1,"active":1,"tabs":[{"id":1,"kind":"file","root":root,"path":"load.md","mode":mode}]}],"last_active":1,"next_tab":2,"next_window":2});
         stage.expect("seed preview tab", fs::write(stage.dirs().state.join("windows.json"), saved.to_string()).is_ok());
         let start = Instant::now();
         let app = stage.launch(&format!("blocks-{blocks}"), &[]);
@@ -36,9 +38,9 @@ fn run(stage: &mut Stage) {
         stage.focus(&window);
         stage.settle(1500);
         let last = format!("Paragraph {}:", blocks - 1);
-        stage.wait_until("entire preview can be copied", Duration::from_secs(45), |stage| {
+        stage.wait_until("entire document can be copied", Duration::from_secs(45), |stage| {
             stage.key("ctrl-a"); stage.key("ctrl-c");
-            stage.clipboard().is_some_and(|text| text.contains(&last) && !text.contains("**bold text**"))
+            stage.clipboard().is_some_and(|text| text.contains(&last) && text.contains("**bold text**") == (mode == "source"))
         });
         let ready_ms = start.elapsed().as_millis();
         let pid = stage.pid(app).unwrap_or(0);
@@ -55,7 +57,7 @@ fn run(stage: &mut Stage) {
         stage.key("ctrl-shift-w");
         stage.settle(1000);
         let closed = sample(pid);
-        let result = json!({"blocks":blocks,"bytes":text.len(),"ready_probe_ms":ready_ms,"scroll_probe_ms":scroll_ms,"before":before,"after":after,"closed":closed});
+        let result = json!({"mode":mode,"blocks":blocks,"bytes":text.len(),"ready_probe_ms":ready_ms,"scroll_probe_ms":scroll_ms,"before":before,"after":after,"closed":closed});
         stage.note(&result.to_string());
         results.push(result);
         stage.key("ctrl-shift-q");

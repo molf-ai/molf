@@ -124,6 +124,14 @@ fn run(stage: &mut Stage) {
     stage.settle(300);
     let saved_offset = preview_offset(stage);
     stage.shot("scrolled-preview");
+    command(stage, "viewer::ShowSource");
+    stage.key("ctrl-a"); stage.key("ctrl-c");
+    stage.wait_until("source remains available after dropping preview", SOON, |stage| {
+        stage.clipboard().is_some_and(|text| text.starts_with("Paragraph 0:") && text.contains("Paragraph 149:"))
+    });
+    command(stage, "viewer::ShowPreview");
+    stage.settle(900);
+    stage.shot("rebuilt-preview-position");
     stage.key("ctrl-shift-q");
     stage.wait_exit(app, SOON);
     let restored = stage.launch("restored-preview", &[]);

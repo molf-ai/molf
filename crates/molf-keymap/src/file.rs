@@ -142,7 +142,7 @@ impl Keymap {
         let platform = self.platform;
         let creates_nothing = changes
             .iter()
-            .all(|change| matches!(change, Change::Reset { .. }));
+            .all(|change| matches!(change, Change::Reset { .. } | Change::ResetValue { .. }));
 
         let outcome = file::replace(&self.path, expected_revision, |current| {
             let base = match current {

@@ -41,6 +41,14 @@ pub enum Change {
         context: Option<String>,
         keystrokes: String,
     },
+    /// Remove exactly this invocation (or null), preserving other arguments
+    /// of the same command that conflict on the same key.
+    ResetValue {
+        context: Option<String>,
+        keystrokes: String,
+        command: Option<String>,
+        args: Option<Value>,
+    },
     /// Remove the person's rows for this key — only those of `command`, if one
     /// is named — so that whatever ships applies again. Never writes a default
     /// into the file: the file says only what the person decided.
@@ -97,12 +105,13 @@ pub fn rebind_changes(
     args: Option<&Value>,
 ) -> Vec<Change> {
     let mut changes = Vec::new();
-    if let Some(old) = replacing.filter(|old| old.status == Status::Active) {
+    if let Some(old) = replacing.filter(|old| old.status == Status::Active || old.source == Source::User) {
         changes.push(match old.source {
-            Source::User => Change::Reset {
+            Source::User => Change::ResetValue {
                 context: old.context.clone(),
                 keystrokes: old.written.clone(),
                 command: old.command.clone(),
+                args: old.args.clone(),
             },
             _ => Change::Unbind {
                 context: old.context.clone(),
@@ -198,6 +207,9 @@ pub fn apply(text: &str, platform: Platform, changes: &[Change]) -> Result<Strin
                 context,
                 keystrokes,
             } => editor.unbind(context.as_deref(), keystrokes)?,
+            Change::ResetValue { context, keystrokes, command, args } => {
+                editor.reset_value(context.as_deref(), keystrokes, command.as_deref(), args.as_ref())?;
+            }
             Change::Reset {
                 context,
                 keystrokes,
@@ -308,6 +320,21 @@ impl Editor {
                 None => self.append_section(context, keystrokes, &Value::Null),
             },
         }
+        Ok(())
+    }
+
+    fn reset_value(&self, context: Option<&str>, keystrokes: &str, command: Option<&str>, args: Option<&Value>) -> Result<(), EditError> {
+        for row in self.rows(context, &self.canonical(keystrokes)?) {
+            let (name, value) = match &row.value {
+                Value::String(name) => (Some(name.as_str()), None),
+                Value::Array(items) => (items.first().and_then(Value::as_str), items.get(1)),
+                _ => (None, None),
+            };
+            if name == command && value == args {
+                row.property.remove();
+            }
+        }
+        self.prune();
         Ok(())
     }
 

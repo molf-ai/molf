@@ -1142,3 +1142,34 @@ fn a_denied_write_is_an_error_and_not_a_saved_key() {
         1
     );
 }
+
+#[test]
+fn resetting_one_invocation_preserves_other_arguments_and_null() {
+    let text = r#"{"bindings":[{"bindings":{"ctrl-x":["workspace::ActivateTab",1]}},{"bindings":{"ctrl-x":["workspace::ActivateTab",2]}},{"bindings":{"ctrl-x":null}}]}"#;
+    let changed = molf_keymap::edit::apply(text, Platform::Linux, &[molf_keymap::Change::ResetValue {
+        context: None, keystrokes: "ctrl-x".into(), command: Some("workspace::ActivateTab".into()), args: Some(serde_json::json!(1)),
+    }]).unwrap();
+    let loaded = molf_keymap::load(Platform::Linux, Some(&changed));
+    let user: Vec<_> = loaded.bindings.iter().filter(|b| b.source == Source::User).collect();
+    assert_eq!(user.len(), 2);
+    assert!(user.iter().any(|b| b.args == Some(serde_json::json!(2))));
+    assert!(user.iter().any(|b| b.command.is_none()));
+    let changed = molf_keymap::edit::apply(&changed, Platform::Linux, &[molf_keymap::Change::ResetValue {
+        context: None, keystrokes: "ctrl-x".into(), command: None, args: None,
+    }]).unwrap();
+    let loaded = molf_keymap::load(Platform::Linux, Some(&changed));
+    assert_eq!(loaded.keys_for("workspace::ActivateTab", Some(&serde_json::json!(2))).filter(|b| b.source == Source::User).count(), 1);
+}
+
+#[test]
+fn rebinding_a_conflict_loser_removes_only_its_previous_invocation() {
+    let text = r#"{"bindings":[{"bindings":{"ctrl-x":["workspace::ActivateTab",1]}},{"bindings":{"ctrl-x":["workspace::ActivateTab",2]}}]}"#;
+    let loaded = load(Platform::Linux, Some(text));
+    let old = loaded.bindings.iter().find(|b| b.source == Source::User && b.args == Some(json!(1))).unwrap();
+    assert_eq!(old.status, Status::Overridden);
+    let changed = edit::rebind(text, Platform::Linux, Some(old), None, "ctrl-y", "workspace::ActivateTab", Some(&json!(1))).unwrap();
+    let loaded = load(Platform::Linux, Some(&changed));
+    assert!(loaded.conflicts.is_empty());
+    assert!(loaded.keys_for("workspace::ActivateTab", Some(&json!(1))).any(|b| b.keystrokes == "ctrl-y"));
+    assert!(loaded.keys_for("workspace::ActivateTab", Some(&json!(2))).any(|b| b.keystrokes == "ctrl-x"));
+}

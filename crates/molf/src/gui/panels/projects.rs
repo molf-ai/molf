@@ -268,7 +268,13 @@ impl ProjectsPanel {
         cx.notify();
     }
 
-    fn on_activate(&mut self, _: &Activate, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_activate(&mut self, _: &Activate, window: &mut Window, cx: &mut Context<Self>) {
+        // The input propagates Enter. Handle it once here so submitting a
+        // rename cannot also activate the row and steal focus into the terminal.
+        if self.editing.is_some() {
+            self.commit_rename(window, cx);
+            return;
+        }
         let here = self.window;
         match self.cursor.clone() {
             Some(Row::Session(session)) => self.workspace.update(cx, |ws, cx| ws.activate_session(session, here, cx)),
@@ -354,8 +360,7 @@ impl ProjectsPanel {
             state.set_value(label, window, cx);
             state.select_all(window, cx);
         });
-        let subscriptions = vec![cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
-            InputEvent::PressEnter { .. } => this.commit_rename(window, cx),
+        let subscriptions = vec![cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| match event {
             InputEvent::Blur => this.cancel_rename(cx),
             _ => {}
         })];

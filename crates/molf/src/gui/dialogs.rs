@@ -25,9 +25,12 @@ pub fn confirm(window: &mut Window, cx: &mut App, title: String, question: Strin
     let then = Rc::new(then);
     window.open_alert_dialog(cx, move |alert, _, _| {
         let then = then.clone();
-        alert.confirm().title(SharedString::from(title.clone())).description(SharedString::from(question.clone())).on_ok(move |_, _, cx| {
+        alert.confirm().title(SharedString::from(title.clone())).description(SharedString::from(question.clone())).on_ok(move |_, window, cx| {
+            // Restore focus before the action. An animated deferred close can
+            // otherwise reclaim focus after the person's next navigation key.
+            window.close_dialog(cx);
             then(cx);
-            true
+            false
         })
     });
 }
@@ -136,6 +139,10 @@ struct NewProject {
 impl NewProject {
     fn recheck(&mut self, cx: &mut Context<Self>) {
         self.revision += 1;
+        // A valid answer belongs to the old text until this request returns.
+        // Keeping it would let Enter create that old root while a new one is checked.
+        self.check = None;
+        cx.notify();
         let revision = self.revision;
         let typed = self.path.read(cx).value().to_string();
         let Some(client) = self.workspace.read(cx).client(cx) else { return };

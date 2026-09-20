@@ -194,6 +194,7 @@ paste-confirm-lines = { $count ->
 }
 paste-confirm-title = Paste?
 picker-placeholder = Move to…
+picker-empty = No matching projects.
 project-missing = Folder not found
 projects-close-all = Close all sessions
 projects-empty = No projects yet · New project…

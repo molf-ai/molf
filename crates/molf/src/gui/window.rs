@@ -564,6 +564,13 @@ impl WindowView {
 
     // ------------------------------------------------------------ actions: the rest
 
+    fn on_move_session(&mut self, _: &molf_keymap::actions::projects::MoveSession, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.active_tab(cx).and_then(|id| self.workspace.read(cx).tabs.get(&id).and_then(|tab| tab.session()));
+        if let Some(session) = session {
+            super::dialogs::move_picker(self.workspace.clone(), self.id, session, window, cx);
+        }
+    }
+
     fn on_new_project(&mut self, _: &NewProject, window: &mut Window, cx: &mut Context<Self>) {
         super::dialogs::new_project(self.workspace.clone(), self.id, None, window, cx);
     }
@@ -858,6 +865,7 @@ impl Render for WindowView {
             .on_action(cx.listener(Self::on_toggle_right))
             .on_action(cx.listener(Self::on_toggle_bottom))
             .on_action(cx.listener(Self::on_new_project))
+            .on_action(cx.listener(Self::on_move_session))
             .on_action(cx.listener(Self::on_palette))
             .on_action(cx.listener(Self::on_switch_session))
             .on_action(cx.listener(Self::on_open_window))

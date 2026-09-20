@@ -3,10 +3,11 @@
 
 use std::{path::PathBuf, rc::Rc};
 
-use gpui::{App, AppContext as _, Context, Entity, SharedString, Window, div, prelude::*, px};
+use gpui::{App, AppContext as _, Context, Entity, Focusable as _, SharedString, Window, div, prelude::*, px};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
+    command::{Command, CommandItem, CommandState},
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
@@ -246,39 +247,70 @@ pub fn new_project(workspace: Entity<Workspace>, here: WindowId, then_move: Opti
         dialog
     });
     let _ = dialog.read(cx).window;
+    let path = dialog.read(cx).path.clone();
     window.open_dialog(cx, move |modal, _, _| {
         let dialog = dialog.clone();
         modal.title(SharedString::from(t!("new-project-title"))).w(px(520.)).content(move |content, _, _| content.child(dialog.clone()))
     });
+    window.defer(cx, move |window, cx| path.focus_handle(cx).focus(window, cx));
 }
 
-/// "Move to…": the projects, and "No project" (P30).
+/// "Move to…": explicit project selection, with the same keyboard behavior
+/// as the command palette and session switcher.
 pub fn move_picker(workspace: Entity<Workspace>, _: WindowId, session: SessionId, window: &mut Window, cx: &mut App) {
-    let (projects, home) = {
-        let ws = workspace.read(cx);
-        (
-            ws.map.projects.iter().map(|p| (p.root.0.clone(), p.name.clone())).collect::<Vec<_>>(),
-            ws.session(session).and_then(|s| s.home.clone()).map(PathBuf::from),
-        )
-    };
-    window.open_dialog(cx, move |modal, _, _| {
-        let (workspace, projects, home) = (workspace.clone(), projects.clone(), home.clone());
-        modal.title(SharedString::from(t!("picker-placeholder"))).w(px(420.)).content(move |content, _, _| {
-            let mut list = v_flex().gap(px(2.));
-            let mut targets: Vec<(Option<PathBuf>, String)> = projects.iter().map(|(root, name)| (Some(root.clone()), name.clone())).collect();
-            targets.push((None, t!("group-no-project")));
-            for (index, (target, name)) in targets.into_iter().enumerate() {
-                if target == home {
-                    continue;
-                }
-                let workspace = workspace.clone();
-                list = list.child(Button::new(("move-target", index)).label(name).ghost().w_full().on_click(move |_, window, cx| {
-                    let target = target.clone();
-                    workspace.update(cx, |ws, cx| ws.move_session(session, target, cx));
-                    window.close_dialog(cx);
-                }));
-            }
-            content.child(list)
-        })
+    let search = cx.new(|cx| CommandState::new(window, cx));
+    let view = cx.new(|cx| {
+        let subscription = cx.subscribe(&workspace, |_, _, _: &super::workspace::MapChanged, cx| cx.notify());
+        MovePicker { workspace, session, search: search.clone(), visible: Vec::new(), _subscription: subscription }
     });
+    window.open_dialog(cx, move |modal, _, _| {
+        let view = view.clone();
+        modal.w(px(520.)).p_0().close_button(false).content(move |content, _, _| content.child(view.clone()))
+    });
+    window.defer(cx, move |window, cx| search.focus_handle(cx).focus(window, cx));
+}
+
+struct MovePicker {
+    workspace: Entity<Workspace>,
+    session: SessionId,
+    search: Entity<CommandState>,
+    visible: Vec<Option<PathBuf>>,
+    _subscription: gpui::Subscription,
+}
+
+impl Render for MovePicker {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = self.search.read(cx).query(cx);
+        let ws = self.workspace.read(cx);
+        let home = ws.session(self.session).and_then(|s| s.home.as_ref()).map(|p| p.0.clone());
+        let targets = ws.map.projects.iter().map(|p| (Some(p.root.0.clone()), p.name.clone()))
+            .chain(std::iter::once((None, t!("group-no-project"))));
+        self.visible.clear();
+        let items = targets.filter_map(|(target, name)| {
+            if target == home { return None; }
+            let directory = target.as_ref().map(|p| short_path(p)).unwrap_or_default();
+            super::palette::fuzzy_score(&query, &format!("{name} {directory}"))?;
+            self.visible.push(target);
+            let name = SharedString::from(name);
+            let directory = SharedString::from(directory);
+            Some(CommandItem::new().label(name.clone()).child(move |_, cx| {
+                v_flex().child(name.clone()).when(!directory.is_empty(), |row| {
+                    row.child(div().text_xs().text_color(cx.theme().muted_foreground).child(directory.clone()))
+                })
+            }))
+        }).collect::<Vec<_>>();
+        let owner = cx.weak_entity();
+        Command::new(&self.search).bordered(false).filterable(false).placeholder(t!("picker-placeholder"))
+            .max_h(px(360.)).items(items)
+            .empty(|_, _, _| div().p_4().child(t!("picker-empty")))
+            .on_query(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_confirm(move |index, window, cx| {
+                let _ = owner.update(cx, |this, cx| {
+                    let Some(target) = this.visible.get(index.row).cloned() else { return; };
+                    if this.workspace.read(cx).session(this.session).is_none() { return; }
+                    this.workspace.update(cx, |ws, cx| ws.move_session(this.session, target, cx));
+                    window.close_dialog(cx);
+                });
+            })
+    }
 }

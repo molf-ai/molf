@@ -23,6 +23,7 @@ mod ownership;
 mod commands;
 mod config;
 mod settings_ui;
+mod settings;
 mod keymap_ui;
 mod viewer_ui;
 mod viewer_restore;
@@ -79,7 +80,7 @@ pub const ALL: &[Scenario] = &[
     terminal::SCENARIO,
     keys::SCENARIO,
     planned::VIEWING,
-    planned::SETTINGS,
+    settings::SCENARIO,
     selftest::SCENARIO,
 ];
 

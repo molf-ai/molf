@@ -1,7 +1,7 @@
 //! K13 acceptance through native controls and the running daemon.
 use std::{fs, time::Duration};
 use super::{Scenario, PLAIN_SHELL};
-use crate::scenario::Stage;
+use crate::scenario::{Stage, Window};
 pub const SCENARIO: Scenario = Scenario {
     name: "keymap-ui", source: "spec K13", checks: "record, rebind, conflicts, unbind and reset",
     spec: "keymap.md K13", plan: &[
@@ -20,7 +20,12 @@ fn run(stage: &mut Stage) {
     stage.write_config("keymap.json", "{\n // Keep this note.\n \"bindings\": []\n}\n");
     let app = stage.launch("keymap-app", &["--cwd", "/tmp"]);
     let window = stage.window_of(app, Duration::from_secs(30));
+    exercise(stage, window);
+}
+
+pub(super) fn exercise(stage: &mut Stage, window: Window) {
     stage.focus(&window);
+    stage.raise(&window);
     stage.settle(700);
     stage.key("ctrl-shift-p");
     stage.type_text("keymap::Open");

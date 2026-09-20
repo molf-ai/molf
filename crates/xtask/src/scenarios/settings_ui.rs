@@ -1,7 +1,7 @@
 //! S14: settings controls drive the real stores and daemon API.
 use std::{fs, time::Duration};
 use super::{Scenario, PLAIN_SHELL};
-use crate::scenario::Stage;
+use crate::scenario::{AppId, Stage, Window};
 
 pub const SCENARIO: Scenario = Scenario {
     name: "settings-ui", source: "spec S14", checks: "search, local edit/reset, daemon edit, revision conflicts",
@@ -21,6 +21,10 @@ fn run(stage: &mut Stage) {
     stage.write_config("settings.json", "{\n // Keep this note.\n \"terminal\": {\"font_size\": 13}\n}\n");
     let app = stage.launch("settings-app", &["--cwd", "/tmp"]);
     let window = stage.window_of(app, Duration::from_secs(30));
+    exercise(stage, app, window);
+}
+
+pub(super) fn exercise(stage: &mut Stage, app: AppId, window: Window) {
     stage.focus(&window);
     stage.key("ctrl-,");
     stage.settle(500);
@@ -78,6 +82,7 @@ fn run(stage: &mut Stage) {
         stage.wait_until("the toggle writes its value immediately", SOON, |stage| contains(stage, "settings.json", "false"));
         stage.click((frame.x + 500, frame.y + 96), 1);
         stage.key("ctrl-a");
+        let daemon_before_theme = fs::read(stage.dirs().config.join("daemon.json")).unwrap();
         stage.type_text("appearance.mode");
         stage.settle(250);
         stage.click((frame.x + frame.width - 210, frame.y + 230), 1);
@@ -87,6 +92,7 @@ fn run(stage: &mut Stage) {
         stage.key("enter");
         stage.wait_until("the menu saves dark mode", SOON, |stage| contains(stage, "settings.json", "dark"));
         stage.shot("dark-mode");
+        stage.expect("theme changes do not rewrite daemon settings", fs::read(stage.dirs().config.join("daemon.json")).is_ok_and(|bytes| bytes == daemon_before_theme));
         stage.click((frame.x + 500, frame.y + 96), 1);
         stage.key("ctrl-a");
         stage.type_text("terminal.scrollback");

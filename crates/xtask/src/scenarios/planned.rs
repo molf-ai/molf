@@ -69,22 +69,3 @@ pub const VIEWING: Scenario = planned(
          marker from the file's text is in no state file",
     ],
 );
-
-pub const SETTINGS: Scenario = planned(
-    "settings",
-    "new",
-    "the settings and keybindings windows: an edit is written to the file with comments kept, a reset removes the line",
-    "settings.md acceptance, keymap.md acceptance 2, 3, 7",
-    &[
-        "write `settings.json` and `keymap.json` with comments (`Stage::write_config`)",
-        "launch; ctrl-, opens Settings → screenshot; change the terminal font size",
-        "`settings.json` has the new value and every comment it had (read back from the config directory)",
-        "reset the value → the line is gone from the file, the comments are not",
-        "open the keybindings window from the palette; rebind Split right to ctrl-shift-x → a line in `keymap.json`",
-        "ctrl-shift-x splits (`molf list` gains a session); ctrl-shift-d no longer does",
-        "bind ctrl-shift-x to a second command in the same context → the conflict is shown → screenshot",
-        "Reset → the line is removed and ctrl-shift-d splits again, with no restart",
-        "a broken `keymap.json` written from outside → two problems with places; the other lines keep working",
-        "`daemon.json` edited through the window goes through the daemon; two windows with different themes leave it alone",
-    ],
-);

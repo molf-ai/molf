@@ -50,7 +50,7 @@ fn panels(value: &Value, out: &mut Vec<u64>) {
     }
 }
 
-fn consistent(stage: &Stage, count: usize, tabs: &[u64]) -> bool {
+pub(super) fn consistent(stage: &Stage, count: usize, tabs: &[u64]) -> bool {
     let Some(state) = layout(stage) else {
         return false;
     };

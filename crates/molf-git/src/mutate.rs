@@ -15,8 +15,8 @@
 //! `add` would — and the index entry is then pointed at the resulting blob
 //! with `update-index --index-info`. The file is never looked at again, so a
 //! later write has nothing to race with. All paths of one action go to a
-//! single `update-index`, which holds `index.lock` and applies all of them or
-//! none.
+//! single `update-index` against our locked copy, then one rename publishes
+//! all of them or none. The main index lock spans validation and capture.
 //!
 //! ## What remains open, honestly
 //!
@@ -26,16 +26,9 @@
 //!   `stale`; from the list (`Expected::StatusRevision`) there is no hash to
 //!   fail, and the torn copy is staged — the same thing `git add` does in that
 //!   moment. The file on disk is not harmed and status shows it as modified.
-//! * Between our checks and `update-index` taking the lock, another process
-//!   may change the same index entry; ours then replaces it. The captured
-//!   content still is what lands, so the invariant holds, but their `add` of
-//!   that path is overwritten. Checking the expected index *under* git's lock
-//!   needs a lock-compatible writer of our own and is not done in v1.
-//! * Commit re-checks HEAD and the index right before it starts git, and git
-//!   itself refuses to move a HEAD that changed under it. An `add` by somebody
-//!   else in the gap between our check and git reading the index is committed.
-//!   Closing that means `commit-tree` on a captured tree, which would skip the
-//!   hooks — and hooks are not to be skipped.
+//! * HEAD has its own ref transaction; the index lock cannot freeze it.
+//!   Commit checks the expected HEAD before starting Git and reports ambiguous
+//!   outcomes as unknown. It never retries a commit.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -121,7 +114,9 @@ fn relative(root: &Path, path: &Path) -> Result<PathBuf, CallError> {
     let mut clean = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::Normal(name) if name == ".git" => return Err(CallError::refused(RefusedReason::OutsideRoot)),
+            Component::Normal(name) if name == ".git" => {
+                return Err(CallError::refused(RefusedReason::OutsideRoot));
+            }
             Component::Normal(name) => clean.push(name),
             Component::CurDir => {}
             _ => return Err(CallError::refused(RefusedReason::OutsideRoot)),
@@ -151,7 +146,9 @@ fn paths_of(request: &StageRequest) -> Result<Vec<PathBuf>, CallError> {
 /// What was reviewed, per path. `None` for an action from the list, which is
 /// checked against the status revision before it gets here.
 fn reviewed(request: &StageRequest, paths: &[PathBuf]) -> Result<Option<HashMap<PathBuf, String>>, CallError> {
-    let Expected::Content(pairs) = &request.expected else { return Ok(None) };
+    let Expected::Content(pairs) = &request.expected else {
+        return Ok(None);
+    };
     let mut map = HashMap::new();
     for (path, hash) in pairs {
         map.insert(relative(&request.root, path)?, hash.clone());
@@ -203,10 +200,14 @@ fn index_entries(git: &Git, paths: &[PathBuf]) -> Result<HashMap<PathBuf, Vec<In
         }
         for record in finished.stdout.split(|byte| *byte == 0).filter(|record| !record.is_empty()) {
             // "<mode> <oid> <stage>\t<path>"
-            let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
+            let Some(tab) = record.iter().position(|byte| *byte == b'\t') else {
+                continue;
+            };
             let head = String::from_utf8_lossy(&record[..tab]);
             let mut fields = head.split(' ');
-            let (Some(mode), Some(oid), Some(stage)) = (fields.next(), fields.next(), fields.next()) else { continue };
+            let (Some(mode), Some(oid), Some(stage)) = (fields.next(), fields.next(), fields.next()) else {
+                continue;
+            };
             let path = PathBuf::from(OsStr::from_bytes(&record[tab + 1..]));
             found.entry(path).or_default().push(IndexEntry {
                 mode: u32::from_str_radix(mode, 8).unwrap_or(0),
@@ -258,10 +259,81 @@ fn apply(git: &Git, lines: &[(PathBuf, Line)]) -> Result<(), CallError> {
     Ok(())
 }
 
+/// Git owns the index format; we own exclusion and the final publication.
+/// Using the lock as an alternate index lets plumbing update it with its own
+/// `index.lock.lock` while ordinary writers still see our `index.lock`.
+struct IndexTransaction {
+    index: PathBuf,
+    lock: PathBuf,
+    retain: bool,
+}
+
+impl IndexTransaction {
+    fn begin(git: &Git, root: &Path, identity: &str, expected: Option<&str>) -> Result<(Self, Git), CallError> {
+        let layout = target(root, identity)?;
+        let index = layout.git_dir.join("index");
+        let lock = layout.git_dir.join("index.lock");
+        let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&lock).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                CallError::refused(RefusedReason::Busy)
+            } else {
+                CallError::failed(format!("cannot lock the index: {error}"))
+            }
+        })?;
+        let transaction = Self { index, lock, retain: false };
+        // Recheck after taking the lock: a competing add may have completed
+        // after the list was published but before this worker started.
+        target(root, identity)?;
+        if let Some(expected) = expected {
+            let actual = layout::index_version(&layout.git_dir);
+            if actual != expected {
+                return Err(CallError::mismatch(ErrorCode::Stale, expected, actual));
+            }
+        }
+        let present = match std::fs::File::open(&transaction.index) {
+            Ok(mut input) => {
+                io::copy(&mut input, &mut output)
+                    .map_err(|error| CallError::failed(format!("cannot copy the index: {error}")))?;
+                true
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(CallError::failed(format!("cannot read the index: {error}"))),
+        };
+        drop(output);
+        let isolated = git.with_index(transaction.lock.clone());
+        if !present {
+            let initialized = isolated.write(&args(&["read-tree", "--empty"]), None)?;
+            if !initialized.ok() {
+                return Err(initialized.failure("git read-tree"));
+            }
+        }
+        Ok((transaction, isolated))
+    }
+
+    fn publish(mut self) -> Result<(), CallError> {
+        std::fs::File::open(&self.lock)
+            .and_then(|file| file.sync_all())
+            .and_then(|()| std::fs::rename(&self.lock, &self.index))
+            .map_err(|error| CallError::failed(format!("cannot publish the index: {error}")))?;
+        self.retain = true;
+        Ok(())
+    }
+}
+
+impl Drop for IndexTransaction {
+    fn drop(&mut self) {
+        if !self.retain {
+            // Only a lock successfully created by this transaction is owned.
+            let _ = std::fs::remove_file(&self.lock);
+        }
+    }
+}
+
 // ---- stage --------------------------------------------------------------
 
-pub(crate) fn stage(git: &Git, request: &StageRequest) -> Result<(), CallError> {
-    target(&request.root, &request.identity)?;
+pub(crate) fn stage(git: &Git, request: &StageRequest, expected_index: Option<&str>) -> Result<(), CallError> {
+    let (transaction, isolated) = IndexTransaction::begin(git, &request.root, &request.identity, expected_index)?;
+    let git = &isolated;
     let paths = paths_of(request)?;
     let reviewed = reviewed(request, &paths)?;
     let index = index_entries(git, &paths)?;
@@ -303,7 +375,8 @@ pub(crate) fn stage(git: &Git, request: &StageRequest) -> Result<(), CallError> 
     for chunk in captured {
         lines.extend(chunk?);
     }
-    apply(git, &paths.into_iter().zip(lines).collect::<Vec<_>>())
+    apply(git, &paths.into_iter().zip(lines).collect::<Vec<_>>())?;
+    transaction.publish()
 }
 
 /// `core.fileMode=false` says the filesystem's executable bit means nothing
@@ -442,8 +515,9 @@ fn blob(path: &Path, finished: Finished) -> Result<String, CallError> {
 /// none (and always on an unborn branch) — `git reset -q -- <path>` done with
 /// plumbing, so that the paths are data on stdin and not patterns on a command
 /// line. The working file is not touched.
-pub(crate) fn unstage(git: &Git, request: &StageRequest) -> Result<(), CallError> {
-    target(&request.root, &request.identity)?;
+pub(crate) fn unstage(git: &Git, request: &StageRequest, expected_index: Option<&str>) -> Result<(), CallError> {
+    let (transaction, isolated) = IndexTransaction::begin(git, &request.root, &request.identity, expected_index)?;
+    let git = &isolated;
     let paths = paths_of(request)?;
     let reviewed = reviewed(request, &paths)?;
     let index = index_entries(git, &paths)?;
@@ -484,7 +558,9 @@ pub(crate) fn unstage(git: &Git, request: &StageRequest) -> Result<(), CallError
             }
             for record in finished.stdout.split(|byte| *byte == 0).filter(|record| !record.is_empty()) {
                 // "<mode> <type> <oid>\t<path>"
-                let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
+                let Some(tab) = record.iter().position(|byte| *byte == b'\t') else {
+                    continue;
+                };
                 let head = String::from_utf8_lossy(&record[..tab]);
                 let mut fields = head.split(' ');
                 let (Some(mode), Some(kind), Some(oid)) = (fields.next(), fields.next(), fields.next()) else {
@@ -516,7 +592,8 @@ pub(crate) fn unstage(git: &Git, request: &StageRequest) -> Result<(), CallError
             (path, line)
         })
         .collect();
-    apply(git, &lines)
+    apply(git, &lines)?;
+    transaction.publish()
 }
 
 // ---- commit -------------------------------------------------------------
@@ -535,6 +612,13 @@ pub(crate) fn head(git: &Git) -> Result<Option<String>, CallError> {
 
 /// Commits the index as it is: no paths, no `-a`, no push, hooks left on.
 pub(crate) fn commit(git: &Git, request: &CommitRequest) -> GitOutcome {
+    let (mut transaction, isolated) = match IndexTransaction::begin(
+        git, &request.root, &request.identity, Some(&request.expected_index),
+    ) {
+        Ok(transaction) => transaction,
+        Err(error) => return GitOutcome::Failed { error },
+    };
+    let git = &isolated;
     let before = match prepare_commit(git, request) {
         Ok(before) => before,
         Err(error) => return GitOutcome::Failed { error },
@@ -543,15 +627,29 @@ pub(crate) fn commit(git: &Git, request: &CommitRequest) -> GitOutcome {
     // mistaken for an option.
     let message = request.message.clone();
     let mut feed = |stdin: &mut dyn Write| stdin.write_all(message.as_bytes());
+    // Once Git starts, hooks or a ref update may have durable effects. Keep
+    // the candidate index on ambiguous completion or failed publication;
+    // deleting it would discard evidence needed for manual recovery.
+    transaction.retain = true;
     let finished = match git.write(&args(&["commit", "--quiet", "-F", "-"]), Some(&mut feed)) {
         Ok(finished) => finished,
         Err(error) if error.code == ErrorCode::Unknown => return GitOutcome::Unknown,
-        Err(error) => return GitOutcome::Failed { error },
+        Err(error) => {
+            transaction.retain = false;
+            return GitOutcome::Failed { error };
+        }
     };
+    // A rejected hook can still have staged changes. Publish those too, as
+    // normal Git would; failure to publish after a ref update is not a rollback.
+    if transaction.publish().is_err() {
+        return GitOutcome::Unknown;
+    }
     // Hooks may have amended, signed or refused. What exists now is asked, not
     // assumed; and if it cannot be asked, the honest answer is "unknown" —
     // never a second attempt (G4).
-    let Ok(after) = head(git) else { return GitOutcome::Unknown };
+    let Ok(after) = head(git) else {
+        return GitOutcome::Unknown;
+    };
     match (finished.ok(), after != before) {
         (true, true) => GitOutcome::Succeeded { commit: after },
         (false, false) => GitOutcome::Failed { error: finished.failure("git commit") },
@@ -580,5 +678,38 @@ fn prepare_commit(git: &Git, request: &CommitRequest) -> Result<Option<String>, 
         Some(0) => Err(CallError::refused(RefusedReason::NothingToCommit)),
         Some(1) => Ok(before),
         _ => Err(staged.failure("git diff --cached")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, atomic::AtomicU64};
+
+    #[test]
+    fn a_listed_index_version_is_checked_after_locking() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let git = Git::new(&root, Arc::new(AtomicU64::new(0)));
+        assert!(git.write(&args(&["init", "-q"]), None).unwrap().ok());
+        let layout = layout::layout(&root).unwrap();
+        let expected = layout::index_version(&layout.git_dir);
+        std::fs::write(root.join("file"), b"external\n").unwrap();
+        assert!(git.write(&args(&["add", "file"]), None).unwrap().ok());
+        let external = std::fs::read(layout.git_dir.join("index")).unwrap();
+        let request = StageRequest {
+            operation_id: "stale-index".into(),
+            root,
+            identity: layout.identity,
+            paths: vec![PathBuf::from("file")],
+            expected: Expected::StatusRevision(1),
+        };
+        let error = match IndexTransaction::begin(&git, &request.root, &request.identity, Some(&expected)) {
+            Ok(_) => panic!("accepted an index that changed since the list"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code, ErrorCode::Stale);
+        assert_eq!(std::fs::read(layout.git_dir.join("index")).unwrap(), external);
+        assert!(!layout.git_dir.join("index.lock").exists());
     }
 }

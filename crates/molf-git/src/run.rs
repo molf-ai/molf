@@ -144,6 +144,7 @@ pub(crate) type Feed<'a> = &'a mut dyn FnMut(&mut dyn Write) -> io::Result<()>;
 #[derive(Clone)]
 pub(crate) struct Git {
     root: PathBuf,
+    index: Option<PathBuf>,
     /// Every process started, for the tests that prove an idle panel starts
     /// none and for TS7.
     processes: Arc<AtomicU64>,
@@ -151,7 +152,11 @@ pub(crate) struct Git {
 
 impl Git {
     pub fn new(root: &Path, processes: Arc<AtomicU64>) -> Self {
-        Self { root: root.to_path_buf(), processes }
+        Self { root: root.to_path_buf(), index: None, processes }
+    }
+
+    pub fn with_index(&self, index: PathBuf) -> Self {
+        Self { index: Some(index), ..self.clone() }
     }
 
     pub fn root(&self) -> &Path {
@@ -190,6 +195,9 @@ impl Git {
             .stderr(Stdio::piped());
         for name in RETARGETING_ENV {
             command.env_remove(name);
+        }
+        if let Some(index) = &self.index {
+            command.env("GIT_INDEX_FILE", index);
         }
         self.processes.fetch_add(1, Ordering::Relaxed);
         let mut child = command.spawn().map_err(|error| {

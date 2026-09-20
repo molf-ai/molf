@@ -361,11 +361,19 @@ impl GitService {
         if !self.admit(kind, &request.operation_id, &request.root, revision)? {
             return Ok(());
         }
+        let expected_index = revision.and_then(|revision| {
+            self.last_status(&request.root)
+                .filter(|status| status.revision == revision)
+                .map(|status| status.index_version.clone())
+        });
         let git = self.inner.git(&request.root);
         self.carry_out(request.root.clone(), request.operation_id.clone(), move || {
+            if revision.is_some() && expected_index.is_none() {
+                return GitOutcome::Failed { error: CallError::new(ErrorCode::Stale) };
+            }
             let result = match kind {
-                GitOperationKind::Unstage => mutate::unstage(&git, &request),
-                _ => mutate::stage(&git, &request),
+                GitOperationKind::Unstage => mutate::unstage(&git, &request, expected_index.as_deref()),
+                _ => mutate::stage(&git, &request, expected_index.as_deref()),
             };
             match result {
                 Ok(()) => GitOutcome::Succeeded { commit: None },

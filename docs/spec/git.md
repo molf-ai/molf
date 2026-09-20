@@ -202,6 +202,7 @@ Status/diff/read несут revision, старый ответ не переза�
 | spec-review/probe_edges.py | регрессия специальных имён и unborn branch | обещание полного покрытия Git |
 | spec-review/probe_reviewed_stage.py | snapshot может попасть в index без изменения более нового working file | доказательство атомарности всех внешних гонок |
 | spec-review/answers-2026-09-18.md | чтение VS Code add/stage, границы версий | перенос всего редактора/SCM или утверждение, что VS Code всегда отвергает stale |
+| git-index-transaction, D69 | совместимый lock + отдельный индекс, штатный update-index, атомарная публикация Stage/Unstage | доказательство полного Commit/recovery, перенос Python-кода |
 | git-observation, D64 | watcher по интересу, объединение событий, fallback, отдельная актуализация документов, no-optional-locks | Python-код в продукт, hooks как источник обновления, полный индекс Zed, измеренные гарантии debounce/нагрузки |
 
 ## Приёмка

@@ -552,3 +552,119 @@ fn a_hook_that_leaves_something_running_does_not_hold_the_worktree() {
     assert!(started.elapsed() < Duration::from_secs(10), "waited {:?} for somebody else's process", started.elapsed());
     assert!(!bench.service.has_work());
 }
+
+#[test]
+fn an_external_add_cannot_replace_the_index_during_capture() {
+    let repo = Repo::new();
+    repo.write(".gitattributes", "captured.txt filter=competing\n");
+    repo.write("captured.txt", "reviewed\n");
+    repo.write("other.txt", "external\n");
+    repo.git(&[
+        "config", "filter.competing.clean",
+        r#"sh -c 'if [ -n "$GIT_INDEX_FILE" ]; then if env -u GIT_INDEX_FILE git add other.txt 2>.git/competing-error; then echo admitted >.git/competing-result; else echo blocked >.git/competing-result; fi; fi; cat'"#,
+    ]);
+    let bench = Bench::new();
+    bench.service.watch(&repo.root);
+    let status = bench.settled(&repo.root);
+    bench.service.stage(reviewed("locked-capture", &status, "captured.txt", content_hash(b"reviewed\n"))).unwrap();
+    succeeded(bench.finished("locked-capture"));
+    assert_eq!(std::fs::read_to_string(repo.path(".git/competing-result")).unwrap(), "blocked\n");
+    let diagnostic = std::fs::read_to_string(repo.path(".git/competing-error")).unwrap();
+    assert!(diagnostic.contains("index.lock"), "{diagnostic}");
+    assert!(repo.staged("other.txt").is_none());
+    assert_eq!(repo.staged("captured.txt").unwrap().1, b"reviewed\n");
+    assert!(!repo.path(".git/index.lock").exists());
+    assert!(!repo.path(".git/index.lock.lock").exists());
+}
+
+#[test]
+fn stage_and_unstage_leave_somebody_elses_lock_untouched() {
+    let repo = Repo::new();
+    repo.write("base.txt", "candidate\n");
+    let bench = Bench::new();
+    bench.service.watch(&repo.root);
+    let status = bench.settled(&repo.root);
+    repo.write(".git/index.lock", "another process owns this\n");
+    for (id, unstage) in [("locked-stage", false), ("locked-unstage", true)] {
+        let request = reviewed(id, &status, "base.txt", content_hash(b"candidate\n"));
+        if unstage {
+            bench.service.unstage(request).unwrap();
+        } else {
+            bench.service.stage(request).unwrap();
+        }
+        let error = failure(bench.finished(id));
+        assert_eq!(error.reason(), Some(RefusedReason::Busy));
+        assert_eq!(std::fs::read_to_string(repo.path(".git/index.lock")).unwrap(), "another process owns this\n");
+    }
+}
+
+#[test]
+fn commit_excludes_external_add_but_preserves_hook_index_changes() {
+    let repo = Repo::new();
+    repo.write("selected.txt", "selected\n");
+    repo.write("external.txt", "external\n");
+    repo.write("hook.txt", "hook\n");
+    repo.git(&["add", "selected.txt"]);
+    repo.hook("pre-commit", "if env -u GIT_INDEX_FILE git add external.txt 2>.git/external-error; then exit 9; fi\ngit add hook.txt");
+    let bench = Bench::new();
+    bench.service.watch(&repo.root);
+    let status = bench.settled(&repo.root);
+    succeeded(bench.commit("isolated", &status, "with hook"));
+    assert!(std::fs::read_to_string(repo.path(".git/external-error")).unwrap().contains("index.lock"));
+    assert_eq!(repo.out(&["show", "HEAD:hook.txt"]), "hook");
+    assert!(!try_git(&repo.root, &["show", "HEAD:external.txt"]).status.success());
+    assert!(repo.staged_names().is_empty());
+    assert!(!repo.path(".git/index.lock").exists());
+}
+
+#[test]
+fn a_rejected_hook_keeps_its_staged_edits() {
+    let repo = Repo::new();
+    repo.write("selected.txt", "selected\n");
+    repo.write("hook.txt", "hook\n");
+    repo.git(&["add", "selected.txt"]);
+    let before = repo.head();
+    repo.hook("pre-commit", "git add hook.txt\necho 'review the formatter changes' >&2\nexit 1");
+    let bench = Bench::new();
+    bench.service.watch(&repo.root);
+    let status = bench.settled(&repo.root);
+    let error = failure(bench.commit("refused-with-edits", &status, "not yet"));
+    assert!(format!("{error:?}").contains("review the formatter changes"));
+    assert_eq!(repo.head(), before);
+    assert_eq!(repo.staged("hook.txt").unwrap().1, b"hook\n");
+    assert!(!repo.path(".git/index.lock").exists());
+}
+
+#[test]
+fn an_external_ref_update_during_commit_is_not_overwritten_or_retried() {
+    let repo = Repo::new();
+    repo.write("selected.txt", "selected\n");
+    repo.git(&["add", "selected.txt"]);
+    let external = repo.out(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "external"]);
+    repo.hook("pre-commit", &format!("echo run >>.git/ref-hook-runs\ngit update-ref HEAD {external}"));
+    let bench = Bench::new();
+    bench.service.watch(&repo.root);
+    let status = bench.settled(&repo.root);
+    assert_eq!(bench.commit("moving-ref", &status, "ours"), GitOutcome::Unknown);
+    assert_eq!(repo.head(), external);
+    bench.service.commit(commit_request("moving-ref", &status, "ours")).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.path(".git/ref-hook-runs")).unwrap(), "run\n");
+}
+
+#[test]
+fn failure_to_publish_after_commit_is_unknown_and_keeps_recovery_data() {
+    let repo = Repo::new();
+    repo.write("selected.txt", "selected\n");
+    repo.git(&["add", "selected.txt"]);
+    let before = repo.head();
+    // Inject a rename failure after Git has updated HEAD and its private
+    // index. Keep that index alongside the obstructing directory as evidence.
+    repo.hook("post-commit", "mv \"$GIT_INDEX_FILE\" \"$GIT_INDEX_FILE.saved\"\nmkdir \"$GIT_INDEX_FILE\"");
+    let bench = Bench::new();
+    bench.service.watch(&repo.root);
+    let status = bench.settled(&repo.root);
+    assert_eq!(bench.commit("publication-failure", &status, "written"), GitOutcome::Unknown);
+    assert_ne!(repo.head(), before);
+    assert!(repo.path(".git/index.lock").is_dir());
+    assert!(repo.path(".git/index.lock.saved").is_file());
+}

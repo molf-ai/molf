@@ -194,3 +194,13 @@ index_content_version (raw SHA-256/absent). Сервер сверяет root, о
 natural_exit_without_any_gui_also_removes_the_session; отдельный повтор прошёл.
 Логи: /tmp/molf-document-contract.log, /tmp/molf-session-recheck.log,
 /tmp/molf-document-git-tests.log. Этот непостоянный сбой остаётся открытым.
+
+### Linux exit-таймаут устранён: D72/I26
+
+Strace показал завершившуюся оболочку и reader, застрявший в read(master).
+Причина — наследование slave при параллельных forkpty. На Linux обе стороны
+теперь открываются атомарно с CLOEXEC до fork/login_tty. 15 прогонов sessions
+(195 тестов), molf-session 30/30 и живой ownership 65/65 прошли. Исходный
+непостоянный Linux-сбой I25 закрыт; macOS сохраняет forkpty и требует своей
+проверки. Дальше остаются rename/identity и модель операций для кнопок diff,
+unknown/reconcile, полнота просмотрщиков и остальные пункты общего аудита.

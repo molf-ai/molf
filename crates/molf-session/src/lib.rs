@@ -291,9 +291,7 @@ impl Session {
         }
         let cwd = CString::new(launch.cwd.to_string_lossy().as_bytes())?;
 
-        let pid = unsafe {
-            libc::forkpty(&mut master_fd, std::ptr::null_mut(), std::ptr::null_mut(), &mut size)
-        };
+        let pid = unsafe { fork_terminal(&mut master_fd, &mut size) };
         if pid < 0 {
             return Err(std::io::Error::last_os_error());
         }
@@ -725,6 +723,53 @@ fn foreground_process(pid: libc::pid_t) -> Option<Foreground> {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn foreground_process(_: libc::pid_t) -> Option<Foreground> { None }
+
+// forkpty opens the slave without CLOEXEC. Concurrent process launches can
+// inherit it and prevent the reader from ever observing the shell's hangup.
+#[cfg(target_os = "linux")]
+fn open_terminal(size: &libc::winsize) -> std::io::Result<(File, File)> {
+    let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+    if master < 0 { return Err(std::io::Error::last_os_error()); }
+    let master = unsafe { File::from_raw_fd(master) };
+    if unsafe { libc::grantpt(master.as_raw_fd()) } < 0
+        || unsafe { libc::unlockpt(master.as_raw_fd()) } < 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    // TIOCGPTPEER opens the slave atomically with CLOEXEC, without a shared
+    // ptsname buffer or a path lookup that could race with another mount.
+    let slave = unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCGPTPEER, libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+    if slave < 0 { return Err(std::io::Error::last_os_error()); }
+    let slave = unsafe { File::from_raw_fd(slave) };
+    if unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, size) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((master, slave))
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn fork_terminal(master_fd: &mut libc::c_int, size: &mut libc::winsize) -> libc::pid_t {
+    use std::os::fd::IntoRawFd;
+    let (master, slave) = match open_terminal(size) {
+        Ok(pair) => pair,
+        Err(_) => return -1,
+    };
+    let pid = unsafe { libc::fork() };
+    if pid == 0 {
+        unsafe {
+            libc::close(master.into_raw_fd());
+            if libc::login_tty(slave.into_raw_fd()) < 0 { libc::_exit(127); }
+        }
+    } else if pid > 0 {
+        *master_fd = master.into_raw_fd();
+    }
+    pid
+}
+
+#[cfg(not(target_os = "linux"))]
+unsafe fn fork_terminal(master_fd: &mut libc::c_int, size: &mut libc::winsize) -> libc::pid_t {
+    unsafe { libc::forkpty(master_fd, std::ptr::null_mut(), std::ptr::null_mut(), size) }
+}
 
 fn winsize(cols: u16, rows: u16) -> libc::winsize {
     libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: cols * 8, ws_ypixel: rows * 16 }

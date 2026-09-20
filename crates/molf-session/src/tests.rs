@@ -676,3 +676,25 @@ mod restart {
         assert_eq!(prelude, format!("\x1b[0;2m{}\x1b[0m\r\n", "─".repeat(20)));
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn another_program_cannot_keep_a_terminal_slave_open() {
+    use std::{io::Read, process::{Command, Stdio}, sync::mpsc, time::Duration};
+    let (mut master, slave) = super::open_terminal(&super::winsize(80, 24)).unwrap();
+    let mut other = Command::new("sleep").arg("10")
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    drop(slave);
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let _ = tx.send(master.read(&mut [0u8; 1]));
+    });
+    let result = rx.recv_timeout(Duration::from_secs(2));
+    let still_running = other.try_wait().unwrap().is_none();
+    let _ = other.kill();
+    let _ = other.wait();
+    reader.join().unwrap();
+    assert!(still_running, "the unrelated process must still hold any inherited descriptors");
+    assert!(matches!(result, Ok(Err(ref error)) if error.raw_os_error() == Some(libc::EIO)),
+        "closing our slave must hang up the master without waiting for another process: {result:?}");
+}

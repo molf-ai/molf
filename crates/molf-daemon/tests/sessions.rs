@@ -74,7 +74,8 @@ fn a_program_that_exits_at_once_leaves_no_session_to_restore() {
     peer.call(Call::SubscribeSessions);
     for _ in 0..20 {
         let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "exit 3"]);
-        assert!(until(|| daemon.hub.get(session.id).is_none()));
+        assert!(until(|| daemon.hub.get(session.id).is_none()), "remaining session: {:?}",
+            daemon.hub.get(session.id).map(|entry| (entry.info(), entry.live().map(|live| (live.exit_code(), live.is_alive())))));
     }
     let CallResult::Sessions { sessions, .. } = peer.call(Call::ListSessions) else { panic!() };
     assert!(sessions.is_empty());
@@ -114,7 +115,8 @@ fn natural_exit_without_any_gui_also_removes_the_session() {
     let peer = connect(&daemon);
     let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "sleep 0.2; exit"]);
     drop(peer);
-    assert!(until(|| daemon.hub.get(session.id).is_none()));
+    assert!(until(|| daemon.hub.get(session.id).is_none()), "remaining session: {:?}",
+            daemon.hub.get(session.id).map(|entry| (entry.info(), entry.live().map(|live| (live.exit_code(), live.is_alive())))));
     assert!(daemon.hub.snapshot().0.is_empty());
 }
 

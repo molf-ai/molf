@@ -246,7 +246,7 @@ Apple M1, macOS 26.5 (`research/plugin-system/macos.md`, замеры «macOS,
 
 | место | Linux | macOS |
 |---|---|---|
-| pty | `forkpty` из `libc` | тот же `forkpty`, **другая сигнатура Darwin**; объявляется по платформе, а не переиспользуется |
+| pty | `posix_openpt`/`TIOCGPTPEER` с CLOEXEC, затем `fork`/`login_tty` (D72) | тот же `forkpty`, **другая сигнатура Darwin**; объявляется по платформе, а не переиспользуется |
 | имя foreground-процесса | `/proc/<pid>/comm` | `proc_name` |
 | каталог foreground-процесса | `/proc/<pid>/cwd` | `proc_pidinfo(PROC_PIDVNODEPATHINFO)`; формат сверен с `bsd/sys/proc_info.h` Apple |
 | пути | как пришли | **канонизируются** перед сравнением: `/tmp` и `/private/tmp` — один каталог, иначе восстановление окна считает их разными контекстами |

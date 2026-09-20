@@ -68,6 +68,7 @@ pub(crate) enum Fingerprint {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Versions {
     pub worktree: String,
+    pub index_content: String,
     pub old: String,
     pub new: String,
 }
@@ -251,7 +252,7 @@ fn read_file(located: &Located, request: &ReadRequest<'_>) -> Outcome {
             kinds: highlights.kinds,
             highlights: highlights.ranges,
         })),
-        versions: Some(Versions { worktree: version.clone(), old: String::new(), new: version }),
+        versions: Some(Versions { worktree: version.clone(), old: String::new(), new: version, ..Versions::default() }),
     }))
 }
 
@@ -273,6 +274,7 @@ fn read_diff(canonical_root: &Path, working_file: Option<PathBuf>, request: &Rea
     }
 
     let versions = Versions {
+        index_content: if *side == DiffSide::Staged { new.content_version.clone() } else { old.content_version.clone() },
         worktree: if *side == DiffSide::Changes { worktree_version(&new) } else { String::new() },
         old: old.version.clone(),
         new: new.version.clone(),

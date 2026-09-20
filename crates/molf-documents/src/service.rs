@@ -72,6 +72,8 @@ pub struct Captured {
     /// `sha256:<hex of the raw bytes>` of the working file, or `absent`.
     /// Empty for a Staged diff, which never reads the working file.
     pub worktree_version: String,
+    /// Raw index bytes hashed before decoding, or `absent` for a deletion.
+    pub index_content_version: String,
     /// The sides as they went over the wire: a blob id, `sha256:…`, or empty
     /// for a side that is absent. Both empty for a plain file's old side.
     pub old_version: String,
@@ -450,6 +452,7 @@ impl Documents {
             orig_path,
             side,
             worktree_version: versions.worktree,
+            index_content_version: versions.index_content,
             old_version: versions.old,
             new_version: versions.new,
         })

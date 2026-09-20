@@ -616,7 +616,10 @@ impl Connection {
             // the document showed, or nothing (G4).
             GitStageExpectation::Document { document, revision } => {
                 match services.documents.captured(DocKey { client: self.client, document }, revision) {
-                    Some(captured) => Expected::Content(vec![(captured.path, captured.worktree_version)]),
+                    Some(captured) => match reviewed_document(&captured, stage, &root, &paths) {
+                        Ok(expected) => expected,
+                        Err(error) => return CallResult::Error(error),
+                    },
                     None => return CallResult::Error(CallError::new(ErrorCode::Stale)),
                 }
             }
@@ -714,4 +717,51 @@ impl Connection {
 
 fn background(job: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new().name("call".into()).spawn(job).expect("worker thread");
+}
+
+// A document id is authority only for its own root, path and diff side.
+fn reviewed_document(
+    captured: &molf_documents::Captured,
+    stage: bool,
+    root: &WirePath,
+    paths: &[WirePath],
+) -> Result<Expected, CallError> {
+    let side = if stage { molf_proto::DiffSide::Changes } else { molf_proto::DiffSide::Staged };
+    if root.as_path() != captured.root || captured.side != Some(side)
+        || paths.len() != 1 || paths[0].as_path() != captured.path
+    {
+        return Err(CallError::new(ErrorCode::Stale));
+    }
+    let version = if stage { &captured.worktree_version } else { &captured.index_content_version };
+    if version.is_empty() {
+        return Err(CallError::new(ErrorCode::Unsupported));
+    }
+    Ok(Expected::Content(vec![(captured.path.clone(), version.clone())]))
+}
+
+#[cfg(test)]
+mod document_mutation_tests {
+    use super::*;
+
+    #[test]
+    fn reviewed_document_binds_root_path_side_and_raw_index_content() {
+        let mut captured = molf_documents::Captured {
+            root: "/repo".into(), path: "file".into(), orig_path: None,
+            side: Some(molf_proto::DiffSide::Staged),
+            worktree_version: String::new(), index_content_version: "sha256:index".into(),
+            old_version: "head-blob".into(), new_version: "index-blob".into(),
+        };
+        let root = WirePath::new("/repo");
+        let paths = [WirePath::new("file")];
+        assert_eq!(reviewed_document(&captured, false, &root, &paths).unwrap(),
+            Expected::Content(vec![("file".into(), "sha256:index".into())]));
+        assert!(reviewed_document(&captured, true, &root, &paths).is_err());
+        assert!(reviewed_document(&captured, false, &WirePath::new("/other"), &paths).is_err());
+        assert!(reviewed_document(&captured, false, &root, &[WirePath::new("other")]).is_err());
+        assert!(reviewed_document(&captured, false, &root, &[]).is_err());
+        captured.side = Some(molf_proto::DiffSide::Changes);
+        captured.worktree_version = "sha256:working".into();
+        assert_eq!(reviewed_document(&captured, true, &root, &paths).unwrap(),
+            Expected::Content(vec![("file".into(), "sha256:working".into())]));
+    }
 }

@@ -86,6 +86,7 @@ fn staged_is_head_against_index_and_changes_is_index_against_the_file() {
     assert_eq!(captured.old_version, old.version);
     let captured = bench.docs.captured(staged_key, staged.revision).unwrap();
     assert_eq!(captured.worktree_version, "", "a staged diff never read the working file");
+    assert_eq!(captured.index_content_version, content_version(b"one\ntwo\n"));
     assert_eq!(captured.new_version, git_in(&bench.root, &["rev-parse", ":a.txt"]));
 }
 
@@ -123,7 +124,9 @@ fn a_side_that_does_not_exist_is_absent_not_empty() {
         "absent"
     );
     bench.git(&["rm", "-q", "doomed.txt"]);
-    wait_pair(&bench, bench.open(4, bench.diff_source("doomed.txt", DiffSide::Staged)), Some("doomed\n"), None);
+    let staged_key = bench.open(4, bench.diff_source("doomed.txt", DiffSide::Staged));
+    let staged = wait_pair(&bench, staged_key, Some("doomed\n"), None);
+    assert_eq!(bench.docs.captured(staged_key, staged.revision).unwrap().index_content_version, "absent");
 
     // On neither side there is no file, which is not an empty diff.
     let nowhere =
@@ -407,4 +410,19 @@ fn without_native_events_a_diff_polls_its_git_base() {
     wait_pair(&bench, key, Some("one\n"), Some("two\n"));
     bench.git(&["commit", "-q", "-m", "second"]);
     wait_pair(&bench, key, Some("two\n"), Some("two\n"));
+}
+
+#[test]
+fn staged_review_hashes_raw_bytes_before_decoding() {
+    let bench = repository();
+    let encoded = b"\xff\xfea\0\n\0";
+    let binary = b"\0\x01\x02binary";
+    bench.write("encoded.txt", encoded);
+    bench.write("binary.bin", binary);
+    bench.git(&["add", "."]);
+    for (id, path, bytes) in [(1, "encoded.txt", encoded.as_slice()), (2, "binary.bin", binary.as_slice())] {
+        let key = bench.open(id, bench.diff_source(path, DiffSide::Staged));
+        let ready = bench.wait_status(key, DocumentStatus::Ready);
+        assert_eq!(bench.docs.captured(key, ready.revision).unwrap().index_content_version, content_version(bytes));
+    }
 }

@@ -183,3 +183,14 @@ Stage/Unstage списка одним запросом. Shift+стрелки —
 Проверено molf 24+3, keymap 44, git-ui 118/118, скриншот batch-selection.
 Неподключённые кнопки Stage/Unstage во вкладке diff, unknown/reconcile и
 остальные незавершённые пункты спецификации остаются следующей работой.
+
+### Контракт действий из diff: I25
+
+Исправлена ошибочная worktree_version для Unstage: Captured теперь содержит
+index_content_version (raw SHA-256/absent). Сервер сверяет root, одиночный path
+и diff side перед выбором ожидаемой версии. Documents 64/64, Git 41/41;
+кнопки в diff пока не подключены: нужны захват rename-пары, identity и общая
+модель состояния операций. В общем прогоне daemon один раз завис тест
+natural_exit_without_any_gui_also_removes_the_session; отдельный повтор прошёл.
+Логи: /tmp/molf-document-contract.log, /tmp/molf-session-recheck.log,
+/tmp/molf-document-git-tests.log. Этот непостоянный сбой остаётся открытым.

@@ -24,6 +24,7 @@ use crate::{
 const BASE_ATTEMPTS: usize = 3;
 
 pub(crate) struct Side {
+    pub content_version: String,
     pub label: DiffSideLabel,
     /// Blob id; `sha256:…` for a working file; empty when absent.
     pub version: String,
@@ -36,21 +37,21 @@ pub(crate) struct Side {
 
 impl Side {
     fn absent(label: DiffSideLabel) -> Self {
-        Self { label, version: String::new(), absent: true, binary: false, size: 0, text: None, too_large: false }
+        Self { content_version: ABSENT_VERSION.to_string(), label, version: String::new(), absent: true, binary: false, size: 0, text: None, too_large: false }
     }
 
     /// Present, with nothing to show as text: a submodule's commit id.
     fn opaque(label: DiffSideLabel, version: String) -> Self {
-        Self { label, version, absent: false, binary: true, size: 0, text: None, too_large: false }
+        Self { content_version: String::new(), label, version, absent: false, binary: true, size: 0, text: None, too_large: false }
     }
 
     fn oversized(label: DiffSideLabel, size: u64) -> Self {
-        Self { label, version: String::new(), absent: false, binary: false, size, text: None, too_large: true }
+        Self { content_version: String::new(), label, version: String::new(), absent: false, binary: false, size, text: None, too_large: true }
     }
 
     fn from_bytes(label: DiffSideLabel, version: String, bytes: Vec<u8>) -> Self {
         let size = bytes.len() as u64;
-        let mut side = Self { label, version, absent: false, binary: false, size, text: None, too_large: false };
+        let mut side = Self { content_version: content_version(&bytes), label, version, absent: false, binary: false, size, text: None, too_large: false };
         if size > MAX_TEXT_BYTES {
             side.too_large = true;
             return side;

@@ -78,6 +78,13 @@ fn run(stage: &mut Stage) {
         let checked = session(stage).is_some_and(|session| session.home.as_ref() == Some(&project) && session.cwd == project);
         stage.expect("agent leaves manual home unchanged", checked);
     }
+    stage.type_line("FAKE_AGENT_CRASH=1 codex; echo crash-returned");
+    stage.wait_until("agent reports working before crash", SOON, |stage| state(stage, "codex", AgentState::Working));
+    stage.wait_until("shell survives agent SIGKILL", SOON, |stage| {
+        stage.screen(1).is_some_and(|screen| screen.lines().any(|line| line.trim() == "crash-returned"))
+    });
+    stage.wait_until("crashed agent disappears without SessionEnd", SOON, |stage| session(stage).is_some_and(|session| session.agent.is_none()));
+    stage.shot("after-agent-crash");
     stage.type_line("FAKE_AGENT_NO_HOOKS=1 codex; echo presence-returned");
     stage.wait_until("agent without hooks is honestly unknown", SOON, |stage| state(stage, "codex", AgentState::Unknown));
     stage.shot("presence-only");

@@ -43,6 +43,9 @@ sleep 0.5
 hook UserPromptSubmit '{"session_id":"fake","prompt":"fix the tests"}'
 echo "thinking..."
 sleep "$pace"
+if [ -n "${FAKE_AGENT_CRASH:-}" ]; then
+  kill -KILL "$$"
+fi
 # The approval prompt: on screen, and in no hook.
 echo "Allow command? cargo test [y/N]"
 sleep "$pace"

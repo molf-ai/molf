@@ -884,6 +884,7 @@ impl Hub {
             if !(active || waiting) || !entry.has_process() {
                 continue;
             }
+            self.reap_agent(&entry);
             let Some(foreground) = entry.live().and_then(|s| s.foreground()) else { continue };
             self.presence(&entry, &foreground.comm);
             // A shell that has reported its folder itself is not second-guessed.
@@ -918,6 +919,24 @@ impl Hub {
     }
 
     // ------------------------------------------------------------ agents (DM15, P21)
+
+    /// Output from the returning shell also detects a missing SessionEnd.
+    /// A foreground tool is not evidence of exit: only ESRCH for the shim's
+    /// own PID is. Permission errors and malformed run IDs retain the state.
+    fn reap_agent(&self, entry: &Arc<Entry>) {
+        let changed = {
+            let mut meta = entry.meta.lock().unwrap();
+            let gone = meta.agent_run.as_deref()
+                .and_then(molf_agents::run_pid)
+                .is_some_and(process_is_gone);
+            if !gone { return; }
+            if let Some(run) = meta.agent_run.take() {
+                meta.closed_agent_runs.insert(run);
+            }
+            meta.agent.take().is_some()
+        };
+        if changed { self.changed(entry); }
+    }
 
     /// The foreground process can confirm that an agent is *there*. It can
     /// never say "waiting" or "done": without a hook the state is `unknown`,
@@ -1367,4 +1386,31 @@ pub fn folder_name(path: &Path) -> String {
 fn to_palette(colors: &[u32]) -> Option<[molf_session::Rgb; 16]> {
     let colors: [u32; 16] = colors.try_into().ok()?;
     Some(colors.map(crate::pump::to_rgb))
+}
+
+// Signal zero checks existence without signalling the process. Never let an
+// untrusted run token turn into kill(0) or a negative process-group target.
+fn process_is_gone(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return false; };
+    if pid <= 0 { return false; }
+    (unsafe { libc::kill(pid, 0) }) == -1
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+#[cfg(test)]
+mod process_tests {
+    use super::process_is_gone;
+
+    #[test]
+    fn only_a_missing_positive_pid_proves_exit() {
+        assert!(!process_is_gone(0));
+        assert!(!process_is_gone(u32::MAX));
+        assert!(!process_is_gone(std::process::id()));
+        let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let pid = child.id();
+        assert!(!process_is_gone(pid));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(process_is_gone(pid));
+    }
 }

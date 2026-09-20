@@ -12,6 +12,7 @@ mod selftest;
 mod smoke;
 mod terminal;
 mod window;
+mod git_ui;
 
 use crate::scenario::Stage;
 
@@ -39,6 +40,7 @@ pub const ALL: &[Scenario] = &[
     planned::LIST,
     planned::AGENT,
     window::SCENARIO,
+    git_ui::SCENARIO,
     planned::TRAFFIC,
     planned::MEASURE,
     terminal::SCENARIO,

@@ -13,7 +13,7 @@ use gpui::{
     px, uniform_list,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _,
+    ActiveTheme as _, Sizable as _, Disableable as _,
     button::Button,
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
@@ -23,10 +23,10 @@ use gpui_component::{
 use molf_client::Client;
 use molf_keymap::actions::git::*;
 use molf_proto::{
-    Call, DiffSide, Freshness, GitChange, GitContextSource, GitRootInfo, GitRootState,
+    Call, CallResult, GitOperation, GitOperationKind, GitOutcome, GitStageExpectation, DiffSide, Freshness, GitChange, GitContextSource, GitRootInfo, GitRootState,
     GitStatusInfo, Observation, WirePath,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 pub const NAME: &str = "Git";
 #[derive(Clone, Copy)]
@@ -51,6 +51,7 @@ pub struct GitPanel {
     watched: Option<PathBuf>,
     status: Option<Arc<GitStatusInfo>>,
     selected: Option<(DiffSide, WirePath)>,
+    operations: HashMap<PathBuf, GitOperation>,
     scroll: UniformListScrollHandle,
     _subscription: Subscription,
 }
@@ -89,6 +90,7 @@ impl GitPanel {
             watched: None,
             status: None,
             selected: None,
+            operations: HashMap::new(),
             scroll: UniformListScrollHandle::new(),
             _subscription: subscription,
         }
@@ -102,7 +104,13 @@ impl GitPanel {
             _ => true,
         };
         if changed_client {
+            for operation in self.operations.values_mut() {
+                if operation.outcome == GitOutcome::Running {
+                    operation.outcome = GitOutcome::Unknown;
+                }
+            }
             self.client = input.client;
+            self.check_operations(cx);
             self.source = None;
             self.watched = None;
             if let Some(status) = &mut self.status {
@@ -238,9 +246,87 @@ impl GitPanel {
         cx.notify();
     }
 
-    pub fn on_operation(&mut self, _: &molf_proto::GitOperation, _: &mut Context<Self>) {}
+    pub fn on_operation(&mut self, operation: &GitOperation, cx: &mut Context<Self>) {
+        let root = operation.root.0.clone();
+        let accept = match self.operations.get(&root) {
+            Some(previous) if previous.operation_id == operation.operation_id => true,
+            _ => operation.outcome == GitOutcome::Running,
+        };
+        if accept {
+            self.operations.insert(root, operation.clone());
+            cx.notify();
+        }
+    }
+
+    fn check_operations(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.client.clone() else { return };
+        let pending: Vec<_> = self.operations.values()
+            .filter(|op| op.outcome == GitOutcome::Unknown).cloned().collect();
+        for operation in pending {
+            let reply = client.request(Call::GitOperationOutcome { operation_id: operation.operation_id.clone() });
+            cx.spawn(async move |this, cx| {
+                if let Ok(CallResult::GitOperation(result)) = reply.await {
+                    let _ = this.update(cx, |this, cx| this.on_operation(&result, cx));
+                }
+            }).detach();
+        }
+    }
+
+    fn can_mutate(&self, side: DiffSide) -> bool {
+        let Some(status) = &self.status else { return false };
+        self.client.is_some() && !self.context_loading
+            && self.selected_root.as_deref() == Some(status.root.as_path())
+            && status.freshness == Freshness::Fresh && status.in_progress.is_none()
+            && !self.operations.get(status.root.as_path()).is_some_and(|op|
+                matches!(op.outcome, GitOutcome::Running | GitOutcome::Unknown))
+            && self.selected.as_ref().is_some_and(|(selected_side, path)| *selected_side == side
+                && status.entries.iter().any(|entry| entry.path == *path && !entry.conflicted
+                    && match side { DiffSide::Staged => entry.is_staged(), DiffSide::Changes => entry.is_changed() }))
+    }
+
+    fn mutate(&mut self, side: DiffSide, cx: &mut Context<Self>) {
+        if !self.can_mutate(side) { return }
+        let Some(client) = self.client.clone() else { return };
+        let status = self.status.as_ref().unwrap();
+        let path = &self.selected.as_ref().unwrap().1;
+        let entry = status.entries.iter().find(|entry| entry.path == *path).unwrap();
+        let mut paths = vec![path.clone()];
+        // A rename is an explicit pair; a copy must not unstage its source.
+        let change = match side { DiffSide::Staged => entry.index, DiffSide::Changes => entry.worktree };
+        if change == GitChange::Renamed {
+            if let Some(old) = &entry.orig_path { paths.push(old.clone()); }
+        }
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let root = status.root.clone();
+        let identity = status.identity.clone();
+        let expected = GitStageExpectation::Status { revision: status.revision };
+        let kind = match side { DiffSide::Staged => GitOperationKind::Unstage, DiffSide::Changes => GitOperationKind::Stage };
+        let call = match side {
+            DiffSide::Staged => Call::GitUnstage { operation_id: operation_id.clone(), root: root.clone(), identity, paths, expected },
+            DiffSide::Changes => Call::GitStage { operation_id: operation_id.clone(), root: root.clone(), identity, paths, expected },
+        };
+        self.operations.insert(root.0.clone(), GitOperation {
+            operation_id: operation_id.clone(), root: root.clone(), kind, outcome: GitOutcome::Running,
+        });
+        cx.notify();
+        let reply = client.request(call);
+        cx.spawn(async move |this, cx| {
+            let result = reply.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(operation) = this.operations.get_mut(root.as_path()) else { return };
+                if operation.operation_id != operation_id || operation.outcome != GitOutcome::Running { return }
+                operation.outcome = match result {
+                    Ok(CallResult::Accepted { operation_id: accepted }) if accepted == operation_id => return,
+                    Ok(CallResult::Error(error)) => GitOutcome::Failed { error },
+                    _ => GitOutcome::Unknown,
+                };
+                cx.notify();
+            });
+        }).detach();
+    }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.check_operations(cx);
         let root = self.selected_root.clone();
         let id = self.context_id;
         self.workspace.update(cx, |ws, cx| {
@@ -553,6 +639,8 @@ impl Render for GitPanel {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
             .on_action(cx.listener(Self::pin))
+            .on_action(cx.listener(|this, _: &Stage, _, cx| this.mutate(DiffSide::Changes, cx)))
+            .on_action(cx.listener(|this, _: &Unstage, _, cx| this.mutate(DiffSide::Staged, cx)))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.select_by(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.select_by(-1, cx)))
             .on_action(cx.listener(|this, _: &OpenDiff, _, cx| this.open(false, cx)))
@@ -603,6 +691,20 @@ impl Render for GitPanel {
                         )
                     }),
             )
+            .child(h_flex().p_2().gap_2()
+                .child(Button::new("stage").small().label(t!("cmd-git-stage"))
+                    .disabled(!self.can_mutate(DiffSide::Changes))
+                    .on_click(cx.listener(|this, _, _, cx| this.mutate(DiffSide::Changes, cx))))
+                .child(Button::new("unstage").small().label(t!("cmd-git-unstage"))
+                    .disabled(!self.can_mutate(DiffSide::Staged))
+                    .on_click(cx.listener(|this, _, _, cx| this.mutate(DiffSide::Staged, cx)))))
+            .when_some(self.selected_root.as_ref().and_then(|root| self.operations.get(root)).map(|op| match &op.outcome {
+                GitOutcome::Running => t!("git-operation-running"),
+                GitOutcome::Succeeded { .. } => t!("git-operation-succeeded"),
+                GitOutcome::Failed { error } => crate::errors::describe(error),
+                GitOutcome::Cancelled => t!("git-operation-cancelled"),
+                GitOutcome::Unknown => t!("git-operation-unknown"),
+            }), |panel, message| panel.child(div().px_2().text_sm().child(message)))
             .child(div().px_2().text_sm().child(state))
             .when_some(status.and_then(|s| s.branch.clone()), |panel, branch| {
                 panel.child(div().px_2().text_sm().child(branch))

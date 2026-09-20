@@ -655,6 +655,16 @@ impl Stage {
         false
     }
 
+    /// Reads the current X clipboard without a GUI-specific inspection hook.
+    pub fn clipboard(&mut self) -> Option<String> {
+        for (program, args) in [("xclip", vec!["-selection", "clipboard", "-o"]), ("xsel", vec!["--clipboard", "--output"])] {
+            let mut command = Command::new(program);
+            command.args(args).env("DISPLAY", &self.environment.display.name);
+            if let Ok(result) = procs::run(program, &mut command, HELPER) && result.success() { return Some(result.stdout); }
+        }
+        None
+    }
+
     pub fn shot(&mut self, label: &str) -> Option<PathBuf> {
         self.shots += 1;
         let file = format!("{:02}-{label}.png", self.shots);

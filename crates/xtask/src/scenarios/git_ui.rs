@@ -1,0 +1,201 @@
+//! G3/G7/G8: real repository snapshots and viewer data, without an agent.
+use super::{PLAIN_SHELL, Scenario};
+use crate::scenario::Stage;
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command, time::Duration};
+pub const SCENARIO: Scenario = Scenario {
+    name: "git-ui",
+    source: "spec G3/G7/G8",
+    checks: "Staged/Changes, versioned diffs, live refresh while the panel is hidden",
+    spec: "git.md",
+    plan: &[
+        "show staged and unstaged versions of the same file",
+        "open both diffs and the working file with the keyboard",
+        "hide the panel and update the open diff without full status",
+    ],
+    run: Some(run),
+    needs_app: true,
+};
+const SOON: Duration = Duration::from_secs(8);
+fn git(stage: &mut Stage, root: &Path, args: &[&str]) {
+    let ok = Command::new("git")
+        .current_dir(root)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .is_ok_and(|out| out.status.success());
+    stage.expect(&format!("fixture git {}", args.join(" ")), ok);
+}
+fn copy(stage: &mut Stage) {
+    stage.key("ctrl-a");
+    stage.key("ctrl-c");
+}
+fn run(stage: &mut Stage) {
+    stage.set_env("RUST_BACKTRACE", "1");
+    let fixture = stage.out().join("fixture");
+    stage.expect(
+        "create repository folder",
+        fs::create_dir_all(&fixture).is_ok(),
+    );
+    git(stage, &fixture, &["init", "-q"]);
+    let path = fixture.join("main.txt");
+    stage.expect("write base", fs::write(&path, "base-version\n").is_ok());
+    git(stage, &fixture, &["add", "--", "main.txt"]);
+    git(stage, &fixture, &["commit", "-qm", "base"]);
+    stage.expect(
+        "write staged version",
+        fs::write(&path, "staged-version\n").is_ok(),
+    );
+    git(stage, &fixture, &["add", "--", "main.txt"]);
+    stage.expect(
+        "write working version",
+        fs::write(&path, "working-one\n").is_ok(),
+    );
+    stage.expect(
+        "write untracked",
+        fs::write(fixture.join("z-new.txt"), "untracked-text\n").is_ok(),
+    );
+    let bin = stage.out().join("bin");
+    let calls = stage.out().join("status-calls");
+    let real_git = crate::procs::on_path("git").unwrap();
+    let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
+    stage.expect(
+        "create Git observer wrapper",
+        fs::create_dir_all(&bin).is_ok(),
+    );
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in *\" status \"*) printf 'status\\n' >> {} ;; esac\nexec {} \"$@\"\n",
+        quote(&calls),
+        quote(&real_git)
+    );
+    stage.expect(
+        "write Git observer wrapper",
+        fs::write(bin.join("git"), script).is_ok(),
+    );
+    stage.expect(
+        "make Git wrapper executable",
+        fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).is_ok(),
+    );
+    stage.prepend_path(&bin);
+    stage.write_config("daemon.json", PLAIN_SHELL);
+    stage.write_config("keymap.json", r#"{"bindings":[{"context":"GitPanel","bindings":{"ctrl-alt-s":"git::Stage","ctrl-alt-u":"git::Unstage"}}]}"#);
+    let app = stage.launch("git-app", &["--cwd", fixture.to_str().unwrap()]);
+    let window = stage.window_of(app, Duration::from_secs(30));
+    stage.focus(&window);
+    stage.settle(700);
+    stage.key("ctrl-shift-g");
+    stage.settle(1000);
+    stage.shot("status");
+    stage.key("down");
+    stage.key("enter");
+    stage.settle(700);
+    copy(stage);
+    stage.wait_until("Staged diff compares HEAD and index", SOON, |stage| {
+        stage.clipboard().is_some_and(|s| {
+            s.contains("- base-version")
+                && s.contains("+ staged-version")
+                && !s.contains("working-one")
+        })
+    });
+    stage.shot("staged");
+    stage.key("ctrl-shift-w");
+    stage.settle(300);
+    stage.key("ctrl-shift-g");
+    stage.key("ctrl-shift-g");
+    stage.settle(700);
+    stage.key("down");
+    stage.key("down");
+    stage.key("enter");
+    stage.settle(700);
+    copy(stage);
+    stage.wait_until(
+        "Changes diff compares index and working file",
+        SOON,
+        |stage| {
+            stage.clipboard().is_some_and(|s| {
+                s.contains("- staged-version")
+                    && s.contains("+ working-one")
+                    && !s.contains("base-version")
+            })
+        },
+    );
+    stage.shot("changes");
+    stage.key("ctrl-shift-g");
+    stage.settle(900);
+    stage.expect(
+        "visible panel ran status",
+        fs::read_to_string(&calls).is_ok_and(|s| s.contains("status")),
+    );
+    stage.expect("clear status probe", fs::write(&calls, "").is_ok());
+    stage.expect(
+        "external edit with the same porcelain status",
+        fs::write(&path, "working-two\n").is_ok(),
+    );
+    stage.settle(900);
+    copy(stage);
+    stage.wait_until(
+        "hidden panel does not stop open diff reload",
+        SOON,
+        |stage| {
+            stage
+                .clipboard()
+                .is_some_and(|s| s.contains("+ working-two") && !s.contains("working-one"))
+        },
+    );
+    stage.shot("hidden-updated");
+    stage.expect(
+        "hidden panel and live diff do not run full status",
+        fs::read_to_string(&calls).is_ok_and(|s| s.is_empty()),
+    );
+    stage.key("ctrl-shift-w");
+    stage.settle(300);
+    stage.key("ctrl-shift-g");
+    stage.settle(700);
+    stage.key("down");
+    stage.key("alt-enter");
+    stage.settle(700);
+    copy(stage);
+    stage.wait_until("Open file reads the working copy", SOON, |stage| {
+        stage.clipboard().as_deref() == Some("working-two\n")
+    });
+    stage.key("ctrl-shift-w");
+    stage.settle(300);
+    stage.type_line("printf 'git-ui-%s\\n' closed");
+    stage.wait_for_screen(
+        "viewer close returns input to shell", 1, "git-ui-closed", SOON,
+    );
+    stage.key("ctrl-shift-g");
+    stage.key("ctrl-shift-g");
+    stage.settle(700);
+    for _ in 0..3 { stage.key("up"); }
+    stage.key("down");
+    stage.key("ctrl-alt-s");
+    stage.wait_until("Stage captures the selected working file", SOON, |_| {
+        Command::new(&real_git).current_dir(&fixture).args(["show", ":main.txt"])
+            .output().is_ok_and(|out| out.status.success() && out.stdout == b"working-two\n")
+    });
+    stage.settle(700);
+    stage.shot("staged-action");
+    stage.expect("Stage leaves the unselected file untracked", !Command::new(&real_git)
+        .current_dir(&fixture).args(["ls-files", "--error-unmatch", "z-new.txt"])
+        .output().unwrap().status.success());
+    for _ in 0..3 { stage.key("up"); }
+    stage.key("ctrl-alt-u");
+    stage.wait_until("Unstage restores HEAD without touching the working file", SOON, |_| {
+        Command::new(&real_git).current_dir(&fixture).args(["show", ":main.txt"])
+            .output().is_ok_and(|out| out.status.success() && out.stdout == b"base-version\n")
+            && fs::read(&path).is_ok_and(|bytes| bytes == b"working-two\n")
+    });
+    stage.settle(500);
+    stage.shot("unstaged-action");
+}

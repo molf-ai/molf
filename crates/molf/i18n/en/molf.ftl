@@ -406,3 +406,8 @@ git-conflict = Conflict
 git-ignored = Ignored
 git-unmodified = Unmodified
 git-unknown = Unknown state
+
+git-operation-running = Applying changes…
+git-operation-succeeded = Changes applied
+git-operation-cancelled = Operation cancelled
+git-operation-unknown = Result unknown. Refresh to check; the operation will not be repeated.

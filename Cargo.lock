@@ -4052,6 +4052,7 @@ dependencies = [
  "tempfile",
  "unic-langid",
  "unicode-width",
+ "uuid",
 ]
 
 [[package]]

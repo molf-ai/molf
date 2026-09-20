@@ -53,6 +53,8 @@ pub struct GitPanel {
     watched: Option<PathBuf>,
     status: Option<Arc<GitStatusInfo>>,
     selected: Option<(DiffSide, WirePath)>,
+    selection: Vec<(DiffSide, WirePath)>,
+    anchor: Option<(DiffSide, WirePath)>,
     message: Entity<TextareaState>,
     message_root: Option<PathBuf>,
     message_snapshot: String,
@@ -127,6 +129,8 @@ impl GitPanel {
             watched: None,
             status: None,
             selected: None,
+            selection: Vec::new(),
+            anchor: None,
             message,
             message_root: None,
             message_snapshot: String::new(),
@@ -245,6 +249,8 @@ impl GitPanel {
         }
         self.status = None;
         self.selected = None;
+        self.selection.clear();
+        self.anchor = None;
         self.watched = self.selected_root.clone();
         let root = self.watched.clone();
         let window = self.window;
@@ -286,16 +292,18 @@ impl GitPanel {
             return;
         }
         self.status = Some(Arc::new(status.clone()));
-        if let Some(selected) = &self.selected {
-            if !status.entries.iter().any(|entry| {
-                entry.path == selected.1
-                    && match selected.0 {
-                        DiffSide::Staged => entry.is_staged(),
-                        DiffSide::Changes => entry.is_changed(),
-                    }
-            }) {
-                self.selected = None;
+        let exists = |(side, path): &(DiffSide, WirePath)| status.entries.iter().any(|entry| {
+            entry.path == *path && match side {
+                DiffSide::Staged => entry.is_staged(),
+                DiffSide::Changes => entry.is_changed(),
             }
+        });
+        self.selection.retain(exists);
+        if self.selected.as_ref().is_some_and(|item| !exists(item)) {
+            self.selected = None;
+        }
+        if self.anchor.as_ref().is_some_and(|item| !exists(item)) {
+            self.anchor = None;
         }
         cx.notify();
     }
@@ -388,7 +396,8 @@ impl GitPanel {
                 .operations
                 .get(status.root.as_path())
                 .is_some_and(|op| matches!(op.outcome, GitOutcome::Running | GitOutcome::Unknown))
-            && self.selected.as_ref().is_some_and(|(selected_side, path)| {
+            && !self.selection.is_empty()
+            && self.selection.iter().all(|(selected_side, path)| {
                 *selected_side == side
                     && status.entries.iter().any(|entry| {
                         entry.path == *path
@@ -409,21 +418,19 @@ impl GitPanel {
             return;
         };
         let status = self.status.as_ref().unwrap();
-        let path = &self.selected.as_ref().unwrap().1;
-        let entry = status
-            .entries
-            .iter()
-            .find(|entry| entry.path == *path)
-            .unwrap();
-        let mut paths = vec![path.clone()];
-        // A rename is an explicit pair; a copy must not unstage its source.
-        let change = match side {
-            DiffSide::Staged => entry.index,
-            DiffSide::Changes => entry.worktree,
-        };
-        if change == GitChange::Renamed {
-            if let Some(old) = &entry.orig_path {
-                paths.push(old.clone());
+        let mut paths = Vec::new();
+        for (_, path) in &self.selection {
+            if !paths.contains(path) { paths.push(path.clone()); }
+            let entry = status.entries.iter().find(|entry| entry.path == *path).unwrap();
+            // A rename is an explicit pair; a copy must not unstage its source.
+            let change = match side {
+                DiffSide::Staged => entry.index,
+                DiffSide::Changes => entry.worktree,
+            };
+            if change == GitChange::Renamed {
+                if let Some(old) = &entry.orig_path {
+                    if !paths.contains(old) { paths.push(old.clone()); }
+                }
             }
         }
         let operation_id = uuid::Uuid::new_v4().to_string();
@@ -626,7 +633,16 @@ impl GitPanel {
         rows
     }
 
-    fn select_by(&mut self, delta: isize, cx: &mut Context<Self>) {
+    fn select_item(&mut self, item: (DiffSide, WirePath), toggle: bool, extend: bool) {
+        let entries: Vec<_> = self.rows().into_iter().filter_map(|row| match row {
+            Row::Entry(side, ix) => self.status.as_ref().map(|status| (side, status.entries[ix].path.clone())),
+            _ => None,
+        }).collect();
+        update_selection(&mut self.selection, &mut self.anchor, &entries, item.clone(), toggle, extend);
+        self.selected = Some(item);
+    }
+
+    fn select_by(&mut self, delta: isize, extend: bool, focus_only: bool, cx: &mut Context<Self>) {
         let rows = self.rows();
         let Some(status) = &self.status else { return };
         let entries: Vec<_> = rows
@@ -649,7 +665,11 @@ impl GitPanel {
             .map(|at| (at as isize + delta).clamp(0, entries.len() as isize - 1) as usize)
             .unwrap_or(0);
         let (row, side, entry) = entries[next];
-        self.selected = Some((side, entry.path.clone()));
+        if focus_only {
+            self.selected = Some((side, entry.path.clone()));
+        } else {
+            self.select_item((side, entry.path.clone()), false, extend);
+        }
         self.scroll.scroll_to_item(row, ScrollStrategy::Center);
         cx.notify();
     }
@@ -762,7 +782,7 @@ impl GitPanel {
                     .unwrap_or_else(|| std::path::Path::new(""))
                     .display()
                     .to_string();
-                let selected = self.selected.as_ref() == Some(&(side, path.clone()));
+                let selected = self.selection.contains(&(side, path.clone()));
                 let change = if entry.conflicted {
                     GitChange::Unmerged
                 } else {
@@ -781,6 +801,10 @@ impl GitPanel {
                     .items_center()
                     .gap_2()
                     .cursor_pointer()
+                    .border_1()
+                    .border_color(if self.selected.as_ref() == Some(&(side, path.clone())) {
+                        cx.theme().ring
+                    } else { gpui::transparent_black() })
                     .when(selected, |row| row.bg(cx.theme().list_active))
                     .when(!selected, |row| {
                         row.hover(|row| row.bg(cx.theme().list_hover))
@@ -847,7 +871,10 @@ impl GitPanel {
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.selected = Some((side, action_path.clone()));
+                                let item = (side, action_path.clone());
+                                if !this.selection.contains(&item) {
+                                    this.select_item(item, false, false);
+                                }
                                 this.mutate(side, cx);
                             })),
                     )
@@ -862,10 +889,13 @@ impl GitPanel {
                             })
                             .child(change_code(change)),
                     )
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         window.focus(&this.focus, cx);
-                        this.selected = Some((side, path.clone()));
-                        this.open(false, cx);
+                        let modifiers = event.modifiers();
+                        let toggle = modifiers.control || modifiers.platform;
+                        this.select_item((side, path.clone()), toggle, modifiers.shift);
+                        if !toggle && !modifiers.shift { this.open(false, cx); }
+                        cx.notify();
                     }))
                     .into_any_element()
             }
@@ -876,6 +906,37 @@ impl GitPanel {
 // The positional reply belongs to the exact context revision checked by the
 // caller. An older daemon omits it; a repeated reply after deduplication no
 // longer matches its length and must not remap an already canonical selection.
+fn update_selection(
+    selection: &mut Vec<(DiffSide, WirePath)>,
+    anchor: &mut Option<(DiffSide, WirePath)>,
+    entries: &[(DiffSide, WirePath)],
+    item: (DiffSide, WirePath),
+    toggle: bool,
+    extend: bool,
+) {
+    if extend {
+        if let Some(start) = anchor.as_ref().filter(|a| a.0 == item.0)
+            .and_then(|a| entries.iter().position(|entry| entry == a))
+            && let Some(end) = entries.iter().position(|entry| entry == &item)
+        {
+            *selection = entries[start.min(end)..=start.max(end)].iter()
+                .filter(|entry| entry.0 == item.0).cloned().collect();
+            return;
+        }
+    }
+    if toggle {
+        selection.retain(|entry| entry.0 == item.0);
+        if let Some(at) = selection.iter().position(|entry| entry == &item) {
+            selection.remove(at);
+        } else {
+            selection.push(item.clone());
+        }
+    } else {
+        *selection = vec![item.clone()];
+    }
+    *anchor = Some(item);
+}
+
 fn normalize_pins(pins: &mut Vec<PathBuf>, selected: &mut Option<PathBuf>, resolved: &[WirePath]) {
     if pins.len() != resolved.len() { return; }
     if let Some(position) = selected.as_ref().and_then(|selected| pins.iter().position(|pin| pin == selected)) {
@@ -1014,14 +1075,21 @@ impl Render for GitPanel {
             .id("git")
             .size_full()
             .key_context("GitPanel")
-            .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
             .on_action(cx.listener(Self::pin))
             .on_action(cx.listener(|this, _: &Commit, _, cx| this.commit(cx)))
             .on_action(cx.listener(|this, _: &Stage, _, cx| this.mutate(DiffSide::Changes, cx)))
             .on_action(cx.listener(|this, _: &Unstage, _, cx| this.mutate(DiffSide::Staged, cx)))
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.select_by(1, cx)))
-            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.select_by(-1, cx)))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.select_by(1, false, false, cx)))
+            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.select_by(-1, false, false, cx)))
+            .on_action(cx.listener(|this, _: &FocusNext, _, cx| this.select_by(1, false, true, cx)))
+            .on_action(cx.listener(|this, _: &FocusPrevious, _, cx| this.select_by(-1, false, true, cx)))
+            .on_action(cx.listener(|this, _: &ToggleSelection, _, cx| {
+                if let Some(item) = this.selected.clone() { this.select_item(item, true, false); }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ExtendNext, _, cx| this.select_by(1, true, false, cx)))
+            .on_action(cx.listener(|this, _: &ExtendPrevious, _, cx| this.select_by(-1, true, false, cx)))
             .on_action(cx.listener(|this, _: &OpenDiff, _, cx| this.open(false, cx)))
             .on_action(cx.listener(|this, _: &OpenFile, _, cx| this.open(true, cx)))
             .child(
@@ -1185,7 +1253,12 @@ impl Render for GitPanel {
                 },
             )
             .child(
-                uniform_list(
+                div().id("git-changes-list").key_context("GitChanges")
+                    .track_focus(&self.focus)
+                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| {
+                        window.focus(&this.focus, cx);
+                    }))
+                    .flex_1().min_h_0().child(uniform_list(
                     "git-files",
                     count,
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
@@ -1195,7 +1268,7 @@ impl Render for GitPanel {
                     }),
                 )
                 .track_scroll(&self.scroll)
-                .flex_1(),
+                .size_full()),
             )
     }
 }
@@ -1203,6 +1276,29 @@ impl Render for GitPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_ranges_shrink_toggle_and_stay_in_one_section() {
+        let a = (DiffSide::Changes, WirePath::new("a"));
+        let b = (DiffSide::Changes, WirePath::new("b"));
+        let c = (DiffSide::Changes, WirePath::new("c"));
+        let staged = (DiffSide::Staged, WirePath::new("a"));
+        let entries = vec![staged.clone(), a.clone(), b.clone(), c.clone()];
+        let mut selection = Vec::new();
+        let mut anchor = None;
+        update_selection(&mut selection, &mut anchor, &entries, a.clone(), false, false);
+        update_selection(&mut selection, &mut anchor, &entries, c.clone(), false, true);
+        assert_eq!(selection, vec![a.clone(), b.clone(), c.clone()]);
+        update_selection(&mut selection, &mut anchor, &entries, b.clone(), false, true);
+        assert_eq!(selection, vec![a.clone(), b.clone()]);
+        update_selection(&mut selection, &mut anchor, &entries, a.clone(), true, false);
+        assert_eq!(selection, vec![b.clone()]);
+        update_selection(&mut selection, &mut anchor, &entries, c.clone(), true, false);
+        assert_eq!(selection, vec![b, c]);
+        update_selection(&mut selection, &mut anchor, &entries, staged.clone(), false, true);
+        assert_eq!(selection, vec![staged]);
+    }
+
     fn root(path: &str, state: GitRootState, automatic: bool) -> GitRootInfo {
         GitRootInfo {
             root: WirePath::new(path),

@@ -414,3 +414,9 @@ git-operation-unknown = Result unknown. Refresh to check; the operation will not
 
 git-commit-message = Message
 git-code-unknown = ?
+
+cmd-git-extend-next = Extend selection to next change
+cmd-git-extend-previous = Extend selection to previous change
+cmd-git-focus-next = Focus next change without selecting
+cmd-git-focus-previous = Focus previous change without selecting
+cmd-git-toggle-selection = Toggle focused change selection

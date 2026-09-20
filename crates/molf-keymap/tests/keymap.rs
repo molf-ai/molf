@@ -117,10 +117,15 @@ fn expect(table: Vec<Row>) -> Vec<(Option<String>, String, String, Option<Value>
 fn the_common_layer_is_table_k7() {
     let send = |key: &str| Some(json!(key));
     let table: Vec<Row> = vec![
-        (Some("GitPanel"), "down", "git::SelectNext", None),
-        (Some("GitPanel"), "up", "git::SelectPrevious", None),
-        (Some("GitPanel"), "enter", "git::OpenDiff", None),
-        (Some("GitPanel"), "alt-enter", "git::OpenFile", None),
+        (Some("GitPanel > GitChanges"), "ctrl-down", "git::FocusNext", None),
+        (Some("GitPanel > GitChanges"), "ctrl-up", "git::FocusPrevious", None),
+        (Some("GitPanel > GitChanges"), "space", "git::ToggleSelection", None),
+        (Some("GitPanel > GitChanges"), "shift-down", "git::ExtendNext", None),
+        (Some("GitPanel > GitChanges"), "shift-up", "git::ExtendPrevious", None),
+        (Some("GitPanel > GitChanges"), "down", "git::SelectNext", None),
+        (Some("GitPanel > GitChanges"), "up", "git::SelectPrevious", None),
+        (Some("GitPanel > GitChanges"), "enter", "git::OpenDiff", None),
+        (Some("GitPanel > GitChanges"), "alt-enter", "git::OpenFile", None),
         (
             Some("Terminal"),
             "tab",

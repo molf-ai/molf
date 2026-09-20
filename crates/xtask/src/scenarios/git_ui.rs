@@ -311,5 +311,30 @@ fn run(stage: &mut Stage) {
                 .success(),
         );
         stage.shot("committed");
+        stage.expect("edit tracked file for batch staging", fs::write(&path, "batch-version\n").is_ok());
+        stage.settle(900);
+        // Focus the empty part of the list without opening a diff.
+        stage.click((frame.x + frame.width - 160, frame.y + frame.height - 100), 1);
+        stage.settle(300);
+        stage.key("down");
+        stage.key("shift-down");
+        stage.shot("batch-selection");
+        stage.key("ctrl-alt-s");
+        stage.wait_until("Stage captures both explicitly selected files", SOON, |_| {
+            Command::new(&real_git).current_dir(&fixture).args(["diff", "--cached", "--name-only"])
+                .output().is_ok_and(|out| out.stdout == b"main.txt\nz-new.txt\n")
+        });
+        stage.settle(600);
+        stage.key("down");
+        stage.key("ctrl-down");
+        stage.key("space");
+        stage.key("ctrl-alt-u");
+        stage.wait_until("Unstage handles the selected list without changing files", SOON, |_| {
+            Command::new(&real_git).current_dir(&fixture).args(["diff", "--cached", "--name-only"])
+                .output().is_ok_and(|out| out.status.success() && out.stdout.is_empty())
+                && fs::read(&path).is_ok_and(|bytes| bytes == b"batch-version\n")
+                && fixture.join("z-new.txt").exists()
+        });
+        stage.shot("batch-unstaged");
     }
 }

@@ -98,6 +98,7 @@ GPUI матчит биндинги раньше обработчика клав�
 | `SettingsWindow` | окно настроек (S14) |
 | `KeymapWindow` | окно биндов (K13) |
 | `Viewer` / `GitPanel` / `FilesPanel` | просмотрщик, список Git и дерево Files; ввод не уходит в соседний терминал |
+| `GitChanges` | список изменений внутри GitPanel; клавиши выделения не действуют в поле commit |
 | `PluginPanel` | фаза 2: поверхность расширения |
 
 `os == linux` / `os == macos` в предикате контекста доступны (GPUI кладёт
@@ -124,8 +125,11 @@ GPUI матчит биндинги раньше обработчика клав�
 | `SessionSwitcher` | `secondary-enter` | `projects::BringSelected` |
 | `NewProjectDialog` | `enter` | `projects::ConfirmDialog` |
 | `KeymapWindow` | `escape` † | `keymap::CancelRecording` |
-| `GitPanel` | `up` / `down` † | `git::SelectPrevious` / `SelectNext` |
-| `GitPanel` | `enter` / `alt-enter` † | `git::OpenDiff` / `OpenFile` |
+| `GitPanel > GitChanges` | `shift-up` / `shift-down` † | `git::ExtendPrevious` / `ExtendNext` |
+| `GitPanel > GitChanges` | `ctrl-up` / `ctrl-down` † | `git::FocusPrevious` / `FocusNext` |
+| `GitPanel > GitChanges` | `space` † | `git::ToggleSelection` |
+| `GitPanel > GitChanges` | `up` / `down` † | `git::SelectPrevious` / `SelectNext` |
+| `GitPanel > GitChanges` | `enter` / `alt-enter` † | `git::OpenDiff` / `OpenFile` |
 
 **K8. Linux (`default-linux.json`; Windows, если появится, — тот же файл).**
 Закреплено сборкой и ответами владельца; † — допущение спеки.
@@ -208,7 +212,7 @@ GPUI матчит биндинги раньше обработчика клав�
 | `appearance` | `SelectTheme { name }`, `SelectMode { mode }` |
 | `settings` | `Open`, `OpenFile` |
 | `keymap` | `Open`, `OpenFile`, `CancelRecording` |
-| `git` | `SelectNext`, `SelectPrevious`, `OpenDiff`, `OpenFile`, `Stage`, `Unstage`, `Commit`, `Refresh`, `PinRepository`; цель/версия по G4 |
+| `git` | `SelectNext`, `SelectPrevious`, `ExtendNext`, `ExtendPrevious`, `FocusNext`, `FocusPrevious`, `ToggleSelection`, `OpenDiff`, `OpenFile`, `Stage`, `Unstage`, `Commit`, `Refresh`, `PinRepository`; цель/версия по G4 |
 | `files` | `OpenFolder`, `SelectNext`, `SelectPrevious`, `Expand`, `Collapse`, `Open`, `OpenInSplit`, `RevealActiveFile`, `Refresh`; цель — root/path V11/V12 |
 | `viewer` | `Find`, `FindNext`, `FindPrevious`, `NextChange`, `PreviousChange`, `ShowSource`, `ShowPreview`, `SelectLanguage`; доступность зависит от типа V |
 | `plugin` (фаза 2) | `Run { plugin, command }` — манифестные команды; `RunAction { plugin, surface, part, action }` — динамические действия в контексте фокуса (K11) |

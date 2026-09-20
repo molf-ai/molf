@@ -369,6 +369,11 @@ commands! {
     }
 
     git {
+        FocusNext () in "GitPanel", hidden => "cmd-git-focus-next";
+        FocusPrevious () in "GitPanel", hidden => "cmd-git-focus-previous";
+        ToggleSelection () in "GitPanel", hidden => "cmd-git-toggle-selection";
+        ExtendNext () in "GitPanel", hidden => "cmd-git-extend-next";
+        ExtendPrevious () in "GitPanel", hidden => "cmd-git-extend-previous";
         SelectNext () in "GitPanel", hidden => "cmd-git-select-next";
         SelectPrevious () in "GitPanel", hidden => "cmd-git-select-previous";
         OpenDiff () in "GitPanel" => "cmd-git-open-diff";

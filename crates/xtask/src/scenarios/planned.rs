@@ -19,21 +19,6 @@ const fn planned(
     Scenario { name, source, checks, spec, plan, run: None, needs_app: true }
 }
 
-pub const DRAG: Scenario = planned(
-    "drag",
-    "assembly/spike/scripts/drag.sh (+ tearoff.sh)",
-    "a tab by mouse into a pane, out of the window, and back; the process stays alive",
-    "windowing.md acceptance 1–3",
-    &[
-        "launch in /tmp; start `top` in the first tab; ctrl-shift-t, ctrl-shift-d → two panes, three tabs",
-        "drag the `top` tab from the first strip into the second pane (points from the window's geometry) → screenshot",
-        "`molf list`: same ordinals, all running — the move restarted nothing",
-        "drag a tab out past the window's edge → a window titled `molf — 2` at the drop point → screenshot",
-        "drag its only tab back into a pane of the first window → the second window closes by itself → screenshot",
-        "`molf list` unchanged; `windows.json` has one window again",
-    ],
-);
-
 pub const DND: Scenario = planned(
     "dnd",
     "assembly/spike/scripts/dnd.sh",

@@ -8,6 +8,7 @@
 //! instead of passing by absence.
 
 mod planned;
+mod drag;
 mod project_picker;
 mod agent;
 mod selftest;
@@ -49,7 +50,7 @@ pub struct Scenario {
 
 pub const ALL: &[Scenario] = &[
     smoke::SCENARIO,
-    planned::DRAG,
+    drag::SCENARIO,
     planned::DND,
     planned::LIST,
     project_picker::SCENARIO,

@@ -36,6 +36,11 @@ fn draft(stage: &Stage, root: &Path) -> Option<String> {
         .as_str()
         .map(str::to_owned)
 }
+fn dock_panels(stage: &Stage, side: &str) -> Vec<String> {
+    state(stage)["windows"][0]["dock"][side]["panel"]["children"]
+        .as_array().map(|panels| panels.iter().filter_map(|p| p["panel_name"].as_str().map(str::to_owned)).collect())
+        .unwrap_or_default()
+}
 fn run(stage: &mut Stage) {
     let first = stage.out().join("first");
     let second = stage.out().join("second");
@@ -48,8 +53,10 @@ fn run(stage: &mut Stage) {
         );
         git(stage, root, &["add", "file.txt"]);
     }
+    let alias = stage.out().join("first-alias");
+    stage.expect("create root alias", std::os::unix::fs::symlink(&first, &alias).is_ok());
     stage.write_config("daemon.json", PLAIN_SHELL);
-    let initial = json!({"version":1,"windows":[{"id":1,"git":{"pins":[first,second],"selected":first}}],
+    let initial = json!({"version":1,"windows":[{"id":1,"git":{"pins":[alias,first,second],"selected":alias}}],
         "last_active":1,"next_window":2,"next_tab":1,
         "commit_drafts":{first.to_str().unwrap():"First repository draft",second.to_str().unwrap():"Second repository draft"}});
     stage.expect(
@@ -63,6 +70,10 @@ fn run(stage: &mut Stage) {
     stage.key("ctrl-shift-g");
     stage.settle(800);
     if let Some(frame) = stage.geometry(&window) {
+        stage.wait_until("aliases normalize and deduplicate", SOON, |stage| {
+            state(stage)["windows"][0]["git"]["pins"] == json!([first, second])
+                && selected(stage, &first)
+        });
         let picker = (frame.x + frame.width - 265, frame.y + 80);
         let field = (frame.x + frame.width - 170, frame.y + 142);
         stage.click(field, 1);
@@ -130,6 +141,28 @@ fn run(stage: &mut Stage) {
                 draft(stage, &second).as_deref() == Some("Edited second draft"),
             );
             stage.shot("restored-drafts");
+            stage.click((frame.x + frame.width - 20, frame.y + 80), 1);
+            stage.wait_until("pin button unpins current root", SOON, |stage| {
+                state(stage)["windows"][0]["git"]["pins"] == json!([second])
+                    && selected(stage, &second)
+            });
+            stage.drag((frame.x + frame.width - 210, frame.y + 48), (frame.x + 110, frame.y + 48));
+            stage.settle(600);
+            stage.wait_until("Git merges with Files and Projects", SOON, |stage| {
+                let panels = dock_panels(stage, "left_dock");
+                ["Files", "Git", "Projects"].iter().all(|name| panels.iter().any(|p| p == name))
+            });
+            stage.shot("git-merged-left");
+            stage.drag((frame.x + 110, frame.y + 48), (frame.x + frame.width - 200, frame.y + 48));
+            stage.wait_until("Git moves back to the right dock", SOON, |stage| {
+                dock_panels(stage, "right_dock") == ["Git"]
+            });
+            stage.drag((frame.x + 110, frame.y + 48), (frame.x + frame.width - 200, frame.y + 48));
+            stage.wait_until("Projects attaches to the single Git panel", SOON, |stage| {
+                let panels = dock_panels(stage, "right_dock");
+                panels.iter().any(|p| p == "Git") && panels.iter().any(|p| p == "Projects")
+            });
+            stage.shot("projects-merged-with-git");
         }
     }
 }

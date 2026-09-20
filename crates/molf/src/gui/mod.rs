@@ -3,6 +3,7 @@
 //! and no pty, no engine, no git of its own.
 
 mod appearance;
+mod assets;
 mod control;
 mod daemon;
 mod dialogs;
@@ -36,7 +37,7 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
     let quit_after: Option<u64> = std::env::var("MOLF_QUIT_MS").ok().and_then(|v| v.parse().ok());
 
-    gpui_platform::application().with_assets(gpui_component_assets::Assets).run(move |cx: &mut App| {
+    gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         // Before any window: a font that is always there costs nothing to
         // resolve, and a font that is missing costs a great deal (D2).
         fonts::register(cx);

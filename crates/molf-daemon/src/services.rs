@@ -160,7 +160,7 @@ impl Services {
         let mut routing = self.routing.lock().unwrap();
         let Some(state) = routing.clients.get_mut(&client) else { return };
         if let Some(outbox) = &state.outbox {
-            outbox.update(Update::GitContext { id, revision, roots: roots.clone() });
+            outbox.update(Update::GitContext { id, revision, roots: roots.clone(), resolved_pins: pins.iter().map(WirePath::new).collect() });
         }
         state.contexts.insert(id, ContextWatch { revision, source, pins, last: roots });
     }
@@ -212,7 +212,7 @@ impl Services {
             watch.last = roots.clone();
             let revision = watch.revision;
             if let Some(outbox) = &state.outbox {
-                outbox.update(Update::GitContext { id, revision, roots });
+                outbox.update(Update::GitContext { id, revision, roots, resolved_pins: pins.iter().map(WirePath::new).collect() });
             }
         }
     }

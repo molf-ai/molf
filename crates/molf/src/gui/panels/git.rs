@@ -8,7 +8,7 @@ use crate::{
     t,
 };
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, PathPromptOptions, Render,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Render,
     ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, div, prelude::*,
     px, uniform_list,
 };
@@ -214,12 +214,14 @@ impl GitPanel {
         id: u32,
         revision: u64,
         roots: &[GitRootInfo],
+        resolved_pins: &[WirePath],
         cx: &mut Context<Self>,
     ) {
         if !self.visible || id != self.context_id || revision != self.revision {
             return;
         }
         self.context_loading = false;
+        normalize_pins(&mut self.pins, &mut self.selected_root, resolved_pins);
         self.selected_root = choose_root(self.selected_root.as_ref(), roots);
         let replaced = self.status.as_ref().is_some_and(|status| {
             roots
@@ -580,28 +582,15 @@ impl GitPanel {
     }
 
     fn pin(&mut self, _: &PinRepository, _: &mut Window, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: None,
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = chosen.await
-                && let Some(path) = paths.into_iter().next()
-            {
-                let _ = this.update(cx, |this, cx| {
-                    if !this.pins.contains(&path) {
-                        this.pins.push(path.clone());
-                    }
-                    this.selected_root = Some(path);
-                    this.source = None;
-                    this.persist(cx);
-                    this.sync(cx);
-                });
-            }
-        })
-        .detach();
+        let Some(root) = self.selected_root.clone() else { return };
+        if self.pins.contains(&root) {
+            self.unpin(cx);
+            return;
+        }
+        self.pins.push(root);
+        self.source = None;
+        self.persist(cx);
+        self.sync(cx);
     }
 
     fn unpin(&mut self, cx: &mut Context<Self>) {
@@ -884,6 +873,21 @@ impl GitPanel {
     }
 }
 
+// The positional reply belongs to the exact context revision checked by the
+// caller. An older daemon omits it; a repeated reply after deduplication no
+// longer matches its length and must not remap an already canonical selection.
+fn normalize_pins(pins: &mut Vec<PathBuf>, selected: &mut Option<PathBuf>, resolved: &[WirePath]) {
+    if pins.len() != resolved.len() { return; }
+    if let Some(position) = selected.as_ref().and_then(|selected| pins.iter().position(|pin| pin == selected)) {
+        *selected = Some(resolved[position].0.clone());
+    }
+    let mut canonical = Vec::new();
+    for path in resolved {
+        if !canonical.contains(&path.0) { canonical.push(path.0.clone()); }
+    }
+    *pins = canonical;
+}
+
 fn choose_root(selected: Option<&PathBuf>, roots: &[GitRootInfo]) -> Option<PathBuf> {
     selected
         .filter(|selected| {
@@ -1087,40 +1091,22 @@ impl Render for GitPanel {
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     )
                     .child(
-                        Button::new("repositories")
+                        Button::new("pin-repository")
                             .small()
                             .ghost()
-                            .icon(IconName::Ellipsis)
-                            .dropdown_menu({
-                                let owner = cx.weak_entity();
-                                let pinned = root.is_some_and(|r| r.pinned);
-                                move |mut menu, _, _| {
-                                    menu = menu.item(
-                                        PopupMenuItem::new(t!("cmd-git-pin-repository")).on_click(
-                                            {
-                                                let owner = owner.clone();
-                                                move |_, window, cx| {
-                                                    let _ = owner.update(cx, |this, cx| {
-                                                        this.pin(&PinRepository, window, cx)
-                                                    });
-                                                }
-                                            },
-                                        ),
-                                    );
-                                    if pinned {
-                                        menu = menu.item(
-                                            PopupMenuItem::new(t!("git-unpin")).on_click({
-                                                let owner = owner.clone();
-                                                move |_, _, cx| {
-                                                    let _ =
-                                                        owner.update(cx, |this, cx| this.unpin(cx));
-                                                }
-                                            }),
-                                        );
-                                    }
-                                    menu
-                                }
-                            }),
+                            .icon(Icon::default().path("molf-icons/pin.svg"))
+                            .disabled(self.selected_root.is_none())
+                            .when(root.is_some_and(|r| r.pinned), |button| {
+                                button.text_color(cx.theme().primary)
+                            })
+                            .tooltip(if root.is_some_and(|r| r.pinned) {
+                                t!("git-unpin")
+                            } else {
+                                t!("cmd-git-pin-repository")
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.pin(&PinRepository, window, cx)
+                            })),
                     ),
             )
             .when_some(status.and_then(|s| s.branch.clone()), |panel, branch| {
@@ -1227,6 +1213,20 @@ mod tests {
             pinned: !automatic,
         }
     }
+    #[test]
+    fn aliases_preserve_selection_and_deduplicate_pins() {
+        let mut pins = vec![PathBuf::from("/alias"), PathBuf::from("/real"), PathBuf::from("/other")];
+        let mut selected = Some(PathBuf::from("/alias"));
+        let resolved = vec![WirePath::new("/real"), WirePath::new("/real"), WirePath::new("/other")];
+        normalize_pins(&mut pins, &mut selected, &resolved);
+        assert_eq!(selected, Some(PathBuf::from("/real")));
+        assert_eq!(pins, vec![PathBuf::from("/real"), PathBuf::from("/other")]);
+        normalize_pins(&mut pins, &mut selected, &resolved);
+        assert_eq!(pins.len(), 2);
+        normalize_pins(&mut pins, &mut selected, &[]);
+        assert_eq!(selected, Some(PathBuf::from("/real")));
+    }
+
     #[test]
     fn unavailable_selected_pin_is_never_replaced_by_a_ready_repository() {
         let roots = [

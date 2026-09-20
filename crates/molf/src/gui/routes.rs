@@ -28,9 +28,9 @@ pub fn deliver(workspace: &mut Workspace, update: Update, cx: &mut Context<Works
                 view.update(cx, |view, cx| view.apply(state, cx));
             }
         }
-        Update::GitContext { id, revision, roots } => {
+        Update::GitContext { id, revision, roots, resolved_pins } => {
             let panels = git_panels(workspace);
-            cx.defer(move |cx| { for panel in panels { panel.update(cx, |panel, cx| panel.on_context(id, revision, &roots, cx)); } });
+            cx.defer(move |cx| { for panel in panels { panel.update(cx, |panel, cx| panel.on_context(id, revision, &roots, &resolved_pins, cx)); } });
         }
         Update::GitStatus(status) => {
             let panels = git_panels(workspace);

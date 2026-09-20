@@ -206,7 +206,33 @@ impl TabGroupRenderer for MolfTabs {
         // A group made only of panels we do not describe is a dock's own —
         // Projects, Files, Source Control — and keeps the library's strip.
         if described.iter().all(|(_, _, info, _)| info.is_none()) {
-            return self.library.render_tab_bar(group, window, cx);
+            // A side dock may become empty: its panel can move to another dock.
+            // The library's single-panel title has neither a merge target nor
+            // a drag source when it is the last panel on that side.
+            let strip = self.library.render_tab_bar(group, window, cx);
+            return div()
+                .id("tool-panel-strip")
+                .child(strip)
+                .when(!group.is_locked() && described.len() == 1, |strip| {
+                    let (ix, _, _, name) = &described[0];
+                    let label = SharedString::from(match *name {
+                        "Git" => t!("panel-git"),
+                        "Projects" => t!("panel-projects"),
+                        _ => t!("panel-files"),
+                    });
+                    strip.when_some(group.drag_panel(*ix, cx), |strip, drag| {
+                        strip.on_drag(drag, move |_, _, _, cx| {
+                            cx.new(|_| DragPreview { label: label.clone() })
+                        })
+                    })
+                })
+                .when(group.is_droppable(), |strip| {
+                    let group = group.clone();
+                    strip.on_drop(move |drag: &DragPanel, window, cx| {
+                        group.drop_panel(drag.clone(), None, true, window, cx);
+                    })
+                })
+                .into_any_element();
         }
 
         let theme = cx.theme();

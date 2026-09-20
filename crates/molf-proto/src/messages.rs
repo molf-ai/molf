@@ -484,6 +484,10 @@ pub enum Update {
         id: u32,
         revision: u64,
         roots: Vec<GitRootInfo>,
+        /// Canonicalized pins in request order, including duplicates. Missing
+        /// paths remain as requested; GUI can preserve selection across aliases.
+        #[serde(default)]
+        resolved_pins: Vec<WirePath>,
     },
     GitStatus(GitStatusInfo),
     GitOperation(GitOperation),

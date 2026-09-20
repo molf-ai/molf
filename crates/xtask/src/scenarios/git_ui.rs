@@ -97,6 +97,19 @@ fn run(stage: &mut Stage) {
     stage.settle(700);
     stage.key("ctrl-shift-g");
     stage.settle(1000);
+    if let Some(frame) = stage.geometry(&window) {
+        let pin = (frame.x + frame.width - 20, frame.y + 80);
+        for pinned in [true, false] {
+            stage.click(pin, 1);
+            stage.wait_until(if pinned { "pin current automatic repository" } else { "unpin retains automatic repository" }, SOON, |stage| {
+                let saved: serde_json::Value = fs::read(stage.dirs().state.join("windows.json"))
+                    .ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+                let git = &saved["windows"][0]["git"];
+                git["selected"].as_str() == fixture.to_str()
+                    && git["pins"].as_array().is_some_and(|pins| pins.len() == usize::from(pinned))
+            });
+        }
+    }
     stage.shot("status");
     stage.key("down");
     stage.key("enter");

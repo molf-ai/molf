@@ -543,6 +543,7 @@ impl Hub {
             meta.proc_candidate = None;
             meta.agent = None;
             meta.agent_run = None;
+            meta.agent_watch = None;
             meta.closed_agent_runs.clear();
             meta.named_this_run = false;
             meta.mouse = false;
@@ -727,6 +728,7 @@ impl Hub {
                     meta.lifecycle = Lifecycle::Exited { code };
                     meta.agent = None;
                     meta.agent_run = None;
+                    meta.agent_watch = None;
                     meta.mouse = false;
                 }
                 if state.order.contains(&id) {
@@ -930,6 +932,7 @@ impl Hub {
                 .and_then(molf_agents::run_pid)
                 .is_some_and(process_is_gone);
             if !gone { return; }
+            meta.agent_watch = None;
             if let Some(run) = meta.agent_run.take() {
                 meta.closed_agent_runs.insert(run);
             }
@@ -1005,6 +1008,7 @@ impl Hub {
                 (Some(run), _) if *run != event.run => return,
                 _ => {}
             }
+            let before_run = meta.agent_run.clone();
             let before = meta.agent.clone();
             let before_name = meta.prompt_name.clone();
             let mut agent = before.clone().filter(|a| a.name == event.agent).unwrap_or(AgentInfo {
@@ -1074,12 +1078,29 @@ impl Hub {
                 Signal::Ended => {
                     meta.closed_agent_runs.insert(event.run.clone());
                     meta.agent_run = None;
+                    meta.agent_watch = None;
                     meta.agent = None;
                     drop(meta);
                     if before.is_some() {
                         self.changed(&entry);
                     }
                     return;
+                }
+            }
+            if meta.agent_run != before_run {
+                meta.agent_watch = None;
+                if let Some(pid) = meta.agent_run.as_deref().and_then(molf_agents::run_pid) {
+                    let hub = Arc::downgrade(self);
+                    let ended = molf_agents::HookEvent {
+                        session: event.session, incarnation: event.incarnation,
+                        agent: event.agent.clone(), run: event.run.clone(), signal: Signal::Ended,
+                    };
+                    match crate::process_watch::watch(pid, move || {
+                        if let Some(hub) = hub.upgrade() { hub.agent_event(ended); }
+                    }) {
+                        Ok(watch) => meta.agent_watch = Some(watch),
+                        Err(error) => eprintln!("agent exit observation unavailable: {error}"),
+                    }
                 }
             }
             meta.agent = Some(agent);

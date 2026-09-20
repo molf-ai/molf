@@ -32,3 +32,29 @@ fn ended_and_superseded_agent_runs_cannot_reopen_through_late_hooks() {
     assert_ne!(daemon.hub.snapshot().0[0].name, "late title");
     peer.ok(Call::Shutdown);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn silent_agent_exit_is_observed_without_terminal_output() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn(std::path::Path::new("/tmp"));
+    let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+    let run = format!("{}-silent", child.id());
+    daemon.hub.agent_event(HookEvent {
+        session: session.id.0, incarnation: session.incarnation,
+        agent: "codex".into(), run: run.clone(), signal: Signal::Working,
+    });
+    // Let the shell's initial output and two cwd observations drain before
+    // killing a process that has no connection to the PTY's output stream.
+    std::thread::sleep(std::time::Duration::from_millis(4500));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(until(|| daemon.hub.snapshot().0[0].agent.is_none()));
+    daemon.hub.agent_event(HookEvent {
+        session: session.id.0, incarnation: session.incarnation,
+        agent: "codex".into(), run, signal: Signal::Done,
+    });
+    assert!(daemon.hub.snapshot().0[0].agent.is_none());
+    peer.ok(Call::Shutdown);
+}

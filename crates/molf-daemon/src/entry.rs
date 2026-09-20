@@ -59,6 +59,7 @@ pub struct Meta {
     /// Which launch of the agent the hooks we listen to belong to. `None`
     /// while an agent is known only by its process name.
     pub agent_run: Option<String>,
+    pub(crate) agent_watch: Option<Arc<crate::process_watch::Watch>>,
     /// Ended or superseded runs cannot reopen through a delayed hook.
     /// In-memory only, cleared with the PTY incarnation.
     pub closed_agent_runs: std::collections::HashSet<String>,

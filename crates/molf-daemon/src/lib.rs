@@ -14,6 +14,7 @@ pub mod hub;
 pub mod launch;
 pub mod lifecycle;
 pub mod pump;
+mod process_watch;
 pub mod server;
 pub mod services;
 pub mod settings;

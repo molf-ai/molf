@@ -34,6 +34,17 @@ fn run(stage: &mut Stage) {
     stage.key("ctrl-shift-g");
     stage.settle(400);
     let Some(frame) = stage.geometry(&window) else { return; };
+    stage.drag((frame.x + frame.width - 210, frame.y + 48), (frame.x + 160, frame.y + 48));
+    stage.wait_until("Git merges with Projects in the left dock", SOON, |stage| {
+        state(stage)["windows"][0]["dock"]["left_dock"]["panel"]["children"].as_array().is_some_and(|p| {
+            p.iter().any(|p| p["panel_name"] == "Git") && p.iter().any(|p| p["panel_name"] == "Projects")
+        })
+    });
+    stage.shot("git-with-projects");
+    stage.drag((frame.x + 150, frame.y + 48), (frame.x + frame.width - 10, frame.y + 250));
+    stage.wait_until("Git moves back to the right edge", SOON, |stage| {
+        state(stage)["windows"][0]["dock"]["right_dock"]["panel"]["children"].as_array().is_some_and(|p| p.iter().any(|p| p["panel_name"] == "Git"))
+    });
     stage.drag((frame.x + 110, frame.y + 48), (frame.x + frame.width - 210, frame.y + 48));
     stage.wait_until("Projects is persisted in the right dock", SOON, |stage| {
         state(stage)["windows"][0]["dock"]["right_dock"]["panel"]["children"].as_array().is_some_and(|p| p.iter().any(|p| p["panel_name"] == "Projects"))

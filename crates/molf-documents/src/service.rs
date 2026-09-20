@@ -64,6 +64,8 @@ pub type DocSink = Arc<dyn Fn(DocKey, DocumentState) + Send + Sync>;
 /// What a revision of a document showed, for a Stage pressed in its tab (G4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Captured {
+    pub base: Option<molf_git::ReviewBase>,
+    pub reviewed: Vec<(PathBuf, String)>,
     pub root: PathBuf,
     pub path: PathBuf,
     pub orig_path: Option<PathBuf>,
@@ -447,6 +449,8 @@ impl Documents {
             Source::Diff { orig_path, side, .. } => (orig_path.clone(), Some(*side)),
         };
         Some(Captured {
+            base: versions.base,
+            reviewed: versions.reviewed,
             root: doc.source.root().to_path_buf(),
             path: doc.source.path().to_path_buf(),
             orig_path,
@@ -831,7 +835,16 @@ impl Inner {
     /// current one: a state without a body speaks about the body the window
     /// already has under that revision.
     fn publish(&self, key: DocKey, doc: &mut Doc, header: Header, body: Option<DocumentBody>, force: bool) {
+        let mutation = doc.versions.as_ref().and_then(|versions| {
+            let base = versions.base.as_ref()?;
+            (header.status == DocumentStatus::Ready && !versions.reviewed.is_empty()
+                && versions.reviewed.iter().all(|(_, version)| !version.is_empty())).then(|| molf_proto::DocumentMutation {
+                    identity: base.identity.clone(),
+                    paths: versions.reviewed.iter().map(|(path, _)| molf_proto::WirePath::new(path)).collect(),
+                })
+        });
         let state = DocumentState {
+            mutation,
             document: key.document,
             revision: doc.revision,
             status: header.status,

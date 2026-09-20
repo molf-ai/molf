@@ -378,8 +378,8 @@ commands! {
         SelectPrevious () in "GitPanel", hidden => "cmd-git-select-previous";
         OpenDiff () in "GitPanel" => "cmd-git-open-diff";
         OpenFile () in "GitPanel" => "cmd-git-open-file";
-        Stage () in "GitPanel" => "cmd-git-stage";
-        Unstage () in "GitPanel" => "cmd-git-unstage";
+        Stage () in "GitPanel || Viewer" => "cmd-git-stage";
+        Unstage () in "GitPanel || Viewer" => "cmd-git-unstage";
         Commit () in "GitPanel" => "cmd-git-commit";
         Refresh () in "GitPanel" => "cmd-git-refresh";
         PinRepository () in "GitPanel" => "cmd-git-pin-repository";
@@ -604,11 +604,10 @@ mod tests {
     fn every_context_a_command_names_exists() {
         for spec in COMMANDS {
             if let Some(context) = spec.context {
-                assert!(
-                    crate::context::CONTEXTS.contains(&context),
-                    "{}: {context}",
-                    spec.id
-                );
+                let names = crate::context::check(context).expect("valid command context predicate");
+                for name in names {
+                    assert!(crate::context::CONTEXTS.contains(&name.as_str()), "{}: {context}", spec.id);
+                }
             }
         }
     }

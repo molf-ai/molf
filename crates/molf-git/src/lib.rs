@@ -25,3 +25,17 @@ mod service;
 
 pub use mutate::content_hash;
 pub use service::{CommitRequest, Expected, GitEvent, GitPolicy, GitService, GitSink, GitStats, StageRequest, WatchId};
+
+/// Repository identity and index version used to bind a document to its base.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewBase {
+    pub identity: String,
+    pub index_version: String,
+    pub head: Option<String>,
+}
+
+pub fn review_base(root: &std::path::Path) -> Result<ReviewBase, molf_proto::CallError> {
+    let layout = layout::layout(root).map_err(|problem| problem.error())?;
+    let git = run::Git::new(root, std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)));
+    Ok(ReviewBase { identity: layout.identity, index_version: layout::index_version(&layout.git_dir), head: mutate::head(&git)? })
+}

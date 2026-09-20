@@ -116,8 +116,16 @@ pub enum DocumentBody {
     Unknown,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DocumentMutation {
+    pub identity: String,
+    pub paths: Vec<WirePath>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct DocumentState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<DocumentMutation>,
     pub document: u64,
     /// Grows with every published change of this document.
     pub revision: u64,

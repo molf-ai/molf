@@ -4101,6 +4101,7 @@ name = "molf-documents"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "molf-git",
  "molf-model",
  "molf-proto",
  "molf-watch",

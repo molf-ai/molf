@@ -13,7 +13,7 @@ use gpui::{
     Subscription, Task, Window, div, point, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Sizable as _,
     button::Button,
     h_flex,
     input::{Editor, EditorState, Position},
@@ -26,7 +26,7 @@ use molf_keymap::actions::viewer::{
     Find, FindNext, FindPrevious, NextChange, PreviousChange, ShowPreview, ShowSource,
 };
 use molf_proto::{
-    Call, CallResult, DiffSideLabel, DocumentBody, DocumentSource, DocumentState, DocumentStatus,
+    Call, CallResult, DiffSide, DiffSideLabel, GitOperation, GitOutcome, GitStageExpectation, DocumentBody, DocumentSource, DocumentState, DocumentStatus,
     WirePath,
 };
 use presentation::Presentation;
@@ -51,6 +51,9 @@ pub struct DocumentView {
     restored_line: u32,
     wrap: Option<bool>,
     zoom: f32,
+    rendered_revision: u64,
+    operation: Option<GitOperation>,
+    _workspace_subscription: Subscription,
     _subscription: Subscription,
 }
 
@@ -91,6 +94,13 @@ impl DocumentView {
                 let _ = view.update(cx, |this, cx| this.open(cx));
             });
         }
+        let workspace_subscription = cx.observe(&workspace, |this, workspace, cx| {
+            let operation = match &this.address {
+                TabAddress::Diff { root, .. } => workspace.read(cx).git_operations.get(root).cloned(),
+                _ => None,
+            };
+            if this.operation != operation { this.operation = operation; cx.notify(); }
+        });
         Self {
             workspace,
             tab,
@@ -110,11 +120,18 @@ impl DocumentView {
             restored_line: 0,
             wrap: None,
             zoom: 1.,
+            rendered_revision: 0,
+            operation: None,
+            _workspace_subscription: workspace_subscription,
             _subscription: subscription,
         }
     }
 
     fn open(&mut self, cx: &mut Context<Self>) {
+        self.operation = match &self.address {
+            TabAddress::Diff { root, .. } => self.workspace.read(cx).git_operations.get(root).cloned(),
+            _ => None,
+        };
         let Some(client) = self.workspace.read(cx).client(cx) else {
             return;
         };
@@ -229,6 +246,8 @@ impl DocumentView {
             return;
         }
         if let Some(body) = state.body.take() {
+            self.pending = None;
+            self.rendered_revision = 0;
             let body = Arc::new(body);
             self.body = Some(body.clone());
             let id = self.document;
@@ -279,7 +298,34 @@ impl DocumentView {
         }
         self.document
     }
+    fn can_mutate(&self, side: DiffSide) -> bool {
+        self.connected
+            && matches!(&self.address, TabAddress::Diff { side: current, .. } if *current == side)
+            && self.state.as_ref().is_some_and(|state| state.status == DocumentStatus::Ready
+                && state.revision == self.rendered_revision && state.mutation.is_some())
+            && !self.operation.as_ref().is_some_and(|op| matches!(op.outcome, GitOutcome::Running | GitOutcome::Unknown))
+    }
+
+    fn mutate(&mut self, side: DiffSide, cx: &mut Context<Self>) {
+        if !self.can_mutate(side) { return; }
+        let TabAddress::Diff { root, .. } = &self.address else { return };
+        let state = self.state.as_ref().unwrap();
+        let mutation = state.mutation.as_ref().unwrap();
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let expected = GitStageExpectation::Document { document: self.document, revision: self.rendered_revision };
+        let call = match side {
+            DiffSide::Changes => Call::GitStage { operation_id, root: WirePath::new(root),
+                identity: mutation.identity.clone(), paths: mutation.paths.clone(), expected },
+            DiffSide::Staged => Call::GitUnstage { operation_id, root: WirePath::new(root),
+                identity: mutation.identity.clone(), paths: mutation.paths.clone(), expected },
+        };
+        self.workspace.update(cx, |ws, cx| ws.git_mutate(call, cx));
+        self.operation = self.workspace.read(cx).git_operations.get(root).cloned();
+        cx.notify();
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.workspace.update(cx, |ws, cx| ws.git_check_operations(cx));
         if let Some(client) = &self.client {
             let _ = client.request(Call::DocumentRefresh {
                 document: self.document,
@@ -433,6 +479,7 @@ impl Render for DocumentView {
             });
         }
         if let Some(presentation) = self.pending.take() {
+            self.rendered_revision = self.state.as_ref().map_or(0, |state| state.revision);
             let changed = presentation.text != self.presentation.text;
             let offset = self.editor.read(cx).scroll_offset();
             let line_height = self
@@ -525,6 +572,12 @@ impl Render for DocumentView {
                             this.mode(ViewMode::Preview, window, cx)
                         })),
                 )
+            })
+            .when_some(match &self.address { TabAddress::Diff { side, .. } => Some(*side), _ => None }, |bar, side| {
+                bar.child(Button::new("mutate-diff").small()
+                    .label(if side == DiffSide::Changes { t!("cmd-git-stage") } else { t!("cmd-git-unstage") })
+                    .disabled(!self.can_mutate(side))
+                    .on_click(cx.listener(move |this, _, _, cx| this.mutate(side, cx))))
             })
             .child(
                 Button::new("refresh")
@@ -628,7 +681,19 @@ impl Render for DocumentView {
             .on_action(
                 cx.listener(|this, _: &PreviousChange, window, cx| this.change(false, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &molf_keymap::actions::git::Stage, _, cx| this.mutate(DiffSide::Changes, cx)))
+            .on_action(cx.listener(|this, _: &molf_keymap::actions::git::Unstage, _, cx| this.mutate(DiffSide::Staged, cx)))
             .child(toolbar)
+            .when_some(self.operation.as_ref(), |view, operation| {
+                let message = match &operation.outcome {
+                    GitOutcome::Running => t!("git-operation-running"),
+                    GitOutcome::Succeeded { .. } => t!("git-operation-succeeded"),
+                    GitOutcome::Failed { error } => crate::errors::describe(error),
+                    GitOutcome::Cancelled => t!("git-operation-cancelled"),
+                    GitOutcome::Unknown => t!("git-operation-unknown"),
+                };
+                view.child(div().id("diff-operation").px_2().text_xs().max_h(px(100.)).overflow_y_scroll().child(message))
+            })
             .when_some(sides, |view, (old, new)| {
                 view.child(h_flex().px_2().gap_4().text_xs().child(old).child(new))
             })

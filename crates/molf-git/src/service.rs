@@ -117,6 +117,8 @@ pub enum Expected {
     /// (for a symlink: the link's text; `absent` for a deleted file). For
     /// Unstage it is the staged blob (`absent` for a staged deletion).
     Content(Vec<(PathBuf, String)>),
+    /// A document's reviewed paths and the index that its diff was read against.
+    Document { paths: Vec<(PathBuf, String)>, index_version: String, head: Option<String> },
 }
 
 #[derive(Debug, Clone)]
@@ -356,16 +358,18 @@ impl GitService {
     fn stage_or_unstage(&self, kind: GitOperationKind, request: StageRequest) -> Result<(), CallError> {
         let revision = match request.expected {
             Expected::StatusRevision(revision) => Some(revision),
-            Expected::Content(_) => None,
+            Expected::Content(_) | Expected::Document { .. } => None,
         };
         if !self.admit(kind, &request.operation_id, &request.root, revision)? {
             return Ok(());
         }
-        let expected_index = revision.and_then(|revision| {
+        let expected_index = if let Expected::Document { index_version, .. } = &request.expected {
+            Some(index_version.clone())
+        } else { revision.and_then(|revision| {
             self.last_status(&request.root)
                 .filter(|status| status.revision == revision)
                 .map(|status| status.index_version.clone())
-        });
+        }) };
         let git = self.inner.git(&request.root);
         self.carry_out(request.root.clone(), request.operation_id.clone(), move || {
             if revision.is_some() && expected_index.is_none() {

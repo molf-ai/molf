@@ -8,6 +8,7 @@ publish.workspace = true
 # observation API and git's plumbing; knows nothing about connections, GPUI or
 # the layout.
 [dependencies]
+molf-git.workspace = true
 molf-proto.workspace = true
 molf-watch.workspace = true
 molf-model.workspace = true

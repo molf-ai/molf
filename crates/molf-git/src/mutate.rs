@@ -146,8 +146,9 @@ fn paths_of(request: &StageRequest) -> Result<Vec<PathBuf>, CallError> {
 /// What was reviewed, per path. `None` for an action from the list, which is
 /// checked against the status revision before it gets here.
 fn reviewed(request: &StageRequest, paths: &[PathBuf]) -> Result<Option<HashMap<PathBuf, String>>, CallError> {
-    let Expected::Content(pairs) = &request.expected else {
-        return Ok(None);
+    let pairs = match &request.expected {
+        Expected::Content(pairs) | Expected::Document { paths: pairs, .. } => pairs,
+        _ => return Ok(None),
     };
     let mut map = HashMap::new();
     for (path, hash) in pairs {
@@ -550,9 +551,13 @@ pub(crate) fn unstage(git: &Git, request: &StageRequest, expected_index: Option<
 
     let asked: HashSet<&PathBuf> = paths.iter().collect();
     let mut in_head: HashMap<PathBuf, (u32, String)> = HashMap::new();
-    if head(git)?.is_some() {
+    let current_head = head(git)?;
+    if let Expected::Document { head: expected, .. } = &request.expected {
+        if &current_head != expected { return Err(stale("HEAD changed after the diff was reviewed")); }
+    }
+    if let Some(commit) = current_head {
         for chunk in chunks(&paths) {
-            let finished = git.read(&with_paths(&["ls-tree", "-z", "HEAD"], chunk))?;
+            let finished = git.read(&with_paths(&["ls-tree", "-z", &commit], chunk))?;
             if !finished.ok() {
                 return Err(finished.failure("git ls-tree"));
             }

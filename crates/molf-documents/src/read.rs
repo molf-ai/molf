@@ -58,7 +58,7 @@ pub(crate) struct Header {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fingerprint {
     Text { version: String, encoding: &'static str, language: &'static str },
-    Diff { old: (String, bool, bool), new: (String, bool, bool), language: &'static str },
+    Diff { base: molf_git::ReviewBase, reviewed: Vec<(PathBuf, String)>, old: (String, bool, bool), new: (String, bool, bool), language: &'static str },
     Missing,
     Unsupported { version: String, reason: &'static str },
     TooLarge { size: u64 },
@@ -68,6 +68,8 @@ pub(crate) enum Fingerprint {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Versions {
     pub worktree: String,
+    pub base: Option<molf_git::ReviewBase>,
+    pub reviewed: Vec<(PathBuf, String)>,
     pub index_content: String,
     pub old: String,
     pub new: String,
@@ -260,6 +262,10 @@ fn read_diff(canonical_root: &Path, working_file: Option<PathBuf>, request: &Rea
     let Source::Diff { path, orig_path, side, .. } = request.source else {
         return Outcome::Failed(CallError::failed("not_a_diff"));
     };
+    let base = match molf_git::review_base(canonical_root) {
+        Ok(base) => base,
+        Err(error) => return Outcome::Failed(error),
+    };
     let target = DiffTarget { canonical_root, path, orig_path: orig_path.as_deref(), side: *side, working_file };
     let (old, new) = match read_sides(&target) {
         DiffRead::Sides { old, new } => (old, new),
@@ -273,7 +279,29 @@ fn read_diff(canonical_root: &Path, working_file: Option<PathBuf>, request: &Rea
         return Outcome::Settled(Box::new(missing()));
     }
 
+    let mut reviewed = vec![(path.clone(), if *side == DiffSide::Staged {
+        new.content_version.clone()
+    } else { worktree_version(&new) })];
+    if let Some(original) = orig_path.as_ref().filter(|original| *original != path) {
+        // A copy leaves the source present; only a rename includes its deletion.
+        let original_absent = match side {
+            DiffSide::Staged => crate::git::Git::new(canonical_root).index_entry(original).map(|entry| entry.is_none()),
+            _ => match fs::symlink_metadata(canonical_root.join(original)) {
+                Ok(_) => Ok(false),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+                Err(error) => Err(io_failure(&error)),
+            },
+        };
+        match original_absent {
+            Ok(true) => reviewed.push((original.clone(), ABSENT_VERSION.to_string())),
+            Ok(false) => {},
+            Err(error) => return Outcome::Failed(error),
+        }
+    }
+    if molf_git::review_base(canonical_root).as_ref() != Ok(&base) { return Outcome::Moving; }
     let versions = Versions {
+        base: Some(base.clone()),
+        reviewed: reviewed.clone(),
         index_content: if *side == DiffSide::Staged { new.content_version.clone() } else { old.content_version.clone() },
         worktree: if *side == DiffSide::Changes { worktree_version(&new) } else { String::new() },
         old: old.version.clone(),
@@ -283,7 +311,7 @@ fn read_diff(canonical_root: &Path, working_file: Option<PathBuf>, request: &Rea
     let size = if new.absent { old.size } else { new.size };
     let Some(body) = build_body(path, request.language, old, new, request.cancel) else { return Outcome::Cancelled };
     Outcome::Settled(Box::new(Content {
-        fingerprint: Fingerprint::Diff { old: old_identity, new: new_identity, language: body.language },
+        fingerprint: Fingerprint::Diff { base, reviewed, old: old_identity, new: new_identity, language: body.language },
         header: Header { status: DocumentStatus::Ready, error: None, language: Some(body.language.to_string()), size },
         body: Some(DocumentBody::Diff { old: body.old, new: body.new, ops: body.ops }),
         versions: Some(versions),

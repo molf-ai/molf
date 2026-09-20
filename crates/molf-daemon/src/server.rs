@@ -616,7 +616,7 @@ impl Connection {
             // the document showed, or nothing (G4).
             GitStageExpectation::Document { document, revision } => {
                 match services.documents.captured(DocKey { client: self.client, document }, revision) {
-                    Some(captured) => match reviewed_document(&captured, stage, &root, &paths) {
+                    Some(captured) => match reviewed_document(&captured, stage, &root, &identity, &paths) {
                         Ok(expected) => expected,
                         Err(error) => return CallResult::Error(error),
                     },
@@ -724,19 +724,21 @@ fn reviewed_document(
     captured: &molf_documents::Captured,
     stage: bool,
     root: &WirePath,
+    identity: &str,
     paths: &[WirePath],
 ) -> Result<Expected, CallError> {
     let side = if stage { molf_proto::DiffSide::Changes } else { molf_proto::DiffSide::Staged };
-    if root.as_path() != captured.root || captured.side != Some(side)
-        || paths.len() != 1 || paths[0].as_path() != captured.path
+    let Some(base) = &captured.base else { return Err(CallError::new(ErrorCode::Unsupported)); };
+    if root.as_path() != captured.root || captured.side != Some(side) || identity != base.identity
+        || paths.len() != captured.reviewed.len()
+        || paths.iter().zip(&captured.reviewed).any(|(path, (reviewed, _))| path.as_path() != reviewed)
     {
         return Err(CallError::new(ErrorCode::Stale));
     }
-    let version = if stage { &captured.worktree_version } else { &captured.index_content_version };
-    if version.is_empty() {
+    if captured.reviewed.is_empty() || captured.reviewed.iter().any(|(_, version)| version.is_empty()) {
         return Err(CallError::new(ErrorCode::Unsupported));
     }
-    Ok(Expected::Content(vec![(captured.path.clone(), version.clone())]))
+    Ok(Expected::Document { paths: captured.reviewed.clone(), index_version: base.index_version.clone(), head: base.head.clone() })
 }
 
 #[cfg(test)]
@@ -746,6 +748,8 @@ mod document_mutation_tests {
     #[test]
     fn reviewed_document_binds_root_path_side_and_raw_index_content() {
         let mut captured = molf_documents::Captured {
+            base: Some(molf_git::ReviewBase { identity: "repo-id".into(), index_version: "index-version".into(), head: None }),
+            reviewed: vec![("file".into(), "sha256:index".into())],
             root: "/repo".into(), path: "file".into(), orig_path: None,
             side: Some(molf_proto::DiffSide::Staged),
             worktree_version: String::new(), index_content_version: "sha256:index".into(),
@@ -753,15 +757,17 @@ mod document_mutation_tests {
         };
         let root = WirePath::new("/repo");
         let paths = [WirePath::new("file")];
-        assert_eq!(reviewed_document(&captured, false, &root, &paths).unwrap(),
-            Expected::Content(vec![("file".into(), "sha256:index".into())]));
-        assert!(reviewed_document(&captured, true, &root, &paths).is_err());
-        assert!(reviewed_document(&captured, false, &WirePath::new("/other"), &paths).is_err());
-        assert!(reviewed_document(&captured, false, &root, &[WirePath::new("other")]).is_err());
-        assert!(reviewed_document(&captured, false, &root, &[]).is_err());
+        assert_eq!(reviewed_document(&captured, false, &root, "repo-id", &paths).unwrap(),
+            Expected::Document { paths: vec![("file".into(), "sha256:index".into())], index_version: "index-version".into(), head: None });
+        assert!(reviewed_document(&captured, true, &root, "repo-id", &paths).is_err());
+        assert!(reviewed_document(&captured, false, &root, "replacement", &paths).is_err());
+        assert!(reviewed_document(&captured, false, &WirePath::new("/other"), "repo-id", &paths).is_err());
+        assert!(reviewed_document(&captured, false, &root, "repo-id", &[WirePath::new("other")]).is_err());
+        assert!(reviewed_document(&captured, false, &root, "repo-id", &[]).is_err());
         captured.side = Some(molf_proto::DiffSide::Changes);
         captured.worktree_version = "sha256:working".into();
-        assert_eq!(reviewed_document(&captured, true, &root, &paths).unwrap(),
-            Expected::Content(vec![("file".into(), "sha256:working".into())]));
+        captured.reviewed[0].1 = "sha256:working".into();
+        assert_eq!(reviewed_document(&captured, true, &root, "repo-id", &paths).unwrap(),
+            Expected::Document { paths: vec![("file".into(), "sha256:working".into())], index_version: "index-version".into(), head: None });
     }
 }

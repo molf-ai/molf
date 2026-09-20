@@ -167,6 +167,9 @@ fn a_rename_reads_its_old_side_under_the_old_name() {
         assert!(body.highlights.iter().any(|range| body.kinds[range.2 as usize].starts_with("keyword")));
     }
     assert_eq!(bench.docs.captured(key, state.revision).unwrap().orig_path, Some(PathBuf::from("old-name.rs")));
+    let captured = bench.docs.captured(key, state.revision).unwrap();
+    assert_eq!(captured.reviewed, vec![(PathBuf::from("new-name.rs"), content_version(b"fn main() {}\n")), (PathBuf::from("old-name.rs"), "absent".into())]);
+    assert_eq!(state.mutation.as_ref().unwrap().paths, vec![WirePath::from("new-name.rs"), WirePath::from("old-name.rs")]);
 
     // Without the old name the same tab would call it an addition.
     wait_pair(&bench, bench.open(2, bench.diff_source("new-name.rs", DiffSide::Staged)), None, Some("fn main() {}\n"));
@@ -425,4 +428,19 @@ fn staged_review_hashes_raw_bytes_before_decoding() {
         let ready = bench.wait_status(key, DocumentStatus::Ready);
         assert_eq!(bench.docs.captured(key, ready.revision).unwrap().index_content_version, content_version(bytes));
     }
+}
+
+#[test]
+fn a_copy_diff_does_not_include_its_source_in_the_mutation() {
+    let bench = repository();
+    bench.write("source.txt", "unchanged source\n");
+    bench.commit_all("initial");
+    bench.write("copy.txt", "unchanged source\n");
+    bench.git(&["add", "copy.txt"]);
+    let key = bench.open(1, DocumentSource::Diff {
+        root: WirePath::new(&bench.root), path: WirePath::from("copy.txt"),
+        orig_path: Some(WirePath::from("source.txt")), side: DiffSide::Staged,
+    });
+    let state = wait_pair(&bench, key, Some("unchanged source\n"), Some("unchanged source\n"));
+    assert_eq!(state.mutation.unwrap().paths, vec![WirePath::from("copy.txt")]);
 }

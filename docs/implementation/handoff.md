@@ -214,3 +214,15 @@ unknown/reconcile, полнота просмотрщиков и остальны
 исходного окна), git-ui 118/118. Это устраняет зависимость будущих кнопок diff
 от живой панели. Следующий шаг: версии обоих путей rename и identity документа,
 затем Stage/Unstage во вкладке diff; unknown/reconcile остаётся открытым.
+
+### Кнопки diff подключены: D73/I28
+
+Stage в Changes, Unstage в Staged работают без Git-панели, через Workspace.
+DocumentState.mutation даёт identity/paths, сервер связывает их с revision,
+Expected::Document проверяет индекс, Unstage также HEAD и читает commit id.
+Rename включает удалённое старое имя, copy сохраняет source. Documents теперь
+использует molf-git::review_base без полного status. Проверено git-diff 33/33,
+git-ui 118/118; molf 28, daemon 18, documents 65, git 43, keymap 44.
+Следующая конкретная ошибка: восстановление нескольких diff выбирает последнюю
+вместо сохранённой active-вкладки (W17). Также открыты unknown/reconcile,
+полнота Markdown/viewer, Commit/crash recovery и общий аудит спеки.

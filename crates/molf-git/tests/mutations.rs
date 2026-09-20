@@ -668,3 +668,44 @@ fn failure_to_publish_after_commit_is_unknown_and_keeps_recovery_data() {
     assert!(repo.path(".git/index.lock").is_dir());
     assert!(repo.path(".git/index.lock.saved").is_file());
 }
+
+#[test]
+fn a_document_refuses_a_changed_index_even_when_its_file_is_unchanged() {
+    let repo = Repo::new();
+    repo.write("base.txt", "reviewed\n");
+    let bench = Bench::new();
+    bench.service.watch(&repo.root);
+    let status = bench.settled(&repo.root);
+    let mut request = reviewed("document-index", &status, "base.txt", content_hash(b"reviewed\n"));
+    request.expected = Expected::Document {
+        paths: vec![(PathBuf::from("base.txt"), content_hash(b"reviewed\n"))],
+        index_version: status.index_version.clone(), head: status.head.clone(),
+    };
+    repo.write("other.txt", "another staged file\n");
+    repo.git(&["add", "other.txt"]);
+    bench.service.stage(request).expect("accepted");
+    assert_eq!(failure(bench.finished("document-index")).code, ErrorCode::Stale);
+    assert_eq!(repo.staged("base.txt").unwrap().1, b"base\n");
+}
+
+#[test]
+fn a_document_unstage_refuses_a_new_head_with_the_same_index() {
+    let repo = Repo::new();
+    repo.write("base.txt", "staged version\n");
+    repo.git(&["add", "base.txt"]);
+    let bench = Bench::new();
+    bench.service.watch(&repo.root);
+    let status = bench.settled(&repo.root);
+    let mut request = reviewed("document-head", &status, "base.txt", content_hash(b"staged version\n"));
+    request.expected = Expected::Document {
+        paths: vec![(PathBuf::from("base.txt"), content_hash(b"staged version\n"))],
+        index_version: status.index_version.clone(), head: status.head.clone(),
+    };
+    // A new commit with the same tree changes HEAD without touching the index.
+    let tree = String::from_utf8(repo.git(&["rev-parse", "HEAD^{tree}"]).stdout).unwrap();
+    let commit = String::from_utf8(repo.git(&["commit-tree", tree.trim(), "-p", status.head.as_deref().unwrap(), "-m", "new head"]).stdout).unwrap();
+    repo.git(&["update-ref", "HEAD", commit.trim()]);
+    bench.service.unstage(request).expect("accepted");
+    assert_eq!(failure(bench.finished("document-head")).code, ErrorCode::Stale);
+    assert_eq!(repo.staged("base.txt").unwrap().1, b"staged version\n");
+}

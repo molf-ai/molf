@@ -19,6 +19,7 @@ mod settings_ui;
 mod keymap_ui;
 mod viewer_ui;
 mod git_ui;
+mod git_diff;
 mod git_roots;
 mod git_drafts;
 mod markdown_ui;
@@ -56,6 +57,7 @@ pub const ALL: &[Scenario] = &[
     keymap_ui::SCENARIO,
     viewer_ui::SCENARIO,
     git_ui::SCENARIO,
+    git_diff::SCENARIO,
     git_roots::SCENARIO,
     git_drafts::SCENARIO,
     markdown_ui::SCENARIO,

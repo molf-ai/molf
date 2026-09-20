@@ -20,6 +20,7 @@ pub const CONTEXTS: &[&str] = &[
     "KeymapWindow",
     "Viewer",
     "GitPanel",
+    "GitChanges",
     "FilesPanel",
 ];
 

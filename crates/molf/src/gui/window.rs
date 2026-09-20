@@ -330,10 +330,10 @@ impl WindowView {
 
     fn on_drop_inside(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.button != MouseButton::Left { return; }
-        self.drag_focus = None;
+        let previous_focus = self.drag_focus.take();
         cx.notify();
         let panel = self.drag_panel.take();
-        self.drag_session = None;
+        let session = self.drag_session.take();
         if let Some(panel) = panel {
             let dock = self.dock.downgrade();
             // Capture runs even when a tab strip or edge target consumes the
@@ -344,6 +344,11 @@ impl WindowView {
                         window.focus(&panel.focus_handle(cx), cx);
                     }
                 }
+            });
+        } else if session.is_some() {
+            // Filing a session changes its home, not the keyboard destination.
+            window.defer(cx, move |window, cx| {
+                if let Some(focus) = previous_focus { window.focus(&focus, cx); }
             });
         }
     }

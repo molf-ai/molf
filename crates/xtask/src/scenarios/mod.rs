@@ -12,6 +12,7 @@ mod drag;
 mod dnd;
 mod keys;
 mod project_picker;
+mod project_drag;
 mod agent;
 mod selftest;
 mod smoke;
@@ -56,6 +57,7 @@ pub const ALL: &[Scenario] = &[
     dnd::SCENARIO,
     planned::LIST,
     project_picker::SCENARIO,
+    project_drag::SCENARIO,
     agent::SCENARIO,
     window::SCENARIO,
     ownership::SCENARIO,

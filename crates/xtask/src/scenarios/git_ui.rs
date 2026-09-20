@@ -5,12 +5,14 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command, time::
 pub const SCENARIO: Scenario = Scenario {
     name: "git-ui",
     source: "spec G3/G7/G8",
-    checks: "Staged/Changes, versioned diffs, live refresh while the panel is hidden",
+    checks: "Staged/Changes, live diffs, Stage/Unstage, commit drafts and hooks",
     spec: "git.md",
     plan: &[
         "show staged and unstaged versions of the same file",
         "open both diffs and the working file with the keyboard",
         "hide the panel and update the open diff without full status",
+        "stage and unstage one file without touching its neighbor",
+        "preserve a draft after a refused hook, then commit with Ctrl+Enter",
     ],
     run: Some(run),
     needs_app: true,
@@ -172,30 +174,129 @@ fn run(stage: &mut Stage) {
     stage.settle(300);
     stage.type_line("printf 'git-ui-%s\\n' closed");
     stage.wait_for_screen(
-        "viewer close returns input to shell", 1, "git-ui-closed", SOON,
+        "viewer close returns input to shell",
+        1,
+        "git-ui-closed",
+        SOON,
     );
     stage.key("ctrl-shift-g");
     stage.key("ctrl-shift-g");
     stage.settle(700);
-    for _ in 0..3 { stage.key("up"); }
+    for _ in 0..3 {
+        stage.key("up");
+    }
     stage.key("down");
     stage.key("ctrl-alt-s");
     stage.wait_until("Stage captures the selected working file", SOON, |_| {
-        Command::new(&real_git).current_dir(&fixture).args(["show", ":main.txt"])
-            .output().is_ok_and(|out| out.status.success() && out.stdout == b"working-two\n")
+        Command::new(&real_git)
+            .current_dir(&fixture)
+            .args(["show", ":main.txt"])
+            .output()
+            .is_ok_and(|out| out.status.success() && out.stdout == b"working-two\n")
     });
     stage.settle(700);
     stage.shot("staged-action");
-    stage.expect("Stage leaves the unselected file untracked", !Command::new(&real_git)
-        .current_dir(&fixture).args(["ls-files", "--error-unmatch", "z-new.txt"])
-        .output().unwrap().status.success());
-    for _ in 0..3 { stage.key("up"); }
+    stage.expect(
+        "Stage leaves the unselected file untracked",
+        !Command::new(&real_git)
+            .current_dir(&fixture)
+            .args(["ls-files", "--error-unmatch", "z-new.txt"])
+            .output()
+            .unwrap()
+            .status
+            .success(),
+    );
+    for _ in 0..3 {
+        stage.key("up");
+    }
     stage.key("ctrl-alt-u");
-    stage.wait_until("Unstage restores HEAD without touching the working file", SOON, |_| {
-        Command::new(&real_git).current_dir(&fixture).args(["show", ":main.txt"])
-            .output().is_ok_and(|out| out.status.success() && out.stdout == b"base-version\n")
-            && fs::read(&path).is_ok_and(|bytes| bytes == b"working-two\n")
-    });
+    stage.wait_until(
+        "Unstage restores HEAD without touching the working file",
+        SOON,
+        |_| {
+            Command::new(&real_git)
+                .current_dir(&fixture)
+                .args(["show", ":main.txt"])
+                .output()
+                .is_ok_and(|out| out.status.success() && out.stdout == b"base-version\n")
+                && fs::read(&path).is_ok_and(|bytes| bytes == b"working-two\n")
+        },
+    );
     stage.settle(500);
     stage.shot("unstaged-action");
+    stage.key("down");
+    stage.key("ctrl-alt-s");
+    stage.wait_until("prepare staged file for Commit", SOON, |_| {
+        Command::new(&real_git)
+            .current_dir(&fixture)
+            .args(["show", ":main.txt"])
+            .output()
+            .is_ok_and(|out| out.stdout == b"working-two\n")
+    });
+    git(stage, &fixture, &["config", "user.name", "Fixture"]);
+    git(
+        stage,
+        &fixture,
+        &["config", "user.email", "fixture@example.invalid"],
+    );
+    git(stage, &fixture, &["config", "commit.gpgsign", "false"]);
+    let hook_dir = fixture.join(".git/hooks");
+    git(
+        stage,
+        &fixture,
+        &["config", "core.hooksPath", hook_dir.to_str().unwrap()],
+    );
+    let hook = hook_dir.join("pre-commit");
+    stage.expect("install refusing hook", fs::write(&hook, "#!/bin/sh\necho ran >.git/ui-hook-ran\necho 'Fixture hook rejected commit' >&2\nexit 1\n").is_ok());
+    stage.expect(
+        "enable refusing hook",
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).is_ok(),
+    );
+    stage.settle(700);
+    if let Some(frame) = stage.geometry(&window) {
+        stage.click((frame.x + frame.width - 160, frame.y + 142), 1);
+        stage.type_text("Commit from Source Control");
+        stage.wait_until("commit draft is persisted", SOON, |stage| {
+            !stage
+                .files_mentioning("Commit from Source Control")
+                .is_empty()
+        });
+        stage.shot("commit-ready");
+        stage.key("ctrl-enter");
+        stage.wait_until("Commit runs the configured hook", SOON, |_| {
+            fixture.join(".git/ui-hook-ran").exists()
+        });
+        stage.settle(500);
+        stage.key("ctrl-a");
+        stage.key("ctrl-c");
+        stage.wait_until("a rejected hook preserves the message", SOON, |stage| {
+            stage.clipboard().as_deref() == Some("Commit from Source Control")
+        });
+        stage.shot("commit-refused");
+        stage.expect("remove refusing hook", fs::remove_file(&hook).is_ok());
+        stage.key("ctrl-enter");
+        stage.wait_until("Ctrl+Enter commits the staged index", SOON, |_| {
+            Command::new(&real_git)
+                .current_dir(&fixture)
+                .args(["log", "-1", "--format=%s"])
+                .output()
+                .is_ok_and(|out| out.stdout == b"Commit from Source Control\n")
+        });
+        stage.wait_until("success clears the submitted draft", SOON, |stage| {
+            stage
+                .files_mentioning("Commit from Source Control")
+                .is_empty()
+        });
+        stage.expect(
+            "Commit does not stage the untracked neighbor",
+            !Command::new(&real_git)
+                .current_dir(&fixture)
+                .args(["show", "HEAD:z-new.txt"])
+                .output()
+                .unwrap()
+                .status
+                .success(),
+        );
+        stage.shot("committed");
+    }
 }

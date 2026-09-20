@@ -216,6 +216,7 @@ fn the_common_layer_is_table_k7() {
 fn the_linux_layer_is_table_k8() {
     let dir = |dir: &str| Some(json!({ "dir": dir }));
     let mut table: Vec<Row> = vec![
+        (Some("GitPanel || GitPanel > Input"), "ctrl-enter", "git::Commit", None),
         (None, "ctrl-shift-t", "workspace::NewTerminal", None),
         (
             Some("ProjectsList"),
@@ -301,6 +302,7 @@ fn the_linux_layer_is_table_k8() {
 fn the_macos_layer_is_table_k9() {
     let dir = |dir: &str| Some(json!({ "dir": dir }));
     let mut table: Vec<Row> = vec![
+        (Some("GitPanel || GitPanel > Input"), "cmd-enter", "git::Commit", None),
         (None, "cmd-t", "workspace::NewTerminal", None),
         (
             Some("ProjectsList"),

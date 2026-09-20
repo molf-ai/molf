@@ -133,6 +133,7 @@ GPUI матчит биндинги раньше обработчика клав�
 | клавиша | команда | контекст |
 |---|---|---|
 | `ctrl-shift-t` | `workspace::NewTerminal` | везде; в `ProjectsList` — `projects::NewTerminalAtCursor` |
+| `ctrl-enter` | `git::Commit` | только `GitPanel`, включая поле сообщения (уточнение интерфейса 2026-09-20) |
 | `ctrl-shift-w` | `workspace::CloseTab` | |
 | `ctrl-w` | `workspace::CloseTab` | только `Viewer`, `SettingsWindow`, `KeymapWindow`; в терминале остаётся оболочке (уточнение владельца 2026-09-20) |
 | `ctrl-shift-d` / `ctrl-shift-e` | `workspace::SplitRight` / `SplitDown` | |
@@ -163,6 +164,7 @@ GPUI матчит биндинги раньше обработчика клав�
 | клавиша | команда |
 |---|---|
 | `cmd-t` | `workspace::NewTerminal`; в `ProjectsList` — `projects::NewTerminalAtCursor` |
+| `cmd-enter` | `git::Commit` (в `GitPanel`, включая поле сообщения) |
 | `cmd-w` | `workspace::CloseTab` |
 | `cmd-d` / `cmd-shift-d` | `workspace::SplitRight` / `SplitDown` |
 | `cmd-shift-n` | `workspace::DetachTab` |

@@ -6,6 +6,7 @@
 // the later binding wins, and a binding without a context is as deep as any.
 {
   "bindings": [
+    { "context": "GitPanel || GitPanel > Input", "bindings": { "cmd-enter": "git::Commit" } },
     {
       "bindings": {
         "cmd-t": "workspace::NewTerminal",

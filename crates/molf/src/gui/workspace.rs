@@ -1339,11 +1339,11 @@ impl Workspace {
         target.filter(|_| lone)
     }
 
-    pub fn close_session(&mut self, session: SessionId, cx: &mut Context<Self>) {
-        let (Some(client), Some(info)) = (self.client(cx), self.session(session)) else { return };
+    pub fn close_session(&mut self, session: SessionId, incarnation: u32, cx: &mut Context<Self>) {
+        let Some(client) = self.client(cx) else { return };
         // Aimed at the process the person was looking at when they said so:
         // a shell that replaced it in the meantime is not killed instead (P19).
-        let reply = client.request(Call::Kill { session, expected_incarnation: Some(info.incarnation) });
+        let reply = client.request(Call::Kill { session, expected_incarnation: Some(incarnation) });
         cx.spawn(async move |this, cx| {
             if let Ok(CallResult::Error(error)) = reply.await {
                 let _ = this.update(cx, |_, cx| cx.emit(Notice(crate::errors::describe(&error))));
@@ -1471,14 +1471,6 @@ impl Workspace {
     pub fn rename_project(&mut self, root: PathBuf, name: &str, cx: &mut Context<Self>) {
         let name = Some(name.trim().to_string()).filter(|n| !n.is_empty());
         self.gesture(Call::RenameProject { root: WirePath::new(root), name }, cx);
-    }
-
-    pub fn close_project_sessions(&mut self, root: &Path, cx: &mut Context<Self>) {
-        let sessions: Vec<SessionId> =
-            self.sessions.iter().filter(|s| s.home.as_ref().is_some_and(|h| h.as_path() == root)).map(|s| s.id).collect();
-        for session in sessions {
-            self.close_session(session, cx);
-        }
     }
 }
 

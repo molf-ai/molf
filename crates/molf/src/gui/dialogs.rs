@@ -38,37 +38,43 @@ pub fn confirm(window: &mut Window, cx: &mut App, title: String, question: Strin
 /// Ending a session with a known living agent asks first; closing a tab never
 /// does (P19).
 pub fn close_session(workspace: &Entity<Workspace>, session: SessionId, window: &mut Window, cx: &mut App) {
-    let (alive, name) = {
+    let (alive, name, incarnation) = {
         let ws = workspace.read(cx);
         match ws.session(session) {
-            Some(info) => (ws.agent_alive(session), info.name.clone()),
+            Some(info) => (ws.agent_alive(session), info.name.clone(), info.incarnation),
             None => return,
         }
     };
     let workspace = workspace.clone();
     if alive {
         confirm(window, cx, t!("confirm-close-title"), t!("confirm-close-session", name = name.as_str()), move |cx| {
-            workspace.update(cx, |ws, cx| ws.close_session(session, cx));
+            workspace.update(cx, |ws, cx| ws.close_session(session, incarnation, cx));
         });
     } else {
-        workspace.update(cx, |ws, cx| ws.close_session(session, cx));
+        workspace.update(cx, |ws, cx| ws.close_session(session, incarnation, cx));
     }
 }
 
 pub fn close_project_sessions(workspace: &Entity<Workspace>, root: PathBuf, window: &mut Window, cx: &mut App) {
-    let (any_agent, name) = {
+    // The question applies to this snapshot, not sessions added while it is open.
+    let (sessions, any_agent, name) = {
         let ws = workspace.read(cx);
         let any = ws.sessions.iter().any(|s| s.home.as_ref().is_some_and(|h| h.as_path() == root) && ws.agent_alive(s.id));
-        (any, ws.project(&root).map(|p| p.name.clone()).unwrap_or_default())
+        let sessions: Vec<_> = ws.sessions.iter().filter(|s| s.home.as_ref().is_some_and(|h| h.as_path() == root)).map(|s| (s.id, s.incarnation)).collect();
+        (sessions, any, ws.project(&root).map(|p| p.name.clone()).unwrap_or_default())
     };
     let workspace = workspace.clone();
     if any_agent {
         // One question for all of them.
         confirm(window, cx, t!("confirm-close-title"), t!("confirm-close-project", project = name.as_str()), move |cx| {
-            workspace.update(cx, |ws, cx| ws.close_project_sessions(&root, cx));
+            workspace.update(cx, |ws, cx| {
+                for &(session, incarnation) in &sessions { ws.close_session(session, incarnation, cx); }
+            });
         });
     } else {
-        workspace.update(cx, |ws, cx| ws.close_project_sessions(&root, cx));
+        workspace.update(cx, |ws, cx| {
+            for &(session, incarnation) in &sessions { ws.close_session(session, incarnation, cx); }
+        });
     }
 }
 

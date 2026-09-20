@@ -6,8 +6,8 @@ use molf_proto::{AgentState, Call, CallResult, Encoding, SessionInfo, WirePath};
 use std::{fs, time::Duration};
 
 pub const SCENARIO: Scenario = Scenario {
-    name: "agent", source: "spec TS8/P35/DM15", checks: "agent hooks, prompt name, attention and manual home",
-    spec: "projects.md P35", plan: &["run Claude and Codex stand-ins through their real shims", "observe working, waiting and done with a fixed manual project", "ignore a late hook after the agent exits"],
+    name: "agent", source: "spec TS8/P19/P35/DM15", checks: "agent hooks, attention, manual home and close confirmations",
+    spec: "projects.md P19/P35", plan: &["run Claude and Codex stand-ins through their real shims", "observe working, waiting and done with a fixed manual project", "ignore a late hook after the agent exits", "cancel and confirm closing a session with an agent", "keep sessions added while a group confirmation is open"],
     run: Some(run), needs_app: true,
 };
 const SOON: Duration = Duration::from_secs(10);
@@ -92,6 +92,56 @@ fn run(stage: &mut Stage) {
         stage.screen(1).is_some_and(|screen| screen.lines().any(|line| line.trim() == "presence-returned"))
     });
     stage.wait_until("presence disappears after process exit", SOON, |stage| session(stage).is_some_and(|session| session.agent.is_none()));
+    stage.type_line("FAKE_AGENT_PACE=30 codex");
+    stage.wait_until("agent is working before close confirmation", SOON, |stage| state(stage, "codex", AgentState::Working));
+    if let Some(frame) = stage.geometry(&window) { stage.click((frame.x + 110, frame.y + 127), 1); }
+    command(stage, "workspace::FocusProjects");
+    stage.key("delete");
+    stage.settle(400);
+    stage.shot("close-agent-confirmation");
+    let alive = stage.session_infos().len() == 2 && session(stage).is_some_and(|s| s.lifecycle.is_running() && s.incarnation == first.incarnation && s.agent.is_some());
+    stage.expect("requesting close does not kill before confirmation", alive);
+    stage.key("escape");
+    stage.key("escape");
+    stage.key("ctrl-c");
+    stage.type_line("printf 'cancelled-%s\\n' close");
+    stage.wait_for_screen("cancelled close preserves shell and restores input", 1, "cancelled-close", SOON);
+    stage.wait_until("interrupting the agent leaves its shell alive", SOON, |stage| session(stage).is_some_and(|s| s.agent.is_none() && s.incarnation == first.incarnation));
+    stage.type_line("FAKE_AGENT_PACE=30 codex");
+    stage.wait_until("another agent is working before confirmed close", SOON, |stage| state(stage, "codex", AgentState::Working));
+    if let Some(frame) = stage.geometry(&window) { stage.click((frame.x + 110, frame.y + 127), 1); }
+    command(stage, "workspace::FocusProjects");
+    stage.key("delete");
+    stage.settle(400);
+    stage.key("enter");
+    stage.wait_until("confirmed close removes only the target session and tab", SOON, |stage| {
+        let sessions = stage.session_infos();
+        sessions.len() == 1 && sessions[0].ordinal == 2 && sessions[0].lifecycle.is_running()
+            && super::ownership::consistent(stage, 1, &[2])
+    });
+    stage.type_line("printf 'surviving-%s\\n' shell");
+    stage.wait_for_screen("remaining session receives input after confirmed close", 2, "surviving-shell", SOON);
+    stage.shot("after-confirmed-close");
+    stage.type_line("FAKE_AGENT_PACE=30 codex");
+    stage.wait_until("surviving session runs an agent before group close", SOON, |stage| stage.session_infos().iter().any(|s| s.ordinal == 2 && s.agent.as_ref().is_some_and(|a| a.state == AgentState::Working)));
+    if let Some(frame) = stage.geometry(&window) {
+        stage.click((frame.x + 110, frame.y + 90), 3);
+        stage.key("up");
+        stage.key("up");
+        stage.key("enter");
+        stage.settle(400);
+        stage.shot("close-project-confirmation");
+        let spawned = stage.cli(&["spawn", "--cwd", root.to_str().unwrap(), "--project", root.to_str().unwrap()]);
+        stage.expect("another client can add a session while confirmation is open", spawned.code == Some(0));
+        stage.wait_until("new project session reaches the shared map", SOON, |stage| stage.session_infos().len() == 2);
+        stage.key("enter");
+        stage.wait_until("group confirmation closes only sessions present when it opened", SOON, |stage| {
+            let sessions = stage.session_infos();
+            sessions.len() == 1 && sessions[0].ordinal == 3 && sessions[0].lifecycle.is_running()
+                && super::ownership::consistent(stage, 1, &[])
+        });
+        stage.shot("new-session-survives-group-close");
+    }
     stage.key("ctrl-shift-q");
     stage.wait_exit(app, SOON);
 }

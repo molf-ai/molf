@@ -18,7 +18,7 @@ pub const SCENARIO: Scenario = Scenario {
     needs_app: true,
 };
 const SOON: Duration = Duration::from_secs(8);
-fn git(stage: &mut Stage, root: &Path, args: &[&str]) {
+pub(super) fn git(stage: &mut Stage, root: &Path, args: &[&str]) {
     let ok = Command::new("git")
         .current_dir(root)
         .args([

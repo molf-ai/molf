@@ -1019,17 +1019,41 @@ impl Render for GitPanel {
                                 for root in &roots {
                                     let owner = owner.clone();
                                     let path = root.root.0.clone();
+                                    let full_path = root.root.display();
+                                    let name = path
+                                        .file_name()
+                                        .unwrap_or(path.as_os_str())
+                                        .to_string_lossy()
+                                        .into_owned();
                                     menu = menu.item(
-                                        PopupMenuItem::new(root.root.display())
-                                            .checked(
-                                                selected_root.as_deref()
-                                                    == Some(root.root.as_path()),
-                                            )
-                                            .on_click(move |_, _, cx| {
+                                        PopupMenuItem::element(move |_, cx| {
+                                            v_flex()
+                                                .w(px(360.))
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .child(name.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .whitespace_normal()
+                                                        .child(full_path.clone()),
+                                                )
+                                        })
+                                        .checked(
+                                            selected_root.as_deref() == Some(root.root.as_path()),
+                                        )
+                                        .on_click(
+                                            move |_, _, cx| {
                                                 let _ = owner.update(cx, |this, cx| {
                                                     this.select_root(path.clone(), cx)
                                                 });
-                                            }),
+                                            },
+                                        ),
                                     );
                                 }
                                 menu

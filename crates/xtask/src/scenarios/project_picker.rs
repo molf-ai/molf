@@ -66,6 +66,11 @@ fn run(stage: &mut Stage) {
     stage.type_text("Renamed Session");
     stage.key("enter");
     stage.wait_until("F2 renames the session", SOON, |stage| stage.session_infos().first().is_some_and(|s| s.name == "Renamed Session"));
+    stage.key("f2");
+    stage.type_text("Discarded Session Name");
+    stage.key("escape");
+    let unchanged_name = stage.session_infos().first().is_some_and(|s| s.name == "Renamed Session");
+    stage.expect("Escape cancels the rename and preserves the saved name", unchanged_name);
     stage.key("left");
     stage.key("f2");
     stage.type_text("Renamed Project");
@@ -75,6 +80,16 @@ fn run(stage: &mut Stage) {
     stage.key("escape");
     stage.type_line("cd /tmp; echo picker-cwd-changed");
     stage.wait_until("cd changes cwd and preserves explicit home", SOON, |stage| stage.session_infos().first().is_some_and(|s| s.cwd.as_path() == std::path::Path::new("/tmp") && s.home.as_ref().is_some_and(|p| p.as_path() == root)));
+    stage.key("ctrl-shift-t");
+    stage.wait_until("new terminal inherits the active home and live cwd", SOON, |stage| {
+        let sessions = stage.session_infos();
+        sessions.len() == 2 && sessions.iter().all(|s| s.home.as_ref().is_some_and(|p| p.as_path() == root) && s.cwd.as_path() == std::path::Path::new("/tmp"))
+    });
+    stage.type_line("exit");
+    stage.wait_until("exiting the new shell removes only its session", SOON, |stage| {
+        let sessions = stage.session_infos();
+        sessions.len() == 1 && sessions[0].name == "Renamed Session" && sessions[0].lifecycle.is_running()
+    });
     stage.key("ctrl-shift-m");
     stage.type_text("No project");
     stage.shot("no-project-search");
@@ -97,6 +112,23 @@ fn run(stage: &mut Stage) {
     stage.key("delete");
     stage.settle(400);
     stage.shot("remove-project-confirmation");
+    stage.key("escape");
+    let retained = stage.session_infos().first().is_some_and(|s| s.home.as_ref().is_some_and(|p| p.as_path() == root));
+    stage.expect("cancelling project removal preserves its session home", retained);
+    stage.key("escape");
+    stage.type_line("echo project-removal-cancelled");
+    stage.wait_for_screen("cancelled removal returns keyboard input", 1, "project-removal-cancelled", SOON);
+    focus_projects(stage);
+    stage.key("ctrl-shift-t");
+    stage.wait_until("new terminal from a project row uses its root", SOON, |stage| {
+        let sessions = stage.session_infos();
+        sessions.len() == 2 && sessions.iter().any(|s| s.name != "Renamed Session" && s.home.as_ref().is_some_and(|p| p.as_path() == root) && s.cwd.as_path() == root)
+    });
+    stage.type_line("exit");
+    stage.wait_until("project-row terminal exits without ending the original", SOON, |stage| stage.session_infos().len() == 1);
+    focus_projects(stage);
+    stage.key("delete");
+    stage.settle(400);
     stage.key("enter");
     stage.wait_until("removing the project keeps its session running and free", SOON, |stage| {
         project_state(stage)["projects"].as_array().is_some_and(|p| p.is_empty())

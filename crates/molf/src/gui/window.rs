@@ -67,6 +67,8 @@ impl WindowView {
     pub fn new(id: WindowId, workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (dock, groups) = MolfSkin::dock_area(SharedString::from(format!("molf-window-{}", id.0)), window, cx);
 
+        workspace.update(cx, |ws, cx| ws.build_deferred_documents(id, window, cx));
+
         // The dock's build callbacks carry only the dock, and reading the dock
         // while it loads would panic — so the window says who it is first.
         cx.set_global(BuildingWindow(id));

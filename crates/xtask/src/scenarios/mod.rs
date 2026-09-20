@@ -18,6 +18,7 @@ mod config;
 mod settings_ui;
 mod keymap_ui;
 mod viewer_ui;
+mod viewer_restore;
 mod git_ui;
 mod git_diff;
 mod git_roots;
@@ -56,6 +57,7 @@ pub const ALL: &[Scenario] = &[
     settings_ui::SCENARIO,
     keymap_ui::SCENARIO,
     viewer_ui::SCENARIO,
+    viewer_restore::SCENARIO,
     git_ui::SCENARIO,
     git_diff::SCENARIO,
     git_roots::SCENARIO,

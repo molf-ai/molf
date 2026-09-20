@@ -752,7 +752,7 @@ impl Workspace {
                     if let Some(tab) = transfer {
                         ws.move_tab_now(tab, id, cx);
                     }
-                    ws.build_deferred_documents(id, cx);
+                    ws.finish_restoring_window(id, cx);
                     ws.retitle(cx);
                     // A window that exists is part of the layout from this
                     // moment, not from its first resize: a crash right after a
@@ -1538,23 +1538,22 @@ impl Workspace {
         let beside = self.windows.get(&window).and_then(|r| r.active_tab);
         let id = TabId(self.next_tab);
         self.next_tab += 1;
-        self.make_document_tab(id, address, window, cx);
+        self.make_document_tab(id, address, window, None, cx);
         let split = split.then_some(()).and(beside).map(|beside| SplitFrom { beside, placement: gpui_component::Placement::Right });
         self.place_tab(id, window, split, cx);
     }
 
     /// Builds the tab and its panel; the view itself needs a window, so it is
     /// made inside the window it is for.
-    fn make_document_tab(&mut self, id: TabId, address: TabAddress, window: WindowId, cx: &mut Context<Self>) {
-        let Some(handle) = self.windows.get(&window).and_then(|r| r.handle) else {
-            // The window is still being built (a restore): the tab is made
-            // once it exists.
+    fn make_document_tab(&mut self, id: TabId, address: TabAddress, window: WindowId, native: Option<&mut gpui::Window>, cx: &mut Context<Self>) {
+        let handle = self.windows.get(&window).and_then(|r| r.handle);
+        if native.is_none() && handle.is_none() {
             self.deferred_documents.push((id, address, window, 0));
             return;
-        };
+        }
         let workspace = cx.entity();
         let document = self.next_document_id();
-        let built = handle.update(cx, |_, win, cx| {
+        let build = |win: &mut gpui::Window, cx: &mut App| {
             let (content, focus) = match &address {
                 TabAddress::Settings => {
                     let view = cx.new(|cx| super::settings_tab::SettingsTab::new(workspace.clone(), win, cx));
@@ -1573,7 +1572,11 @@ impl Workspace {
                 }
             };
             (content, focus)
-        });
+        };
+        let built = match native {
+            Some(win) => Ok(build(win, cx)),
+            None => handle.unwrap().update(cx, |_, win, cx| build(win, cx)),
+        };
         let Ok((content, focus)) = built else { return };
         let any: AnyView = match &content {
             TabContent::Terminal(view) => view.clone().into(),
@@ -1592,18 +1595,22 @@ impl Workspace {
         self.tabs.insert(id, Tab { id, address, window: None, panel, content });
     }
 
-    /// Documents of a restored layout, made as soon as their window exists.
-    pub fn build_deferred_documents(&mut self, window: WindowId, cx: &mut Context<Self>) {
-        let active = self.windows.get_mut(&window).and_then(|record| record.restore_active.take());
+    /// The dock must find document panels by id while loading its saved tree.
+    pub fn build_deferred_documents(&mut self, window: WindowId, native: &mut gpui::Window, cx: &mut Context<Self>) {
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.deferred_documents).into_iter().partition(|(_, _, w, _)| *w == window);
         self.deferred_documents = rest;
         for (id, address, window, top_line) in mine {
-            self.make_document_tab(id, address, window, cx);
+            self.make_document_tab(id, address, window, Some(native), cx);
             if let Some(tab) = self.tabs.get(&id) {
                 if let TabContent::Document(view) = &tab.content { view.update(cx, |view, _| view.restore_line(top_line)); }
-                self.place_tab(id, window, None, cx);
+                self.tabs.get_mut(&id).unwrap().window = Some(window);
+                if let Some(record) = self.windows.get_mut(&window) { record.pending.push((id, None)); }
             }
         }
+    }
+
+    fn finish_restoring_window(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        let active = self.windows.get_mut(&window).and_then(|record| record.restore_active.take());
         // Creating documents activates each newly inserted tab. Restore the
         // saved choice only after all inserts and their dock callbacks finish.
         if let Some(tab) = active.filter(|id| self.tabs.get(id).is_some_and(|tab| tab.window == Some(window))) {

@@ -13,7 +13,7 @@ use gpui::{
     Subscription, Task, Window, div, point, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, ElementExt as _, Sizable as _,
     button::Button,
     h_flex,
     input::{Editor, EditorState, Position},
@@ -41,6 +41,8 @@ pub struct DocumentView {
     preview: Entity<TextViewState>,
     preview_pending: Option<markdown::Prepared>,
     preview_images: bool,
+    preview_scroll: gpui::ScrollHandle,
+    restored_preview_offset: Option<f32>,
     client: Option<Arc<Client>>,
     state: Option<DocumentState>,
     body: Option<Arc<DocumentBody>>,
@@ -110,6 +112,8 @@ impl DocumentView {
             preview,
             preview_pending: None,
             preview_images: false,
+            preview_scroll: gpui::ScrollHandle::new(),
+            restored_preview_offset: None,
             client: None,
             state: None,
             body: None,
@@ -232,6 +236,13 @@ impl DocumentView {
             .map(|r| r.start as u32)
             .unwrap_or(self.restored_line)
     }
+    pub fn preview_offset(&self) -> f32 {
+        self.restored_preview_offset.unwrap_or_else(|| -f32::from(self.preview_scroll.offset().y))
+    }
+    pub fn restore_preview_offset(&mut self, offset: Option<f32>) {
+        self.restored_preview_offset = offset.filter(|offset| offset.is_finite() && *offset >= 0.);
+    }
+
     pub fn restore_line(&mut self, line: u32) {
         self.restored_line = line;
     }
@@ -716,13 +727,40 @@ impl Render for DocumentView {
             })
             .child(div().flex_1().min_h_0().child(if preview_mode {
                 let owner = cx.weak_entity();
-                TextView::new(&self.preview)
+                let restore = self.restored_preview_offset.is_some();
+                let scroll = self.preview_scroll.clone();
+                let restore_owner = owner.clone();
+                div().id("markdown-scroll").size_full().overflow_y_scroll()
+                    .track_scroll(&self.preview_scroll)
+                    .on_prepaint(move |_, window, _| {
+                        // TextView parses asynchronously. An empty first layout
+                        // clamps offsets to zero, so wait for scrollable content.
+                        if restore && scroll.max_offset().y > px(0.) {
+                            let owner = restore_owner.clone();
+                            window.on_next_frame(move |_, cx| {
+                                let _ = owner.update(cx, |this, cx| {
+                                    if let Some(offset) = this.restored_preview_offset.take() {
+                                        this.preview_scroll.set_offset(point(px(0.), px(-offset)));
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                    })
+                    .on_scroll_wheel(cx.listener(|this, _, window, _| {
+                        this.restored_preview_offset = None;
+                        let workspace = this.workspace.downgrade();
+                        window.on_next_frame(move |_, cx| {
+                            let _ = workspace.update(cx, |ws, cx| ws.save(cx));
+                        });
+                    }))
+                    .child(TextView::new(&self.preview)
                     .selectable(true)
-                    .scrollable(true)
+                    .scrollable(false)
                     .text_size(px(settings.font_size * self.zoom))
                     .on_link_click(move |url, _, _, cx| {
                         let _ = owner.update(cx, |this, cx| this.follow_link(url, cx));
-                    })
+                    }))
                     .into_any_element()
             } else {
                 Editor::new(&self.editor)

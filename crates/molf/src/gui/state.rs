@@ -78,6 +78,9 @@ pub struct TabState {
     /// by position, re-found by content after a reload when it can be.
     #[serde(default)]
     pub top_line: u32,
+    /// Preview has a separate layout from source lines (V10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_offset: Option<f32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -161,7 +164,7 @@ mod tests {
             windows: vec![WindowState {
                 id: 1,
                 tabs: vec![
-                    TabState { id: TabId(1), address: TabAddress::Terminal { session: SessionId(77) }, top_line: 0 },
+                    TabState { id: TabId(1), address: TabAddress::Terminal { session: SessionId(77) }, top_line: 0, preview_offset: None },
                     TabState {
                         id: TabId(2),
                         address: TabAddress::File {
@@ -171,6 +174,7 @@ mod tests {
                             language: None,
                         },
                         top_line: 40,
+                        preview_offset: Some(280.),
                     },
                 ],
                 active: Some(TabId(2)),

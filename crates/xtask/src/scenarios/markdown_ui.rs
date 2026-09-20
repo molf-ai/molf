@@ -114,10 +114,42 @@ fn run(stage: &mut Stage) {
                 .is_some_and(|s| s.contains("Relative navigation succeeded."))
         },
     );
+    let long = (0..150).map(|line| format!("Paragraph {line}: reading position survives relaunch.\n\n")).collect::<String>();
+    stage.expect("write a long preview", fs::write(fixture.join("zznext.md"), long).is_ok());
+    stage.settle(900);
+    if let Some(frame) = stage.geometry(&window) {
+        stage.wheel((frame.x + 650, frame.y + 450), 12);
+    }
+    stage.wait_until("preview scroll is saved independently of source", SOON, |stage| preview_offset(stage) > 300.);
+    stage.settle(300);
+    let saved_offset = preview_offset(stage);
+    stage.shot("scrolled-preview");
+    stage.key("ctrl-shift-q");
+    stage.wait_exit(app, SOON);
+    let restored = stage.launch("restored-preview", &[]);
+    let restored_window = stage.window_of(restored, Duration::from_secs(30));
+    stage.focus(&restored_window);
+    stage.settle(1200);
+    stage.shot("restored-preview-position");
+    if let Some(frame) = stage.geometry(&restored_window) {
+        stage.wheel((frame.x + 650, frame.y + 450), -1);
+    }
+    stage.wait_until("restored viewport scrolls from the saved position", SOON, |stage| {
+        let offset = preview_offset(stage);
+        offset > 0. && offset < saved_offset && saved_offset - offset < 150.
+    });
     stage.key("ctrl-shift-w");
     stage.settle(500);
     stage.key("ctrl-shift-w");
     stage.settle(500);
     stage.type_line("printf 'markdown-%s\\n' closed");
     stage.wait_for_screen("close returns input to shell", 1, "markdown-closed", SOON);
+}
+
+fn preview_offset(stage: &Stage) -> f64 {
+    let state: serde_json::Value = fs::read(stage.dirs().state.join("windows.json")).ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    state["windows"][0]["tabs"].as_array().and_then(|tabs| tabs.iter()
+        .find(|tab| tab["path"].as_str() == Some("zznext.md")))
+        .and_then(|tab| tab["preview_offset"].as_f64()).unwrap_or(0.)
 }

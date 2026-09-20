@@ -187,7 +187,7 @@ pub struct Workspace {
     /// finds its viewer and a late one finds nobody (V3).
     pub documents: HashMap<u64, WeakEntity<super::viewer::DocumentView>>,
     next_document: u64,
-    deferred_documents: Vec<(TabId, TabAddress, WindowId, u32)>,
+    deferred_documents: Vec<(TabId, TabAddress, WindowId, u32, Option<f32>)>,
     pub keymap: molf_keymap::Keymap,
     pub daemon_settings: Option<molf_proto::DaemonSettingsSnapshot>,
     saved: Option<WindowsState>,
@@ -570,7 +570,16 @@ impl Workspace {
                         .tabs
                         .values()
                         .filter(|tab| tab.window == Some(*id))
-                        .map(|tab| TabState { id: tab.id, address: tab.address.clone(), top_line: match &tab.content { TabContent::Document(view) => view.read(cx).top_line(cx), _ => 0 } })
+                        .map(|tab| {
+                            let (top_line, preview_offset) = match &tab.content {
+                                TabContent::Document(view) => {
+                                    let view = view.read(cx);
+                                    (view.top_line(cx), Some(view.preview_offset()))
+                                }
+                                _ => (0, None),
+                            };
+                            TabState { id: tab.id, address: tab.address.clone(), top_line, preview_offset }
+                        })
                         .collect(),
                     active: record.active_tab,
                     git: record.git.clone(),
@@ -617,7 +626,7 @@ impl Workspace {
                         // is read again from the daemon, and a file that is
                         // gone shows as missing rather than vanishing (V10).
                         other => {
-                            self.deferred_documents.push((tab.id, other, id, tab.top_line));
+                            self.deferred_documents.push((tab.id, other, id, tab.top_line, tab.preview_offset));
                             continue;
                         }
                     };
@@ -628,7 +637,7 @@ impl Workspace {
                     self.windows.get_mut(&id).expect("just inserted").pending.push((tab.id, None));
                 }
                 let active = window.active.filter(|tab| self.tabs.contains_key(tab)
-                    || self.deferred_documents.iter().any(|(pending, _, owner, _)| pending == tab && *owner == id));
+                    || self.deferred_documents.iter().any(|(pending, _, owner, _, _)| pending == tab && *owner == id));
                 let record = self.windows.get_mut(&id).expect("just inserted");
                 record.active_tab = active;
                 record.restore_active = active;
@@ -1548,7 +1557,7 @@ impl Workspace {
     fn make_document_tab(&mut self, id: TabId, address: TabAddress, window: WindowId, native: Option<&mut gpui::Window>, cx: &mut Context<Self>) {
         let handle = self.windows.get(&window).and_then(|r| r.handle);
         if native.is_none() && handle.is_none() {
-            self.deferred_documents.push((id, address, window, 0));
+            self.deferred_documents.push((id, address, window, 0, None));
             return;
         }
         let workspace = cx.entity();
@@ -1597,12 +1606,12 @@ impl Workspace {
 
     /// The dock must find document panels by id while loading its saved tree.
     pub fn build_deferred_documents(&mut self, window: WindowId, native: &mut gpui::Window, cx: &mut Context<Self>) {
-        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.deferred_documents).into_iter().partition(|(_, _, w, _)| *w == window);
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.deferred_documents).into_iter().partition(|(_, _, w, _, _)| *w == window);
         self.deferred_documents = rest;
-        for (id, address, window, top_line) in mine {
+        for (id, address, window, top_line, preview_offset) in mine {
             self.make_document_tab(id, address, window, Some(native), cx);
             if let Some(tab) = self.tabs.get(&id) {
-                if let TabContent::Document(view) = &tab.content { view.update(cx, |view, _| view.restore_line(top_line)); }
+                if let TabContent::Document(view) = &tab.content { view.update(cx, |view, _| { view.restore_line(top_line); view.restore_preview_offset(preview_offset); }); }
                 self.tabs.get_mut(&id).unwrap().window = Some(window);
                 if let Some(record) = self.windows.get_mut(&window) { record.pending.push((id, None)); }
             }

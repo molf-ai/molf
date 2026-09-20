@@ -10,6 +10,7 @@
 mod planned;
 mod drag;
 mod dnd;
+mod keys;
 mod project_picker;
 mod agent;
 mod selftest;
@@ -73,7 +74,7 @@ pub const ALL: &[Scenario] = &[
     planned::TRAFFIC,
     planned::MEASURE,
     terminal::SCENARIO,
-    planned::KEYS,
+    keys::SCENARIO,
     planned::VIEWING,
     planned::SETTINGS,
     selftest::SCENARIO,

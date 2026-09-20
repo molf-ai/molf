@@ -76,8 +76,11 @@ impl BasePanel for TabPanel {
 
     /// The dock is mid-update when it says so; the workspace hears it a tick
     /// later, when nothing is leased.
-    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
-        if !active {
+    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Each split has a selected tab. Selecting a replacement in the
+        // source split must not overwrite the window's keyboard-active tab.
+        // Focus-in (including the initial render) reports the destination.
+        if !active || !self.focus.contains_focused(window, cx) {
             return;
         }
         self.report_active(cx);

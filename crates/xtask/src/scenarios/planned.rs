@@ -71,23 +71,6 @@ pub const MEASURE: Scenario = planned(
     ],
 );
 
-pub const KEYS: Scenario = planned(
-    "keys",
-    "new",
-    "keyboard parity: scenario 5 of windowing.md without the mouse",
-    "windowing.md acceptance 5–7, keymap.md acceptance 8",
-    &[
-        "launch in /tmp; start `top`",
-        "ctrl-shift-d → a second pane; ctrl-shift-left → focus back in the first",
-        "ctrl-shift-alt-right → the `top` tab moves to the right pane, still running → screenshot",
-        "ctrl-shift-n → the tab gets a window `molf — 2` → screenshot",
-        "the command palette (ctrl-shift-p), `move tab to window`, enter → the tab is back and window 2 closed → screenshot",
-        "ctrl-pagedown / ctrl-pageup walk the strip in a circle; alt-3 selects the third; ctrl-shift-pagedown moves a tab",
-        "three panes 2×1+1: ctrl-shift-right from the lower left goes to the right pane, not the upper left (geometry, W24)",
-        "after every step `molf list` shows the same ordinals, all running",
-    ],
-);
-
 pub const VIEWING: Scenario = planned(
     "viewing",
     "new",

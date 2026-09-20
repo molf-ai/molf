@@ -307,9 +307,22 @@ impl WindowView {
         self.drag_session = Some(event.drag(cx).session);
     }
 
-    fn on_drop_inside(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.drag_panel = None;
+    fn on_drop_inside(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.button != MouseButton::Left { return; }
+        let panel = self.drag_panel.take();
         self.drag_session = None;
+        if let Some(panel) = panel {
+            let dock = self.dock.downgrade();
+            // Capture runs even when a tab strip or edge target consumes the
+            // drop. Focus only after that target has finished moving the panel.
+            window.defer(cx, move |window, cx| {
+                if let Some(dock) = dock.upgrade() {
+                    if let Some(panel) = dock.read(cx).panel(panel) {
+                        window.focus(&panel.focus_handle(cx), cx);
+                    }
+                }
+            });
+        }
     }
 
     /// Released outside the window root, which is the window itself (W22).
@@ -880,7 +893,7 @@ impl Render for WindowView {
             .on_action(cx.listener(Self::on_select_mode))
             .on_drag_move(cx.listener(Self::on_drag_move))
             .on_drag_move(cx.listener(Self::on_session_drag_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_drop_inside))
+            .capture_any_mouse_up(cx.listener(Self::on_drop_inside))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_drop_outside))
             .child(title_bar)
             .child(div().relative().flex_1().min_h_0().overflow_hidden().child(self.dock.clone()))

@@ -19,21 +19,6 @@ const fn planned(
     Scenario { name, source, checks, spec, plan, run: None, needs_app: true }
 }
 
-pub const DND: Scenario = planned(
-    "dnd",
-    "assembly/spike/scripts/dnd.sh",
-    "a panel by its header into another dock; a tab onto a pane's edge",
-    "windowing.md (docks, drop zones)",
-    &[
-        "launch in /tmp; ctrl-shift-b opens the projects panel in the left dock",
-        "drag the panel's header into the right band, screenshot of the hover → the panel is in the right dock",
-        "the move is written to `settings.json`/`windows.json`, comments of an existing file intact",
-        "ctrl-shift-t; drag the second tab onto the bottom edge of the pane, screenshot of the hover → split down",
-        "drag the first tab into the lower pane's strip → it joins that strip",
-        "`molf list` unchanged throughout → final screenshot",
-    ],
-);
-
 pub const LIST: Scenario = planned(
     "list",
     "assembly/spike/scripts/list.sh",

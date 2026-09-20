@@ -9,6 +9,7 @@
 
 mod planned;
 mod drag;
+mod dnd;
 mod project_picker;
 mod agent;
 mod selftest;
@@ -51,7 +52,7 @@ pub struct Scenario {
 pub const ALL: &[Scenario] = &[
     smoke::SCENARIO,
     drag::SCENARIO,
-    planned::DND,
+    dnd::SCENARIO,
     planned::LIST,
     project_picker::SCENARIO,
     agent::SCENARIO,

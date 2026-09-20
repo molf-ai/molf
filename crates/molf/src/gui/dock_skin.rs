@@ -99,7 +99,7 @@ impl MolfSkin {
         let recorded = bounds.clone();
         let area = cx.new(|cx: &mut Context<DockArea>| {
             let library = DockSkin::new(cx);
-            let tabs = Rc::new(MolfTabs { library: library.tab_group_renderer(), bounds: recorded, dock: cx.weak_entity() });
+            let tabs = Rc::new(MolfTabs { library: library.tab_group_renderer(), bounds: recorded });
             DockArea::new(id, Some(1), window, cx).with_renderer(Rc::new(MolfSkin { library, tabs }))
         });
         (area, bounds)
@@ -137,7 +137,6 @@ impl DockAreaRenderer for MolfSkin {
 }
 
 struct MolfTabs {
-    dock: gpui::WeakEntity<DockArea>,
     library: Rc<dyn TabGroupRenderer>,
     bounds: GroupBounds,
 }
@@ -229,9 +228,8 @@ impl TabGroupRenderer for MolfTabs {
                 })
                 .when(group.is_droppable(), |strip| {
                     let group = group.clone();
-                    let dock = self.dock.clone();
                     strip.on_drop(move |drag: &DragPanel, window, cx| {
-                        drop_and_focus(&group, &dock, drag, None, window, cx);
+                        group.drop_panel(drag.clone(), None, true, window, cx);
                     })
                 })
                 .into_any_element();
@@ -332,9 +330,8 @@ impl TabGroupRenderer for MolfTabs {
                 // Dropping a tab on a tab puts it before that tab (W5).
                 .when(group.is_droppable(), |tab| {
                     let group = group.clone();
-                    let dock = self.dock.clone();
                     tab.drag_over::<DragPanel>(move |style, _, _, _| style.bg(hover)).on_drop(move |drag: &DragPanel, window, cx| {
-                        drop_and_focus(&group, &dock, drag, Some(ix), window, cx);
+                        group.drop_panel(drag.clone(), Some(ix), true, window, cx);
                     })
                 })
         });
@@ -343,8 +340,7 @@ impl TabGroupRenderer for MolfTabs {
         let strip = if group.is_droppable() {
             let group = group.clone();
             // Dropped past the last tab: appended.
-            let dock = self.dock.clone();
-            strip.on_drop(move |drag: &DragPanel, window, cx| drop_and_focus(&group, &dock, drag, None, window, cx))
+            strip.on_drop(move |drag: &DragPanel, window, cx| group.drop_panel(drag.clone(), None, true, window, cx))
         } else {
             strip
         };
@@ -389,18 +385,4 @@ impl TabGroupRenderer for MolfTabs {
             )
             .into_any_element()
     }
-}
-
-/// Selecting a dropped tab does not itself move keyboard focus. The root's
-/// mouse-up handler may not run when the drop target consumes the event.
-fn drop_and_focus(group: &TabGroupContext, dock: &gpui::WeakEntity<DockArea>, drag: &DragPanel, ix: Option<usize>, window: &mut Window, cx: &mut App) {
-    group.drop_panel(drag.clone(), ix, true, window, cx);
-    let (dock, id) = (dock.clone(), drag.panel());
-    window.defer(cx, move |window, cx| {
-        if let Some(dock) = dock.upgrade() {
-            if let Some(panel) = dock.read(cx).panel(id) {
-                window.focus(&panel.focus_handle(cx), cx);
-            }
-        }
-    });
 }

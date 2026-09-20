@@ -33,10 +33,22 @@ fn run(stage: &mut Stage) {
     let window = stage.window_of(app, Duration::from_secs(30));
     stage.focus(&window);
     stage.settle(1500);
-    if let Some(frame) = stage.geometry(&window) {
-        stage.click((frame.x + 320, frame.y + 48), 1);
-    }
-    stage.settle(400);
+    stage.wait_until("saved first diff is active", SOON, |stage| {
+        fs::read(stage.dirs().state.join("windows.json")).ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .is_some_and(|saved| saved["windows"][0]["active"] == 1)
+    });
+    stage.key("ctrl-shift-q");
+    stage.wait_exit(app, SOON);
+    let app = stage.launch("restored-diff-app", &[]);
+    let window = stage.window_of(app, Duration::from_secs(30));
+    stage.focus(&window);
+    stage.settle(1200);
+    stage.wait_until("relaunch keeps the first diff active", SOON, |stage| {
+        fs::read(stage.dirs().state.join("windows.json")).ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .is_some_and(|saved| saved["windows"][0]["active"] == 1)
+    });
     stage.key("ctrl-a");
     stage.key("ctrl-c");
     stage.wait_until("staged rename diff is readable", SOON, |stage| stage.clipboard().is_some_and(|text| text.contains("reviewed rename")));

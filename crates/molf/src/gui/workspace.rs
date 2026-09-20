@@ -138,6 +138,7 @@ pub struct WindowRecord {
     pub bounds: [f32; 4],
     pub dock_state: Option<serde_json::Value>,
     pub active_tab: Option<TabId>,
+    restore_active: Option<TabId>,
     pub git: GitPanelState,
     pub git_context: Option<u32>,
     pub files: FilesPanelState,
@@ -626,7 +627,11 @@ impl Workspace {
                     self.make_terminal_tab(tab.id, session, Some(id), cx);
                     self.windows.get_mut(&id).expect("just inserted").pending.push((tab.id, None));
                 }
-                self.windows.get_mut(&id).expect("just inserted").active_tab = window.active.filter(|t| self.tabs.contains_key(t));
+                let active = window.active.filter(|tab| self.tabs.contains_key(tab)
+                    || self.deferred_documents.iter().any(|(pending, _, owner, _)| pending == tab && *owner == id));
+                let record = self.windows.get_mut(&id).expect("just inserted");
+                record.active_tab = active;
+                record.restore_active = active;
                 self.open_window(id, cx);
                 opened = true;
             }
@@ -688,6 +693,7 @@ impl Workspace {
             bounds,
             dock_state: None,
             active_tab: None,
+            restore_active: None,
             git: Default::default(),
             git_context: None,
             files: Default::default(),
@@ -1588,6 +1594,7 @@ impl Workspace {
 
     /// Documents of a restored layout, made as soon as their window exists.
     pub fn build_deferred_documents(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        let active = self.windows.get_mut(&window).and_then(|record| record.restore_active.take());
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.deferred_documents).into_iter().partition(|(_, _, w, _)| *w == window);
         self.deferred_documents = rest;
         for (id, address, window, top_line) in mine {
@@ -1597,5 +1604,11 @@ impl Workspace {
                 self.place_tab(id, window, None, cx);
             }
         }
+        // Creating documents activates each newly inserted tab. Restore the
+        // saved choice only after all inserts and their dock callbacks finish.
+        if let Some(tab) = active.filter(|id| self.tabs.get(id).is_some_and(|tab| tab.window == Some(window))) {
+            self.activate_tab(tab, cx);
+        }
+
     }
 }

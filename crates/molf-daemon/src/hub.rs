@@ -353,7 +353,7 @@ impl Hub {
     /// Brings back what the last daemon knew (ST11): the projects, and every
     /// session as a record. A session that had a process gets a clean shell in
     /// its folder — without the output and without the agent that were there
-    /// (D62). One that had exited or was stopped stays that way until Restart.
+    /// (D62). Stopped records wait for Restart; legacy Exited records are discarded (D68).
     fn restore(self: &Arc<Self>) {
         let document = match molf_model::persist::load::<DaemonState>(&self.dirs.daemon_state_file()) {
             Loaded::Ok(document) => document,
@@ -374,6 +374,10 @@ impl Hub {
                 .map(|p| Project { root: p.root, name: p.name, color: p.color })
                 .collect();
             for saved in document.sessions {
+                // Old state files may predate D68's removal on natural exit.
+                if matches!(saved.lifecycle, SavedLifecycle::Exited { .. }) {
+                    continue;
+                }
                 let id = SessionId(saved.id);
                 if state.sessions.contains_key(&id) {
                     continue;
@@ -488,9 +492,15 @@ impl Hub {
         match self.start_process(&entry, cwd, request.program, request.args, None) {
             Ok(()) => {
                 let mut state = self.state.lock().unwrap();
-                state.order.push(entry.id);
                 let info = entry.info();
-                Self::broadcast(&state, Update::SessionAdded { session: info.clone() });
+                if matches!(info.lifecycle, Lifecycle::Exited { .. }) {
+                    // The reader can finish before spawn publishes the entry.
+                    // Return the launch outcome without resurrecting its row.
+                    state.sessions.remove(&entry.id);
+                } else {
+                    state.order.push(entry.id);
+                    Self::broadcast(&state, Update::SessionAdded { session: info.clone() });
+                }
                 self.save(&state);
                 drop(state);
                 self.arm_elsewhere(&entry);
@@ -705,6 +715,12 @@ impl Hub {
             Event::Pwd(Some(path)) => self.cwd_reported(&entry, path),
             Event::Pwd(None) | Event::Notification { .. } => {}
             Event::Exited(code) => {
+                let mut state = self.state.lock().unwrap();
+                // Shutdown deliberately persists Stopped metadata. Its SIGHUP
+                // is not a natural shell exit and must not erase that record.
+                if state.shutting_down || !state.sessions.contains_key(&id) {
+                    return;
+                }
                 {
                     let mut meta = entry.meta.lock().unwrap();
                     meta.lifecycle = Lifecycle::Exited { code };
@@ -712,13 +728,15 @@ impl Hub {
                     meta.agent_run = None;
                     meta.mouse = false;
                 }
-                entry.dirty.store(true, Ordering::Release);
-                self.request_pump();
-                let state = self.state.lock().unwrap();
-                Self::broadcast(&state, Update::SessionExited { session: id, incarnation, code });
-                Self::broadcast(&state, Update::SessionChanged { session: entry.info() });
-                self.save(&state);
+                if state.order.contains(&id) {
+                    state.sessions.remove(&id);
+                    state.order.retain(|other| *other != id);
+                    Self::broadcast(&state, Update::SessionExited { session: id, incarnation, code });
+                    Self::broadcast(&state, Update::SessionRemoved { session: id });
+                    self.save(&state);
+                }
                 drop(state);
+                entry.wake_watchers();
                 self.consider_idle_exit();
             }
         }
@@ -1208,8 +1226,7 @@ impl Hub {
     // ------------------------------------------------------------ the end
 
     /// Leaves when there is nothing to keep alive: no living pty, no client,
-    /// no accepted work (DM4). Output of exited sessions is not a living pty
-    /// and goes with the daemon (D62).
+    /// no accepted work (DM4). Naturally exited sessions are already gone (D68).
     pub fn consider_idle_exit(self: &Arc<Self>) {
         let hub = Arc::downgrade(self);
         self.clock.after(self.config().idle_exit, move || {

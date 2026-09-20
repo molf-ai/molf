@@ -68,54 +68,54 @@ fn input_for_a_process_that_is_no_longer_there_is_rejected_by_name() {
 }
 
 #[test]
-fn a_program_that_exits_at_once_is_an_exited_session_not_a_lost_one() {
+fn a_program_that_exits_at_once_leaves_no_session_to_restore() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::SubscribeSessions);
-    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "exit 3"]);
-    assert!(until(|| {
-        let CallResult::Sessions { sessions, .. } = peer.call(Call::ListSessions) else { return false };
-        sessions.iter().any(|s| s.id == session.id && s.lifecycle == Lifecycle::Exited { code: 3 })
-    }));
+    for _ in 0..20 {
+        let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "exit 3"]);
+        assert!(until(|| daemon.hub.get(session.id).is_none()));
+    }
+    let CallResult::Sessions { sessions, .. } = peer.call(Call::ListSessions) else { panic!() };
+    assert!(sessions.is_empty());
+    daemon.hub.flush();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(daemon.dirs.daemon_state_file()).unwrap()).unwrap();
+    assert!(saved["sessions"].as_array().unwrap().is_empty());
 }
 
 #[test]
-fn restart_keeps_the_old_output_above_a_rule_and_starts_clean() {
+fn natural_exit_removes_the_session_and_rejects_restart() {
     let daemon = start();
     let peer = connect(&daemon);
-    // Leaves mouse reporting on and then dies: exactly what must not leak
-    // into the shell that comes next (ST4).
-    let session = peer.spawn_program(
-        std::path::Path::new("/tmp"),
-        Some("/bin/sh"),
-        &["-c", "printf 'before-the-restart\\n\\033[?1000h'; exit 0"],
-    );
+    peer.call(Call::SubscribeSessions);
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
     let mut replica = peer.attach(session.id);
-    assert!(peer.wait_for_text(session.id, &mut replica, "before-the-restart"));
-    assert!(until(|| daemon.hub.get(session.id).is_some_and(|e| !e.has_process())));
+    peer.type_line(&session, "echo before-exit");
+    assert!(peer.wait_for_text(session.id, &mut replica, "before-exit"));
+    peer.type_line(&session, "exit 7");
+    assert_eq!(peer.wait_for(|u| match u {
+        Update::SessionExited { session: id, code, .. } if *id == session.id => Some(*code),
+        _ => None,
+    }), Some(7));
+    assert_eq!(peer.wait_for(|u| match u {
+        Update::SessionRemoved { session: id } if *id == session.id => Some(*id),
+        _ => None,
+    }), Some(session.id));
+    assert!(daemon.hub.get(session.id).is_none());
+    assert_eq!(peer.error(Call::RestartSession { session: session.id, expected_incarnation: 1, cwd: None }).code, ErrorCode::NoSuchSession);
+    daemon.hub.flush();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(daemon.dirs.daemon_state_file()).unwrap()).unwrap();
+    assert!(saved["sessions"].as_array().unwrap().is_empty());
+}
 
-    // A restart aimed at a process that is not the one there is refused.
-    let stale = peer.error(Call::RestartSession { session: session.id, expected_incarnation: 9, cwd: None });
-    assert_eq!(stale.code, ErrorCode::StaleIncarnation);
-
-    let CallResult::Spawned { session: restarted } =
-        peer.call(Call::RestartSession { session: session.id, expected_incarnation: 1, cwd: None })
-    else {
-        panic!("restart refused")
-    };
-    assert_eq!(restarted.id, session.id, "the same session");
-    assert_eq!(restarted.incarnation, 2, "another process");
-    assert!(restarted.lifecycle.is_running());
-
-    let mut replica = peer.attach(session.id);
-    peer.type_line(&restarted, "echo after-the-restart");
-    assert!(peer.wait_for_text(session.id, &mut replica, "after-the-restart"));
-    let text = text_of(&replica);
-    let (old, new) = (text.find("before-the-restart").expect("old output kept"), text.find("after-the-restart").unwrap());
-    assert!(old < new);
-    assert!(text[old..new].contains('─'), "a rule between the runs:\n{text}");
-    let live = daemon.hub.get(session.id).unwrap().live().unwrap();
-    assert!(!live.mouse_reporting(), "modes of the dead process are gone");
+#[test]
+fn natural_exit_without_any_gui_also_removes_the_session() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "sleep 0.2; exit"]);
+    drop(peer);
+    assert!(until(|| daemon.hub.get(session.id).is_none()));
+    assert!(daemon.hub.snapshot().0.is_empty());
 }
 
 #[test]
@@ -219,4 +219,30 @@ fn json_and_msgpack_clients_see_the_same_daemon() {
     let CallResult::Sessions { sessions, .. } = plain.call(Call::ListSessions) else { panic!() };
     assert_eq!(sessions[0].id, session.id);
     assert_eq!(packed.client.hello.run, plain.client.hello.run);
+}
+
+#[test]
+fn legacy_exited_records_are_discarded_but_stopped_sessions_can_restart() {
+    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").unwrap();
+    let path = temp.path().join("state/daemon/state.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let saved = serde_json::json!({
+        "version": 1,
+        "sessions": [
+            { "id": 101, "cwd": "/tmp", "lifecycle": { "state": "exited", "code": 0 } },
+            { "id": 102, "cwd": "/tmp", "lifecycle": { "state": "stopped" } }
+        ]
+    });
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let daemon = start_in(temp);
+    let peer = connect(&daemon);
+    let CallResult::Sessions { sessions, .. } = peer.call(Call::ListSessions) else { panic!() };
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id, SessionId(102));
+    assert_eq!(sessions[0].lifecycle, Lifecycle::Stopped);
+    let CallResult::Spawned { session } = peer.call(Call::RestartSession {
+        session: sessions[0].id, expected_incarnation: sessions[0].incarnation, cwd: None,
+    }) else { panic!("stopped session could not restart") };
+    assert!(session.lifecycle.is_running());
+    assert_eq!(session.incarnation, sessions[0].incarnation + 1);
 }

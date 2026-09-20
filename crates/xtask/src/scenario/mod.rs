@@ -321,6 +321,20 @@ impl Stage {
     pub fn launch(&mut self, name: &str, args: &[&str]) -> AppId {
         let mut command = Command::new(&self.binary);
         command.args(args).args(self.dirs.as_args());
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("MOLF_TRACE_TEST").is_some() {
+            use std::os::unix::process::CommandExt;
+            // Only explicitly opted-in fixture processes permit a sibling
+            // profiler under Yama. The application itself never enables this.
+            unsafe {
+                command.pre_exec(|| {
+                    if libc::prctl(libc::PR_SET_PTRACER, libc::PR_SET_PTRACER_ANY, 0, 0, 0) == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
         self.start(name, command)
     }
 

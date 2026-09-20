@@ -234,7 +234,12 @@ impl WindowView {
     /// reaches its handler (D23).
     pub fn focus_after_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.projects_panel(cx) {
-            Some(panel) if self.panel_is_open(PanelKind::Projects, cx) => panel.update(cx, |panel, cx| panel.focus_list(window, cx)),
+            Some(panel) if self.panel_is_open(PanelKind::Projects, cx) => {
+                // An open dock can have Files or Git selected. Focusing its
+                // hidden Projects tab would leave no rendered keyboard target.
+                self.reveal(PanelKind::Projects, window, cx);
+                panel.update(cx, |panel, cx| panel.focus_list(window, cx));
+            }
             _ => window.focus(&self.focus, cx),
         }
     }

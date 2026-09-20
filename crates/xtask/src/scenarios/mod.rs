@@ -24,6 +24,7 @@ mod git_diff;
 mod git_roots;
 mod git_drafts;
 mod markdown_ui;
+mod markdown_load;
 
 use crate::scenario::Stage;
 
@@ -63,6 +64,7 @@ pub const ALL: &[Scenario] = &[
     git_roots::SCENARIO,
     git_drafts::SCENARIO,
     markdown_ui::SCENARIO,
+    markdown_load::SCENARIO,
     planned::TRAFFIC,
     planned::MEASURE,
     terminal::SCENARIO,

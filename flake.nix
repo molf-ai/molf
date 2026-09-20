@@ -27,7 +27,7 @@
         ];
       in {
         devShells.default = pkgs.mkShell {
-          packages = tools ++ gpuiLibs;
+          packages = tools ++ gpuiLibs ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.gdb ];
           env = {
             # No RUST_BACKTRACE here on purpose (A16): it multiplies the cost
             # of every error on a hot path by sixteen.

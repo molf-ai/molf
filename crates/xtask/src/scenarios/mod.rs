@@ -12,7 +12,14 @@ mod selftest;
 mod smoke;
 mod terminal;
 mod window;
+mod ownership;
+mod commands;
+mod config;
+mod settings_ui;
+mod keymap_ui;
+mod viewer_ui;
 mod git_ui;
+mod markdown_ui;
 
 use crate::scenario::Stage;
 
@@ -40,7 +47,14 @@ pub const ALL: &[Scenario] = &[
     planned::LIST,
     planned::AGENT,
     window::SCENARIO,
+    ownership::SCENARIO,
+    commands::SCENARIO,
+    config::SCENARIO,
+    settings_ui::SCENARIO,
+    keymap_ui::SCENARIO,
+    viewer_ui::SCENARIO,
     git_ui::SCENARIO,
+    markdown_ui::SCENARIO,
     planned::TRAFFIC,
     planned::MEASURE,
     terminal::SCENARIO,

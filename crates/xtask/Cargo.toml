@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+serde_json.workspace = true
 # Process groups and signals: whatever a task starts must die with it (TS3).
 libc.workspace = true
 # A scenario reads a session's screen the way any observer does (DM10): over

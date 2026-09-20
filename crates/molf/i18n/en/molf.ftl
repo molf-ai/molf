@@ -105,6 +105,7 @@ cmd-viewer-show-preview = Show preview
 cmd-viewer-show-source = Show source
 cmd-workspace-activate-tab = Go to tab { $n }
 cmd-workspace-close-tab = Close tab
+cmd-workspace-cancel-drag = Cancel drag
 cmd-workspace-close-window = Close window
 cmd-workspace-command-palette = Command palette
 cmd-workspace-detach-tab = Open tab in new window

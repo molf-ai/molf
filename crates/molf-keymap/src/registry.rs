@@ -255,6 +255,7 @@ commands! {
         NewTerminal () => "cmd-workspace-new-terminal";
         CloseWindow () => "cmd-workspace-close-window";
         CloseTab () => "cmd-workspace-close-tab";
+        CancelDrag () in "Dragging", hidden => "cmd-workspace-cancel-drag";
         SplitRight () => "cmd-workspace-split-right";
         SplitDown () => "cmd-workspace-split-down";
         /// Take the active tab into a new window; from a window with one tab,

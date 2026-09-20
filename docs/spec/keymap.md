@@ -89,6 +89,7 @@ GPUI матчит биндинги раньше обработчика клав�
 
 | контекст | где |
 |---|---|
+| `Dragging` | временный фокус окна при перетаскивании вкладки или строки сессии (D76) |
 | `Terminal` | сетка терминала под фокусом |
 | `SearchBar` | поле поиска над терминалом (T8) |
 | `ProjectsList` | курсор в списке проектов (P18) |
@@ -112,6 +113,7 @@ GPUI матчит биндинги раньше обработчика клав�
 
 | контекст | клавиша | команда |
 |---|---|---|
+| `Dragging` | `escape` | `workspace::CancelDrag` — отмена жеста и возврат прежнего фокуса (D76) |
 | `Terminal` | `tab`, `shift-tab`, `ctrl-c` | `terminal::SendKeystroke` с той же клавишей — библиотека вешает их на корень окна, терминалу они нужны байтами |
 | `Terminal` | `shift-pageup` / `shift-pagedown` † | `terminal::ScrollPageUp` / `ScrollPageDown` |
 | `Terminal` | `shift-home` / `shift-end` † | `terminal::ScrollToTop` / `ScrollToBottom` |
@@ -206,7 +208,7 @@ GPUI матчит биндинги раньше обработчика клав�
 
 | пространство | команды |
 |---|---|
-| `workspace` | `NewTerminal`, `CloseWindow`, `CloseTab`, `SplitRight`, `SplitDown`, `DetachTab`, `MoveTabToWindow { tab, window }`, `NextTab`, `PreviousTab`, `MoveTabLeft`, `MoveTabRight`, `ActivateTab(n)`, `FocusPane { dir }`, `MoveTabToPane { dir }`, `ToggleProjects`, `FocusProjects`, `NewProject`, `ToggleGit`, `ToggleFiles`, `FocusFiles`, `ToggleLeftDock`, `ToggleRightDock`, `ToggleBottomDock`, `CommandPalette`, `SwitchSession`, `OpenWindow`, `Quit`, `QuitAndStopSessions` |
+| `workspace` | `NewTerminal`, `CloseWindow`, `CloseTab`, `CancelDrag`, `SplitRight`, `SplitDown`, `DetachTab`, `MoveTabToWindow { tab, window }`, `NextTab`, `PreviousTab`, `MoveTabLeft`, `MoveTabRight`, `ActivateTab(n)`, `FocusPane { dir }`, `MoveTabToPane { dir }`, `ToggleProjects`, `FocusProjects`, `NewProject`, `ToggleGit`, `ToggleFiles`, `FocusFiles`, `ToggleLeftDock`, `ToggleRightDock`, `ToggleBottomDock`, `CommandPalette`, `SwitchSession`, `OpenWindow`, `Quit`, `QuitAndStopSessions` |
 | `projects` | `SelectNext`, `SelectPrevious`, `Collapse`, `Expand`, `Activate`, `Rename`, `Close`, `LeaveList`, `NewTerminalAtCursor`, `MoveSession`, `BringSelected`, `ConfirmDialog`; с параметром сессии — `RenameSession`, `NewProjectFromSession`, `BringHere`, `OpenInNewWindow`, `CloseSession`; с параметром проекта — `RenameProject`, `RemoveProject`, `CloseAllSessions`, `OpenFolder` |
 | `terminal` | `SendKeystroke(keystroke)`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom`, `ClearScrollback` †, `RestartSession` |
 | `appearance` | `SelectTheme { name }`, `SelectMode { mode }` |

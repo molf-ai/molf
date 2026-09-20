@@ -184,6 +184,7 @@ fn the_common_layer_is_table_k7() {
         (Some("ProjectsList"), "f2", "projects::Rename", None),
         (Some("ProjectsList"), "delete", "projects::Close", None),
         (Some("ProjectsList"), "escape", "projects::LeaveList", None),
+        (Some("Dragging"), "escape", "workspace::CancelDrag", None),
         // D63, in the K10 section of the spec.
         (Some("FilesPanel"), "up", "files::SelectPrevious", None),
         (Some("FilesPanel"), "down", "files::SelectNext", None),

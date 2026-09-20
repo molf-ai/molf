@@ -10,6 +10,7 @@
 /// suggestions and for catching a misspelt name; a name that is not here is
 /// not an error, because the widget library has contexts of its own.
 pub const CONTEXTS: &[&str] = &[
+    "Dragging",
     "Terminal",
     "SearchBar",
     "ProjectsList",

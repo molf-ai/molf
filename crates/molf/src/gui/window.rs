@@ -50,6 +50,7 @@ pub struct WindowView {
     /// nothing outside itself, so a release beyond the window is ours to turn
     /// into a new window (W10), or into a move to another of our windows (W12).
     drag_panel: Option<PanelId>,
+    drag_focus: Option<FocusHandle>,
     /// A row of the projects list dragged the same way (P28).
     drag_session: Option<molf_proto::SessionId>,
     _subscriptions: Vec<Subscription>,
@@ -200,6 +201,7 @@ impl WindowView {
             focus: cx.focus_handle(),
             notice: None,
             drag_panel: None,
+            drag_focus: None,
             drag_session: None,
             _subscriptions: subscriptions,
         }
@@ -299,16 +301,37 @@ impl WindowView {
 
     // ------------------------------------------------------------ dragging out
 
-    fn on_drag_move(&mut self, event: &DragMoveEvent<DragPanel>, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_drag_move(&mut self, event: &DragMoveEvent<DragPanel>, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_drag(window, cx);
         self.drag_panel = Some(event.drag(cx).panel());
     }
 
-    fn on_session_drag_move(&mut self, event: &DragMoveEvent<DragSession>, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_session_drag_move(&mut self, event: &DragMoveEvent<DragSession>, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_drag(window, cx);
         self.drag_session = Some(event.drag(cx).session);
+    }
+
+    fn begin_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag_focus.is_none() {
+            self.drag_focus = window.focused(cx);
+            // A focused input or terminal must not consume the drag's Escape.
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    fn on_cancel_drag(&mut self, _: &CancelDrag, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_active_drag(window);
+        self.drag_panel = None;
+        self.drag_session = None;
+        if let Some(focus) = self.drag_focus.take() { window.focus(&focus, cx); }
+        cx.notify();
     }
 
     fn on_drop_inside(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.button != MouseButton::Left { return; }
+        self.drag_focus = None;
+        cx.notify();
         let panel = self.drag_panel.take();
         self.drag_session = None;
         if let Some(panel) = panel {
@@ -327,6 +350,7 @@ impl WindowView {
 
     /// Released outside the window root, which is the window itself (W22).
     fn on_drop_outside(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.drag_focus = None;
         let panel = self.drag_panel.take();
         let session = self.drag_session.take();
         if panel.is_none() && session.is_none() {
@@ -854,8 +878,9 @@ impl Render for WindowView {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .key_context("Workspace")
+            .key_context(if cx.has_active_drag() { "Workspace Dragging" } else { "Workspace" })
             .track_focus(&self.focus)
+            .on_action(cx.listener(Self::on_cancel_drag))
             .on_action(cx.listener(Self::on_new_terminal))
             .on_action(cx.listener(Self::on_close_tab))
             .on_action(cx.listener(Self::on_split_right))

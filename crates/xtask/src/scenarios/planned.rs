@@ -19,26 +19,6 @@ const fn planned(
     Scenario { name, source, checks, spec, plan, run: None, needs_app: true }
 }
 
-pub const LIST: Scenario = planned(
-    "list",
-    "assembly/spike/scripts/list.sh",
-    "a project made in a dialog, the picker, `cd` without consequences, rename, a closed tab, a row per window",
-    "projects.md acceptance 1–3, 6",
-    &[
-        "pin /bin/sh in `daemon.json`; launch in the repository → one free session, no project → screenshot",
-        "ctrl-shift-o: the New project dialog, prefilled with the repository root → screenshot; enter",
-        "the project exists and the session is still free (a project files nothing by itself) → screenshot",
-        "ctrl-shift-m, type the project's name, enter → the session is filed under it → screenshot",
-        "`cd /tmp` in the shell → the row's second line shows /tmp; home and project do not change → screenshot",
-        "ctrl-shift-b, f2, type a name, enter → renamed; `molf list` shows the name → screenshot",
-        "ctrl-shift-w → the tab closes, the session stays listed as not shown and keeps running (D23) → screenshot",
-        "enter on its row → it opens again in this window → screenshot",
-        "ctrl-shift-t → the new terminal inherits the project",
-        "drag its list row out of the window → a second window; the list shows `window 2` on that row → screenshot",
-        "`molf spawn --cwd /tmp` → the session appears in the list as a hidden tab (projects.md 3)",
-    ],
-);
-
 pub const TRAFFIC: Scenario = planned(
     "traffic",
     "remote/spike/scripts/traffic.sh",

@@ -8,6 +8,7 @@
 //! instead of passing by absence.
 
 mod planned;
+mod list;
 mod drag;
 mod dnd;
 mod keys;
@@ -55,7 +56,7 @@ pub const ALL: &[Scenario] = &[
     smoke::SCENARIO,
     drag::SCENARIO,
     dnd::SCENARIO,
-    planned::LIST,
+    list::SCENARIO,
     project_picker::SCENARIO,
     project_drag::SCENARIO,
     agent::SCENARIO,

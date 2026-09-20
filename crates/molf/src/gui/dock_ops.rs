@@ -40,6 +40,11 @@ pub fn activate(dock: &mut DockArea, panel: PanelId, window: &mut Window, cx: &m
     let Some(group) = group_of(dock, panel) else { return };
     let Some(ix) = group.panels.iter().position(|p| *p == panel) else { return };
     dock.move_panel(panel, InsertTarget::Tabs { node: group.node, ix: Some(ix), activate: true }, window, cx);
+    // Moving to the same slot selects the panel, but does not transfer the
+    // keyboard focus from the old tab. A hidden terminal cannot dispatch keys.
+    if let Some(panel) = dock.panel(panel) {
+        window.focus(&panel.focus_handle(cx), cx);
+    }
 }
 
 /// Moves a tab within its strip. `to` is an index into the strip as it is now.

@@ -69,25 +69,6 @@ pub const LIST: Scenario = planned(
     ],
 );
 
-pub const AGENT: Scenario = planned(
-    "agent",
-    "assembly/spike/scripts/agent.sh",
-    "a stand-in `claude`/`codex`: state dot and line by hooks, a name from the prompt, the manual home unchanged",
-    "projects.md P35, acceptance 1, 4–5; daemon.md DM15",
-    &[
-        "put `crates/xtask/fixtures/fake-bin` first in PATH (`Stage::prepend_path`), so the shim resolves the stand-in",
-        "launch; file the session under a project by hand (as in `list`)",
-        "ctrl-shift-b; type `claude`, enter → the stand-in walks a short turn through its hooks",
-        "screenshot while it works; `molf list` names the agent in the session's row",
-        "screenshot while it waits for permission (the attention state, and a notification on the private bus only)",
-        "screenshot after `Stop` (finished, unseen) and again once the session is focused (seen, P36)",
-        "the session's name comes from the prompt (`fix the tests`) when `projects.names_from_prompt` is on",
-        "the session's home is the project chosen by hand, before and after: an agent never moves it (D56)",
-        "repeat with `codex`; an event the adapter has no hook for shows `unknown`, not an invented state",
-        "FAKE_AGENT_LATE=1: a hook that arrives after the agent exited does not touch the new shell (projects.md 5)",
-    ],
-);
-
 pub const TRAFFIC: Scenario = planned(
     "traffic",
     "remote/spike/scripts/traffic.sh",

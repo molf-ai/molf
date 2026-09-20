@@ -1,39 +1,43 @@
 #!/bin/sh
-# A stand-in for the Codex CLI, for scenarios only (TS8 `agent`). Same idea as
-# the fake `claude` next to it, with the one difference that matters to the
-# scenario: this agent has **no event for "waiting for permission"**, so the
-# window must show an honest `unknown` there and not an invented state (DM15).
+# A stand-in for Codex, exercising the flags-layer injection without network.
 #
-# Hooks are read from a file of the same shape Claude Code uses
-# (`.hooks.<Event>[].hooks[].command`), found at `$FAKE_CODEX_HOOKS`, else
-# `$CODEX_HOME/hooks.json`. How molf hands its hooks to the real Codex is
-# settled by the adapter experiment (DM15, `molf-agents`); when that lands,
-# this lookup follows it — the stand-in imitates the CLI, it does not define it.
+# Reads per-event -c hooks.EVENT=[...] overrides supplied by the adapter.
+# No user config, hook trust or network is touched by this stand-in.
+# This fixture intentionally emits no permission hook in its first turn;
+# its text alone must not turn into a Waiting signal.
 #
 # Knobs: FAKE_AGENT_VERSION, FAKE_AGENT_PACE, FAKE_AGENT_LATE — see `claude`.
+hooks='{}'
 while [ $# -gt 0 ]; do
   case "$1" in
     --version | -V)
-      echo "codex-cli ${FAKE_AGENT_VERSION:-0.50.0}"
+      echo "codex-cli ${FAKE_AGENT_VERSION:-0.155.0}"
       exit 0
+      ;;
+    -c)
+      shift
+      # The fixture accepts the exact flags-layer shape exercised by molf's
+      # adapter. The command is a TOML basic string in the JSON-compatible
+      # subset produced by that adapter; it is decoded before execution.
+      entry=$(printf '%s' "$1" | jq -Rs 'capture("^hooks\\.(?<event>[^=]+)=.*command=(?<command>\"(?:[^\"\\\\]|\\\\.)*\"),timeout=") | {(.event): (.command | fromjson)}') || exit 1
+      hooks=$(printf '%s\n%s\n' "$hooks" "$entry" | jq -sc '.[0] * .[1]')
       ;;
   esac
   shift
 done
-hooks="${FAKE_CODEX_HOOKS:-${CODEX_HOME:-$HOME/.codex}/hooks.json}"
-[ -r "$hooks" ] || {
-  echo "fake codex: no hooks file at $hooks, so no hooks"
+if [ -n "${FAKE_AGENT_NO_HOOKS:-}" ]; then
+  echo "presence-only fixture"
+  sleep 6
   exit 0
-}
+fi
 pace="${FAKE_AGENT_PACE:-2}"
 
 hook() {
-  jq -r --arg event "$1" '.hooks[$event][]?.hooks[]?.command' "$hooks" | while IFS= read -r command; do
-    printf '%s' "$2" | sh -c "$command"
-  done
+  command=$(printf '%s' "$hooks" | jq -r --arg event "$1" '.[$event] // empty')
+  [ -z "$command" ] || printf '%s' "$2" | sh -c "$command"
 }
 
-echo "fake codex, hooks from $hooks"
+echo "fake codex, hooks from command-line overrides"
 hook SessionStart '{"session_id":"fake","source":"startup"}'
 sleep 0.5
 hook UserPromptSubmit '{"session_id":"fake","prompt":"fix the tests"}'
@@ -47,6 +51,7 @@ sleep 1
 hook Stop '{"session_id":"fake"}'
 echo "turn done"
 sleep "$pace"
+hook SessionEnd '{"session_id":"fake","reason":"exit"}'
 if [ -n "${FAKE_AGENT_LATE:-}" ]; then
   (sleep 2 && hook Stop '{"session_id":"fake"}') >/dev/null 2>&1 &
 fi

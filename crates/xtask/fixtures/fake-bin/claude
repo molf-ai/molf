@@ -16,7 +16,7 @@ settings=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --version | -v)
-      echo "${FAKE_AGENT_VERSION:-2.1.0} (Claude Code)"
+      echo "${FAKE_AGENT_VERSION:-2.1.278} (Claude Code)"
       exit 0
       ;;
     --settings)
@@ -35,7 +35,7 @@ pace="${FAKE_AGENT_PACE:-2}"
 
 # hook EVENT JSON: every command registered for EVENT, fed JSON on stdin.
 hook() {
-  jq -r --arg event "$1" '.hooks[$event][]?.hooks[]?.command' "$settings" | while IFS= read -r command; do
+  jq -r --arg event "$1" '.hooks[$event][]?.hooks[]? | if .args then ([.command] + .args | map(@sh) | join(" ")) else .command end' "$settings" | while IFS= read -r command; do
     printf '%s' "$2" | sh -c "$command"
   done
 }

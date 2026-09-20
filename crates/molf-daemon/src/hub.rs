@@ -543,6 +543,7 @@ impl Hub {
             meta.proc_candidate = None;
             meta.agent = None;
             meta.agent_run = None;
+            meta.closed_agent_runs.clear();
             meta.named_this_run = false;
             meta.mouse = false;
             meta.title.clear();
@@ -977,6 +978,9 @@ impl Hub {
             if meta.incarnation != event.incarnation || !meta.lifecycle.is_running() {
                 return;
             }
+            if meta.closed_agent_runs.contains(&event.run) {
+                return;
+            }
             match (&meta.agent_run, &event.signal) {
                 (_, Signal::Started) => {}
                 (Some(run), _) if *run != event.run => return,
@@ -992,7 +996,9 @@ impl Hub {
             });
             match event.signal {
                 Signal::Started => {
-                    meta.agent_run = Some(event.run.clone());
+                    if let Some(previous) = meta.agent_run.replace(event.run.clone()) {
+                        if previous != event.run { meta.closed_agent_runs.insert(previous); }
+                    }
                     meta.named_this_run = false;
                     agent.state = AgentState::Present;
                     agent.what = None;
@@ -1047,6 +1053,7 @@ impl Hub {
                     }
                 }
                 Signal::Ended => {
+                    meta.closed_agent_runs.insert(event.run.clone());
                     meta.agent_run = None;
                     meta.agent = None;
                     drop(meta);

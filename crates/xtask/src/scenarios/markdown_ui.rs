@@ -31,7 +31,7 @@ fn run(stage: &mut Stage) {
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
     let source = format!(
-        "# Preview title\n\n[Next document](zznext.md)\n\nA **bold** word and *emphasis*.\n\n- First item\n- Second item\n\n```rust\nfn demo() {{}}\n```\n\n![remote](http://127.0.0.1:{port}/image.png)\n\n<img src=\"http://127.0.0.1:{port}/hidden.png\">\n\n<script>do_not_execute()</script>\n"
+        "# Preview title\n\n[Next document][next]\n\n[next]: zznext.md\n\nA **bold** word and *emphasis*.\n\n- First item\n- Second item\n\n```rust\nfn demo() {{}}\n```\n\n![remote](http://127.0.0.1:{port}/image.png)\n\n<img src=\"http://127.0.0.1:{port}/hidden.png\">\n\n<script>do_not_execute()</script>\n"
     );
     let path = fixture.join("README.md");
     stage.expect("write Markdown", fs::write(&path, &source).is_ok());
@@ -98,6 +98,16 @@ fn run(stage: &mut Stage) {
     });
     command(stage, "viewer::OpenLink");
     stage.type_text("Next document");
+    stage.expect("remove document while its link picker is open", fs::remove_file(&path).is_ok());
+    stage.settle(900);
+    stage.key("enter");
+    stage.settle(400);
+    stage.expect("missing document cannot activate a retained link", super::ownership::consistent(stage, 1, &[1, 2]));
+    stage.shot("missing-link-source");
+    stage.expect("restore the Markdown document", fs::write(&path, &changed).is_ok());
+    stage.settle(900);
+    command(stage, "viewer::OpenLink");
+    stage.type_text("Next document");
     stage.expect("edit document while its link picker is open", fs::write(&path, format!("{changed}\nNew revision.\n")).is_ok());
     stage.settle(900);
     stage.key("enter");
@@ -125,6 +135,27 @@ fn run(stage: &mut Stage) {
                 .is_some_and(|s| s.contains("Relative navigation succeeded."))
         },
     );
+    stage.key("ctrl-w");
+    command(stage, "viewer::ShowSource");
+    command(stage, "viewer::OpenLink");
+    stage.type_text("zznext.md");
+    stage.key("escape");
+    stage.key("escape");
+    stage.key("ctrl-a");
+    stage.key("ctrl-c");
+    stage.wait_until("cancelled link search returns focus to exact Markdown source", SOON, |stage| {
+        stage.clipboard().as_deref() == Some(format!("{changed}\nNew revision.\n").as_str())
+    });
+    command(stage, "viewer::OpenLink");
+    stage.type_text("zznext.md");
+    stage.shot("source-link-search");
+    stage.key("enter");
+    stage.settle(500);
+    stage.key("ctrl-a");
+    stage.key("ctrl-c");
+    stage.wait_until("reference link selected by URL opens from Source", SOON, |stage| {
+        stage.clipboard().is_some_and(|text| text.contains("Relative navigation succeeded."))
+    });
     let long = (0..150).map(|line| format!("Paragraph {line}: reading position survives relaunch.\n\n")).collect::<String>();
     stage.expect("write a long preview", fs::write(fixture.join("zznext.md"), long).is_ok());
     stage.settle(900);

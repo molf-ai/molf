@@ -8,6 +8,7 @@
 //! instead of passing by absence.
 
 mod planned;
+mod traffic_baseline;
 mod list;
 mod drag;
 mod dnd;
@@ -77,6 +78,7 @@ pub const ALL: &[Scenario] = &[
     markdown_ui::SCENARIO,
     markdown_load::SCENARIO,
     planned::TRAFFIC,
+    traffic_baseline::SCENARIO,
     planned::MEASURE,
     terminal::SCENARIO,
     keys::SCENARIO,

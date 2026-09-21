@@ -8,10 +8,9 @@ pub struct Prepared {
 }
 
 pub fn prepare(source: &str) -> Prepared {
-    // CommonMark HTML needs '<' and images need '!['. Without either,
-    // there is nothing to neutralize; avoid building a second full AST before
+    // HTML needs '<'; links and images need '['. Otherwise avoid an AST before
     // TextView parses the same document for rendering.
-    if !source.contains('<') && !source.contains("![") {
+    if !source.contains('<') && !source.contains('[') {
         return Prepared { text: source.to_owned(), images: false };
     }
     let Ok(tree) = markdown::to_mdast(source, &ParseOptions::gfm()) else {
@@ -22,7 +21,10 @@ pub fn prepare(source: &str) -> Prepared {
     };
     let mut replacements = Vec::new();
     let mut images = false;
-    collect(&tree, source, &mut replacements, &mut images);
+    let mut references = std::collections::HashMap::new();
+    definitions(&tree, &mut references);
+    collect(&tree, source, &references, &mut replacements, &mut images);
+    replacements.sort_unstable_by_key(|(range, _)| range.start);
     let mut text = source.to_string();
     for (range, replacement) in replacements.into_iter().rev() {
         text.replace_range(range, &replacement);
@@ -33,6 +35,7 @@ pub fn prepare(source: &str) -> Prepared {
 fn collect(
     node: &Node,
     source: &str,
+    references: &std::collections::HashMap<String, String>,
     replacements: &mut Vec<(std::ops::Range<usize>, String)>,
     images: &mut bool,
 ) {
@@ -49,9 +52,20 @@ fn collect(
         }
         return;
     }
+    if let Node::LinkReference(link) = node
+        && let Some(url) = references.get(&link.identifier)
+        && let Some(end) = link.children.last().and_then(Node::position)
+        && let Some(position) = node.position()
+    {
+        // Replace only the destination suffix so nested formatting and image
+        // neutralization retain their original, non-overlapping source ranges.
+        let url = url.replace('&', "&amp;").replace('\\', "%5C").replace('<', "%3C").replace('>', "%3E")
+            .replace('\n', "%0A").replace('\r', "%0D");
+        replacements.push((end.end.offset..position.end.offset, format!("](<{url}>)")));
+    }
     if let Some(children) = node.children() {
         for child in children {
-            collect(child, source, replacements, images);
+            collect(child, source, references, replacements, images);
         }
     }
 }
@@ -116,15 +130,16 @@ pub struct DocumentLink {
     pub url: String,
 }
 
+fn definitions(node: &Node, into: &mut std::collections::HashMap<String, String>) {
+    if let Node::Definition(definition) = node {
+        into.entry(definition.identifier.clone()).or_insert_with(|| definition.url.clone());
+    }
+    if let Some(children) = node.children() { for child in children { definitions(child, into); } }
+}
+
 /// Read destinations from the syntax tree, never from code or image text.
 pub fn links(source: &str) -> Vec<DocumentLink> {
     let Ok(tree) = markdown::to_mdast(source, &ParseOptions::gfm()) else { return Vec::new(); };
-    fn definitions(node: &Node, into: &mut std::collections::HashMap<String, String>) {
-        if let Node::Definition(definition) = node {
-            into.entry(definition.identifier.clone()).or_insert_with(|| definition.url.clone());
-        }
-        if let Some(children) = node.children() { for child in children { definitions(child, into); } }
-    }
     fn visit(node: &Node, definitions: &std::collections::HashMap<String, String>, into: &mut Vec<DocumentLink>) {
         let url = match node {
             Node::Link(link) => Some(link.url.clone()),
@@ -197,6 +212,21 @@ mod tests {
         assert!(prepared.images);
         assert!(prepared.text.contains("\\!\\[nested"));
         assert!(prepared.text.contains("\\<\\!\\-\\-"));
+    }
+    #[test]
+    fn reference_destinations_are_explicit_without_losing_labels_or_sanitization() {
+        let source = "[One **bold**][ref] [ref][] [ref] [![nested](image.png)][ref]\n\n[ref]: docs/one.md#part\n";
+        let prepared = prepare(source);
+        let found = links(&prepared.text);
+        assert_eq!(found.len(), 4);
+        assert!(found.iter().all(|link| link.url == "docs/one.md#part"));
+        assert_eq!(found[0].label, "One bold");
+        assert!(prepared.text.contains("[One **bold**](<docs/one.md#part>)"));
+        assert!(prepared.text.contains("\\!\\[nested"));
+        assert!(prepared.images);
+        assert_eq!(prepare("[unknown][absent]").text, "[unknown][absent]");
+        let entities = "[link][ref]\n\n[ref]: https://example.test/?q=&amp;copy;\n";
+        assert_eq!(links(&prepare(entities).text), links(entities));
     }
     #[test]
     fn link_picker_includes_references_but_not_code_or_images() {

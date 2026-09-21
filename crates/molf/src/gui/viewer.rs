@@ -51,6 +51,7 @@ pub struct DocumentView {
     client: Option<Arc<Client>>,
     state: Option<DocumentState>,
     body: Option<Arc<DocumentBody>>,
+    body_language: Option<String>,
     presentation: Arc<Presentation>,
     pending: Option<Arc<Presentation>>,
     preparation: Option<Task<()>>,
@@ -126,6 +127,7 @@ impl DocumentView {
             client: None,
             state: None,
             body: None,
+            body_language: None,
             presentation,
             pending: None,
             preparation: None,
@@ -266,6 +268,9 @@ impl DocumentView {
             return;
         }
         if let Some(body) = state.body.take() {
+            // Missing/error updates omit language; the retained body still
+            // needs its original presentation instead of switching modes.
+            self.body_language = state.language.clone();
             self.cancel_preview();
             self.pending = None;
             self.rendered_revision = 0;
@@ -404,10 +409,7 @@ impl DocumentView {
                 mode: ViewMode::Preview,
                 ..
             }
-        ) && self
-            .state
-            .as_ref()
-            .is_some_and(|s| s.language.as_deref() == Some("markdown"))
+        ) && self.body_language.as_deref() == Some("markdown")
     }
 
     fn mode(&mut self, mode: ViewMode, window: &mut Window, cx: &mut Context<Self>) {
@@ -429,7 +431,13 @@ impl DocumentView {
         }
     }
 
-    fn follow_link(&mut self, url: &str, cx: &mut Context<Self>) {
+    fn follow_link(&mut self, url: &str, revision: u64, cx: &mut Context<Self>) {
+        if self.rendered_revision != revision
+            || !self.state.as_ref().is_some_and(|state| state.revision == revision && state.status == DocumentStatus::Ready)
+        {
+            self.workspace.update(cx, |_, cx| cx.emit(super::workspace::Notice(t!("viewer-links-changed"))));
+            return;
+        }
         let TabAddress::File { root, path, .. } = &self.address else {
             return;
         };
@@ -579,8 +587,7 @@ impl Render for DocumentView {
         } else {
             t!("viewer-disconnected")
         };
-        let language = state
-            .and_then(|s| s.language.clone())
+        let language = self.body_language.clone()
             .unwrap_or_else(|| t!("viewer-language-plain"));
         let error = state
             .and_then(|s| s.error.as_ref())
@@ -605,7 +612,7 @@ impl Render for DocumentView {
             ]
             .map(|(id, label)| (Some(id.to_string()), label)),
         );
-        let markdown = state.is_some_and(|s| s.language.as_deref() == Some("markdown"));
+        let markdown = self.body_language.as_deref() == Some("markdown");
         let toolbar = h_flex()
             .gap_2()
             .p_2()
@@ -695,7 +702,7 @@ impl Render for DocumentView {
                 view.track_focus(&self.editor.focus_handle(cx))
             })
             .on_action(cx.listener(|this, _: &OpenLink, window, cx| {
-                if this.state.as_ref().is_some_and(|state| state.language.as_deref() == Some("markdown")) {
+                if this.body_language.as_deref() == Some("markdown") {
                     links::open(cx.weak_entity(), this.presentation.clone(), this.rendered_revision, window, cx);
                 }
             }))
@@ -777,6 +784,7 @@ impl Render for DocumentView {
             })
             .child(div().flex_1().min_h_0().child(if preview_mode {
                 let owner = cx.weak_entity();
+                let revision = self.rendered_revision;
                 let restore = self.restored_preview_offset.is_some();
                 let scroll = self.preview_scroll.clone();
                 let restore_owner = owner.clone();
@@ -809,7 +817,7 @@ impl Render for DocumentView {
                     .scrollable(false)
                     .text_size(px(settings.font_size * self.zoom))
                     .on_link_click(move |url, _, _, cx| {
-                        let _ = owner.update(cx, |this, cx| this.follow_link(url, cx));
+                        let _ = owner.update(cx, |this, cx| this.follow_link(url, revision, cx));
                     }))
                     .into_any_element()
             } else {

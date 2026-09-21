@@ -47,13 +47,7 @@ impl Render for LinkPicker {
             let Some(url) = this.visible.get(index.row).cloned() else { return; };
             window.close_dialog(cx);
             let _ = this.owner.update(cx, |owner, cx| {
-                if owner.rendered_revision != this.revision
-                    || !owner.state.as_ref().is_some_and(|state| state.revision == this.revision && state.status == molf_proto::DocumentStatus::Ready)
-                {
-                    owner.workspace.update(cx, |_, cx| cx.emit(crate::gui::workspace::Notice(t!("viewer-links-changed"))));
-                    return;
-                }
-                owner.follow_link(&url, cx);
+                owner.follow_link(&url, this.revision, cx);
             });
         });
         Command::new(&self.search).bordered(false).filterable(false).placeholder(t!("viewer-links-search"))

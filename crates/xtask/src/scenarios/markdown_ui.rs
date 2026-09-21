@@ -104,8 +104,35 @@ fn run(stage: &mut Stage) {
     stage.settle(400);
     stage.expect("missing document cannot activate a retained link", super::ownership::consistent(stage, 1, &[1, 2]));
     stage.shot("missing-link-source");
+    stage.key("ctrl-a"); stage.key("ctrl-c");
+    stage.wait_until("missing preserves rendered Markdown instead of switching to Source", SOON, |stage| {
+        stage.clipboard().is_some_and(|text| text.contains("A bold word") && !text.contains("A **bold** word"))
+    });
+    if let Some(frame) = stage.geometry(&window) {
+        stage.click((frame.x + 650, frame.y + 550), 1);
+        stage.settle(200);
+        stage.click((frame.x + 320, frame.y + 187), 1);
+    }
+    stage.settle(500);
+    stage.expect("clicking a link in a missing preview does not open a tab", super::ownership::consistent(stage, 1, &[1, 2]));
+    stage.shot("missing-preview-click");
     stage.expect("restore the Markdown document", fs::write(&path, &changed).is_ok());
     stage.settle(900);
+    stage.shot("restored-before-click");
+    if let Some(frame) = stage.geometry(&window) {
+        stage.click((frame.x + 650, frame.y + 550), 1);
+        stage.settle(200);
+        stage.click((frame.x + 320, frame.y + 187), 1);
+    }
+    stage.settle(600);
+    stage.shot("after-restored-click");
+    stage.key("ctrl-a"); stage.key("ctrl-c");
+    stage.wait_until("the same pointer target opens the restored document link", SOON, |stage| {
+        stage.clipboard().is_some_and(|text| text.contains("Relative navigation succeeded."))
+    });
+    if !stage.clipboard().is_some_and(|text| text.contains("Relative navigation succeeded.")) { return; }
+    stage.key("ctrl-w");
+    stage.settle(400);
     command(stage, "viewer::OpenLink");
     stage.type_text("Next document");
     stage.expect("edit document while its link picker is open", fs::write(&path, format!("{changed}\nNew revision.\n")).is_ok());

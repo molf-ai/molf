@@ -66,3 +66,62 @@ fn a_client_that_stops_reading_does_not_block_other_clients() {
     }
     control.ok(Call::Kill { session: session.id, expected_incarnation: Some(session.incarnation) });
 }
+
+#[test]
+fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
+    let daemon = start();
+    for encoding in [Encoding::Json, Encoding::MessagePack] {
+        let fast = connect(&daemon);
+        let session = fast.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+        let mut fast_screen = fast.attach(session.id);
+        fast.ok(Call::Rename { session: session.id, name: Some("x".repeat(128 * 1024)) });
+        let (mut slow, _) = molf_client::connect(&daemon.dirs.socket(), encoding, "paused-screen", CAPABILITIES).unwrap();
+        slow.get_mut().set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        slow.get_mut().set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+        slow.send(&ClientMessage::Request(Request { id: 1, call: Call::Attach {
+            session: session.id, cols: 80, rows: 24, interval_ms: Some(16), observer: true,
+        }})).unwrap();
+        let mut slow_screen = ScreenReplica::default();
+        let deadline = Instant::now() + WAIT;
+        loop {
+            match slow.recv::<ServerMessage>() {
+                Ok(Some(ServerMessage::Reply(Reply { id: 1, result: CallResult::Screen { screen } }))) => {
+                    assert!(slow_screen.apply(&screen));
+                    break;
+                }
+                Ok(_) | Err(ProtocolError::WouldBlock) if Instant::now() < deadline => {}
+                other => panic!("initial attach failed: {other:?}"),
+            }
+        }
+        // Queue enough replies to hold this connection's writer while the
+        // other connection changes the terminal and consumes every update.
+        for id in 2..=17 {
+            slow.send(&ClientMessage::Request(Request { id, call: Call::ListSessions })).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let mut buffered: libc::c_int = 0;
+        assert_eq!(unsafe { libc::ioctl(slow.get_mut().as_raw_fd(), libc::FIONREAD, &mut buffered) }, 0);
+        assert!(buffered > 0 && buffered < 16 * 128 * 1024);
+        fast.type_line(&session, "seq 1 20000; printf '\nSCREEN_%s\n' FINAL; sleep 60");
+        assert!(fast.wait_for_text(session.id, &mut fast_screen, "SCREEN_FINAL"), "fast observer stalled");
+        let expected = fast_screen.screen.rows.clone();
+        let deadline = Instant::now() + WAIT;
+        let mut replies = Vec::new();
+        let mut updates = 0;
+        while Instant::now() < deadline && (replies.len() < 16 || slow_screen.screen.rows != expected) {
+            match slow.recv::<ServerMessage>() {
+                Ok(Some(ServerMessage::Reply(Reply { id, result: CallResult::Sessions { .. } }))) => replies.push(id),
+                Ok(Some(ServerMessage::Update(Update::Screen { delta }))) => {
+                    assert!(slow_screen.apply(&delta), "the server skipped a delivered generation");
+                    updates += 1;
+                }
+                Ok(_) | Err(ProtocolError::WouldBlock) => {}
+                Err(error) => panic!("screen stream failed after resuming: {error}"),
+            }
+        }
+        assert_eq!(replies, (2..=17).collect::<Vec<_>>());
+        assert!(updates > 0);
+        assert_eq!(slow_screen.screen.rows, expected, "slow and fast replicas diverged");
+        fast.ok(Call::Kill { session: session.id, expected_incarnation: Some(session.incarnation) });
+    }
+}

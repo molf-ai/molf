@@ -24,6 +24,7 @@ mod commands;
 mod config;
 mod settings_ui;
 mod settings;
+mod settings_shell;
 mod keymap_ui;
 mod viewer_ui;
 mod viewer_restore;
@@ -81,6 +82,7 @@ pub const ALL: &[Scenario] = &[
     keys::SCENARIO,
     planned::VIEWING,
     settings::SCENARIO,
+    settings_shell::SCENARIO,
     selftest::SCENARIO,
 ];
 

@@ -1,5 +1,12 @@
 # Где остановились
 
+## Проверенная итерация 2026-09-21 — Markdown-ссылки
+
+D77/I53: viewer::OpenLink открывает поиск ссылок с клавиатуры; background AST,
+reference-ссылки, защита от устаревшей ревизии. molf/keymap — 75 passed,
+markdown-ui — 88/88. Открыты локальные изображения, anchors, Preview search,
+виртуализация и общая приёмка VIEWING/TRAFFIC/MEASURE.
+
 ## Проверенная итерация 2026-09-21 — новые оболочки
 
 I52: settings-shell — 49/49. Изменение terminal.shell через Settings влияет

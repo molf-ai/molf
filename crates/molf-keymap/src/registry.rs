@@ -406,6 +406,7 @@ commands! {
         PreviousChange () in "Viewer" => "cmd-viewer-previous-change";
         ShowSource () in "Viewer" => "cmd-viewer-show-source";
         ShowPreview () in "Viewer" => "cmd-viewer-show-preview";
+        OpenLink () in "Viewer" => "cmd-viewer-open-link";
         SelectLanguage () in "Viewer" => "cmd-viewer-select-language";
     }
 }

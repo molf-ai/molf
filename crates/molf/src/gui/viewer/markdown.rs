@@ -110,6 +110,41 @@ pub fn link(current: &Path, url: &str) -> Link {
     Link::File(normalized)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentLink {
+    pub label: String,
+    pub url: String,
+}
+
+/// Read destinations from the syntax tree, never from code or image text.
+pub fn links(source: &str) -> Vec<DocumentLink> {
+    let Ok(tree) = markdown::to_mdast(source, &ParseOptions::gfm()) else { return Vec::new(); };
+    fn definitions(node: &Node, into: &mut std::collections::HashMap<String, String>) {
+        if let Node::Definition(definition) = node {
+            into.entry(definition.identifier.clone()).or_insert_with(|| definition.url.clone());
+        }
+        if let Some(children) = node.children() { for child in children { definitions(child, into); } }
+    }
+    fn visit(node: &Node, definitions: &std::collections::HashMap<String, String>, into: &mut Vec<DocumentLink>) {
+        let url = match node {
+            Node::Link(link) => Some(link.url.clone()),
+            Node::LinkReference(link) => definitions.get(&link.identifier).cloned(),
+            _ => None,
+        };
+        if let Some(url) = url {
+            let label = node.to_string();
+            into.push(DocumentLink { label: if label.is_empty() { url.clone() } else { label }, url });
+            return;
+        }
+        if let Some(children) = node.children() { for child in children { visit(child, definitions, into); } }
+    }
+    let mut definitions_map = std::collections::HashMap::new();
+    definitions(&tree, &mut definitions_map);
+    let mut result = Vec::new();
+    visit(&tree, &definitions_map, &mut result);
+    result
+}
+
 fn decode(value: &str) -> Result<String, ()> {
     let mut bytes = Vec::new();
     let mut input = value.as_bytes().iter().copied();
@@ -162,6 +197,11 @@ mod tests {
         assert!(prepared.images);
         assert!(prepared.text.contains("\\!\\[nested"));
         assert!(prepared.text.contains("\\<\\!\\-\\-"));
+    }
+    #[test]
+    fn link_picker_includes_references_but_not_code_or_images() {
+        let found = links("[One **bold**](one.md) [Two][ref] ![image](image.png) ` [code](code.md)`\n\n[ref]: two.md\n");
+        assert_eq!(found, vec![DocumentLink { label: "One bold".into(), url: "one.md".into() }, DocumentLink { label: "Two".into(), url: "two.md".into() }]);
     }
     #[test]
     fn relative_links_stay_at_the_document_host_and_root() {

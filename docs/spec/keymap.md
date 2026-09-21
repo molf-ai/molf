@@ -216,7 +216,7 @@ GPUI матчит биндинги раньше обработчика клав�
 | `keymap` | `Open`, `OpenFile`, `CancelRecording` |
 | `git` | `SelectNext`, `SelectPrevious`, `ExtendNext`, `ExtendPrevious`, `FocusNext`, `FocusPrevious`, `ToggleSelection`, `OpenDiff`, `OpenFile`, `Stage`, `Unstage`, `Commit`, `Refresh`, `PinRepository`; цель/версия по G4 |
 | `files` | `OpenFolder`, `SelectNext`, `SelectPrevious`, `Expand`, `Collapse`, `Open`, `OpenInSplit`, `RevealActiveFile`, `Refresh`; цель — root/path V11/V12 |
-| `viewer` | `Find`, `FindNext`, `FindPrevious`, `NextChange`, `PreviousChange`, `ShowSource`, `ShowPreview`, `SelectLanguage`; доступность зависит от типа V |
+| `viewer` | `Find`, `FindNext`, `FindPrevious`, `NextChange`, `PreviousChange`, `ShowSource`, `ShowPreview`, `OpenLink`, `SelectLanguage`; доступность зависит от типа V |
 | `plugin` (фаза 2) | `Run { plugin, command }` — манифестные команды; `RunAction { plugin, surface, part, action }` — динамические действия в контексте фокуса (K11) |
 
 **Допущение UX G7 (проверено `git-ui`, 2026-09-20):** Up/Down выбирают

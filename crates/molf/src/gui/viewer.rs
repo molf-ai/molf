@@ -1,5 +1,6 @@
 //! Read-only documents: the daemon owns bytes, versions and syntax ranges.
 mod markdown;
+mod links;
 mod presentation;
 
 use super::{
@@ -23,7 +24,7 @@ use gpui_component::{
 };
 use molf_client::Client;
 use molf_keymap::actions::viewer::{
-    Find, FindNext, FindPrevious, NextChange, PreviousChange, ShowPreview, ShowSource,
+    Find, FindNext, FindPrevious, NextChange, PreviousChange, ShowPreview, ShowSource, OpenLink,
 };
 use molf_proto::{
     Call, CallResult, DiffSide, DiffSideLabel, GitOperation, GitOutcome, GitStageExpectation, DocumentBody, DocumentSource, DocumentState, DocumentStatus,
@@ -693,6 +694,11 @@ impl Render for DocumentView {
             .when(preview_mode, |view| {
                 view.track_focus(&self.editor.focus_handle(cx))
             })
+            .on_action(cx.listener(|this, _: &OpenLink, window, cx| {
+                if this.state.as_ref().is_some_and(|state| state.language.as_deref() == Some("markdown")) {
+                    links::open(cx.weak_entity(), this.presentation.clone(), this.rendered_revision, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ShowSource, window, cx| {
                 this.mode(ViewMode::Source, window, cx)
             }))

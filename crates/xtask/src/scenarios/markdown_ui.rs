@@ -96,11 +96,22 @@ fn run(stage: &mut Stage) {
     stage.wait_until("preview mode is persisted", SOON, |stage| {
         !stage.files_mentioning("\"mode\": \"preview\"").is_empty()
     });
-    if let Some(geometry) = stage.geometry(&window) {
-        stage.click((geometry.x + 700, geometry.y + 600), 1);
-        stage.settle(250);
-        stage.click((geometry.x + 330, geometry.y + 187), 1);
-    }
+    command(stage, "viewer::OpenLink");
+    stage.type_text("Next document");
+    stage.expect("edit document while its link picker is open", fs::write(&path, format!("{changed}\nNew revision.\n")).is_ok());
+    stage.settle(900);
+    stage.key("enter");
+    stage.settle(400);
+    stage.expect("stale link selection does not open another tab", super::ownership::consistent(stage, 1, &[1, 2]));
+    stage.shot("stale-link-picker");
+    command(stage, "viewer::OpenLink");
+    stage.type_text("no matching link");
+    stage.key("enter");
+    stage.shot("empty-links");
+    stage.key("ctrl-a");
+    stage.type_text("Next document");
+    stage.shot("link-picker");
+    stage.key("enter");
     stage.settle(700);
     stage.shot("linked");
     stage.key("ctrl-a");

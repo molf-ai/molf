@@ -422,3 +422,8 @@ cmd-git-extend-previous = Extend selection to previous change
 cmd-git-focus-next = Focus next change without selecting
 cmd-git-focus-previous = Focus previous change without selecting
 cmd-git-toggle-selection = Toggle focused change selection
+
+cmd-viewer-open-link = Open document link…
+viewer-links-search = Find a document link…
+viewer-links-empty = No matching links.
+viewer-links-changed = The document changed. Open the link picker again.

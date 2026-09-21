@@ -169,6 +169,7 @@ fn connection(stream: UnixStream, hub: &Arc<Hub>) -> Result<(), ProtocolError> {
             // Replies and updates queued by anybody, in the order queued.
             while let Ok(message) = receiver.try_recv() {
                 framed.send(&message)?;
+                connection.outbox.delivered();
             }
             let next_due = connection.push_screens(&mut framed)?;
             match wake_reader.wait(fd, &waker, next_due).map_err(|e| ProtocolError::Io(e.to_string()))? {
@@ -307,6 +308,10 @@ impl Connection {
             // id, instead of leaving it to wait for ever (PR6).
             Call::Unknown => CallResult::Error(CallError::new(ErrorCode::Unsupported)),
 
+            Call::ConnectionStats => {
+                let (pending_messages, high_water_messages) = self.outbox.stats();
+                CallResult::ConnectionStats { pending_messages, high_water_messages }
+            }
             Call::ListSessions => {
                 let (sessions, map) = hub.snapshot();
                 CallResult::Sessions { sessions, map }

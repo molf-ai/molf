@@ -1,5 +1,12 @@
 # Где остановились
 
+## Проверенная итерация 2026-09-21 — outbox
+
+D78/I56: ConnectionStats с capability connection.stats измеряет текущие
+и пиковые сообщения outbox. molf-daemon/proto — 49 passed, traffic-baseline —
+71/71; peak=1 у быстро читающих наблюдателей. Экраны не стоят в outbox.
+Нужны отдельные замеры медленного сокета/framing; полная v1 остаётся открытой.
+
 ## Проверенная итерация 2026-09-21 — трафик экрана
 
 I55: traffic-baseline — 59/59, xtask — 7 passed. Шесть нагрузок, два кодека

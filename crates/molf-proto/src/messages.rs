@@ -58,6 +58,8 @@ pub struct Request {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "call", rename_all = "snake_case")]
 pub enum Call {
+    /// Numeric counters for this connection only; no terminal content.
+    ConnectionStats,
     // ---- sessions
     /// A one-off snapshot. No events follow because of this call.
     ListSessions,
@@ -387,6 +389,9 @@ pub struct Reply {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum CallResult {
+    /// Unsent outbox messages, including one currently being written. Screens
+    /// bypass this queue and coalesce in their attachment instead.
+    ConnectionStats { pending_messages: u64, high_water_messages: u64 },
     Ok,
     Sessions {
         sessions: Vec<SessionInfo>,

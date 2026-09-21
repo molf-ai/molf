@@ -66,14 +66,17 @@ fn run(stage: &mut Stage) {
         let elapsed = started.elapsed().as_secs_f64();
         let info = stage.session_infos().into_iter().find(|s| s.id == session.id).unwrap();
         for ((encoding, client, counts), baseline) in observers.into_iter().zip(baselines) {
+            let received_payload = client.traffic.received.load(Ordering::Relaxed).saturating_sub(baseline);
+            stage.expect("server advertises connection counters", client.hello.capabilities.iter().any(|c| c == "connection.stats"));
+            let CallResult::ConnectionStats { pending_messages, high_water_messages } = client.call_blocking(Call::ConnectionStats, SOON) else { stage.expect("read connection counters", false); return; };
             let counts = counts.lock().unwrap();
             stage.expect("every streamed delta applied without resync", counts.rejected == 0 && counts.updates > 0);
-            results.push(serde_json::json!({"workload":name,"encoding":encoding.name(),"interval_ms":interval,"cols":120,"rows":40,"pty_bytes":info.bytes,"received_encoded_payload_bytes":client.traffic.received.load(Ordering::Relaxed).saturating_sub(baseline),"initial_and_setup_encoded_payload_bytes":baseline,"updates":counts.updates,"full_updates":counts.full,"rejected_deltas":counts.rejected,"elapsed_seconds":elapsed,"backlog_high_water_mark":null}));
+            results.push(serde_json::json!({"workload":name,"encoding":encoding.name(),"interval_ms":interval,"cols":120,"rows":40,"pty_bytes":info.bytes,"received_encoded_payload_bytes":received_payload,"initial_and_setup_encoded_payload_bytes":baseline,"updates":counts.updates,"full_updates":counts.full,"rejected_deltas":counts.rejected,"elapsed_seconds":elapsed,"outbox_pending_messages":pending_messages,"outbox_high_water_messages":high_water_messages}));
             drop(counts);
             let _ = client.call_blocking(Call::Detach { session: session.id }, SOON);
         }
         stage.expect("remove completed fixture session", matches!(control.call_blocking(Call::Kill { session: session.id, expected_incarnation: Some(session.incarnation) }, SOON), CallResult::Ok));
     }
-    let report = serde_json::json!({"schema":1,"scope":"Actual encoded payload bytes; excludes WebSocket headers, handshake and setup from measured output. Backlog telemetry is not yet available. Two observer codecs share each PTY workload.","measurements":results});
+    let report = serde_json::json!({"schema":1,"scope":"Actual encoded payload bytes; excludes WebSocket headers, handshake and setup from measured output. Outbox lifetime counters include setup and an in-flight message and exclude screens, which coalesce outside the queue. Stats are sampled after measuring payload and are excluded from that measurement. Two observer codecs share each PTY workload.","measurements":results});
     stage.expect("write traffic measurements", fs::write(stage.out().join("traffic.json"), serde_json::to_vec_pretty(&report).unwrap()).is_ok());
 }

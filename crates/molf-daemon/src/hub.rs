@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::Sender,
     },
     time::{Duration, Instant},
@@ -59,21 +59,41 @@ const AGENT_PROCESSES: &[&str] = &["claude", "codex"];
 /// tool's.
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "pwsh", "xonsh", "elvish"];
 
+#[derive(Default)]
+struct QueueCounts {
+    pending: AtomicU64,
+    high_water: AtomicU64,
+}
+
 #[derive(Clone)]
 pub struct Outbox {
     sender: Sender<ServerMessage>,
+    counts: Arc<QueueCounts>,
     waker: Arc<Waker>,
 }
 
 impl Outbox {
     pub fn new(sender: Sender<ServerMessage>, waker: Arc<Waker>) -> Self {
-        Self { sender, waker }
+        Self { sender, waker, counts: Arc::new(QueueCounts::default()) }
     }
 
     pub fn send(&self, message: ServerMessage) {
+        // Reserve before publishing: the consumer may finish before send returns.
+        let pending = self.counts.pending.fetch_add(1, Ordering::AcqRel) + 1;
         if self.sender.send(message).is_ok() {
+            self.counts.high_water.fetch_max(pending, Ordering::AcqRel);
             self.waker.wake();
+        } else {
+            self.counts.pending.fetch_sub(1, Ordering::AcqRel);
         }
+    }
+
+    pub fn delivered(&self) {
+        self.counts.pending.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    pub fn stats(&self) -> (u64, u64) {
+        (self.counts.pending.load(Ordering::Acquire), self.counts.high_water.load(Ordering::Acquire))
     }
 
     pub fn reply(&self, id: u32, result: CallResult) {
@@ -1433,5 +1453,31 @@ mod process_tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(process_is_gone(pid));
+    }
+}
+
+#[cfg(test)]
+mod outbox_tests {
+    use super::*;
+    #[test]
+    fn concurrent_producers_share_the_peak_and_delivery_drains_the_count() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let (waker, _reader) = molf_proto::wake::pair().unwrap();
+        let outbox = Outbox::new(sender, Arc::new(waker));
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                let outbox = outbox.clone();
+                scope.spawn(move || { for _ in 0..100 { outbox.update(Update::Unknown); } });
+            }
+        });
+        assert_eq!(outbox.stats(), (400, 400));
+        for remaining in (0..400).rev() {
+            receiver.recv().unwrap();
+            outbox.delivered();
+            assert_eq!(outbox.stats(), (remaining, 400));
+        }
+        drop(receiver);
+        outbox.update(Update::Unknown);
+        assert_eq!(outbox.stats(), (0, 400));
     }
 }

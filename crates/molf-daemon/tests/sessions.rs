@@ -248,3 +248,16 @@ fn legacy_exited_records_are_discarded_but_stopped_sessions_can_restart() {
     assert!(session.lifecycle.is_running());
     assert_eq!(session.incarnation, sessions[0].incarnation + 1);
 }
+
+#[test]
+fn connection_queue_stats_are_available_in_both_encodings() {
+    let daemon = start();
+    for encoding in [Encoding::Json, Encoding::MessagePack] {
+        let peer = connect_as(&daemon, encoding, ALL);
+        assert!(peer.client.hello.capabilities.iter().any(|c| c == "connection.stats"));
+        assert!(matches!(peer.call(Call::ListSessions), CallResult::Sessions { .. }));
+        let CallResult::ConnectionStats { pending_messages, high_water_messages } = peer.call(Call::ConnectionStats) else { panic!("missing stats") };
+        assert_eq!(pending_messages, 0);
+        assert!(high_water_messages >= 1);
+    }
+}

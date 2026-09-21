@@ -71,6 +71,7 @@ pub const PROTOCOL: u32 = 1;
 /// cannot say "this old one still handles everything except one new call".
 /// A peer uses a capability only if the other side named it.
 pub const CAPABILITIES: &[&str] = &[
+    "connection.stats",
     "session.spawn",
     "session.attach",
     "session.input",

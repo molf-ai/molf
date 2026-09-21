@@ -35,7 +35,7 @@ pub fn prepare(source: &str) -> Prepared {
 fn collect(
     node: &Node,
     source: &str,
-    references: &std::collections::HashMap<String, String>,
+    references: &std::collections::HashMap<String, Destination>,
     replacements: &mut Vec<(std::ops::Range<usize>, String)>,
     images: &mut bool,
 ) {
@@ -53,15 +53,20 @@ fn collect(
         return;
     }
     if let Node::LinkReference(link) = node
-        && let Some(url) = references.get(&link.identifier)
-        && let Some(end) = link.children.last().and_then(Node::position)
+        && let Some(destination) = references.get(&link.identifier)
         && let Some(position) = node.position()
     {
         // Replace only the destination suffix so nested formatting and image
         // neutralization retain their original, non-overlapping source ranges.
-        let url = url.replace('&', "&amp;").replace('\\', "%5C").replace('<', "%3C").replace('>', "%3E")
+        let url = destination.url.replace('&', "&amp;").replace('\\', "%5C").replace('<', "%3C").replace('>', "%3E")
             .replace('\n', "%0A").replace('\r', "%0D");
-        replacements.push((end.end.offset..position.end.offset, format!("](<{url}>)")));
+        let title = destination.title.as_ref().map(|title| {
+            let escaped = title.replace('&', "&amp;").replace('\\', "\\\\").replace('"', "\\\"");
+            format!(" \"{escaped}\"")
+        }).unwrap_or_default();
+        let label_end = link.children.last().and_then(Node::position)
+            .map_or(position.start.offset + 1, |last| last.end.offset);
+        replacements.push((label_end..position.end.offset, format!("](<{url}>{title})")));
     }
     if let Some(children) = node.children() {
         for child in children {
@@ -130,9 +135,14 @@ pub struct DocumentLink {
     pub url: String,
 }
 
-fn definitions(node: &Node, into: &mut std::collections::HashMap<String, String>) {
+struct Destination {
+    url: String,
+    title: Option<String>,
+}
+
+fn definitions(node: &Node, into: &mut std::collections::HashMap<String, Destination>) {
     if let Node::Definition(definition) = node {
-        into.entry(definition.identifier.clone()).or_insert_with(|| definition.url.clone());
+        into.entry(definition.identifier.clone()).or_insert_with(|| Destination { url: definition.url.clone(), title: definition.title.clone() });
     }
     if let Some(children) = node.children() { for child in children { definitions(child, into); } }
 }
@@ -140,10 +150,10 @@ fn definitions(node: &Node, into: &mut std::collections::HashMap<String, String>
 /// Read destinations from the syntax tree, never from code or image text.
 pub fn links(source: &str) -> Vec<DocumentLink> {
     let Ok(tree) = markdown::to_mdast(source, &ParseOptions::gfm()) else { return Vec::new(); };
-    fn visit(node: &Node, definitions: &std::collections::HashMap<String, String>, into: &mut Vec<DocumentLink>) {
+    fn visit(node: &Node, definitions: &std::collections::HashMap<String, Destination>, into: &mut Vec<DocumentLink>) {
         let url = match node {
             Node::Link(link) => Some(link.url.clone()),
-            Node::LinkReference(link) => definitions.get(&link.identifier).cloned(),
+            Node::LinkReference(link) => definitions.get(&link.identifier).map(|destination| destination.url.clone()),
             _ => None,
         };
         if let Some(url) = url {
@@ -227,6 +237,37 @@ mod tests {
         assert_eq!(prepare("[unknown][absent]").text, "[unknown][absent]");
         let entities = "[link][ref]\n\n[ref]: https://example.test/?q=&amp;copy;\n";
         assert_eq!(links(&prepare(entities).text), links(entities));
+    }
+    #[test]
+    fn reference_preview_preserves_empty_labels_and_definition_titles() {
+        let source = "[][ref] [**formatted**][ref]\n\n[ref]: <next%20file.md> \"A &quot;quoted&quot; &amp;copy; title\"\n";
+        let prepared = prepare(source);
+        let tree = markdown::to_mdast(&prepared.text, &ParseOptions::gfm()).unwrap();
+        fn inspect(node: &Node, found: &mut usize) {
+            assert!(!matches!(node, Node::LinkReference(_)), "unresolved reference in preview");
+            if let Node::Link(link) = node {
+                assert_eq!(link.url, "next%20file.md");
+                assert_eq!(link.title.as_deref(), Some("A \"quoted\" &copy; title"));
+                *found += 1;
+            }
+            if let Some(children) = node.children() { for child in children { inspect(child, found); } }
+        }
+        let mut count = 0;
+        inspect(&tree, &mut count);
+        assert_eq!(count, 2);
+        assert!(prepared.text.contains("[**formatted**]"));
+    }
+    #[test]
+    fn reference_matching_uses_normalized_identifiers_and_the_first_definition() {
+        for source in [
+            "[label][ReF]\n\n[ref]: first.md \"first\"\n[REF]: second.md \"second\"\n",
+            "[label][two words]\n\n[two   words]: first.md \"first\"\n",
+            "[label][ẞ]\n\n[SS]: first.md \"first\"\n",
+        ] {
+            assert_eq!(links(source), vec![DocumentLink { label: "label".into(), url: "first.md".into() }]);
+            let prepared = prepare(source);
+            assert!(prepared.text.starts_with("[label](<first.md> \"first\")"), "{}", prepared.text);
+        }
     }
     #[test]
     fn link_picker_includes_references_but_not_code_or_images() {

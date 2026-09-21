@@ -31,7 +31,7 @@ fn run(stage: &mut Stage) {
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
     let source = format!(
-        "# Preview title\n\n[Next document][next]\n\n[next]: zznext.md\n\nA **bold** word and *emphasis*.\n\n- First item\n- Second item\n\n```rust\nfn demo() {{}}\n```\n\n![remote](http://127.0.0.1:{port}/image.png)\n\n<img src=\"http://127.0.0.1:{port}/hidden.png\">\n\n<script>do_not_execute()</script>\n"
+        "# Preview title\n\n[Next document][next]\n\n[next]: zznext.md \"Open next document\"\n\nA **bold** word and *emphasis*.\n\n- First item\n- Second item\n\n```rust\nfn demo() {{}}\n```\n\n![remote](http://127.0.0.1:{port}/image.png)\n\n<img src=\"http://127.0.0.1:{port}/hidden.png\">\n\n<script>do_not_execute()</script>\n"
     );
     let path = fixture.join("README.md");
     stage.expect("write Markdown", fs::write(&path, &source).is_ok());

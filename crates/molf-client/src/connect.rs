@@ -36,7 +36,7 @@ pub fn connect(
     encoding: Encoding,
     client: &str,
     capabilities: &[&str],
-) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
+) -> Result<(Framed<crate::metered::Metered<UnixStream>>, ServerHello), ProtocolError> {
     let stream = UnixStream::connect(socket).map_err(|e| ProtocolError::Io(e.to_string()))?;
     let mut framed = handshake(stream, encoding)?;
     framed.send(&ClientMessage::Hello(ClientHello {
@@ -62,7 +62,7 @@ pub fn connect_or_start(
     client: &str,
     capabilities: &[&str],
     cancel: &AtomicBool,
-) -> Result<(Framed<UnixStream>, ServerHello, Started), ProtocolError> {
+) -> Result<(Framed<crate::metered::Metered<UnixStream>>, ServerHello, Started), ProtocolError> {
     let socket = dirs.socket();
     if let Ok((framed, hello)) = connect(&socket, encoding, client, capabilities) {
         return Ok((framed, hello, Started::Existing));
@@ -105,7 +105,7 @@ fn spawn_daemon(dirs: &Dirs) -> Result<Instant, ProtocolError> {
 /// The WebSocket handshake, carrying our version and encoding in the
 /// subprotocol. A daemon that cannot read this refuses here, before either
 /// side has sent a message it might half-understand (PR2).
-fn handshake(stream: UnixStream, encoding: Encoding) -> Result<Framed<UnixStream>, ProtocolError> {
+fn handshake(stream: UnixStream, encoding: Encoding) -> Result<Framed<crate::metered::Metered<UnixStream>>, ProtocolError> {
     let request = tungstenite::http::Request::builder()
         // A unix socket has no host; the header is required all the same.
         .uri("ws://molf/")
@@ -118,7 +118,7 @@ fn handshake(stream: UnixStream, encoding: Encoding) -> Result<Framed<UnixStream
         .body(())
         .map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let (socket, response) =
-        tungstenite::client(request, stream).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
+        tungstenite::client(request, crate::metered::Metered::new(stream)).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let agreed = response
         .headers()
         .get("sec-websocket-protocol")

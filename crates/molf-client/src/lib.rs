@@ -8,6 +8,7 @@
 //! asks for exactly that, which only the command line and tests do (PR15).
 
 pub mod connect;
+pub mod metered;
 
 use std::{
     collections::HashMap,
@@ -45,6 +46,9 @@ type ReplySlot = Box<dyn FnOnce(CallResult) + Send>;
 pub struct Traffic {
     pub sent: AtomicU64,
     pub received: AtomicU64,
+    /// Actual socket bytes, including HTTP upgrade and WebSocket framing.
+    pub wire_sent: AtomicU64,
+    pub wire_received: AtomicU64,
 }
 
 pub struct Client {
@@ -70,7 +74,7 @@ impl Drop for Client {
 
 impl Client {
     /// Takes over a connection whose handshake is done, and starts its thread.
-    pub fn start(mut framed: Framed<UnixStream>, hello: ServerHello, sink: Sink) -> Result<Arc<Self>, ProtocolError> {
+    pub fn start(mut framed: Framed<metered::Metered<UnixStream>>, hello: ServerHello, sink: Sink) -> Result<Arc<Self>, ProtocolError> {
         // Short, so that draining what the socket has buffered ends with a
         // quick "nothing more" rather than a block; the waiting is `poll`'s.
         framed
@@ -193,7 +197,7 @@ impl Thread {
     /// Returns whether the daemon announced that it was stopping on purpose.
     fn run(
         &self,
-        framed: &mut Framed<UnixStream>,
+        framed: &mut Framed<metered::Metered<UnixStream>>,
         fd: i32,
         outgoing: &Receiver<ClientMessage>,
         wake_reader: &mut wake::WakeReader,
@@ -248,6 +252,8 @@ impl Thread {
             }
             self.traffic.sent.store(framed.sent, Ordering::Relaxed);
             self.traffic.received.store(framed.received, Ordering::Relaxed);
+            self.traffic.wire_sent.store(framed.get_mut().sent(), Ordering::Relaxed);
+            self.traffic.wire_received.store(framed.get_mut().received(), Ordering::Relaxed);
             match wake_reader.wait(fd, &self.waker, None) {
                 Ok(Ready::Socket | Ready::Woken | Ready::Timeout) => {}
                 Err(_) => return intended,

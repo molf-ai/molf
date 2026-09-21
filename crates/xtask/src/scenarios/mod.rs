@@ -77,7 +77,7 @@ pub const ALL: &[Scenario] = &[
     git_drafts::SCENARIO,
     markdown_ui::SCENARIO,
     markdown_load::SCENARIO,
-    planned::TRAFFIC,
+    traffic_baseline::TRAFFIC,
     traffic_baseline::SCENARIO,
     planned::MEASURE,
     terminal::SCENARIO,

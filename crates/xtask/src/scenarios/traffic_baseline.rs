@@ -5,10 +5,11 @@ use molf_client::{Client, Event};
 use molf_proto::{Call, CallResult, Encoding, ScreenReplica, Spawn, Update, WirePath};
 use std::{fs, sync::{Arc, Mutex, atomic::Ordering}, time::{Duration, Instant}};
 pub const SCENARIO: Scenario = Scenario {
-    name: "traffic-baseline", source: "spec TS7/PR10", checks: "PTY bytes, codec payload, deltas and final screen at desktop and phone cadence",
+    name: "traffic-baseline", source: "spec TS7/PR10", checks: "PTY bytes, codec payload and socket bytes, deltas and final screen at desktop and phone cadence",
     spec: "protocol.md acceptance 2", plan: &["attach JSON and MessagePack observers before output starts", "run flood, build, trickle and redraw workloads", "record actual bytes and verify reconstructed final screens"],
     run: Some(run), needs_app: true,
 };
+pub const TRAFFIC: Scenario = Scenario { name: "traffic", ..SCENARIO };
 const SOON: Duration = Duration::from_secs(15);
 #[derive(Default)]
 struct Counts { replica: ScreenReplica, updates: u64, full: u64, rejected: u64 }
@@ -55,7 +56,7 @@ fn run(stage: &mut Stage) {
             observers.push((encoding, client, counts));
         }
         stage.settle(50);
-        let baselines: Vec<_> = observers.iter().map(|(_, client, _)| client.traffic.received.load(Ordering::Relaxed)).collect();
+        let baselines: Vec<_> = observers.iter().map(|(_, client, _)| (client.traffic.received.load(Ordering::Relaxed), client.traffic.wire_received.load(Ordering::Relaxed), client.traffic.wire_sent.load(Ordering::Relaxed))).collect();
         let started = Instant::now();
         stage.expect("release workload after both observers attach", fs::write(&gate, b"start").is_ok());
         stage.wait_until(&format!("{name} finishes producing output"), SOON, |_| done.exists());
@@ -65,18 +66,22 @@ fn run(stage: &mut Stage) {
         stage.settle(300);
         let elapsed = started.elapsed().as_secs_f64();
         let info = stage.session_infos().into_iter().find(|s| s.id == session.id).unwrap();
-        for ((encoding, client, counts), baseline) in observers.into_iter().zip(baselines) {
+        for ((encoding, client, counts), (baseline, wire_baseline, sent_baseline)) in observers.into_iter().zip(baselines) {
             let received_payload = client.traffic.received.load(Ordering::Relaxed).saturating_sub(baseline);
+            let received_wire = client.traffic.wire_received.load(Ordering::Relaxed).saturating_sub(wire_baseline);
+            let sent_wire = client.traffic.wire_sent.load(Ordering::Relaxed).saturating_sub(sent_baseline);
+            stage.expect("transport includes framing beyond encoded payload", received_wire > received_payload);
+            stage.expect("setup includes the HTTP upgrade and initial snapshot", wire_baseline > baseline && sent_baseline > 0);
             stage.expect("server advertises connection counters", client.hello.capabilities.iter().any(|c| c == "connection.stats"));
             let CallResult::ConnectionStats { pending_messages, high_water_messages } = client.call_blocking(Call::ConnectionStats, SOON) else { stage.expect("read connection counters", false); return; };
             let counts = counts.lock().unwrap();
             stage.expect("every streamed delta applied without resync", counts.rejected == 0 && counts.updates > 0);
-            results.push(serde_json::json!({"workload":name,"encoding":encoding.name(),"interval_ms":interval,"cols":120,"rows":40,"pty_bytes":info.bytes,"received_encoded_payload_bytes":received_payload,"initial_and_setup_encoded_payload_bytes":baseline,"updates":counts.updates,"full_updates":counts.full,"rejected_deltas":counts.rejected,"elapsed_seconds":elapsed,"outbox_pending_messages":pending_messages,"outbox_high_water_messages":high_water_messages}));
+            results.push(serde_json::json!({"workload":name,"encoding":encoding.name(),"interval_ms":interval,"cols":120,"rows":40,"pty_bytes":info.bytes,"received_encoded_payload_bytes":received_payload,"received_wire_bytes":received_wire,"sent_wire_bytes":sent_wire,"initial_and_setup_received_wire_bytes":wire_baseline,"initial_and_setup_sent_wire_bytes":sent_baseline,"initial_and_setup_encoded_payload_bytes":baseline,"updates":counts.updates,"full_updates":counts.full,"rejected_deltas":counts.rejected,"elapsed_seconds":elapsed,"outbox_pending_messages":pending_messages,"outbox_high_water_messages":high_water_messages}));
             drop(counts);
             let _ = client.call_blocking(Call::Detach { session: session.id }, SOON);
         }
         stage.expect("remove completed fixture session", matches!(control.call_blocking(Call::Kill { session: session.id, expected_incarnation: Some(session.incarnation) }, SOON), CallResult::Ok));
     }
-    let report = serde_json::json!({"schema":1,"scope":"Actual encoded payload bytes; excludes WebSocket headers, handshake and setup from measured output. Outbox lifetime counters include setup and an in-flight message and exclude screens, which coalesce outside the queue. Stats are sampled after measuring payload and are excluded from that measurement. Two observer codecs share each PTY workload.","measurements":results});
+    let report = serde_json::json!({"schema":2,"scope":"Actual encoded payload and socket bytes (including WebSocket framing). HTTP upgrade and setup are recorded separately and excluded from measured output. Socket counters include read-ahead and control frames. Outbox lifetime counters include setup and an in-flight message and exclude screens, which coalesce outside the queue. Stats are sampled after measuring payload and are excluded from that measurement. Two observer codecs share each PTY workload.","measurements":results});
     stage.expect("write traffic measurements", fs::write(stage.out().join("traffic.json"), serde_json::to_vec_pretty(&report).unwrap()).is_ok());
 }

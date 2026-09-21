@@ -19,22 +19,6 @@ const fn planned(
     Scenario { name, source, checks, spec, plan, run: None, needs_app: true }
 }
 
-pub const TRAFFIC: Scenario = planned(
-    "traffic",
-    "remote/spike/scripts/traffic.sh",
-    "every traffic measurement: what the screen-update protocol carries next to the raw pty bytes",
-    "protocol.md acceptance 2, TS7",
-    &[
-        "no display needed beyond the stage's own: drive sessions through `molf spawn -- sh -c …` and a counting client",
-        "flood: `seq 1 200000`",
-        "build-shaped: 4000 `Compiling` lines at once",
-        "trickle: 40 lines, one every 50 ms; the same at a phone's pace (250 ms between updates)",
-        "worst case: the whole screen redrawn 300 times; the same at a phone's pace",
-        "per run: pty bytes, wire bytes in both encodings, updates, resyncs, backlog high-water mark → `OUT/traffic.json`",
-        "numbers are recorded, not asserted: a regression is judged against the baseline of one machine (TS7)",
-    ],
-);
-
 pub const MEASURE: Scenario = planned(
     "measure",
     "assembly/spike/scripts/measure.sh",

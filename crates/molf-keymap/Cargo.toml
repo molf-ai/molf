@@ -1,0 +1,29 @@
+[package]
+name = "molf-keymap"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["gpui"]
+# Everything but `actions` and `install` is plain data: the registry, the
+# loader, the conflict detector and the schema build and test in a second
+# without GPUI. The feature adds the action types the window dispatches
+# and the one function that puts loaded bindings into an `App`.
+gpui = ["dep:gpui"]
+
+[dependencies]
+# A path dependency rather than the workspace one: the keymap needs the loader
+# and the revisions, not the directory watch, and a workspace dependency cannot
+# switch default features off.
+molf-settings = { path = "../molf-settings", default-features = false }
+gpui = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+jsonc-parser.workspace = true
+strsim = "0.11"
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3"

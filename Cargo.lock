@@ -4060,6 +4060,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "molf-keymap"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "jsonc-parser",
+ "molf-settings",
+ "schemars",
+ "serde",
+ "serde_json",
+ "strsim",
+ "tempfile",
+]
+
+[[package]]
 name = "molf-layout"
 version = "0.1.0"
 dependencies = [

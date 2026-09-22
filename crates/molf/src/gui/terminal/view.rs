@@ -13,7 +13,8 @@ use gpui::{
     ScrollWheelEvent, SharedString, Subscription, UTF16Selection, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme as _, IconName, Sizable as _,
+    ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
+    dialog::DialogButtonProps,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent as FieldEvent, InputState},
@@ -55,9 +56,8 @@ struct Search {
 pub enum TerminalEvent {
     /// The person typed into this terminal, which is looking at it (S10).
     Typed,
-    /// A paste with line breaks wants a yes (T5). The address is captured
-    /// now: switching tabs while the question is open does not redirect it.
-    ConfirmPaste { session: SessionId, incarnation: u32, text: String },
+    /// The terminal got the keyboard: its session is being looked at (S10).
+    Focused,
     /// Start the shell again in the folder that was missing (DM13).
     Retry,
     /// Start the shell in another folder (DM13).
@@ -76,7 +76,7 @@ pub struct TerminalView {
     grid: (u16, u16),
     geometry: Rc<Cell<Geometry>>,
     focus: FocusHandle,
-    look: TerminalLook,
+    pub look: TerminalLook,
     selection: Option<Selection>,
     selecting: bool,
     /// Changes when absolute rows stop meaning what they meant (T6).
@@ -87,8 +87,15 @@ pub struct TerminalView {
     scroll_debt: f32,
     thumb_grab: Option<f32>,
     search: Option<Search>,
-    /// A bell since this tab was last looked at (T10).
+    /// A bell since this tab was last looked at: the dot on the tab (T10).
     pub bell: bool,
+    /// The pane's frame flashes for a moment on a bell (T10).
+    flash: bool,
+    /// Whether this terminal has the keyboard, as its focus events said.
+    has_focus: bool,
+    /// Focus in and out of this terminal, in the window it is drawn in now;
+    /// a tab carried to another window subscribes there anew.
+    focus_events: Option<(gpui::AnyWindowHandle, [Subscription; 2])>,
     /// IME composition in progress: shown nowhere in history, sent nowhere
     /// until committed (T2).
     marked: Option<String>,
@@ -125,6 +132,9 @@ impl TerminalView {
             thumb_grab: None,
             search: None,
             bell: false,
+            flash: false,
+            has_focus: false,
+            focus_events: None,
             marked: None,
             connected: true,
         }
@@ -170,7 +180,17 @@ impl TerminalView {
             self.history_changed(revision);
         }
         if meta.bell && self.look.visual_bell {
-            self.bell = true;
+            // The dot on the tab is the shell's to set: it knows whether the
+            // tab is being looked at (S10). The frame flashes either way.
+            self.flash = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                let _ = this.update(cx, |view, cx| {
+                    view.flash = false;
+                    cx.notify();
+                });
+            })
+            .detach();
         }
         cx.notify();
     }
@@ -347,14 +367,25 @@ impl TerminalView {
         }
     }
 
-    pub fn focus_changed(&mut self, focused: bool, cx: &mut Context<Self>) {
-        // Terminal focus reporting, for programs that asked (T4). Not the
-        // same thing as "seen" — that is the workspace's call to make (P36).
+    fn focus_changed(&mut self, focused: bool, cx: &mut Context<Self>) {
+        if self.note_focus(focused, cx) {
+            cx.notify();
+        }
+    }
+
+    /// Whether the keyboard came or went: terminal focus reporting, for
+    /// programs that asked (T4). Not the same thing as "seen" — that is the
+    /// shell's call to make, from the layout (S10).
+    fn note_focus(&mut self, focused: bool, cx: &mut Context<Self>) -> bool {
+        if focused == self.has_focus {
+            return false;
+        }
+        self.has_focus = focused;
         self.send(InputEvent::Focus { focused }, cx);
         if focused {
-            self.bell = false;
+            cx.emit(TerminalEvent::Focused);
         }
-        cx.notify();
+        true
     }
 
     // ------------------------------------------------------------ clipboard
@@ -391,17 +422,40 @@ impl TerminalView {
         .detach();
     }
 
-    fn on_paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
-        self.paste_text(text, cx);
+        self.paste_text(text, window, cx);
     }
 
-    pub fn paste_text(&mut self, text: String, cx: &mut Context<Self>) {
+    /// A paste with line breaks runs commands the moment it lands; with
+    /// `terminal.confirm_multiline_paste` it asks first (T5). The address is
+    /// taken now: switching tabs while the question is open does not
+    /// redirect it, and a shell that was replaced meanwhile refuses it.
+    pub fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if text.is_empty() || !self.running() {
             return;
         }
-        if self.look.confirm_multiline_paste && text.trim_end_matches(['\n', '\r']).contains('\n') {
-            cx.emit(TerminalEvent::ConfirmPaste { session: self.session, incarnation: self.info.incarnation, text });
+        let lines = text.trim_end_matches(['\n', '\r']).lines().count();
+        if self.look.confirm_multiline_paste && lines > 1 {
+            let (session, incarnation) = (self.session, self.info.incarnation);
+            let view = cx.entity().downgrade();
+            window.open_alert_dialog(cx, move |alert, _, _| {
+                let (text, view) = (text.clone(), view.clone());
+                alert
+                    .confirm()
+                    .title(SharedString::from(t!("paste-confirm-title")))
+                    .description(SharedString::from(t!("paste-confirm-body", lines = lines)))
+                    .button_props(DialogButtonProps::default().show_cancel(true).ok_text(t!("paste-confirm-ok")).cancel_text(t!("dialog-cancel")))
+                    .on_ok(move |_, _, cx| {
+                        if let Some(client) = cx.global::<Daemon>().client() {
+                            client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
+                        }
+                        if let Some(view) = view.upgrade() {
+                            view.update(cx, |_, cx| cx.emit(TerminalEvent::Typed));
+                        }
+                        true
+                    })
+            });
             return;
         }
         self.send(InputEvent::Paste { data: text.into_bytes() }, cx);
@@ -506,7 +560,7 @@ impl TerminalView {
                 if self.look.primary_selection
                     && let Some(text) = cx.read_from_primary().and_then(|item| item.text())
                 {
-                    self.paste_text(text, cx);
+                    self.paste_text(text, window, cx);
                 }
             }
             _ => {}
@@ -834,6 +888,16 @@ impl EntityInputHandler for TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let handle = window.window_handle();
+        if self.focus_events.as_ref().is_none_or(|(w, _)| *w != handle) {
+            let focus_in = cx.on_focus_in(&self.focus, window, |this, _, cx| this.focus_changed(true, cx));
+            let focus_out = cx.on_focus_out(&self.focus, window, |this, _, _, cx| this.focus_changed(false, cx));
+            self.focus_events = Some((handle, [focus_in, focus_out]));
+        }
+        // A tab shown for the first time gets the keyboard before its first
+        // frame, and so before the subscriptions above exist: the state is
+        // read here as well, not only heard about.
+        self.note_focus(self.focus.is_focused(window), cx);
         let theme = cx.theme();
         let (muted, border, bar_color, warning) = (theme.muted_foreground, theme.border, theme.scrollbar_thumb, theme.warning);
         let snapshot = self.snapshot(window, cx);
@@ -894,7 +958,8 @@ impl Render for TerminalView {
             .size_full()
             .flex()
             .flex_col()
-            .when(self.bell, |el| el.border_1().border_color(warning))
+            .border_1()
+            .border_color(if self.flash { warning } else { gpui::transparent_black() })
             .children(search_bar)
             .when(history_lost, |el| {
                 // Said, not hidden: what was on this screen went with the

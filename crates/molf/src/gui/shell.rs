@@ -291,8 +291,30 @@ impl Shell {
         result
     }
 
+    /// Whether the person is looking at this session: its tab is the selected
+    /// one of the active group of the active window (S10). Shown in a second,
+    /// inactive group is not looking.
+    pub fn in_front(&self, session: SessionId) -> bool {
+        let window = self.model.active_window();
+        self.model
+            .selected_tab(window)
+            .and_then(|tab| self.model.tab(tab))
+            .is_some_and(|tab| tab.session == layout_id(session))
+    }
+
     fn after_layout_change(&mut self, cx: &mut Context<Self>) {
         self.layout_revision += 1;
+        // A tab looked at loses its bell dot (T10).
+        let seen: Vec<Entity<TerminalView>> =
+            self.views.iter().filter(|(id, _)| self.in_front(**id)).map(|(_, view)| view.clone()).collect();
+        for view in seen {
+            view.update(cx, |view, cx| {
+                if view.bell {
+                    view.bell = false;
+                    cx.notify();
+                }
+            });
+        }
         self.save();
         cx.notify();
         // Outside the shell's update: a window opening draws at once, and its
@@ -447,13 +469,8 @@ impl Shell {
     fn on_terminal_event(&mut self, session: SessionId, event: &TerminalEvent, cx: &mut Context<Self>) {
         match event {
             TerminalEvent::Typed => {}
-            TerminalEvent::ConfirmPaste { session, incarnation, text } => {
-                // Step 2 sends it as asked; the confirmation dialog comes
-                // with the rest of the terminal (T5).
-                if let Some(client) = self.client(cx) {
-                    client.input(*session, *incarnation, molf_proto::InputEvent::Paste { data: text.clone().into_bytes() });
-                }
-            }
+            // The tab's bell dot is drawn by the window, from the view.
+            TerminalEvent::Focused => cx.notify(),
             TerminalEvent::Retry => self.restart(session, None, cx),
             TerminalEvent::ChooseFolder => {
                 let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
@@ -760,7 +777,7 @@ impl Shell {
         }
     }
 
-    fn on_update(&mut self, update: Update, cx: &mut Context<Self>) {
+    pub(super) fn on_update(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
             Update::Screen { delta } => {
                 if let Some(view) = self.views.get(&delta.session) {
@@ -774,8 +791,15 @@ impl Shell {
                     // Kept for the tooltip and the switcher; never a name (S4).
                     session.title = title.clone();
                 }
+                let behind = meta.bell && !self.in_front(meta.session);
                 if let Some(view) = self.views.get(&meta.session) {
-                    view.update(cx, |view, cx| view.apply_meta(&meta, cx));
+                    view.update(cx, |view, cx| {
+                        view.apply_meta(&meta, cx);
+                        // A dot on a tab nobody is looking at, until it is (T10).
+                        if behind && view.look.visual_bell {
+                            view.bell = true;
+                        }
+                    });
                 }
                 if meta.bell {
                     cx.notify();

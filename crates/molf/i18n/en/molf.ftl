@@ -115,3 +115,9 @@ stop-confirm-title = Stop the session?
 stop-confirm-body = An agent is running in “{ $name }”. Stopping the session ends it too.
 stop-confirm-ok = Stop
 dialog-cancel = Cancel
+paste-confirm-title = Paste several lines?
+paste-confirm-body = { $lines ->
+    [one] The text has { $lines } line; each line runs as a command.
+   *[other] The text has { $lines } lines; each line runs as a command.
+}
+paste-confirm-ok = Paste

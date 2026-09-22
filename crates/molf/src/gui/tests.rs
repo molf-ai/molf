@@ -426,3 +426,26 @@ fn reset_name_gives_the_folder_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(name(cx), "session 1");
 }
+
+/// Acceptance 10 of terminal.md: a bell in a tab that is not looked at puts
+/// a dot on it until the tab is activated.
+#[gpui::test]
+fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    let bell = |session: u64, cx: &mut TestAppContext| {
+        cx.update(|cx| shell::shell(cx).read(cx).view(SessionId(session)).unwrap().read(cx).bell)
+    };
+    let ring = |session: u64, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let meta = molf_proto::SessionMeta { session: molf_proto::SessionId(session), incarnation: 1, bell: true, ..Default::default() };
+            shell::shell(cx).update(cx, |shell, cx| shell.on_update(molf_proto::Update::Meta(meta), cx));
+        })
+    };
+    ring(1, cx);
+    ring(2, cx);
+    assert!(!bell(2, cx), "the tab being looked at only flashes");
+    assert!(bell(1, cx), "the tab behind has a dot");
+    cx.simulate_keystrokes(window, "alt-1");
+    cx.run_until_parked();
+    assert!(!bell(1, cx), "looked at, the dot goes");
+}

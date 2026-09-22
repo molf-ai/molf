@@ -1,0 +1,53 @@
+# molf shell integration for bash — loaded through `--rcfile`.
+#
+# Nothing of yours is edited: this reads the files bash would have read on its
+# own, once, and then hooks the prompt.
+if [ -n "$MOLF_BASH_LOGIN" ]; then
+  unset MOLF_BASH_LOGIN
+  [ -r /etc/profile ] && . /etc/profile
+  for _molf_f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+    if [ -r "$_molf_f" ]; then . "$_molf_f"; break; fi
+  done
+  unset _molf_f
+else
+  [ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
+  [ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+fi
+
+_molf_ran=""
+
+_molf_urlencode() {
+  local LC_ALL=C s="$1" out="" i c
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    case "$c" in
+      [a-zA-Z0-9/._~-]) out+="$c" ;;
+      *) printf -v c '%%%02X' "'$c"; out+="$c" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+_molf_prompt() {
+  local code=$?
+  if [ -n "$_molf_ran" ]; then
+    printf '\e]133;D;%s\e\\' "$code"
+    _molf_ran=""
+  fi
+  printf '\e]7;file://%s%s\e\\' "${HOSTNAME}" "$(_molf_urlencode "$PWD")"
+  printf '\e]133;A\e\\'
+  return $code
+}
+
+# PS0 is printed after a command is read and before it runs: the one place
+# bash offers for "output starts here" without a DEBUG trap, which would fight
+# with whatever the person's own rc already does with it.
+_molf_ps0() { _molf_ran=1; printf '\e]133;C\e\\'; }
+PS0='$(_molf_ps0 >/dev/tty)'"${PS0-}"
+
+if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+  PROMPT_COMMAND=(_molf_prompt "${PROMPT_COMMAND[@]}")
+else
+  PROMPT_COMMAND="_molf_prompt${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+fi
+unset MOLF_SHELL_DIR

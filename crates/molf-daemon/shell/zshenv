@@ -1,0 +1,17 @@
+# molf shell integration for zsh — loaded because ZDOTDIR points here.
+#
+# Nothing of yours is edited. This file puts ZDOTDIR back to what it was, reads
+# your own .zshenv, and hooks the prompt; zsh then reads your .zprofile and
+# .zshrc from your ZDOTDIR itself, once, as it always does.
+if [[ -n "${MOLF_ORIG_ZDOTDIR+set}" ]]; then
+  export ZDOTDIR="$MOLF_ORIG_ZDOTDIR"
+  builtin unset MOLF_ORIG_ZDOTDIR
+else
+  builtin unset ZDOTDIR
+fi
+if [[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]]; then
+  builtin source "${ZDOTDIR:-$HOME}/.zshenv"
+fi
+if [[ -o interactive && -n "$MOLF_SHELL_DIR" && -r "$MOLF_SHELL_DIR/molf.zsh" ]]; then
+  builtin source "$MOLF_SHELL_DIR/molf.zsh"
+fi

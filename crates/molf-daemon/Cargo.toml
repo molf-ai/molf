@@ -1,0 +1,24 @@
+[package]
+name = "molf-daemon"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Everything that must outlive the window (A2): ptys and the terminal engine,
+# the list of sessions, agent hooks and the daemon's own settings. No GPUI
+# here — nothing in this crate knows a window exists.
+[dependencies]
+molf-proto.workspace = true
+molf-session.workspace = true
+molf-model.workspace = true
+molf-settings.workspace = true
+molf-agents.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tungstenite.workspace = true
+anyhow.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+molf-client.workspace = true

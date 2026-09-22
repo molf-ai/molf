@@ -1,0 +1,22 @@
+// Defaults of the daemon's settings (C2). Shipped inside the binary and never
+// read from disk. `daemon.json` overrides them key by key.
+{
+  // "error", "warn", "info", "debug" or "trace".
+  "log_level": "info",
+  // How long the daemon stays up with no living terminal and no window.
+  "idle_exit_seconds": 1,
+  "terminal": {
+    // null: the login shell from the password database. New sessions only.
+    "shell": null,
+    // Lines kept per session, in the daemon's memory only; never on disk.
+    "scrollback": 10000,
+    // Scripts for zsh, bash and fish that report the folder (OSC 7) and the
+    // prompt (OSC 133). No file of yours is touched. New sessions only.
+    "shell_integration": true
+  },
+  "sessions": {
+    // The first prompt of an agent run names a session that has no name of
+    // yours.
+    "names_from_prompt": true
+  }
+}

@@ -1,0 +1,45 @@
+//! What the daemon keeps on disk: metadata of the sessions (DM12). Never a
+//! screen, never scrollback, never a pid, never an agent's live status (D62).
+
+use std::path::PathBuf;
+
+use molf_model::persist::Versioned;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DaemonState {
+    #[serde(default)]
+    pub version: u32,
+    /// In the order of the list (S3).
+    #[serde(default)]
+    pub sessions: Vec<SessionState>,
+}
+
+impl Versioned for DaemonState {
+    const VERSION: u32 = 1;
+    fn version(&self) -> u32 {
+        self.version
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionState {
+    pub id: u64,
+    pub cwd: PathBuf,
+    #[serde(default)]
+    pub user_name: Option<String>,
+    /// A display name derived from a prompt, not the prompt.
+    #[serde(default)]
+    pub prompt_name: Option<String>,
+    #[serde(default = "default_cols")]
+    pub cols: u16,
+    #[serde(default = "default_rows")]
+    pub rows: u16,
+}
+
+fn default_cols() -> u16 {
+    80
+}
+fn default_rows() -> u16 {
+    24
+}

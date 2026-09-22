@@ -1,0 +1,255 @@
+//! Sessions over the wire: protocol, lifecycle and history (DM, PR).
+
+mod common;
+
+use common::*;
+use molf_proto::*;
+
+#[test]
+fn typed_text_reaches_the_shell_and_its_output_comes_back_as_a_screen() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    assert_eq!(session.incarnation, 1);
+    let mut replica = peer.attach(session.id);
+    peer.type_line(&session, "echo mar''ker-$((40+2))");
+    assert!(peer.wait_for_text(session.id, &mut replica, "marker-42"), "{}", text_of(&replica));
+}
+
+#[test]
+fn a_call_nobody_has_heard_of_is_answered_unsupported() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    assert_eq!(peer.error(Call::Unknown).code, ErrorCode::Unsupported);
+}
+
+#[test]
+fn a_snapshot_and_the_events_after_it_never_lose_a_session() {
+    let daemon = start();
+    let first = connect(&daemon);
+    let before = first.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+
+    let watcher = connect(&daemon);
+    let CallResult::Sessions { sessions, .. } = watcher.call(Call::SubscribeSessions) else { panic!() };
+    assert_eq!(sessions.iter().map(|s| s.id).collect::<Vec<_>>(), vec![before.id]);
+
+    let after = first.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let added = watcher.wait_for(|u| match u {
+        Update::SessionAdded { session } => Some(session.id),
+        _ => None,
+    });
+    assert_eq!(added, Some(after.id));
+
+    // A client that never subscribed is not told.
+    let quiet = connect(&daemon);
+    first.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(quiet.events.try_recv().is_err());
+}
+
+#[test]
+fn input_for_a_process_that_is_no_longer_there_is_rejected_by_name() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let id = peer.client.input(session.id, session.incarnation + 7, InputEvent::Text { text: "rm -rf /".into() });
+    let rejected = peer.wait_for(|u| match u {
+        Update::InputRejected { input_id, error, .. } => Some((*input_id, error.code)),
+        _ => None,
+    });
+    assert_eq!(rejected, Some((id, ErrorCode::StaleIncarnation)));
+
+    let id = peer.client.input(SessionId(12345), 1, InputEvent::Text { text: "x".into() });
+    let rejected = peer.wait_for(|u| match u {
+        Update::InputRejected { input_id, error, .. } if *input_id == id => Some(error.code),
+        _ => None,
+    });
+    assert_eq!(rejected, Some(ErrorCode::NoSuchSession));
+}
+
+#[test]
+fn a_program_that_exits_at_once_leaves_no_session_to_restore() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.call(Call::SubscribeSessions);
+    for _ in 0..20 {
+        let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "exit 3"]);
+        assert!(until(|| daemon.hub.get(session.id).is_none()), "remaining session: {:?}",
+            daemon.hub.get(session.id).map(|entry| (entry.info(), entry.live().map(|live| (live.exit_code(), live.is_alive())))));
+    }
+    let CallResult::Sessions { sessions, .. } = peer.call(Call::ListSessions) else { panic!() };
+    assert!(sessions.is_empty());
+    daemon.hub.flush();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(daemon.dirs.daemon_state_file()).unwrap()).unwrap();
+    assert!(saved["sessions"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn natural_exit_removes_the_session_and_rejects_restart() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.call(Call::SubscribeSessions);
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let mut replica = peer.attach(session.id);
+    peer.type_line(&session, "echo before-exit");
+    assert!(peer.wait_for_text(session.id, &mut replica, "before-exit"));
+    peer.type_line(&session, "exit 7");
+    assert_eq!(peer.wait_for(|u| match u {
+        Update::SessionRemoved { session: id } if *id == session.id => Some(*id),
+        _ => None,
+    }), Some(session.id));
+    assert!(daemon.hub.get(session.id).is_none());
+    assert_eq!(peer.error(Call::RestartSession { session: session.id, expected_incarnation: 1, cwd: None }).code, ErrorCode::NoSuchSession);
+    daemon.hub.flush();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(daemon.dirs.daemon_state_file()).unwrap()).unwrap();
+    assert!(saved["sessions"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn natural_exit_without_any_gui_also_removes_the_session() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "sleep 0.2; exit"]);
+    drop(peer);
+    assert!(until(|| daemon.hub.get(session.id).is_none()), "remaining session: {:?}",
+            daemon.hub.get(session.id).map(|entry| (entry.info(), entry.live().map(|live| (live.exit_code(), live.is_alive())))));
+    assert!(daemon.hub.snapshot().is_empty());
+}
+
+#[test]
+fn a_missing_folder_is_an_error_and_never_a_shell_somewhere_else() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let request = Spawn {
+        cwd: WirePath::from("/nonexistent/molf/folder"),
+        program: None,
+        args: vec![],
+        cols: 80,
+        rows: 24,
+        name: None,
+        colors: None,
+        palette: None,
+    };
+    assert_eq!(peer.error(Call::Spawn(request)).code, ErrorCode::Missing);
+    let CallResult::Sessions { sessions, .. } = peer.call(Call::ListSessions) else { panic!() };
+    assert!(sessions.is_empty(), "nothing was started in home or /");
+}
+
+#[test]
+fn kill_removes_the_session_and_says_so() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.call(Call::SubscribeSessions);
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    assert_eq!(
+        peer.error(Call::Kill { session: session.id, expected_incarnation: Some(5) }).code,
+        ErrorCode::StaleIncarnation
+    );
+    peer.ok(Call::Kill { session: session.id, expected_incarnation: Some(1) });
+    let removed = peer.wait_for(|u| match u {
+        Update::SessionRemoved { session } => Some(*session),
+        _ => None,
+    });
+    assert_eq!(removed, Some(session.id));
+    assert_eq!(peer.error(Call::Kill { session: session.id, expected_incarnation: None }).code, ErrorCode::NoSuchSession);
+}
+
+#[test]
+fn an_observer_looks_and_does_not_touch() {
+    let daemon = start();
+    let gui = connect(&daemon);
+    gui.ok(Call::RegisterGui);
+    let session = gui.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    gui.attach(session.id);
+
+    let watcher = connect(&daemon);
+    let CallResult::Screen { .. } =
+        watcher.call(Call::Attach { session: session.id, cols: 20, rows: 5, interval_ms: None, observer: false })
+    else {
+        panic!()
+    };
+    // Not the GUI, so an observer whatever it asked for (DM8): the geometry
+    // the person sees did not move.
+    let CallResult::Sessions { sessions, .. } = watcher.call(Call::ListSessions) else { panic!() };
+    assert_eq!((sessions[0].cols, sessions[0].rows), (80, 24));
+    let refused = watcher.error(Call::Resize { session: session.id, cols: 20, rows: 5 });
+    assert_eq!(refused.reason(), Some(RefusedReason::Observer));
+    let refused = watcher.error(Call::Scroll { session: session.id, to: ScrollTo::Top });
+    assert_eq!(refused.reason(), Some(RefusedReason::Observer));
+}
+
+#[test]
+fn the_gui_seat_is_taken_once_and_open_window_goes_to_its_holder() {
+    let daemon = start();
+    let gui = connect(&daemon);
+    let late = connect(&daemon);
+    gui.ok(Call::RegisterGui);
+    assert_eq!(late.error(Call::RegisterGui).reason(), Some(RefusedReason::GuiAlreadyRegistered));
+
+    // The loser hands its request to the winner (A4).
+    let asker = late.client.clone();
+    let answer = std::thread::spawn(move || {
+        asker.call_blocking(Call::OpenWindow { request_id: "req-1".into(), cwd: Some(WirePath::from("/tmp")) }, WAIT)
+    });
+    let asked = gui.wait_for(|u| match u {
+        Update::OpenWindow { request_id, cwd } => Some((request_id.clone(), cwd.clone())),
+        _ => None,
+    });
+    assert_eq!(asked, Some(("req-1".to_string(), Some(WirePath::from("/tmp")))));
+    gui.ok(Call::WindowOpened { request_id: "req-1".into() });
+    assert!(matches!(answer.join().unwrap(), CallResult::Ok));
+    // The same request again does not open a second window.
+    late.ok(Call::OpenWindow { request_id: "req-1".into(), cwd: Some(WirePath::from("/tmp")) });
+    assert!(gui.events.try_recv().is_err());
+
+    // The seat is free again once its holder is gone.
+    drop(gui);
+    assert!(until(|| matches!(late.call(Call::RegisterGui), CallResult::Ok)));
+}
+
+#[test]
+fn json_and_msgpack_clients_see_the_same_daemon() {
+    let daemon = start();
+    let packed = connect_as(&daemon, Encoding::MessagePack, ALL);
+    let plain = connect_as(&daemon, Encoding::Json, ALL);
+    let session = packed.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let CallResult::Sessions { sessions, .. } = plain.call(Call::ListSessions) else { panic!() };
+    assert_eq!(sessions[0].id, session.id);
+    assert_eq!(packed.client.hello.run, plain.client.hello.run);
+}
+
+/// DM4 and DM13: an explicit stop writes the sessions down as they are, and
+/// the next daemon brings them back like after a crash — clean shells in the
+/// same folders.
+#[test]
+fn after_shutdown_the_next_daemon_brings_the_sessions_back() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = gone.clone();
+    daemon.hub.on_exit(move || flag.store(true, std::sync::atomic::Ordering::Release));
+    peer.ok(Call::Shutdown);
+    assert!(until(|| gone.load(std::sync::atomic::Ordering::Acquire)), "the daemon left");
+    drop(peer);
+    let next = start_in(daemon.into_temp());
+    let peer = connect(&next);
+    let CallResult::Sessions { sessions } = peer.call(Call::ListSessions) else { panic!() };
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id, session.id);
+    assert!(sessions[0].lifecycle.is_running());
+    assert!(sessions[0].history_lost);
+}
+
+#[test]
+fn connection_queue_stats_are_available_in_both_encodings() {
+    let daemon = start();
+    for encoding in [Encoding::Json, Encoding::MessagePack] {
+        let peer = connect_as(&daemon, encoding, ALL);
+        assert!(peer.client.hello.capabilities.iter().any(|c| c == "connection.stats"));
+        assert!(matches!(peer.call(Call::ListSessions), CallResult::Sessions { .. }));
+        let CallResult::ConnectionStats { pending_messages, high_water_messages } = peer.call(Call::ConnectionStats) else { panic!("missing stats") };
+        assert_eq!(pending_messages, 0);
+        assert!(high_water_messages >= 1);
+    }
+}

@@ -25,9 +25,25 @@ gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", 
 
 ghostty-vt = { path = "crates/ghostty-vt" }
 molf-layout = { path = "crates/molf-layout" }
+molf-session = { path = "crates/molf-session" }
+molf-proto = { path = "crates/molf-proto" }
+molf-model = { path = "crates/molf-model" }
+molf-settings = { path = "crates/molf-settings" }
+molf-client = { path = "crates/molf-client" }
+molf-daemon = { path = "crates/molf-daemon" }
+molf-agents = { path = "crates/molf-agents" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rmp-serde = "1.3"
+serde_bytes = "0.11"
+schemars = "1"
+jsonc-parser = { version = "0.33", features = ["serde", "serde_json", "cst"] }
+serde_path_to_error = "0.1"
+notify = "8.2"
+notify-debouncer-full = "0.7"
+futures = "0.3"
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 anyhow = "1"
 libc = "0.2"
 

@@ -5,7 +5,7 @@ members = ["crates/*"]
 # the AT-SPI stack. Cargo has no "all except", so the product crates are taken
 # by their common prefix — a new `molf-*` crate joins by itself. `--workspace`
 # ignores this list; that is why the test command says `--exclude live`.
-default-members = ["crates/molf", "crates/ghostty-vt"]
+default-members = ["crates/molf", "crates/molf-*", "crates/ghostty-vt"]
 
 [workspace.package]
 version = "0.1.0"

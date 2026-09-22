@@ -86,10 +86,11 @@
 что у gpui-component; коммит держит `Cargo.lock`. gpui-component — `rev =
 14ba786`. Обновляются только вместе (D14, спека A10).
 
-**A9. libghostty-vt** — дерево Ghostty на коммите `76e568b` кладёт
-`vendor/fetch-ghostty.sh`, собирает `zig build` из `build.rs`; zig 0.16
-обязателен. Коммитить ли 93 МБ дерева — открытый вопрос X1 из архива, до
-решения владельца дерево в `.gitignore`.
+**A9. libghostty-vt** — дерево Ghostty в репозиторий не коммитится (D82).
+`vendor/fetch-ghostty.sh` клонирует его в `vendor/ghostty` на закреплённом
+коммите `76e568b` (`fetch --depth 1`), `build.rs` крейта `ghostty-vt` собирает
+библиотеку `zig build`; zig 0.16 обязателен. Зависимости zig скачивает сам при
+первой сборке. Сменить пин — поправить `PIN` в скрипте и запустить его снова.
 
 **A10. Окружение** — `flake.nix`, `nix develop` — единственный проверяемый
 способ собрать. Шрифты (IBM Plex Sans, Lilex), темы, каталоги строк, умолчания
@@ -106,4 +107,4 @@
 | `Cargo.toml`, `.cargo/config.toml` | раскладку workspace, `default-members` без `live`, профили |
 | `crates/*` | по таблице крейтов выше |
 | спека `architecture.md` | A1, A4, A7, A9–A11, A15–A18 в объёме этого файла |
-| `docs/implementation/deviations.md` | X1 (дерево Ghostty), X2 (атрибуты в дельте), X6 (курсор) — как уже принятые отхождения |
+| `docs/implementation/deviations.md` | X2 (атрибуты в дельте), X6 (курсор) — как уже принятые отхождения; X1 закрыт D82 |

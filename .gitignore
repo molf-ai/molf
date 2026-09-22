@@ -18,9 +18,7 @@ result-*
 # Клоны референсов — качаются локально, в molf не коммитятся.
 # Как их получить — docs/references.md.
 references/
-# Дерево Ghostty для libghostty-vt (A11): 93 МБ. Получается скриптом
-# vendor/fetch-ghostty.sh на закреплённом коммите; коммитить ли его в
-# репозиторий — решение владельца, см. docs/plan/architecture.md, A9.
+# Дерево Ghostty для libghostty-vt клонирует vendor/fetch-ghostty.sh (D82).
 vendor/ghostty/
 
 # ── Что приложение и проверки пишут при запуске ───────────────────────────

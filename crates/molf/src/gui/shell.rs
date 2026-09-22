@@ -78,6 +78,10 @@ pub struct Shell {
     pub dirs: Dirs,
     pub settings: Store<GuiSettings>,
     pub model: Workspace,
+    /// Grows with every change of the layout. A window moves the keyboard
+    /// when this moves, and not on news that leaves the layout as it was — a
+    /// session's folder changing must not pull focus out of a search field.
+    pub layout_revision: u64,
     /// In the list's order (S3), as the daemon says it.
     pub sessions: Vec<SessionInfo>,
     views: HashMap<SessionId, Entity<TerminalView>>,
@@ -163,6 +167,7 @@ impl Shell {
                 dirs,
                 settings,
                 model: Workspace::new(),
+                layout_revision: 0,
                 sessions: Vec::new(),
                 views: HashMap::new(),
                 windows: HashMap::new(),
@@ -198,6 +203,7 @@ impl Shell {
             dirs,
             settings,
             model: Workspace::new(),
+            layout_revision: 0,
             sessions: Vec::new(),
             views: HashMap::new(),
             windows: HashMap::new(),
@@ -262,6 +268,7 @@ impl Shell {
     }
 
     fn after_layout_change(&mut self, cx: &mut Context<Self>) {
+        self.layout_revision += 1;
         self.save();
         cx.notify();
         // Outside the shell's update: a window opening draws at once, and its

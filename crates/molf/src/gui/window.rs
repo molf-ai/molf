@@ -13,7 +13,7 @@ use molf_keymap::actions::workspace as ws_actions;
 use molf_layout::{Axis, GroupId, Node, Place, Side, SplitId, TabId, WindowId, Zone, drop_zone};
 
 use super::{
-    control::control,
+    control::control_with_id,
     shell::{self, LinkState, Shell, TabDrag},
 };
 use crate::t;
@@ -71,6 +71,10 @@ pub struct WindowView {
     /// The tab the keyboard was last put into, so focus is moved only when
     /// the model's choice changes, not on every frame.
     focused: Option<TabId>,
+    /// The layout revision last acted upon. When the layout changes, the
+    /// keyboard goes where the model says, even when that is "nowhere" — a
+    /// hidden terminal must not keep it (archive, windows.md).
+    seen_revision: Option<u64>,
     /// The group and zone a dragged tab is over (W5), shown until release.
     hover: Option<(GroupId, Zone)>,
     /// Where focus was when a drag began: `Escape` puts it back (D76).
@@ -85,10 +89,7 @@ impl WindowView {
         // Any change to the layout puts the keyboard back into this window's
         // active tab: a click on a strip or a border must not leave it on the
         // root, which takes focus on any click it sees.
-        let observe = cx.observe(&shell, |this, _, cx| {
-            this.focused = None;
-            cx.notify()
-        });
+        let observe = cx.observe(&shell, |_, _, cx| cx.notify());
         let activation = cx.observe_window_activation(window, move |this, window, cx| {
             if window.is_window_active() {
                 let id = this.id;
@@ -99,40 +100,49 @@ impl WindowView {
                 });
             }
         });
-        let bounds = cx.observe_window_bounds(window, move |this, window, cx| {
-            let b = window.bounds();
-            let bounds = molf_layout::Bounds {
-                x: f32::from(b.origin.x),
-                y: f32::from(b.origin.y),
-                width: f32::from(b.size.width),
-                height: f32::from(b.size.height),
-            };
-            let id = this.id;
-            shell::later(cx, move |shell, cx| {
-                if shell.model.window(id).is_some_and(|w| w.bounds != Some(bounds)) {
-                    let _ = shell.apply(cx, |ws| ws.set_bounds(id, bounds));
-                }
-            });
-        });
+        let bounds = cx.observe_window_bounds(window, |this, window, cx| Self::record_bounds(this.id, window, cx));
+        // Where it opened counts too: without a move, bounds are never
+        // reported, and the next start would put the window anywhere.
+        Self::record_bounds(id, window, cx);
         window.on_window_should_close(cx, move |_, cx| {
-            // The model decides: another window alive — this one's tabs are
-            // hidden and reconcile closes it; the last one — the window
-            // process ends with the layout kept (W9).
-            shell::later(cx, move |shell, cx| {
-                if shell.apply(cx, |ws| ws.close_window(id)).is_err() {
-                    shell.quit(cx);
-                }
-            });
+            Self::request_close(id, cx);
             false
         });
         Self {
             id,
             focused: None,
+            seen_revision: None,
             hover: None,
             focus_before_drag: None,
             root_focus: cx.focus_handle(),
             _subscriptions: vec![observe, activation, bounds],
         }
+    }
+
+    /// The window's close button. The model decides: another window alive —
+    /// this one's tabs are hidden and reconcile closes it; the last one — the
+    /// window process ends with the layout kept (W9).
+    pub fn request_close(id: WindowId, cx: &mut App) {
+        shell::later(cx, move |shell, cx| {
+            if shell.apply(cx, |ws| ws.close_window(id)).is_err() {
+                shell.quit(cx);
+            }
+        });
+    }
+
+    fn record_bounds(id: WindowId, window: &Window, cx: &mut App) {
+        let b = window.bounds();
+        let bounds = molf_layout::Bounds {
+            x: f32::from(b.origin.x),
+            y: f32::from(b.origin.y),
+            width: f32::from(b.size.width),
+            height: f32::from(b.size.height),
+        };
+        shell::later(cx, move |shell, cx| {
+            if shell.model.window(id).is_some_and(|w| w.bounds != Some(bounds)) {
+                let _ = shell.apply(cx, |ws| ws.set_bounds(id, bounds));
+            }
+        });
     }
 
     // ── Commands ────────────────────────────────────────────────────────
@@ -247,7 +257,7 @@ impl WindowView {
         // The drag took the focus to the root; the next frame gives it to
         // whatever tab the model now selects.
         if self.focus_before_drag.take().is_some() {
-            self.focused = None;
+            self.seen_revision = None;
         }
         cx.notify();
         shell::shell(cx).update(cx, |shell, _| shell.drag.take())
@@ -422,7 +432,7 @@ impl WindowView {
                 let label: SharedString = session.map(|s| s.name.clone()).unwrap_or_default().into();
                 let bell = shell.read(cx).view(tab.session).is_some_and(|v| v.read(cx).bell);
                 let ghost = label.clone();
-                control(Role::Tab, label.clone())
+                control_with_id(("tab", tab_id.0), Role::Tab, label.clone())
                     .debug_selector(move || format!("tab-{}", tab_id.0))
                     .flex_none()
                     .max_w(px(220.))
@@ -441,7 +451,7 @@ impl WindowView {
                     .when(bell, |d| d.child(div().size(px(7.)).rounded_full().bg(theme.warning)))
                     .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
                     .child(
-                        control(Role::Button, t!("tab-close"))
+                        control_with_id(("close", tab_id.0), Role::Button, t!("tab-close"))
                             .debug_selector(move || format!("close-{}", tab_id.0))
                             .px_1()
                             .rounded(px(3.))
@@ -569,7 +579,9 @@ impl Render for WindowView {
         // group changes, it gets the focus — unless a drag holds it.
         let target = model.active().selected().map(|t| (t.id, t.session));
         let dragging = shell_entity.read(cx).drag.is_some();
-        if !dragging && target.map(|t| t.0) != self.focused {
+        let revision = shell_entity.read(cx).layout_revision;
+        if !dragging && (self.seen_revision != Some(revision) || target.map(|t| t.0) != self.focused) {
+            self.seen_revision = Some(revision);
             self.focused = target.map(|t| t.0);
             match target.and_then(|(_, session)| shell_entity.read(cx).view(session).cloned()) {
                 Some(view) => window.focus(&view.focus_handle(cx), cx),

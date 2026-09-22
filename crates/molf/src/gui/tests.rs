@@ -250,3 +250,72 @@ fn a_border_follows_the_pointer(cx: &mut TestAppContext) {
     let Node::Split(split) = ws.windows()[0].root() else { panic!() };
     assert!(split.children[0].ratio < 0.45, "{:?}", split.children.iter().map(|c| c.ratio).collect::<Vec<_>>());
 }
+
+/// Tabs with one name are still different tabs: the label was the element's
+/// id once, and a drag started on one tab carried another (found live on
+/// step 4, where every shell was named after the same folder).
+#[gpui::test]
+fn tabs_with_one_name_are_told_apart(cx: &mut TestAppContext) {
+    let window = start(cx, 3);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            for session in &mut shell.sessions {
+                session.name = "home".into();
+            }
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let ws = model(cx);
+    let (tab, body) = (tab_selector(&ws, 2), body_selector(&ws, 0));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let from = center(&mut vcx, tab);
+    let body = vcx.debug_bounds(body).unwrap();
+    drag(&mut vcx, from, point(body.right() - px(10.), body.center().y));
+    let ws = model(cx);
+    assert_eq!(ws.windows()[0].active().tabs()[0].session, SessionId(2), "the tab under the pointer moved");
+}
+
+/// Acceptance 8 and W9: closing a window while another is alive hides its
+/// tabs — the sessions live on — and the window goes.
+#[gpui::test]
+fn closing_one_of_two_windows_hides_its_tabs(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-n");
+    cx.run_until_parked();
+    let ws = model(cx);
+    assert_eq!(ws.windows().len(), 2);
+    // What the close button does. `simulate_close` of the test platform
+    // cannot outlive a window that removes itself, so the handler's body is
+    // called as it is.
+    let torn = ws.windows()[1].id;
+    cx.update(|cx| super::window::WindowView::request_close(torn, cx));
+    cx.run_until_parked();
+    let ws = model(cx);
+    assert_eq!(ws.windows().len(), 1);
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(ws.windows()[0].tabs().count(), 1, "the torn tab is hidden");
+    let sessions = cx.update(|cx| shell::shell(cx).read(cx).sessions.len());
+    assert_eq!(sessions, 2, "and its session lives on");
+}
+
+/// Acceptance 8: the last tab of the only window hidden — the window stays,
+/// empty, and keyboard focus is not left on a hidden terminal.
+#[gpui::test]
+fn hiding_the_last_tab_leaves_the_window_empty(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    cx.simulate_keystrokes(window, "ctrl-shift-w");
+    cx.run_until_parked();
+    let ws = model(cx);
+    assert_eq!(ws.windows().len(), 1);
+    assert!(ws.windows()[0].is_empty());
+    assert_eq!(cx.windows().len(), 1);
+    let terminal_focused = VisualTestContext::from_window(window, cx).update(|window, cx| {
+        let view = shell::shell(cx).read(cx).view(SessionId(1)).unwrap().clone();
+        gpui::Focusable::focus_handle(view.read(cx), cx).contains_focused(window, cx)
+    });
+    assert!(!terminal_focused);
+    // A new terminal from the empty window lands in it.
+    cx.simulate_keystrokes(window, "ctrl-shift-t");
+    assert_eq!(model(cx).windows()[0].tabs().count(), 1);
+}

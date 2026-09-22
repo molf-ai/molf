@@ -4000,15 +4000,26 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "fluent-syntax",
+ "futures",
  "gpui",
  "gpui-component",
  "gpui-component-assets",
  "gpui_platform",
  "i18n-embed",
  "i18n-embed-fl",
+ "molf-client",
+ "molf-daemon",
+ "molf-keymap",
+ "molf-layout",
+ "molf-model",
+ "molf-proto",
+ "molf-settings",
  "once_cell",
  "rust-embed",
+ "serde",
+ "serde_json",
  "unic-langid",
+ "unicode-width",
 ]
 
 [[package]]

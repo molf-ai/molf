@@ -54,11 +54,13 @@ fn rust_sources(dir: &Path, out: &mut Vec<String>) {
 }
 
 /// Keys the code shows: every literal handed to `t!`, however the call is
-/// wrapped across lines.
+/// wrapped across lines, plus the command labels the registry names (C10) —
+/// those are shown by a key that is data, so the gate is the only thing that
+/// can vouch for them.
 fn keys_used() -> Vec<String> {
     let mut sources = Vec::new();
     rust_sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut sources);
-    let mut used = Vec::new();
+    let mut used: Vec<String> = molf_keymap::label_keys().into_iter().map(str::to_string).collect();
     for text in sources {
         let mut rest = text.as_str();
         while let Some(start) = rest.find("t!(") {
@@ -86,6 +88,15 @@ fn every_message_in_the_catalogue_is_shown_by_the_code() {
     let used = keys_used();
     let dead: Vec<&String> = english.keys().filter(|key| !used.contains(key)).collect();
     assert!(dead.is_empty(), "in the catalogue but never shown: {dead:?}");
+}
+
+/// `fl!` checks literals at compile time; a command's label is named by the
+/// registry, so this is where a missing one is caught.
+#[test]
+fn every_command_label_the_registry_names_has_a_message() {
+    let english = english();
+    let missing: Vec<&str> = molf_keymap::label_keys().into_iter().filter(|key| !english.contains_key(*key)).collect();
+    assert!(missing.is_empty(), "commands without a label in the catalogue: {missing:?}");
 }
 
 /// A translation may lag behind English (what is missing falls back, phrase by

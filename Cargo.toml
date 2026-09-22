@@ -32,6 +32,7 @@ molf-settings = { path = "crates/molf-settings" }
 molf-client = { path = "crates/molf-client" }
 molf-daemon = { path = "crates/molf-daemon" }
 molf-agents = { path = "crates/molf-agents" }
+molf-keymap = { path = "crates/molf-keymap" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -1,0 +1,90 @@
+//! The window's line to the daemon (DM1, PR16, A7).
+//!
+//! Everything that may wait — finding the daemon, starting one, the socket —
+//! happens off the GPUI thread. What comes back travels through one
+//! `futures` channel, which is what wakes GPUI: a foreign thread never touches
+//! an entity, it only sends (A7).
+
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use molf_client::{Client, Event};
+use molf_proto::{Encoding, Update};
+use molf_settings::paths::Dirs;
+
+/// What this window can do with what the daemon sends (PR5).
+pub const CAPABILITIES: &[&str] = molf_proto::CAPABILITIES;
+
+/// How long after a lost connection the next attempt is made (PR16). A
+/// daemon that crashed is started again; one that was told to stop is not.
+pub const RECONNECT_AFTER: Duration = Duration::from_secs(1);
+
+pub enum LinkEvent {
+    Connected(Arc<Client>),
+    /// Could not connect or start a daemon; the reason is a diagnostic.
+    Failed(String),
+    Update(Update),
+    Closed { intended: bool },
+}
+
+pub struct Link {
+    dirs: Dirs,
+    encoding: Encoding,
+    sender: UnboundedSender<LinkEvent>,
+    /// Ends the wait for a daemon that is taking its time to start (DM1).
+    cancel: Arc<AtomicBool>,
+}
+
+impl Link {
+    pub fn new(dirs: Dirs, encoding: Encoding) -> (Self, UnboundedReceiver<LinkEvent>) {
+        let (sender, receiver) = unbounded();
+        (Self { dirs, encoding, sender, cancel: Arc::new(AtomicBool::new(false)) }, receiver)
+    }
+
+    /// Connects in the background, starting a daemon if `start` allows it.
+    /// After an explicit Shutdown it does not: the person stopped the service,
+    /// and a window that was merely left open must not undo that (PR16).
+    pub fn connect(&self, start: bool) {
+        let (dirs, encoding, sender) = (self.dirs.clone(), self.encoding, self.sender.clone());
+        let cancel = self.cancel.clone();
+        cancel.store(false, Ordering::Release);
+        std::thread::Builder::new()
+            .name("daemon-connect".into())
+            .spawn(move || {
+                let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
+                let connection = if start {
+                    molf_client::connect_or_start(&dirs, encoding, &name, CAPABILITIES, &cancel).map(|(f, h, _)| (f, h))
+                } else {
+                    molf_client::connect(&dirs.socket(), encoding, &name, CAPABILITIES)
+                };
+                let events = sender.clone();
+                let started = connection.and_then(|(framed, hello)| {
+                    Client::start(
+                        framed,
+                        hello,
+                        Box::new(move |event| {
+                            let _ = events.unbounded_send(match event {
+                                Event::Update(update) => LinkEvent::Update(update),
+                                Event::Closed { intended } => LinkEvent::Closed { intended },
+                            });
+                        }),
+                    )
+                });
+                let _ = sender.unbounded_send(match started {
+                    Ok(client) => LinkEvent::Connected(client),
+                    Err(error) => LinkEvent::Failed(error.to_string()),
+                });
+            })
+            .expect("connect thread");
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}

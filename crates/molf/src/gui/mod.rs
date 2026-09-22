@@ -1,50 +1,49 @@
-//! The window role (A3): everything a person sees, and no pty, no engine.
+//! The window role (A3): windows, layout, terminal copies, focus, themes — and
+//! no pty, no engine.
 
 mod assets;
 mod control;
+mod daemon;
+mod link;
+mod look;
+mod shell;
+mod terminal;
+mod window;
 
-use gpui::{App, AppContext as _, Bounds, Context, IntoElement, Render, Role, Window, WindowBounds, WindowOptions, div, prelude::*, px, size};
-use gpui_component::{ActiveTheme as _, Root};
+use std::path::PathBuf;
 
-use crate::{fonts, t};
+use gpui::App;
+use molf_settings::{GuiSettings, Platform, Store, paths::Dirs};
 
-pub fn run() -> i32 {
-    gpui_platform::application().with_assets(assets::Assets).run(|cx: &mut App| {
+use crate::{fonts, i18n, themes};
+
+pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
+    gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         // Before any window: a font that is always there costs nothing to
         // resolve, and a font that is missing costs a great deal (D2).
         fonts::register(cx);
+        // The widget library first: it installs its own bindings and globals,
+        // and ours go on top (C8).
         gpui_component::init(cx);
-        // Our families on top of any theme: they travel inside the binary.
-        let theme = gpui_component::Theme::global_mut(cx);
-        theme.font_family = fonts::UI_FAMILY.into();
-        theme.mono_font_family = fonts::MONO_FAMILY.into();
-        let bounds = Bounds::centered(None, size(px(960.), px(640.)), cx);
-        let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
-        cx.open_window(options, |window, cx| {
-            window.set_window_title(&t!("app-title"));
-            let view = cx.new(|_| Empty);
-            cx.new(|cx| Root::new(view, window, cx))
-        })
-        .expect("the first window opens");
+        themes::init(cx);
+
+        let platform = Platform::current();
+        let settings = Store::<GuiSettings>::open(dirs.settings_file(), platform);
+        i18n::select(&settings.settings().appearance.language);
+        themes::apply(&settings.settings().appearance, cx.window_appearance(), cx);
+        // Written only when they differ; they are what makes the files
+        // checkable in an editor (C2).
+        let _ = molf_settings::schema::write_all(&dirs.schemas_dir(), platform);
+        let _ = molf_keymap::schema::write(&dirs.schemas_dir());
+
+        let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), platform);
+        for problem in molf_keymap::install(cx, keymap.loaded()) {
+            eprintln!("keymap: {problem}");
+        }
+
+        cx.set_global(daemon::Daemon::default());
+        shell::Shell::start(dirs.clone(), settings, cwd.clone(), json, cx);
         cx.activate(true);
     });
     0
-}
-
-struct Empty;
-
-impl Render for Empty {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().muted_foreground)
-            .child({
-                let text = t!("empty-window");
-                control::control(Role::Label, text.clone()).child(text)
-            })
-    }
 }

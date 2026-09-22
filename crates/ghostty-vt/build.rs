@@ -1,0 +1,54 @@
+//! Builds libghostty-vt from the Ghostty tree with `zig build` (A9).
+//!
+//! The tree is not in the repository (D82): `vendor/fetch-ghostty.sh` clones it
+//! at the pinned commit, and the pin lives in that script. Cloning is not done
+//! from here on purpose — network access in a build script breaks the build in
+//! the Nix sandbox and offline. Zig is a build tool on the same footing as rustc. `GHOSTTY_VT_LIB_DIR` short-circuits the
+//! Zig step with a prebuilt library — for packagers and for a CI that caches
+//! the 64-second cold build separately.
+use std::{path::PathBuf, process::Command};
+
+fn main() {
+    println!("cargo:rerun-if-env-changed=GHOSTTY_VT_LIB_DIR");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest.parent().and_then(|p| p.parent()).expect("crates/ghostty-vt sits under the workspace root");
+    let ghostty = root.join("vendor/ghostty");
+
+    let lib_dir = match std::env::var_os("GHOSTTY_VT_LIB_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => {
+            // Re-run only when the engine itself changes; the rest of the tree
+            // (app, fonts, renderers) cannot affect lib-vt.
+            for watched in ["build.zig", "build.zig.zon", "src/terminal", "src/lib_vt.zig", "include/ghostty"] {
+                println!("cargo:rerun-if-changed={}", ghostty.join(watched).display());
+            }
+            assert!(
+                ghostty.join("build.zig").exists(),
+                "vendor/ghostty is missing; run vendor/fetch-ghostty.sh or set GHOSTTY_VT_LIB_DIR"
+            );
+            let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("vt");
+            // The Zig cache is 410 MB and identical across cargo profiles, so
+            // it lives once under target/ rather than once per OUT_DIR.
+            let cache = root.join("target/zig-cache");
+            let status = Command::new("zig")
+                .current_dir(&ghostty)
+                .args(["build", "-Demit-lib-vt=true", "-Doptimize=ReleaseFast", "--prefix"])
+                .arg(&out)
+                .arg("--cache-dir")
+                .arg(cache.join("local"))
+                .arg("--global-cache-dir")
+                .arg(cache.join("global"))
+                .status()
+                .unwrap_or_else(|e| panic!("cannot run `zig` ({e}); enter the environment with `nix develop` or set GHOSTTY_VT_LIB_DIR"));
+            assert!(status.success(), "`zig build` of vendor/ghostty failed");
+            out.join("lib")
+        }
+    };
+    assert!(
+        lib_dir.join("libghostty-vt.a").exists(),
+        "libghostty-vt.a not found in {}",
+        lib_dir.display()
+    );
+    println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    println!("cargo:rustc-link-lib=static=ghostty-vt");
+}

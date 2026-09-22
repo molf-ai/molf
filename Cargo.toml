@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# Everything but `crates/live` (TS6): the quick loop must not pay for building
+# the AT-SPI stack. Cargo has no "all except", so the product crates are taken
+# by their common prefix — a new `molf-*` crate joins by itself. `--workspace`
+# ignores this list; that is why the test command says `--exclude live`.
+default-members = ["crates/molf", "crates/ghostty-vt"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+# GPUI has no `rev` on purpose (A8): the commit is held by Cargo.lock, and the
+# spelling must match gpui-component's own — two spellings of one repository are
+# two sources to cargo, and two sources are two copies of GPUI that share no type.
+gpui = { version = "0.2.2", git = "https://github.com/zed-industries/zed" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "14ba7869c9adb3c0684b604f1d1394858a98de2b" }
+gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "14ba7869c9adb3c0684b604f1d1394858a98de2b" }
+
+ghostty-vt = { path = "crates/ghostty-vt" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+libc = "0.2"
+
+[profile.dev.package.gpui]
+opt-level = 3
+[profile.dev.package.gpui_platform]
+opt-level = 3
+
+[profile.release]
+# A stack in the daemon's log is worth the bytes (A10).
+debug = 1

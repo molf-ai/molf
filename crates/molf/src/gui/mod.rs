@@ -5,6 +5,7 @@ mod assets;
 mod control;
 mod daemon;
 mod link;
+mod sessions;
 mod look;
 mod shell;
 mod terminal;

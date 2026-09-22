@@ -102,3 +102,16 @@ cmd-appearance-select-mode-dark = Appearance: dark
 cmd-settings-open-file = Open settings.json
 cmd-keymap-open-file = Open keymap.json
 cmd-daemon-open-file = Open daemon.json
+
+sessions-title = Sessions
+sessions-new-terminal = New terminal
+session-in-window = window { $n }
+session-name-placeholder = Session name
+session-rename = Rename
+session-reset-name = Reset name
+session-open-in-new-window = Open in new window
+session-stop = Stop
+stop-confirm-title = Stop the session?
+stop-confirm-body = An agent is running in “{ $name }”. Stopping the session ends it too.
+stop-confirm-ok = Stop
+dialog-cancel = Cancel

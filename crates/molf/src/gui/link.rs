@@ -30,6 +30,9 @@ pub enum LinkEvent {
     /// Could not connect or start a daemon; the reason is a diagnostic.
     Failed(String),
     Update(Update),
+    /// The answer to a call made with [`Link::request`], in its place among
+    /// the updates.
+    Reply { token: u64, result: molf_proto::CallResult },
     Closed { intended: bool },
 }
 
@@ -84,7 +87,14 @@ impl Link {
             .expect("connect thread");
     }
 
-    pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Release);
+    /// A call whose answer arrives through the same channel as the updates,
+    /// in the order the daemon sent them. An answer that travelled its own
+    /// way could be overtaken by an update sent after it — a screen after an
+    /// `Attach` — and then overwrite that update with an older picture.
+    pub fn request(&self, client: &Client, call: molf_proto::Call, token: u64) {
+        let sender = self.sender.clone();
+        client.request_with(call, move |result| {
+            let _ = sender.unbounded_send(LinkEvent::Reply { token, result });
+        });
     }
 }

@@ -226,34 +226,46 @@ impl TerminalView {
     }
 
     /// A session nobody prints into sends nothing at all, so the screen that
-    /// comes back from `Attach` is drawn as it is, not waited upon (T2).
+    /// comes back from `Attach` is drawn as it is, not waited upon (T2). The
+    /// answer comes in order with the screens (`Shell::request`): a screen
+    /// sent after it must not be overwritten by it.
     fn attach(&mut self, cx: &mut Context<Self>) {
-        if self.attaching || !self.connected {
+        if self.attaching || !self.connected || self.client(cx).is_none() {
             return;
         }
-        let Some(client) = self.client(cx) else { return };
         self.attaching = true;
-        let (cols, rows) = self.grid;
-        let reply = client.request(Call::Attach { session: self.session, cols, rows, interval_ms: Some(FRAME_MS), observer: false });
+        let (session, (cols, rows)) = (self.session, self.grid);
+        // The theme first: the screen that answers `Attach` is then already
+        // in its colours, which matters for a session a new daemon restored
+        // without them (DM13).
         self.send_colors(cx);
-        cx.spawn(async move |this, cx| {
-            let result = reply.await;
-            let _ = this.update(cx, |view, cx| {
-                view.attaching = false;
-                if let Ok(CallResult::Screen { screen }) = result {
-                    view.replica = ScreenReplica::default();
-                    view.replica.apply(&screen);
-                    view.history_changed(view.replica.screen.history_revision);
-                    view.attached = true;
-                    // The panel may have been resized while the call was out.
-                    if (view.info.cols, view.info.rows) != view.grid {
-                        view.resize(cx);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let view = cx.entity().downgrade();
+        crate::gui::shell::later(cx, move |shell, cx| {
+            let call = Call::Attach { session, cols, rows, interval_ms: Some(FRAME_MS), observer: false };
+            shell.request(
+                call,
+                move |_, result, cx| {
+                    let Some(view) = view.upgrade() else { return };
+                    view.update(cx, |view, cx| view.attached_with(result, cx));
+                },
+                cx,
+            );
+        });
+    }
+
+    fn attached_with(&mut self, result: CallResult, cx: &mut Context<Self>) {
+        self.attaching = false;
+        if let CallResult::Screen { screen } = result {
+            self.replica = ScreenReplica::default();
+            self.replica.apply(&screen);
+            self.history_changed(self.replica.screen.history_revision);
+            self.attached = true;
+            // The panel may have been resized while the call was out.
+            if (self.info.cols, self.info.rows) != self.grid {
+                self.resize(cx);
+            }
+        }
+        cx.notify();
     }
 
     /// The theme belongs to whoever is watching (T12).

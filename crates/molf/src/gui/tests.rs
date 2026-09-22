@@ -319,3 +319,110 @@ fn hiding_the_last_tab_leaves_the_window_empty(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "ctrl-shift-t");
     assert_eq!(model(cx).windows()[0].tabs().count(), 1);
 }
+
+fn terminal_focused(window: AnyWindowHandle, session: u64, cx: &mut TestAppContext) -> bool {
+    VisualTestContext::from_window(window, cx).update(|window, cx| {
+        let view = shell::shell(cx).read(cx).view(SessionId(session)).unwrap().clone();
+        gpui::Focusable::focus_handle(view.read(cx), cx).is_focused(window)
+    })
+}
+
+/// S2: into the list and out again with the keyboard; F2 renames in place and
+/// Escape gives the keyboard straight back to the terminal.
+#[gpui::test]
+fn the_list_renames_and_hands_the_keyboard_back(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    assert!(terminal_focused(window, 2, cx));
+    cx.simulate_keystrokes(window, "ctrl-shift-b");
+    assert!(!terminal_focused(window, 2, cx), "the list has the keyboard");
+    cx.simulate_keystrokes(window, "up");
+    cx.simulate_keystrokes(window, "f2");
+    cx.simulate_input(window, "build");
+    cx.simulate_keystrokes(window, "enter");
+    let name = cx.update(|cx| shell::shell(cx).read(cx).sessions[0].name.clone());
+    assert_eq!(name, "build", "the cursor went up to the first row");
+    cx.simulate_keystrokes(window, "escape");
+    assert!(terminal_focused(window, 2, cx), "Escape gives the keyboard back at once");
+}
+
+/// S2: a click on a hidden session's row opens it in the active group of
+/// this window, and the keyboard goes with it.
+#[gpui::test]
+fn a_hidden_session_comes_back_from_the_list(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-w");
+    assert_eq!(model(cx).windows()[0].tabs().count(), 1);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let row = center(&mut vcx, "session-2");
+    vcx.simulate_click(row, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(order(&model(cx)), vec![1, 2]);
+    assert!(terminal_focused(window, 2, cx));
+}
+
+/// Keys typed into the name field are the field's: Delete removes a
+/// character, it does not stop the session under the cursor.
+#[gpui::test]
+fn delete_in_the_name_field_is_not_stop(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-b");
+    cx.simulate_keystrokes(window, "f2");
+    cx.simulate_keystrokes(window, "delete");
+    let sessions = cx.update(|cx| shell::shell(cx).read(cx).sessions.len());
+    assert_eq!(sessions, 2);
+    cx.simulate_keystrokes(window, "escape");
+    // Out of the field, Delete is Stop.
+    cx.simulate_keystrokes(window, "ctrl-shift-b");
+    cx.simulate_keystrokes(window, "delete");
+    let sessions = cx.update(|cx| shell::shell(cx).read(cx).sessions.len());
+    assert_eq!(sessions, 1, "no agent there, so no question");
+}
+
+fn list_order(cx: &mut TestAppContext) -> Vec<u64> {
+    cx.update(|cx| shell::shell(cx).read(cx).sessions.iter().map(|s| s.id.0).collect())
+}
+
+/// S2, S3: a row dragged above another moves there.
+#[gpui::test]
+fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
+    let window = start(cx, 3);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let third = center(&mut vcx, "session-3");
+    let first = vcx.debug_bounds("session-1").unwrap();
+    drag(&mut vcx, third, point(first.center().x, first.top() + px(3.)));
+    assert_eq!(list_order(cx), vec![3, 1, 2]);
+}
+
+/// S2: a row dropped on the right edge of a group splits with its session;
+/// a hidden one is opened there.
+#[gpui::test]
+fn a_row_dropped_on_an_edge_splits(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-w");
+    let ws = model(cx);
+    let body = body_selector(&ws, 0);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let row = center(&mut vcx, "session-2");
+    let body = vcx.debug_bounds(body).unwrap();
+    drag(&mut vcx, row, point(body.right() - px(10.), body.center().y));
+    let ws = model(cx);
+    assert_eq!(ws.windows()[0].groups().len(), 2);
+    assert_eq!(ws.windows()[0].active().tabs()[0].session, SessionId(2));
+}
+
+/// Acceptance 2 of sessions.md, the last part: Reset name gives the automatic
+/// name back. The menu dispatches the same command.
+#[gpui::test]
+fn reset_name_gives_the_folder_back(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    cx.simulate_keystrokes(window, "ctrl-shift-b");
+    cx.simulate_keystrokes(window, "f2");
+    cx.simulate_input(window, "build");
+    cx.simulate_keystrokes(window, "enter");
+    let name = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).sessions[0].name.clone());
+    assert_eq!(name(cx), "build");
+    VisualTestContext::from_window(window, cx)
+        .update(|window, cx| window.dispatch_action(Box::new(molf_keymap::actions::sessions::ResetName), cx));
+    cx.run_until_parked();
+    assert_eq!(name(cx), "session 1");
+}

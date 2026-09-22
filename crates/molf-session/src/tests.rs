@@ -607,3 +607,22 @@ fn another_program_cannot_keep_a_terminal_slave_open() {
     assert!(matches!(result, Ok(Err(ref error)) if error.raw_os_error() == Some(libc::EIO)),
         "closing our slave must hang up the master without waiting for another process: {result:?}");
 }
+
+mod colours {
+    use super::*;
+
+    /// A session restored by a new daemon starts without the theme's colours,
+    /// and gets them from the window afterwards (DM13, T11): the next frame
+    /// must carry them, not the engine's defaults from the start.
+    #[test]
+    fn colours_set_after_the_first_frame_reach_the_next_one() {
+        let mut probe = Probe::start("echo ready; exec sleep 5");
+        probe.wait_text("ready");
+        let before = probe.session.frame();
+        let (fg, bg) = (Rgb { r: 1, g: 2, b: 3 }, Rgb { r: 250, g: 251, b: 252 });
+        probe.session.set_colors(fg, bg);
+        let after = probe.session.frame();
+        assert_ne!((before.fg, before.bg), (fg, bg));
+        assert_eq!((after.fg, after.bg), (fg, bg));
+    }
+}

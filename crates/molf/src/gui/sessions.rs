@@ -11,18 +11,16 @@ use gpui_component::{
     ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::DialogButtonProps,
-    h_flex,
     input::{Input, InputEvent, InputState},
     menu::{ContextMenuExt as _, PopupMenuItem},
     tooltip::Tooltip,
     v_flex,
 };
 use molf_keymap::actions::sessions::*;
-use molf_layout::Place;
 use molf_proto::{AgentState, SessionId, SessionInfo};
 
 use super::{
-    control::{control, control_with_id},
+    control::control_with_id,
     shell::{self, Dragged, Shell},
 };
 use crate::t;
@@ -79,7 +77,7 @@ impl Whereabouts {
             hidden: shown_in.is_none(),
             elsewhere: shown_in.filter(|w| *w != here).and_then(|w| shell.model.window(w)).map(|w| w.number),
             active: shown_in == Some(here)
-                && shell.model.selected_tab(here).and_then(|t| shell.model.tab(t)).is_some_and(|t| t.session.0 == session.0),
+                && shell.model.selected_tab(here).and_then(|t| shell.model.tab(t)).is_some_and(|t| t.session().is_some_and(|s| s.0 == session.0)),
         }
     }
 }
@@ -121,7 +119,7 @@ impl SessionList {
         let shell = shell.read(cx);
         let sessions: Vec<SessionId> = shell.sessions.iter().map(|s| s.id).collect();
         if self.cursor.is_none_or(|c| !sessions.contains(&c)) {
-            let active = shell.model.selected_tab(self.window).and_then(|t| shell.model.tab(t)).map(|t| SessionId(t.session.0));
+            let active = shell.model.selected_tab(self.window).and_then(|t| shell.model.tab(t)).and_then(|t| t.session()).map(|s| SessionId(s.0));
             self.cursor = active.filter(|s| sessions.contains(s)).or_else(|| sessions.first().copied());
         }
         window.focus(&self.focus, cx);
@@ -294,7 +292,9 @@ impl SessionList {
             .when(active, |s| s.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
             // Not open anywhere: dimmed, not gone (S1, W3).
             .when(hidden, |s| s.opacity(0.55))
-            .when(at_cursor, |s| s.border_1().border_color(theme.ring))
+            // The keyboard's row, the way the library's lists mark it.
+            .when(at_cursor && !active, |s| s.bg(theme.list_active))
+            .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
             .when(self.drop_index == Some(index), |s| s.border_t_2().border_color(theme.drop_target))
             .when_some(tooltip, |row, tooltip| row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)))
             .child(div().w(px(10.)).flex_none().flex().justify_center().children(dot))
@@ -384,8 +384,6 @@ impl Render for SessionList {
         };
         let rows: Vec<AnyElement> =
             sessions.iter().zip(places).enumerate().map(|(i, (info, place))| self.row(i, info, place, focused, cx)).collect();
-        let theme = cx.theme().clone();
-        let here = self.window;
         // While a name is being typed the list's keys are not the list's:
         // Enter commits the name and must not also show the session, Delete
         // deletes a character and must not stop it. The context says so.
@@ -429,32 +427,7 @@ impl Render for SessionList {
                 this.cancel_rename(cx);
                 this.to_terminal(cx);
             }))
-            .child(
-                h_flex()
-                    .px_2()
-                    .h(px(26.))
-                    .items_center()
-                    .justify_between()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(SharedString::from(t!("sessions-title")))
-                    .child(
-                        control(Role::Button, t!("sessions-new-terminal"))
-                            .px_1()
-                            .rounded(px(3.))
-                            .hover(|s| s.bg(theme.secondary_hover))
-                            .child("+")
-                            .on_click(move |_, _, cx| {
-                                // `+` is `workspace::NewTerminal` from here (S2).
-                                shell::later(cx, move |shell, cx| {
-                                    let Some(group) = shell.model.window(here).map(|w| w.active_group()) else { return };
-                                    let cwd = shell.cwd_for(here);
-                                    shell.spawn_at(cwd, Place::Group { group, index: None }, cx);
-                                });
-                            }),
-                    ),
-            )
-            .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().gap(px(2.)).children(rows))
+            .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().p_1().gap(px(2.)).children(rows))
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {
                 if !event.bounds.contains(&event.event.position) && this.drop_index.take().is_some() {
                     cx.notify();

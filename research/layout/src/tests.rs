@@ -63,7 +63,7 @@ fn a_tab_dragged_to_the_right_edge_makes_a_split(cx: &mut TestAppContext) {
     let ws = model(cx);
     let Node::Split(split) = ws.windows()[0].root() else { panic!("no split: {:#?}", ws.windows()[0].root()) };
     assert_eq!(split.axis, molf_layout::Axis::Horizontal);
-    assert_eq!(ws.windows()[0].active().tabs()[0].session, molf_layout::SessionId(3));
+    assert_eq!(ws.windows()[0].active().tabs()[0].session().unwrap(), molf_layout::SessionId(3));
 }
 
 #[gpui::test]
@@ -76,7 +76,7 @@ fn a_tab_dropped_on_another_tab_reorders(cx: &mut TestAppContext) {
     let to = center(&mut vcx, first);
     drag(&mut vcx, from, to);
     let ws = model(cx);
-    let order: Vec<u64> = ws.windows()[0].active().tabs().iter().map(|t| t.session.0).collect();
+    let order: Vec<u64> = ws.windows()[0].active().tabs().iter().filter_map(|t| t.session()).map(|s| s.0).collect();
     assert_eq!(order, vec![3, 1, 2]);
 }
 
@@ -145,7 +145,7 @@ fn focus_follows_the_active_tab(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "ctrl-shift-alt-right");
     cx.run_until_parked();
     let ws = model(cx);
-    let session = ws.windows()[0].active().selected().unwrap().session;
+    let session = ws.windows()[0].active().selected().unwrap().session().unwrap();
     let focused = VisualTestContext::from_window(window, cx).update(|window, cx| {
         let view = shell::shell(cx).read(cx).view(session).unwrap().clone();
         gpui::Focusable::focus_handle(view.read(cx), cx).is_focused(window)

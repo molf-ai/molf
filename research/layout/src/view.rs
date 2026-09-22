@@ -403,7 +403,7 @@ impl WindowView {
                 let selected = group.selected_index() == i;
                 let drag = TabDrag { tab: tab.id };
                 let tab_id = tab.id;
-                let label = format!("session {}", tab.session.0);
+                let label = tab.session().map(|s| format!("session {}", s.0)).unwrap_or_default();
                 let ghost = label.clone();
                 div()
                     .id(("tab", tab.id.0))
@@ -449,7 +449,7 @@ impl WindowView {
 
         let content = group
             .selected()
-            .and_then(|tab| shell.read(cx).view(tab.session).cloned())
+            .and_then(|tab| tab.session()).and_then(|session| shell.read(cx).view(session).cloned())
             .map(|view| view.into_any_element())
             .unwrap_or_else(|| div().into_any_element());
         let zone = self.hover.filter(|(g, _)| *g == gid).map(|(_, z)| z);
@@ -510,7 +510,7 @@ impl Render for WindowView {
 
         // The keyboard follows the model: when the selected tab of the active
         // group changes, it gets the focus — unless a drag holds it.
-        let target = model.active().selected().map(|t| (t.id, t.session));
+        let target = model.active().selected().and_then(|t| Some((t.id, t.session()?)));
         let dragging = cx.global::<shell::GlobalShell>().0.read(cx).drag.is_some();
         if !dragging && target.map(|t| t.0) != self.focused {
             self.focused = target.map(|t| t.0);
@@ -541,12 +541,7 @@ impl Render for WindowView {
                 this.end_drag(cx);
             }));
         let root = self.register_actions(root, cx);
-        root.when(model.sidebar.visible, |root| {
-            root.child(
-                div().w(px(model.sidebar.width)).h_full().flex_none().p_2().text_sm().text_color(rgb(0x8a8f98)).child("sessions"),
-            )
-        })
-        .child(div().flex_1().min_w_0().h_full().flex().child(self.node(model.root(), model.active_group(), window, cx)))
+        root.child(div().flex_1().min_w_0().h_full().flex().child(self.node(model.root(), model.active_group(), window, cx)))
         .into_any_element()
     }
 }

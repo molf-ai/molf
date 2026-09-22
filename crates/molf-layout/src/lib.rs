@@ -2,10 +2,10 @@
 //!
 //! ```text
 //! Workspace
-//! └─ Window { id, number, bounds, sidebar, root, active_group }
+//! └─ Window { id, number, bounds, list_share, root, active_group }
 //!    └─ Node = Split { axis, children: [(Node, ratio)] }   // N-ary, ≥ 2 children
 //!            | Group { tabs: [Tab], selected }
-//!                      Tab { id, session }
+//!                      Tab { id, content: Session(id) | SessionList }
 //! ```
 //!
 //! Every change is a method of [`Workspace`] that leaves the invariants of W2
@@ -18,7 +18,8 @@
 //!
 //! Sessions are not the model's: a tab refers to one by id. Which sessions
 //! exist is the daemon's knowledge; the model only guarantees that a session
-//! is shown by at most one tab across all windows.
+//! is shown by at most one tab across all windows, and that a window has at
+//! most one session list.
 
 mod geometry;
 mod tree;
@@ -28,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use geometry::Distance as _;
 
 pub use geometry::{Axis, Bounds, Rect, Side, Zone, drop_zone};
-pub use tree::{Child, Group, Node, Split, Tab};
+pub use tree::{Child, Content, Group, Node, Split, Tab};
 
 macro_rules! id {
     ($(#[$doc:meta])* $name:ident) => {
@@ -70,7 +71,8 @@ pub enum Error {
     NoSuchGroup(GroupId),
     NoSuchWindow(WindowId),
     NoSuchSplit(SplitId),
-    /// The session already has a tab (W2): reveal that one instead.
+    /// The session already has a tab (W2), or the window its list: reveal
+    /// that one instead.
     AlreadyShown(TabId),
     /// The last window is not closed by the model: closing it is quitting
     /// the window process, and the layout is kept for the next start (W9).
@@ -85,17 +87,12 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The side panel with the session list (W10): not part of the tree.
-#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
-pub struct Sidebar {
-    pub visible: bool,
-    pub width: f32,
-}
+/// The share of the window the session list takes when it is shown at an
+/// edge and has no width of its own yet: 240 of 1100 pixels.
+pub const LIST_SHARE: f32 = 0.22;
 
-impl Default for Sidebar {
-    fn default() -> Self {
-        Self { visible: true, width: 240.0 }
-    }
+fn list_share() -> f32 {
+    LIST_SHARE
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -108,7 +105,10 @@ pub struct Window {
     /// Where the window last was, in screen pixels; `None` until the window
     /// reports it. Only a hint: on Wayland the compositor places windows.
     pub bounds: Option<Bounds>,
-    pub sidebar: Sidebar,
+    /// The width the session list had when it was last hidden from an edge,
+    /// as a share of the window: showing it again puts it back as it was.
+    #[serde(default = "list_share")]
+    pub list_share: f32,
     root: Node,
     active_group: GroupId,
 }
@@ -143,6 +143,11 @@ impl Window {
 
     pub fn is_empty(&self) -> bool {
         self.tabs().next().is_none()
+    }
+
+    /// The tab of this window's session list, if it is shown.
+    pub fn list_tab(&self) -> Option<TabId> {
+        self.tabs().find(|t| t.is_list()).map(|t| t.id)
     }
 
     /// Every group's place in the unit square. Neighbours for keyboard focus
@@ -193,7 +198,7 @@ impl Workspace {
             id,
             number: 1,
             bounds: None,
-            sidebar: Sidebar::default(),
+            list_share: LIST_SHARE,
             active_group: group.id,
             root: Node::Group(group),
         });
@@ -245,7 +250,7 @@ impl Workspace {
 
     /// The tab that shows `session`, if one does.
     pub fn tab_of(&self, session: SessionId) -> Option<TabId> {
-        self.windows.iter().flat_map(|w| w.tabs()).find(|t| t.session == session).map(|t| t.id)
+        self.windows.iter().flat_map(|w| w.tabs()).find(|t| t.session() == Some(session)).map(|t| t.id)
     }
 
     pub fn find_group(&self, group: GroupId) -> Option<WindowId> {
@@ -259,7 +264,7 @@ impl Workspace {
 
     /// Every session that has a tab, in window and tree order.
     pub fn sessions(&self) -> Vec<SessionId> {
-        self.windows.iter().flat_map(|w| w.tabs()).map(|t| t.session).collect()
+        self.windows.iter().flat_map(|w| w.tabs()).filter_map(Tab::session).collect()
     }
 
     // ── Tabs ────────────────────────────────────────────────────────────
@@ -271,7 +276,7 @@ impl Workspace {
             return Err(Error::AlreadyShown(existing));
         }
         self.validate(place)?;
-        let tab = Tab { id: TabId(self.alloc()), session, origin: None };
+        let tab = Tab { id: TabId(self.alloc()), content: Content::Session(session), origin: None };
         let id = tab.id;
         self.put(tab, place);
         // The first tab opened into a new window from an empty last window
@@ -286,6 +291,14 @@ impl Workspace {
     pub fn move_tab(&mut self, tab: TabId, place: Place) -> Result<(), Error> {
         let (from_window, from_group) = self.find_tab(tab).ok_or(Error::NoSuchTab(tab))?;
         self.validate(place)?;
+        // A window has one session list: another window's stays where it is.
+        if self.tab(tab).is_some_and(Tab::is_list)
+            && let Some(to) = self.window_of_place(place)
+            && to != from_window
+            && let Some(existing) = self.window(to).and_then(Window::list_tab)
+        {
+            return Err(Error::AlreadyShown(existing));
+        }
         let lone = self.window(from_window).and_then(|w| w.group(from_group)).is_some_and(|g| g.tabs().len() == 1);
         match place {
             Place::Group { group, index } if group == from_group => {
@@ -302,7 +315,7 @@ impl Workspace {
                 if active == from_group {
                     return Ok(());
                 }
-                return self.move_tab(tab, Place::Group { group: active, index: None });
+                return self.move_tab(tab, self.terminal_place(window));
             }
             _ => {}
         }
@@ -324,11 +337,98 @@ impl Workspace {
     }
 
     /// Hide `tab`: it leaves the layout, the session lives and stays in the
-    /// list (W3). Returns the session it showed.
-    pub fn close_tab(&mut self, tab: TabId) -> Result<SessionId, Error> {
+    /// list (W3). Returns what it showed.
+    pub fn close_tab(&mut self, tab: TabId) -> Result<Content, Error> {
+        if self.tab(tab).is_some_and(Tab::is_list) {
+            let (window, _) = self.find_tab(tab).ok_or(Error::NoSuchTab(tab))?;
+            self.hide_list(window)?;
+            return Ok(Content::SessionList);
+        }
         let taken = self.take(tab).ok_or(Error::NoSuchTab(tab))?;
         self.tidy();
-        Ok(taken.session)
+        Ok(taken.content)
+    }
+
+    // ── The session list ────────────────────────────────────────────────
+
+    /// Show the session list of `window` at its `side` edge, as wide as it
+    /// was when last hidden; already shown, it is selected where it is. The
+    /// active group stays: showing the list does not move the keyboard.
+    pub fn show_list(&mut self, window: WindowId, side: Side) -> Result<TabId, Error> {
+        let w = self.window(window).ok_or(Error::NoSuchWindow(window))?;
+        if let Some(tab) = w.list_tab() {
+            let group = w.root.group_of_tab(tab).expect("the tab is in this window");
+            self.window_mut(window)?.root.group_mut(group).expect("found").select(tab);
+            return Ok(tab);
+        }
+        let tab = Tab { id: TabId(self.alloc()), content: Content::SessionList, origin: None };
+        let id = tab.id;
+        let (gid, sid) = (GroupId(self.alloc()), SplitId(self.alloc()));
+        let w = self.window_mut(window)?;
+        if let Node::Group(g) = &mut w.root
+            && g.tabs().is_empty()
+        {
+            // An empty window: the list fills it.
+            g.insert(tab, None);
+            return Ok(id);
+        }
+        let mut group = Group::new(gid);
+        group.insert(tab, None);
+        let share = w.list_share.clamp(0.05, 0.9);
+        let old = std::mem::replace(&mut w.root, Node::Group(Group::new(GroupId(0))));
+        let (list, rest) = (Child { node: Node::Group(group), ratio: share }, Child { node: old, ratio: 1.0 - share });
+        let children = if side.is_after() { vec![rest, list] } else { vec![list, rest] };
+        w.root = Node::Split(Split { id: sid, axis: side.axis(), children });
+        w.root.normalize();
+        Ok(id)
+    }
+
+    /// Hide the session list of `window`; a window left with nothing closes,
+    /// unless it is the last (W2). Its width is kept for the next show when
+    /// it stood the full height of the window at an edge.
+    pub fn hide_list(&mut self, window: WindowId) -> Result<(), Error> {
+        let w = self.window(window).ok_or(Error::NoSuchWindow(window))?;
+        let Some(tab) = w.list_tab() else { return Ok(()) };
+        let group = w.root.group_of_tab(tab).expect("the tab is in this window");
+        let edge = w.rects().into_iter().find(|(g, _)| *g == group).map(|(_, r)| r).filter(|r| r.h > 0.999 && r.w < 0.999);
+        if let Some(rect) = edge {
+            self.window_mut(window)?.list_share = rect.w;
+        }
+        self.take(tab);
+        self.tidy();
+        Ok(())
+    }
+
+    /// Where a terminal opened "in this window" goes: the active group,
+    /// unless that group holds only the session list. Then the nearest group
+    /// with terminals takes it — a click into the list must not make the next
+    /// terminal a split of its own — and with none, it goes beside the list,
+    /// on the side away from the window's edge the list stands at.
+    fn terminal_place(&self, window: WindowId) -> Place {
+        let w = self.window(window).expect("validated");
+        let group = w.active_group;
+        if !w.active().only_list() {
+            return Place::Group { group, index: None };
+        }
+        let rects = w.rects();
+        let from = rects.iter().find(|(g, _)| *g == group).map(|(_, r)| *r).expect("the active group has a place");
+        let nearest = rects
+            .iter()
+            .filter(|(g, _)| w.group(*g).is_some_and(|g| !g.only_list()))
+            .min_by(|(_, a), (_, b)| a.center().distance(from.center()).total_cmp(&b.center().distance(from.center())))
+            .map(|(g, _)| *g);
+        match nearest {
+            Some(group) => Place::Group { group, index: None },
+            None => Place::Edge { group, side: if from.x > 0.001 { Side::Left } else { Side::Right } },
+        }
+    }
+
+    fn window_of_place(&self, place: Place) -> Option<WindowId> {
+        match place {
+            Place::Group { group, .. } | Place::Edge { group, .. } => self.find_group(group),
+            Place::Window(window) => Some(window),
+            Place::NewWindow { .. } => None,
+        }
     }
 
     /// The session is gone at the daemon (DM10): its tab, if any, goes too.
@@ -445,7 +545,7 @@ impl Workspace {
         if self.active_window == window {
             self.active_window = self.windows.last().expect("another window").id;
         }
-        Ok(closed.tabs().map(|t| t.session).collect())
+        Ok(closed.tabs().filter_map(Tab::session).collect())
     }
 
     /// Move the border after child `boundary` of `split` by `delta`, a
@@ -468,11 +568,6 @@ impl Workspace {
 
     pub fn set_bounds(&mut self, window: WindowId, bounds: Bounds) -> Result<(), Error> {
         self.window_mut(window)?.bounds = Some(bounds);
-        Ok(())
-    }
-
-    pub fn set_sidebar(&mut self, window: WindowId, sidebar: Sidebar) -> Result<(), Error> {
-        self.window_mut(window)?.sidebar = sidebar;
         Ok(())
     }
 
@@ -529,9 +624,12 @@ impl Workspace {
             if w.is_empty() && self.windows.len() > 1 {
                 return Err(format!("{:?} has no tabs but is not the last window", w.id));
             }
-            for tab in w.tabs() {
-                if !sessions.insert(tab.session) {
-                    return Err(format!("{:?} is shown by two tabs", tab.session));
+            if w.tabs().filter(|t| t.is_list()).count() > 1 {
+                return Err(format!("{:?} has two session lists", w.id));
+            }
+            for session in w.tabs().filter_map(Tab::session) {
+                if !sessions.insert(session) {
+                    return Err(format!("{session:?} is shown by two tabs"));
                 }
             }
         }
@@ -586,8 +684,21 @@ impl Workspace {
                 self.active_window = window;
             }
             Place::Window(window) => {
-                let group = self.window(window).expect("validated").active_group;
-                self.put(tab, Place::Group { group, index: None });
+                let place = self.terminal_place(window);
+                // The list alone fills the window: the first terminal beside
+                // it takes all but the list's own width, not half.
+                let alone = matches!(self.window(window).map(|w| &w.root), Some(Node::Group(_)));
+                self.put(tab, place);
+                if alone && matches!(place, Place::Edge { .. }) {
+                    let w = self.window_mut(window).expect("validated");
+                    let share = w.list_share.clamp(0.05, 0.9);
+                    if let Node::Split(split) = &mut w.root {
+                        for child in &mut split.children {
+                            let list = matches!(&child.node, Node::Group(g) if g.only_list());
+                            child.ratio = if list { share } else { 1.0 - share };
+                        }
+                    }
+                }
             }
             Place::NewWindow { bounds } => {
                 let (gid, wid) = (GroupId(self.alloc()), WindowId(self.alloc()));
@@ -597,9 +708,8 @@ impl Workspace {
                 // free, so the tab that carries the only window away keeps 1.
                 let taken = |n: u32| self.windows.iter().any(|w| w.number == n && !w.is_empty());
                 let number = (1..).find(|n| !taken(*n)).expect("a free number");
-                // The new window starts with its session list folded (W8).
-                let sidebar = Sidebar { visible: false, ..Sidebar::default() };
-                self.windows.push(Window { id: wid, number, bounds, sidebar, root: Node::Group(group), active_group: gid });
+                // The new window starts without its session list (W8).
+                self.windows.push(Window { id: wid, number, bounds, list_share: LIST_SHARE, root: Node::Group(group), active_group: gid });
                 self.active_window = wid;
             }
         }

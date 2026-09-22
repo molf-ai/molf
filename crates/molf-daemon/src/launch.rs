@@ -1,0 +1,147 @@
+//! How a session's process is started: which shell, in what environment, with
+//! which integration (DM11, T16, T17).
+//!
+//! Shell integration is injected through the pty's environment and never by
+//! editing a file of the person's. The scripts are ordinary files in this
+//! crate, compiled into the binary and written into the runtime directory when
+//! the daemon starts. Foreign integration already in the environment (kitty,
+//! VS Code) is left alone: what we fix is how we read other people's input,
+//! not other people's environment.
+
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
+
+use molf_proto::SessionId;
+use molf_session::Launch;
+use molf_settings::paths::Dirs;
+
+use crate::config::Config;
+
+const ZSHENV: &str = include_str!("../shell/zshenv");
+const ZSH: &str = include_str!("../shell/molf.zsh");
+const BASHRC: &str = include_str!("../shell/bashrc");
+const FISH: &str = include_str!("../shell/molf.fish");
+
+pub struct Launcher {
+    shell_dir: PathBuf,
+    shim_dir: PathBuf,
+    hooks_socket: PathBuf,
+    /// Settings files the agent adapters wrote, by variable name (DM15).
+    agent_env: Vec<(String, String)>,
+    installed: bool,
+}
+
+impl Launcher {
+    /// Writes the integration scripts. A failure is not fatal: sessions then
+    /// start without integration and their folder comes from polling (T18).
+    pub fn install(dirs: &Dirs) -> Self {
+        let shell_dir = dirs.shell_dir();
+        let installed = write_scripts(&shell_dir).map_err(|e| eprintln!("shell integration not installed: {e}")).is_ok();
+        Self {
+            shell_dir,
+            shim_dir: dirs.shim_dir(),
+            hooks_socket: dirs.hooks_socket(),
+            agent_env: Vec::new(),
+            installed,
+        }
+    }
+
+    pub fn with_agent_env(mut self, env: Vec<(String, String)>) -> Self {
+        self.agent_env = env;
+        self
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn launch(
+        &self,
+        config: &Config,
+        session: SessionId,
+        incarnation: u32,
+        cwd: PathBuf,
+        program: Option<String>,
+        args: Vec<String>,
+        cols: u16,
+        rows: u16,
+        colors: Option<(u32, u32)>,
+        palette: Option<[molf_session::Rgb; 16]>,
+    ) -> Launch {
+        let mut launch = Launch::shell(cwd);
+        let is_shell = program.is_none();
+        launch.program = program.or_else(|| config.shell.clone()).unwrap_or_else(molf_session::login_shell);
+        launch.args = args;
+        launch.cols = cols;
+        launch.rows = rows;
+        launch.scrollback = config.scrollback as usize;
+        launch.colors = colors.map(|(fg, bg)| (crate::pump::to_rgb(fg), crate::pump::to_rgb(bg)));
+        launch.palette = palette;
+
+        // The environment is the daemon's own plus what identifies this
+        // session to a hook (DM11). A client's PATH or env is never mixed in.
+        let mut env = vec![
+            ("MOLF_SESSION".to_string(), session.0.to_string()),
+            ("MOLF_INCARNATION".to_string(), incarnation.to_string()),
+            ("MOLF_SOCKET".to_string(), self.hooks_socket.to_string_lossy().into_owned()),
+        ];
+        env.extend(self.agent_env.iter().cloned());
+        let path = std::env::var("PATH").unwrap_or_default();
+        env.push(("PATH".to_string(), format!("{}:{path}", self.shim_dir.display())));
+
+        if is_shell && config.shell_integration && self.installed {
+            self.integrate(&mut launch, &mut env);
+        }
+        launch.env = env;
+        launch
+    }
+
+    fn integrate(&self, launch: &mut Launch, env: &mut Vec<(String, String)>) {
+        let shell = Path::new(&launch.program).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        let dir = self.shell_dir.to_string_lossy().into_owned();
+        match shell.as_str() {
+            "zsh" => {
+                if let Ok(original) = std::env::var("ZDOTDIR") {
+                    env.push(("MOLF_ORIG_ZDOTDIR".into(), original));
+                }
+                env.push(("ZDOTDIR".into(), format!("{dir}/zsh")));
+                env.push(("MOLF_SHELL_DIR".into(), dir));
+            }
+            "bash" => {
+                launch.args = vec!["--rcfile".into(), format!("{dir}/bashrc"), "-i".into()];
+                env.push(("MOLF_SHELL_DIR".into(), dir));
+            }
+            "fish" => {
+                let original = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
+                // An unset XDG_DATA_DIRS means these two; naming only ours
+                // would hide the system's own vendor configuration from fish.
+                let rest = if original.is_empty() { "/usr/local/share:/usr/share".to_string() } else { original.clone() };
+                env.push(("MOLF_ORIG_XDG_DATA_DIRS".into(), original));
+                env.push(("XDG_DATA_DIRS".into(), format!("{dir}/fish-data:{rest}")));
+                env.push(("MOLF_SHELL_DIR".into(), dir));
+            }
+            // Any other shell runs clean; its folder comes from polling.
+            _ => {}
+        }
+    }
+}
+
+fn write_scripts(dir: &Path) -> std::io::Result<()> {
+    let files: [(&str, &str); 4] = [
+        ("zsh/.zshenv", ZSHENV),
+        ("molf.zsh", ZSH),
+        ("bashrc", BASHRC),
+        ("fish-data/fish/vendor_conf.d/molf.fish", FISH),
+    ];
+    for (name, content) in files {
+        let path = dir.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // Rewritten only when it differs: a running shell may be reading it.
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(content) {
+            std::fs::write(&path, content)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        }
+    }
+    Ok(())
+}

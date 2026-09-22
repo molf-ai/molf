@@ -1,0 +1,64 @@
+// macOS defaults (C7, W11). `cmd` is free inside a terminal — no pty carries
+// it — so the application lives there. Not yet tried on a Mac; loaded and
+// checked by the same tests as the Linux set.
+//
+// Sections with a context come after the section without one: at equal depth
+// the later binding wins, and a binding without a context is as deep as any.
+{
+  "bindings": [
+    {
+      "bindings": {
+        "cmd-t": "workspace::NewTerminal",
+        "cmd-w": "workspace::CloseTab",
+        "cmd-d": "workspace::SplitRight",
+        "cmd-shift-d": "workspace::SplitDown",
+        "cmd-shift-n": "workspace::DetachTab",
+
+        "cmd-shift-[": "workspace::PreviousTab",
+        "cmd-shift-]": "workspace::NextTab",
+        "cmd-shift-left": "workspace::MoveTabLeft",
+        "cmd-shift-right": "workspace::MoveTabRight",
+        "cmd-1": ["workspace::ActivateTab", 1],
+        "cmd-2": ["workspace::ActivateTab", 2],
+        "cmd-3": ["workspace::ActivateTab", 3],
+        "cmd-4": ["workspace::ActivateTab", 4],
+        "cmd-5": ["workspace::ActivateTab", 5],
+        "cmd-6": ["workspace::ActivateTab", 6],
+        "cmd-7": ["workspace::ActivateTab", 7],
+        "cmd-8": ["workspace::ActivateTab", 8],
+        // Nine is the last tab, however many there are.
+        "cmd-9": ["workspace::ActivateTab", 9],
+
+        "cmd-alt-up": ["workspace::FocusPane", { "dir": "up" }],
+        "cmd-alt-down": ["workspace::FocusPane", { "dir": "down" }],
+        "cmd-alt-left": ["workspace::FocusPane", { "dir": "left" }],
+        "cmd-alt-right": ["workspace::FocusPane", { "dir": "right" }],
+        "cmd-alt-shift-up": ["workspace::MoveTabToPane", { "dir": "up" }],
+        "cmd-alt-shift-down": ["workspace::MoveTabToPane", { "dir": "down" }],
+        "cmd-alt-shift-left": ["workspace::MoveTabToPane", { "dir": "left" }],
+        "cmd-alt-shift-right": ["workspace::MoveTabToPane", { "dir": "right" }],
+
+        "cmd-shift-p": "workspace::CommandPalette",
+        // ⌘P finds a session, as it finds a file elsewhere.
+        "cmd-p": "workspace::SwitchSession",
+        "cmd-b": "workspace::FocusSidebar",
+        // Closes the windows; the sessions live on in the daemon.
+        "cmd-q": "workspace::Quit"
+      }
+    },
+    {
+      "context": "Terminal",
+      "bindings": {
+        "cmd-c": "terminal::Copy",
+        "cmd-v": "terminal::Paste",
+        "cmd-f": "terminal::Find"
+      }
+    },
+    {
+      "context": "SearchBar",
+      "bindings": {
+        "cmd-f": "terminal::Find"
+      }
+    }
+  ]
+}

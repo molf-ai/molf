@@ -1,0 +1,27 @@
+[package]
+name = "molf-settings"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["watch"]
+# The directory watch is the only part that needs `notify`. A role that only
+# wants `paths::Dirs` or a one-shot load turns it off and stays cheap to build.
+watch = ["dep:notify", "dep:notify-debouncer-full"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+jsonc-parser.workspace = true
+serde_path_to_error.workspace = true
+libc.workspace = true
+notify = { workspace = true, optional = true }
+notify-debouncer-full = { workspace = true, optional = true }
+# Both are already in the workspace lockfile through other dependencies.
+sha2 = "0.10"
+strsim = "0.11"
+
+[dev-dependencies]
+tempfile = "3"

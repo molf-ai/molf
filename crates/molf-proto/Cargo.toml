@@ -1,0 +1,21 @@
+[package]
+name = "molf-proto"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The protocol and nothing else: no pty, no engine, no window. A browser
+# client is written against this crate's documentation, not against its code,
+# so anything platform-shaped that leaks in here is a bug.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rmp-serde.workspace = true
+serde_bytes.workspace = true
+tungstenite.workspace = true
+# For `wake`: a pipe and `poll`, so a connection thread can sleep on its socket
+# and still be woken by another thread.
+libc.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

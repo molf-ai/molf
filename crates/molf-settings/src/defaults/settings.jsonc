@@ -1,0 +1,40 @@
+// Defaults of the window's settings (C2). Shipped inside the binary and never
+// read from disk, so they cannot be broken. `settings.json` overrides them key
+// by key.
+{
+  "appearance": {
+    // "system" follows the desktop; "light" and "dark" pin the mode.
+    "mode": "system",
+    // The theme shown in each mode, by name.
+    "light": "Default Light",
+    "dark": "Default Dark",
+    // "system" follows the locale of the session, otherwise a language tag.
+    "language": "system"
+  },
+  "terminal": {
+    // Lilex travels inside the binary; any other name falls back to it.
+    "font_family": "Lilex",
+    "font_size": 13,
+    // null takes the sixteen ANSI colours from the theme; otherwise exactly
+    // sixteen "#rrggbb" strings, which then override any theme.
+    "palette": null,
+    // "block", "bar" or "underline". A program that sets its own shape wins.
+    "cursor": "block",
+    // "visual" flashes the pane border and marks the tab; "none" does nothing.
+    "bell": "visual",
+    // Ask before pasting text that contains a line break.
+    "confirm_multiline_paste": true,
+    // Linux only: a selection lands in the primary selection and the middle
+    // button pastes it. The key does not exist on macOS.
+    "primary_selection": true
+  },
+  "sidebar": {
+    // Where the session list sits: "left" or "right".
+    "side": "left"
+  },
+  "agent": {
+    // When to notify: an agent is "waiting" for an answer, has "done" its
+    // turn (which includes waiting), or "never".
+    "notify": "done"
+  }
+}

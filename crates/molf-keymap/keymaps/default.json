@@ -1,0 +1,51 @@
+// Defaults that are the same on every operating system (C7).
+//
+// Short on purpose: the policy is molf-first — whatever is declared here
+// belongs to the application, terminal or not — so the length of these files is
+// the whole safety mechanism (C8). Every key below is inside a context that has
+// the focus to itself; nothing here can take a key from a program in a pty
+// except the lines that exist to give keys back to it.
+{
+  "bindings": [
+    { "context": "Dragging", "bindings": { "escape": "workspace::CancelDrag" } },
+    {
+      "context": "Terminal",
+      "bindings": {
+        // The widget library binds these on the window root (focus
+        // navigation, copy). A terminal needs them as bytes, and a binding in
+        // the deeper context wins.
+        "tab": ["terminal::SendKeystroke", "tab"],
+        "shift-tab": ["terminal::SendKeystroke", "shift-tab"],
+        "ctrl-c": ["terminal::SendKeystroke", "ctrl-c"],
+        // Scrollback, as in every terminal on Linux. A program on the
+        // alternate screen that wants shift-pageup is rare enough to pay for it.
+        "shift-pageup": "terminal::ScrollPageUp",
+        "shift-pagedown": "terminal::ScrollPageDown",
+        "shift-home": "terminal::ScrollToTop",
+        "shift-end": "terminal::ScrollToBottom"
+      }
+    },
+    {
+      // The search field above a terminal.
+      "context": "SearchBar",
+      "bindings": {
+        "enter": "terminal::FindNext",
+        "shift-enter": "terminal::FindPrevious",
+        "escape": "terminal::CloseSearch"
+      }
+    },
+    {
+      // The session list under the keyboard. Plain keys: nothing here reaches
+      // a terminal, the list has the focus.
+      "context": "SessionList",
+      "bindings": {
+        "up": "sessions::SelectPrevious",
+        "down": "sessions::SelectNext",
+        "enter": "sessions::Show",
+        "f2": "sessions::Rename",
+        "delete": "sessions::Stop",
+        "escape": "sessions::LeaveList"
+      }
+    }
+  ]
+}

@@ -44,6 +44,10 @@ fn drag(cx: &mut VisualTestContext, from: Point<gpui::Pixels>, to: Point<gpui::P
     }
     cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
+    // A release outside the window waits to hear which window the pointer
+    // entered before it decides.
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
 }
 
 fn leak(text: String) -> &'static str {

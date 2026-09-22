@@ -10,6 +10,9 @@ mod shell;
 mod terminal;
 mod window;
 
+#[cfg(test)]
+mod tests;
+
 use std::path::PathBuf;
 
 use gpui::App;

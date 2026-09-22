@@ -398,7 +398,7 @@ impl WindowView {
         }
     }
 
-    fn group(&self, group: &molf_layout::Group, _active: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn group(&self, group: &molf_layout::Group, active: bool, cx: &mut Context<Self>) -> AnyElement {
         let gid = group.id;
         let shell = shell::shell(cx);
         let theme = cx.theme().clone();
@@ -434,8 +434,10 @@ impl WindowView {
                     .text_sm()
                     .text_color(if selected { theme.tab_active_foreground } else { theme.tab_foreground })
                     .when(selected, |d| d.bg(theme.tab_active))
-                    .border_r_1()
-                    .border_color(theme.border)
+                    // Where the keyboard goes: the selected tab of the active
+                    // group carries the accent.
+                    .border_t_2()
+                    .border_color(if selected && active { theme.primary } else { gpui::transparent_black() })
                     .when(bell, |d| d.child(div().size(px(7.)).rounded_full().bg(theme.warning)))
                     .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
                     .child(

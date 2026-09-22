@@ -36,3 +36,4 @@ unic-langid = "0.9"
 [dev-dependencies]
 fluent-syntax = "0.12"
 gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3"

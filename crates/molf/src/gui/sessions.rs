@@ -8,7 +8,7 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::DialogButtonProps,
     h_flex,
@@ -237,11 +237,10 @@ impl SessionList {
         let Whereabouts { hidden, elsewhere: other, active } = place;
         let at_cursor = focused && self.cursor == Some(id);
         let label: SharedString = info.name.clone().into();
-        let tooltip: SharedString = if info.title.is_empty() {
-            info.cwd.display().into()
-        } else {
-            format!("{}\n{}", info.cwd.display(), info.title).into()
-        };
+        let cwd = shell::short_path(&info.cwd.display());
+        // A shell's title is often its folder again; said once is enough.
+        let tooltip: SharedString =
+            if info.title.is_empty() || info.title == cwd { cwd.into() } else { format!("{cwd}\n{}", info.title).into() };
 
         let dot = agent_dot(info, &theme);
 
@@ -250,12 +249,15 @@ impl SessionList {
             None => div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.clone()).into_any_element(),
         };
 
-        // Stop sits where the dot is, on hover (S1).
+        // A cross at the end of the row, on hover, as on a tab. It carries no
+        // tooltip of its own: the row's tooltip is already showing there, and
+        // two at once cover each other.
         let stop = Button::new(("stop", id.0))
-            .label("■")
+            .icon(IconName::Close)
             .ghost()
             .xsmall()
-            .tooltip(t!("session-stop"))
+            .invisible()
+            .group_hover("row", |s| s.visible())
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 this.stop(id, window, cx);
@@ -265,7 +267,8 @@ impl SessionList {
             .debug_selector(move || format!("session-{}", id.0))
             .group("row")
             .h(px(30.))
-            .px_2()
+            .pl_2()
+            .pr_1()
             .gap_2()
             .flex()
             .items_center()
@@ -278,19 +281,12 @@ impl SessionList {
             .when(at_cursor, |s| s.border_1().border_color(theme.ring))
             .when(self.drop_index == Some(index), |s| s.border_t_2().border_color(theme.drop_target))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .child(
-                div()
-                    .w(px(18.))
-                    .flex_none()
-                    .flex()
-                    .justify_center()
-                    .child(div().group_hover("row", |s| s.invisible()).children(dot))
-                    .child(div().absolute().invisible().group_hover("row", |s| s.visible()).child(stop)),
-            )
+            .child(div().w(px(10.)).flex_none().flex().justify_center().children(dot))
             .child(name)
             .when_some(other, |row, number| {
                 row.child(div().flex_none().text_xs().text_color(theme.muted_foreground).child(SharedString::from(t!("session-in-window", n = number))))
             })
+            .child(stop)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.cursor = Some(id);
                 if event.click_count() == 2 {

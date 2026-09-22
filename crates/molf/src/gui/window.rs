@@ -106,6 +106,10 @@ impl WindowView {
                 shell::later(cx, move |shell, cx| {
                     if shell.model.active_window() != id {
                         let _ = shell.apply(cx, |ws| ws.set_active_window(id));
+                    } else {
+                        // Back to a window already active: what is on view
+                        // there is being looked at again (S10).
+                        shell.mark_seen_if_looked_at(cx);
                     }
                 });
             }
@@ -465,6 +469,8 @@ impl WindowView {
                 let tab_id = tab.id;
                 let session = shell.read(cx).session(molf_proto::SessionId(tab.session.0));
                 let label: SharedString = session.map(|s| s.name.clone()).unwrap_or_default().into();
+                // The agent's dot on the tab as in the list (W4, S8).
+                let dot = session.and_then(|s| super::sessions::agent_dot(s, &theme));
                 let bell = shell.read(cx).view(tab.session).is_some_and(|v| v.read(cx).bell);
                 let ghost = label.clone();
                 control_with_id(("tab", tab_id.0), Role::Tab, label.clone())
@@ -483,6 +489,7 @@ impl WindowView {
                     // group carries the accent.
                     .border_t_2()
                     .border_color(if selected && active { theme.primary } else { gpui::transparent_black() })
+                    .children(dot)
                     .when(bell, |d| d.child(div().size(px(7.)).rounded_full().bg(theme.warning)))
                     .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
                     .child(
@@ -706,6 +713,10 @@ impl Render for WindowView {
             (true, SidebarSide::Right) => body.child(layout).child(edge).child(panel),
             (false, _) => body.child(layout),
         };
-        root.children(status).child(body).children(Root::render_dialog_layer(window, cx)).into_any_element()
+        root.children(status)
+            .child(body)
+            .children(Root::render_notification_layer(window, cx))
+            .children(Root::render_dialog_layer(window, cx))
+            .into_any_element()
     }
 }

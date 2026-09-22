@@ -121,3 +121,5 @@ paste-confirm-body = { $lines ->
    *[other] The text has { $lines } lines; each line runs as a command.
 }
 paste-confirm-ok = Paste
+notify-waiting = { $name } is waiting for you
+notify-done = { $name } finished its turn

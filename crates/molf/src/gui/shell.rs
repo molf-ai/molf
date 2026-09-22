@@ -302,8 +302,76 @@ impl Shell {
             .is_some_and(|tab| tab.session == layout_id(session))
     }
 
+    /// Looked at for real: on view in the window that has the desktop's focus
+    /// (S10, S11). Another molf window in front does not count.
+    pub fn in_front_focused(&self, session: SessionId, cx: &App) -> bool {
+        self.in_front(session)
+            && self.handle(self.model.active_window()).is_some_and(|handle| cx.active_window() == Some(handle))
+    }
+
+    /// "Finished" and "waiting" hold until the person has seen the session
+    /// (S10): it is on view in the focused window, or they typed into it.
+    pub fn mark_seen_if_looked_at(&mut self, cx: &mut Context<Self>) {
+        let unseen: Vec<SessionId> = self
+            .sessions
+            .iter()
+            .filter(|s| s.agent.as_ref().is_some_and(|a| !a.seen))
+            .map(|s| s.id)
+            .filter(|id| self.in_front_focused(*id, cx))
+            .collect();
+        for session in unseen {
+            self.mark_seen(session, cx);
+        }
+    }
+
+    pub fn mark_seen(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        if self.session(session).and_then(|s| s.agent.as_ref()).is_some_and(|a| !a.seen) {
+            self.call(Call::MarkSeen { session }, cx);
+        }
+    }
+
+    /// One system notification per transition into "waiting" or "finished"
+    /// (S11), unless the person is looking at that very session. The mark in
+    /// the list and on the tab stays whether or not the desktop shows it.
+    fn notify_transition(&mut self, before: Option<&SessionInfo>, now: &SessionInfo, cx: &mut Context<Self>) {
+        use molf_proto::AgentState;
+        use molf_settings::gui::Notify;
+        let Some(agent) = now.agent.as_ref() else { return };
+        let was = before.and_then(|s| s.agent.as_ref()).map(|a| (a.state, a.what.clone()));
+        // A repeated hook that changes nothing is not a new request.
+        if was == Some((agent.state, agent.what.clone())) || agent.seen {
+            return;
+        }
+        let wanted = self.settings.settings().agent.notify;
+        let title = match (agent.state, wanted) {
+            (AgentState::Waiting, Notify::Waiting | Notify::Done) => t!("notify-waiting", name = now.name.as_str()),
+            (AgentState::Done, Notify::Done) => t!("notify-done", name = now.name.as_str()),
+            _ => return,
+        };
+        if self.in_front_focused(now.id, cx) {
+            return;
+        }
+        let session = now.id;
+        let Some(handle) = self.handle(self.model.active_window()) else { return };
+        let _ = handle.update(cx, |_, window, cx| {
+            use gpui_component::WindowExt as _;
+            let note = gpui_component::notification::Notification::info(title).in_app_and_system().on_click(move |_, _, cx| {
+                // The click shows the session by its id; one that ended
+                // meanwhile opens nothing.
+                later(cx, move |shell, cx| {
+                    if shell.session(session).is_some() {
+                        let window = shell.window_of_session(session).unwrap_or(shell.model.active_window());
+                        shell.reveal(session, window, cx);
+                    }
+                });
+            });
+            window.push_notification(note, cx);
+        });
+    }
+
     fn after_layout_change(&mut self, cx: &mut Context<Self>) {
         self.layout_revision += 1;
+        self.mark_seen_if_looked_at(cx);
         // A tab looked at loses its bell dot (T10).
         let seen: Vec<Entity<TerminalView>> =
             self.views.iter().filter(|(id, _)| self.in_front(**id)).map(|(_, view)| view.clone()).collect();
@@ -468,7 +536,8 @@ impl Shell {
 
     fn on_terminal_event(&mut self, session: SessionId, event: &TerminalEvent, cx: &mut Context<Self>) {
         match event {
-            TerminalEvent::Typed => {}
+            // Typing into it is looking at it (S10).
+            TerminalEvent::Typed => self.mark_seen(session, cx),
             // The tab's bell dot is drawn by the window, from the view.
             TerminalEvent::Focused => cx.notify(),
             TerminalEvent::Retry => self.restart(session, None, cx),
@@ -834,9 +903,14 @@ impl Shell {
     }
 
     fn upsert(&mut self, session: SessionInfo, cx: &mut Context<Self>) {
+        let before = self.session(session.id).cloned();
         match self.sessions.iter_mut().find(|s| s.id == session.id) {
             Some(slot) => *slot = session.clone(),
             None => self.sessions.push(session.clone()),
+        }
+        self.notify_transition(before.as_ref(), &session, cx);
+        if session.agent.as_ref().is_some_and(|a| !a.seen) && self.in_front_focused(session.id, cx) {
+            self.mark_seen(session.id, cx);
         }
         if let Some(view) = self.views.get(&session.id) {
             view.update(cx, |view, cx| view.set_info(session, cx));

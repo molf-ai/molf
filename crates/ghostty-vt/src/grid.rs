@@ -1,0 +1,732 @@
+//! Reading what the terminal holds beyond the viewport: a range of text, a
+//! search, the content as a replayable stream — and knowing when the row
+//! numbers all of those speak in have stopped meaning what they meant.
+//!
+//! Rows here are absolute: counted from the oldest line of history, the same
+//! space as [`Scrollbar`](crate::Scrollbar)'s `total` and `offset`, so a
+//! window can turn "viewport row 3" into an address by adding the offset it
+//! already has.
+
+use std::ffi::c_void;
+use std::os::raw::c_int;
+
+use crate::{DATA_ACTIVE_SCREEN, Result_, SUCCESS, Scroll, Term, Terminal, ghostty_free, ghostty_terminal_get};
+
+/// A cell by absolute row and column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Pos {
+    pub row: u64,
+    pub col: u16,
+}
+
+impl From<(u64, u16)> for Pos {
+    fn from((row, col): (u64, u16)) -> Self {
+        Self { row, col }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// Towards older output.
+    Backward,
+    Forward,
+}
+
+/// Where a search starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchAnchor {
+    /// A first search: from the edge of the viewport the direction leaves
+    /// behind, so what is on screen is found before anything else.
+    Viewport,
+    /// The query changed under a standing match: the match may stay where it
+    /// is if it still fits, which is what typing one more letter expects.
+    At(Pos),
+    /// Next or previous: strictly past the standing match.
+    Past(Pos),
+}
+
+/// A match, already scrolled into view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchMatch {
+    /// Where it is in history, for continuing from it.
+    pub pos: Pos,
+    /// Where it is in the viewport now.
+    pub row: u16,
+    pub col: u16,
+    /// Cells in reading order. A match that runs over a soft wrap continues
+    /// at column zero of the next row, so `len` may exceed what is left of
+    /// the first one.
+    pub len: u16,
+}
+
+type TrackedGridRef = *mut c_void;
+
+/// A stretch of one viewport row under one OSC 8 hyperlink.
+pub(crate) struct LinkRun {
+    pub(crate) row: u16,
+    pub(crate) first: u16,
+    pub(crate) last: u16,
+    pub(crate) uri: String,
+}
+
+// GhosttyPointTag
+const POINT_ACTIVE: c_int = 0;
+const POINT_VIEWPORT: c_int = 1;
+const POINT_SCREEN: c_int = 2;
+
+// GhosttyFormatterFormat
+const FORMAT_PLAIN: c_int = 0;
+
+// GhosttyRowData
+const ROW_DATA_WRAP: c_int = 1;
+const ROW_DATA_HYPERLINK: c_int = 5;
+
+// GhosttyCellData
+const CELL_DATA_CODEPOINT: c_int = 1;
+const CELL_DATA_CONTENT_TAG: c_int = 2;
+const CELL_DATA_WIDE: c_int = 3;
+const CELL_DATA_HAS_HYPERLINK: c_int = 7;
+
+// GhosttyCellContentTag
+const CELL_CONTENT_CODEPOINT_GRAPHEME: c_int = 1;
+
+// GhosttyCellWide
+const CELL_WIDE_WIDE: c_int = 1;
+const CELL_WIDE_SPACER_TAIL: c_int = 2;
+const CELL_WIDE_SPACER_HEAD: c_int = 3;
+
+// GhosttyTerminalScreen
+const SCREEN_ALTERNATE: c_int = 1;
+
+/// `GhosttyPointCoordinate`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PointCoordinate {
+    x: u16,
+    y: u32,
+}
+
+/// `GhosttyPointValue`: padded to sixteen bytes like the scroll union, and
+/// dangerous in the same way if built narrower.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) union PointValue {
+    coordinate: PointCoordinate,
+    _padding: [u64; 2],
+}
+
+/// `GhosttyPoint`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Point {
+    tag: c_int,
+    value: PointValue,
+}
+
+impl Point {
+    fn new(tag: c_int, x: u16, y: u32) -> Self {
+        let mut value = PointValue { _padding: [0, 0] };
+        value.coordinate = PointCoordinate { x, y };
+        Self { tag, value }
+    }
+}
+
+/// `GhosttyGridRef`: a page and a cell inside it, valid until the terminal
+/// is next written to. The fields are public in the header, and moving `x`
+/// along a row is how a row is walked without resolving every cell from the
+/// top of history again.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct GridRef {
+    size: usize,
+    node: *mut c_void,
+    x: u16,
+    y: u16,
+}
+
+impl GridRef {
+    fn empty() -> Self {
+        Self { size: std::mem::size_of::<Self>(), node: std::ptr::null_mut(), x: 0, y: 0 }
+    }
+}
+
+/// `GhosttySelection`.
+#[repr(C)]
+pub(crate) struct Selection {
+    size: usize,
+    start: GridRef,
+    end: GridRef,
+    rectangle: bool,
+}
+
+/// `GhosttyTerminalSelectionFormatOptions`.
+#[repr(C)]
+pub(crate) struct SelectionFormatOptions {
+    size: usize,
+    emit: c_int,
+    unwrap: bool,
+    trim: bool,
+    selection: *const Selection,
+}
+
+unsafe extern "C" {
+    fn ghostty_terminal_grid_ref(terminal: Terminal, point: Point, out_ref: *mut GridRef) -> Result_;
+    fn ghostty_terminal_grid_ref_track(terminal: Terminal, point: Point, out_ref: *mut TrackedGridRef)
+        -> Result_;
+    fn ghostty_tracked_grid_ref_free(tracked: TrackedGridRef);
+    fn ghostty_tracked_grid_ref_point(tracked: TrackedGridRef, tag: c_int, out: *mut PointCoordinate)
+        -> Result_;
+    fn ghostty_tracked_grid_ref_set(tracked: TrackedGridRef, terminal: Terminal, point: Point) -> Result_;
+
+    fn ghostty_grid_ref_cell(grid_ref: *const GridRef, out_cell: *mut u64) -> Result_;
+    fn ghostty_grid_ref_row(grid_ref: *const GridRef, out_row: *mut u64) -> Result_;
+    fn ghostty_grid_ref_graphemes(
+        grid_ref: *const GridRef,
+        buf: *mut u32,
+        buf_len: usize,
+        out_len: *mut usize,
+    ) -> Result_;
+    fn ghostty_grid_ref_hyperlink_uri(
+        grid_ref: *const GridRef,
+        buf: *mut u8,
+        buf_len: usize,
+        out_len: *mut usize,
+    ) -> Result_;
+    fn ghostty_cell_get(cell: u64, data: c_int, out: *mut c_void) -> Result_;
+    fn ghostty_cell_get_multi(
+        cell: u64,
+        count: usize,
+        keys: *const c_int,
+        values: *mut *mut c_void,
+        out_written: *mut usize,
+    ) -> Result_;
+    fn ghostty_row_get(row: u64, data: c_int, out: *mut c_void) -> Result_;
+
+    fn ghostty_terminal_selection_format_alloc(
+        terminal: Terminal,
+        allocator: *const c_void,
+        options: SelectionFormatOptions,
+        out_ptr: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> Result_;
+}
+
+/// Notices when absolute row numbers shift under whoever holds one.
+///
+/// The engine has no such signal, so one is built from a tracked reference:
+/// a pin the engine moves along with its cell through scrolling, pruning and
+/// reflow. After every write the pin is put on the first row of the active
+/// area and its absolute row is noted. While history only grows at the bottom
+/// that row keeps its number however far it scrolls up. If rows above it go —
+/// the oldest page evicted, the scrollback erased — its number drops; if its
+/// own page goes, it reports no value. Either way the numbers held outside
+/// are stale. Only a drop counts: nothing but a reflow can push a row's
+/// number up, and a reflow is announced by `invalidate`.
+///
+/// What this cannot see is *how far* rows moved, only that they did, and only
+/// once per `feed`: eviction in the middle of a 64 KB read is reported after
+/// it. The engine evicts by page, not by line, so a revision is a coarse
+/// event — a few hundred lines at a time — not one per line scrolled off.
+pub(crate) struct HistoryWatch {
+    pin: TrackedGridRef,
+    row: u32,
+    screen: c_int,
+    revision: u64,
+}
+
+impl HistoryWatch {
+    pub(crate) fn new(raw: Terminal) -> Self {
+        let mut pin: TrackedGridRef = std::ptr::null_mut();
+        let rc = unsafe { ghostty_terminal_grid_ref_track(raw, Point::new(POINT_ACTIVE, 0, 0), &mut pin) };
+        assert_eq!(rc, SUCCESS, "ghostty_terminal_grid_ref_track");
+        let mut watch = Self { pin, row: 0, screen: active_screen(raw), revision: 0 };
+        watch.row = watch.pinned_row().unwrap_or(0);
+        watch
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn pinned_row(&self) -> Option<u32> {
+        let mut out = PointCoordinate::default();
+        let rc = unsafe { ghostty_tracked_grid_ref_point(self.pin, POINT_SCREEN, &mut out) };
+        (rc == SUCCESS).then_some(out.y)
+    }
+
+    /// Put the pin back on the first row of the active area: the row with
+    /// the most history above it to lose, so there is no clearing or eviction
+    /// it would not feel. A pin left at the top of history would sit at row
+    /// zero and watch the scrollback go without its number changing.
+    fn repin(&mut self, raw: Terminal) {
+        let rc = unsafe { ghostty_tracked_grid_ref_set(self.pin, raw, Point::new(POINT_ACTIVE, 0, 0)) };
+        debug_assert_eq!(rc, SUCCESS, "ghostty_tracked_grid_ref_set");
+        self.row = self.pinned_row().unwrap_or(0);
+        self.screen = active_screen(raw);
+    }
+
+    /// After anything that wrote to the terminal.
+    pub(crate) fn check(&mut self, raw: Terminal) {
+        // The alternate screen is another grid with no history; a row number
+        // from one says nothing about the other.
+        let moved = active_screen(raw) != self.screen || self.pinned_row().is_none_or(|row| row < self.row);
+        if moved {
+            self.revision += 1;
+        }
+        self.repin(raw);
+    }
+
+    /// A reflow renumbers rows below the pin without moving the pin, so a
+    /// resize is reported on its own word.
+    pub(crate) fn invalidate(&mut self, raw: Terminal) {
+        self.revision += 1;
+        self.repin(raw);
+    }
+
+    pub(crate) fn free(&mut self) {
+        unsafe { ghostty_tracked_grid_ref_free(self.pin) };
+        self.pin = std::ptr::null_mut();
+    }
+}
+
+fn active_screen(raw: Terminal) -> c_int {
+    let mut out: c_int = 0;
+    unsafe { ghostty_terminal_get(raw, DATA_ACTIVE_SCREEN, &mut out as *mut c_int as *mut c_void) };
+    out
+}
+
+/// One row as the search sees it: the text lower-cased, where each cell's
+/// text begins in it, and whether the line runs on into the next row.
+struct RowText {
+    text: String,
+    /// `(byte offset into text, column, width in cells)` per cell with text
+    /// or blank; spacer cells of wide characters are not listed.
+    cells: Vec<(usize, u16, u16)>,
+    wrap: bool,
+}
+
+/// A line as the program printed it: one row, or several joined over soft
+/// wraps, so that a word broken by the right edge is still one word.
+struct Line {
+    first_row: u64,
+    last_row: u64,
+    text: String,
+    /// `(byte offset, position, width)` per cell, in reading order.
+    cells: Vec<(usize, Pos, u16)>,
+}
+
+impl Term {
+    /// A counter that moves whenever absolute row numbers stop meaning what
+    /// they meant: a resize, a cleared scrollback, a switch between the
+    /// primary and the alternate screen, and the eviction of old history once
+    /// scrollback is full. Anything addressed by row — a selection, a match —
+    /// is only good for the revision it was taken at. See [`HistoryWatch`]
+    /// for what the detection cannot promise.
+    pub fn history_revision(&self) -> u64 {
+        self.history.revision()
+    }
+
+    /// Drop the history above the screen, as `CSI 3 J` does — by sending the
+    /// engine exactly that, since its C API has no other word for it. The
+    /// parser may be in the middle of the program's own sequence, where an
+    /// inserted one would corrupt both; then the clear waits for the first
+    /// `feed` that ends between sequences.
+    pub fn clear_scrollback(&mut self) {
+        if self.at_ground() {
+            self.pending_clear = false;
+            self.feed_own(b"\x1b[3J");
+        } else {
+            self.pending_clear = true;
+        }
+    }
+
+    /// Text between two cells, both inclusive, in either order; `None` when a
+    /// row is outside what the terminal holds. A column past the right edge
+    /// means "to the end of the row". Soft-wrapped rows come back as the one
+    /// line they are, and trailing blanks of a line are dropped — what a
+    /// clipboard wants (T6).
+    pub fn read_text(&self, start: Pos, end: Pos) -> Option<String> {
+        let (cols, _) = self.size();
+        let (start, end) = if start <= end { (start, end) } else { (end, start) };
+        let last_col = cols.saturating_sub(1);
+        let selection = Selection {
+            size: std::mem::size_of::<Selection>(),
+            start: self.grid_ref(Pos { row: start.row, col: start.col.min(last_col) })?,
+            end: self.grid_ref(Pos { row: end.row, col: end.col.min(last_col) })?,
+            rectangle: false,
+        };
+        let options = SelectionFormatOptions {
+            size: std::mem::size_of::<SelectionFormatOptions>(),
+            emit: FORMAT_PLAIN,
+            unwrap: true,
+            trim: true,
+            selection: &selection,
+        };
+        let mut ptr: *mut u8 = std::ptr::null_mut();
+        let mut len = 0usize;
+        let rc = unsafe {
+            ghostty_terminal_selection_format_alloc(self.raw, std::ptr::null(), options, &mut ptr, &mut len)
+        };
+        if rc != SUCCESS {
+            return None;
+        }
+        if ptr.is_null() {
+            return Some(String::new());
+        }
+        let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) }).into_owned();
+        unsafe { ghostty_free(std::ptr::null(), ptr, len) };
+        Some(text)
+    }
+
+    /// Case-insensitive substring search through history and screen, wrapping
+    /// at either end. On a hit the viewport is moved so the match is visible
+    /// — not at all if it already is, which keeps the screen still while the
+    /// person types — and the match comes back in viewport coordinates.
+    ///
+    /// Rows are read through grid references one at a time and the search
+    /// stops at the first hit, so nothing is copied beyond the lines it
+    /// passes. A miss reads every row once.
+    pub fn search(&mut self, query: &str, anchor: SearchAnchor, direction: Direction) -> Option<SearchMatch> {
+        let needle = lowercase(query);
+        if needle.is_empty() {
+            return None;
+        }
+        let bar = self.scrollbar();
+        let (cols, _) = self.size();
+        if bar.total == 0 || cols == 0 {
+            return None;
+        }
+        let last = Pos { row: bar.total - 1, col: cols - 1 };
+        let from = match (anchor, direction) {
+            (SearchAnchor::Viewport, Direction::Backward) => {
+                Pos { row: (bar.offset + bar.len).clamp(1, bar.total) - 1, col: cols - 1 }
+            }
+            (SearchAnchor::Viewport, Direction::Forward) => Pos { row: bar.offset.min(last.row), col: 0 },
+            (SearchAnchor::At(pos), _) => pos.min(last),
+            (SearchAnchor::Past(pos), Direction::Forward) => {
+                if pos >= last {
+                    Pos { row: 0, col: 0 }
+                } else if pos.col + 1 >= cols {
+                    Pos { row: pos.row + 1, col: 0 }
+                } else {
+                    Pos { row: pos.row, col: pos.col + 1 }
+                }
+            }
+            (SearchAnchor::Past(pos), Direction::Backward) => {
+                if pos.row > last.row || pos == (Pos { row: 0, col: 0 }) {
+                    last
+                } else if pos.col == 0 {
+                    Pos { row: pos.row - 1, col: cols - 1 }
+                } else {
+                    Pos { row: pos.row, col: pos.col - 1 }
+                }
+            }
+        };
+
+        let (pos, len) = self.find(&needle, from, direction, bar.total, cols)?;
+
+        let visible = pos.row >= bar.offset && pos.row < bar.offset + bar.len;
+        if !visible {
+            // Centred, so the lines around the match give it a context.
+            let top = pos.row.saturating_sub(bar.len / 2).min(bar.total.saturating_sub(bar.len));
+            self.scroll(Scroll::Row(top));
+        }
+        let offset = self.scrollbar().offset;
+        Some(SearchMatch { pos, row: pos.row.saturating_sub(offset) as u16, col: pos.col, len })
+    }
+
+    fn find(&self, needle: &str, from: Pos, direction: Direction, total: u64, cols: u16) -> Option<(Pos, u16)> {
+        let origin = self.line_around(from.row, total)?;
+        let forward = direction == Direction::Forward;
+
+        // The line the search starts in is visited twice: first the part of
+        // it ahead of `from`, and at the very end the part behind.
+        let in_origin = |ahead: bool| {
+            matches_in(&origin, needle, cols, forward).into_iter().find(|(pos, _)| {
+                let is_ahead = if forward { *pos >= from } else { *pos <= from };
+                is_ahead == ahead
+            })
+        };
+        if let Some(hit) = in_origin(true) {
+            return Some(hit);
+        }
+
+        // Every other line, away from the origin and around the end.
+        let mut row = if forward { origin.last_row + 1 } else { origin.first_row.wrapping_sub(1) };
+        loop {
+            if row >= total {
+                // Past the last row, or below zero on the way up.
+                row = if forward { 0 } else { total - 1 };
+            }
+            if row >= origin.first_row && row <= origin.last_row {
+                break;
+            }
+            let line = self.line_around(row, total)?;
+            if let Some(hit) = matches_in(&line, needle, cols, forward).into_iter().next() {
+                return Some(hit);
+            }
+            row = if forward { line.last_row + 1 } else { line.first_row.wrapping_sub(1) };
+        }
+
+        in_origin(false)
+    }
+
+    /// The whole logical line that `row` is part of.
+    fn line_around(&self, row: u64, total: u64) -> Option<Line> {
+        let mut first = row;
+        while first > 0 && self.row_wraps(first - 1)? {
+            first -= 1;
+        }
+        let mut line = Line { first_row: first, last_row: first, text: String::new(), cells: Vec::new() };
+        let mut current = first;
+        loop {
+            let part = self.row_text(current)?;
+            let base = line.text.len();
+            line.cells
+                .extend(part.cells.iter().map(|(at, col, width)| (base + at, Pos { row: current, col: *col }, *width)));
+            line.text.push_str(&part.text);
+            line.last_row = current;
+            if !part.wrap || current + 1 >= total {
+                return Some(line);
+            }
+            current += 1;
+        }
+    }
+
+    fn grid_ref(&self, pos: Pos) -> Option<GridRef> {
+        let mut out = GridRef::empty();
+        let row = u32::try_from(pos.row).ok()?;
+        let rc = unsafe { ghostty_terminal_grid_ref(self.raw, Point::new(POINT_SCREEN, pos.col, row), &mut out) };
+        (rc == SUCCESS && !out.node.is_null()).then_some(out)
+    }
+
+    fn row_wraps(&self, row: u64) -> Option<bool> {
+        let grid_ref = self.grid_ref(Pos { row, col: 0 })?;
+        Some(wraps(&grid_ref))
+    }
+
+    fn row_text(&self, row: u64) -> Option<RowText> {
+        let (cols, _) = self.size();
+        let mut grid_ref = self.grid_ref(Pos { row, col: 0 })?;
+        let mut out = RowText { text: String::with_capacity(cols as usize), cells: Vec::new(), wrap: wraps(&grid_ref) };
+
+        let keys = [CELL_DATA_CODEPOINT, CELL_DATA_CONTENT_TAG, CELL_DATA_WIDE];
+        let mut graphemes = [0u32; 16];
+        for col in 0..cols {
+            grid_ref.x = col;
+            let mut cell = 0u64;
+            let (mut codepoint, mut tag, mut wide) = (0u32, 0 as c_int, 0 as c_int);
+            let mut values: [*mut c_void; 3] = [
+                &mut codepoint as *mut u32 as *mut c_void,
+                &mut tag as *mut c_int as *mut c_void,
+                &mut wide as *mut c_int as *mut c_void,
+            ];
+            let ok = unsafe {
+                ghostty_grid_ref_cell(&grid_ref, &mut cell) == SUCCESS
+                    && ghostty_cell_get_multi(cell, keys.len(), keys.as_ptr(), values.as_mut_ptr(), std::ptr::null_mut())
+                        == SUCCESS
+            };
+            if !ok || wide == CELL_WIDE_SPACER_TAIL || wide == CELL_WIDE_SPACER_HEAD {
+                continue;
+            }
+            let width = if wide == CELL_WIDE_WIDE { 2 } else { 1 };
+            out.cells.push((out.text.len(), col, width));
+            if tag == CELL_CONTENT_CODEPOINT_GRAPHEME {
+                let mut len = 0usize;
+                let rc = unsafe {
+                    ghostty_grid_ref_graphemes(&grid_ref, graphemes.as_mut_ptr(), graphemes.len(), &mut len)
+                };
+                // A cluster longer than the buffer keeps its base character,
+                // which is enough to be found by.
+                let cluster = if rc == SUCCESS { &graphemes[..len] } else { std::slice::from_ref(&codepoint) };
+                for cp in cluster {
+                    push_lowercase(&mut out.text, *cp);
+                }
+            } else {
+                push_lowercase(&mut out.text, codepoint);
+            }
+        }
+        Some(out)
+    }
+
+    /// Hyperlinks of the rows on screen. Rows say whether they may hold one,
+    /// so a screen without links — nearly every screen — costs a few calls
+    /// per row and no walk over cells.
+    pub(crate) fn viewport_links(&self) -> Vec<LinkRun> {
+        let (cols, rows) = self.size();
+        let mut runs: Vec<LinkRun> = Vec::new();
+        let mut uri = vec![0u8; 256];
+        for y in 0..rows {
+            let mut grid_ref = GridRef::empty();
+            let rc = unsafe {
+                ghostty_terminal_grid_ref(self.raw, Point::new(POINT_VIEWPORT, 0, y as u32), &mut grid_ref)
+            };
+            if rc != SUCCESS || grid_ref.node.is_null() {
+                continue;
+            }
+            let mut row = 0u64;
+            let mut linked = false;
+            unsafe {
+                ghostty_grid_ref_row(&grid_ref, &mut row);
+                ghostty_row_get(row, ROW_DATA_HYPERLINK, &mut linked as *mut bool as *mut c_void);
+            }
+            if !linked {
+                continue;
+            }
+            for x in 0..cols {
+                grid_ref.x = x;
+                let mut cell = 0u64;
+                let mut has = false;
+                unsafe {
+                    ghostty_grid_ref_cell(&grid_ref, &mut cell);
+                    ghostty_cell_get(cell, CELL_DATA_HAS_HYPERLINK, &mut has as *mut bool as *mut c_void);
+                }
+                if !has {
+                    continue;
+                }
+                let mut len = 0usize;
+                let mut rc =
+                    unsafe { ghostty_grid_ref_hyperlink_uri(&grid_ref, uri.as_mut_ptr(), uri.len(), &mut len) };
+                if rc == crate::OUT_OF_SPACE {
+                    uri.resize(len, 0);
+                    rc = unsafe {
+                        ghostty_grid_ref_hyperlink_uri(&grid_ref, uri.as_mut_ptr(), uri.len(), &mut len)
+                    };
+                }
+                if rc != SUCCESS || len == 0 {
+                    continue;
+                }
+                let text = String::from_utf8_lossy(&uri[..len]);
+                match runs.last_mut() {
+                    Some(run) if run.row == y && run.last + 1 == x && run.uri == text => run.last = x,
+                    _ => runs.push(LinkRun { row: y, first: x, last: x, uri: text.into_owned() }),
+                }
+            }
+        }
+        runs
+    }
+
+    /// History and the primary screen as a stream that paints them again:
+    /// text, SGR and OSC 8, and nothing that is a property of the terminal
+    /// rather than of what was printed — no modes, no palette, no cursor, no
+    /// keyboard flags. Soft-wrapped lines are emitted whole, so a terminal of
+    /// another width wraps them itself and they stay one line there too.
+    ///
+    /// The engine formats the active screen only, so a terminal left on the
+    /// alternate screen is first taken off it — by the sequence a program
+    /// would have sent, after a `CAN` in case it died mid-sequence. That
+    /// changes this terminal, which is why the method is for one whose
+    /// program is gone.
+    pub fn dump_content_vt(&mut self) -> Vec<u8> {
+        if active_screen(self.raw) == SCREEN_ALTERNATE {
+            self.feed_own(b"\x18\x1b[?1049l");
+        }
+        self.format_bytes(1, false, true)
+    }
+}
+
+/// True for the cells that stand in for the other half of a wide character:
+/// the tail right after it, and the head a row ends with when the character
+/// did not fit and went to the next row. Neither holds text of its own.
+pub(crate) fn is_spacer(cell: u64) -> bool {
+    let mut wide: c_int = 0;
+    let rc = unsafe { ghostty_cell_get(cell, CELL_DATA_WIDE, &mut wide as *mut c_int as *mut c_void) };
+    rc == SUCCESS && (wide == CELL_WIDE_SPACER_TAIL || wide == CELL_WIDE_SPACER_HEAD)
+}
+
+fn wraps(grid_ref: &GridRef) -> bool {
+    let mut row = 0u64;
+    let mut wrap = false;
+    unsafe {
+        ghostty_grid_ref_row(grid_ref, &mut row) == SUCCESS
+            && ghostty_row_get(row, ROW_DATA_WRAP, &mut wrap as *mut bool as *mut c_void) == SUCCESS
+            && wrap
+    }
+}
+
+/// An empty cell is a space: columns must keep their distance in the text,
+/// or "a   b" on screen would be found by "ab".
+fn push_lowercase(text: &mut String, codepoint: u32) {
+    match char::from_u32(codepoint) {
+        Some(c) if codepoint != 0 => text.extend(c.to_lowercase()),
+        _ => text.push(' '),
+    }
+}
+
+fn lowercase(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).collect()
+}
+
+/// Every match in a line as `(position, cells)`, nearest-first for the
+/// direction given.
+fn matches_in(line: &Line, needle: &str, cols: u16, forward: bool) -> Vec<(Pos, u16)> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(offset) = line.text[at..].find(needle) {
+        let start = at + offset;
+        let end = start + needle.len() - 1;
+        let cell_at = |byte: usize| {
+            let index = line.cells.partition_point(|(begin, _, _)| *begin <= byte);
+            line.cells[index.saturating_sub(1)]
+        };
+        let (_, first, _) = cell_at(start);
+        let (_, last, last_width) = cell_at(end);
+        let cells = (last.row - first.row) * cols as u64 + last.col as u64 + last_width as u64 - first.col as u64;
+        found.push((first, cells.min(u16::MAX as u64) as u16));
+        // Overlapping matches are one step apart, not one needle apart.
+        at = start + line.text[start..].chars().next().map_or(1, char::len_utf8);
+    }
+    if !forward {
+        found.reverse();
+    }
+    found
+}
+
+#[cfg(test)]
+pub(crate) mod layout {
+    use super::*;
+
+    pub(crate) fn sizes() -> Vec<(&'static str, usize)> {
+        vec![
+            ("GhosttyPointCoordinate", std::mem::size_of::<PointCoordinate>()),
+            ("GhosttyPointValue", std::mem::size_of::<PointValue>()),
+            ("GhosttyPoint", std::mem::size_of::<Point>()),
+            ("GhosttyGridRef", std::mem::size_of::<GridRef>()),
+            ("GhosttySelection", std::mem::size_of::<Selection>()),
+            ("GhosttyTerminalSelectionFormatOptions", std::mem::size_of::<SelectionFormatOptions>()),
+        ]
+    }
+
+    pub(crate) fn offsets() -> Vec<(&'static str, &'static str, usize)> {
+        vec![
+            ("GhosttyPoint", "value", std::mem::offset_of!(Point, value)),
+            ("GhosttyPointCoordinate", "y", std::mem::offset_of!(PointCoordinate, y)),
+            ("GhosttyGridRef", "node", std::mem::offset_of!(GridRef, node)),
+            ("GhosttyGridRef", "x", std::mem::offset_of!(GridRef, x)),
+            ("GhosttyGridRef", "y", std::mem::offset_of!(GridRef, y)),
+            ("GhosttySelection", "end", std::mem::offset_of!(Selection, end)),
+            ("GhosttySelection", "rectangle", std::mem::offset_of!(Selection, rectangle)),
+            ("GhosttyTerminalSelectionFormatOptions", "selection", std::mem::offset_of!(SelectionFormatOptions, selection)),
+        ]
+    }
+
+    pub(crate) fn enum_values() -> Vec<(&'static str, &'static str, c_int)> {
+        vec![
+            ("GhosttyPointTag", "ACTIVE", POINT_ACTIVE),
+            ("GhosttyPointTag", "VIEWPORT", POINT_VIEWPORT),
+            ("GhosttyPointTag", "SCREEN", POINT_SCREEN),
+            ("GhosttyFormatterFormat", "PLAIN", FORMAT_PLAIN),
+            ("GhosttyRowData", "WRAP", ROW_DATA_WRAP),
+            ("GhosttyRowData", "HYPERLINK", ROW_DATA_HYPERLINK),
+            ("GhosttyCellData", "CODEPOINT", CELL_DATA_CODEPOINT),
+            ("GhosttyCellData", "CONTENT_TAG", CELL_DATA_CONTENT_TAG),
+            ("GhosttyCellData", "WIDE", CELL_DATA_WIDE),
+            ("GhosttyCellData", "HAS_HYPERLINK", CELL_DATA_HAS_HYPERLINK),
+            ("GhosttyCellContentTag", "CODEPOINT_GRAPHEME", CELL_CONTENT_CODEPOINT_GRAPHEME),
+            ("GhosttyCellWide", "WIDE", CELL_WIDE_WIDE),
+            ("GhosttyCellWide", "SPACER_TAIL", CELL_WIDE_SPACER_TAIL),
+            ("GhosttyCellWide", "SPACER_HEAD", CELL_WIDE_SPACER_HEAD),
+            ("GhosttyTerminalScreen", "ALTERNATE", SCREEN_ALTERNATE),
+        ]
+    }
+}

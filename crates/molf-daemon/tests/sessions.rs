@@ -253,3 +253,25 @@ fn connection_queue_stats_are_available_in_both_encodings() {
         assert!(high_water_messages >= 1);
     }
 }
+
+/// T11 and DM13: colours sent after the session started — as a restored one
+/// gets them — reach the window's copy of the screen.
+#[test]
+fn colours_set_later_reach_the_screen() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.ok(Call::RegisterGui);
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let mut replica = peer.attach(session.id);
+    peer.ok(Call::SetColors { session: session.id, fg: 0x102030, bg: 0xf0f1f2, palette: None });
+    let deadline = std::time::Instant::now() + WAIT;
+    while replica.screen.bg != 0xf0f1f2 && std::time::Instant::now() < deadline {
+        if let Some(delta) = peer.wait_for(|u| match u {
+            Update::Screen { delta } if delta.session == session.id => Some(delta.clone()),
+            _ => None,
+        }) {
+            replica.apply(&delta);
+        }
+    }
+    assert_eq!((replica.screen.fg, replica.screen.bg), (0x102030, 0xf0f1f2));
+}

@@ -17,9 +17,10 @@ use std::{
 
 use futures::StreamExt as _;
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, Global, Subscription, WindowBounds, WindowHandle, WindowOptions,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, Subscription, WindowBounds, WindowOptions,
     point, px, size,
 };
+use gpui_component::Root;
 use molf_client::Client;
 use molf_layout::{Place, Workspace};
 use molf_model::persist::{Loaded, Versioned, Writer};
@@ -36,12 +37,14 @@ use super::{
 };
 use crate::t;
 
-/// A tab being dragged. Carried by GPUI's drag and kept here as well: a drop
-/// outside every window is seen by a mouse-up listener, which GPUI does not
-/// hand the drag's value (W7).
-#[derive(Clone, Copy, Debug)]
-pub struct TabDrag {
-    pub tab: molf_layout::TabId,
+/// What is being dragged into the layout: a tab, or a row of the session list
+/// — dropping a row is dropping its tab (S2). Carried by GPUI's drag and kept
+/// here as well: a drop outside every window is seen by a mouse-up listener,
+/// which GPUI does not hand the drag's value (W7).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dragged {
+    Tab(molf_layout::TabId),
+    Session(SessionId),
 }
 
 /// Where the line to the daemon stands (PR7).
@@ -85,8 +88,8 @@ pub struct Shell {
     /// In the list's order (S3), as the daemon says it.
     pub sessions: Vec<SessionInfo>,
     views: HashMap<SessionId, Entity<TerminalView>>,
-    windows: HashMap<molf_layout::WindowId, WindowHandle<WindowView>>,
-    pub drag: Option<TabDrag>,
+    windows: HashMap<molf_layout::WindowId, (AnyWindowHandle, Entity<WindowView>)>,
+    pub drag: Option<Dragged>,
     pub link_state: LinkState,
     link: Link,
     run: Option<String>,
@@ -102,6 +105,9 @@ pub struct Shell {
     removed_during_spawn: HashSet<SessionId>,
     /// Problems to say in the window, newest last.
     pub notices: Vec<String>,
+    /// Calls answered in order with the updates (`Link::request`).
+    replies: HashMap<u64, Box<dyn FnOnce(&mut Shell, CallResult, &mut Context<Shell>)>>,
+    next_token: u64,
     quitting: bool,
     _subscriptions: Vec<Subscription>,
     /// Layer 2 of the tests (TS2) runs the window without a daemon: a
@@ -181,6 +187,8 @@ impl Shell {
                 pending_spawns: 0,
                 removed_during_spawn: HashSet::new(),
                 notices: Vec::new(),
+                replies: HashMap::new(),
+                next_token: 1,
                 quitting: false,
                 _subscriptions: Vec::new(),
                 #[cfg(test)]
@@ -217,6 +225,8 @@ impl Shell {
             pending_spawns: 0,
             removed_during_spawn: HashSet::new(),
             notices: Vec::new(),
+            replies: HashMap::new(),
+            next_token: 1,
             quitting: false,
             _subscriptions: Vec::new(),
             fake_sessions: Some(1),
@@ -244,8 +254,22 @@ impl Shell {
         self.views.get(&wire_id(session))
     }
 
-    pub fn handle(&self, window: molf_layout::WindowId) -> Option<WindowHandle<WindowView>> {
-        self.windows.get(&window).copied()
+    pub fn handle(&self, window: molf_layout::WindowId) -> Option<AnyWindowHandle> {
+        self.windows.get(&window).map(|(handle, _)| *handle)
+    }
+
+    pub fn window_view(&self, window: molf_layout::WindowId) -> Option<&Entity<WindowView>> {
+        self.windows.get(&window).map(|(_, view)| view)
+    }
+
+    /// Something dropped at `place` (W5, S2).
+    pub fn place(&mut self, dragged: Dragged, place: Place, cx: &mut Context<Self>) {
+        match dragged {
+            Dragged::Tab(tab) => {
+                let _ = self.apply(cx, |ws| ws.move_tab(tab, place));
+            }
+            Dragged::Session(session) => self.show_at(session, place, cx),
+        }
     }
 
     pub fn look(&self, cx: &App) -> TerminalLook {
@@ -465,6 +489,79 @@ impl Shell {
         .detach();
     }
 
+    // ── The list (S2) ───────────────────────────────────────────────────
+
+    /// A name of the person's; `None` gives the automatic one back (S4).
+    pub fn rename(&mut self, session: SessionId, name: Option<String>, cx: &mut Context<Self>) {
+        let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        self.call(Call::Rename { session, name }, cx);
+    }
+
+    /// The row moved to `index` (S3).
+    pub fn reorder(&mut self, session: SessionId, index: usize, cx: &mut Context<Self>) {
+        // Shown at once, confirmed by the daemon's `SessionsReordered`.
+        if let Some(from) = self.sessions.iter().position(|s| s.id == session) {
+            let row = self.sessions.remove(from);
+            self.sessions.insert(index.min(self.sessions.len()), row);
+            cx.notify();
+        }
+        self.call(Call::ReorderSession { session, index: index as u32 }, cx);
+    }
+
+    /// Stop: the process ends and the session leaves the list (S2, DM10).
+    /// The question about a living agent is the list's to ask, before this.
+    pub fn stop(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        let expected_incarnation = self.session(session).map(|s| s.incarnation);
+        self.call(Call::Kill { session, expected_incarnation }, cx);
+    }
+
+    /// "Open in new window": the session's tab, wherever it was or wasn't,
+    /// in a window of its own.
+    pub fn open_in_new_window(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        self.show_at(session, Place::NewWindow { bounds: None }, cx);
+    }
+
+    /// Whether ending this session ends an agent too: then Stop asks first.
+    pub fn agent_alive(&self, session: SessionId) -> bool {
+        self.session(session).is_some_and(|s| s.agent.is_some())
+    }
+
+    /// A call whose answer is handled in its place among the updates (A5).
+    pub fn request(&mut self, call: Call, on_reply: impl FnOnce(&mut Shell, CallResult, &mut Context<Shell>) + 'static, cx: &mut Context<Self>) {
+        let Some(client) = self.client(cx) else { return };
+        let token = self.next_token;
+        self.next_token += 1;
+        self.replies.insert(token, Box::new(on_reply));
+        self.link.request(&client, call, token);
+    }
+
+    fn call(&mut self, call: Call, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if self.fake_sessions.is_some() {
+            // What the daemon would answer, for the stand without one.
+            match call {
+                Call::Rename { session, name } => {
+                    if let Some(info) = self.sessions.iter_mut().find(|s| s.id == session) {
+                        info.user_name = name.clone();
+                        info.name = name.unwrap_or_else(|| format!("session {}", session.0));
+                    }
+                    cx.notify();
+                }
+                Call::Kill { session, .. } => self.on_update(Update::SessionRemoved { session }, cx),
+                _ => {}
+            }
+            return;
+        }
+        let Some(client) = self.client(cx) else { return };
+        let reply = client.request(call);
+        cx.spawn(async move |this, cx| {
+            if let Ok(CallResult::Error(error)) = reply.await {
+                let _ = this.update(cx, |shell, cx| shell.notice(crate::errors::describe(&error), cx));
+            }
+        })
+        .detach();
+    }
+
     pub fn notice(&mut self, text: String, cx: &mut Context<Self>) {
         self.notices.push(text);
         if self.notices.len() > 5 {
@@ -513,6 +610,11 @@ impl Shell {
                 }
                 LinkEvent::Closed { intended } => self.on_closed(intended, cx),
                 LinkEvent::Update(update) => self.on_update(update, cx),
+                LinkEvent::Reply { token, result } => {
+                    if let Some(handler) = self.replies.remove(&token) {
+                        handler(self, result, cx);
+                    }
+                }
             }
         }
     }
@@ -763,16 +865,25 @@ pub fn reconcile(cx: &mut App) {
             app_id: Some("molf".to_string()),
             ..Default::default()
         };
-        match cx.open_window(options, |window, cx| cx.new(|cx| WindowView::new(id, window, cx))) {
-            Ok(handle) => {
-                shell.update(cx, |s, _| s.windows.insert(id, handle));
+        let mut view = None;
+        let opened = cx.open_window(options, |window, cx| {
+            let window_view = cx.new(|cx| WindowView::new(id, window, cx));
+            view = Some(window_view.clone());
+            // The widget library's layers — dialogs, menus, tooltips — hang
+            // off its `Root`, which must be the window's first view.
+            cx.new(|cx| Root::new(window_view, window, cx))
+        });
+        match (opened, view) {
+            (Ok(handle), Some(view)) => {
+                shell.update(cx, |s, _| s.windows.insert(id, (handle.into(), view)));
             }
-            Err(error) => eprintln!("window {id:?} did not open: {error}"),
+            (Err(error), _) => eprintln!("window {id:?} did not open: {error}"),
+            _ => {}
         }
     }
-    let gone: Vec<WindowHandle<WindowView>> = shell.update(cx, |s, _| {
+    let gone: Vec<AnyWindowHandle> = shell.update(cx, |s, _| {
         let gone: Vec<molf_layout::WindowId> = s.windows.keys().filter(|id| !wanted.iter().any(|(w, _)| w == *id)).copied().collect();
-        gone.into_iter().filter_map(|id| s.windows.remove(&id)).collect()
+        gone.into_iter().filter_map(|id| s.windows.remove(&id)).map(|(handle, _)| handle).collect()
     });
     for handle in gone {
         let _ = handle.update(cx, |_, window, _| window.remove_window());

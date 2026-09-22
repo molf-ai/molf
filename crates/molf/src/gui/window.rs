@@ -8,15 +8,21 @@ use gpui::{
     AnyElement, App, Context, DragMoveEvent, FocusHandle, Focusable, MouseButton, MouseUpEvent, Pixels, Point, Role,
     SharedString, Subscription, Window, div, prelude::*, px, relative,
 };
-use gpui_component::{ActiveTheme as _, h_flex};
+use gpui_component::{ActiveTheme as _, Root, h_flex};
+use molf_settings::gui::Side as SidebarSide;
 use molf_keymap::actions::workspace as ws_actions;
 use molf_layout::{Axis, GroupId, Node, Place, Side, SplitId, TabId, WindowId, Zone, drop_zone};
 
 use super::{
     control::control_with_id,
-    shell::{self, LinkState, Shell, TabDrag},
+    sessions::SessionList,
+    shell::{self, Dragged, LinkState, Shell},
 };
 use crate::t;
+
+/// The session list's edge, being dragged to a new width (W10).
+#[derive(Clone, Copy)]
+struct SidebarDrag;
 
 /// A border between two children of a split, being dragged.
 #[derive(Clone, Copy)]
@@ -80,6 +86,10 @@ pub struct WindowView {
     /// Where focus was when a drag began: `Escape` puts it back (D76).
     focus_before_drag: Option<FocusHandle>,
     root_focus: FocusHandle,
+    list: gpui::Entity<SessionList>,
+    /// The next focus pass goes to the terminal even out of the list: the
+    /// person showed a session from it, or left it with Escape.
+    to_terminal: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -115,8 +125,19 @@ impl WindowView {
             hover: None,
             focus_before_drag: None,
             root_focus: cx.focus_handle(),
+            list: cx.new(|cx| SessionList::new(id, cx)),
+            to_terminal: false,
             _subscriptions: vec![observe, activation, bounds],
         }
+    }
+
+    /// Back from the list to the terminal: the next frame gives the keyboard
+    /// to the active tab, as after any change of the layout.
+    pub fn focus_terminal(&mut self, cx: &mut Context<Self>) {
+        self.seen_revision = None;
+        self.focused = None;
+        self.to_terminal = true;
+        cx.notify();
     }
 
     /// The window's close button. The model decides: another window alive —
@@ -235,6 +256,20 @@ impl WindowView {
                 }
             })
         }))
+        .on_action(cx.listener(|this, _: &ws_actions::FocusSidebar, window, cx| {
+            // Into the list, opening it if it is folded (W10, S2).
+            let id = this.id;
+            let hidden = shell::shell(cx).read(cx).model.window(id).is_some_and(|w| !w.sidebar.visible);
+            if hidden {
+                this.with_model(cx, |ws, id| {
+                    if let Some(mut sidebar) = ws.window(id).map(|w| w.sidebar) {
+                        sidebar.visible = true;
+                        let _ = ws.set_sidebar(id, sidebar);
+                    }
+                });
+            }
+            this.list.update(cx, |list, cx| list.focus_list(window, cx));
+        }))
         .on_action(cx.listener(|this, _: &ws_actions::Quit, _, cx| this.act(cx, |shell, _, cx| shell.quit(cx))))
         .on_action(cx.listener(|this, _: &ws_actions::QuitAndStopSessions, _, cx| {
             this.act(cx, |shell, _, cx| shell.quit_and_stop(cx))
@@ -252,7 +287,7 @@ impl WindowView {
         }
     }
 
-    fn end_drag(&mut self, cx: &mut Context<Self>) -> Option<TabDrag> {
+    fn end_drag(&mut self, cx: &mut Context<Self>) -> Option<Dragged> {
         self.hover = None;
         // The drag took the focus to the root; the next frame gives it to
         // whatever tab the model now selects.
@@ -293,31 +328,31 @@ impl WindowView {
                 // The tab's strip lands under the cursor.
                 None => Place::NewWindow { bounds: Some(molf_layout::Bounds { x: x - 60.0, y: y - 15.0, width, height }) },
             };
-            let _ = shell.apply(cx, |ws| ws.move_tab(drag.tab, place));
+            shell.place(drag, place, cx);
         });
     }
 
-    fn drop_on_group(&mut self, group: GroupId, drag: &TabDrag, cx: &mut Context<Self>) {
+    fn drop_on_group(&mut self, group: GroupId, drag: &Dragged, cx: &mut Context<Self>) {
         let zone = match self.hover {
             Some((g, zone)) if g == group => zone,
             _ => Zone::Center,
         };
-        let tab = drag.tab;
+        let dragged = *drag;
         self.end_drag(cx);
         let place = match zone {
             Zone::Center => Place::Group { group, index: None },
             Zone::Edge(side) => Place::Edge { group, side },
         };
-        shell::later(cx, move |shell, cx| drop(shell.apply(cx, |ws| ws.move_tab(tab, place))));
+        shell::later(cx, move |shell, cx| shell.place(dragged, place, cx));
     }
 
-    fn drop_on_strip(&mut self, group: GroupId, index: Option<usize>, drag: &TabDrag, cx: &mut Context<Self>) {
-        let tab = drag.tab;
+    fn drop_on_strip(&mut self, group: GroupId, index: Option<usize>, drag: &Dragged, cx: &mut Context<Self>) {
+        let dragged = *drag;
         self.end_drag(cx);
-        shell::later(cx, move |shell, cx| drop(shell.apply(cx, |ws| ws.move_tab(tab, Place::Group { group, index }))));
+        shell::later(cx, move |shell, cx| shell.place(dragged, Place::Group { group, index }, cx));
     }
 
-    fn hover_group(&mut self, group: GroupId, event: &DragMoveEvent<TabDrag>, cx: &mut Context<Self>) {
+    fn hover_group(&mut self, group: GroupId, event: &DragMoveEvent<Dragged>, cx: &mut Context<Self>) {
         let b = event.bounds;
         let p = event.event.position;
         let next = if b.contains(&p) {
@@ -423,8 +458,8 @@ impl WindowView {
             .bg(theme.tab_bar)
             .border_b_1()
             .border_color(theme.border)
-            .drag_over::<TabDrag>(move |style, _, _, cx| style.bg(cx.theme().drop_target))
-            .on_drop(cx.listener(move |this, drag: &TabDrag, _, cx| this.drop_on_strip(gid, None, drag, cx)))
+            .drag_over::<Dragged>(move |style, _, _, cx| style.bg(cx.theme().drop_target))
+            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_on_strip(gid, None, drag, cx)))
             .children(group.tabs().iter().enumerate().map(|(i, tab)| {
                 let selected = group.selected_index() == i;
                 let tab_id = tab.id;
@@ -464,7 +499,7 @@ impl WindowView {
                             })),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.with_model(cx, move |ws, _| drop(ws.select(tab_id)))))
-                    .on_drag(TabDrag { tab: tab_id }, move |drag, _, _, cx| {
+                    .on_drag(Dragged::Tab(tab_id), move |drag, _, _, cx| {
                         // Kept where a release outside every window can find
                         // it; this window is mid-update here, so the view
                         // itself hears of the drag from its root (W6).
@@ -473,8 +508,8 @@ impl WindowView {
                         let ghost = ghost.clone();
                         cx.new(|_| DragGhost(ghost))
                     })
-                    .drag_over::<TabDrag>(|style, _, _, cx| style.bg(cx.theme().drop_target))
-                    .on_drop(cx.listener(move |this, drag: &TabDrag, _, cx| {
+                    .drag_over::<Dragged>(|style, _, _, cx| style.bg(cx.theme().drop_target))
+                    .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| {
                         cx.stop_propagation();
                         this.drop_on_strip(gid, Some(i), drag, cx)
                     }))
@@ -495,8 +530,8 @@ impl WindowView {
             .min_h_0()
             .flex()
             .child(content)
-            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<TabDrag>, _, cx| this.hover_group(gid, event, cx)))
-            .on_drop(cx.listener(move |this, drag: &TabDrag, _, cx| this.drop_on_group(gid, drag, cx)))
+            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.hover_group(gid, event, cx)))
+            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_on_group(gid, drag, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.with_model(cx, move |ws, _| drop(ws.focus_group(gid)))))
             .when_some(zone, |body, zone| body.child(zone_overlay(zone, overlay)));
 
@@ -583,10 +618,25 @@ impl Render for WindowView {
         if !dragging && (self.seen_revision != Some(revision) || target.map(|t| t.0) != self.focused) {
             self.seen_revision = Some(revision);
             self.focused = target.map(|t| t.0);
+
+            let list_open = model.sidebar.visible;
             match target.and_then(|(_, session)| shell_entity.read(cx).view(session).cloned()) {
-                Some(view) => window.focus(&view.focus_handle(cx), cx),
+                Some(view) => {
+                    // The list keeps the keyboard it was given — news from
+                    // the daemon does not take it away — unless the person
+                    // asked to go to the terminal.
+                    if self.to_terminal || !self.list.read(cx).has_focus(window, cx) {
+                        window.focus(&view.focus_handle(cx), cx)
+                    }
+                }
+                // An empty window: the keyboard goes to the list (W9).
+                None if list_open => {
+                    let list = self.list.clone();
+                    window.defer(cx, move |window, cx| list.update(cx, |list, cx| list.focus_list(window, cx)));
+                }
                 None => window.focus(&self.root_focus, cx),
             }
+            self.to_terminal = false;
         }
 
         let status = self.status(shell_entity.read(cx), cx);
@@ -603,7 +653,7 @@ impl Render for WindowView {
             .font_family(theme.font_family.clone())
             // The window that started a drag hears every move and the
             // release, wherever they happen (W7).
-            .on_drag_move(cx.listener(|this, _: &DragMoveEvent<TabDrag>, window, cx| this.begin_drag(window, cx)))
+            .on_drag_move(cx.listener(|this, _: &DragMoveEvent<Dragged>, window, cx| this.begin_drag(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::drop_outside))
             // A release inside the window but on no target ends the gesture.
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -611,24 +661,51 @@ impl Render for WindowView {
             }));
         let root = self.register_actions(root, cx);
         let sidebar = model.sidebar;
+        let side = shell_entity.read(cx).settings.settings().sidebar.side;
         let layout = div().flex_1().min_w_0().h_full().flex().child(self.node(model.root(), model.active_group(), window, cx));
+        let id = self.id;
+        // The list's edge toward the layout moves its width (W10).
+        let edge = div()
+            .id("sidebar-edge")
+            .w(px(BORDER))
+            .h_full()
+            .flex_none()
+            .bg(theme.sidebar_border)
+            .cursor_col_resize()
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_drag(SidebarDrag, |_, _, _, cx| cx.new(|_| Nothing));
+        let panel = div()
+            .w(px(sidebar.width))
+            .h_full()
+            .flex_none()
+            .bg(theme.sidebar)
+            .child(self.list.clone());
         let body = div()
+            .id("body")
             .flex_1()
             .min_h_0()
             .flex()
             .flex_row()
-            .when(sidebar.visible, |row| {
-                row.child(
-                    div()
-                        .w(px(sidebar.width))
-                        .h_full()
-                        .flex_none()
-                        .bg(theme.sidebar)
-                        .border_r_1()
-                        .border_color(theme.sidebar_border),
-                )
-            })
-            .child(layout);
-        root.children(status).child(body).into_any_element()
+            .on_drag_move(cx.listener(move |_, event: &DragMoveEvent<SidebarDrag>, _, cx| {
+                let x = event.event.position.x - event.bounds.origin.x;
+                let width = match side {
+                    SidebarSide::Left => f32::from(x),
+                    SidebarSide::Right => f32::from(event.bounds.size.width - x),
+                }
+                .clamp(120.0, 600.0);
+                shell::later(cx, move |shell, cx| {
+                    if let Some(mut sidebar) = shell.model.window(id).map(|w| w.sidebar) {
+                        sidebar.width = width;
+                        let _ = shell.apply(cx, |ws| ws.set_sidebar(id, sidebar));
+                    }
+                });
+            }))
+;
+        let body = match (sidebar.visible, side) {
+            (true, SidebarSide::Left) => body.child(panel).child(edge).child(layout),
+            (true, SidebarSide::Right) => body.child(layout).child(edge).child(panel),
+            (false, _) => body.child(layout),
+        };
+        root.children(status).child(body).children(Root::render_dialog_layer(window, cx)).into_any_element()
     }
 }

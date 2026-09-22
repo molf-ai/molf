@@ -2,6 +2,7 @@
 mod markdown;
 mod links;
 mod presentation;
+mod anchor;
 
 use super::{
     dock_skin::TabInfo,
@@ -53,7 +54,7 @@ pub struct DocumentView {
     body: Option<Arc<DocumentBody>>,
     body_language: Option<String>,
     presentation: Arc<Presentation>,
-    pending: Option<Arc<Presentation>>,
+    pending: Option<(Arc<Presentation>, Option<anchor::LineMap>)>,
     preparation: Option<Task<()>>,
     connected: bool,
     restored_line: u32,
@@ -278,10 +279,16 @@ impl DocumentView {
             self.body = Some(body.clone());
             let id = self.document;
             let revision = state.revision;
+            let previous = self.presentation.clone();
             self.preparation = Some(cx.spawn(async move |this, cx| {
                 let prepared = cx
                     .background_executor()
-                    .spawn(async move { Arc::new(presentation::prepare(&body)) })
+                    .spawn(async move {
+                        let prepared = Arc::new(presentation::prepare(&body));
+                        let lines = (!previous.text.is_empty() && previous.text != prepared.text)
+                            .then(|| anchor::LineMap::between(&previous.text, &prepared.text));
+                        (prepared, lines)
+                    })
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     if this.document == id
@@ -530,7 +537,7 @@ impl Render for DocumentView {
                 editor.set_soft_wrap(settings.wrap, window, cx)
             });
         }
-        if let Some(presentation) = self.pending.take() {
+        if let Some((presentation, lines)) = self.pending.take() {
             self.rendered_revision = self.state.as_ref().map_or(0, |state| state.revision);
             let changed = presentation.text != self.presentation.text;
             let offset = self.editor.read(cx).scroll_offset();
@@ -541,6 +548,13 @@ impl Render for DocumentView {
                 .unwrap_or(px(settings.font_size * self.zoom * 1.5));
             let restored = self.restored_line;
             self.restored_line = 0;
+            let anchored = if !settings.wrap {
+                lines.as_ref().map(|lines| {
+                    let row = (-f32::from(offset.y) / f32::from(line_height)).max(0.).floor() as usize;
+                    let shift = lines.rebase(row) as f32 - row as f32;
+                    point(offset.x, offset.y - line_height * shift)
+                })
+            } else { None };
             let prepared = presentation.clone();
             self.editor.update(cx, |editor, cx| {
                 if changed {
@@ -551,7 +565,7 @@ impl Render for DocumentView {
                         if restored > 0 {
                             point(offset.x, -line_height * restored as f32)
                         } else {
-                            offset
+                            anchored.unwrap_or(offset)
                         },
                         cx,
                     );

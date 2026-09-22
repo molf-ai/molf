@@ -76,6 +76,18 @@ fn run(stage: &mut Stage) {
                 stage.key("ctrl-a"); stage.key("ctrl-c");
                 stage.wait_until("the same viewer receives the complete replacement", SOON, |stage| stage.clipboard().as_deref() == Some(right.as_str()));
                 stage.expect("confirmed replacement preserves the reading line", top_line(stage) == before_save);
+                right = format!("{}{right}", "Inserted above the viewport.\n".repeat(12));
+                stage.expect("prepend lines above the viewport", fs::write(root.join("replacement.tmp"), &right).is_ok()
+                    && fs::rename(root.join("replacement.tmp"), root.join("right.txt")).is_ok());
+                stage.wait_until("prepending keeps the same content at the top", SOON, |stage| top_line(stage) == before_save + 12);
+                stage.shot("prepended-content-anchor");
+                stage.key("ctrl-a"); stage.key("ctrl-c");
+                stage.wait_until("prepended content reaches the open viewer", SOON, |stage| stage.clipboard().as_deref() == Some(right.as_str()));
+                right = right.lines().skip(12).map(|line| format!("{line}\n")).collect();
+                stage.expect("remove the lines above the viewport", fs::write(root.join("replacement.tmp"), &right).is_ok()
+                    && fs::rename(root.join("replacement.tmp"), root.join("right.txt")).is_ok());
+                stage.wait_until("removal keeps the same content at the top", SOON, |stage| top_line(stage) == before_save);
+                stage.shot("removed-content-anchor");
                 stage.wheel((frame.x + frame.width - 150, frame.y + 400), 3);
                 stage.settle(400);
             }

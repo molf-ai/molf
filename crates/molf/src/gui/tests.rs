@@ -1,0 +1,321 @@
+//! Layer 2 (TS2): the real window on GPUI's test platform, with the shipped
+//! keymap and made-up sessions instead of a daemon. What windowing.md accepts
+//! for a single window, and the gestures of the layout spike.
+
+use gpui::{AnyWindowHandle, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px};
+use molf_layout::{Node, SessionId};
+
+use super::shell::{self, Shell};
+
+fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
+    let temp = tempfile::tempdir().unwrap();
+    let dirs = molf_settings::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
+    // The directory must outlive the test's writes; it is small.
+    std::mem::forget(temp);
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        crate::themes::init(cx);
+        cx.set_global(super::daemon::Daemon::default());
+        molf_keymap::install(cx, &molf_keymap::load(molf_keymap::Platform::Linux, None));
+        Shell::start_for_tests(dirs, sessions, cx);
+    });
+    cx.run_until_parked();
+    let windows = cx.windows();
+    assert_eq!(windows.len(), 1);
+    windows[0]
+}
+
+fn model(cx: &mut TestAppContext) -> molf_layout::Workspace {
+    cx.update(|cx| shell::shell(cx).read(cx).model.clone())
+}
+
+fn center(cx: &mut VisualTestContext, selector: &'static str) -> Point<gpui::Pixels> {
+    cx.run_until_parked();
+    cx.debug_bounds(selector).unwrap_or_else(|| panic!("no element {selector}")).center()
+}
+
+/// Press on `from`, move through a few points to `to`, release there.
+fn drag(cx: &mut VisualTestContext, from: Point<gpui::Pixels>, to: Point<gpui::Pixels>) {
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    for i in 1..=5 {
+        let t = i as f32 / 5.0;
+        let p = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+        cx.simulate_mouse_move(p, Some(MouseButton::Left), Modifiers::default());
+    }
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn leak(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
+fn tab_selector(ws: &molf_layout::Workspace, session: u64) -> &'static str {
+    leak(format!("tab-{}", ws.tab_of(SessionId(session)).expect("the session has a tab").0))
+}
+
+fn body_selector(ws: &molf_layout::Workspace, window: usize) -> &'static str {
+    leak(format!("body-{}", ws.windows()[window].active_group().0))
+}
+
+fn order(ws: &molf_layout::Workspace) -> Vec<u64> {
+    ws.windows()[0].active().tabs().iter().map(|t| t.session.0).collect()
+}
+
+/// Acceptance 1: a tab dragged onto the right edge of its group makes a
+/// second group, with the same session in it.
+#[gpui::test]
+fn a_tab_dragged_to_the_right_edge_makes_a_split(cx: &mut TestAppContext) {
+    let window = start(cx, 3);
+    let ws = model(cx);
+    let (tab, body) = (tab_selector(&ws, 3), body_selector(&ws, 0));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let from = center(&mut vcx, tab);
+    let body = vcx.debug_bounds(body).expect("the group's body");
+    drag(&mut vcx, from, point(body.right() - px(10.), body.center().y));
+
+    let ws = model(cx);
+    let Node::Split(split) = ws.windows()[0].root() else { panic!("no split: {:#?}", ws.windows()[0].root()) };
+    assert_eq!(split.axis, molf_layout::Axis::Horizontal);
+    assert_eq!(ws.windows()[0].active().tabs()[0].session, SessionId(3));
+}
+
+#[gpui::test]
+fn a_tab_dropped_on_another_tab_reorders(cx: &mut TestAppContext) {
+    let window = start(cx, 3);
+    let ws = model(cx);
+    let (first, third) = (tab_selector(&ws, 1), tab_selector(&ws, 3));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let (from, to) = (center(&mut vcx, third), center(&mut vcx, first));
+    drag(&mut vcx, from, to);
+    assert_eq!(order(&model(cx)), vec![3, 1, 2]);
+}
+
+/// Acceptance 6: next round the strip, `alt-3`, moving the tab, the cross
+/// hides the tab and the session stays.
+#[gpui::test]
+fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
+    let window = start(cx, 4);
+    let selected = |cx: &mut TestAppContext| {
+        let ws = model(cx);
+        ws.windows()[0].active().selected().unwrap().session.0
+    };
+    assert_eq!(selected(cx), 4);
+    cx.simulate_keystrokes(window, "ctrl-pagedown");
+    assert_eq!(selected(cx), 1, "round the strip");
+    cx.simulate_keystrokes(window, "ctrl-pageup");
+    assert_eq!(selected(cx), 4);
+    cx.simulate_keystrokes(window, "alt-3");
+    assert_eq!(selected(cx), 3);
+    cx.simulate_keystrokes(window, "ctrl-shift-pagedown");
+    assert_eq!(order(&model(cx)), vec![1, 2, 4, 3]);
+    cx.simulate_keystrokes(window, "alt-9");
+    assert_eq!(selected(cx), 3, "nine is the last tab");
+
+    let ws = model(cx);
+    let close = leak(format!("close-{}", ws.tab_of(SessionId(2)).unwrap().0));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let at = center(&mut vcx, close);
+    vcx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(order(&model(cx)), vec![1, 4, 3], "the cross hides the tab");
+    let sessions = cx.update(|cx| shell::shell(cx).read(cx).sessions.iter().map(|s| s.id.0).collect::<Vec<_>>());
+    assert!(sessions.contains(&2), "and the session lives on");
+
+    cx.simulate_keystrokes(window, "ctrl-shift-w");
+    assert_eq!(model(cx).windows()[0].tabs().count(), 2);
+}
+
+/// Acceptance 7: three groups `[[a / b] | c]`; right from the bottom left
+/// goes to the right one.
+#[gpui::test]
+fn focus_moves_by_geometry(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    cx.simulate_keystrokes(window, "ctrl-shift-d");
+    let right = model(cx).windows()[0].active_group();
+    cx.simulate_keystrokes(window, "ctrl-shift-left");
+    cx.simulate_keystrokes(window, "ctrl-shift-e");
+    let ws = model(cx);
+    assert_eq!(ws.windows()[0].groups().len(), 3);
+    let bottom_left = ws.windows()[0].active_group();
+    assert_ne!(bottom_left, right);
+    cx.simulate_keystrokes(window, "ctrl-shift-right");
+    assert_eq!(model(cx).windows()[0].active_group(), right);
+}
+
+/// Acceptance 5, the first half: to the pane on the right with no pane there
+/// splits; back to the left joins again.
+#[gpui::test]
+fn moving_a_tab_to_a_pane_by_keyboard(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-alt-right");
+    let ws = model(cx);
+    assert_eq!(ws.windows()[0].groups().len(), 2);
+    assert_eq!(ws.windows()[0].active().tabs()[0].session, SessionId(2));
+    cx.simulate_keystrokes(window, "ctrl-shift-alt-left");
+    assert_eq!(model(cx).windows()[0].groups().len(), 1);
+}
+
+#[gpui::test]
+fn a_tab_released_outside_opens_a_window_and_comes_back(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    let ws = model(cx);
+    let tab = tab_selector(&ws, 2);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let from = center(&mut vcx, tab);
+    let size = vcx.update(|window, _| window.viewport_size());
+    drag(&mut vcx, from, point(size.width + px(300.), size.height + px(300.)));
+
+    let ws = model(cx);
+    assert_eq!(ws.windows().len(), 2, "a window of its own");
+    assert_eq!(cx.windows().len(), 2, "and a GPUI window for it");
+    let torn = ws.find_tab(ws.tab_of(SessionId(2)).unwrap()).unwrap().0;
+    assert_eq!(torn, ws.windows()[1].id);
+
+    // The keyboard brings it back: DetachTab in a window of one tab returns it.
+    let handle = cx.update(|cx| shell::shell(cx).read(cx).handle(torn)).unwrap();
+    cx.simulate_keystrokes(handle.into(), "ctrl-shift-n");
+    cx.run_until_parked();
+    let ws = model(cx);
+    assert_eq!(ws.windows().len(), 1);
+    assert_eq!(cx.windows().len(), 1, "the emptied GPUI window closed");
+    assert_eq!(ws.windows()[0].tabs().count(), 2);
+}
+
+/// Acceptance 6, the last part: the only tab of a window can be dragged out,
+/// and that moves the window rather than leaving an empty one behind.
+#[gpui::test]
+fn the_last_tab_of_a_window_can_be_dragged_out(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let ws = model(cx);
+    let tab = tab_selector(&ws, 1);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let from = center(&mut vcx, tab);
+    let size = vcx.update(|window, _| window.viewport_size());
+    drag(&mut vcx, from, point(size.width + px(200.), px(50.)));
+    let ws = model(cx);
+    assert_eq!(ws.windows().len(), 1);
+    assert_eq!(ws.windows()[0].tabs().count(), 1);
+    assert_eq!(cx.windows().len(), 1);
+}
+
+/// The keyboard is in the terminal of the active tab after a move, not left
+/// on the window's root (the archive's focus defects, W11).
+#[gpui::test]
+fn focus_follows_the_active_tab(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-alt-right");
+    cx.run_until_parked();
+    let session = model(cx).windows()[0].active().selected().unwrap().session;
+    let focused = VisualTestContext::from_window(window, cx).update(|window, cx| {
+        let view = shell::shell(cx).read(cx).view(session).unwrap().clone();
+        gpui::Focusable::focus_handle(view.read(cx), cx).is_focused(window)
+    });
+    assert!(focused, "the moved tab has the keyboard");
+}
+
+#[gpui::test]
+fn escape_cancels_a_drag(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    let ws = model(cx);
+    let (tab, body) = (tab_selector(&ws, 2), body_selector(&ws, 0));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let from = center(&mut vcx, tab);
+    let bounds = vcx.debug_bounds(body).unwrap();
+    let to = point(bounds.right() - px(10.), bounds.center().y);
+    vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    vcx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    vcx.simulate_mouse_move(point(to.x - px(1.), to.y), Some(MouseButton::Left), Modifiers::default());
+    vcx.simulate_keystrokes("escape");
+    vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(model(cx).windows()[0].groups().len(), 1, "nothing moved");
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).drag.is_none()));
+}
+
+/// A border dragged with the mouse moves by the pointer and stops at the
+/// minimum width of a group.
+#[gpui::test]
+fn a_border_follows_the_pointer(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-alt-right");
+    let ws = model(cx);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let groups: Vec<_> = ws.windows()[0].groups().iter().map(|g| g.id).collect();
+    let left = vcx.debug_bounds(leak(format!("body-{}", groups[0].0))).unwrap();
+    let right = vcx.debug_bounds(leak(format!("body-{}", groups[1].0))).unwrap();
+    let edge = point((left.right() + right.left()) / 2.0, left.center().y);
+    drag(&mut vcx, edge, point(edge.x - px(150.), edge.y));
+    let ws = model(cx);
+    let Node::Split(split) = ws.windows()[0].root() else { panic!() };
+    assert!(split.children[0].ratio < 0.45, "{:?}", split.children.iter().map(|c| c.ratio).collect::<Vec<_>>());
+}
+
+/// Tabs with one name are still different tabs: the label was the element's
+/// id once, and a drag started on one tab carried another (found live on
+/// step 4, where every shell was named after the same folder).
+#[gpui::test]
+fn tabs_with_one_name_are_told_apart(cx: &mut TestAppContext) {
+    let window = start(cx, 3);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            for session in &mut shell.sessions {
+                session.name = "home".into();
+            }
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let ws = model(cx);
+    let (tab, body) = (tab_selector(&ws, 2), body_selector(&ws, 0));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let from = center(&mut vcx, tab);
+    let body = vcx.debug_bounds(body).unwrap();
+    drag(&mut vcx, from, point(body.right() - px(10.), body.center().y));
+    let ws = model(cx);
+    assert_eq!(ws.windows()[0].active().tabs()[0].session, SessionId(2), "the tab under the pointer moved");
+}
+
+/// Acceptance 8 and W9: closing a window while another is alive hides its
+/// tabs — the sessions live on — and the window goes.
+#[gpui::test]
+fn closing_one_of_two_windows_hides_its_tabs(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-n");
+    cx.run_until_parked();
+    let ws = model(cx);
+    assert_eq!(ws.windows().len(), 2);
+    // What the close button does. `simulate_close` of the test platform
+    // cannot outlive a window that removes itself, so the handler's body is
+    // called as it is.
+    let torn = ws.windows()[1].id;
+    cx.update(|cx| super::window::WindowView::request_close(torn, cx));
+    cx.run_until_parked();
+    let ws = model(cx);
+    assert_eq!(ws.windows().len(), 1);
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(ws.windows()[0].tabs().count(), 1, "the torn tab is hidden");
+    let sessions = cx.update(|cx| shell::shell(cx).read(cx).sessions.len());
+    assert_eq!(sessions, 2, "and its session lives on");
+}
+
+/// Acceptance 8: the last tab of the only window hidden — the window stays,
+/// empty, and keyboard focus is not left on a hidden terminal.
+#[gpui::test]
+fn hiding_the_last_tab_leaves_the_window_empty(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    cx.simulate_keystrokes(window, "ctrl-shift-w");
+    cx.run_until_parked();
+    let ws = model(cx);
+    assert_eq!(ws.windows().len(), 1);
+    assert!(ws.windows()[0].is_empty());
+    assert_eq!(cx.windows().len(), 1);
+    let terminal_focused = VisualTestContext::from_window(window, cx).update(|window, cx| {
+        let view = shell::shell(cx).read(cx).view(SessionId(1)).unwrap().clone();
+        gpui::Focusable::focus_handle(view.read(cx), cx).contains_focused(window, cx)
+    });
+    assert!(!terminal_focused);
+    // A new terminal from the empty window lands in it.
+    cx.simulate_keystrokes(window, "ctrl-shift-t");
+    assert_eq!(model(cx).windows()[0].tabs().count(), 1);
+}

@@ -4018,6 +4018,7 @@ dependencies = [
  "rust-embed",
  "serde",
  "serde_json",
+ "tempfile",
  "unic-langid",
  "unicode-width",
 ]

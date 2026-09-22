@@ -78,6 +78,10 @@ pub struct Shell {
     pub dirs: Dirs,
     pub settings: Store<GuiSettings>,
     pub model: Workspace,
+    /// Grows with every change of the layout. A window moves the keyboard
+    /// when this moves, and not on news that leaves the layout as it was — a
+    /// session's folder changing must not pull focus out of a search field.
+    pub layout_revision: u64,
     /// In the list's order (S3), as the daemon says it.
     pub sessions: Vec<SessionInfo>,
     views: HashMap<SessionId, Entity<TerminalView>>,
@@ -100,6 +104,10 @@ pub struct Shell {
     pub notices: Vec<String>,
     quitting: bool,
     _subscriptions: Vec<Subscription>,
+    /// Layer 2 of the tests (TS2) runs the window without a daemon: a
+    /// terminal asked for is made up on the spot, with this id next.
+    #[cfg(test)]
+    pub fake_sessions: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -159,6 +167,7 @@ impl Shell {
                 dirs,
                 settings,
                 model: Workspace::new(),
+                layout_revision: 0,
                 sessions: Vec::new(),
                 views: HashMap::new(),
                 windows: HashMap::new(),
@@ -174,10 +183,52 @@ impl Shell {
                 notices: Vec::new(),
                 quitting: false,
                 _subscriptions: Vec::new(),
+                #[cfg(test)]
+                fake_sessions: None,
             }
         });
         cx.set_global(GlobalShell(shell.clone()));
         shell.update(cx, |shell, _| shell.link.connect(true));
+        shell
+    }
+
+    /// A window process with no daemon behind it and `sessions` made-up
+    /// terminals in one window: the stand for layer 2 (TS2).
+    #[cfg(test)]
+    pub fn start_for_tests(dirs: Dirs, sessions: u64, cx: &mut App) -> Entity<Shell> {
+        let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_settings::Platform::Linux);
+        let (link, _events) = Link::new(dirs.clone(), Encoding::Json);
+        let shell = cx.new(|_| Shell {
+            writer: Writer::start(dirs.windows_state_file()),
+            dirs,
+            settings,
+            model: Workspace::new(),
+            layout_revision: 0,
+            sessions: Vec::new(),
+            views: HashMap::new(),
+            windows: HashMap::new(),
+            drag: None,
+            link_state: LinkState::Connected,
+            link,
+            run: None,
+            restored: true,
+            launch_cwd: None,
+            start_dir: home_dir(),
+            pending_spawns: 0,
+            removed_during_spawn: HashSet::new(),
+            notices: Vec::new(),
+            quitting: false,
+            _subscriptions: Vec::new(),
+            fake_sessions: Some(1),
+        });
+        cx.set_global(GlobalShell(shell.clone()));
+        shell.update(cx, |shell, cx| {
+            for _ in 0..sessions {
+                let group = shell.model.windows()[0].active_group();
+                shell.spawn_at(home_dir(), Place::Group { group, index: None }, cx);
+            }
+            shell.after_layout_change(cx);
+        });
         shell
     }
 
@@ -217,6 +268,7 @@ impl Shell {
     }
 
     fn after_layout_change(&mut self, cx: &mut Context<Self>) {
+        self.layout_revision += 1;
         self.save();
         cx.notify();
         // Outside the shell's update: a window opening draws at once, and its
@@ -250,6 +302,29 @@ impl Shell {
 
     /// A new session in `cwd`, shown at `place` once the daemon has it.
     pub fn spawn_at(&mut self, cwd: PathBuf, place: Place, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if let Some(next) = self.fake_sessions.as_mut() {
+            let id = SessionId(*next);
+            *next += 1;
+            let info = SessionInfo {
+                id,
+                ordinal: id.0 as u32,
+                incarnation: 1,
+                name: format!("session {}", id.0),
+                user_name: None,
+                cwd: WirePath::new(cwd),
+                title: String::new(),
+                cols: 80,
+                rows: 24,
+                lifecycle: molf_proto::Lifecycle::Running,
+                foreground: None,
+                agent: None,
+                history_lost: false,
+                attached: false,
+                bytes: 0,
+            };
+            return self.show_spawned(info, place, cx);
+        }
         let Some(client) = self.client(cx) else { return };
         let look = self.look(cx);
         let request = Spawn {

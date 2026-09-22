@@ -19,3 +19,12 @@ pub fn control(role: Role, label: impl Into<SharedString>) -> Stateful<Div> {
         .aria_label(label.clone())
         .debug_selector(move || label.to_string())
 }
+
+/// The same, for elements that repeat under one label — tabs, their close
+/// buttons: the label stays the accessible name, and `id` tells GPUI the
+/// elements apart. Two elements with one id share their mouse state, and a
+/// drag started on one tab carries another.
+pub fn control_with_id(id: impl Into<ElementId>, role: Role, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label = label.into();
+    div().id(id).role(role).aria_label(label.clone()).debug_selector(move || label.to_string())
+}

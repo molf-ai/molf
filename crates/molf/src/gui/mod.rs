@@ -5,9 +5,11 @@ mod assets;
 mod control;
 mod daemon;
 mod link;
+mod palette;
 mod sessions;
 mod look;
 mod shell;
+mod switcher;
 mod terminal;
 mod window;
 
@@ -40,13 +42,11 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
         let _ = molf_settings::schema::write_all(&dirs.schemas_dir(), platform);
         let _ = molf_keymap::schema::write(&dirs.schemas_dir());
 
+        // Installed by the shell, which also watches it (C4).
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), platform);
-        for problem in molf_keymap::install(cx, keymap.loaded()) {
-            eprintln!("keymap: {problem}");
-        }
 
         cx.set_global(daemon::Daemon::default());
-        shell::Shell::start(dirs.clone(), settings, cwd.clone(), json, cx);
+        shell::Shell::start(dirs.clone(), settings, keymap, cwd.clone(), json, cx);
         cx.activate(true);
     });
     0

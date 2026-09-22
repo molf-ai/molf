@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, Root, h_flex};
 use molf_settings::gui::Side as SidebarSide;
-use molf_keymap::actions::workspace as ws_actions;
+use molf_keymap::actions::{appearance, daemon as daemon_actions, keymap as keymap_actions, settings as settings_actions, workspace as ws_actions};
 use molf_layout::{Axis, GroupId, Node, Place, Side, SplitId, TabId, WindowId, Zone, drop_zone};
 
 use super::{
@@ -273,6 +273,26 @@ impl WindowView {
                 });
             }
             this.list.update(cx, |list, cx| list.focus_list(window, cx));
+        }))
+        .on_action(cx.listener(|this, _: &ws_actions::CommandPalette, window, cx| {
+            super::palette::open(this.id, this.root_focus.clone(), window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &ws_actions::SwitchSession, window, cx| super::switcher::open(this.id, window, cx)))
+        .on_action(cx.listener(|this, action: &appearance::SelectTheme, _, cx| {
+            let name = action.name.clone();
+            this.act(cx, move |shell, _, cx| shell.select_theme(&name, cx))
+        }))
+        .on_action(cx.listener(|this, _: &appearance::SelectModeSystem, _, cx| this.act(cx, |shell, _, cx| shell.select_mode("system", cx))))
+        .on_action(cx.listener(|this, _: &appearance::SelectModeLight, _, cx| this.act(cx, |shell, _, cx| shell.select_mode("light", cx))))
+        .on_action(cx.listener(|this, _: &appearance::SelectModeDark, _, cx| this.act(cx, |shell, _, cx| shell.select_mode("dark", cx))))
+        .on_action(cx.listener(|this, _: &settings_actions::OpenFile, _, cx| {
+            this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs.settings_file(), id, cx))
+        }))
+        .on_action(cx.listener(|this, _: &keymap_actions::OpenFile, _, cx| {
+            this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs.keymap_file(), id, cx))
+        }))
+        .on_action(cx.listener(|this, _: &daemon_actions::OpenFile, _, cx| {
+            this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs.daemon_file(), id, cx))
         }))
         .on_action(cx.listener(|this, _: &ws_actions::Quit, _, cx| this.act(cx, |shell, _, cx| shell.quit(cx))))
         .on_action(cx.listener(|this, _: &ws_actions::QuitAndStopSessions, _, cx| {
@@ -553,6 +573,74 @@ impl WindowView {
             .into_any_element()
     }
 
+    /// The window's own strip above the layout: what is wrong with the
+    /// configuration, and the appearance menu (C3, C12).
+    fn top_bar(&self, shell: &Shell, cx: &App) -> AnyElement {
+        use gpui_component::{
+            Sizable as _,
+            button::{Button, ButtonVariants as _},
+            menu::DropdownMenu as _,
+        };
+        let theme = cx.theme();
+        let problems = shell.config_problems.clone();
+        let count = problems.len();
+        let shown = theme.theme_name().clone();
+        let mode = shell.settings.settings().appearance.mode;
+        let themes = crate::themes::available(cx);
+        let badge = (count > 0).then(|| {
+            Button::new("config-problems")
+                .label(SharedString::from(t!("config-problems", count = count)))
+                .danger()
+                .xsmall()
+                .on_click(move |_, window, cx| {
+                    use gpui_component::WindowExt as _;
+                    let problems = problems.clone();
+                    window.open_dialog(cx, move |dialog, _, _| {
+                        dialog.title(SharedString::from(t!("config-problems-title"))).w(px(720.)).child(
+                            gpui_component::v_flex()
+                                .gap_1()
+                                .children(problems.iter().map(|p| div().text_sm().font_family("Lilex").child(SharedString::from(p.clone())))),
+                        )
+                    });
+                })
+        });
+        let menu = Button::new("appearance-menu").label(SharedString::from(t!("appearance-menu"))).ghost().xsmall().dropdown_menu(
+            move |menu, window, cx| {
+                use molf_settings::gui::Mode;
+                let mut menu = menu.submenu(t!("appearance-mode"), window, cx, move |sub, _, _| {
+                    sub.menu_with_check(t!("cmd-appearance-select-mode-system"), mode == Mode::System, Box::new(appearance::SelectModeSystem))
+                        .menu_with_check(t!("cmd-appearance-select-mode-light"), mode == Mode::Light, Box::new(appearance::SelectModeLight))
+                        .menu_with_check(t!("cmd-appearance-select-mode-dark"), mode == Mode::Dark, Box::new(appearance::SelectModeDark))
+                });
+                menu = menu.separator();
+                // The check marks the theme actually on screen, not the one
+                // configured for a mode that is not showing (F7 in the archive).
+                for (name, _) in &themes {
+                    menu = menu.menu_with_check(
+                        name.clone(),
+                        *name == shown,
+                        Box::new(appearance::SelectTheme { name: name.to_string() }),
+                    );
+                }
+                menu
+            },
+        );
+        h_flex()
+            .w_full()
+            .h(px(28.))
+            .flex_none()
+            .px_2()
+            .gap_2()
+            .justify_end()
+            .items_center()
+            .bg(theme.title_bar)
+            .border_b_1()
+            .border_color(theme.title_bar_border)
+            .children(badge)
+            .child(menu)
+            .into_any_element()
+    }
+
     /// What the window says when it has nothing to show, or no daemon.
     fn status(&self, shell: &Shell, cx: &App) -> Option<AnyElement> {
         let text = match &shell.link_state {
@@ -647,6 +735,7 @@ impl Render for WindowView {
         }
 
         let status = self.status(shell_entity.read(cx), cx);
+        let top_bar = self.top_bar(shell_entity.read(cx), cx);
         let theme = cx.theme().clone();
         let root = div()
             .id("root")
@@ -713,7 +802,8 @@ impl Render for WindowView {
             (true, SidebarSide::Right) => body.child(layout).child(edge).child(panel),
             (false, _) => body.child(layout),
         };
-        root.children(status)
+        root.child(top_bar)
+            .children(status)
             .child(body)
             .children(Root::render_notification_layer(window, cx))
             .children(Root::render_dialog_layer(window, cx))

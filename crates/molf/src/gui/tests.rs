@@ -449,3 +449,22 @@ fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!bell(1, cx), "looked at, the dot goes");
 }
+
+/// Acceptance 4 of sessions.md: a session open in another window is shown
+/// there — the click makes that window the active one, and moves nothing.
+#[gpui::test]
+fn a_row_open_elsewhere_raises_that_window(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-n");
+    let ws = model(cx);
+    let (first, second) = (ws.windows()[0].id, ws.windows()[1].id);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.apply(cx, |ws| ws.set_active_window(first).unwrap())));
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let row = center(&mut vcx, "session-2");
+    vcx.simulate_click(row, Modifiers::default());
+    cx.run_until_parked();
+    let ws = model(cx);
+    assert_eq!(ws.active_window(), second);
+    assert_eq!(ws.find_tab(ws.tab_of(SessionId(2)).unwrap()).unwrap().0, second, "not moved");
+}

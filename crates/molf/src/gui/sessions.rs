@@ -36,6 +36,29 @@ impl Render for RowGhost {
     }
 }
 
+/// The agent's state as a dot (S8), on the row and on the tab alike; nothing
+/// when there is no agent. Colour is never the only signal: waiting is a
+/// thick ring, a finished turn not yet seen a filled dot, working a filled
+/// dot of the accent, anything else a thin ring.
+pub fn agent_dot(info: &SessionInfo, theme: &gpui_component::Theme) -> Option<gpui::Div> {
+    let agent = info.agent.as_ref()?;
+    let (color, hollow, thick) = match (agent.state, agent.seen) {
+        (AgentState::Waiting, _) => (theme.warning, true, true),
+        (AgentState::Done, false) => (theme.success, false, false),
+        (AgentState::Working, _) => (theme.primary, false, false),
+        (AgentState::Done, true) | (AgentState::Present, _) | (AgentState::Unknown, _) => (theme.muted_foreground, true, false),
+    };
+    Some(
+        div()
+            .size(px(8.))
+            .rounded_full()
+            .flex_none()
+            .when(hollow && thick, |d| d.border_2().border_color(color))
+            .when(hollow && !thick, |d| d.border_1().border_color(color))
+            .when(!hollow, |d| d.bg(color)),
+    )
+}
+
 /// Where a row's session is, as this window sees it (S1).
 #[derive(Clone, Copy)]
 struct Whereabouts {
@@ -220,25 +243,7 @@ impl SessionList {
             format!("{}\n{}", info.cwd.display(), info.title).into()
         };
 
-        // The dot (S8): what the adapter said, and nothing when there is no
-        // agent. Colour is never the only signal: waiting is a ring, a finished
-        // turn not yet seen a filled dot, nothing known a hollow one.
-        let dot = info.agent.as_ref().map(|agent| match (agent.state, agent.seen) {
-            (AgentState::Waiting, _) => (theme.warning, true, true),
-            (AgentState::Done, false) => (theme.success, false, false),
-            (AgentState::Working, _) => (theme.primary, false, false),
-            (AgentState::Done, true) | (AgentState::Present, _) => (theme.muted_foreground, true, false),
-            (AgentState::Unknown, _) => (theme.muted_foreground, true, false),
-        });
-        let dot = dot.map(|(color, hollow, thick)| {
-            div()
-                .size(px(8.))
-                .rounded_full()
-                .flex_none()
-                .when(hollow && thick, |d| d.border_2().border_color(color))
-                .when(hollow && !thick, |d| d.border_1().border_color(color))
-                .when(!hollow, |d| d.bg(color))
-        });
+        let dot = agent_dot(info, &theme);
 
         let name: AnyElement = match self.editing.as_ref().filter(|e| e.session == id) {
             Some(editing) => Input::new(&editing.input).xsmall().appearance(false).into_any_element(),

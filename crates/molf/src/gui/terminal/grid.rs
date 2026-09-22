@@ -47,11 +47,6 @@ pub fn slice(row: &[Span], from: u16, to: u16) -> String {
         .collect()
 }
 
-/// Columns the row's text occupies, trailing blanks not counted.
-pub fn used_width(row: &[Span]) -> u16 {
-    cells(row).iter().rev().find(|c| c.ch != ' ').map(|c| c.col + c.width as u16).unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +57,5 @@ mod tests {
         let cols: Vec<(char, u16)> = cells(&row).into_iter().map(|c| (c.ch, c.col)).collect();
         assert_eq!(cols, vec![('a', 0), ('日', 1), ('b', 3)]);
         assert_eq!(slice(&row, 2, 3), "日b", "the second half of a wide cell selects the whole character");
-        assert_eq!(used_width(&[Span::plain("привет   ")]), 6);
     }
 }

@@ -80,6 +80,14 @@ const BATCH: Duration = Duration::from_millis(4);
 pub struct Shell {
     pub dirs: Dirs,
     pub settings: Store<GuiSettings>,
+    pub keymap: molf_keymap::Keymap,
+    /// What is wrong in `settings.json` and `keymap.json` right now, with
+    /// its place (C3). Replaced on every read, not accumulated.
+    pub config_problems: Vec<String>,
+    config_watch: Option<molf_settings::Watch>,
+    /// Sessions by when they were last looked at, newest first: the order of
+    /// the switcher (S6).
+    pub recent: Vec<SessionId>,
     pub model: Workspace,
     /// Grows with every change of the layout. A window moves the keyboard
     /// when this moves, and not on news that leaves the layout as it was — a
@@ -149,7 +157,14 @@ fn wire_id(session: molf_layout::SessionId) -> SessionId {
 }
 
 impl Shell {
-    pub fn start(dirs: Dirs, settings: Store<GuiSettings>, launch_cwd: Option<PathBuf>, json: bool, cx: &mut App) -> Entity<Shell> {
+    pub fn start(
+        dirs: Dirs,
+        settings: Store<GuiSettings>,
+        keymap: molf_keymap::Keymap,
+        launch_cwd: Option<PathBuf>,
+        json: bool,
+        cx: &mut App,
+    ) -> Entity<Shell> {
         let encoding = if json { Encoding::Json } else { Encoding::MessagePack };
         let (link, mut events) = Link::new(dirs.clone(), encoding);
         let start_dir = std::env::current_dir().ok().and_then(|d| std::fs::canonicalize(d).ok()).unwrap_or_else(home_dir);
@@ -172,6 +187,10 @@ impl Shell {
                 writer: Writer::start(dirs.windows_state_file()),
                 dirs,
                 settings,
+                keymap,
+                config_problems: Vec::new(),
+                config_watch: None,
+                recent: Vec::new(),
                 model: Workspace::new(),
                 layout_revision: 0,
                 sessions: Vec::new(),
@@ -196,8 +215,134 @@ impl Shell {
             }
         });
         cx.set_global(GlobalShell(shell.clone()));
-        shell.update(cx, |shell, _| shell.link.connect(true));
+        shell.update(cx, |shell, cx| {
+            shell.watch_config(cx);
+            shell.link.connect(true);
+        });
         shell
+    }
+
+    // ── Configuration (C2–C4) ───────────────────────────────────────────
+
+    /// One watch of the directory, not of the inodes: an editor that saves
+    /// through a rename is still seen, and a deleted file is the defaults.
+    fn watch_config(&mut self, cx: &mut Context<Self>) {
+        let (sender, mut events) = futures::channel::mpsc::unbounded();
+        let started = molf_settings::Watch::start(
+            &self.dirs.config,
+            &["settings.json", "keymap.json"],
+            molf_settings::watch::DEBOUNCE,
+            move |name, content| {
+                let _ = sender.unbounded_send((name.to_owned(), content));
+            },
+        );
+        match started {
+            Ok(watch) => self.config_watch = Some(watch),
+            Err(error) => eprintln!("settings are not watched: {error}"),
+        }
+        // What changed between opening the files and starting the watch.
+        self.settings.reload();
+        self.keymap.reload();
+        self.apply_config(true, cx);
+        cx.spawn(async move |this, cx| {
+            while let Some((name, content)) = events.next().await {
+                let changed = this.update(cx, |shell: &mut Shell, cx| {
+                    let changed = match name.as_str() {
+                        "settings.json" => shell.settings.ingest(content),
+                        "keymap.json" => shell.keymap.ingest(content),
+                        _ => false,
+                    };
+                    if changed {
+                        shell.apply_config(name == "settings.json", cx);
+                    }
+                });
+                if changed.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Keys, theme, fonts and language from what the files say now. A broken
+    /// file keeps its last good values (C3); the problem is shown with its
+    /// place.
+    pub fn apply_config(&mut self, appearance_changed: bool, cx: &mut Context<Self>) {
+        let refused = molf_keymap::install(cx, self.keymap.loaded());
+        let problems = self.settings.snapshot().problems.iter().map(|p| ("settings.json".to_string(), p.line, p.column, p.message.clone()));
+        let keymap = self.keymap.loaded().problems.iter().chain(refused.iter()).map(|p| (p.file.clone(), p.line, p.column, p.message.clone()));
+        self.config_problems = problems
+            .chain(keymap)
+            .map(|(file, line, column, message)| t!("config-problem", file = file, line = line, column = column, message = message))
+            .collect();
+        if appearance_changed {
+            crate::i18n::select(&self.settings.settings().appearance.language);
+            self.apply_appearance(cx);
+        }
+        cx.notify();
+    }
+
+    /// The theme for the mode the desktop is in now, and its colours into
+    /// every terminal (T11): the palette belongs to whoever is watching.
+    pub fn apply_appearance(&mut self, cx: &mut Context<Self>) {
+        let appearance = cx.window_appearance();
+        crate::themes::apply(&self.settings.settings().appearance, appearance, cx);
+        let look = self.look(cx);
+        for view in self.views.values() {
+            view.update(cx, |view, cx| {
+                view.set_look(look.clone(), cx);
+                view.send_colors(cx);
+            });
+        }
+        cx.refresh_windows();
+    }
+
+    /// Choosing a theme is an edit of `settings.json` like any other (C12):
+    /// written through the syntax tree, so the person's comments stay; the
+    /// mode follows, so the chosen theme is the one shown.
+    pub fn select_theme(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some((_, mode)) = crate::themes::available(cx).into_iter().find(|(n, _)| n.as_ref() == name) else { return };
+        let key = if mode.is_dark() { "dark" } else { "light" };
+        self.edit_settings(
+            vec![
+                molf_settings::Edit::Set { path: vec!["appearance".into(), key.into()], value: serde_json::json!(name) },
+                molf_settings::Edit::Set { path: vec!["appearance".into(), "mode".into()], value: serde_json::json!(key) },
+            ],
+            cx,
+        );
+    }
+
+    pub fn select_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
+        self.edit_settings(
+            vec![molf_settings::Edit::Set { path: vec!["appearance".into(), "mode".into()], value: serde_json::json!(mode) }],
+            cx,
+        );
+    }
+
+    fn edit_settings(&mut self, edits: Vec<molf_settings::Edit>, cx: &mut Context<Self>) {
+        let revision = self.settings.snapshot().revision.clone();
+        match self.settings.apply(&revision, &edits) {
+            Ok(_) => self.apply_config(true, cx),
+            // Not saved is never shown as saved.
+            Err(error) => self.notice(t!("settings-not-saved", reason = error.to_string()), cx),
+        }
+    }
+
+    /// `settings::OpenFile` and the two others (C5): the file in a new tab,
+    /// in the person's editor; without one, in the desktop's handler.
+    pub fn open_config_file(&mut self, path: PathBuf, window: molf_layout::WindowId, cx: &mut Context<Self>) {
+        let editor = std::env::var("VISUAL").ok().or_else(|| std::env::var("EDITOR").ok()).filter(|e| !e.trim().is_empty());
+        let Some(editor) = editor else {
+            cx.open_with_system(&path);
+            return;
+        };
+        let Some(group) = self.model.window(window).map(|w| w.active_group()) else { return };
+        let folder = path.parent().map(PathBuf::from).unwrap_or_else(home_dir);
+        let _ = std::fs::create_dir_all(&folder);
+        // The editor may be a command with arguments of its own; the shell
+        // takes it apart the way the person wrote it.
+        let command = format!("{editor} {}", shell_quote(&path.display().to_string()));
+        self.spawn_program(folder, "/bin/sh".into(), vec!["-c".into(), command], Place::Group { group, index: None }, cx);
     }
 
     /// A window process with no daemon behind it and `sessions` made-up
@@ -205,11 +350,16 @@ impl Shell {
     #[cfg(test)]
     pub fn start_for_tests(dirs: Dirs, sessions: u64, cx: &mut App) -> Entity<Shell> {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_settings::Platform::Linux);
+        let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_settings::Platform::Linux);
         let (link, _events) = Link::new(dirs.clone(), Encoding::Json);
         let shell = cx.new(|_| Shell {
             writer: Writer::start(dirs.windows_state_file()),
             dirs,
             settings,
+            keymap,
+            config_problems: Vec::new(),
+            config_watch: None,
+            recent: Vec::new(),
             model: Workspace::new(),
             layout_revision: 0,
             sessions: Vec::new(),
@@ -371,6 +521,12 @@ impl Shell {
 
     fn after_layout_change(&mut self, cx: &mut Context<Self>) {
         self.layout_revision += 1;
+        // The session on view is the most recent one (S6).
+        let window = self.model.active_window();
+        if let Some(session) = self.model.selected_tab(window).and_then(|t| self.model.tab(t)).map(|t| wire_id(t.session)) {
+            self.recent.retain(|s| *s != session);
+            self.recent.insert(0, session);
+        }
         self.mark_seen_if_looked_at(cx);
         // A tab looked at loses its bell dot (T10).
         let seen: Vec<Entity<TerminalView>> =
@@ -416,6 +572,14 @@ impl Shell {
 
     /// A new session in `cwd`, shown at `place` once the daemon has it.
     pub fn spawn_at(&mut self, cwd: PathBuf, place: Place, cx: &mut Context<Self>) {
+        self.spawn(cwd, None, Vec::new(), place, cx);
+    }
+
+    fn spawn_program(&mut self, cwd: PathBuf, program: String, args: Vec<String>, place: Place, cx: &mut Context<Self>) {
+        self.spawn(cwd, Some(program), args, place, cx);
+    }
+
+    fn spawn(&mut self, cwd: PathBuf, program: Option<String>, args: Vec<String>, place: Place, cx: &mut Context<Self>) {
         #[cfg(test)]
         if let Some(next) = self.fake_sessions.as_mut() {
             let id = SessionId(*next);
@@ -443,8 +607,8 @@ impl Shell {
         let look = self.look(cx);
         let request = Spawn {
             cwd: WirePath::new(cwd),
-            program: None,
-            args: Vec::new(),
+            program,
+            args,
             cols: 80,
             rows: 24,
             name: None,
@@ -933,6 +1097,10 @@ impl Shell {
             let _ = client.request(Call::WindowOpened { request_id });
         }
     }
+}
+
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 fn request_id() -> String {

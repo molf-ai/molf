@@ -38,6 +38,13 @@ pub fn select(language: &str) {
     LOADER.set_use_isolating(false);
 }
 
+/// A message by a key that is not a literal: a command's name comes from the
+/// registry, where it is declared next to the command (C10). The catalogue
+/// gate checks that every such key exists, since `fl!` cannot.
+pub fn label(key: &str) -> String {
+    LOADER.get(key)
+}
+
 /// The one way to name a string. A typo in the key is a compile error.
 #[macro_export]
 macro_rules! t {

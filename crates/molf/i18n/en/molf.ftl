@@ -123,3 +123,22 @@ paste-confirm-body = { $lines ->
 paste-confirm-ok = Paste
 notify-waiting = { $name } is waiting for you
 notify-done = { $name } finished its turn
+config-problem = { $file }:{ $line }:{ $column }: { $message }
+settings-not-saved = settings.json was not changed: { $reason }
+palette-placeholder = Type a command
+palette-empty = No command matches.
+palette-no-terminal = There is no terminal here.
+palette-no-tab = There is no tab here.
+palette-disconnected = The daemon is not connected.
+palette-unavailable = Not available from here.
+switcher-placeholder = Find a session by name, folder or title
+switcher-empty = No session matches.
+switcher-hidden = not open
+switcher-help = Enter shows the session where it is; with Ctrl (⌘) it opens in this window.
+config-problems = { $count ->
+    [one] { $count } problem
+   *[other] { $count } problems
+}
+config-problems-title = Problems in the settings
+appearance-menu = Appearance
+appearance-mode = Mode

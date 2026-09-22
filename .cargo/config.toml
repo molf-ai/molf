@@ -1,0 +1,4 @@
+[alias]
+# `cargo xtask live` → `cargo run --package xtask -- live` (TS3, TS8).
+# A debug build on purpose: the tasks wait on processes, not on themselves.
+xtask = "run --package xtask --"

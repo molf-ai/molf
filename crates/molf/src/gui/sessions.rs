@@ -192,7 +192,7 @@ impl SessionList {
                 .confirm()
                 .title(SharedString::from(t!("stop-confirm-title")))
                 .description(SharedString::from(t!("stop-confirm-body", name = name.as_str())))
-                .button_props(DialogButtonProps::default().ok_text(t!("stop-confirm-ok")).cancel_text(t!("dialog-cancel")))
+                .button_props(DialogButtonProps::default().show_cancel(true).ok_text(t!("stop-confirm-ok")).cancel_text(t!("dialog-cancel")))
                 .on_ok(move |_, _, cx| {
                     shell::later(cx, move |shell, cx| shell.stop(session, cx));
                     true

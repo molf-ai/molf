@@ -238,16 +238,32 @@ impl SessionList {
         let at_cursor = focused && self.cursor == Some(id);
         let label: SharedString = info.name.clone().into();
         let cwd = shell::short_path(&info.cwd.display());
-        // A shell's title is often its folder again; said once is enough.
-        let tooltip: SharedString =
-            if info.title.is_empty() || info.title == cwd { cwd.into() } else { format!("{cwd}\n{}", info.title).into() };
+        // The folder is on the row itself; the tooltip adds the terminal's
+        // title, and only when it says something else — a shell's title is
+        // often its folder again.
+        let tooltip: Option<SharedString> = (!info.title.is_empty() && info.title != cwd).then(|| info.title.clone().into());
 
         let dot = agent_dot(info, &theme);
 
         let name: AnyElement = match self.editing.as_ref().filter(|e| e.session == id) {
             Some(editing) => Input::new(&editing.input).xsmall().appearance(false).into_any_element(),
-            None => div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.clone()).into_any_element(),
+            None => div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.clone()).into_any_element(),
         };
+        // Two lines: the name, and under it the folder (S1).
+        let text = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(1.))
+            .child(name)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(cwd.clone())),
+            );
 
         // A cross at the end of the row, on hover, as on a tab. It carries no
         // tooltip of its own: the row's tooltip is already showing there, and
@@ -266,13 +282,13 @@ impl SessionList {
         let row = control_with_id(("session", id.0), Role::ListItem, label.clone())
             .debug_selector(move || format!("session-{}", id.0))
             .group("row")
-            .h(px(30.))
+            .h(px(42.))
             .pl_2()
             .pr_1()
             .gap_2()
             .flex()
             .items_center()
-            .rounded(px(4.))
+            .rounded(theme.radius)
             .text_sm()
             .hover(|s| s.bg(theme.list_hover))
             .when(active, |s| s.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
@@ -280,9 +296,9 @@ impl SessionList {
             .when(hidden, |s| s.opacity(0.55))
             .when(at_cursor, |s| s.border_1().border_color(theme.ring))
             .when(self.drop_index == Some(index), |s| s.border_t_2().border_color(theme.drop_target))
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .when_some(tooltip, |row, tooltip| row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)))
             .child(div().w(px(10.)).flex_none().flex().justify_center().children(dot))
-            .child(name)
+            .child(text)
             .when_some(other, |row, number| {
                 row.child(div().flex_none().text_xs().text_color(theme.muted_foreground).child(SharedString::from(t!("session-in-window", n = number))))
             })

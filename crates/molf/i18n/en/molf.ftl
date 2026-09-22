@@ -1,7 +1,104 @@
 # Every string a person reads. English is the fallback and is complete by
-# construction: a key that is not here is a build error. tests/catalogue.rs
-# checks the rest: nothing here that nothing shows, and translations that
-# follow English.
+# construction: a key that is not here is a build error. Command labels
+# (cmd-*) are named by the registry in molf-keymap. tests/catalogue.rs checks
+# the rest: nothing here that nothing shows, a message for every command, and
+# translations that follow English.
 
-app-title = molf
-empty-window = No terminals yet.
+cli-no-such-folder = No such folder: { $path }
+
+daemon-connecting = Connecting to the daemon…
+daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
+daemon-stopped = The daemon was stopped. Sessions come back when molf is started again.
+daemon-failed = The daemon could not be started. See { $log }
+
+error-failed = That did not work.
+error-missing = Not found.
+error-no-such-session = That session no longer exists.
+error-refused = That is not possible right now.
+error-refused-busy = Another operation is still running here.
+error-refused-observer = This client can only watch that session.
+error-refused-queue-full = The program is not reading its input. Nothing was sent.
+error-refused-session-running = The session still has a running process.
+error-refused-shutting-down = The daemon is shutting down.
+error-stale = The history moved in the meantime. Nothing was copied; select again.
+error-stale-incarnation = That process has already been replaced. Nothing was sent.
+error-too-large = Too large to send at once.
+error-unknown = It is not known whether that took effect. Check before trying again.
+error-unsupported = This daemon does not support that.
+
+search-close = Close search
+search-no-match = No matches
+search-placeholder = Find in terminal
+
+session-choose-folder = Choose folder…
+session-failed = The process could not be started.
+session-folder-unavailable = Folder unavailable: { $path }
+session-history-lost = Earlier output was lost when the daemon restarted.
+session-not-connected = Not connected
+session-retry = Retry
+
+state-unusable = The saved layout could not be read ({ $reason }); it was kept as { $path }.
+
+tab-close = Close tab
+terminal-screen = Terminal
+
+window-title = molf
+window-title-numbered = molf — { $n }
+
+cmd-workspace-new-terminal = New terminal
+cmd-workspace-close-tab = Close tab
+cmd-workspace-cancel-drag = Cancel drag
+cmd-workspace-split-right = Split right
+cmd-workspace-split-down = Split down
+cmd-workspace-detach-tab = Open tab in new window
+cmd-workspace-move-tab-to-window = Move tab to window { $window }
+cmd-workspace-next-tab = Next tab
+cmd-workspace-previous-tab = Previous tab
+cmd-workspace-move-tab-left = Move tab left
+cmd-workspace-move-tab-right = Move tab right
+cmd-workspace-activate-tab = Go to tab { $n }
+cmd-workspace-focus-pane-up = Focus pane above
+cmd-workspace-focus-pane-down = Focus pane below
+cmd-workspace-focus-pane-left = Focus pane to the left
+cmd-workspace-focus-pane-right = Focus pane to the right
+cmd-workspace-move-tab-to-pane-up = Move tab to the pane above
+cmd-workspace-move-tab-to-pane-down = Move tab to the pane below
+cmd-workspace-move-tab-to-pane-left = Move tab to the pane on the left
+cmd-workspace-move-tab-to-pane-right = Move tab to the pane on the right
+cmd-workspace-toggle-sidebar = Show or hide the session list
+cmd-workspace-focus-sidebar = Go to the session list
+cmd-workspace-command-palette = Command palette
+cmd-workspace-switch-session = Switch session
+cmd-workspace-new-window = New window
+cmd-workspace-quit = Quit
+cmd-workspace-quit-and-stop-sessions = Quit and stop all sessions
+
+cmd-sessions-select-next = Next session
+cmd-sessions-select-previous = Previous session
+cmd-sessions-show = Show session
+cmd-sessions-rename = Rename session
+cmd-sessions-reset-name = Reset name
+cmd-sessions-open-in-new-window = Open in new window
+cmd-sessions-stop = Stop session
+cmd-sessions-leave-list = Back to the terminal
+
+cmd-terminal-send-keystroke = Send key to the terminal
+cmd-terminal-copy = Copy
+cmd-terminal-paste = Paste
+cmd-terminal-find = Find
+cmd-terminal-find-next = Find next
+cmd-terminal-find-previous = Find previous
+cmd-terminal-close-search = Close search
+cmd-terminal-scroll-page-up = Scroll page up
+cmd-terminal-scroll-page-down = Scroll page down
+cmd-terminal-scroll-to-top = Scroll to top
+cmd-terminal-scroll-to-bottom = Scroll to bottom
+
+cmd-appearance-select-theme = Theme: { $name }
+cmd-appearance-select-mode-system = Appearance: follow the system
+cmd-appearance-select-mode-light = Appearance: light
+cmd-appearance-select-mode-dark = Appearance: dark
+
+cmd-settings-open-file = Open settings.json
+cmd-keymap-open-file = Open keymap.json
+cmd-daemon-open-file = Open daemon.json

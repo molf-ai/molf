@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+# The layout spike (research/layout) builds against the same lock, so it does
+# not compile a second GPUI; it is left out of the default build.
+members = ["crates/*", "research/layout"]
 # Everything but `crates/live` (TS6): the quick loop must not pay for building
 # the AT-SPI stack. Cargo has no "all except", so the product crates are taken
 # by their common prefix — a new `molf-*` crate joins by itself. `--workspace`
@@ -22,6 +24,7 @@ gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "
 gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "14ba7869c9adb3c0684b604f1d1394858a98de2b" }
 
 ghostty-vt = { path = "crates/ghostty-vt" }
+molf-layout = { path = "crates/molf-layout" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

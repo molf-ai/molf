@@ -1,0 +1,15 @@
+[package]
+name = "layout-spike"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The layout spike (windowing.md, «Спайк»): molf-layout drawn on bare GPUI,
+# with a ticking stub instead of a terminal. Binds nothing.
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+molf-layout.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

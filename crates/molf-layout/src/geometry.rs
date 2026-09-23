@@ -40,6 +40,24 @@ impl Side {
     }
 }
 
+/// The edge of a window the session list is shown at. The list is a column
+/// the height of the window, so only the two vertical edges are places for it;
+/// `Side` would let the caller ask for a list along the top.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ListEdge {
+    Left,
+    Right,
+}
+
+impl ListEdge {
+    pub fn side(self) -> Side {
+        match self {
+            ListEdge::Left => Side::Left,
+            ListEdge::Right => Side::Right,
+        }
+    }
+}
+
 /// A window's place on the screen, in logical pixels.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Bounds {

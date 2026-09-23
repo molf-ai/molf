@@ -2,7 +2,7 @@
 //! acceptance lists and from the archive's defects, then random sequences of
 //! operations against the invariants of W2.
 
-use molf_layout::{Axis, Content, Error, Node, Place, SessionId, Side, TabId, Workspace, Zone, drop_zone};
+use molf_layout::{Axis, Content, Error, ListEdge, Node, Place, SessionId, Side, TabId, Workspace, Zone, drop_zone};
 
 fn s(n: u64) -> SessionId {
     SessionId(n)
@@ -333,7 +333,7 @@ fn detach_twice_is_a_round_trip() {
 fn detach_counts_terminals_not_the_list() {
     let (mut ws, tabs) = with_tabs(1);
     let w = first_window(&ws);
-    ws.show_list(w, Side::Left).unwrap();
+    ws.show_list(w, ListEdge::Left).unwrap();
     ws.select(tabs[0]).unwrap();
     let before = ws.clone();
     ws.detach(w, None).unwrap();
@@ -496,7 +496,10 @@ fn step(ws: &mut Workspace, rng: &mut Rng, next_session: &mut u64) -> String {
     let window = rng.pick(&windows).unwrap();
     let side = Side::ALL[rng.below(4)];
     match rng.below(18) {
-        16 => format!("show list {window:?} {side:?} → {:?}", ws.show_list(window, side)),
+        16 => {
+            let edge = if rng.below(2) == 0 { ListEdge::Left } else { ListEdge::Right };
+            format!("show list {window:?} {edge:?} → {:?}", ws.show_list(window, edge))
+        }
         17 => format!("hide list {window:?} → {:?}", ws.hide_list(window)),
         0 | 1 | 2 => {
             *next_session += 1;
@@ -601,10 +604,10 @@ fn the_list_takes_an_edge_as_wide_as_it_was_and_a_window_has_one() {
     let (mut ws, _) = with_tabs(2);
     let w = first_window(&ws);
     let active = ws.windows()[0].active_group();
-    let list = ws.show_list(w, Side::Left).unwrap();
+    let list = ws.show_list(w, ListEdge::Left).unwrap();
     ws.check().unwrap();
     assert_eq!(ws.windows()[0].active_group(), active, "showing the list does not move the keyboard");
-    assert_eq!(ws.show_list(w, Side::Right), Ok(list), "shown already: the same tab");
+    assert_eq!(ws.show_list(w, ListEdge::Right), Ok(list), "shown already: the same tab");
     let Node::Split(split) = ws.windows()[0].root() else { panic!("the list stands beside the layout") };
     assert_eq!(split.axis, Axis::Horizontal);
     assert!((split.children[0].ratio - molf_layout::LIST_SHARE).abs() < 1e-4);
@@ -614,7 +617,7 @@ fn the_list_takes_an_edge_as_wide_as_it_was_and_a_window_has_one() {
     ws.close_tab(list).unwrap();
     ws.check().unwrap();
     assert!(ws.windows()[0].list_tab().is_none());
-    ws.show_list(w, Side::Left).unwrap();
+    ws.show_list(w, ListEdge::Left).unwrap();
     let Node::Split(split) = ws.windows()[0].root() else { panic!() };
     assert!((split.children[0].ratio - (molf_layout::LIST_SHARE + 0.1)).abs() < 1e-3);
 }
@@ -623,7 +626,7 @@ fn the_list_takes_an_edge_as_wide_as_it_was_and_a_window_has_one() {
 fn a_terminal_opened_here_goes_beside_a_group_of_only_the_list() {
     let mut ws = Workspace::new();
     let w = first_window(&ws);
-    let list = ws.show_list(w, Side::Left).unwrap();
+    let list = ws.show_list(w, ListEdge::Left).unwrap();
     assert_eq!(ws.windows().len(), 1, "an empty window: the list fills it");
     let tab = ws.open(s(1), Place::Window(w)).unwrap();
     ws.check().unwrap();
@@ -640,14 +643,14 @@ fn a_terminal_opened_here_goes_beside_a_group_of_only_the_list() {
 fn the_list_goes_where_a_tab_goes_and_a_window_goes_with_its_last_terminal() {
     let (mut ws, tabs) = with_tabs(2);
     let w = first_window(&ws);
-    let list = ws.show_list(w, Side::Left).unwrap();
+    let list = ws.show_list(w, ListEdge::Left).unwrap();
     // The list in a window of its own; the terminals stay.
     ws.move_tab(list, Place::NewWindow { bounds: None }).unwrap();
     ws.check().unwrap();
     assert_eq!(ws.windows().len(), 2);
     let list_window = ws.find_tab(list).unwrap().0;
     // Another list cannot join it there: one per window.
-    let second = ws.show_list(w, Side::Left).unwrap();
+    let second = ws.show_list(w, ListEdge::Left).unwrap();
     assert_eq!(ws.move_tab(second, Place::Window(list_window)), Err(Error::AlreadyShown(list)));
     // The first window loses its last terminal: it closes, list and all
     // (W25 in the archive); the window made for the list alone stays.
@@ -666,7 +669,7 @@ fn the_list_goes_where_a_tab_goes_and_a_window_goes_with_its_last_terminal() {
 fn the_first_terminal_beside_a_lone_list_leaves_it_its_width() {
     let mut ws = Workspace::new();
     let w = first_window(&ws);
-    ws.show_list(w, Side::Left).unwrap();
+    ws.show_list(w, ListEdge::Left).unwrap();
     ws.open(s(1), Place::Window(w)).unwrap();
     ws.check().unwrap();
     let Node::Split(split) = ws.windows()[0].root() else { panic!() };
@@ -703,7 +706,7 @@ fn a_lone_terminal_goes_back_where_it_came_from_or_to_the_oldest_window() {
 fn a_window_carried_away_by_its_only_terminal_takes_its_list() {
     let (mut ws, tabs) = with_tabs(1);
     let first = first_window(&ws);
-    let list = ws.show_list(first, Side::Right).unwrap();
+    let list = ws.show_list(first, ListEdge::Right).unwrap();
     ws.move_tab(tabs[0], Place::NewWindow { bounds: None }).unwrap();
     ws.check().unwrap();
     assert_eq!(ws.windows().len(), 1, "the window moved");

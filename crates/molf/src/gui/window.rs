@@ -262,11 +262,11 @@ impl WindowView {
         }))
         .on_action(cx.listener(|this, _: &ws_actions::ToggleSidebar, _, cx| {
             this.act(cx, |shell, id, cx| {
-                let side = shell.list_side();
+                let edge = shell.list_edge();
                 shell
                     .apply(cx, |ws| match ws.window(id).and_then(|w| w.list_tab()) {
                         Some(_) => ws.hide_list(id),
-                        None => ws.show_list(id, side).map(drop),
+                        None => ws.show_list(id, edge).map(drop),
                     })
                     .ok();
             })
@@ -275,10 +275,10 @@ impl WindowView {
             // Into the list, showing it if it is hidden (W10, S2): its group
             // becomes the active one, and the keyboard follows the model there.
             this.act(cx, |shell, id, cx| {
-                let side = shell.list_side();
+                let edge = shell.list_edge();
                 shell
                     .apply(cx, |ws| {
-                        let tab = ws.show_list(id, side)?;
+                        let tab = ws.show_list(id, edge)?;
                         ws.select(tab)
                     })
                     .ok();

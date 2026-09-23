@@ -399,7 +399,7 @@ impl Shell {
             for _ in 0..sessions {
                 shell.spawn_at(home_dir(), Place::Window(window), cx);
             }
-            let _ = shell.model.show_list(window, shell.list_side());
+            let _ = shell.model.show_list(window, shell.list_edge());
             shell.after_layout_change(cx);
         });
         shell
@@ -566,10 +566,10 @@ impl Shell {
     }
 
     /// The edge the session list goes to when it is shown (`sidebar.side`).
-    pub fn list_side(&self) -> molf_layout::Side {
+    pub fn list_edge(&self) -> molf_layout::ListEdge {
         match self.settings.settings().sidebar.side {
-            molf_settings::gui::Side::Left => molf_layout::Side::Left,
-            molf_settings::gui::Side::Right => molf_layout::Side::Right,
+            molf_settings::gui::Side::Left => molf_layout::ListEdge::Left,
+            molf_settings::gui::Side::Right => molf_layout::ListEdge::Right,
         }
     }
 
@@ -968,8 +968,8 @@ impl Shell {
             // The first window shows its session list; the moved-out ones
             // start without (W8).
             let window = self.model.windows()[0].id;
-            let side = self.list_side();
-            self.apply(cx, |ws| ws.show_list(window, side)).ok();
+            let edge = self.list_edge();
+            self.apply(cx, |ws| ws.show_list(window, edge)).ok();
             self.spawn_at(self.start_dir.clone(), Place::Window(window), cx);
         }
         if let Some(dir) = self.launch_cwd.take() {

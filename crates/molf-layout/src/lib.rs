@@ -26,7 +26,7 @@ mod tree;
 
 use serde::{Deserialize, Serialize};
 
-pub use geometry::{Axis, Bounds, Point, Rect, Side, Zone, drop_zone};
+pub use geometry::{Axis, Bounds, ListEdge, Point, Rect, Side, Zone, drop_zone};
 pub use tree::{Child, Content, Group, Node, Split, Tab};
 
 macro_rules! id {
@@ -345,19 +345,19 @@ impl Workspace {
         let carried_list = match place {
             Place::NewWindow { .. } if self.tab(tab).is_some_and(|t| t.session().is_some()) => {
                 let w = self.window(from_window).expect("found above");
-                w.list_tab().filter(|_| w.terminals() == 1).map(|list| (list, self.list_side(from_window), w.list_share))
+                w.list_tab().filter(|_| w.terminals() == 1).map(|list| (list, self.list_edge(from_window), w.list_share))
             }
             _ => None,
         };
         let Taken { tab: mut moving, orphaned } = self.take(tab).expect("found above");
         moving.origin = origin;
         self.put(moving, place);
-        if let Some((list, side, share)) = carried_list {
+        if let Some((list, edge, share)) = carried_list {
             let to = self.active_window;
             let list = self.take(list).expect("the list is in its window").tab;
             let w = self.window_mut(to).expect("just made");
             w.list_share = share;
-            self.place_list(to, list, side);
+            self.place_list(to, list, edge);
             self.active_window = to;
         }
         self.tidy(orphaned);
@@ -379,10 +379,10 @@ impl Workspace {
 
     // ── The session list ────────────────────────────────────────────────
 
-    /// Show the session list of `window` at its `side` edge, as wide as it
-    /// was when last hidden; already shown, it is selected where it is. The
+    /// Show the session list of `window` at its `edge`, as wide as it was
+    /// when last hidden; already shown, it is selected where it is. The
     /// active group stays: showing the list does not move the keyboard.
-    pub fn show_list(&mut self, window: WindowId, side: Side) -> Result<TabId, Error> {
+    pub fn show_list(&mut self, window: WindowId, edge: ListEdge) -> Result<TabId, Error> {
         let w = self.window(window).ok_or(Error::NoSuchWindow(window))?;
         if let Some(tab) = w.list_tab() {
             let group = w.root.group_of_tab(tab).expect("the tab is in this window");
@@ -391,13 +391,13 @@ impl Workspace {
         }
         let tab = Tab { id: TabId(self.alloc()), content: Content::SessionList, origin: None };
         let id = tab.id;
-        self.place_list(window, tab, side);
+        self.place_list(window, tab, edge);
         Ok(id)
     }
 
-    /// Put the list's tab at the `side` edge of `window`, `list_share` wide;
-    /// into an empty window it fills it.
-    fn place_list(&mut self, window: WindowId, tab: Tab, side: Side) {
+    /// Put the list's tab at the `edge` of `window`, `list_share` wide; into
+    /// an empty window it fills it.
+    fn place_list(&mut self, window: WindowId, tab: Tab, edge: ListEdge) {
         let (gid, sid) = (GroupId(self.alloc()), SplitId(self.alloc()));
         let w = self.window_mut(window).expect("validated");
         if let Node::Group(g) = &mut w.root
@@ -409,16 +409,17 @@ impl Workspace {
         let mut group = Group::new(gid);
         group.insert(tab, None);
         let share = w.list_share.clamp(0.05, 0.9);
+        let side = edge.side();
         w.root.wrap(sid, side.axis(), Node::Group(group), share, side.is_after());
         w.root.normalize();
     }
 
     /// The edge the list of `window` stands nearer to.
-    fn list_side(&self, window: WindowId) -> Side {
+    fn list_edge(&self, window: WindowId) -> ListEdge {
         let w = self.window(window).expect("validated");
         let group = w.list_tab().and_then(|t| w.root.group_of_tab(t));
         let right = w.rects().into_iter().find(|(g, _)| Some(*g) == group).is_some_and(|(_, r)| r.center().x > 0.5);
-        if right { Side::Right } else { Side::Left }
+        if right { ListEdge::Right } else { ListEdge::Left }
     }
 
     /// Hide the session list of `window`; a window left with nothing closes,

@@ -436,7 +436,7 @@ fn restore_drops_the_dead_and_keeps_ids_unique() {
     let back: Workspace = serde_json::from_str(&json).unwrap();
     assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&ws).unwrap(), "a round trip through the file changes nothing");
 
-    let mut restored = back.restore(|session| session != s(2) && session != s(3)).unwrap();
+    let mut restored = back.restore(|session| session != s(2) && session != s(3));
     assert_eq!(restored.windows().len(), 1);
     assert_eq!(restored.sessions(), vec![s(1)]);
     let group = restored.windows()[0].active_group();
@@ -454,8 +454,49 @@ fn a_broken_file_is_refused() {
     let mut copy = window.clone();
     copy["id"] = serde_json::json!(500);
     value["windows"].as_array_mut().unwrap().push(copy);
-    let broken: Workspace = serde_json::from_value(value).unwrap();
-    assert!(broken.restore(|_| true).is_err());
+    assert!(serde_json::from_value::<Workspace>(value).is_err());
+}
+
+/// What `check` refuses cannot come in through the file either: a list
+/// width that is not a share, or bounds with no size, would flow into the
+/// ratios and the window's placement.
+#[test]
+fn a_file_is_held_to_every_invariant() {
+    let (ws, _) = with_tabs(2);
+    let good = serde_json::to_value(&ws).unwrap();
+    let broken = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut value = good.clone();
+        edit(&mut value);
+        serde_json::from_value::<Workspace>(value).err().map(|e| e.to_string())
+    };
+    assert!(broken(&|_| {}).is_none());
+    for share in [serde_json::json!(0.0), serde_json::json!(1.5), serde_json::json!(-0.2)] {
+        assert!(broken(&|v| v["windows"][0]["list_share"] = share.clone()).is_some(), "{share}");
+    }
+    let no_size = serde_json::json!({ "x": 0.0, "y": 0.0, "width": 0.0, "height": 300.0 });
+    assert!(broken(&|v| v["windows"][0]["bounds"] = no_size.clone()).is_some());
+    // An active window that is not there.
+    assert!(broken(&|v| v["active_window"] = serde_json::json!(999)).is_some());
+
+    // A counter behind the ids is mended, not refused.
+    let mut value = good.clone();
+    value["next_id"] = serde_json::json!(1);
+    let mended: Workspace = serde_json::from_value(value).unwrap();
+    mended.check().unwrap();
+}
+
+#[test]
+fn bounds_with_no_size_are_not_kept() {
+    let (mut ws, tabs) = with_tabs(2);
+    let w = first_window(&ws);
+    let good = molf_layout::Bounds { x: 10.0, y: 20.0, width: 800.0, height: 600.0 };
+    ws.set_bounds(w, good).unwrap();
+    ws.set_bounds(w, molf_layout::Bounds { width: f32::NAN, ..good }).unwrap();
+    ws.set_bounds(w, molf_layout::Bounds { height: 0.0, ..good }).unwrap();
+    assert_eq!(ws.windows()[0].bounds, Some(good));
+    ws.move_tab(tabs[1], Place::NewWindow { bounds: Some(molf_layout::Bounds { width: -1.0, ..good }) }).unwrap();
+    assert_eq!(ws.windows()[1].bounds, None);
+    ws.check().unwrap();
 }
 
 // ── Random sequences ────────────────────────────────────────────────────
@@ -593,7 +634,7 @@ fn random_sequences_keep_the_invariants() {
         let json = serde_json::to_string(&ws).unwrap();
         let back: Workspace = serde_json::from_str(&json).unwrap();
         let sessions = ws.sessions();
-        back.restore(|s| sessions.contains(&s)).unwrap_or_else(|e| panic!("seed {seed}: restore: {e}"));
+        back.restore(|s| sessions.contains(&s)).check().unwrap_or_else(|e| panic!("seed {seed}: restore: {e}"));
     }
 }
 

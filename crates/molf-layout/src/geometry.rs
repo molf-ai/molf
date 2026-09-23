@@ -68,6 +68,11 @@ pub struct Bounds {
 }
 
 impl Bounds {
+    /// Finite and of some size: a place a window can be put back at.
+    pub fn is_usable(&self) -> bool {
+        [self.x, self.y, self.width, self.height].iter().all(|v| v.is_finite()) && self.width > 0.0 && self.height > 0.0
+    }
+
     pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }

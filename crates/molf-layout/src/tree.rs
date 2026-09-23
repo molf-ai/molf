@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Axis, GroupId, Origin, Rect, SessionId, Side, SplitId, TabId};
+use crate::{Axis, GroupId, Invalid, Origin, Rect, SessionId, Side, SplitId, TabId};
 
 /// What a tab shows: a terminal session, or the session list of its window.
 /// The list is a tab like any other so that it goes wherever a tab goes — an
@@ -325,38 +325,38 @@ impl Node {
         }
     }
 
-    pub(crate) fn check(&self, parent: Option<Axis>, root: bool, ids: &mut std::collections::HashSet<u64>) -> Result<(), String> {
+    pub(crate) fn check(&self, parent: Option<Axis>, root: bool, ids: &mut std::collections::HashSet<u64>) -> Result<(), Invalid> {
         match self {
             Node::Group(g) => {
                 if !ids.insert(g.id.0) {
-                    return Err(format!("id {} used twice", g.id.0));
+                    return Err(Invalid::IdTwice(g.id.0));
                 }
                 if g.tabs.is_empty() && !root {
-                    return Err(format!("{:?} is empty inside a split", g.id));
+                    return Err(Invalid::EmptyGroupInSplit(g.id));
                 }
                 if !g.tabs.is_empty() && g.selected >= g.tabs.len() {
-                    return Err(format!("{:?} selects past its end", g.id));
+                    return Err(Invalid::SelectedPastEnd(g.id));
                 }
                 for t in &g.tabs {
                     if !ids.insert(t.id.0) {
-                        return Err(format!("id {} used twice", t.id.0));
+                        return Err(Invalid::IdTwice(t.id.0));
                     }
                 }
                 Ok(())
             }
             Node::Split(s) => {
                 if !ids.insert(s.id.0) {
-                    return Err(format!("id {} used twice", s.id.0));
+                    return Err(Invalid::IdTwice(s.id.0));
                 }
                 if s.children.len() < 2 {
-                    return Err(format!("{:?} has {} children", s.id, s.children.len()));
+                    return Err(Invalid::TooFewChildren { split: s.id, children: s.children.len() });
                 }
                 if parent == Some(s.axis) {
-                    return Err(format!("{:?} has the axis of its parent", s.id));
+                    return Err(Invalid::SameAxisAsParent(s.id));
                 }
                 let sum: f32 = s.children.iter().map(|c| c.ratio).sum();
                 if (sum - 1.0).abs() > SLACK || s.children.iter().any(|c| !(c.ratio > 0.0)) {
-                    return Err(format!("{:?} has shares {:?}", s.id, s.children.iter().map(|c| c.ratio).collect::<Vec<_>>()));
+                    return Err(Invalid::Shares { split: s.id, shares: s.children.iter().map(|c| c.ratio).collect() });
                 }
                 s.children.iter().try_for_each(|c| c.node.check(Some(s.axis), false, ids))
             }

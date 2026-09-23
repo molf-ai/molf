@@ -85,6 +85,56 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// A broken invariant of W2, as [`Workspace::check`] finds it. For developers
+/// only: a layout that breaks one is a defect of the model or a damaged
+/// `windows.json`, and the person is told that the file was set aside, not
+/// which invariant it broke.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Invalid {
+    NoWindows,
+    NoActiveWindow(WindowId),
+    IdTwice(u64),
+    /// Zero, or the number of another window too.
+    WindowNumber(u32),
+    NoActiveGroup { window: WindowId, group: GroupId },
+    EmptyWindow(WindowId),
+    TwoLists(WindowId),
+    ShownTwice(SessionId),
+    IdNotBelowCounter { id: u64, next_id: u64 },
+    EmptyGroupInSplit(GroupId),
+    SelectedPastEnd(GroupId),
+    TooFewChildren { split: SplitId, children: usize },
+    SameAxisAsParent(SplitId),
+    Shares { split: SplitId, shares: Vec<f32> },
+    ListShare { window: WindowId, share: f32 },
+    Bounds { window: WindowId, bounds: Bounds },
+}
+
+impl std::fmt::Display for Invalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Invalid::NoWindows => write!(f, "the layout has no windows"),
+            Invalid::NoActiveWindow(window) => write!(f, "the active window {window:?} is not among the windows"),
+            Invalid::IdTwice(id) => write!(f, "id {id} is used twice"),
+            Invalid::WindowNumber(number) => write!(f, "window number {number} is zero or taken twice"),
+            Invalid::NoActiveGroup { window, group } => write!(f, "{group:?}, the active group of {window:?}, is not in its tree"),
+            Invalid::EmptyWindow(window) => write!(f, "{window:?} has no tabs but is not the last window"),
+            Invalid::TwoLists(window) => write!(f, "{window:?} shows the session list twice"),
+            Invalid::ShownTwice(session) => write!(f, "{session:?} is shown by two tabs"),
+            Invalid::IdNotBelowCounter { id, next_id } => write!(f, "id {id} is not below the counter {next_id}"),
+            Invalid::EmptyGroupInSplit(group) => write!(f, "{group:?} is empty inside a split"),
+            Invalid::SelectedPastEnd(group) => write!(f, "{group:?} selects past its last tab"),
+            Invalid::TooFewChildren { split, children } => write!(f, "{split:?} has {children} children, fewer than two"),
+            Invalid::SameAxisAsParent(split) => write!(f, "{split:?} splits along the axis of its parent"),
+            Invalid::Shares { split, shares } => write!(f, "{split:?} has shares {shares:?}: not all positive, or not summing to 1"),
+            Invalid::ListShare { window, share } => write!(f, "{window:?} keeps a list width of {share}, not between 0 and 1"),
+            Invalid::Bounds { window, bounds } => write!(f, "{window:?} has bounds {bounds:?}: not finite, or of no size"),
+        }
+    }
+}
+
+impl std::error::Error for Invalid {}
+
 /// The share of the window the session list takes when it is shown at an
 /// edge and has no width of its own yet: 240 of 1100 pixels.
 pub const LIST_SHARE: f32 = 0.22;
@@ -184,13 +234,37 @@ struct Origin {
     group: GroupId,
 }
 
+/// Read back through `RawWorkspace`: a file is taken in only if it keeps
+/// every invariant, so a layout that holds together is all this type can be.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(try_from = "RawWorkspace")]
 pub struct Workspace {
     windows: Vec<Window>,
     active_window: WindowId,
     /// One counter for every id: tabs, groups, splits and windows are never
     /// reused within a layout, including across a restore.
     next_id: u64,
+}
+
+/// `windows.json` as written, before it is known to hold together.
+#[derive(Deserialize)]
+struct RawWorkspace {
+    windows: Vec<Window>,
+    active_window: WindowId,
+    next_id: u64,
+}
+
+impl TryFrom<RawWorkspace> for Workspace {
+    type Error = Invalid;
+
+    fn try_from(raw: RawWorkspace) -> Result<Self, Invalid> {
+        let mut ws = Workspace { windows: raw.windows, active_window: raw.active_window, next_id: raw.next_id };
+        // A counter behind the ids in the file is mended rather than refused:
+        // moving it forward costs nothing and keeps new ids unique.
+        ws.next_id = ws.next_id.max(ws.max_id() + 1);
+        ws.check()?;
+        Ok(ws)
+    }
 }
 
 impl Default for Workspace {
@@ -632,26 +706,30 @@ impl Workspace {
         Ok(())
     }
 
+    /// Where `window` is now. Bounds that are not finite or have no size
+    /// are not kept: they are no place to put a window back at, and the ones
+    /// it had are the better hint.
     pub fn set_bounds(&mut self, window: WindowId, bounds: Bounds) -> Result<(), Error> {
-        self.window_mut(window)?.bounds = Some(bounds);
+        let w = self.window_mut(window)?;
+        if bounds.is_usable() {
+            w.bounds = Some(bounds);
+        }
         Ok(())
     }
 
     // ── Restore ─────────────────────────────────────────────────────────
 
     /// A layout read back from `windows.json` (W12), with the tabs of
-    /// sessions the daemon no longer has taken out. A layout that breaks the
-    /// invariants is refused: the caller starts from a fresh one rather than
-    /// draw a tree nobody can reason about.
-    pub fn restore(mut self, alive: impl Fn(SessionId) -> bool) -> Result<Self, String> {
-        // Ids must stay unique after the restore, whatever the file says.
-        self.next_id = self.next_id.max(self.max_id() + 1);
+    /// sessions the daemon no longer has taken out. A file that breaks the
+    /// invariants never gets this far: reading it fails (`RawWorkspace`), and
+    /// the caller starts from a fresh layout rather than draw a tree nobody
+    /// can reason about.
+    pub fn restore(mut self, alive: impl Fn(SessionId) -> bool) -> Self {
         let dead: Vec<SessionId> = self.sessions().into_iter().filter(|s| !alive(*s)).collect();
         for session in dead {
             self.remove_session(session);
         }
-        self.check()?;
-        Ok(self)
+        self
     }
 
     fn max_id(&self) -> u64 {
@@ -665,44 +743,54 @@ impl Workspace {
 
     // ── Invariants (W2) ─────────────────────────────────────────────────
 
-    /// Every invariant of W2; `Err` names the first one broken.
-    pub fn check(&self) -> Result<(), String> {
+    /// Every invariant of W2, and the values a window keeps beside its tree;
+    /// `Err` names the first one broken.
+    pub fn check(&self) -> Result<(), Invalid> {
         if self.windows.is_empty() {
-            return Err("no windows".into());
+            return Err(Invalid::NoWindows);
         }
         if self.window(self.active_window).is_none() {
-            return Err(format!("active window {:?} is not a window", self.active_window));
+            return Err(Invalid::NoActiveWindow(self.active_window));
         }
         let mut sessions = std::collections::HashSet::new();
         let mut ids = std::collections::HashSet::new();
         let mut numbers = std::collections::HashSet::new();
         for w in &self.windows {
             if !ids.insert(w.id.0) {
-                return Err(format!("id {} used twice", w.id.0));
+                return Err(Invalid::IdTwice(w.id.0));
             }
             if w.number == 0 || !numbers.insert(w.number) {
-                return Err(format!("window number {} is zero or taken", w.number));
+                return Err(Invalid::WindowNumber(w.number));
+            }
+            // The width the list comes back at becomes a ratio of the tree.
+            if !(w.list_share > 0.0 && w.list_share < 1.0) {
+                return Err(Invalid::ListShare { window: w.id, share: w.list_share });
+            }
+            if let Some(bounds) = w.bounds
+                && !bounds.is_usable()
+            {
+                return Err(Invalid::Bounds { window: w.id, bounds });
             }
             w.root.check(None, true, &mut ids)?;
             if w.group(w.active_group).is_none() {
-                return Err(format!("{:?}: active group {:?} is not in the tree", w.id, w.active_group));
+                return Err(Invalid::NoActiveGroup { window: w.id, group: w.active_group });
             }
             if w.is_empty() && self.windows.len() > 1 {
-                return Err(format!("{:?} has no tabs but is not the last window", w.id));
+                return Err(Invalid::EmptyWindow(w.id));
             }
             if w.tabs().filter(|t| t.is_list()).count() > 1 {
-                return Err(format!("{:?} has two session lists", w.id));
+                return Err(Invalid::TwoLists(w.id));
             }
             for session in w.tabs().filter_map(Tab::session) {
                 if !sessions.insert(session) {
-                    return Err(format!("{session:?} is shown by two tabs"));
+                    return Err(Invalid::ShownTwice(session));
                 }
             }
         }
-        if let Some(max) = ids.iter().max()
-            && *max >= self.next_id
+        if let Some(&id) = ids.iter().max()
+            && id >= self.next_id
         {
-            return Err(format!("id {max} is not below the counter {}", self.next_id));
+            return Err(Invalid::IdNotBelowCounter { id, next_id: self.next_id });
         }
         Ok(())
     }
@@ -775,6 +863,7 @@ impl Workspace {
                 let taken = |n: u32| self.windows.iter().any(|w| w.number == n && !w.is_empty());
                 let number = (1..).find(|n| !taken(*n)).expect("a free number");
                 // The new window starts without its session list (W8).
+                let bounds = bounds.filter(Bounds::is_usable);
                 self.windows.push(Window { id: wid, number, bounds, list_share: LIST_SHARE, root: Node::Group(group), active_group: gid });
                 self.active_window = wid;
             }

@@ -948,15 +948,12 @@ impl Shell {
                 None
             }
         };
-        let restored = saved.map(|layout| layout.restore(|s| alive.contains(&s.0)));
-        let fresh = match restored {
-            Some(Ok(layout)) => {
-                self.model = layout;
+        // A file that breaks the layout's invariants is refused by reading
+        // it, and set aside above like any other unusable file.
+        let fresh = match saved {
+            Some(layout) => {
+                self.model = layout.restore(|s| alive.contains(&s.0));
                 false
-            }
-            Some(Err(broken)) => {
-                eprintln!("windows.json does not hold together ({broken}); starting afresh");
-                true
             }
             None => true,
         };

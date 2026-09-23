@@ -207,6 +207,27 @@ fn the_gui_seat_is_taken_once_and_open_window_goes_to_its_holder() {
     assert!(until(|| matches!(late.call(Call::RegisterGui), CallResult::Ok)));
 }
 
+/// A4: a second `molf DIR` whose window the GUI never confirms — because the
+/// GUI died — is told the outcome is unknown instead of waiting for ever.
+#[test]
+fn a_window_request_is_answered_when_the_gui_dies_before_opening_it() {
+    let daemon = start();
+    let gui = connect(&daemon);
+    gui.ok(Call::RegisterGui);
+    let asker = connect(&daemon);
+    let client = asker.client.clone();
+    let answer = std::thread::spawn(move || client.call_blocking(Call::OpenWindow { request_id: "req-1".into(), cwd: None }, WAIT));
+    assert!(gui.wait_for(|u| matches!(u, Update::OpenWindow { .. }).then_some(())).is_some());
+    drop(gui);
+    match answer.join().unwrap() {
+        CallResult::Error(error) => {
+            assert_eq!(error.code, ErrorCode::Unknown);
+            assert_ne!(error.message.as_deref(), Some("no answer in time"), "the daemon answered, not the timeout");
+        }
+        other => panic!("expected unknown, got {other:?}"),
+    }
+}
+
 #[test]
 fn json_and_msgpack_clients_see_the_same_daemon() {
     let daemon = start();

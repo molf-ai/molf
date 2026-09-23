@@ -229,14 +229,15 @@ impl Hub {
         state.clients.remove(&client);
         if state.gui == Some(client) {
             state.gui = None;
+            // Whoever asked this GUI for a window will not hear back from it:
+            // whether the window came up is unknown, and that is said rather
+            // than left hanging (A4).
+            for (_, pending) in std::mem::take(&mut state.pending_windows) {
+                Self::reply_to(&state, pending.requester, pending.reply_id, CallResult::Error(CallError::new(ErrorCode::Unknown)));
+            }
         }
-        // Whoever asked this GUI for a window will not hear back: that is an
-        // unknown outcome, and it is said rather than left hanging (A4).
-        let orphaned: Vec<String> =
-            state.pending_windows.iter().filter(|(_, p)| p.requester == client).map(|(k, _)| k.clone()).collect();
-        for key in orphaned {
-            state.pending_windows.remove(&key);
-        }
+        // A requester that left needs no answer.
+        state.pending_windows.retain(|_, pending| pending.requester != client);
         let entries: Vec<Arc<Entry>> = state.sessions.values().cloned().collect();
         drop(state);
         for entry in entries {
@@ -1008,10 +1009,14 @@ impl Hub {
     pub fn window_opened(&self, request_id: &str) {
         let mut state = self.state.lock().unwrap();
         state.opened_windows.push(request_id.to_string());
-        if let Some(pending) = state.pending_windows.remove(request_id)
-            && let Some(client) = state.clients.get(&pending.requester)
-        {
-            client.outbox.reply(pending.reply_id, CallResult::Ok);
+        if let Some(pending) = state.pending_windows.remove(request_id) {
+            Self::reply_to(&state, pending.requester, pending.reply_id, CallResult::Ok);
+        }
+    }
+
+    fn reply_to(state: &State, client: u64, reply_id: u32, result: CallResult) {
+        if let Some(slot) = state.clients.get(&client) {
+            slot.outbox.reply(reply_id, result);
         }
     }
 

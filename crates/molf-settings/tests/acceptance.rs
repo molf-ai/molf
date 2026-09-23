@@ -567,3 +567,26 @@ fn our_own_write_coming_back_is_not_a_change() {
     assert!(!store.ingest(Content::read(&file)));
     assert!(!store.reload());
 }
+
+/// An edit written off the owner's thread comes back after the watch has
+/// already seen an editor's later save: the store keeps what the disk holds,
+/// not what the edit wrote.
+#[test]
+fn a_background_edit_settled_after_a_later_save_keeps_the_later_save() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    fs::write(&file, OWNED).unwrap();
+    let mut store = Store::<GuiSettings>::open(&file, Platform::Linux);
+
+    let written = store
+        .edit(store.snapshot().revision, vec![set("terminal.font_size", json!(16))])
+        .run();
+    let from_editor = OWNED.replace("\"font_size\": 15", "\"font_size\": 22");
+    fs::write(&file, &from_editor).unwrap();
+    // The watch sees the editor's save before the edit is settled.
+    store.ingest(Content::read(&file));
+
+    store.settle(written).unwrap();
+    assert_eq!(store.settings().terminal.font_size.get(), 22.0);
+    assert_eq!(fs::read_to_string(&file).unwrap(), from_editor);
+}

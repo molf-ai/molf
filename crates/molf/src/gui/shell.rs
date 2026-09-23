@@ -145,6 +145,10 @@ struct Line {
     /// What is wrong with the daemon's own files, as it last said: the
     /// whole set each time.
     problems: Vec<DaemonProblem>,
+    /// Logged that the line went down before the seat was answered, since
+    /// the last seat taken: a daemon that drops every connection would
+    /// otherwise print a line per reconnect, once a second, for ever.
+    told_register_lost: bool,
     /// Windows other `molf` asked for (A4) while this connection's list of
     /// sessions was still on its way: honoured once it is in.
     opens_waiting: Vec<(String, Option<PathBuf>)>,
@@ -292,6 +296,7 @@ impl Shell {
                     replies: HashMap::new(),
                     next_token: 1,
                     problems: Vec::new(),
+                    told_register_lost: false,
                     opens_waiting: Vec::new(),
                 },
                 layout: Layout {
@@ -1004,13 +1009,21 @@ impl Shell {
 
     fn on_registered(&mut self, result: CallResult, cx: &mut Context<Self>) {
         match result {
-            CallResult::Ok => {}
+            CallResult::Ok => self.line.told_register_lost = false,
             // Only the daemon's own refusal means another process holds the
             // seat. Any other failure is the line itself going down, and its
             // `Closed` — before or after this answer — brings the reconnect;
             // reading it as a lost seat would stop the reconnecting for good.
             CallResult::Error(error) if error.reason() != Some(RefusedReason::GuiAlreadyRegistered) => {
-                eprintln!("daemon: the seat was not taken: {error:?}");
+                if !std::mem::replace(&mut self.line.told_register_lost, true) {
+                    // What ended the line is known to the daemon, not here:
+                    // it dropped the connection, and its log says why.
+                    eprintln!(
+                        "daemon: the line went down before the seat was answered ({}); reconnecting. See {}",
+                        error.message.as_deref().unwrap_or("no reason given"),
+                        self.dirs().daemon_log().display()
+                    );
+                }
                 return;
             }
             _ => return self.on_seat_taken(cx),

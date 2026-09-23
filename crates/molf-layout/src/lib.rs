@@ -554,8 +554,12 @@ impl Workspace {
     }
 
     /// `DetachTab`: the selected tab gets a window of its own. In a window
-    /// with one tab there is nothing to detach from, so the tab goes back to
-    /// where it was taken from, if that group is still there (W11).
+    /// with one terminal there is nothing to detach from, so the terminal
+    /// goes back to where it was taken from, if there is anywhere (W11).
+    ///
+    /// The session list does not count as a tab here: detaching the only
+    /// terminal of `[terminal | list]` would carry the list along (`move_tab`)
+    /// and close the old window — the same window again under a new id.
     pub fn detach(&mut self, window: WindowId, bounds: Option<Bounds>) -> Result<(), Error> {
         let w = self.window(window).ok_or(Error::NoSuchWindow(window))?;
         let Some(tab) = w.active().selected().map(|t| t.id) else { return Ok(()) };
@@ -563,7 +567,9 @@ impl Workspace {
         if terminal && let Some(target) = self.reattach_target(window) {
             return self.move_tab(tab, target);
         }
-        if w.tabs().count() > 1 {
+        // A terminal stays behind, or the window would only move.
+        let stays = w.tabs().any(|t| t.id != tab && t.session().is_some());
+        if stays {
             return self.move_tab(tab, Place::NewWindow { bounds });
         }
         Ok(())

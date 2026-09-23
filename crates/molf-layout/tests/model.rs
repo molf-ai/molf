@@ -321,6 +321,41 @@ fn detach_twice_is_a_round_trip() {
     assert_eq!(lone, before);
 }
 
+/// The session list is not a tab `DetachTab` counts: the only terminal of
+/// `[terminal | list]` stays where it is, rather than carry the list into a
+/// new window and close the old one — the same window under a new id.
+#[test]
+fn detach_counts_terminals_not_the_list() {
+    let (mut ws, tabs) = with_tabs(1);
+    let w = first_window(&ws);
+    ws.show_list(w, Side::Left).unwrap();
+    ws.select(tabs[0]).unwrap();
+    let before = ws.clone();
+    ws.detach(w, None).unwrap();
+    assert_eq!(ws, before, "nothing to detach from");
+
+    // With a second terminal the selected one leaves, the list stays.
+    let group = ws.find_tab(tabs[0]).unwrap().1;
+    let second = ws.open(s(2), Place::Group { group, index: None }).unwrap();
+    ws.detach(w, None).unwrap();
+    ws.check().unwrap();
+    assert_eq!(ws.windows().len(), 2);
+    assert_ne!(ws.find_tab(second).unwrap().0, w);
+    assert!(ws.window(w).unwrap().list_tab().is_some());
+
+    // The list itself leaves a window that keeps a terminal, and not one
+    // that has nothing else.
+    let list = ws.window(w).unwrap().list_tab().unwrap();
+    ws.select(list).unwrap();
+    ws.detach(w, None).unwrap();
+    ws.check().unwrap();
+    let list_window = ws.find_tab(list).unwrap().0;
+    assert_ne!(list_window, w);
+    let before = ws.clone();
+    ws.detach(list_window, None).unwrap();
+    assert_eq!(ws, before);
+}
+
 #[test]
 fn moving_to_another_window_lands_in_its_active_group() {
     let (mut ws, tabs) = with_tabs(3);

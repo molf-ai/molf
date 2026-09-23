@@ -127,10 +127,10 @@ impl SessionList {
         let here = self.window;
         shell::later(cx, move |shell, cx| shell.reveal(session, here, cx));
         // Shown to be used: the keyboard goes with it.
-        self.to_terminal(cx);
+        self.keyboard_to_terminal(cx);
     }
 
-    fn to_terminal(&mut self, cx: &mut Context<Self>) {
+    fn keyboard_to_terminal(&self, cx: &mut Context<Self>) {
         let here = self.window;
         shell::later(cx, move |shell, cx| shell.focus_terminal(here, cx));
     }
@@ -265,7 +265,7 @@ impl SessionList {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(here), cx));
-                    this.to_terminal(cx);
+                    this.keyboard_to_terminal(cx);
                 }))
         });
         let foreign = hidden || other.is_some();
@@ -465,7 +465,7 @@ impl Render for SessionList {
             .on_action(cx.listener(|this, _: &LeaveList, _, cx| {
                 // Back to the terminal (S2).
                 this.cancel_rename(cx);
-                this.to_terminal(cx);
+                this.keyboard_to_terminal(cx);
             }))
             .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().p_1().gap(px(2.)).children(rows))
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {

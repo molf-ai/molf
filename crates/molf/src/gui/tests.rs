@@ -319,7 +319,7 @@ fn a_tab_released_outside_opens_a_window_and_comes_back(cx: &mut TestAppContext)
 
     // The keyboard brings it back: DetachTab in a window of one tab returns it.
     let handle = cx.update(|cx| shell::shell(cx).read(cx).handle(torn)).unwrap();
-    cx.simulate_keystrokes(handle.into(), "ctrl-shift-n");
+    cx.simulate_keystrokes(handle, "ctrl-shift-n");
     cx.run_until_parked();
     let ws = model(cx);
     assert_eq!(ws.windows().len(), 1);

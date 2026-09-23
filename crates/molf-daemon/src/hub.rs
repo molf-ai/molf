@@ -150,6 +150,9 @@ pub struct Hub {
     /// Whether a look at the foreground processes is already scheduled.
     proc_poll_armed: AtomicBool,
     pub config_file: std::sync::OnceLock<Arc<crate::settings::DaemonConfigFile>>,
+    /// The agent hooks' listener, kept so that leaving stops it and removes
+    /// its socket (DM15).
+    pub hooks: Mutex<Option<molf_agents::ListenerHandle>>,
     /// How this process ends. A test replaces it; the product exits.
     exit: Mutex<Box<dyn Fn() + Send>>,
 }
@@ -171,6 +174,7 @@ impl Hub {
             stopping: AtomicBool::new(false),
             proc_poll_armed: AtomicBool::new(false),
             config_file: std::sync::OnceLock::new(),
+            hooks: Mutex::new(None),
             exit: Mutex::new(Box::new(|| std::process::exit(0))),
             dirs,
         });
@@ -1077,6 +1081,12 @@ impl Hub {
     fn leave(&self) {
         self.flush();
         let _ = std::fs::remove_file(self.dirs.socket());
+        // Taken out first: the lock is not held while the listener finishes
+        // the event it may be delivering into this hub.
+        let hooks = self.hooks.lock().unwrap().take();
+        if let Some(hooks) = hooks {
+            hooks.shutdown();
+        }
         eprintln!("molf daemon leaving");
         (self.exit.lock().unwrap())();
     }

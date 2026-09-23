@@ -56,15 +56,16 @@ fn live() -> Live {
     let root = tempfile::tempdir().unwrap();
     // A space and a quote in every path molf generates or is given.
     let base = root.path().join("it's live");
-    let (shims, runtime, work) = (base.join("shim dir"), base.join("run time"), base.join("work dir"));
+    // The runtime directory plain, as Codex's adapter needs it.
+    let (shims, runtime, work) = (base.join("shim dir"), root.path().join("runtime"), base.join("work dir"));
     std::fs::create_dir_all(&work).unwrap();
 
-    let installed = molf_agents::install(&shims, &runtime, Path::new(HOOK)).unwrap();
-    for adapter in &installed.adapters {
-        println!(
-            "adapter {}: version {:?}, supported {}, note {:?}",
-            adapter.name, adapter.version, adapter.supported, adapter.note
-        );
+    // Waited for: a CLI too old for its adapter loses its shim only once its
+    // version is known.
+    let (sender, reports) = mpsc::channel();
+    molf_agents::install(&shims, &runtime, Path::new(HOOK), move |reports| sender.send(reports).unwrap()).unwrap();
+    for report in reports.recv().unwrap() {
+        println!("{report}");
     }
 
     let events = Arc::new(Mutex::new(Vec::new()));

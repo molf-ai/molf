@@ -63,11 +63,11 @@ fn assemble(dirs: Dirs) -> Arc<Hub> {
     let loaded = settings::load(&dirs);
     // The shim and the hook socket before any session: a pty started without
     // them would run an agent nobody hears from (DM15).
-    let adapters = agents::install(&dirs);
-    let launcher = Launcher::install(&dirs).with_agent_env(adapters.env.clone());
+    agents::install(&dirs);
+    let launcher = Launcher::install(&dirs);
     let hub = Hub::new(dirs, loaded.config.clone(), launcher);
     settings::watch(&hub, loaded);
-    agents::listen(&hub, adapters);
+    agents::listen(&hub);
 
     let pumping = hub.clone();
     std::thread::Builder::new().name("pump".into()).spawn(move || pump::run(pumping)).expect("pump thread");

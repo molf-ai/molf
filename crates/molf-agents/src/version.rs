@@ -5,8 +5,10 @@
 
 use std::{
     io::{self, Read},
+    os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
+    sync::mpsc,
     time::{Duration, Instant},
 };
 
@@ -14,11 +16,11 @@ use std::{
 /// what is being asked is "does this build have the mechanism", and an alpha of
 /// the release that introduced it does.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version(pub [u64; 3]);
+pub(crate) struct Version(pub(crate) [u64; 3]);
 
 impl Version {
     /// The first `N.N.N` in the text, wherever it stands.
-    pub fn find(text: &str) -> Option<(Version, String)> {
+    pub(crate) fn find(text: &str) -> Option<(Version, String)> {
         text.split(|c: char| c.is_whitespace()).find_map(|word| {
             let core = word.split(['-', '+']).next()?;
             let mut parts = core.split('.');
@@ -39,12 +41,17 @@ impl std::fmt::Display for Version {
     }
 }
 
-/// A CLI that hangs on `--version` must not hang the daemon's start with it.
+/// A CLI that hangs on `--version` must not leave its adapter undecided for
+/// long: until the answer, a CLI too old for it is given its hooks anyway.
 const VERSION_DEADLINE: Duration = Duration::from_secs(3);
 
 /// Runs `<executable> --version` and returns its stdout, or `None` if it
 /// failed, printed nothing or did not finish in time.
-pub fn ask(executable: &Path) -> Option<String> {
+pub(crate) fn ask(executable: &Path) -> Option<String> {
+    ask_within(executable, VERSION_DEADLINE)
+}
+
+fn ask_within(executable: &Path, deadline: Duration) -> Option<String> {
     let started = Instant::now();
     let mut child = loop {
         match Command::new(executable)
@@ -52,32 +59,39 @@ pub fn ask(executable: &Path) -> Option<String> {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
+            // A group of its own, so that what it started goes with it.
+            .process_group(0)
             .spawn()
         {
             Ok(child) => break child,
             // Somebody has the file open for writing: an updater replacing the
             // CLI as the daemon starts. It is a matter of moments; "too old to
             // support" is not the answer to give for it.
-            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy && started.elapsed() < VERSION_DEADLINE => {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy && started.elapsed() < deadline => {
                 std::thread::sleep(Duration::from_millis(20));
             }
             Err(_) => return None,
         }
     };
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < VERSION_DEADLINE => std::thread::sleep(Duration::from_millis(5)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-    let mut text = String::new();
-    child.stdout.take()?.read_to_string(&mut text).ok()?;
-    (!text.trim().is_empty()).then_some(text)
+    // Read while it runs: a CLI that prints more than a pipe holds would
+    // otherwise wait for a reader that is waiting for it to exit. The reader
+    // is left behind if the deadline passes; killing the group below closes
+    // the pipe under it.
+    let mut stdout = child.stdout.take()?;
+    let (sender, output) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = sender.send(stdout.read_to_string(&mut text).ok().map(|_| text));
+    });
+    let text = output.recv_timeout(deadline.saturating_sub(started.elapsed())).ok().flatten();
+    // Answered or not, the question is over, and nothing it started has any
+    // business going on: a node CLI's helper, a shell script's `sleep`. The
+    // group is still ours to signal, because its leader is not reaped yet.
+    // SAFETY: kill(2) with a negative pid signals that process group; no
+    // memory is involved.
+    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+    let _ = child.wait();
+    text.filter(|text| !text.trim().is_empty())
 }
 
 #[cfg(test)]
@@ -97,6 +111,52 @@ mod tests {
         assert!(Version([2, 1, 139]) > Version([2, 1, 99]));
         assert!(Version([0, 155, 0]) < Version([0, 155, 1]));
         assert!(Version([1, 0, 0]) > Version([0, 999, 999]));
+    }
+
+    fn script(dir: &Path, body: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("cli");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[test]
+    fn more_output_than_a_pipe_holds_is_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = script(
+            dir.path(),
+            "i=0; while [ $i -lt 5000 ]; do echo 'padding padding padding padding padding'; i=$((i+1)); done; echo 1.2.3",
+        );
+        let text = ask_within(&cli, Duration::from_secs(30)).expect("an answer");
+        assert_eq!(Version::find(&text).map(|(version, _)| version), Some(Version([1, 2, 3])));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_cli_that_hangs_is_given_up_on_with_everything_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        // The helper keeps stdout open, as a daemonising child would.
+        let cli = script(
+            dir.path(),
+            &format!("sleep 600 & echo $! > '{}'; wait", pid_file.display()),
+        );
+        assert_eq!(ask_within(&cli, Duration::from_secs(1)), None);
+
+        // On a machine slow enough the helper was never started, and then
+        // nothing can outlive the question either.
+        let Ok(helper) = std::fs::read_to_string(&pid_file).unwrap_or_default().trim().parse::<u32>() else {
+            return;
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // Gone, or a zombie waiting for whoever inherited it.
+        while std::fs::read_to_string(format!("/proc/{helper}/stat"))
+            .is_ok_and(|stat| stat.rsplit(") ").next().is_some_and(|rest| !rest.starts_with('Z')))
+        {
+            assert!(Instant::now() < deadline, "the helper outlived the question");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

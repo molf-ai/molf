@@ -57,9 +57,11 @@ struct Launch {
 
 fn bench() -> Bench {
     let root = tempfile::tempdir().unwrap();
-    // Spaces and a quote in every generated path, as in the shim's own tests.
+    // Spaces and a quote in the paths, as in the shim's own tests — except the
+    // runtime directory, which Codex's adapter needs plain (see `quote` in
+    // molf-agents), and which Claude Code's is tried with there.
     let base = root.path().join("it's a home");
-    let (shims, runtime, real) = (base.join("molf shims"), base.join("run time"), base.join("real bin"));
+    let (shims, runtime, real) = (base.join("molf shims"), root.path().join("runtime"), base.join("real bin"));
     std::fs::create_dir_all(&real).unwrap();
     for (name, version) in [
         ("claude", "2.1.278 (Claude Code)"),
@@ -72,8 +74,16 @@ fn bench() -> Bench {
         std::fs::write(real.join(name), script).unwrap();
         std::fs::set_permissions(real.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let installed = molf_agents::install_with_path(&shims, &runtime, Path::new(HOOK), real.as_os_str()).unwrap();
-    assert!(installed.adapters.iter().all(|adapter| adapter.supported));
+    let (sender, reports) = std::sync::mpsc::channel();
+    molf_agents::install_with_path(&shims, &runtime, Path::new(HOOK), real.clone().into(), move |reports| {
+        sender.send(reports).unwrap()
+    })
+    .unwrap();
+    let reports = reports.recv().unwrap();
+    assert!(
+        reports.iter().all(|report| matches!(report.outcome, molf_agents::Outcome::Attached { .. })),
+        "{reports:?}"
+    );
 
     let events = Arc::new(Mutex::new(Vec::new()));
     let socket = root.path().join("hooks.sock");

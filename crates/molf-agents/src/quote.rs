@@ -1,16 +1,34 @@
-//! The two quotings a hook command line passes through on its way to a CLI.
+//! The quotings a hook command line passes through on its way to a CLI.
 //!
 //! Codex takes a hook as a *shell string* inside a *TOML value* given on the
-//! command line by a *shell script* — three layers, each with its own rules,
-//! and a path with a space or a quote has to survive all of them (DM15).
-//! Claude Code needs neither: its exec form takes argv as a JSON array.
+//! command line by a *shell script* — three layers, each with its own rules
+//! (DM15). Claude Code needs none of it: its exec form takes argv as a JSON
+//! array.
+//!
+//! The innermost layer is read by the user's `$SHELL`, and no spelling is read
+//! the same way by every shell: inside single quotes fish takes `\\` and `\'`
+//! for escapes where a POSIX shell takes nothing for one, and nushell or elvish
+//! have rules of their own. So that layer is never quoted — a path that would
+//! need it is refused (see `codex`), and [`plain_path`] says what needs
+//! nothing. The outer two are ours to know: [`sh`] for the shim's `/bin/sh`,
+//! [`toml_basic`] for Codex's parser.
 
-/// One word for a POSIX shell. Single quotes switch off every expansion, and
-/// the only character they cannot hold is the single quote itself, which is
-/// written as `'\''`: close, an escaped quote, open again. The same spelling is
-/// read the same way by bash, zsh, dash and fish, which matters because Codex
-/// runs hooks through the user's `$SHELL`, not through `/bin/sh`.
-pub fn sh(word: &str) -> String {
+/// An absolute path that every shell a user might have as `$SHELL` reads as
+/// itself, unquoted: nothing that splits, expands, globs, escapes or comments.
+/// Narrower than [`sh`]'s plain words on purpose — `%`, `@` and `=` mean
+/// something to one shell or another.
+pub(crate) fn plain_path(path: &str) -> bool {
+    path.starts_with('/')
+        && path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | ':' | ',' | '.' | '/' | '-'))
+}
+
+/// One word for a POSIX shell — the shim's `/bin/sh`, and only that. Single
+/// quotes switch off every expansion, and the only character they cannot hold
+/// is the single quote itself, which is written as `'\''`: close, an escaped
+/// quote, open again.
+pub(crate) fn sh(word: &str) -> String {
     let plain = !word.is_empty()
         && word.chars().all(|c| {
             c.is_ascii_alphanumeric() || matches!(c, '_' | '@' | '%' | '+' | '=' | ':' | ',' | '.' | '/' | '-')
@@ -21,9 +39,9 @@ pub fn sh(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
 
-/// A TOML basic string. Literal strings (`'…'`) would be simpler but cannot
-/// hold a single quote, and a shell-quoted command is made of them.
-pub fn toml_basic(text: &str) -> String {
+/// A TOML basic string. The command in it needs no escaping today — its path is
+/// plain — but a TOML value is spelled whole or not at all.
+pub(crate) fn toml_basic(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
@@ -87,5 +105,30 @@ mod tests {
         assert_eq!(toml_basic("'/my dir/x' codex Stop"), "\"'/my dir/x' codex Stop\"");
         assert_eq!(toml_basic("a\"b\\c"), "\"a\\\"b\\\\c\"");
         assert_eq!(toml_basic("bell\u{7}"), "\"bell\\u0007\"");
+    }
+
+    #[test]
+    fn a_plain_path_is_absolute_and_asks_nothing_of_any_shell() {
+        for path in ["/run/user/1000/molf/molf-hook", "/var/folders/x_y/T/molf.1/molf-hook", "/nix/store/a-b+c/bin"] {
+            assert!(plain_path(path), "{path}");
+        }
+        for path in [
+            "",
+            "molf-hook",
+            "~/molf-hook",
+            "/my dir/molf-hook",
+            "/it's/molf-hook",
+            "/a\\b",
+            "/a%b",
+            "/a@b",
+            "/a=b",
+            "/a*b",
+            "/a$b",
+            "/a#b",
+            "/a{b,c}",
+            "/ü",
+        ] {
+            assert!(!plain_path(path), "{path}");
+        }
     }
 }

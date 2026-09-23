@@ -14,9 +14,15 @@
 //! passes the same key gets theirs, because a later flag wins.
 //!
 //! **How the hook is spelled.** As a shell string: Codex runs it with
-//! `$SHELL -lc <command>`, the user's login shell, not `/bin/sh`. So the path
-//! is quoted for a shell, then the command for TOML, then the whole `-c` value
-//! for the shim's own `/bin/sh` (see `quote`). There is no exec form.
+//! `$SHELL -lc <command>`, the user's login shell, not `/bin/sh`. There is no
+//! exec form, and no quoting that fish, a POSIX shell and nushell all read
+//! alike, so the hook's path goes in unquoted and must not need quoting: an
+//! absolute path of plain characters, which the runtime directory is
+//! everywhere molf has run (`/run/user/<uid>/molf`, macOS's `$TMPDIR`). Any
+//! other path and the adapter is not installed, rather than handing the
+//! user's shell something it may read as another command. The command is then
+//! spelled for TOML, and the whole `-c` value for the shim's own `/bin/sh`
+//! (see `quote`).
 //!
 //! **Trust.** A hook that does not come from managed configuration does not
 //! run until the user has reviewed it: Codex shows "Hooks need review" when it
@@ -66,7 +72,7 @@ use serde_json::Value;
 use crate::{
     Signal,
     adapter::{Injection, prompt, text, utf8},
-    quote::{sh, toml_basic},
+    quote::{plain_path, toml_basic},
     version::Version,
 };
 
@@ -96,8 +102,15 @@ const EVENTS: &[(&str, bool)] = &[
 ];
 
 pub(crate) fn prepare(hook: &Path) -> std::io::Result<Injection> {
+    let hook = utf8(hook)?;
+    if !plain_path(hook) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("the hook path {hook:?} would need quoting, and Codex hands it to the user's $SHELL"),
+        ));
+    }
     Ok(Injection {
-        words: overrides(utf8(hook)?),
+        words: overrides(hook),
         stand_aside: &[],
     })
 }
@@ -125,7 +138,7 @@ fn overrides(hook: &str) -> Vec<String> {
     EVENTS
         .iter()
         .flat_map(|&(event, wants_payload)| {
-            let mut command = format!("{} codex {event}", sh(hook));
+            let mut command = format!("{hook} codex {event}");
             if !wants_payload {
                 command.push_str(" -");
             }
@@ -161,15 +174,68 @@ mod tests {
     }
 
     #[test]
-    fn a_hard_path_is_quoted_for_the_shell_and_then_for_toml() {
-        let words = overrides("/opt/my apps/it's \"molf\"/molf-hook");
-        let stop = words.iter().find(|word| word.starts_with("hooks.Stop=")).unwrap();
-        // Shell: '/opt/my apps/it'\''s "molf"/molf-hook' — then TOML escapes
-        // the backslash and the double quotes of that.
-        assert_eq!(
-            stop,
-            r#"hooks.Stop=[{hooks=[{type="command",command="'/opt/my apps/it'\\''s \"molf\"/molf-hook' codex Stop -",timeout=5}]}]"#
-        );
+    fn a_path_that_needs_quoting_is_refused() {
+        for hook in ["/opt/my apps/molf-hook", "/opt/it's/molf-hook", "relative/molf-hook"] {
+            let refused = prepare(Path::new(hook)).err().expect(hook);
+            assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
+        }
+        assert!(prepare(Path::new("/run/user/1000/molf/molf-hook")).is_ok());
+    }
+
+    /// The command of every hook, as Codex hands it to `$SHELL -c`. The path
+    /// is plain, so the TOML string holds it unescaped.
+    fn commands(hook: &str) -> Vec<String> {
+        overrides(hook)
+            .iter()
+            .filter_map(|word| {
+                let start = word.find("command=\"")? + "command=\"".len();
+                let end = word[start..].find('"')? + start;
+                Some(word[start..end].to_string())
+            })
+            .collect()
+    }
+
+    /// Every shell on this machine that a user might have as `$SHELL` reads
+    /// the command as the same argv. fish is the one that reads quotes its
+    /// own way; when it is absent here, `plain_path` is what stands in for it.
+    #[test]
+    fn every_shell_present_runs_the_hook_with_the_same_words() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let hook = dir.path().join("molf-hook");
+        let hook = hook.to_str().unwrap();
+        assert!(plain_path(hook), "the temporary directory itself is not plain: {hook}");
+        let out = dir.path().join("argv");
+        std::fs::write(hook, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\n", out.display())).unwrap();
+        std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let commands = commands(hook);
+        assert_eq!(commands.len(), EVENTS.len());
+        let mut tried = Vec::new();
+        for shell in ["sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "elvish"] {
+            // Present or not: a shell that cannot even run `true` is not here.
+            let present = std::process::Command::new(shell)
+                .args(["-c", "true"])
+                .output()
+                .is_ok_and(|output| output.status.success());
+            if !present {
+                continue;
+            }
+            tried.push(shell);
+            for (text, &(event, wants_payload)) in commands.iter().zip(EVENTS) {
+                let _ = std::fs::remove_file(&out);
+                let status =
+                    crate::busy::output_once_the_file_is_free(std::process::Command::new(shell).args(["-c", text]))
+                        .status;
+                assert!(status.success(), "{shell}: {event}");
+                let mut expected = format!("codex\n{event}\n");
+                if !wants_payload {
+                    expected.push_str("-\n");
+                }
+                assert_eq!(std::fs::read_to_string(&out).unwrap(), expected, "{shell}: {event}");
+            }
+        }
+        assert!(tried.contains(&"sh"), "{tried:?}");
     }
 
     #[test]

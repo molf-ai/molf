@@ -11,48 +11,33 @@ use molf_settings::paths::Dirs;
 
 use crate::hub::Hub;
 
-pub struct Adapters {
-    pub env: Vec<(String, String)>,
-    socket: std::path::PathBuf,
-}
-
 /// A failure here is not fatal: sessions start without the shim, and an agent
-/// in them is known only by its process — `unknown`, honestly (P35).
-pub fn install(dirs: &Dirs) -> Adapters {
+/// in them is known only by its process — `unknown`, honestly (P35). What
+/// became of each adapter is logged once its CLI's version is known.
+pub fn install(dirs: &Dirs) {
     let hook_bin = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("molf-hook")))
         .unwrap_or_else(|| "molf-hook".into());
-    let env = match molf_agents::install(&dirs.shim_dir(), &dirs.runtime, &hook_bin) {
-        Ok(installed) => {
-            for adapter in &installed.adapters {
-                eprintln!(
-                    "agent adapter {}: version {} supported={}",
-                    adapter.name,
-                    adapter.version.as_deref().unwrap_or("not found"),
-                    adapter.supported
-                );
-            }
-            installed.env
-        }
-        Err(error) => {
-            eprintln!("agent adapters not installed: {error}");
-            Vec::new()
-        }
-    };
-    Adapters { env, socket: dirs.hooks_socket() }
+    let installed = molf_agents::install(&dirs.shim_dir(), &dirs.runtime, &hook_bin, |reports| {
+        reports.iter().for_each(|report| eprintln!("{report}"));
+    });
+    if let Err(error) = installed {
+        eprintln!("agent adapters not installed: {error}");
+    }
 }
 
-pub fn listen(hub: &Arc<Hub>, adapters: Adapters) {
+/// Listens for hooks until the daemon leaves; the hub keeps the listener and
+/// shuts it down on its way out, which also removes the socket.
+pub fn listen(hub: &Arc<Hub>) {
     let weak = Arc::downgrade(hub);
-    let result = molf_agents::listen(&adapters.socket, move |event| {
+    let listening = molf_agents::listen(&hub.dirs.hooks_socket(), move |event| {
         if let Some(hub) = weak.upgrade() {
             hub.agent_event(event);
         }
     });
-    match result {
-        // Lives as long as the daemon does.
-        Ok(handle) => std::mem::forget(handle),
+    match listening {
+        Ok(handle) => *hub.hooks.lock().unwrap() = Some(handle),
         Err(error) => eprintln!("agent hooks not listening: {error}"),
     }
 }

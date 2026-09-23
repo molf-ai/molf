@@ -28,8 +28,6 @@ pub struct Launcher {
     shell_dir: PathBuf,
     shim_dir: PathBuf,
     hooks_socket: PathBuf,
-    /// Settings files the agent adapters wrote, by variable name (DM15).
-    agent_env: Vec<(String, String)>,
     installed: bool,
 }
 
@@ -43,14 +41,8 @@ impl Launcher {
             shell_dir,
             shim_dir: dirs.shim_dir(),
             hooks_socket: dirs.hooks_socket(),
-            agent_env: Vec::new(),
             installed,
         }
-    }
-
-    pub fn with_agent_env(mut self, env: Vec<(String, String)>) -> Self {
-        self.agent_env = env;
-        self
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -84,7 +76,6 @@ impl Launcher {
             ("MOLF_INCARNATION".to_string(), incarnation.to_string()),
             ("MOLF_SOCKET".to_string(), self.hooks_socket.to_string_lossy().into_owned()),
         ];
-        env.extend(self.agent_env.iter().cloned());
         let path = std::env::var("PATH").unwrap_or_default();
         env.push(("PATH".to_string(), format!("{}:{path}", self.shim_dir.display())));
 

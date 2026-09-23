@@ -13,7 +13,10 @@ use std::{
         fd::AsRawFd,
         unix::net::{UnixListener, UnixStream},
     },
-    sync::{Arc, mpsc::channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, channel},
+    },
     time::{Duration, Instant},
 };
 
@@ -28,7 +31,7 @@ use crate::{
     entry::{Entry, Watcher},
     hub::{Hub, Outbox},
 };
-use molf_platform::wake::{self, Ready};
+use molf_platform::wake::{self, Ready, WakeReader};
 
 /// What this build actually serves (PR5). A client uses the intersection.
 pub const SERVED: &[&str] = molf_proto::CAPABILITIES;
@@ -82,12 +85,50 @@ impl Attachment {
 
 pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
     for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
+        let stream = match stream {
+            Ok(stream) => stream,
+            Err(error) => {
+                // Out of descriptors, `accept` fails at once and keeps
+                // failing; retried without a pause it is a core spinning at
+                // full speed until some connection ends.
+                eprintln!("accept failed: {error}");
+                std::thread::sleep(ACCEPT_BACKOFF);
+                continue;
+            }
+        };
+        let (waker, wake_reader) = match wake::pair() {
+            Ok(pair) => pair,
+            Err(error) => {
+                eprintln!("connection refused: {error}");
+                continue;
+            }
+        };
+        let (sender, receiver) = channel::<ServerMessage>();
+        let outbox = Outbox::new(sender, Arc::new(waker));
+        // Counted here, before the handshake and before the thread: the idle
+        // check counts clients under the same lock, and a connection it did
+        // not count could be talking to a daemon that has decided to leave
+        // (DM3).
+        let client = hub.add_client(outbox.clone());
         let hub = hub.clone();
         std::thread::Builder::new()
             .name("connection".into())
             .spawn(move || {
-                if let Err(error) = connection(stream, &hub)
+                let mut connection = Connection {
+                    hub: hub.clone(),
+                    client,
+                    outbox,
+                    attachments: HashMap::new(),
+                    scroll_allowed: false,
+                    links_allowed: false,
+                    cells_allowed: false,
+                };
+                let result = connection.run(stream, receiver, wake_reader);
+                for (_, attachment) in connection.attachments.drain() {
+                    attachment.entry.remove_watcher(client);
+                }
+                hub.remove_client(client);
+                if let Err(error) = result
                     && !matches!(error, ProtocolError::Closed)
                 {
                     // The kind of failure, never what was in the frames (DM3).
@@ -97,6 +138,9 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
             .expect("connection thread");
     }
 }
+
+/// How long `serve` waits after a failed `accept` before the next one.
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
 /// Picks the encoding out of the WebSocket handshake (PR2). A peer speaking a
 /// protocol this build cannot read is refused by the handshake itself, before
@@ -136,44 +180,34 @@ impl tungstenite::handshake::server::Callback for Negotiate {
     }
 }
 
-fn connection(stream: UnixStream, hub: &Arc<Hub>) -> Result<(), ProtocolError> {
-    let chosen = Arc::new(std::sync::Mutex::new(None));
-    let socket = tungstenite::accept_hdr(stream, Negotiate { chosen: chosen.clone() })
-        .map_err(|e| ProtocolError::Handshake(e.to_string()))?;
-    let encoding = chosen.lock().unwrap().expect("set by the handshake callback");
-    let mut framed = Framed::new(socket, encoding);
-    framed.get_mut().set_read_timeout(Some(READ_SLICE)).map_err(|e| ProtocolError::Io(e.to_string()))?;
-    let fd = framed.get_mut().as_raw_fd();
+impl Connection {
+    fn run(
+        &mut self,
+        stream: UnixStream,
+        receiver: Receiver<ServerMessage>,
+        mut wake_reader: WakeReader,
+    ) -> Result<(), ProtocolError> {
+        let chosen = Arc::new(std::sync::Mutex::new(None));
+        let socket = tungstenite::accept_hdr(stream, Negotiate { chosen: chosen.clone() })
+            .map_err(|e| ProtocolError::Handshake(e.to_string()))?;
+        let encoding = chosen.lock().unwrap().expect("set by the handshake callback");
+        let mut framed = Framed::new(socket, encoding);
+        framed.get_mut().set_read_timeout(Some(READ_SLICE)).map_err(|e| ProtocolError::Io(e.to_string()))?;
+        let fd = framed.get_mut().as_raw_fd();
+        let waker = self.outbox.waker();
 
-    let (waker, mut wake_reader) = wake::pair().map_err(|e| ProtocolError::Io(e.to_string()))?;
-    let waker = Arc::new(waker);
-    let (sender, receiver) = channel::<ServerMessage>();
-    let outbox = Outbox::new(sender, waker.clone());
-    let client = hub.add_client(outbox.clone());
-
-    let mut connection = Connection {
-        hub: hub.clone(),
-        client,
-        outbox,
-        attachments: HashMap::new(),
-        scroll_allowed: false,
-        links_allowed: false,
-        cells_allowed: false,
-    };
-
-    let result = (|| {
         framed.send(&ServerMessage::Hello(ServerHello {
             protocol: molf_proto::PROTOCOL,
             daemon_version: env!("CARGO_PKG_VERSION").to_string(),
             capabilities: SERVED.iter().map(|s| s.to_string()).collect(),
-            run: hub.run.clone(),
-            uptime_secs: hub.started.elapsed().as_secs(),
+            run: self.hub.run.clone(),
+            uptime_secs: self.hub.started.elapsed().as_secs(),
         }))?;
         loop {
             // Everything the socket has for us.
             loop {
                 match framed.recv::<ClientMessage>() {
-                    Ok(Some(message)) => connection.handle(message),
+                    Ok(Some(message)) => self.handle(message),
                     Ok(None) => {}
                     Err(ProtocolError::WouldBlock) => break,
                     // A frame that does not decode is refused, and the
@@ -185,23 +219,15 @@ fn connection(stream: UnixStream, hub: &Arc<Hub>) -> Result<(), ProtocolError> {
             // Replies and updates queued by anybody, in the order queued.
             while let Ok(message) = receiver.try_recv() {
                 framed.send(&message)?;
-                connection.outbox.delivered();
+                self.outbox.delivered();
             }
-            let next_due = connection.push_screens(&mut framed)?;
+            let next_due = self.push_screens(&mut framed)?;
             match wake_reader.wait(fd, &waker, next_due).map_err(|e| ProtocolError::Io(e.to_string()))? {
                 Ready::Socket | Ready::Woken | Ready::Timeout => {}
             }
         }
-    })();
-
-    for (_, attachment) in connection.attachments.drain() {
-        attachment.entry.remove_watcher(client);
     }
-    hub.remove_client(client);
-    result
-}
 
-impl Connection {
     /// Screens that moved since this connection last sent one, no faster than
     /// the client asked. Returns how long until a held-back screen is due.
     fn push_screens(&mut self, framed: &mut Framed<UnixStream>) -> Result<Option<Duration>, ProtocolError> {
@@ -378,16 +404,20 @@ impl Connection {
                 entry.dirty.store(true, std::sync::atomic::Ordering::Release);
                 hub.request_pump();
             })),
-            Call::Scroll { session, to } => ok(self.interactive(session).map(|attachment| {
-                let Some(scroll) = convert::scroll(to) else { return };
-                if let Some(live) = attachment.entry.live() {
-                    live.scroll(scroll);
-                }
-                attachment.entry.dirty.store(true, std::sync::atomic::Ordering::Release);
-                // Rendered right here rather than on the next frame: this is
-                // the one call a person makes with their hand on a wheel.
-                attachment.entry.render();
-            })),
+            // A place in the history a newer client invented: said, not
+            // silently taken as done.
+            Call::Scroll { session, to } => match convert::scroll(to) {
+                None => CallResult::Error(CallError::new(ErrorCode::Unsupported)),
+                Some(scroll) => ok(self.interactive(session).map(|attachment| {
+                    if let Some(live) = attachment.entry.live() {
+                        live.scroll(scroll);
+                    }
+                    attachment.entry.dirty.store(true, std::sync::atomic::Ordering::Release);
+                    // Rendered right here rather than on the next frame: this
+                    // is the one call a person makes with their hand on a wheel.
+                    attachment.entry.render();
+                })),
+            },
             Call::Search { session, incarnation, query, query_revision, direction } => {
                 match self.checked(session, incarnation) {
                     Err(error) => CallResult::Error(error),

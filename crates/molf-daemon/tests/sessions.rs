@@ -21,6 +21,10 @@ fn a_call_nobody_has_heard_of_is_answered_unsupported() {
     let daemon = start();
     let peer = connect(&daemon);
     assert_eq!(peer.error(Call::Unknown).code, ErrorCode::Unsupported);
+    // A known call naming a place in the history this daemon has not heard of.
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    peer.attach(session.id);
+    assert_eq!(peer.error(Call::Scroll { session: session.id, to: ScrollTo::Unknown }).code, ErrorCode::Unsupported);
 }
 
 #[test]

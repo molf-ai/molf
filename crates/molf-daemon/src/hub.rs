@@ -544,10 +544,13 @@ impl Hub {
             session.kill();
         }
         let mut state = self.state.lock().unwrap();
-        state.sessions.remove(&id);
-        state.order.retain(|other| *other != id);
-        Self::broadcast(&state, Update::SessionRemoved { session: id });
-        self.save(&state);
+        // The process may have ended on its own in the meantime, and its
+        // exit has then already removed the session and said so.
+        if state.sessions.remove(&id).is_some() {
+            state.order.retain(|other| *other != id);
+            Self::broadcast(&state, Update::SessionRemoved { session: id });
+            self.save(&state);
+        }
         drop(state);
         entry.wake_watchers();
         self.consider_idle_exit();
@@ -1103,10 +1106,29 @@ impl Hub {
         if let Some(hooks) = hooks {
             hooks.shutdown();
         }
+        self.drain_outboxes();
         eprintln!("molf daemon leaving");
         (self.exit.lock().unwrap())();
     }
+
+    /// Gives every connection the chance to write what is queued for it —
+    /// above all `ShuttingDown`, without which a window takes the end for a
+    /// crash and starts a new daemon (PR7). Bounded: a client that stopped
+    /// reading must not keep the daemon.
+    fn drain_outboxes(&self) {
+        let deadline = Instant::now() + DRAIN_WAIT;
+        while Instant::now() < deadline {
+            let queued = self.state.lock().unwrap().clients.values().any(|client| client.outbox.stats().0 > 0);
+            if !queued {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
+
+/// How long leaving waits for connections to write what is queued for them.
+const DRAIN_WAIT: Duration = Duration::from_secs(1);
 
 fn return_changed(before: &Option<AgentInfo>, after: &Option<AgentInfo>, name_before: &Option<String>, name_after: &Option<String>) -> bool {
     before != after || name_before != name_after

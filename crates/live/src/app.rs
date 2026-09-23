@@ -396,6 +396,31 @@ impl App {
         xa11y::Rect { x: bounds.x + x - root.x, y: bounds.y + y - root.y, ..bounds }
     }
 
+    /// The screen rectangle of the one element `selector` matches inside
+    /// window `number`.
+    pub fn locate(&self, number: u32, selector: &str) -> xa11y::Rect {
+        let windows = self.x_windows();
+        let title = if windows.len() == 1 { "molf".to_string() } else { format!("molf — {number}") };
+        let element = self.one(&format!("{} {selector}", crate::named(role::WINDOW, &title)));
+        let bounds = element.data().bounds.unwrap_or_else(|| panic!("{selector:?} has no bounds. The tree:\n{}", self.dump()));
+        self.on_screen(number, bounds)
+    }
+
+    /// A left-button drag as a hand makes one: press, eight steps, release.
+    /// The steps are what GPUI needs to see a drag begin (it waits for the
+    /// pointer to travel) and to follow it across windows.
+    pub fn drag(&self, from: (i32, i32), to: (i32, i32)) {
+        self.x.move_to(from.0, from.1);
+        self.x.button_down(1);
+        const STEPS: i32 = 8;
+        for step in 1..=STEPS {
+            let x = from.0 + (to.0 - from.0) * step / STEPS;
+            let y = from.1 + (to.1 - from.1) * step / STEPS;
+            self.x.move_to(x, y);
+        }
+        self.x.button_up(1);
+    }
+
     /// The names of the elements a selector matches now.
     pub fn names(&self, selector: &str) -> Vec<String> {
         self.all(selector).iter().filter_map(|e| e.data().name.clone()).collect()

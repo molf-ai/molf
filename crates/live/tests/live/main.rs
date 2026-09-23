@@ -2,3 +2,4 @@
 
 mod restore;
 mod smoke;
+mod tearoff;

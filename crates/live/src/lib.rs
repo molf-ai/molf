@@ -43,13 +43,21 @@ pub const SOON: Duration = Duration::from_secs(8);
 /// Polls `probe` until it has an answer, or panics with `what` after
 /// `within`. The only way a test waits: no sleeps, and every wait has a
 /// deadline and says what it waited for.
-pub fn wait_until<T>(what: &str, within: Duration, mut probe: impl FnMut() -> Option<T>) -> T {
+pub fn wait_until<T>(what: &str, within: Duration, probe: impl FnMut() -> Option<T>) -> T {
+    poll(within, probe).unwrap_or_else(|| panic!("waited {within:?} for {what}"))
+}
+
+/// The same, with the deadline an answer rather than a failure: for the
+/// rare step that is retried.
+pub fn poll<T>(within: Duration, mut probe: impl FnMut() -> Option<T>) -> Option<T> {
     let started = Instant::now();
     loop {
         if let Some(found) = probe() {
-            return found;
+            return Some(found);
         }
-        assert!(started.elapsed() < within, "waited {within:?} for {what}");
+        if started.elapsed() >= within {
+            return None;
+        }
         thread::sleep(POLL);
     }
 }

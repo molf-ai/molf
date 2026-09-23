@@ -428,8 +428,11 @@ impl Element for TerminalElement {
             let line = snapshot.rows.get(at.row as usize);
             let text = line.map(|line| RowText::new(line));
             let index = text.as_ref().and_then(|text| text.index_at_col(at.col));
-            let wide = index.and_then(|i| text.as_ref().map(|t| t.cells[i].width)).unwrap_or(1);
-            let cell_bounds = cell(at.col, at.row, wide);
+            // The whole cell under it: a cursor on the second column of a wide
+            // character covers the character, not the column after it.
+            let (col, wide) =
+                index.and_then(|i| text.as_ref().map(|t| (t.cells[i].col, t.cells[i].width))).unwrap_or((at.col, 1));
+            let cell_bounds = cell(col, at.row, wide);
             let bounds = match shape {
                 CursorShape::Block => cell_bounds,
                 CursorShape::Bar => Bounds::new(cell_bounds.origin, size(px(2.), metrics.line_height)),

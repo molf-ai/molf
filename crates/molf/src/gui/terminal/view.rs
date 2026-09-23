@@ -162,6 +162,15 @@ fn wire_button(button: MouseButton) -> Option<WireButton> {
     }
 }
 
+/// Whole steps out of travel that arrives in fractions; the rest is kept for
+/// the next event. Zero travel is zero steps, in either direction.
+fn take_whole(debt: &mut f32, travel: f32) -> i32 {
+    *debt += travel;
+    let whole = debt.trunc();
+    *debt -= whole;
+    whole as i32
+}
+
 impl TerminalView {
     pub fn new(info: SessionInfo, look: TerminalLook, cx: &mut Context<Self>) -> Self {
         Self {
@@ -516,7 +525,7 @@ impl TerminalView {
     /// `terminal.confirm_multiline_paste` it asks first (T5). The address is
     /// taken now: switching tabs while the question is open does not
     /// redirect it, and a shell that was replaced meanwhile refuses it.
-    pub fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if text.is_empty() || !self.running() {
             return;
         }
@@ -714,27 +723,22 @@ impl TerminalView {
             ScrollDelta::Pixels(delta) => (f32::from(delta.y) / line_height, f32::from(delta.y) / line_height),
         };
         if self.for_program(event.modifiers.shift) {
-            self.wheel_debt += notches;
-            let whole = self.wheel_debt.trunc();
-            self.wheel_debt -= whole;
+            let whole = take_whole(&mut self.wheel_debt, notches);
             // Up is positive here, and WheelUp for the program.
-            let button = if whole > 0.0 { WireButton::WheelUp } else { WireButton::WheelDown };
-            for _ in 0..whole.abs() as u32 {
+            let button = if whole > 0 { WireButton::WheelUp } else { WireButton::WheelDown };
+            for _ in 0..whole.unsigned_abs() {
                 self.report_mouse(MouseKind::Press, button, &event.modifiers, event.position, cx);
             }
             return;
         }
-        self.scroll_debt += rows;
-        let whole = self.scroll_debt.trunc();
-        if whole == 0.0 {
-            return;
+        let whole = take_whole(&mut self.scroll_debt, rows);
+        if whole != 0 {
+            // Wheel up is positive; up in history is negative rows.
+            self.scroll_to(ScrollTo::By { rows: -whole }, cx);
         }
-        self.scroll_debt -= whole;
-        // Wheel up is positive; up in history is negative rows.
-        self.scroll_to(ScrollTo::By { rows: -(whole as i32) }, cx);
     }
 
-    pub fn scroll_to(&mut self, to: ScrollTo, cx: &mut Context<Self>) {
+    fn scroll_to(&mut self, to: ScrollTo, cx: &mut Context<Self>) {
         if let Some(client) = self.client(cx).filter(|_| self.connected) {
             client.request_with(Call::Scroll { session: self.session, to }, drop);
         }
@@ -1179,5 +1183,31 @@ impl Render for TerminalView {
                         }),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A trackpad reports a row in slivers, and a sideways swipe reports no
+    /// rows at all: the slivers add up, and nothing is nothing — it used to
+    /// reach a program as a wheel-down per event.
+    #[test]
+    fn travel_in_fractions_becomes_whole_steps_and_none_is_none() {
+        let mut debt = 0.0;
+        assert_eq!(take_whole(&mut debt, 0.0), 0);
+        assert_eq!(take_whole(&mut debt, 0.4), 0);
+        assert_eq!(take_whole(&mut debt, 0.4), 0);
+        assert_eq!(take_whole(&mut debt, 0.4), 1, "three slivers are a row");
+        assert_eq!(take_whole(&mut debt, -0.2), 0);
+        assert_eq!(take_whole(&mut debt, -2.5), -2);
+    }
+
+    #[test]
+    fn only_the_three_buttons_of_a_mouse_are_buttons() {
+        assert_eq!(wire_button(MouseButton::Left), Some(WireButton::Left));
+        assert_eq!(wire_button(MouseButton::Right), Some(WireButton::Right));
+        assert_eq!(wire_button(MouseButton::Navigate(gpui::NavigationDirection::Back)), None);
     }
 }

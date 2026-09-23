@@ -300,7 +300,7 @@ impl Hub {
                     let meta = entry.meta.lock().unwrap();
                     SessionState {
                         id: entry.id.0,
-                        cwd: meta.cwd.clone(),
+                        cwd: WirePath::new(meta.cwd.clone()),
                         user_name: meta.user_name.clone(),
                         prompt_name: meta.prompt_name.clone(),
                         cols: meta.cols,
@@ -346,7 +346,7 @@ impl Hub {
                     Meta {
                         user_name: saved.user_name,
                         prompt_name: saved.prompt_name,
-                        cwd: saved.cwd,
+                        cwd: saved.cwd.into(),
                         cols: saved.cols,
                         rows: saved.rows,
                         // Said, not hidden: whatever was on this screen

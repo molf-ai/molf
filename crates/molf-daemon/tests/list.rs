@@ -153,6 +153,33 @@ fn a_restored_session_whose_folder_is_gone_waits_for_another() {
     );
 }
 
+/// A11: a folder whose name is not UTF-8 is written down byte for byte: it
+/// neither costs every other session its state nor comes back as a folder
+/// that does not exist.
+#[test]
+fn a_folder_that_is_not_utf8_survives_a_new_daemon() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let daemon = start();
+    let peer = connect(&daemon);
+    let temp = tempfile::tempdir().unwrap();
+    let odd = temp.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    std::fs::create_dir(&odd).unwrap();
+    let odd = std::fs::canonicalize(odd).unwrap();
+    let plain = folder(temp.path(), "plain");
+    let first = peer.spawn_program(&odd, Some("/bin/sh"), &[]);
+    let second = peer.spawn_program(&plain, Some("/bin/sh"), &[]);
+    daemon.hub.flush();
+    drop(peer);
+
+    let next = start_in(daemon.into_temp());
+    let peer = connect(&next);
+    let restored = sessions(&peer);
+    assert_eq!(restored.iter().map(|s| s.id).collect::<Vec<_>>(), vec![first.id, second.id]);
+    assert_eq!(restored[0].cwd, WirePath::new(&odd));
+    assert!(restored[0].lifecycle.is_running(), "{:?}", restored[0].lifecycle);
+}
+
 fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();

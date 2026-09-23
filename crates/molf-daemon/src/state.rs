@@ -1,9 +1,8 @@
 //! What the daemon keeps on disk: metadata of the sessions (DM12). Never a
 //! screen, never scrollback, never a pid, never an agent's live status (D62).
 
-use std::path::PathBuf;
-
 use molf_platform::persist::Versioned;
+use molf_proto::WirePath;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -22,7 +21,10 @@ impl Versioned for DaemonState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionState {
     pub id: u64,
-    pub cwd: PathBuf,
+    /// A folder name need not be UTF-8. One that is not must neither fail
+    /// the whole file, taking every session's state with it, nor be written
+    /// lossily and come back naming a folder that does not exist (A11).
+    pub cwd: WirePath,
     #[serde(default)]
     pub user_name: Option<String>,
     /// A display name derived from a prompt, not the prompt.

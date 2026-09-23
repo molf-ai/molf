@@ -28,7 +28,7 @@ use molf_platform::{
     Dirs,
     persist::{self, Loaded, Versioned, Writer},
 };
-use molf_proto::{Call, CallResult, DaemonProblem, Encoding, SessionId, SessionInfo, Spawn, Update, WirePath};
+use molf_proto::{Call, CallResult, DaemonProblem, RefusedReason, Encoding, SessionId, SessionInfo, Spawn, Update, WirePath};
 use molf_settings::{
     ApplyError, Edit, GuiSettings, Problem, Store,
     gui::{Bell, Mode},
@@ -923,23 +923,21 @@ impl Shell {
         // The seat first (A4): of two window processes started at the same
         // moment, one keeps the windows and the other hands its request over
         // and leaves.
-        self.request(Call::RegisterGui, |shell, result, cx| shell.on_registered(matches!(result, CallResult::Ok), cx));
+        self.request(Call::RegisterGui, |shell, result, cx| shell.on_registered(result, cx));
     }
 
-    fn on_registered(&mut self, seated: bool, cx: &mut Context<Self>) {
-        if !seated {
-            if self.launch.restored {
-                // Lost the seat while away: another window process has it
-                // now, and this one would no longer hear of anything.
-                self.line.state = LinkState::SeatTaken;
-                cx.notify();
-            } else {
-                let request = Call::OpenWindow { request_id: request_id(), cwd: self.launch.cwd.clone().map(WirePath::new) };
-                // Whatever comes back, this process is done: a lost answer
-                // is not asked again.
-                self.request(request, |_, _, cx| cx.quit());
+    fn on_registered(&mut self, result: CallResult, cx: &mut Context<Self>) {
+        match result {
+            CallResult::Ok => {}
+            // Only the daemon's own refusal means another process holds the
+            // seat. Any other failure is the line itself going down, and its
+            // `Closed` — before or after this answer — brings the reconnect;
+            // reading it as a lost seat would stop the reconnecting for good.
+            CallResult::Error(error) if error.reason() != Some(RefusedReason::GuiAlreadyRegistered) => {
+                eprintln!("daemon: the seat was not taken: {error:?}");
+                return;
             }
-            return;
+            _ => return self.on_seat_taken(cx),
         }
         // Answered in order with the updates: nothing that follows the
         // snapshot is taken in before it.
@@ -953,6 +951,20 @@ impl Shell {
             shell.show_first_window(cx);
             cx.notify();
         });
+    }
+
+    fn on_seat_taken(&mut self, cx: &mut Context<Self>) {
+        if self.launch.restored {
+            // Lost the seat while away: another window process has it now,
+            // and this one would no longer hear of anything.
+            self.line.state = LinkState::SeatTaken;
+            cx.notify();
+        } else {
+            let request = Call::OpenWindow { request_id: request_id(), cwd: self.launch.cwd.clone().map(WirePath::new) };
+            // Whatever comes back, this process is done: a lost answer is
+            // not asked again.
+            self.request(request, |_, _, cx| cx.quit());
+        }
     }
 
     /// A consistent picture of the daemon, and from here on only what follows

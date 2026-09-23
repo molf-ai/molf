@@ -114,11 +114,21 @@ impl Backend for Daemon {
                     molf_client::connect(&dirs.socket(), encoding, &name, capabilities)
                 };
                 let events = sender.clone();
+                // The connection's thread starts inside `Client::start` and
+                // may hear the socket close before `Connected` is sent from
+                // here. A `Closed` ahead of its `Connected` would leave the
+                // window holding a dead client as if it were the live one:
+                // the thread's news waits at this gate until `Connected` is
+                // out.
+                let gate = Arc::new(Mutex::new(()));
+                let held = gate.lock().unwrap();
+                let reader_gate = gate.clone();
                 let started = connection.and_then(|(framed, hello)| {
                     Client::start(
                         framed,
                         hello,
                         Box::new(move |event| {
+                            let _order = reader_gate.lock().unwrap();
                             let _ = events.unbounded_send(match event {
                                 Event::Update(update) => LinkEvent::Update(update),
                                 Event::Closed { intended } => LinkEvent::Closed { intended },
@@ -133,6 +143,7 @@ impl Backend for Daemon {
                     }
                     Err(error) => LinkEvent::Failed(error.to_string()),
                 });
+                drop(held);
             })
             .expect("connect thread");
     }

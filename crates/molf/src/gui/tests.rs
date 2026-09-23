@@ -30,6 +30,8 @@ struct StandIn {
     events: RefCell<Option<UnboundedSender<LinkEvent>>>,
     sessions: RefCell<Vec<SessionInfo>>,
     next: RefCell<u64>,
+    /// What `RegisterGui` is answered with, when not the seat.
+    register: RefCell<Option<CallResult>>,
 }
 
 impl StandIn {
@@ -37,6 +39,7 @@ impl StandIn {
         let mut sessions = self.sessions.borrow_mut();
         let changed = |info: &SessionInfo| vec![Update::SessionChanged { session: info.clone() }];
         match call {
+            Call::RegisterGui => (self.register.borrow().clone().unwrap_or(CallResult::Ok), Vec::new()),
             Call::SubscribeSessions => (CallResult::Sessions { sessions: sessions.clone() }, Vec::new()),
             Call::Spawn(spawn) => {
                 let mut next = self.next.borrow_mut();
@@ -117,6 +120,11 @@ impl Backend for Daemon {
 /// one window: the first opened by the start itself (W12), the rest as
 /// `NewTerminal` opens them.
 fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
+    start_with(cx, sessions, Daemon::default())
+}
+
+/// [`start`] against a stand-in the test keeps a handle to.
+fn start_with(cx: &mut TestAppContext, sessions: u64, daemon: Daemon) -> AnyWindowHandle {
     let temp = tempfile::tempdir().unwrap();
     let dirs = molf_platform::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
     cx.update(|cx| {
@@ -125,7 +133,7 @@ fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
         crate::themes::init(cx);
         cx.set_global(super::connection::Connection::default());
         molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
-        Shell::start_for_tests(dirs, Box::new(Daemon::default()), PathBuf::from("/"), cx);
+        Shell::start_for_tests(dirs, Box::new(daemon), PathBuf::from("/"), cx);
     });
     cx.run_until_parked();
     cx.update(|cx| {
@@ -756,4 +764,42 @@ fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
     assert_eq!(problems(cx), vec![not_written]);
     say(cx, Vec::new());
     assert!(problems(cx).is_empty());
+}
+
+/// Sends the stand-in's line a lost connection and a new one, the second
+/// answered at `RegisterGui` with `register`.
+fn reconnect_answered(cx: &mut TestAppContext, daemon: &Daemon, register: CallResult) {
+    *daemon.0.register.borrow_mut() = Some(register);
+    let events = daemon.0.events.borrow().clone().expect("connected");
+    let _ = events.unbounded_send(LinkEvent::Closed { intended: false });
+    let _ = events.unbounded_send(LinkEvent::Connected(None));
+    cx.run_until_parked();
+}
+
+fn link_state(cx: &mut TestAppContext) -> shell::LinkState {
+    cx.update(|cx| shell::shell(cx).read(cx).link_state().clone())
+}
+
+/// A registration that failed because the line went down is not a lost seat:
+/// the window keeps reconnecting, and the next connection takes the seat.
+#[gpui::test]
+fn a_line_lost_while_registering_is_reconnected(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    start_with(cx, 1, daemon.clone());
+    reconnect_answered(cx, &daemon, CallResult::Error(molf_proto::CallError::failed("connection closed")));
+    assert_eq!(link_state(cx), shell::LinkState::Reconnecting);
+
+    *daemon.0.register.borrow_mut() = None;
+    cx.executor().advance_clock(super::link::RECONNECT_AFTER);
+    cx.run_until_parked();
+    assert_eq!(link_state(cx), shell::LinkState::Connected);
+}
+
+#[gpui::test]
+fn a_seat_held_by_another_window_process_is_said(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    start_with(cx, 1, daemon.clone());
+    let refused = molf_proto::CallError::refused(molf_proto::RefusedReason::GuiAlreadyRegistered);
+    reconnect_answered(cx, &daemon, CallResult::Error(refused));
+    assert_eq!(link_state(cx), shell::LinkState::SeatTaken);
 }

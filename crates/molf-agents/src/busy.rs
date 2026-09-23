@@ -9,7 +9,7 @@
 
 use std::process::{Command, Output};
 
-pub fn output_once_the_file_is_free(command: &mut Command) -> Output {
+pub(crate) fn output_once_the_file_is_free(command: &mut Command) -> Output {
     loop {
         match command.output() {
             // Busy for a shell that was asked to run it…

@@ -321,6 +321,28 @@ fn closing_one_of_two_windows_hides_its_tabs(cx: &mut TestAppContext) {
     assert_eq!(sessions, 2, "and its session lives on");
 }
 
+/// Two clicks on the close button of a window that is closing: the second
+/// finds the window gone, and that is not the last window being closed.
+#[gpui::test]
+fn closing_a_window_twice_does_not_quit(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-n");
+    cx.run_until_parked();
+    let torn = model(cx).windows()[1].id;
+    cx.update(|cx| {
+        super::window::WindowView::request_close(torn, cx);
+        super::window::WindowView::request_close(torn, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(model(cx).windows().len(), 1);
+    assert!(!cx.update(|cx| shell::shell(cx).read(cx).quitting()), "one window is left, and it stays");
+    // The last one does quit.
+    let last = model(cx).windows()[0].id;
+    cx.update(|cx| super::window::WindowView::request_close(last, cx));
+    cx.run_until_parked();
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
+}
+
 /// Acceptance 8: the last tab of the only window hidden — the window stays,
 /// empty, and keyboard focus is not left on a hidden terminal.
 #[gpui::test]

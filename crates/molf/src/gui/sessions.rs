@@ -356,9 +356,11 @@ impl SessionList {
                 let to = this.drop_index.take().unwrap_or(index);
                 shell::shell(cx).update(cx, |shell, _| shell.drag = None);
                 shell::later(cx, move |shell, cx| {
+                    // A session that ended while it was dragged has no place
+                    // to move from, and nothing to ask the daemon.
+                    let Some(from) = shell.sessions.iter().position(|s| s.id == session) else { return };
                     // `to` counts the row being moved; the daemon's index is
                     // after it is taken out.
-                    let from = shell.sessions.iter().position(|s| s.id == session).unwrap_or(0);
                     let index = if to > from { to - 1 } else { to };
                     shell.reorder(session, index, cx);
                 });

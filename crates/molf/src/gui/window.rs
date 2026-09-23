@@ -154,10 +154,12 @@ impl WindowView {
 
     /// The window's close button. The model decides: another window alive —
     /// this one's tabs are hidden and reconcile closes it; the last one — the
-    /// window process ends with the layout kept (W9).
+    /// window process ends with the layout kept (W9). A window already gone
+    /// is no reason to quit: a second click on a closing window's button
+    /// arrives after the first has closed it.
     pub fn request_close(id: WindowId, cx: &mut App) {
         shell::later(cx, move |shell, cx| {
-            if shell.apply(cx, |ws| ws.close_window(id)).is_err() {
+            if let Err(molf_layout::Error::LastWindow) = shell.apply(cx, |ws| ws.close_window(id)) {
                 shell.quit(cx);
             }
         });

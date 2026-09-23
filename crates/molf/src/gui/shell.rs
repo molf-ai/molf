@@ -822,6 +822,12 @@ impl Shell {
         cx.notify();
     }
 
+    /// Whether the window process is on its way out.
+    #[cfg(test)]
+    pub fn quitting(&self) -> bool {
+        self.quitting
+    }
+
     /// The window process ends: the layout is written down, the daemon and
     /// its sessions live on (W9).
     pub fn quit(&mut self, cx: &mut Context<Self>) {

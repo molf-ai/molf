@@ -412,10 +412,7 @@ impl Workspace {
         let mut group = Group::new(gid);
         group.insert(tab, None);
         let share = w.list_share.clamp(0.05, 0.9);
-        let old = std::mem::replace(&mut w.root, Node::Group(Group::new(GroupId(0))));
-        let (list, rest) = (Child { node: Node::Group(group), ratio: share }, Child { node: old, ratio: 1.0 - share });
-        let children = if side.is_after() { vec![rest, list] } else { vec![list, rest] };
-        w.root = Node::Split(Split { id: sid, axis: side.axis(), children });
+        w.root.wrap(sid, side.axis(), Node::Group(group), share, side.is_after());
         w.root.normalize();
     }
 
@@ -749,7 +746,7 @@ impl Workspace {
                 let mut new = Group::new(gid);
                 new.insert(tab, None);
                 let w = self.window_mut(window).expect("found");
-                w.root.insert_beside(group, side, new, sid);
+                w.root.insert_beside(group, side, new, sid).expect("validated: the group is in this window");
                 w.root.normalize();
                 w.active_group = gid;
                 self.active_window = window;

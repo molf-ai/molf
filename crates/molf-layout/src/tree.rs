@@ -226,44 +226,47 @@ impl Node {
 
     /// Put `new` beside the group `target`, on `side`. A split along the
     /// same axis takes it as one more child, halving the target's share; any
-    /// other place wraps the target in a new split of two halves.
-    pub(crate) fn insert_beside(&mut self, target: GroupId, side: Side, new: Group, id: SplitId) {
-        let mut new = Some(new);
-        self.insert_beside_inner(target, side, &mut new, id);
-        debug_assert!(new.is_none(), "the target group is in this tree");
-    }
-
-    fn insert_beside_inner(&mut self, target: GroupId, side: Side, new: &mut Option<Group>, id: SplitId) -> bool {
+    /// other place wraps the target in a new split of two halves. With no
+    /// such group in this tree, `new` comes back.
+    pub(crate) fn insert_beside(&mut self, target: GroupId, side: Side, new: Group, id: SplitId) -> Result<(), Group> {
         match self {
             Node::Group(g) if g.id == target => {
-                let old = std::mem::replace(self, Node::Group(Group::new(GroupId(0))));
-                let fresh = Node::Group(new.take().expect("inserted once"));
-                let (first, second) = if side.is_after() { (old, fresh) } else { (fresh, old) };
-                *self = Node::Split(Split {
-                    id,
-                    axis: side.axis(),
-                    children: vec![Child { node: first, ratio: 0.5 }, Child { node: second, ratio: 0.5 }],
-                });
-                true
+                self.wrap(id, side.axis(), Node::Group(new), 0.5, side.is_after());
+                Ok(())
             }
-            Node::Group(_) => false,
+            Node::Group(_) => Err(new),
             Node::Split(s) => {
-                for i in 0..s.children.len() {
-                    let is_target = matches!(&s.children[i].node, Node::Group(g) if g.id == target);
-                    if is_target && s.axis == side.axis() {
-                        let half = s.children[i].ratio / 2.0;
-                        s.children[i].ratio = half;
-                        let at = if side.is_after() { i + 1 } else { i };
-                        s.children.insert(at, Child { node: Node::Group(new.take().expect("inserted once")), ratio: half });
-                        return true;
-                    }
-                    if s.children[i].node.insert_beside_inner(target, side, new, id) {
-                        return true;
+                let is_target = |c: &Child| matches!(&c.node, Node::Group(g) if g.id == target);
+                if s.axis == side.axis()
+                    && let Some(i) = s.children.iter().position(is_target)
+                {
+                    let half = s.children[i].ratio / 2.0;
+                    s.children[i].ratio = half;
+                    let at = if side.is_after() { i + 1 } else { i };
+                    s.children.insert(at, Child { node: Node::Group(new), ratio: half });
+                    return Ok(());
+                }
+                let mut new = new;
+                for child in &mut s.children {
+                    match child.node.insert_beside(target, side, new, id) {
+                        Ok(()) => return Ok(()),
+                        Err(back) => new = back,
                     }
                 }
-                false
+                Err(new)
             }
         }
+    }
+
+    /// Wrap this node in a new split of two: `fresh` goes after it or before
+    /// it and takes `share` of the extent. The split is put in this node's
+    /// place first and the node moved into it after, so that no placeholder
+    /// node ever stands in the tree.
+    pub(crate) fn wrap(&mut self, id: SplitId, axis: Axis, fresh: Node, share: f32, after: bool) {
+        let mut old = Node::Split(Split { id, axis, children: vec![Child { node: fresh, ratio: share }] });
+        std::mem::swap(self, &mut old);
+        let Node::Split(split) = self else { unreachable!("a split was just put here") };
+        split.children.insert(if after { 0 } else { 1 }, Child { node: old, ratio: 1.0 - share });
     }
 
     /// Take the group out of the tree. Its share goes to the sibling that

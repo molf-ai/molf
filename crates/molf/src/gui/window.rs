@@ -8,10 +8,10 @@ use gpui::{
     AnyElement, App, Context, DragMoveEvent, FocusHandle, Focusable, MouseButton, MouseUpEvent, Pixels, Point, Role,
     SharedString, Subscription, Window, div, prelude::*, px, relative,
 };
-use gpui_component::{ActiveTheme as _, Root, h_flex};
+use gpui_component::{ActiveTheme as _, IconName, Root, Sizable as _, h_flex, menu::ContextMenuExt as _};
 use molf_settings::gui::Side as SidebarSide;
 use molf_keymap::actions::{appearance, daemon as daemon_actions, keymap as keymap_actions, settings as settings_actions, workspace as ws_actions};
-use molf_layout::{Axis, GroupId, Node, Place, Side, SplitId, TabId, WindowId, Zone, drop_zone};
+use molf_layout::{Axis, Content, GroupId, Node, Place, Side, SplitId, TabId, WindowId, Zone, drop_zone};
 
 use super::{
     control::control_with_id,
@@ -19,10 +19,6 @@ use super::{
     shell::{self, Dragged, LinkState, Shell},
 };
 use crate::t;
-
-/// The session list's edge, being dragged to a new width (W10).
-#[derive(Clone, Copy)]
-struct SidebarDrag;
 
 /// A border between two children of a split, being dragged.
 #[derive(Clone, Copy)]
@@ -141,6 +137,22 @@ impl WindowView {
         self.seen_revision = None;
         self.focused = None;
         self.to_terminal = true;
+        // With the list itself the active tab, "the terminal" is the one last
+        // looked at in this window.
+        self.act(cx, |shell, id, cx| {
+            let on_list = shell.model.selected_tab(id).and_then(|t| shell.model.tab(t)).is_some_and(|t| t.is_list());
+            if !on_list {
+                return;
+            }
+            let last = shell
+                .recent
+                .iter()
+                .filter_map(|s| shell.model.tab_of(molf_layout::SessionId(s.0)))
+                .find(|tab| shell.model.find_tab(*tab).is_some_and(|(w, _)| w == id));
+            if let Some(tab) = last {
+                shell.apply(cx, |ws| ws.select(tab)).ok();
+            }
+        });
         cx.notify();
     }
 
@@ -192,7 +204,7 @@ impl WindowView {
 
     fn register_actions(&self, root: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         root.on_action(cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| {
-            this.new_terminal(|w| Place::Group { group: w.active_group(), index: None }, cx)
+            this.new_terminal(|w| Place::Window(w.id), cx)
         }))
         .on_action(cx.listener(|this, _: &ws_actions::SplitRight, _, cx| {
             this.new_terminal(|w| Place::Edge { group: w.active_group(), side: Side::Right }, cx)
@@ -253,26 +265,28 @@ impl WindowView {
             this.with_model(cx, move |ws, id| drop(ws.move_to_pane(id, dir)))
         }))
         .on_action(cx.listener(|this, _: &ws_actions::ToggleSidebar, _, cx| {
-            this.with_model(cx, |ws, id| {
-                if let Some(mut sidebar) = ws.window(id).map(|w| w.sidebar) {
-                    sidebar.visible = !sidebar.visible;
-                    let _ = ws.set_sidebar(id, sidebar);
-                }
+            this.act(cx, |shell, id, cx| {
+                let side = shell.list_side();
+                shell
+                    .apply(cx, |ws| match ws.window(id).and_then(|w| w.list_tab()) {
+                        Some(_) => ws.hide_list(id),
+                        None => ws.show_list(id, side).map(drop),
+                    })
+                    .ok();
             })
         }))
-        .on_action(cx.listener(|this, _: &ws_actions::FocusSidebar, window, cx| {
-            // Into the list, opening it if it is folded (W10, S2).
-            let id = this.id;
-            let hidden = shell::shell(cx).read(cx).model.window(id).is_some_and(|w| !w.sidebar.visible);
-            if hidden {
-                this.with_model(cx, |ws, id| {
-                    if let Some(mut sidebar) = ws.window(id).map(|w| w.sidebar) {
-                        sidebar.visible = true;
-                        let _ = ws.set_sidebar(id, sidebar);
-                    }
-                });
-            }
-            this.list.update(cx, |list, cx| list.focus_list(window, cx));
+        .on_action(cx.listener(|this, _: &ws_actions::FocusSidebar, _, cx| {
+            // Into the list, showing it if it is hidden (W10, S2): its group
+            // becomes the active one, and the keyboard follows the model there.
+            this.act(cx, |shell, id, cx| {
+                let side = shell.list_side();
+                shell
+                    .apply(cx, |ws| {
+                        let tab = ws.show_list(id, side)?;
+                        ws.select(tab)
+                    })
+                    .ok();
+            })
         }))
         .on_action(cx.listener(|this, _: &ws_actions::CommandPalette, window, cx| {
             super::palette::open(this.id, this.root_focus.clone(), window, cx)
@@ -334,6 +348,13 @@ impl WindowView {
     /// Released outside this window, which is what the root covers (W7):
     /// over another of our windows the tab joins its active group; anywhere
     /// else it becomes a window of its own at that spot.
+    ///
+    /// Which window is under the pointer is asked of the compositor, not
+    /// worked out from window bounds: on Wayland every window's origin reads
+    /// (0, 0), and on X11 the arithmetic cannot see a stranger's window lying
+    /// on top. The compositor tells a window the pointer entered it only once
+    /// the button is up (the press grabbed the pointer), so the answer comes a
+    /// moment after the release.
     fn drop_outside(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.end_drag(cx) else { return };
         let area = window.viewport_size();
@@ -346,14 +367,27 @@ impl WindowView {
         let size = window.bounds().size;
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         let here = self.id;
-        shell::later(cx, move |shell, cx| {
-            let place = match window_under(shell, x, y, here, cx) {
-                Some(other) => Place::Window(other),
-                // The tab's strip lands under the cursor.
-                None => Place::NewWindow { bounds: Some(molf_layout::Bounds { x: x - 60.0, y: y - 15.0, width, height }) },
-            };
-            shell.place(drag, place, cx);
-        });
+        cx.spawn(async move |_, cx| {
+            let mut target = None;
+            for _ in 0..HOVER_CHECKS {
+                cx.background_executor().timer(HOVER_CHECK_EVERY).await;
+                target = cx.update(|cx| hovered_window(here, cx));
+                if target.is_some() {
+                    break;
+                }
+            }
+            cx.update(|cx| {
+                shell::later(cx, move |shell, cx| {
+                    let place = match target {
+                        Some(other) => Place::Window(other),
+                        // The tab's strip lands under the cursor.
+                        None => Place::NewWindow { bounds: Some(molf_layout::Bounds { x: x - 60.0, y: y - 15.0, width, height }) },
+                    };
+                    shell.place(drag, place, cx);
+                })
+            });
+        })
+        .detach();
     }
 
     fn drop_on_group(&mut self, group: GroupId, drag: &Dragged, cx: &mut Context<Self>) {
@@ -471,6 +505,9 @@ impl WindowView {
         let gid = group.id;
         let shell = shell::shell(cx);
         let theme = cx.theme().clone();
+        // The other windows a tab here can be sent to (P16 in the archive).
+        let targets: Vec<(u32, WindowId)> =
+            shell.read(cx).model.windows().iter().filter(|w| w.id != self.id).map(|w| (w.number, w.id)).collect();
         let strip = div()
             .id(("strip", gid.0))
             .debug_selector(move || format!("strip-{}", gid.0))
@@ -487,11 +524,14 @@ impl WindowView {
             .children(group.tabs().iter().enumerate().map(|(i, tab)| {
                 let selected = group.selected_index() == i;
                 let tab_id = tab.id;
-                let session = shell.read(cx).session(molf_proto::SessionId(tab.session.0));
-                let label: SharedString = session.map(|s| s.name.clone()).unwrap_or_default().into();
+                let session = tab.session().and_then(|s| shell.read(cx).session(molf_proto::SessionId(s.0)));
+                let label: SharedString = match tab.content {
+                    Content::SessionList => t!("sessions-title").into(),
+                    Content::Session(_) => session.map(|s| s.name.clone()).unwrap_or_default().into(),
+                };
                 // The agent's dot on the tab as in the list (W4, S8).
                 let dot = session.and_then(|s| super::sessions::agent_dot(s, &theme));
-                let bell = shell.read(cx).view(tab.session).is_some_and(|v| v.read(cx).bell);
+                let bell = tab.session().and_then(|s| shell.read(cx).view(s)).is_some_and(|v| v.read(cx).bell);
                 let ghost = label.clone();
                 control_with_id(("tab", tab_id.0), Role::Tab, label.clone())
                     .debug_selector(move || format!("tab-{}", tab_id.0))
@@ -515,11 +555,11 @@ impl WindowView {
                     .child(
                         control_with_id(("close", tab_id.0), Role::Button, t!("tab-close"))
                             .debug_selector(move || format!("close-{}", tab_id.0))
-                            .px_1()
+                            .p(px(2.))
                             .rounded(px(3.))
                             .text_color(theme.muted_foreground)
                             .hover(|s| s.bg(theme.secondary_hover))
-                            .child("×")
+                            .child(gpui_component::Icon::new(IconName::Close).xsmall())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.with_model(cx, move |ws, _| drop(ws.close_tab(tab_id)));
@@ -540,13 +580,45 @@ impl WindowView {
                         cx.stop_propagation();
                         this.drop_on_strip(gid, Some(i), drag, cx)
                     }))
-            }));
+                    .context_menu({
+                        let targets = targets.clone();
+                        move |menu, _, _| {
+                            use gpui_component::menu::PopupMenuItem;
+                            let mut menu = menu;
+                            for (number, target) in targets.iter().copied() {
+                                menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(move |_, _, cx| {
+                                    shell::later(cx, move |shell, cx| drop(shell.apply(cx, |ws| ws.move_tab(tab_id, Place::Window(target)))))
+                                }));
+                            }
+                            menu.item(PopupMenuItem::new(t!("tab-close")).on_click(move |_, _, cx| {
+                                shell::later(cx, move |shell, cx| drop(shell.apply(cx, |ws| ws.close_tab(tab_id))))
+                            }))
+                        }
+                    })
+            }))
+            // `+` above the list is a new terminal, as `NewTerminal` from
+            // here (S2): it goes beside the list, not into its group.
+            .when(group.tabs().iter().any(|t| t.is_list()), |strip| {
+                use gpui_component::button::{Button, ButtonVariants as _};
+                strip.child(div().flex_1()).child(
+                    div().h_full().flex().items_center().px_1().child(
+                        Button::new(("new-terminal", gid.0))
+                            .icon(IconName::Plus)
+                            .ghost()
+                            .xsmall()
+                            .tooltip_with_action(t!("sessions-new-terminal"), &ws_actions::NewTerminal, None)
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::NewTerminal), cx)),
+                    ),
+                )
+            });
 
-        let content = group
-            .selected()
-            .and_then(|tab| shell.read(cx).view(tab.session).cloned())
-            .map(|view| view.into_any_element())
-            .unwrap_or_else(|| div().into_any_element());
+        let content = match group.selected().map(|tab| tab.content) {
+            Some(Content::SessionList) => div().size_full().bg(theme.sidebar).child(self.list.clone()).into_any_element(),
+            Some(Content::Session(session)) => {
+                shell.read(cx).view(session).cloned().map(|view| view.into_any_element()).unwrap_or_else(|| div().into_any_element())
+            }
+            None => div().into_any_element(),
+        };
         let zone = self.hover.filter(|(g, _)| *g == gid).map(|(_, z)| z);
         let overlay = theme.drop_target;
         let body = div()
@@ -604,8 +676,12 @@ impl WindowView {
                     });
                 })
         });
-        let menu = Button::new("appearance-menu").label(SharedString::from(t!("appearance-menu"))).ghost().xsmall().dropdown_menu(
-            move |menu, window, cx| {
+        let menu = Button::new("appearance-menu")
+            .icon(IconName::Palette)
+            .ghost()
+            .xsmall()
+            .tooltip(t!("appearance-menu"))
+            .dropdown_menu(move |menu, window, cx| {
                 use molf_settings::gui::Mode;
                 let mut menu = menu.submenu(t!("appearance-mode"), window, cx, move |sub, _, _| {
                     sub.menu_with_check(t!("cmd-appearance-select-mode-system"), mode == Mode::System, Box::new(appearance::SelectModeSystem))
@@ -622,22 +698,64 @@ impl WindowView {
                         Box::new(appearance::SelectTheme { name: name.to_string() }),
                     );
                 }
-                menu
-            },
-        );
+                menu.scrollable(true).max_h(px(520.))
+            });
+        // The list has no key of its own to show it (W11), so without this
+        // button a window whose list is folded — every moved-out window (W8)
+        // — gives no hint that there is one.
+        let side = shell.settings.settings().sidebar.side;
+        let toggle = Button::new("toggle-sidebar")
+            .icon(match side {
+                SidebarSide::Left => IconName::PanelLeft,
+                SidebarSide::Right => IconName::PanelRight,
+            })
+            .ghost()
+            .xsmall()
+            .tooltip_with_action(t!("cmd-workspace-toggle-sidebar"), &ws_actions::ToggleSidebar, None)
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::ToggleSidebar), cx));
+        let (first, last) = match side {
+            SidebarSide::Left => (Some(toggle), None),
+            SidebarSide::Right => (None, Some(toggle)),
+        };
+        // With two windows or more each says which it is, as the list does.
+        let badge_number = (shell.model.windows().len() > 1).then(|| shell.model.window(self.id).map(|w| w.number)).flatten();
+        let window_badge = badge_number.map(|n| {
+            div()
+                .flex_none()
+                .px(px(6.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(theme.border)
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(SharedString::from(t!("session-in-window", n = n)))
+        });
+        // A window with one terminal puts it back where it came from (W22).
+        let reattach = shell.model.reattach_target(self.id).map(|_| {
+            Button::new("reattach")
+                .icon(IconName::ArrowLeft)
+                .ghost()
+                .xsmall()
+                .tooltip_with_action(t!("window-reattach"), &ws_actions::DetachTab, None)
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::DetachTab), cx))
+        });
         h_flex()
             .w_full()
             .h(px(28.))
             .flex_none()
             .px_2()
             .gap_2()
-            .justify_end()
             .items_center()
             .bg(theme.title_bar)
             .border_b_1()
             .border_color(theme.title_bar_border)
+            .children(first)
+            .children(window_badge)
+            .child(div().flex_1())
+            .children(reattach)
             .children(badge)
             .child(menu)
+            .children(last)
             .into_any_element()
     }
 
@@ -665,17 +783,18 @@ impl WindowView {
     }
 }
 
-/// Which of our windows is under a point on the screen, other than `except`.
-/// Arithmetic over window bounds: it cannot know that someone else's window
-/// lies on top, and GPUI offers no system hit test.
-fn window_under(shell: &Shell, x: f32, y: f32, except: WindowId, cx: &mut App) -> Option<WindowId> {
-    shell.model.windows().iter().filter(|w| w.id != except).find_map(|w| {
-        let handle = shell.handle(w.id)?;
-        let b = handle.update(cx, |_, window, _| window.bounds()).ok()?;
-        let (bx, by) = (f32::from(b.origin.x), f32::from(b.origin.y));
-        let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
-        (x >= bx && x < bx + bw && y >= by && y < by + bh).then_some(w.id)
-    })
+/// How long a drop outside the window waits to hear which of our windows
+/// the pointer entered: the enter follows the release within a round trip to
+/// the compositor; nothing heard by then means no window of ours is there.
+const HOVER_CHECKS: u32 = 10;
+const HOVER_CHECK_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// The one of our windows, other than `except`, that the pointer is over.
+fn hovered_window(except: WindowId, cx: &mut App) -> Option<WindowId> {
+    let shell = shell::shell(cx);
+    let candidates: Vec<(WindowId, gpui::AnyWindowHandle)> =
+        shell.read(cx).model.windows().iter().filter(|w| w.id != except).filter_map(|w| Some((w.id, shell.read(cx).handle(w.id)?))).collect();
+    candidates.into_iter().find_map(|(id, handle)| handle.update(cx, |_, window, _| window.is_window_hovered()).ok()?.then_some(id))
 }
 
 /// The part of a group a drop would take, tinted.
@@ -707,20 +826,33 @@ impl Render for WindowView {
 
         // The keyboard follows the model: when the selected tab of the active
         // group changes, it gets the focus — unless a drag holds it.
-        let target = model.active().selected().map(|t| (t.id, t.session));
+        let target = model.active().selected().map(|t| (t.id, t.content));
         let dragging = shell_entity.read(cx).drag.is_some();
         let revision = shell_entity.read(cx).layout_revision;
         if !dragging && (self.seen_revision != Some(revision) || target.map(|t| t.0) != self.focused) {
             self.seen_revision = Some(revision);
+            // Another tab came to the front — a new terminal, one shown from
+            // the list: the keyboard goes to it even from the list.
+            let another = target.map(|t| t.0) != self.focused;
             self.focused = target.map(|t| t.0);
 
-            let list_open = model.sidebar.visible;
-            match target.and_then(|(_, session)| shell_entity.read(cx).view(session).cloned()) {
+            let list_open = model.list_tab().is_some();
+            let view = target.and_then(|(_, content)| match content {
+                Content::Session(session) => shell_entity.read(cx).view(session).cloned(),
+                Content::SessionList => None,
+            });
+            match view {
+                // The list is the selected tab of the active group: it takes
+                // the keyboard, as a terminal would.
+                None if matches!(target, Some((_, Content::SessionList))) => {
+                    let list = self.list.clone();
+                    window.defer(cx, move |window, cx| list.update(cx, |list, cx| list.focus_list(window, cx)));
+                }
                 Some(view) => {
                     // The list keeps the keyboard it was given — news from
                     // the daemon does not take it away — unless the person
-                    // asked to go to the terminal.
-                    if self.to_terminal || !self.list.read(cx).has_focus(window, cx) {
+                    // asked to go to the terminal or brought another tab up.
+                    if self.to_terminal || another || !self.list.read(cx).has_focus(window, cx) {
                         window.focus(&view.focus_handle(cx), cx)
                     }
                 }
@@ -756,52 +888,12 @@ impl Render for WindowView {
                 this.end_drag(cx);
             }));
         let root = self.register_actions(root, cx);
-        let sidebar = model.sidebar;
-        let side = shell_entity.read(cx).settings.settings().sidebar.side;
-        let layout = div().flex_1().min_w_0().h_full().flex().child(self.node(model.root(), model.active_group(), window, cx));
-        let id = self.id;
-        // The list's edge toward the layout moves its width (W10).
-        let edge = div()
-            .id("sidebar-edge")
-            .w(px(BORDER))
-            .h_full()
-            .flex_none()
-            .bg(theme.sidebar_border)
-            .cursor_col_resize()
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_drag(SidebarDrag, |_, _, _, cx| cx.new(|_| Nothing));
-        let panel = div()
-            .w(px(sidebar.width))
-            .h_full()
-            .flex_none()
-            .bg(theme.sidebar)
-            .child(self.list.clone());
         let body = div()
             .id("body")
             .flex_1()
             .min_h_0()
             .flex()
-            .flex_row()
-            .on_drag_move(cx.listener(move |_, event: &DragMoveEvent<SidebarDrag>, _, cx| {
-                let x = event.event.position.x - event.bounds.origin.x;
-                let width = match side {
-                    SidebarSide::Left => f32::from(x),
-                    SidebarSide::Right => f32::from(event.bounds.size.width - x),
-                }
-                .clamp(120.0, 600.0);
-                shell::later(cx, move |shell, cx| {
-                    if let Some(mut sidebar) = shell.model.window(id).map(|w| w.sidebar) {
-                        sidebar.width = width;
-                        let _ = shell.apply(cx, |ws| ws.set_sidebar(id, sidebar));
-                    }
-                });
-            }))
-;
-        let body = match (sidebar.visible, side) {
-            (true, SidebarSide::Left) => body.child(panel).child(edge).child(layout),
-            (true, SidebarSide::Right) => body.child(layout).child(edge).child(panel),
-            (false, _) => body.child(layout),
-        };
+            .child(div().flex_1().min_w_0().h_full().flex().child(self.node(model.root(), model.active_group(), window, cx)));
         root.child(top_bar)
             .children(status)
             .child(body)

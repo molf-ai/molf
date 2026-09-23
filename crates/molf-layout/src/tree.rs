@@ -6,14 +6,40 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Axis, GroupId, Origin, Rect, SessionId, Side, SplitId, TabId};
 
+/// What a tab shows: a terminal session, or the session list of its window.
+/// The list is a tab like any other so that it goes wherever a tab goes — an
+/// edge, a split, a window of its own — and terminals go beside it and into
+/// its group. A side panel outside the tree could do none of that (D84).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Content {
+    Session(SessionId),
+    SessionList,
+}
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Tab {
     pub id: TabId,
-    pub session: SessionId,
+    #[serde(flatten)]
+    pub content: Content,
     /// Not written down: a tab restored from disk has nowhere it was
     /// "taken from" that still means anything.
     #[serde(skip)]
     pub(crate) origin: Option<Origin>,
+}
+
+impl Tab {
+    /// The session this tab shows; `None` for the session list.
+    pub fn session(&self) -> Option<SessionId> {
+        match self.content {
+            Content::Session(session) => Some(session),
+            Content::SessionList => None,
+        }
+    }
+
+    pub fn is_list(&self) -> bool {
+        self.content == Content::SessionList
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -38,6 +64,12 @@ impl Group {
 
     pub fn selected_index(&self) -> usize {
         self.selected
+    }
+
+    /// Only the session list: a terminal opened "here" goes beside such a
+    /// group, not into it.
+    pub fn only_list(&self) -> bool {
+        !self.tabs.is_empty() && self.tabs.iter().all(Tab::is_list)
     }
 
     /// Insert at `index`, or after the selected tab, and select it.

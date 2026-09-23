@@ -144,6 +144,16 @@ pub fn later(cx: &mut App, f: impl FnOnce(&mut Shell, &mut Context<Shell>) + 'st
     });
 }
 
+/// A folder as a person reads it: under the home folder, from `~`.
+pub fn short_path(path: &str) -> String {
+    let home = home_dir();
+    match std::path::Path::new(path).strip_prefix(&home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.to_string(),
+    }
+}
+
 pub fn home_dir() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
@@ -336,13 +346,15 @@ impl Shell {
             cx.open_with_system(&path);
             return;
         };
-        let Some(group) = self.model.window(window).map(|w| w.active_group()) else { return };
+        if self.model.window(window).is_none() {
+            return;
+        }
         let folder = path.parent().map(PathBuf::from).unwrap_or_else(home_dir);
         let _ = std::fs::create_dir_all(&folder);
         // The editor may be a command with arguments of its own; the shell
         // takes it apart the way the person wrote it.
         let command = format!("{editor} {}", shell_quote(&path.display().to_string()));
-        self.spawn_program(folder, "/bin/sh".into(), vec!["-c".into(), command], Place::Group { group, index: None }, cx);
+        self.spawn_program(folder, "/bin/sh".into(), vec!["-c".into(), command], Place::Window(window), cx);
     }
 
     /// A window process with no daemon behind it and `sessions` made-up
@@ -383,10 +395,11 @@ impl Shell {
         });
         cx.set_global(GlobalShell(shell.clone()));
         shell.update(cx, |shell, cx| {
+            let window = shell.model.windows()[0].id;
             for _ in 0..sessions {
-                let group = shell.model.windows()[0].active_group();
-                shell.spawn_at(home_dir(), Place::Group { group, index: None }, cx);
+                shell.spawn_at(home_dir(), Place::Window(window), cx);
             }
+            let _ = shell.model.show_list(window, shell.list_side());
             shell.after_layout_change(cx);
         });
         shell
@@ -449,7 +462,7 @@ impl Shell {
         self.model
             .selected_tab(window)
             .and_then(|tab| self.model.tab(tab))
-            .is_some_and(|tab| tab.session == layout_id(session))
+            .is_some_and(|tab| tab.session() == Some(layout_id(session)))
     }
 
     /// Looked at for real: on view in the window that has the desktop's focus
@@ -523,7 +536,7 @@ impl Shell {
         self.layout_revision += 1;
         // The session on view is the most recent one (S6).
         let window = self.model.active_window();
-        if let Some(session) = self.model.selected_tab(window).and_then(|t| self.model.tab(t)).map(|t| wire_id(t.session)) {
+        if let Some(session) = self.model.selected_tab(window).and_then(|t| self.model.tab(t)).and_then(|t| t.session()).map(wire_id) {
             self.recent.retain(|s| *s != session);
             self.recent.insert(0, session);
         }
@@ -552,6 +565,14 @@ impl Shell {
         }
     }
 
+    /// The edge the session list goes to when it is shown (`sidebar.side`).
+    pub fn list_side(&self) -> molf_layout::Side {
+        match self.settings.settings().sidebar.side {
+            molf_settings::gui::Side::Left => molf_layout::Side::Left,
+            molf_settings::gui::Side::Right => molf_layout::Side::Right,
+        }
+    }
+
     /// The window a session's tab is in, or `None` when it is hidden.
     pub fn window_of_session(&self, session: SessionId) -> Option<molf_layout::WindowId> {
         let tab = self.model.tab_of(layout_id(session))?;
@@ -564,7 +585,8 @@ impl Shell {
         self.model
             .selected_tab(window)
             .and_then(|tab| self.model.tab(tab))
-            .and_then(|tab| self.session(wire_id(tab.session)))
+            .and_then(|tab| tab.session())
+            .and_then(|session| self.session(wire_id(session)))
             .map(|info| info.cwd.as_path().to_path_buf())
             .filter(|dir| dir.is_dir())
             .unwrap_or_else(home_dir)
@@ -938,13 +960,17 @@ impl Shell {
             }
             None => true,
         };
-        for tab in self.model.windows().iter().flat_map(|w| w.tabs()).map(|t| t.session).collect::<Vec<_>>() {
+        for tab in self.model.sessions() {
             self.ensure_view(wire_id(tab), cx);
         }
         self.after_layout_change(cx);
         if fresh {
-            let group = self.model.windows()[0].active_group();
-            self.spawn_at(self.start_dir.clone(), Place::Group { group, index: None }, cx);
+            // The first window shows its session list; the moved-out ones
+            // start without (W8).
+            let window = self.model.windows()[0].id;
+            let side = self.list_side();
+            self.apply(cx, |ws| ws.show_list(window, side)).ok();
+            self.spawn_at(self.start_dir.clone(), Place::Window(window), cx);
         }
         if let Some(dir) = self.launch_cwd.take() {
             self.spawn_at(dir, Place::NewWindow { bounds: None }, cx);

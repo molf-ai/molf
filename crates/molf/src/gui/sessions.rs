@@ -8,21 +8,19 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::DialogButtonProps,
-    h_flex,
     input::{Input, InputEvent, InputState},
     menu::{ContextMenuExt as _, PopupMenuItem},
     tooltip::Tooltip,
     v_flex,
 };
 use molf_keymap::actions::sessions::*;
-use molf_layout::Place;
 use molf_proto::{AgentState, SessionId, SessionInfo};
 
 use super::{
-    control::{control, control_with_id},
+    control::control_with_id,
     shell::{self, Dragged, Shell},
 };
 use crate::t;
@@ -79,7 +77,7 @@ impl Whereabouts {
             hidden: shown_in.is_none(),
             elsewhere: shown_in.filter(|w| *w != here).and_then(|w| shell.model.window(w)).map(|w| w.number),
             active: shown_in == Some(here)
-                && shell.model.selected_tab(here).and_then(|t| shell.model.tab(t)).is_some_and(|t| t.session.0 == session.0),
+                && shell.model.selected_tab(here).and_then(|t| shell.model.tab(t)).is_some_and(|t| t.session().is_some_and(|s| s.0 == session.0)),
         }
     }
 }
@@ -121,7 +119,7 @@ impl SessionList {
         let shell = shell.read(cx);
         let sessions: Vec<SessionId> = shell.sessions.iter().map(|s| s.id).collect();
         if self.cursor.is_none_or(|c| !sessions.contains(&c)) {
-            let active = shell.model.selected_tab(self.window).and_then(|t| shell.model.tab(t)).map(|t| SessionId(t.session.0));
+            let active = shell.model.selected_tab(self.window).and_then(|t| shell.model.tab(t)).and_then(|t| t.session()).map(|s| SessionId(s.0));
             self.cursor = active.filter(|s| sessions.contains(s)).or_else(|| sessions.first().copied());
         }
         window.focus(&self.focus, cx);
@@ -237,25 +235,73 @@ impl SessionList {
         let Whereabouts { hidden, elsewhere: other, active } = place;
         let at_cursor = focused && self.cursor == Some(id);
         let label: SharedString = info.name.clone().into();
-        let tooltip: SharedString = if info.title.is_empty() {
-            info.cwd.display().into()
-        } else {
-            format!("{}\n{}", info.cwd.display(), info.title).into()
-        };
+        let cwd = shell::short_path(&info.cwd.display());
+        // The folder is on the row itself; the tooltip adds the terminal's
+        // title, and only when it says something else — a shell's title is
+        // often its folder again.
+        let tooltip: Option<SharedString> = (!info.title.is_empty() && info.title != cwd).then(|| info.title.clone().into());
 
         let dot = agent_dot(info, &theme);
 
         let name: AnyElement = match self.editing.as_ref().filter(|e| e.session == id) {
             Some(editing) => Input::new(&editing.input).xsmall().appearance(false).into_any_element(),
-            None => div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.clone()).into_any_element(),
+            None => div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.clone()).into_any_element(),
         };
+        // Two lines: the name, and under it the folder (S1).
+        let text = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(1.))
+            .child(name)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(cwd.clone())),
+            );
 
-        // Stop sits where the dot is, on hover (S1).
+        // Where the session is when it is not here: another window, or none.
+        let where_label: Option<SharedString> = match (other, hidden) {
+            (Some(number), _) => Some(t!("session-in-window", n = number).into()),
+            (None, true) => Some(t!("session-not-open").into()),
+            _ => None,
+        };
+        // Pulled from the window that wants it (P16 in the archive): the
+        // session in another window comes here, into the active group.
+        let here = self.window;
+        let bring = other.map(|_| {
+            Button::new(("bring", id.0))
+                .icon(IconName::ArrowLeft)
+                .ghost()
+                .xsmall()
+                .invisible()
+                .group_hover("row", |s| s.visible())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(here), cx));
+                    this.to_terminal(cx);
+                }))
+        });
+        // Every other window but this one and the one the session is in.
+        let targets: Vec<(u32, molf_layout::WindowId)> = {
+            let shell = shell::shell(cx).read(cx);
+            let current = shell.window_of_session(id);
+            shell.model.windows().iter().filter(|w| w.id != here && Some(w.id) != current).map(|w| (w.number, w.id)).collect()
+        };
+        let foreign = hidden || other.is_some();
+
+        // A cross at the end of the row, on hover, as on a tab. It carries no
+        // tooltip of its own: the row's tooltip is already showing there, and
+        // two at once cover each other.
         let stop = Button::new(("stop", id.0))
-            .label("■")
+            .icon(IconName::Close)
             .ghost()
             .xsmall()
-            .tooltip(t!("session-stop"))
+            .invisible()
+            .group_hover("row", |s| s.visible())
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 this.stop(id, window, cx);
@@ -264,33 +310,30 @@ impl SessionList {
         let row = control_with_id(("session", id.0), Role::ListItem, label.clone())
             .debug_selector(move || format!("session-{}", id.0))
             .group("row")
-            .h(px(30.))
-            .px_2()
+            .h(px(42.))
+            .pl_2()
+            .pr_1()
             .gap_2()
             .flex()
             .items_center()
-            .rounded(px(4.))
+            .rounded(theme.radius)
             .text_sm()
             .hover(|s| s.bg(theme.list_hover))
             .when(active, |s| s.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
-            // Not open anywhere: dimmed, not gone (S1, W3).
-            .when(hidden, |s| s.opacity(0.55))
-            .when(at_cursor, |s| s.border_1().border_color(theme.ring))
+            // Open elsewhere or nowhere: dimmed, not gone (S1, W3, P15 in
+            // the archive). Every window has the same list; its own
+            // sessions stand out in it.
+            .when(hidden || other.is_some(), |s| s.opacity(0.6))
+            // The keyboard's row, the way the library's lists mark it.
+            .when(at_cursor && !active, |s| s.bg(theme.list_active))
+            .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
             .when(self.drop_index == Some(index), |s| s.border_t_2().border_color(theme.drop_target))
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .child(
-                div()
-                    .w(px(18.))
-                    .flex_none()
-                    .flex()
-                    .justify_center()
-                    .child(div().group_hover("row", |s| s.invisible()).children(dot))
-                    .child(div().absolute().invisible().group_hover("row", |s| s.visible()).child(stop)),
-            )
-            .child(name)
-            .when_some(other, |row, number| {
-                row.child(div().flex_none().text_xs().text_color(theme.muted_foreground).child(SharedString::from(t!("session-in-window", n = number))))
-            })
+            .when_some(tooltip, |row, tooltip| row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)))
+            .child(div().w(px(10.)).flex_none().flex().justify_center().children(dot))
+            .child(text)
+            .children(where_label.map(|label| div().flex_none().text_xs().text_color(theme.muted_foreground).child(label)))
+            .children(bring.map(|button| div().flex_none().debug_selector(move || format!("bring-{}", id.0)).child(button)))
+            .child(stop)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.cursor = Some(id);
                 if event.click_count() == 2 {
@@ -339,9 +382,21 @@ impl SessionList {
                 cx.notify();
             }))
             .context_menu(move |menu, _, _| {
-                menu.item(PopupMenuItem::new(t!("session-rename")).action(Box::new(Rename)))
+                let mut menu = menu
+                    .item(PopupMenuItem::new(t!("session-rename")).action(Box::new(Rename)))
                     .item(PopupMenuItem::new(t!("session-reset-name")).action(Box::new(ResetName)))
-                    .item(PopupMenuItem::new(t!("session-open-in-new-window")).action(Box::new(OpenInNewWindow)))
+                    .separator();
+                if foreign {
+                    menu = menu.item(PopupMenuItem::new(t!("session-bring-here")).on_click(move |_, _, cx| {
+                        shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(here), cx))
+                    }));
+                }
+                for (number, target) in targets.iter().copied() {
+                    menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(move |_, _, cx| {
+                        shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(target), cx))
+                    }));
+                }
+                menu.item(PopupMenuItem::new(t!("session-open-in-new-window")).action(Box::new(OpenInNewWindow)))
                     .separator()
                     .item(PopupMenuItem::new(t!("session-stop")).action(Box::new(Stop)))
             });
@@ -372,8 +427,6 @@ impl Render for SessionList {
         };
         let rows: Vec<AnyElement> =
             sessions.iter().zip(places).enumerate().map(|(i, (info, place))| self.row(i, info, place, focused, cx)).collect();
-        let theme = cx.theme().clone();
-        let here = self.window;
         // While a name is being typed the list's keys are not the list's:
         // Enter commits the name and must not also show the session, Delete
         // deletes a character and must not stop it. The context says so.
@@ -417,32 +470,7 @@ impl Render for SessionList {
                 this.cancel_rename(cx);
                 this.to_terminal(cx);
             }))
-            .child(
-                h_flex()
-                    .px_2()
-                    .h(px(26.))
-                    .items_center()
-                    .justify_between()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(SharedString::from(t!("sessions-title")))
-                    .child(
-                        control(Role::Button, t!("sessions-new-terminal"))
-                            .px_1()
-                            .rounded(px(3.))
-                            .hover(|s| s.bg(theme.secondary_hover))
-                            .child("+")
-                            .on_click(move |_, _, cx| {
-                                // `+` is `workspace::NewTerminal` from here (S2).
-                                shell::later(cx, move |shell, cx| {
-                                    let Some(group) = shell.model.window(here).map(|w| w.active_group()) else { return };
-                                    let cwd = shell.cwd_for(here);
-                                    shell.spawn_at(cwd, Place::Group { group, index: None }, cx);
-                                });
-                            }),
-                    ),
-            )
-            .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().gap(px(2.)).children(rows))
+            .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().p_1().gap(px(2.)).children(rows))
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {
                 if !event.bounds.contains(&event.event.position) && this.drop_index.take().is_some() {
                     cx.notify();

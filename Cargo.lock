@@ -3580,15 +3580,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "layout-spike"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "gpui_platform",
- "molf-layout",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -75,5 +75,7 @@ GPUI приводятся к модели одной функцией (`reconcil
 | `src/view.rs` | окно: дерево, полоса, зоны, drag, клавиши |
 | `src/tests.rs` | слой 2 |
 
-Запуск: `nix develop -c cargo run -p layout-spike [N]`, тесты —
-`cargo test -p layout-spike`.
+Спайк — отдельный workspace со своим `Cargo.lock`, в сборку продукта не
+входит. Запуск из этого каталога: `nix develop ../.. -c cargo run [N]`, тесты —
+`cargo test`. С `CARGO_TARGET_DIR` на `target/` корня GPUI второй раз не
+собирается.

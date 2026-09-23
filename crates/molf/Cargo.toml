@@ -26,6 +26,8 @@ molf-platform.workspace = true
 molf-settings.workspace = true
 molf-keymap.workspace = true
 molf-voice.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 # Localisation as decided in D11/D12 (archive): catalogues inside the binary,
 # keys checked at compile time, nothing read from disk.
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }

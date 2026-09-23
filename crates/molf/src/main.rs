@@ -14,6 +14,7 @@ mod errors;
 mod fonts;
 mod gui;
 mod i18n;
+mod logging;
 mod themes;
 
 use molf_platform::Dirs;
@@ -89,11 +90,12 @@ fn main() {
             std::process::exit(2);
         }
     };
+    logging::init(if cli.daemon { logging::Role::Daemon } else { logging::Role::Window });
     let dirs = Dirs::resolve(&cli.dir_flags);
 
     if cli.daemon {
         if let Err(error) = molf_daemon::run(dirs) {
-            eprintln!("daemon: {error}");
+            tracing::error!("daemon did not start: {error}");
             std::process::exit(1);
         }
         return;

@@ -110,7 +110,7 @@ enum ConfigFile {
 fn layout_writer(clearance: persist::Clearance) -> Writer {
     Writer::reporting(clearance, |error| {
         if let Some(error) = error {
-            eprintln!("windows.json not written: {error}");
+            tracing::error!("windows.json not written: {error}");
         }
     })
 }
@@ -443,7 +443,7 @@ impl Shell {
         });
         match started {
             Ok(watch) => self.config._watch = Some(watch),
-            Err(error) => eprintln!("settings are not watched: {error}"),
+            Err(error) => tracing::warn!("settings are not watched: {error}"),
         }
         cx.spawn(async move |this, cx| {
             while let Some((file, content)) = events.next().await {
@@ -1005,7 +1005,7 @@ impl Shell {
                 LinkEvent::Connected(client) => self.on_connected(client, cx),
                 LinkEvent::Failed(reason) => {
                     // The reason is a diagnostic; the sentence is ours.
-                    eprintln!("daemon: {reason}");
+                    tracing::warn!("daemon: {reason}");
                     self.line.state = LinkState::Failed(reason);
                     self.show_first_window(cx);
                     cx.notify();
@@ -1040,7 +1040,7 @@ impl Shell {
                 if !std::mem::replace(&mut self.line.told_register_lost, true) {
                     // What ended the line is known to the daemon, not here:
                     // it dropped the connection, and its log says why.
-                    eprintln!(
+                    tracing::warn!(
                         "daemon: the line went down before the seat was answered ({}); reconnecting. See {}",
                         error.message.as_deref().unwrap_or("no reason given"),
                         self.dirs().daemon_log().display()
@@ -1416,7 +1416,7 @@ pub fn reconcile(cx: &mut App) {
             (Ok(handle), Some(view)) => {
                 shell.update(cx, |s, _| s.layout.windows.insert(id, (handle.into(), view)));
             }
-            (Err(error), _) => eprintln!("window {id:?} did not open: {error}"),
+            (Err(error), _) => tracing::error!("window {id:?} did not open: {error}"),
             _ => {}
         }
     }

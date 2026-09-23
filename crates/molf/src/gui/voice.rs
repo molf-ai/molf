@@ -102,7 +102,7 @@ impl Shell {
         let (sender, receiver) = oneshot::channel();
         let spawned = thread::Builder::new().name("molf-voice".into()).spawn(move || {
             let _ = sender.send(recorder.stop().map(|pcm| {
-                eprintln!("dictation: {:.1} s of audio", wav::seconds(&pcm));
+                tracing::debug!(seconds = wav::seconds(&pcm), "recording stopped");
                 wav::wrap(&pcm)
             }));
         });

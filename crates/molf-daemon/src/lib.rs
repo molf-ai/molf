@@ -50,7 +50,7 @@ pub fn run(dirs: Dirs) -> std::io::Result<()> {
     let listener = lifecycle::bind(&dirs, &lock)?;
     let (daemon, leaving) = Daemon::assemble(dirs);
     let hub = daemon.hub.clone();
-    eprintln!("molf daemon {} run {} listening on {}", env!("CARGO_PKG_VERSION"), hub.run, hub.dirs.socket().display());
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
     std::thread::Builder::new().name("accept".into()).spawn(move || server::serve(listener, hub))?;
     let _ = leaving.recv();
     daemon.close();
@@ -154,7 +154,7 @@ impl Daemon {
         }
         self.hub.flush();
         self.hub.drain_outboxes();
-        eprintln!("molf daemon leaving");
+        tracing::info!("leaving");
     }
 }
 

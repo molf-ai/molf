@@ -103,12 +103,15 @@ impl Hub {
                 Loaded::Ok(document, clearance) => (Some(document), Some(Writer::reporting(clearance, report)), None),
                 Loaded::Absent(clearance) => (None, Some(Writer::reporting(clearance, report)), None),
                 Loaded::SetAside { kept_as, reason, clearance } => {
-                    eprintln!("state file unusable ({reason}); kept as {}", kept_as.display());
+                    tracing::warn!("state file unusable ({reason}); kept as {}", kept_as.display());
                     let problem = DaemonProblem::StateSetAside { kept_as: kept_as.into(), detail: reason };
                     (None, Some(Writer::reporting(clearance, report)), Some(problem))
                 }
                 Loaded::Kept { reason } => {
-                    eprintln!("state file {} unusable ({reason}); left in place, and nothing is saved", path.display());
+                    tracing::warn!(
+                        "state file {} unusable ({reason}); left in place, and nothing is saved",
+                        path.display()
+                    );
                     let problem = DaemonProblem::StateUnreadable { path: WirePath::new(&path), detail: reason };
                     (None, None, Some(problem))
                 }
@@ -145,7 +148,7 @@ impl Hub {
 
     fn write_failed(&self, error: Option<String>) {
         if let Some(error) = &error {
-            eprintln!("state file not written: {error}");
+            tracing::error!("state file not written: {error}");
         }
         let problem = error.map(|detail| DaemonProblem::StateNotWritten {
             path: WirePath::new(self.dirs.daemon_state_file()),
@@ -242,7 +245,7 @@ impl Hub {
         for entry in respawn {
             let cwd = entry.meta.lock().unwrap().cwd.cwd().to_path_buf();
             if let Err(error) = self.start_process(&entry, cwd, None, Vec::new()) {
-                eprintln!("session {} not restored: {error}", entry.id);
+                tracing::error!(session = entry.id.0, "not restored: {error}");
             }
         }
         self.persist.save(self.registry.lock().unwrap());
@@ -665,7 +668,7 @@ impl Hub {
             }
         }) {
             Ok(watch) => entry.meta.lock().unwrap().agent.adopt_watch(&event.run, watch),
-            Err(error) => eprintln!("agent exit observation unavailable: {error}"),
+            Err(error) => tracing::warn!("agent exit observation unavailable: {error}"),
         }
     }
 

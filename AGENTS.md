@@ -68,6 +68,11 @@ binds nothing; what survives moves into `docs/` as a decision.
   5. no padding, alignment or status glyphs inside the literal;
   6. slots are named (`{count}`, never `{}`).
 
+Diagnostics are `tracing` events (D102) — `warn!("state file not written:
+{error}")`, never `eprintln!`. Fields are named (`session = id`), the target
+is the module, and `MOLF_LOG=molf_daemon=debug` is how a developer turns a
+level up. `eprintln!` is left to what the CLI answers a person and to tests.
+
 Write comments that explain **why**, not what. The code already says what it
 does; a comment earns its place by recording the reason a decision was made,
 the alternative that was rejected, or the trap that was hit.

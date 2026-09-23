@@ -19,6 +19,7 @@ molf-voice.workspace = true
 serde.workspace = true
 tungstenite.workspace = true
 libc.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

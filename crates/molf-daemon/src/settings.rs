@@ -31,7 +31,7 @@ pub fn open(dirs: &Dirs) -> DaemonConfigFile {
     // Written only when it differs: the schema is what makes the file
     // checkable in an editor (C2).
     if let Err(error) = molf_settings::schema::write_all(&dirs.schemas_dir(), Platform::current()) {
-        eprintln!("schemas not written: {error}");
+        tracing::warn!("schemas not written: {error}");
     }
 
     let files = vec![((), dirs.daemon_file(), store.snapshot().revision)];
@@ -53,7 +53,7 @@ pub fn open(dirs: &Dirs) -> DaemonConfigFile {
     let watch = match watch {
         Ok(watch) => Some(watch),
         Err(error) => {
-            eprintln!("daemon.json is not watched: {error}");
+            tracing::warn!("daemon.json is not watched: {error}");
             None
         }
     };
@@ -90,6 +90,6 @@ fn to_config(settings: &DaemonSettings) -> Config {
 fn log_problems(store: &Store<DaemonSettings>) {
     for problem in &store.snapshot().problems {
         // A place and a reason; never the content of the file.
-        eprintln!("{problem}");
+        tracing::warn!("{problem}");
     }
 }

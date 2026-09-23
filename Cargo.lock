@@ -4062,6 +4062,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tracing",
+ "tracing-subscriber",
  "unic-langid",
 ]
 
@@ -4100,6 +4102,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tracing",
  "tungstenite",
 ]
 
@@ -4143,6 +4146,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -4163,6 +4167,7 @@ dependencies = [
  "ghostty-vt",
  "libc",
  "molf-platform",
+ "tracing",
 ]
 
 [[package]]

@@ -40,7 +40,7 @@ pub fn init(cx: &mut App) {
     let registry = ThemeRegistry::global_mut(cx);
     for (name, json) in EMBEDDED {
         if let Err(error) = registry.load_themes_from_str(json) {
-            eprintln!("theme file {name} did not load: {error}");
+            tracing::warn!("theme file {name} did not load: {error}");
         }
     }
 }

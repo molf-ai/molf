@@ -83,6 +83,7 @@ fn the_common_layer_is_this_table() {
         (Some("Terminal"), "shift-pagedown", "terminal::ScrollPageDown", None),
         (Some("Terminal"), "shift-home", "terminal::ScrollToTop", None),
         (Some("Terminal"), "shift-end", "terminal::ScrollToBottom", None),
+        (Some("Terminal"), "ctrl-q", "voice::Dictate", None),
         (Some("SearchBar"), "enter", "terminal::FindNext", None),
         (Some("SearchBar"), "shift-enter", "terminal::FindPrevious", None),
         (Some("SearchBar"), "escape", "terminal::CloseSearch", None),
@@ -128,7 +129,6 @@ fn the_linux_layer_is_table_w11() {
         (Some("Terminal"), "ctrl-shift-c", "terminal::Copy", None),
         (Some("Terminal"), "ctrl-shift-v", "terminal::Paste", None),
         (Some("Terminal"), "ctrl-shift-f", "terminal::Find", None),
-        (Some("Terminal"), "ctrl-shift-m", "voice::Dictate", None),
         (Some("SearchBar"), "ctrl-shift-f", "terminal::Find", None),
     ];
     for (index, key) in
@@ -168,7 +168,6 @@ fn the_macos_layer_is_table_w11() {
         (Some("Terminal"), "cmd-c", "terminal::Copy", None),
         (Some("Terminal"), "cmd-v", "terminal::Paste", None),
         (Some("Terminal"), "cmd-f", "terminal::Find", None),
-        (Some("Terminal"), "cmd-shift-m", "voice::Dictate", None),
         (Some("SearchBar"), "cmd-f", "terminal::Find", None),
     ];
     for (index, key) in

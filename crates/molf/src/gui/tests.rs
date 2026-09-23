@@ -1002,7 +1002,7 @@ fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &
     };
 
     cx.simulate_keystrokes(window, "alt-1");
-    cx.simulate_keystrokes(window, "ctrl-shift-m");
+    cx.simulate_keystrokes(window, "ctrl-q");
     cx.run_until_parked();
     assert_eq!(dictation(cx), Some((super::voice::Phase::Recording, molf_proto::SessionId(1))));
 

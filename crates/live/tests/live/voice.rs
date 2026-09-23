@@ -31,9 +31,9 @@ fn voice() {
     // The tty echoes what is pasted; `cat` keeps the shell from running it.
     app.command("clear; cat");
 
-    app.key("ctrl+shift+m");
+    app.key("ctrl+q");
     app.wait_for(&named(role::BUTTON, "Recording…"), SOON);
-    app.key("ctrl+shift+m");
+    app.key("ctrl+q");
     app.wait_screen(session, "the dictated sentence", |s| s.contains("The birch canoe slid on the smooth planks."));
     wait_until("the badge gone", SOON, || app.all(&named(role::LABEL, "Transcribing…")).is_empty().then_some(()));
 }

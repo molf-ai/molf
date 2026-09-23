@@ -45,7 +45,12 @@ channels are required»), с параметрами не проверял: WAV �
 нажатие — переключатель); Windows — `win-h`; macOS — двойной `fn`;
 Claude Code — удержание пробела в своём поле; сторонние диктовщики —
 `ctrl-space`, `ctrl-shift-space`. В molf зона приложения на Linux —
-`ctrl-shift-*` (C8), `ctrl-shift-space` занят переключателем сессий, поэтому
-`ctrl-shift-m` (mic), на macOS `cmd-shift-m`. Переключатель, не удержание:
+`ctrl-shift-*` (C8), `ctrl-shift-space` занят переключателем сессий; первый
+вариант был `ctrl-shift-m` (mic). Владелец попросил без шифта. Пересчёт
+занятости `ctrl+буква` (архив research/keymap: readline 23 из 26, vim 26;
+Claude Code — ctrl-a/b/c/d/e/g/j/k/l/n/o/p/r/s/t/u/v/w/y/z, Codex —
+ctrl-c/d/g/l/u): свободных нет, дешевле всех `ctrl-q` — tty глотает его как
+XON при `ixon` (по умолчанию и в zsh), программы его не видят. Итог —
+`ctrl-q` на обеих платформах. Переключатель, не удержание:
 биндинги GPUI срабатывают на нажатие, отпускание клавиши до действия не
 доходит; push-to-talk потребует `on_key_up` в терминале — оставлено.

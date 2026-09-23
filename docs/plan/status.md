@@ -35,7 +35,7 @@ v2, живой слой. Проверено: `cargo test --workspace` (с жив
 `cargo xtask live` ([testing.md](testing.md)).
 
 2026-09-23 — голосовой ввод по просьбе владельца: `crates/molf-voice`,
-секция `voice` в `settings.json`, команды `voice::Dictate` (`ctrl-shift-m`)
+секция `voice` в `settings.json`, команды `voice::Dictate` (`ctrl-q`)
 и `voice::Cancel`, значок в полосе окна ([voice.md](voice.md), D100).
 Ключ владельца записан в его `settings.json`.
 

@@ -22,7 +22,16 @@
         "shift-pageup": "terminal::ScrollPageUp",
         "shift-pagedown": "terminal::ScrollPageDown",
         "shift-home": "terminal::ScrollToTop",
-        "shift-end": "terminal::ScrollToBottom"
+        "shift-end": "terminal::ScrollToBottom",
+        // Dictation: one press records, the next one stops and inserts the
+        // text. The owner wanted a chord without shift, and no ctrl+letter
+        // is free in a terminal — readline holds 23 of 26, vim all — so the
+        // one that costs least: the tty swallows ctrl-q as XON unless
+        // `stty -ixon`, and no program of ours (Claude Code, Codex, zsh,
+        // tmux) binds it. A program that wants it gets it back with
+        // ["terminal::SendKeystroke", "ctrl-q"]. The same on macOS: ctrl is
+        // ctrl inside a terminal there too, and cmd-q is Quit.
+        "ctrl-q": "voice::Dictate"
       }
     },
     {

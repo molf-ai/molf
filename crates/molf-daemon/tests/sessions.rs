@@ -329,3 +329,15 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
     );
     assert!(again.is_ok());
 }
+
+/// A connection that never finishes its handshake counts as a client, and a
+/// client keeps the daemon from leaving: it is dropped instead of kept.
+#[test]
+fn a_connection_that_never_says_hello_is_dropped() {
+    use std::io::Read as _;
+    let daemon = start();
+    let mut stray = std::os::unix::net::UnixStream::connect(daemon.dirs.socket()).unwrap();
+    stray.set_read_timeout(Some(WAIT)).unwrap();
+    let read = stray.read(&mut [0u8; 64]).expect("closed by the daemon, not timed out here");
+    assert_eq!(read, 0, "the daemon closed the connection");
+}

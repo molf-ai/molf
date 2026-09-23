@@ -39,6 +39,14 @@ use crate::{
 /// long for the rest of a frame before the loop goes back to `poll`.
 const READ_SLICE: Duration = Duration::from_millis(1);
 
+/// How long a new connection may take to finish its handshake. It is counted
+/// as a client from the moment it is accepted (see `serve`), and a client
+/// keeps the daemon from leaving when idle: a stray connection that never
+/// says anything must not keep it alive for ever. Generous next to what a
+/// handshake over a local socket takes, which is well under a millisecond
+/// (A7: nothing waits without a bound).
+const HANDSHAKE_WAIT: Duration = Duration::from_secs(2);
+
 /// How long `serve` waits after a failed `accept` before the next one.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
@@ -181,6 +189,7 @@ fn handshake(stream: UnixStream) -> Result<Framed<UnixStream>, ProtocolError> {
 
 impl Connection {
     fn run(&mut self, stream: UnixStream, receiver: Receiver<ServerMessage>, mut wake_reader: WakeReader) -> Result<(), ProtocolError> {
+        stream.set_read_timeout(Some(HANDSHAKE_WAIT))?;
         let mut framed = handshake(stream)?;
         framed.get_mut().set_read_timeout(Some(READ_SLICE))?;
         let fd = framed.get_mut().as_raw_fd();

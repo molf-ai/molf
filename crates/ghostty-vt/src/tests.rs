@@ -58,9 +58,6 @@ mod layout {
             ("GhosttyTerminalModeConfig", std::mem::size_of::<ModeConfig>()),
             ("GhosttyString", std::mem::size_of::<BorrowedString>()),
             ("GhosttyTerminalDesktopNotification", std::mem::size_of::<DesktopNotification>()),
-            ("GhosttyFormatterScreenExtra", std::mem::size_of::<ScreenExtra>()),
-            ("GhosttyFormatterTerminalExtra", std::mem::size_of::<TerminalExtra>()),
-            ("GhosttyFormatterTerminalOptions", std::mem::size_of::<FormatterOptions>()),
             ("GhosttyColorRgb", std::mem::size_of::<Rgb>()),
             ("GhosttyBuffer", std::mem::size_of::<Buffer>()),
             ("GhosttyStyleColor", std::mem::size_of::<StyleColor>()),
@@ -75,9 +72,6 @@ mod layout {
         let mut offsets = vec![
             ("GhosttyTerminalScrollViewport", "value", std::mem::offset_of!(ScrollViewport, value)),
             ("GhosttyTerminalModeConfig", "value", std::mem::offset_of!(ModeConfig, value)),
-            ("GhosttyFormatterTerminalOptions", "extra", std::mem::offset_of!(FormatterOptions, extra)),
-            ("GhosttyFormatterTerminalOptions", "selection", std::mem::offset_of!(FormatterOptions, selection)),
-            ("GhosttyFormatterTerminalExtra", "screen", std::mem::offset_of!(TerminalExtra, screen)),
             ("GhosttyStyle", "bold", std::mem::offset_of!(Style, bold)),
             ("GhosttyStyle", "inverse", std::mem::offset_of!(Style, inverse)),
             ("GhosttyStyle", "invisible", std::mem::offset_of!(Style, invisible)),
@@ -106,7 +100,6 @@ mod layout {
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_LINES", OPT_SCROLLBACK_MAX_LINES),
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_BYTES", OPT_SCROLLBACK_MAX_BYTES),
             ("GhosttyTerminalOption", "DESKTOP_NOTIFICATION", OPT_DESKTOP_NOTIFICATION),
-            ("GhosttyTerminalOption", "CONTINUATION_MAX_BYTES", OPT_CONTINUATION_MAX_BYTES),
             ("GhosttyTerminalData", "COLS", DATA_COLS),
             ("GhosttyTerminalData", "ROWS", DATA_ROWS),
             ("GhosttyTerminalData", "ACTIVE_SCREEN", DATA_ACTIVE_SCREEN),
@@ -115,11 +108,8 @@ mod layout {
             ("GhosttyTerminalData", "MOUSE_TRACKING", DATA_MOUSE_TRACKING),
             ("GhosttyTerminalData", "TITLE", DATA_TITLE),
             ("GhosttyTerminalData", "PWD", DATA_PWD),
-            ("GhosttyTerminalData", "TOTAL_ROWS", DATA_TOTAL_ROWS),
-            ("GhosttyTerminalData", "SCROLLBACK_ROWS", DATA_SCROLLBACK_ROWS),
             ("GhosttyTerminalData", "COLOR_PALETTE_DEFAULT", DATA_COLOR_PALETTE_DEFAULT),
             ("GhosttyTerminalData", "MODE", DATA_MODE),
-            ("GhosttyTerminalData", "VT_GROUND", DATA_VT_GROUND),
             ("GhosttyTerminalData", "CURSOR_AT_PROMPT", DATA_CURSOR_AT_PROMPT),
             ("GhosttyTerminalScrollViewportTag", "TOP", SCROLL_TOP),
             ("GhosttyTerminalScrollViewportTag", "BOTTOM", SCROLL_BOTTOM),
@@ -543,6 +533,11 @@ mod frames {
 mod grid_access {
     use super::*;
 
+    /// Rows of history above the screen.
+    fn scrollback_rows(term: &Term) -> u64 {
+        term.scrollbar().total - u64::from(term.size().1)
+    }
+
     /// `count` numbered lines, the cursor left on the line after the last.
     fn numbered(term: &mut Term, count: u32) {
         for n in 1..=count {
@@ -671,9 +666,9 @@ mod grid_access {
         let back = term.history_revision();
         assert!(back > alternate);
 
-        assert!(term.scrollback_rows() > 0);
-        term.clear_scrollback();
-        assert_eq!(term.scrollback_rows(), 0);
+        assert!(scrollback_rows(&term) > 0);
+        term.feed(b"\x1b[3J");
+        assert_eq!(scrollback_rows(&term), 0);
         assert!(term.history_revision() > back, "a cleared scrollback renumbers");
     }
 
@@ -684,7 +679,7 @@ mod grid_access {
         let before = term.history_revision();
         // What `clear` sends, followed by more output in the same write.
         term.feed(b"\x1b[H\x1b[2J\x1b[3Jfresh\r\n");
-        assert_eq!(term.scrollback_rows(), 0);
+        assert_eq!(scrollback_rows(&term), 0);
         assert!(term.history_revision() > before);
     }
 
@@ -737,82 +732,5 @@ mod grid_access {
             }
         }
         assert!(evicted, "the scrollback limit never evicted anything");
-    }
-
-    #[test]
-    fn a_clear_in_the_middle_of_a_sequence_waits_for_its_end() {
-        let mut term = Term::new(40, 5, 1000);
-        numbered(&mut term, 50);
-        // An OSC title, cut before its terminator.
-        term.feed(b"\x1b]0;half a ti");
-        term.clear_scrollback();
-        assert!(term.scrollback_rows() > 0, "nothing may be written into the program's sequence");
-        term.feed(b"tle\x07");
-        assert_eq!(term.title(), "half a title");
-        assert_eq!(term.scrollback_rows(), 0);
-    }
-
-    #[test]
-    fn the_content_dump_repaints_without_carrying_the_terminal_state() {
-        let mut old = Term::new(20, 6, 1000);
-        numbered(&mut old, 30);
-        old.feed(b"\x1b[1;32mgreen bold\x1b[0m\r\n");
-        old.feed("abcdefghij".repeat(5).as_bytes());
-        old.feed(b"\r\n\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\\r\n");
-        // Everything a dying program may leave behind: the alternate screen,
-        // the mouse, bracketed paste, application cursor keys, kitty keyboard
-        // flags, a hidden cursor, a scroll region, and half a sequence.
-        old.feed(b"\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?1h\x1b[>1u\x1b[?25l\x1b[2;4rALT SCREEN\x1b]0;unfini");
-
-        let dump = old.dump_content_vt();
-        let mut new = Term::new(20, 6, 1000);
-        new.feed(&dump);
-
-        assert!(!new.mouse_reporting());
-        assert_eq!(new.encode_paste(b"x"), b"x", "bracketed paste is not inherited");
-        assert_eq!(new.encode_key(&KeyEvent { key: "up", mods: 0, text: None, action: KeyAction::Press }), b"\x1b[A");
-        assert_eq!(
-            new.encode_key(&KeyEvent { key: "enter", mods: mods::ALT, text: None, action: KeyAction::Press }),
-            b"\x1b\r",
-            "kitty keyboard flags are not inherited"
-        );
-        assert!(frame_of(&new).cursor.is_some(), "the cursor is visible again");
-
-        let total = new.scrollbar().total;
-        let all = new.read_text(Pos { row: 0, col: 0 }, Pos { row: total - 1, col: 19 }).unwrap();
-        assert!(all.starts_with("line 1\nline 2\n"), "{all}");
-        assert!(all.contains(&format!("green bold\n{}\nlink", "abcdefghij".repeat(5))), "{all}");
-        assert!(!all.contains("ALT SCREEN"), "{all}");
-        assert!(!all.contains("unfini"), "{all}");
-
-        // Styles are content and do come along.
-        let frame = frame_of(&new);
-        let spans: Vec<&Span> = frame.rows.iter().flatten().collect();
-        let green = spans.iter().find(|span| span.text.starts_with("green bold")).expect("the styled run");
-        assert_eq!(green.attrs, attrs::BOLD);
-        assert!(green.fg.is_some());
-        // Hyperlinks would be content too, but the engine's VT formatter
-        // writes OSC 8 only for HTML. When this starts failing, it learned to.
-        let link = spans.iter().find(|span| span.text.starts_with("link")).expect("the once-linked run");
-        assert_eq!(link.link, None);
-
-        // New output starts on a line of its own and the parser is between
-        // sequences: a title sent now is a title, not the tail of the old one.
-        new.feed(b"\r\n\x1b]0;fresh\x07next");
-        assert_eq!(new.title(), "fresh");
-    }
-
-    #[test]
-    fn a_dumped_soft_wrap_is_still_one_line_at_another_width() {
-        let mut old = Term::new(20, 6, 1000);
-        let long = "abcdefghij".repeat(5);
-        old.feed(format!("{long}\r\nend").as_bytes());
-        let dump = old.dump_content_vt();
-
-        let mut new = Term::new(33, 6, 1000);
-        new.feed(&dump);
-        let total = new.scrollbar().total;
-        let all = new.read_text(Pos { row: 0, col: 0 }, Pos { row: total - 1, col: 32 }).unwrap();
-        assert_eq!(all, format!("{long}\nend"));
     }
 }

@@ -6,8 +6,8 @@
 //! fires for a title, a working directory, a bell and a desktop notification,
 //! the write-back channel for VT queries, and the semantic-prompt flag; the
 //! encoders for keys, the mouse, a paste and focus (`input`); and reading the
-//! grid by address — a range of text, a search, the content as a stream, the
-//! hyperlinks of the viewport (`grid`).
+//! grid by address — a range of text, a search, the hyperlinks of the
+//! viewport (`grid`).
 //!
 //! Nothing of the engine's leaves this crate: every type in the public
 //! interface is declared here, and every C struct mirrored here is checked
@@ -24,12 +24,10 @@ mod input;
 pub use grid::{Direction, Pos, SearchAnchor, SearchMatch};
 pub use input::{KeyAction, KeyEvent, MouseAction, MouseButton, MouseEvent, mods};
 
-pub type Terminal = *mut c_void;
-pub type Formatter = *mut c_void;
-pub type Decoder = *mut c_void;
-pub type Result_ = c_int;
+pub(crate) type Terminal = *mut c_void;
+pub(crate) type Result_ = c_int;
 
-pub const SUCCESS: Result_ = 0;
+pub(crate) const SUCCESS: Result_ = 0;
 const OUT_OF_SPACE: Result_ = -3;
 
 // GhosttyTerminalOption
@@ -44,7 +42,6 @@ const OPT_COLOR_PALETTE: c_int = 14;
 const OPT_SCROLLBACK_MAX_LINES: c_int = 28;
 const OPT_SCROLLBACK_MAX_BYTES: c_int = 27;
 const OPT_DESKTOP_NOTIFICATION: c_int = 29;
-const OPT_CONTINUATION_MAX_BYTES: c_int = 31;
 
 // GhosttyTerminalData
 const DATA_COLS: c_int = 1;
@@ -54,11 +51,8 @@ const DATA_KITTY_KEYBOARD_FLAGS: c_int = 8;
 const DATA_MOUSE_TRACKING: c_int = 11;
 const DATA_COLOR_PALETTE_DEFAULT: c_int = 25;
 const DATA_MODE: c_int = 37;
-const DATA_VT_GROUND: c_int = 38;
 const DATA_TITLE: c_int = 12;
 const DATA_PWD: c_int = 13;
-const DATA_TOTAL_ROWS: c_int = 14;
-const DATA_SCROLLBACK_ROWS: c_int = 15;
 const DATA_SCROLLBAR: c_int = 9;
 const DATA_CURSOR_AT_PROMPT: c_int = 39;
 
@@ -80,44 +74,6 @@ struct DesktopNotification {
     body: BorrowedString,
 }
 
-// GhosttyTerminalCompressionMode
-const COMPRESSION_FULL: c_int = 1;
-
-#[repr(C)]
-#[derive(Default)]
-struct ScreenExtra {
-    size: usize,
-    cursor: bool,
-    style: bool,
-    hyperlink: bool,
-    protection: bool,
-    kitty_keyboard: bool,
-    charsets: bool,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct TerminalExtra {
-    size: usize,
-    palette: bool,
-    modes: bool,
-    scrolling_region: bool,
-    tabstops: bool,
-    pwd: bool,
-    keyboard: bool,
-    screen: ScreenExtra,
-}
-
-#[repr(C)]
-struct FormatterOptions {
-    size: usize,
-    emit: c_int,
-    unwrap: bool,
-    trim: bool,
-    extra: TerminalExtra,
-    selection: *const c_void,
-}
-
 unsafe extern "C" {
     fn ghostty_terminal_new(
         allocator: *const c_void,
@@ -137,41 +93,6 @@ unsafe extern "C" {
         cell_width_px: u32,
         cell_height_px: u32,
     ) -> Result_;
-    fn ghostty_terminal_compress(
-        terminal: Terminal,
-        mode: c_int,
-        out_result: *mut c_int,
-    ) -> Result_;
-
-    fn ghostty_snapshot_encode_alloc(
-        terminal: Terminal,
-        allocator: *const c_void,
-        out_ptr: *mut *mut u8,
-        out_len: *mut usize,
-    ) -> Result_;
-    fn ghostty_snapshot_decoder_new_buf(
-        allocator: *const c_void,
-        decoder: *mut Decoder,
-        ptr: *const u8,
-        len: usize,
-    ) -> Result_;
-    fn ghostty_snapshot_decoder_decode(decoder: Decoder, terminal: *mut Terminal) -> Result_;
-    fn ghostty_snapshot_decoder_free(decoder: Decoder);
-
-    fn ghostty_formatter_terminal_new(
-        allocator: *const c_void,
-        formatter: *mut Formatter,
-        terminal: Terminal,
-        options: FormatterOptions,
-    ) -> Result_;
-    fn ghostty_formatter_format_alloc(
-        formatter: Formatter,
-        allocator: *const c_void,
-        out_ptr: *mut *mut u8,
-        out_len: *mut usize,
-    ) -> Result_;
-    fn ghostty_formatter_free(formatter: Formatter);
-
     fn ghostty_free(allocator: *const c_void, ptr: *mut u8, len: usize);
 }
 
@@ -253,9 +174,6 @@ pub struct Term {
     hooks: Option<Box<Box<dyn Hooks>>>,
     encoders: input::Encoders,
     history: grid::HistoryWatch,
-    /// A scrollback clear that arrived while the parser was inside a
-    /// sequence, waiting for the first `feed` that ends outside one.
-    pending_clear: bool,
 }
 
 /// What the engine tells the host while it parses. Every call happens inside
@@ -295,16 +213,11 @@ impl Term {
             unsafe { ghostty_terminal_set(raw, OPT_SCROLLBACK_MAX_BYTES, std::ptr::null()) };
         assert_eq!(rc, SUCCESS, "clear scrollback bytes");
 
-        Self::wrap(raw)
-    }
-
-    fn wrap(raw: Terminal) -> Self {
         Self {
             raw,
             hooks: None,
             encoders: input::Encoders::new(),
             history: grid::HistoryWatch::new(raw),
-            pending_clear: false,
         }
     }
 
@@ -395,32 +308,14 @@ impl Term {
         out
     }
 
-    /// True between sequences: the only moment bytes of our own can be
-    /// written without landing inside the program's.
-    fn at_ground(&self) -> bool {
-        let mut out = true;
-        unsafe { ghostty_terminal_get(self.raw, DATA_VT_GROUND, &mut out as *mut bool as *mut c_void) };
-        out
-    }
-
     /// Columns and rows, as the engine has them.
-    pub fn size(&self) -> (u16, u16) {
+    pub(crate) fn size(&self) -> (u16, u16) {
         let (mut cols, mut rows) = (0u16, 0u16);
         unsafe {
             ghostty_terminal_get(self.raw, DATA_COLS, &mut cols as *mut u16 as *mut c_void);
             ghostty_terminal_get(self.raw, DATA_ROWS, &mut rows as *mut u16 as *mut c_void);
         }
         (cols, rows)
-    }
-
-    /// The title the program set with OSC 0/2; empty if it never did.
-    pub fn title(&self) -> String {
-        read_string(self.raw, DATA_TITLE)
-    }
-
-    /// The working directory the shell reported (OSC 7 and friends), raw.
-    pub fn pwd(&self) -> String {
-        read_string(self.raw, DATA_PWD)
     }
 
     /// True when semantic prompt marks (OSC 133) say the cursor sits at a
@@ -438,33 +333,8 @@ impl Term {
     }
 
     pub fn feed(&mut self, data: &[u8]) {
-        self.feed_own(data);
-        if self.pending_clear {
-            self.clear_scrollback();
-        }
-    }
-
-    /// Bytes of our own making, which need no second look for a deferred
-    /// clear — one of them is that clear.
-    fn feed_own(&mut self, data: &[u8]) {
         unsafe { ghostty_terminal_vt_write(self.raw, data.as_ptr(), data.len()) };
         self.history.check(self.raw);
-    }
-
-    /// Without this a snapshot taken mid-sequence is refused: the engine only
-    /// keeps the parser's unfinished input if it was told to before that input
-    /// arrived. This is the whole difference between "detach when the output
-    /// happens to be idle" and "detach at any byte".
-    pub fn track_continuation(&mut self, max_bytes: usize) {
-        let value = max_bytes;
-        let rc = unsafe {
-            ghostty_terminal_set(
-                self.raw,
-                OPT_CONTINUATION_MAX_BYTES,
-                &value as *const usize as *const c_void,
-            )
-        };
-        assert_eq!(rc, SUCCESS, "set continuation max bytes");
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
@@ -514,136 +384,6 @@ impl Term {
         Scrollbar { total: raw.total, offset: raw.offset, len: raw.len }
     }
 
-    pub fn scrollback_rows(&self) -> usize {
-        let mut out: usize = 0;
-        let rc = unsafe {
-            ghostty_terminal_get(
-                self.raw,
-                DATA_SCROLLBACK_ROWS,
-                &mut out as *mut usize as *mut c_void,
-            )
-        };
-        assert_eq!(rc, SUCCESS, "scrollback rows");
-        out
-    }
-
-    pub fn total_rows(&self) -> usize {
-        let mut out: usize = 0;
-        let rc = unsafe {
-            ghostty_terminal_get(
-                self.raw,
-                DATA_TOTAL_ROWS,
-                &mut out as *mut usize as *mut c_void,
-            )
-        };
-        assert_eq!(rc, SUCCESS, "total rows");
-        out
-    }
-
-    /// LZ4-compress every cold history page. Returns the scheduling result.
-    pub fn compress(&mut self) -> c_int {
-        let mut result: c_int = 0;
-        let rc = unsafe { ghostty_terminal_compress(self.raw, COMPRESSION_FULL, &mut result) };
-        assert_eq!(rc, SUCCESS, "ghostty_terminal_compress");
-        result
-    }
-
-    pub fn snapshot(&self) -> Vec<u8> {
-        let mut ptr: *mut u8 = std::ptr::null_mut();
-        let mut len: usize = 0;
-        let rc =
-            unsafe { ghostty_snapshot_encode_alloc(self.raw, std::ptr::null(), &mut ptr, &mut len) };
-        assert_eq!(rc, SUCCESS, "ghostty_snapshot_encode_alloc");
-        let out = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        unsafe { ghostty_free(std::ptr::null(), ptr, len) };
-        out
-    }
-
-    pub fn restore(bytes: &[u8]) -> Self {
-        let mut decoder: Decoder = std::ptr::null_mut();
-        let rc = unsafe {
-            ghostty_snapshot_decoder_new_buf(
-                std::ptr::null(),
-                &mut decoder,
-                bytes.as_ptr(),
-                bytes.len(),
-            )
-        };
-        assert_eq!(rc, SUCCESS, "ghostty_snapshot_decoder_new_buf");
-        let mut raw: Terminal = std::ptr::null_mut();
-        let rc = unsafe { ghostty_snapshot_decoder_decode(decoder, &mut raw) };
-        assert_eq!(rc, SUCCESS, "ghostty_snapshot_decoder_decode");
-        unsafe { ghostty_snapshot_decoder_free(decoder) };
-        Self::wrap(raw)
-    }
-
-    /// Plain-text dump of the active screen, used to cross-check the engines.
-    pub fn dump(&self) -> String {
-        String::from_utf8_lossy(&self.format_bytes(0, false, false)).into_owned()
-    }
-
-    /// The same screen as VT sequences: colors, styles and hyperlinks included.
-    /// This is what a remote client could be handed to reproduce the screen
-    /// without knowing anything about the engine.
-    pub fn dump_vt(&self) -> String {
-        String::from_utf8_lossy(&self.format_bytes(1, true, false)).into_owned()
-    }
-
-    /// `extras` is everything that is state of the terminal rather than
-    /// content: palette, modes, scrolling region, tab stops, pwd, keyboard
-    /// flags, cursor. Cell styles and hyperlinks are content and are emitted
-    /// either way.
-    fn format_bytes(&self, emit: c_int, extras: bool, unwrap: bool) -> Vec<u8> {
-        let options = FormatterOptions {
-            size: std::mem::size_of::<FormatterOptions>(),
-            emit,
-            unwrap,
-            trim: false,
-            extra: TerminalExtra {
-                size: std::mem::size_of::<TerminalExtra>(),
-                palette: extras,
-                modes: extras,
-                scrolling_region: extras,
-                tabstops: extras,
-                pwd: extras,
-                keyboard: extras,
-                screen: ScreenExtra {
-                    size: std::mem::size_of::<ScreenExtra>(),
-                    cursor: extras,
-                    style: extras,
-                    hyperlink: extras,
-                    protection: extras,
-                    kitty_keyboard: extras,
-                    charsets: extras,
-                },
-            },
-            selection: std::ptr::null(),
-        };
-        let mut formatter: Formatter = std::ptr::null_mut();
-        let rc = unsafe {
-            ghostty_formatter_terminal_new(
-                std::ptr::null(),
-                &mut formatter,
-                self.raw,
-                options,
-            )
-        };
-        assert_eq!(rc, SUCCESS, "ghostty_formatter_terminal_new");
-
-        let mut ptr: *mut u8 = std::ptr::null_mut();
-        let mut len: usize = 0;
-        let rc =
-            unsafe { ghostty_formatter_format_alloc(formatter, std::ptr::null(), &mut ptr, &mut len) };
-        assert_eq!(rc, SUCCESS, "ghostty_formatter_format_alloc");
-        let bytes = if ptr.is_null() { Vec::new() } else { unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec() };
-        unsafe {
-            if !ptr.is_null() {
-                ghostty_free(std::ptr::null(), ptr, len);
-            }
-            ghostty_formatter_free(formatter);
-        }
-        bytes
-    }
 }
 
 /// Copy out a string the engine lends: the pointer is valid only until the
@@ -711,13 +451,6 @@ unsafe extern "C" fn hook_notification(
 // what is *not* claimed: no Sync, so two threads still cannot read it at once.
 unsafe impl Send for Term {}
 
-impl Term {
-    /// For the renderer, which needs the handle but must not own it.
-    pub fn raw(&self) -> Terminal {
-        self.raw
-    }
-}
-
 impl Drop for Term {
     fn drop(&mut self) {
         // The pin first: freed while its terminal lives, it unregisters
@@ -735,9 +468,9 @@ impl Drop for Term {
 // rows and cells off that snapshot.
 // ---------------------------------------------------------------------------
 
-pub type RenderState = *mut c_void;
-pub type RowIterator = *mut c_void;
-pub type RowCells = *mut c_void;
+type RenderState = *mut c_void;
+type RowIterator = *mut c_void;
+type RowCells = *mut c_void;
 
 // GhosttyRenderStateData
 const RS_DATA_ROW_ITERATOR: c_int = 4;
@@ -908,7 +641,7 @@ impl Renderer {
     /// the render state, not the terminal — which is what lets the terminal
     /// lock be released immediately.
     pub fn update(&mut self, term: &Term) {
-        let rc = unsafe { ghostty_render_state_update(self.state, term.raw()) };
+        let rc = unsafe { ghostty_render_state_update(self.state, term.raw) };
         assert_eq!(rc, SUCCESS, "render_state_update");
         self.links = term.viewport_links();
     }

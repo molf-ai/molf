@@ -1,5 +1,5 @@
 //! Reading what the terminal holds beyond the viewport: a range of text, a
-//! search, the content as a replayable stream — and knowing when the row
+//! search, the hyperlinks of the viewport — and knowing when the row
 //! numbers all of those speak in have stopped meaning what they meant.
 //!
 //! Rows here are absolute: counted from the oldest line of history, the same
@@ -96,7 +96,6 @@ const CELL_WIDE_SPACER_TAIL: c_int = 2;
 const CELL_WIDE_SPACER_HEAD: c_int = 3;
 
 // GhosttyTerminalScreen
-const SCREEN_ALTERNATE: c_int = 1;
 
 /// `GhosttyPointCoordinate`.
 #[repr(C)]
@@ -324,20 +323,6 @@ impl Term {
     /// for what the detection cannot promise.
     pub fn history_revision(&self) -> u64 {
         self.history.revision()
-    }
-
-    /// Drop the history above the screen, as `CSI 3 J` does — by sending the
-    /// engine exactly that, since its C API has no other word for it. The
-    /// parser may be in the middle of the program's own sequence, where an
-    /// inserted one would corrupt both; then the clear waits for the first
-    /// `feed` that ends between sequences.
-    pub fn clear_scrollback(&mut self) {
-        if self.at_ground() {
-            self.pending_clear = false;
-            self.feed_own(b"\x1b[3J");
-        } else {
-            self.pending_clear = true;
-        }
     }
 
     /// Text between two cells, both inclusive, in either order; `None` when a
@@ -605,24 +590,6 @@ impl Term {
         }
         runs
     }
-
-    /// History and the primary screen as a stream that paints them again:
-    /// text, SGR and OSC 8, and nothing that is a property of the terminal
-    /// rather than of what was printed — no modes, no palette, no cursor, no
-    /// keyboard flags. Soft-wrapped lines are emitted whole, so a terminal of
-    /// another width wraps them itself and they stay one line there too.
-    ///
-    /// The engine formats the active screen only, so a terminal left on the
-    /// alternate screen is first taken off it — by the sequence a program
-    /// would have sent, after a `CAN` in case it died mid-sequence. That
-    /// changes this terminal, which is why the method is for one whose
-    /// program is gone.
-    pub fn dump_content_vt(&mut self) -> Vec<u8> {
-        if active_screen(self.raw) == SCREEN_ALTERNATE {
-            self.feed_own(b"\x18\x1b[?1049l");
-        }
-        self.format_bytes(1, false, true)
-    }
 }
 
 /// True for the cells that stand in for the other half of a wide character:
@@ -726,7 +693,6 @@ pub(crate) mod layout {
             ("GhosttyCellWide", "WIDE", CELL_WIDE_WIDE),
             ("GhosttyCellWide", "SPACER_TAIL", CELL_WIDE_SPACER_TAIL),
             ("GhosttyCellWide", "SPACER_HEAD", CELL_WIDE_SPACER_HEAD),
-            ("GhosttyTerminalScreen", "ALTERNATE", SCREEN_ALTERNATE),
         ]
     }
 }

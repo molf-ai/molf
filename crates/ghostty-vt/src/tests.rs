@@ -494,6 +494,35 @@ mod frames {
         assert!(text_of(&frame)[3].starts_with('日'));
     }
 
+    /// Every column past an emoji sequence was drawn, selected and clicked
+    /// off by the difference between the window's measure and the engine's.
+    /// The engine's is the one that travels now.
+    #[test]
+    fn each_run_says_how_its_text_lies_on_the_grid() {
+        let mut term = Term::new(40, 4, 100);
+        let family = "👨\u{200d}👩\u{200d}👧";
+        // Mode 2027: joined emoji are one cluster. Without it the engine
+        // splits the family into three cells, and that is what travels then.
+        term.feed(format!("\x1b[?2027hab日本{family}e\u{301}x").as_bytes());
+        let frame = frame_of(&term);
+        assert_eq!(frame.cols, 40);
+        let runs: Vec<(&str, Cells)> = frame.rows[0].iter().take(5).map(|s| (s.text.as_str(), s.cells)).collect();
+        assert_eq!(runs[0], ("ab", Cells::Narrow));
+        assert_eq!(runs[1], ("日本", Cells::Wide), "a run of wide characters stays one run");
+        assert!(matches!(runs[2], (text, Cells::Cluster { .. }) if text == family), "{runs:?}");
+        assert_eq!(runs[3], ("e\u{301}", Cells::Cluster { wide: false }));
+        assert!(runs[4].0.starts_with('x') && runs[4].1 == Cells::Narrow);
+        let columns: u16 = frame.rows[0]
+            .iter()
+            .map(|s| match s.cells {
+                Cells::Narrow => s.text.chars().count() as u16,
+                Cells::Wide => 2 * s.text.chars().count() as u16,
+                Cells::Cluster { wide } => 1 + wide as u16,
+            })
+            .sum();
+        assert_eq!(columns, 40, "the runs cover the row exactly, as the engine laid it out");
+    }
+
     #[test]
     fn hyperlinks_come_with_the_run() {
         let mut term = term();
@@ -743,5 +772,62 @@ mod grid_access {
             }
         }
         assert!(evicted, "the scrollback limit never evicted anything");
+    }
+}
+
+/// Timings, not checks (A6): run with
+/// `cargo test -p ghostty-vt --release -- --ignored --nocapture bench`.
+mod bench {
+    use super::*;
+    use std::time::Instant;
+
+    /// A screen as busy as a build log: every cell used, colours changing
+    /// every few words.
+    fn busy(cols: u16, rows: u16, history: u32) -> Term {
+        let mut term = Term::new(cols, rows, history as usize + rows as usize);
+        for n in 0..history + rows as u32 {
+            let mut line = String::new();
+            let mut col = 0;
+            let mut word = 0;
+            while col + 12 < cols as usize {
+                let text = format!("w{n:05}x{word:03} ");
+                line.push_str(&format!("\x1b[3{}m{text}", word % 8));
+                col += text.len();
+                word += 1;
+            }
+            line.push_str("\x1b[0m\r\n");
+            term.feed(line.as_bytes());
+        }
+        term
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_frame_120x40() {
+        let term = busy(120, 40, 0);
+        let mut renderer = Renderer::new();
+        let runs = 500;
+        let started = Instant::now();
+        for _ in 0..runs {
+            renderer.update(&term);
+            std::hint::black_box(renderer.frame());
+        }
+        let each = started.elapsed() / runs;
+        eprintln!("frame 120x40: {each:?} per update+frame");
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_search_10k_lines() {
+        let mut term = busy(120, 40, 10_000);
+        let started = Instant::now();
+        let found = term.search("no such text", SearchAnchor::Viewport, Direction::Backward);
+        let miss = started.elapsed();
+        assert!(found.is_none());
+        let started = Instant::now();
+        let found = term.search("w00003x", SearchAnchor::Viewport, Direction::Backward);
+        let far = started.elapsed();
+        assert!(found.is_some());
+        eprintln!("search 10k x 120: miss {miss:?}, hit near the top {far:?}");
     }
 }

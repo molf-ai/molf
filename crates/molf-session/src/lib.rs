@@ -32,7 +32,7 @@ use std::{
 
 mod input;
 
-pub use ghostty_vt::{CursorShape, Direction, Frame, Pos, Rgb, Scroll, Scrollbar, SearchMatch, Span, attrs};
+pub use ghostty_vt::{Cells, CursorShape, Direction, Frame, Pos, Rgb, Scroll, Scrollbar, SearchMatch, Span, attrs};
 use ghostty_vt::{Hooks, KeyEvent, NOMINAL_CELL_PIXELS, Renderer, SearchAnchor, Term};
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
 use input::{InputQueue, write_queued};

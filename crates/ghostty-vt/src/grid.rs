@@ -591,13 +591,26 @@ impl Term {
     }
 }
 
-/// True for the cells that stand in for the other half of a wide character:
-/// the tail right after it, and the head a row ends with when the character
-/// did not fit and went to the next row. Neither holds text of its own.
-pub(crate) fn is_spacer(cell: u64) -> bool {
+/// How wide a cell is, as the engine laid it out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Width {
+    Narrow,
+    Wide,
+    /// The cells that stand in for the other half of a wide character: the
+    /// tail right after it, and the head a row ends with when the character
+    /// did not fit and went to the next row. Neither holds text of its own.
+    Spacer,
+}
+
+pub(crate) fn width(cell: u64) -> Width {
     let mut wide: c_int = 0;
     let rc = unsafe { ghostty_cell_get(cell, CELL_DATA_WIDE, &mut wide as *mut c_int as *mut c_void) };
-    rc == SUCCESS && (wide == CELL_WIDE_SPACER_TAIL || wide == CELL_WIDE_SPACER_HEAD)
+    match wide {
+        _ if rc != SUCCESS => Width::Narrow,
+        CELL_WIDE_WIDE => Width::Wide,
+        CELL_WIDE_SPACER_TAIL | CELL_WIDE_SPACER_HEAD => Width::Spacer,
+        _ => Width::Narrow,
+    }
 }
 
 fn wraps(grid_ref: &GridRef) -> bool {

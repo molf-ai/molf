@@ -619,7 +619,7 @@ pub mod attrs {
 /// One run of cells that look alike — what a renderer actually wants, since
 /// drawing 80 separate one-character elements per row is how a terminal ends
 /// up slower than the program printing into it. A run ends where a colour, an
-/// attribute or the hyperlink changes.
+/// attribute, the hyperlink or the width of its cells changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
     pub text: String,
@@ -629,6 +629,23 @@ pub struct Span {
     pub attrs: u8,
     /// The address of the OSC 8 hyperlink the run belongs to (T9).
     pub link: Option<String>,
+    pub cells: Cells,
+}
+
+/// How the text of a [`Span`] lies on the grid, as the engine laid it out.
+/// Whoever draws the text must not measure it again: its idea of how wide
+/// `❤️` or a family emoji is will differ from the engine's, and everything to
+/// the right of it would be drawn in the wrong column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cells {
+    /// Every character is one cell, one column wide.
+    #[default]
+    Narrow,
+    /// Every character is one cell, two columns wide.
+    Wide,
+    /// The whole text is one cell: a grapheme cluster of several characters,
+    /// two columns wide if `wide`.
+    Cluster { wide: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -642,6 +659,10 @@ pub enum CursorShape {
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
     pub rows: Vec<Vec<Span>>,
+    /// The grid's width. Rows say nothing about it: the blank cells at the
+    /// right edge are runs like any other, and a row of a wide terminal can
+    /// still be shorter in characters than it is in columns.
+    pub cols: u16,
     pub fg: Rgb,
     pub bg: Rgb,
     /// `None` when the program hid it or it is scrolled out of view.
@@ -658,8 +679,10 @@ pub struct Renderer {
     cells: RowCells,
     /// Hyperlinks of the viewport, taken together with the render state: the
     /// render API does not carry them, and the grid they are read from is
-    /// only the same grid while the terminal is still borrowed.
+    /// only the same grid while the terminal is still borrowed. In reading
+    /// order, which is how the walk over cells consumes them.
     links: Vec<grid::LinkRun>,
+    cols: u16,
 }
 
 impl Renderer {
@@ -673,7 +696,7 @@ impl Renderer {
         let mut cells: RowCells = std::ptr::null_mut();
         let rc = unsafe { ghostty_render_state_row_cells_new(std::ptr::null(), &mut cells) };
         assert_eq!(rc, SUCCESS, "row_cells_new");
-        Self { state, iterator, cells, links: Vec::new() }
+        Self { state, iterator, cells, links: Vec::new(), cols: 0 }
     }
 
     /// Consumes the terminal's dirty state. Everything after this call reads
@@ -683,10 +706,11 @@ impl Renderer {
         let rc = unsafe { ghostty_render_state_update(self.state, term.raw) };
         assert_eq!(rc, SUCCESS, "render_state_update");
         self.links = term.viewport_links();
+        self.cols = term.size().0;
     }
 
     pub fn frame(&mut self) -> Frame {
-        let mut frame = Frame::default();
+        let mut frame = Frame { cols: self.cols, ..Frame::default() };
         unsafe {
             ghostty_render_state_get(
                 self.state,
@@ -758,6 +782,7 @@ impl Renderer {
             // Enough for any cell but a long cluster of combining marks or
             // joined emoji; those grow it once, and it stays grown.
             let mut utf8 = vec![0u8; 32];
+            let mut links = self.links.iter().peekable();
             let mut y: u16 = 0;
             while ghostty_render_state_row_iterator_next(self.iterator) {
                 let rc = ghostty_render_state_row_get(
@@ -781,7 +806,8 @@ impl Renderer {
                         CELLS_DATA_RAW,
                         &mut raw as *mut u64 as *mut c_void,
                     );
-                    if rc == SUCCESS && grid::is_spacer(raw) {
+                    let width = if rc == SUCCESS { grid::width(raw) } else { grid::Width::Narrow };
+                    if width == grid::Width::Spacer {
                         x += 1;
                         continue;
                     }
@@ -860,29 +886,50 @@ impl Renderer {
                             &mut buffer as *mut Buffer as *mut c_void,
                         );
                     }
-                    // An empty cell is not an error: it is a space.
-                    let text = if rc == SUCCESS && buffer.len > 0 {
-                        String::from_utf8_lossy(&utf8[..buffer.len]).into_owned()
+                    // An empty cell is not an error: it is a space. Borrowed
+                    // from the buffer, not allocated: a screen is thousands
+                    // of cells, and nearly all of them join a run whose text
+                    // already exists.
+                    let lossy;
+                    let text: &str = if rc == SUCCESS && buffer.len > 0 {
+                        match std::str::from_utf8(&utf8[..buffer.len]) {
+                            Ok(text) => text,
+                            Err(_) => {
+                                lossy = String::from_utf8_lossy(&utf8[..buffer.len]).into_owned();
+                                &lossy
+                            }
+                        }
                     } else {
-                        " ".to_string()
+                        " "
+                    };
+                    let wide = width == grid::Width::Wide;
+                    let cells = if text.chars().nth(1).is_some() {
+                        Cells::Cluster { wide }
+                    } else if wide {
+                        Cells::Wide
+                    } else {
+                        Cells::Narrow
                     };
 
-                    let link = self
-                        .links
-                        .iter()
-                        .find(|run| run.row == y && run.first <= x && x <= run.last)
-                        .map(|run| run.uri.as_str());
+                    // Runs come in reading order, so the one that may cover
+                    // this cell is always at the front.
+                    while links.next_if(|run| (run.row, run.last) < (y, x)).is_some() {}
+                    let link = links.peek().filter(|run| run.row == y && run.first <= x).map(|run| run.uri.as_str());
 
                     match spans.last_mut() {
+                        // A cluster is a span of its own, and nothing joins it:
+                        // its text is one cell whatever its length.
                         Some(last)
                             if last.fg == fg
                                 && last.bg == bg
                                 && last.attrs == attrs
-                                && last.link.as_deref() == link =>
+                                && last.link.as_deref() == link
+                                && last.cells == cells
+                                && !matches!(cells, Cells::Cluster { .. }) =>
                         {
-                            last.text.push_str(&text)
+                            last.text.push_str(text)
                         }
-                        _ => spans.push(Span { text, fg, bg, attrs, link: link.map(str::to_string) }),
+                        _ => spans.push(Span { text: text.to_string(), fg, bg, attrs, link: link.map(str::to_string), cells }),
                     }
                     x += 1;
                 }

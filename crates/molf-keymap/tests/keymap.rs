@@ -119,6 +119,7 @@ fn the_common_layer_is_this_table() {
         (Some("SessionList"), "f2", "sessions::Rename", None),
         (Some("SessionList"), "delete", "sessions::Stop", None),
         (Some("SessionList"), "escape", "sessions::LeaveList", None),
+        (Some("SessionSwitcher"), "secondary-enter", "switcher::ShowHere", None),
     ];
     for platform in Platform::ALL {
         assert_eq!(rows(&load(platform, None), Source::Default), expect(table.clone()));

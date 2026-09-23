@@ -13,6 +13,8 @@ daemon-connecting = Connecting to the daemon…
 daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
 daemon-stopped = The daemon was stopped. Sessions come back when molf is started again.
 daemon-failed = The daemon could not be started. See { $log }
+daemon-seat-taken = Another molf window is connected to the daemon now. This one no longer follows it; close it and use the other.
+daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
 
 error-failed = That did not work.
 error-missing = Not found.
@@ -41,6 +43,7 @@ session-not-connected = Not connected
 session-retry = Retry
 
 state-unusable = The saved layout could not be read ({ $reason }); it was kept as { $path }.
+state-not-saved = The layout could not be saved ({ $reason }). It is tried again with the next change.
 state-untouchable = The saved layout could not be read ({ $reason }). It was left in { $path }, and the layout is not saved until molf starts again.
 
 tab-close = Close tab
@@ -48,13 +51,14 @@ terminal-screen = Terminal
 
 window-title = molf
 window-title-numbered = molf — { $n }
+window-badge = Window { $n }
 
 cmd-workspace-new-terminal = New terminal
 cmd-workspace-close-tab = Close tab
 cmd-workspace-cancel-drag = Cancel drag
 cmd-workspace-split-right = Split right
 cmd-workspace-split-down = Split down
-cmd-workspace-detach-tab = Open tab in new window
+cmd-workspace-detach-tab = Move tab into a window of its own, or back
 cmd-workspace-move-tab-to-window = Move tab to window { $window }
 cmd-workspace-next-tab = Next tab
 cmd-workspace-previous-tab = Previous tab
@@ -85,6 +89,8 @@ cmd-sessions-reset-name = Reset name
 cmd-sessions-open-in-new-window = Open in new window
 cmd-sessions-stop = Stop session
 cmd-sessions-leave-list = Back to the terminal
+
+cmd-switcher-show-here = Show the session in this window
 
 cmd-terminal-send-keystroke = Send key to the terminal
 cmd-terminal-copy = Copy
@@ -144,7 +150,9 @@ palette-unavailable = Not available from here.
 switcher-placeholder = Find a session by name, folder or title
 switcher-empty = No session matches.
 switcher-hidden = not open
-switcher-help = Enter shows the session where it is; with Ctrl (⌘) it opens in this window.
+switcher-help = Enter shows the session where it is; { $key } opens it in this window.
+switcher-help-unbound = Enter shows the session where it is.
+switcher-detail = { $folder } — { $title }
 config-problems = { $count ->
     [one] { $count } problem
    *[other] { $count } problems

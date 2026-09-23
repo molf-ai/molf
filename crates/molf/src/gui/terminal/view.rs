@@ -84,8 +84,6 @@ struct Matches {
 pub enum TerminalEvent {
     /// The person typed into this terminal, which is looking at it (S10).
     Typed,
-    /// The terminal got the keyboard: its session is being looked at (S10).
-    Focused,
     /// Start the shell again in the folder that was missing (DM13).
     Retry,
     /// Start the shell in another folder (DM13).
@@ -128,8 +126,6 @@ pub struct TerminalView {
     /// The rows as text, for the accessibility tree (TS5): rebuilt per screen,
     /// not per frame.
     spoken: SharedString,
-    /// A bell since this tab was last looked at: the dot on the tab (T10).
-    bell: bool,
     /// The pane's frame flashes for a moment on a bell (T10).
     flash: bool,
     /// Whether this terminal has the keyboard, as its focus events said.
@@ -196,7 +192,6 @@ impl TerminalView {
             search: None,
             matches: None,
             spoken: SharedString::default(),
-            bell: false,
             flash: false,
             has_focus: false,
             focus_events: None,
@@ -211,19 +206,6 @@ impl TerminalView {
 
     fn running(&self) -> bool {
         self.connected && self.info.lifecycle.is_running()
-    }
-
-    /// A bell rang since the tab was last looked at (T10).
-    pub fn bell(&self) -> bool {
-        self.bell
-    }
-
-    /// The tab is being looked at: its dot goes.
-    pub fn clear_bell(&mut self, cx: &mut Context<Self>) {
-        if self.bell {
-            self.bell = false;
-            cx.notify();
-        }
     }
 
     // ------------------------------------------------------------ from the daemon
@@ -247,10 +229,9 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// `behind`: nobody is looking at this tab, so a bell leaves a dot on it
-    /// until somebody does. That is the shell's to know (S10); the frame
-    /// flashes either way.
-    pub fn apply_meta(&mut self, meta: &SessionMeta, behind: bool, cx: &mut Context<Self>) {
+    /// A bell flashes the frame; the dot on a tab nobody is looking at is the
+    /// shell's to keep, as only it knows who looks (S10, T10).
+    pub fn apply_meta(&mut self, meta: &SessionMeta, cx: &mut Context<Self>) {
         if meta.incarnation != 0 && meta.incarnation != self.info.incarnation {
             return;
         }
@@ -258,7 +239,6 @@ impl TerminalView {
             self.mouse_mode = mouse;
         }
         if meta.bell && self.look.visual_bell {
-            self.bell |= behind;
             self.flash = true;
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
@@ -346,16 +326,12 @@ impl TerminalView {
         // without them (DM13).
         self.send_colors(cx);
         let view = cx.entity().downgrade();
-        crate::gui::shell::later(cx, move |shell, cx| {
+        crate::gui::shell::later(cx, move |shell, _| {
             let call = Call::Attach { session, cols, rows, interval_ms: None, observer: false };
-            shell.request(
-                call,
-                move |_, result, cx| {
-                    let Some(view) = view.upgrade() else { return };
-                    view.update(cx, |view, cx| view.attached_with(result, cx));
-                },
-                cx,
-            );
+            shell.request(call, move |_, result, cx| {
+                let Some(view) = view.upgrade() else { return };
+                view.update(cx, |view, cx| view.attached_with(result, cx));
+            });
         });
     }
 
@@ -473,9 +449,6 @@ impl TerminalView {
         }
         self.has_focus = focused;
         self.send(InputEvent::Focus { focused }, cx);
-        if focused {
-            cx.emit(TerminalEvent::Focused);
-        }
         true
     }
 
@@ -833,15 +806,11 @@ impl TerminalView {
             direction,
         };
         let view = cx.entity().downgrade();
-        crate::gui::shell::later(cx, move |shell, cx| {
-            shell.request(
-                call,
-                move |_, result, cx| {
-                    let Some(view) = view.upgrade() else { return };
-                    view.update(cx, |view, cx| view.found(result, cx));
-                },
-                cx,
-            );
+        crate::gui::shell::later(cx, move |shell, _| {
+            shell.request(call, move |_, result, cx| {
+                let Some(view) = view.upgrade() else { return };
+                view.update(cx, |view, cx| view.found(result, cx));
+            });
         });
     }
 

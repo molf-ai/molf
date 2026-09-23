@@ -11,6 +11,7 @@ mod sessions;
 mod look;
 mod shell;
 mod switcher;
+mod table;
 mod terminal;
 mod window;
 

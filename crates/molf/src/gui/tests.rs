@@ -1,11 +1,18 @@
 //! Layer 2 (TS2): the real window on GPUI's test platform, with the shipped
-//! keymap and made-up sessions instead of a daemon. What windowing.md accepts
-//! for a single window, and the gestures of the layout spike.
+//! keymap and a stand-in daemon. What windowing.md accepts for a single
+//! window, and the gestures of the layout spike.
 
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
+
+use futures::channel::mpsc::UnboundedSender;
 use gpui::{AnyWindowHandle, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px};
-use molf_layout::{Node, SessionId};
+use molf_layout::{Node, Place, SessionId};
+use molf_proto::{Call, CallResult, SessionInfo, Update};
 
-use super::shell::{self, Shell};
+use super::{
+    link::{Backend, LinkEvent},
+    shell::{self, Shell},
+};
 
 /// The test's directories, owned by its app: they outlive every write the
 /// app makes and go with it.
@@ -15,6 +22,100 @@ struct TestDirs {
 
 impl gpui::Global for TestDirs {}
 
+/// The daemon as the window sees it, in memory: sessions named by their
+/// number, and every call answered the daemon's way — the update it causes,
+/// then its answer, through the one channel.
+#[derive(Default)]
+struct StandIn {
+    events: RefCell<Option<UnboundedSender<LinkEvent>>>,
+    sessions: RefCell<Vec<SessionInfo>>,
+    next: RefCell<u64>,
+}
+
+impl StandIn {
+    fn answer(&self, call: Call) -> (CallResult, Vec<Update>) {
+        let mut sessions = self.sessions.borrow_mut();
+        let changed = |info: &SessionInfo| vec![Update::SessionChanged { session: info.clone() }];
+        match call {
+            Call::SubscribeSessions => (CallResult::Sessions { sessions: sessions.clone() }, Vec::new()),
+            Call::Spawn(spawn) => {
+                let mut next = self.next.borrow_mut();
+                *next += 1;
+                let info = SessionInfo {
+                    id: molf_proto::SessionId(*next),
+                    incarnation: 1,
+                    name: format!("session {next}"),
+                    user_name: None,
+                    cwd: spawn.cwd,
+                    title: String::new(),
+                    cols: 80,
+                    rows: 24,
+                    lifecycle: molf_proto::Lifecycle::Running,
+                    agent: None,
+                    history_lost: false,
+                };
+                sessions.push(info.clone());
+                (CallResult::Spawned { session: info.clone() }, vec![Update::SessionAdded { session: info }])
+            }
+            Call::Rename { session, name } => match sessions.iter_mut().find(|s| s.id == session) {
+                Some(info) => {
+                    info.name = name.clone().unwrap_or_else(|| format!("session {}", session.0));
+                    info.user_name = name;
+                    (CallResult::Ok, changed(info))
+                }
+                None => (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::NoSuchSession)), Vec::new()),
+            },
+            Call::Kill { session, .. } => {
+                sessions.retain(|s| s.id != session);
+                (CallResult::Ok, vec![Update::SessionRemoved { session }])
+            }
+            Call::ReorderSession { session, index } => {
+                if let Some(from) = sessions.iter().position(|s| s.id == session) {
+                    let row = sessions.remove(from);
+                    let index = (index as usize).min(sessions.len());
+                    sessions.insert(index, row);
+                }
+                (CallResult::Ok, vec![Update::SessionsReordered { order: sessions.iter().map(|s| s.id).collect() }])
+            }
+            Call::MarkSeen { session } => match sessions.iter_mut().find(|s| s.id == session) {
+                Some(info) => {
+                    if let Some(agent) = info.agent.as_mut() {
+                        agent.seen = true;
+                    }
+                    (CallResult::Ok, changed(info))
+                }
+                None => (CallResult::Ok, Vec::new()),
+            },
+            _ => (CallResult::Ok, Vec::new()),
+        }
+    }
+}
+
+/// Shared with the shell, which owns its backend: the test keeps a handle to
+/// change what the daemon knows.
+#[derive(Clone, Default)]
+struct Daemon(Rc<StandIn>);
+
+impl Backend for Daemon {
+    fn connect(&self, _: bool, events: UnboundedSender<LinkEvent>) {
+        let _ = events.unbounded_send(LinkEvent::Connected(None));
+        *self.0.events.borrow_mut() = Some(events);
+    }
+
+    fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
+        let (result, updates) = self.0.answer(call);
+        if let Some(events) = self.0.events.borrow().as_ref() {
+            for update in updates {
+                let _ = events.unbounded_send(LinkEvent::Update(update));
+            }
+        }
+        reply(result);
+    }
+}
+
+/// A window process against the stand-in, with `sessions` terminals in its
+/// one window: the first opened by the start itself (W12), the rest as
+/// `NewTerminal` opens them.
 fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
     let temp = tempfile::tempdir().unwrap();
     let dirs = molf_platform::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
@@ -24,7 +125,16 @@ fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
         crate::themes::init(cx);
         cx.set_global(super::connection::Connection::default());
         molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
-        Shell::start_for_tests(dirs, sessions, cx);
+        Shell::start_for_tests(dirs, Box::new(Daemon::default()), PathBuf::from("/"), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let window = shell.model().windows()[0].id;
+            for _ in 1..sessions {
+                shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
+            }
+        })
     });
     cx.run_until_parked();
     let windows = cx.windows();
@@ -32,8 +142,24 @@ fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
     windows[0]
 }
 
+/// News from the daemon about one session, as if it had sent it.
+fn change(cx: &mut TestAppContext, session: u64, edit: impl FnOnce(&mut SessionInfo)) {
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let mut info = shell.session(molf_proto::SessionId(session)).expect("the session exists").clone();
+            edit(&mut info);
+            shell.on_update(Update::SessionChanged { session: info }, cx);
+        })
+    });
+    cx.run_until_parked();
+}
+
+fn sessions(cx: &mut TestAppContext) -> Vec<u64> {
+    cx.update(|cx| shell::shell(cx).read(cx).sessions().iter().map(|s| s.id.0).collect())
+}
+
 fn model(cx: &mut TestAppContext) -> molf_layout::Workspace {
-    cx.update(|cx| shell::shell(cx).read(cx).model.clone())
+    cx.update(|cx| shell::shell(cx).read(cx).model().clone())
 }
 
 fn center(cx: &mut VisualTestContext, selector: &'static str) -> Point<gpui::Pixels> {
@@ -139,8 +265,7 @@ fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
     vcx.simulate_click(at, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(order(&model(cx)), vec![1, 4, 3], "the cross hides the tab");
-    let sessions = cx.update(|cx| shell::shell(cx).read(cx).sessions.iter().map(|s| s.id.0).collect::<Vec<_>>());
-    assert!(sessions.contains(&2), "and the session lives on");
+    assert!(sessions(cx).contains(&2), "and the session lives on");
 
     cx.simulate_keystrokes(window, "ctrl-shift-w");
     assert_eq!(terminal_tabs(&model(cx), 0), 2);
@@ -252,7 +377,7 @@ fn escape_cancels_a_drag(cx: &mut TestAppContext) {
     vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(terminal_groups(&model(cx), 0), 1, "nothing moved");
-    assert!(cx.update(|cx| shell::shell(cx).read(cx).drag.is_none()));
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).drag().is_none()));
 }
 
 /// A border dragged with the mouse moves by the pointer and stops at the
@@ -279,15 +404,9 @@ fn a_border_follows_the_pointer(cx: &mut TestAppContext) {
 #[gpui::test]
 fn tabs_with_one_name_are_told_apart(cx: &mut TestAppContext) {
     let window = start(cx, 3);
-    cx.update(|cx| {
-        shell::shell(cx).update(cx, |shell, cx| {
-            for session in &mut shell.sessions {
-                session.name = "home".into();
-            }
-            cx.notify();
-        })
-    });
-    cx.run_until_parked();
+    for session in 1..=3 {
+        change(cx, session, |info| info.name = "home".into());
+    }
     let ws = model(cx);
     let (tab, body) = (tab_selector(&ws, 2), body_selector(&ws, 0));
     let mut vcx = VisualTestContext::from_window(window, cx);
@@ -317,8 +436,7 @@ fn closing_one_of_two_windows_hides_its_tabs(cx: &mut TestAppContext) {
     assert_eq!(ws.windows().len(), 1);
     assert_eq!(cx.windows().len(), 1);
     assert_eq!(terminal_tabs(&ws, 0), 1, "the torn tab is hidden");
-    let sessions = cx.update(|cx| shell::shell(cx).read(cx).sessions.len());
-    assert_eq!(sessions, 2, "and its session lives on");
+    assert_eq!(sessions(cx).len(), 2, "and its session lives on");
 }
 
 /// Two clicks on the close button of a window that is closing: the second
@@ -383,7 +501,7 @@ fn the_list_renames_and_hands_the_keyboard_back(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "f2");
     cx.simulate_input(window, "build");
     cx.simulate_keystrokes(window, "enter");
-    let name = cx.update(|cx| shell::shell(cx).read(cx).sessions[0].name.clone());
+    let name = cx.update(|cx| shell::shell(cx).read(cx).sessions()[0].name.clone());
     assert_eq!(name, "build", "the cursor went up to the first row");
     cx.simulate_keystrokes(window, "escape");
     assert!(terminal_focused(window, 2, cx), "Escape gives the keyboard back at once");
@@ -412,19 +530,14 @@ fn delete_in_the_name_field_is_not_stop(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "ctrl-shift-b");
     cx.simulate_keystrokes(window, "f2");
     cx.simulate_keystrokes(window, "delete");
-    let sessions = cx.update(|cx| shell::shell(cx).read(cx).sessions.len());
-    assert_eq!(sessions, 2);
+    assert_eq!(sessions(cx).len(), 2);
     cx.simulate_keystrokes(window, "escape");
     // Out of the field, Delete is Stop.
     cx.simulate_keystrokes(window, "ctrl-shift-b");
     cx.simulate_keystrokes(window, "delete");
-    let sessions = cx.update(|cx| shell::shell(cx).read(cx).sessions.len());
-    assert_eq!(sessions, 1, "no agent there, so no question");
+    assert_eq!(sessions(cx).len(), 1, "no agent there, so no question");
 }
 
-fn list_order(cx: &mut TestAppContext) -> Vec<u64> {
-    cx.update(|cx| shell::shell(cx).read(cx).sessions.iter().map(|s| s.id.0).collect())
-}
 
 /// S2, S3: a row dragged above another moves there.
 #[gpui::test]
@@ -434,7 +547,7 @@ fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
     let third = center(&mut vcx, "session-3");
     let first = vcx.debug_bounds("session-1").unwrap();
     drag(&mut vcx, third, point(first.center().x, first.top() + px(3.)));
-    assert_eq!(list_order(cx), vec![3, 1, 2]);
+    assert_eq!(sessions(cx), vec![3, 1, 2]);
 }
 
 /// S2: a row dropped on the right edge of a group splits with its session;
@@ -463,7 +576,7 @@ fn reset_name_gives_the_folder_back(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "f2");
     cx.simulate_input(window, "build");
     cx.simulate_keystrokes(window, "enter");
-    let name = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).sessions[0].name.clone());
+    let name = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).sessions()[0].name.clone());
     assert_eq!(name(cx), "build");
     VisualTestContext::from_window(window, cx)
         .update(|window, cx| window.dispatch_action(Box::new(molf_keymap::actions::sessions::ResetName), cx));
@@ -477,7 +590,7 @@ fn reset_name_gives_the_folder_back(cx: &mut TestAppContext) {
 fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     let bell = |session: u64, cx: &mut TestAppContext| {
-        cx.update(|cx| shell::shell(cx).read(cx).view(SessionId(session)).unwrap().read(cx).bell())
+        cx.update(|cx| shell::shell(cx).read(cx).bell(molf_proto::SessionId(session)))
     };
     let ring = |session: u64, cx: &mut TestAppContext| {
         cx.update(|cx| {
@@ -565,4 +678,63 @@ fn a_session_is_brought_here_and_a_lone_window_goes_back(cx: &mut TestAppContext
     let ws = model(cx);
     assert_eq!(ws.windows().len(), 1, "the torn window lost its terminal and closed");
     assert_eq!(terminal_tabs(&ws, 0), 2);
+}
+
+/// A question asked in a dialog keeps the keyboard while the layout changes
+/// behind it: here the Stop question about an agent, and another session
+/// ending — with a tab and without one.
+#[gpui::test]
+fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext) {
+    let window = start(cx, 4);
+    change(cx, 1, |info| {
+        info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state: molf_proto::AgentState::Working, what: None, seen: true })
+    });
+    // Session 3 hidden: its tab closed, the session alive.
+    let close = leak(format!("close-{}", model(cx).tab_of(SessionId(3)).unwrap().0));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let at = center(&mut vcx, close);
+    vcx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    // Into the list, up to the first row, Stop: the agent makes it a question.
+    cx.simulate_keystrokes(window, "ctrl-shift-b");
+    for _ in 0..3 {
+        cx.simulate_keystrokes(window, "up");
+    }
+    cx.simulate_keystrokes(window, "delete");
+    let focus = |cx: &mut TestAppContext| {
+        VisualTestContext::from_window(window, cx).update(|window, cx| {
+            use gpui_component::WindowExt as _;
+            (window.has_active_dialog(cx), window.focused(cx))
+        })
+    };
+    let (open, asked) = focus(cx);
+    assert!(open, "the question is asked");
+    assert_eq!(sessions(cx).len(), 4, "and nothing is stopped yet");
+
+    for gone in [3, 4] {
+        cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(Update::SessionRemoved { session: molf_proto::SessionId(gone) }, cx)));
+        cx.run_until_parked();
+        assert_eq!(focus(cx), (true, asked.clone()), "session {gone} ended; the question still has the keyboard");
+    }
+    assert!(!terminal_focused(window, 2, cx));
+}
+
+/// Calls are answered in their place among the updates: a session that the
+/// daemon removes right after spawning it keeps no tab.
+#[gpui::test]
+fn a_session_stopped_before_its_spawn_is_answered_leaves_no_tab(cx: &mut TestAppContext) {
+    let _window = start(cx, 1);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let window = shell.model().windows()[0].id;
+            shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
+            // Stopped before the window heard back: the daemon answers the
+            // spawn, then says the session is gone, and the window takes
+            // the two in that order.
+            shell.request(Call::Kill { session: molf_proto::SessionId(2), incarnation: 1 }, |_, _, _| {});
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(terminal_tabs(&model(cx), 0), 1);
+    assert_eq!(sessions(cx), vec![1]);
 }

@@ -46,6 +46,14 @@
         "delete": "sessions::Stop",
         "escape": "sessions::LeaveList"
       }
+    },
+    {
+      // The session switcher: Enter shows the session where it is, this
+      // brings it into this window (S6).
+      "context": "SessionSwitcher",
+      "bindings": {
+        "secondary-enter": "switcher::ShowHere"
+      }
     }
   ]
 }

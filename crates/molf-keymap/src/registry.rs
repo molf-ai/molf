@@ -309,6 +309,12 @@ commands! {
         LeaveList () in "SessionList", hidden => "cmd-sessions-leave-list";
     }
 
+    switcher {
+        /// The chosen session into this window, rather than shown where it
+        /// is (S6).
+        ShowHere () in "SessionSwitcher", hidden => "cmd-switcher-show-here";
+    }
+
     terminal {
         /// Give a key back to the program in the terminal: bound in `Terminal`,
         /// it sends the named keystroke to the pty instead of letting the

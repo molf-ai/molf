@@ -3,50 +3,98 @@
 //! Everything that may wait — finding the daemon, starting one, the socket —
 //! happens off the GPUI thread. What comes back travels through one
 //! `futures` channel, which is what wakes GPUI: a foreign thread never touches
-//! an entity, it only sends (A7).
+//! an entity, it only sends (A7). Answers to calls travel through the same
+//! channel as the daemon's news, so the window takes them in the order the
+//! daemon sent them.
 
 use std::{
-    sync::{Arc, atomic::AtomicBool},
+    sync::{Arc, Mutex, atomic::AtomicBool},
     time::Duration,
 };
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use molf_client::{Client, Event};
-use molf_proto::{Encoding, ProtocolError, Update};
 use molf_platform::Dirs;
+use molf_proto::{Call, CallError, CallResult, Encoding, ProtocolError, Update};
 
 /// How long after a lost connection the next attempt is made (PR16). A
 /// daemon that crashed is started again; one that was told to stop is not.
 pub const RECONNECT_AFTER: Duration = Duration::from_secs(1);
 
 pub enum LinkEvent {
-    Connected(Arc<Client>),
+    /// Connected. The client is what terminals talk to directly — input and
+    /// screens; a stand-in daemon in the tests has none.
+    Connected(Option<Arc<Client>>),
     /// Could not connect or start a daemon; the reason is a diagnostic.
     Failed(String),
     Update(Update),
     /// The answer to a call made with [`Link::request`], in its place among
     /// the updates.
-    Reply { token: u64, result: molf_proto::CallResult },
+    Reply { token: u64, result: CallResult },
     Closed { intended: bool },
 }
 
+/// Where the window's calls go: the daemon behind its socket, or, in layer 2
+/// of the tests (TS2), a stand-in that answers in the same way.
+pub trait Backend: 'static {
+    /// Connect in the background, starting a daemon if `start` allows it.
+    /// The outcome and every update after it arrive through `events`.
+    fn connect(&self, start: bool, events: UnboundedSender<LinkEvent>);
+    /// A call whose answer is handed to `reply` after every update sent
+    /// before it.
+    fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>);
+}
+
 pub struct Link {
-    dirs: Dirs,
-    encoding: Encoding,
+    backend: Box<dyn Backend>,
     sender: UnboundedSender<LinkEvent>,
 }
 
 impl Link {
-    pub fn new(dirs: Dirs, encoding: Encoding) -> (Self, UnboundedReceiver<LinkEvent>) {
+    pub fn new(backend: Box<dyn Backend>) -> (Self, UnboundedReceiver<LinkEvent>) {
         let (sender, receiver) = unbounded();
-        (Self { dirs, encoding, sender }, receiver)
+        (Self { backend, sender }, receiver)
     }
 
-    /// Connects in the background, starting a daemon if `start` allows it.
-    /// After an explicit Shutdown it does not: the person stopped the service,
-    /// and a window that was merely left open must not undo that (PR16).
+    /// Connects in the background. After an explicit Shutdown nothing starts
+    /// the daemon: the person stopped the service, and a window that was
+    /// merely left open must not undo that (PR16).
     pub fn connect(&self, start: bool) {
-        let (dirs, encoding, sender) = (self.dirs.clone(), self.encoding, self.sender.clone());
+        self.backend.connect(start, self.sender.clone());
+    }
+
+    /// A call whose answer arrives through the same channel as the updates.
+    /// An answer that travelled its own way could be overtaken by an update
+    /// sent after it — a screen after an `Attach`, a removal after a `Spawn` —
+    /// and then be taken in against a newer picture.
+    pub fn request(&self, call: Call, token: u64) {
+        let sender = self.sender.clone();
+        self.backend.request(
+            call,
+            Box::new(move |result| {
+                let _ = sender.unbounded_send(LinkEvent::Reply { token, result });
+            }),
+        );
+    }
+}
+
+/// The daemon behind its socket (DM1).
+pub struct Daemon {
+    dirs: Dirs,
+    encoding: Encoding,
+    /// Set by the connecting thread before it says it connected.
+    client: Arc<Mutex<Option<Arc<Client>>>>,
+}
+
+impl Daemon {
+    pub fn new(dirs: Dirs, encoding: Encoding) -> Self {
+        Self { dirs, encoding, client: Arc::default() }
+    }
+}
+
+impl Backend for Daemon {
+    fn connect(&self, start: bool, sender: UnboundedSender<LinkEvent>) {
+        let (dirs, encoding, slot) = (self.dirs.clone(), self.encoding, self.client.clone());
         std::thread::Builder::new()
             .name("daemon-connect".into())
             .spawn(move || {
@@ -79,22 +127,21 @@ impl Link {
                     )
                 });
                 let _ = sender.unbounded_send(match started {
-                    Ok(client) => LinkEvent::Connected(client),
+                    Ok(client) => {
+                        *slot.lock().unwrap() = Some(client.clone());
+                        LinkEvent::Connected(Some(client))
+                    }
                     Err(error) => LinkEvent::Failed(error.to_string()),
                 });
             })
             .expect("connect thread");
     }
 
-    /// A call whose answer arrives through the same channel as the updates,
-    /// in the order the daemon sent them. An answer that travelled its own
-    /// way could be overtaken by an update sent after it — a screen after an
-    /// `Attach` — and then overwrite that update with an older picture.
-    pub fn request(&self, client: &Client, call: molf_proto::Call, token: u64) {
-        let sender = self.sender.clone();
-        client.request_with(call, move |result| {
-            let _ = sender.unbounded_send(LinkEvent::Reply { token, result });
-        });
+    fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
+        match self.client.lock().unwrap().clone() {
+            Some(client) => client.request_with(call, reply),
+            None => reply(CallResult::Error(CallError::failed("not connected"))),
+        }
     }
 }
 

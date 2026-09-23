@@ -5,6 +5,9 @@
 # translations that follow English.
 
 cli-no-such-folder = No such folder: { $path }
+cli-unknown-option = Unknown option: { $option }
+cli-missing-value = { $option } needs a value.
+cli-extra-argument = Only one folder can be given; “{ $argument }” is one too many.
 
 daemon-connecting = Connecting to the daemon…
 daemon-reconnecting = The connection to the daemon was lost. Reconnecting…

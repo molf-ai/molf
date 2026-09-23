@@ -7,12 +7,19 @@ use molf_layout::{Node, SessionId};
 
 use super::shell::{self, Shell};
 
+/// The test's directories, owned by its app: they outlive every write the
+/// app makes and go with it.
+struct TestDirs {
+    _dir: tempfile::TempDir,
+}
+
+impl gpui::Global for TestDirs {}
+
 fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
     let temp = tempfile::tempdir().unwrap();
     let dirs = molf_platform::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
-    // The directory must outlive the test's writes; it is small.
-    std::mem::forget(temp);
     cx.update(|cx| {
+        cx.set_global(TestDirs { _dir: temp });
         gpui_component::init(cx);
         crate::themes::init(cx);
         cx.set_global(super::connection::Connection::default());

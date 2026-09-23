@@ -30,6 +30,8 @@ struct StandIn {
     events: RefCell<Option<UnboundedSender<LinkEvent>>>,
     sessions: RefCell<Vec<SessionInfo>>,
     next: RefCell<u64>,
+    /// Spawned programs exit before the daemon lists them.
+    exit_at_once: std::cell::Cell<bool>,
     /// What `RegisterGui` is answered with, when not the seat.
     register: RefCell<Option<CallResult>>,
 }
@@ -57,6 +59,9 @@ impl StandIn {
                     agent: None,
                     history_lost: false,
                 };
+                if self.exit_at_once.get() {
+                    return (CallResult::Spawned { session: info }, Vec::new());
+                }
                 sessions.push(info.clone());
                 (CallResult::Spawned { session: info.clone() }, vec![Update::SessionAdded { session: info }])
             }
@@ -802,4 +807,22 @@ fn a_seat_held_by_another_window_process_is_said(cx: &mut TestAppContext) {
     let refused = molf_proto::CallError::refused(molf_proto::RefusedReason::GuiAlreadyRegistered);
     reconnect_answered(cx, &daemon, CallResult::Error(refused));
     assert_eq!(link_state(cx), shell::LinkState::SeatTaken);
+}
+
+/// A program that exits before the daemon lists it is answered `Spawned`
+/// and never announced: the window shows no row and no tab for it.
+#[gpui::test]
+fn a_program_that_ended_before_it_was_listed_gets_no_tab(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    start_with(cx, 1, daemon.clone());
+    daemon.0.exit_at_once.set(true);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let window = shell.model().windows()[0].id;
+            shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(sessions(cx), vec![1]);
+    assert_eq!(terminal_tabs(&model(cx), 0), 1);
 }

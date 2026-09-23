@@ -714,7 +714,9 @@ impl Shell {
 
     fn show_spawned(&mut self, info: SessionInfo, place: Place, cx: &mut Context<Self>) {
         let id = info.id;
-        self.upsert(info, cx);
+        if !self.upsert_listed(info, cx) {
+            return;
+        }
         // The place was chosen when the terminal was asked for; the group may
         // be gone by the time it arrives, and then it goes where the person
         // is now.
@@ -793,7 +795,9 @@ impl Shell {
         self.request(
             call,
             |shell, result, cx| match result {
-                CallResult::Spawned { session } => shell.upsert(session, cx),
+                CallResult::Spawned { session } => {
+                    shell.upsert_listed(session, cx);
+                }
                 CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
                 _ => {}
             },
@@ -1175,6 +1179,19 @@ impl Shell {
             view.update(cx, |view, cx| view.set_info(session, cx));
         }
         cx.notify();
+    }
+
+    /// The session a `Spawned` answer names, taken in only if the list still
+    /// holds it. The answer comes after every update the daemon sent before
+    /// it, so a session missing from the list here has already ended: its
+    /// removal came first, or a program that exited at once was never listed
+    /// at all. Taking the answer in would bring back a row nothing removes.
+    fn upsert_listed(&mut self, session: SessionInfo, cx: &mut Context<Self>) -> bool {
+        let listed = self.table.contains(session.id);
+        if listed {
+            self.upsert(session, cx);
+        }
+        listed
     }
 
     /// A second `molf` handed its request over (A4): a new window with a

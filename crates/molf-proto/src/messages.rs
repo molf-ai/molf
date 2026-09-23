@@ -281,6 +281,10 @@ pub enum CallResult {
     Sessions {
         sessions: Vec<SessionInfo>,
     },
+    /// The process started. It may have ended already: a program that exits
+    /// before the daemon lists it is never announced, and one that exits
+    /// after is removed by an update sent before this answer. The list is
+    /// what says whether the session is still there.
     Spawned {
         session: SessionInfo,
     },

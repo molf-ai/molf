@@ -94,8 +94,11 @@ pub struct SessionInfo {
     pub foreground: Option<String>,
     #[serde(default)]
     pub agent: Option<AgentInfo>,
-    /// True until the first screen of a process started after a daemon
-    /// restart: what was here before is gone, and that is said, not hidden.
+    /// The daemon brought this session back from its state file: what was
+    /// on the screen before went with the daemon that held it, and the clean
+    /// shell says so rather than pass for the same terminal (DM13). It holds
+    /// for the whole run of this daemon — nothing the new shell prints brings
+    /// the old output back — so nothing clears it.
     #[serde(default)]
     pub history_lost: bool,
     /// Whether any interactive client shows it right now.

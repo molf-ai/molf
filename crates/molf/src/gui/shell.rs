@@ -23,7 +23,7 @@ use gpui::{
 use gpui_component::Root;
 use molf_client::Client;
 use molf_layout::{Place, Workspace};
-use molf_platform::persist::{Loaded, Versioned, Writer};
+use molf_platform::persist::{self, Loaded, Versioned, Writer};
 use molf_proto::{Call, CallResult, Encoding, SessionId, SessionInfo, Spawn, Update, WirePath};
 use molf_platform::Dirs;
 use molf_settings::{ApplyError, Edit, GuiSettings, Problem, Store, gui::Mode};
@@ -70,9 +70,6 @@ struct WindowsState {
 
 impl Versioned for WindowsState {
     const VERSION: u32 = 1;
-    fn version(&self) -> u32 {
-        self.version
-    }
 }
 
 /// The two files the window watches (C1).
@@ -110,7 +107,10 @@ pub struct Shell {
     pub link_state: LinkState,
     link: Link,
     run: Option<String>,
-    writer: Writer,
+    /// Made when `windows.json` is first read, not before: an empty layout
+    /// written ahead of the saved one would replace it. Stays `None` when the
+    /// file could be neither read nor set aside (ST8).
+    writer: Option<Writer>,
     restored: bool,
     /// `molf DIR`: a window with a terminal there once the daemon answers.
     launch_cwd: Option<PathBuf>,
@@ -193,7 +193,7 @@ impl Shell {
             })
             .detach();
             Shell {
-                writer: Writer::start(dirs.windows_state_file()),
+                writer: None,
                 dirs,
                 settings,
                 keymap,
@@ -355,8 +355,12 @@ impl Shell {
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
         let (link, _events) = Link::new(dirs.clone(), Encoding::Json);
         let start_dir = home_or_root(&dirs);
+        let writer = match persist::load::<WindowsState>(&dirs.windows_state_file()) {
+            Loaded::Absent(clearance) | Loaded::Ok(_, clearance) => Some(Writer::start(clearance)),
+            _ => None,
+        };
         let shell = cx.new(|_| Shell {
-            writer: Writer::start(dirs.windows_state_file()),
+            writer,
             dirs,
             settings,
             keymap,
@@ -559,8 +563,14 @@ impl Shell {
     }
 
     fn save(&self) {
-        if self.restored {
-            self.writer.save(&WindowsState { version: WindowsState::VERSION, layout: self.model.clone() });
+        if let Some(writer) = &self.writer {
+            writer.save(&WindowsState { version: WindowsState::VERSION, layout: self.model.clone() });
+        }
+    }
+
+    fn flush(&self) {
+        if let Some(writer) = &self.writer {
+            writer.flush();
         }
     }
 
@@ -833,7 +843,7 @@ impl Shell {
     pub fn quit(&mut self, cx: &mut Context<Self>) {
         self.quitting = true;
         self.save();
-        self.writer.flush();
+        self.flush();
         cx.quit();
     }
 
@@ -842,7 +852,7 @@ impl Shell {
     pub fn quit_and_stop(&mut self, cx: &mut Context<Self>) {
         self.quitting = true;
         self.save();
-        self.writer.flush();
+        self.flush();
         let reply = self.client(cx).map(|client| client.request(Call::Shutdown));
         cx.spawn(async move |_, cx| {
             if let Some(reply) = reply {
@@ -924,13 +934,27 @@ impl Shell {
     fn restore(&mut self, cx: &mut Context<Self>) {
         self.restored = true;
         let alive: HashSet<SessionId> = self.sessions.iter().map(|s| s.id).collect();
-        let saved = match molf_platform::persist::load::<WindowsState>(&self.dirs.windows_state_file()) {
-            Loaded::Ok(state) => Some(state.layout),
-            Loaded::Absent => None,
+        let path = self.dirs.windows_state_file();
+        let saved = match persist::load::<WindowsState>(&path) {
+            Loaded::Ok(state, clearance) => {
+                self.writer = Some(Writer::start(clearance));
+                Some(state.layout)
+            }
+            Loaded::Absent(clearance) => {
+                self.writer = Some(Writer::start(clearance));
+                None
+            }
             // Kept aside as evidence and said, and the start is a fresh one:
             // never a silent overwrite.
-            Loaded::Unusable { kept_as, reason } => {
+            Loaded::SetAside { kept_as, reason, clearance } => {
+                self.writer = Some(Writer::start(clearance));
                 self.notice(t!("state-unusable", path = kept_as.display().to_string(), reason = reason), cx);
+                None
+            }
+            // Neither read nor moved: it stays, and this run saves nothing
+            // over it.
+            Loaded::Kept { reason } => {
+                self.notice(t!("state-untouchable", path = path.display().to_string(), reason = reason), cx);
                 None
             }
         };

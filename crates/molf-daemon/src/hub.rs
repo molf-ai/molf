@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use molf_platform::persist::{Loaded, Versioned, Writer};
+use molf_platform::persist::{self, Loaded, Versioned, Writer};
 use molf_proto::{
     AgentInfo, AgentState, CallError, CallResult, ErrorCode, Lifecycle, RefusedReason, Reply, ServerMessage, SessionId,
     SessionInfo, SessionMeta, Spawn, Update, WirePath,
@@ -142,9 +142,11 @@ pub struct Hub {
     pub launcher: Launcher,
     state: Mutex<State>,
     config: RwLock<Config>,
-    writer: Writer,
+    /// `None` when the state file could be neither read nor set aside: it is
+    /// left alone rather than replaced (ST8), and `state_problem` says why.
+    writer: Option<Writer>,
     /// What went wrong reading the state file, for `molf status` and the log.
-    pub state_problem: Mutex<Option<String>>,
+    pub state_problem: Option<String>,
     pump_flag: Mutex<bool>,
     pump_signal: Condvar,
     pub stopping: AtomicBool,
@@ -160,7 +162,22 @@ pub struct Hub {
 
 impl Hub {
     pub fn new(dirs: Dirs, config: Config, launcher: Launcher) -> Arc<Self> {
-        let writer = Writer::start(dirs.daemon_state_file());
+        let path = dirs.daemon_state_file();
+        let (saved, writer, problem) = match persist::load::<DaemonState>(&path) {
+            Loaded::Ok(document, clearance) => (Some(document), Some(Writer::start(clearance)), None),
+            Loaded::Absent(clearance) => (None, Some(Writer::start(clearance)), None),
+            Loaded::SetAside { kept_as, reason, clearance } => {
+                let problem = format!("state file unusable ({reason}); kept as {}", kept_as.display());
+                (None, Some(Writer::start(clearance)), Some(problem))
+            }
+            Loaded::Kept { reason } => {
+                let problem = format!("state file {} unusable ({reason}); left in place, and nothing is saved", path.display());
+                (None, None, Some(problem))
+            }
+        };
+        if let Some(problem) = &problem {
+            eprintln!("{problem}");
+        }
         let hub = Arc::new(Self {
             run: new_run_id(),
             started: Instant::now(),
@@ -169,7 +186,7 @@ impl Hub {
             state: Mutex::new(State { next_ordinal: 1, next_client: 1, ..Default::default() }),
             config: RwLock::new(config),
             writer,
-            state_problem: Mutex::new(None),
+            state_problem: problem,
             pump_flag: Mutex::new(false),
             pump_signal: Condvar::new(),
             stopping: AtomicBool::new(false),
@@ -179,7 +196,9 @@ impl Hub {
             exit: Mutex::new(Box::new(|| std::process::exit(0))),
             dirs,
         });
-        hub.restore();
+        if let Some(document) = saved {
+            hub.restore(document);
+        }
         hub
     }
 
@@ -290,15 +309,19 @@ impl Hub {
                 })
                 .collect(),
         };
-        self.writer.save(&document);
+        if let Some(writer) = &self.writer {
+            writer.save(&document);
+        }
     }
 
     pub fn flush(&self) {
-        self.writer.flush();
+        if let Some(writer) = &self.writer {
+            writer.flush();
+        }
     }
 
     pub fn write_error(&self) -> Option<String> {
-        self.writer.last_error()
+        self.writer.as_ref().and_then(Writer::last_error)
     }
 
     /// Brings back what the last daemon knew, one rule for a crash and for an
@@ -306,17 +329,7 @@ impl Hub {
     /// names, gets a clean shell in that folder — without the output and
     /// without the agent that were there (D62). A folder that is gone gets no
     /// shell anywhere else: the session waits as `MissingCwd`.
-    fn restore(self: &Arc<Self>) {
-        let document = match molf_platform::persist::load::<DaemonState>(&self.dirs.daemon_state_file()) {
-            Loaded::Ok(document) => document,
-            Loaded::Absent => return,
-            Loaded::Unusable { kept_as, reason } => {
-                let problem = format!("state file unusable ({reason}); kept as {}", kept_as.display());
-                eprintln!("{problem}");
-                *self.state_problem.lock().unwrap() = Some(problem);
-                return;
-            }
-        };
+    fn restore(self: &Arc<Self>, document: DaemonState) {
         let mut respawn = Vec::new();
         {
             let mut state = self.state.lock().unwrap();

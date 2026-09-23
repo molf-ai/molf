@@ -24,7 +24,9 @@ const MAX_LINKS: usize = 40;
 ///
 /// An error means the file on disk is what it was before the call. Nothing
 /// here retries or swallows: "saved" is reported by the caller only after this
-/// returns `Ok` (S10).
+/// returns `Ok` (S10). The one writer for everything molf keeps on disk — the
+/// settings a person edits and the state files alike — so a fix to the ritual
+/// reaches all of them.
 ///
 /// The one step whose failure is *not* an error is the fsync of the directory
 /// after the rename: by then every reader sees the new content, and reporting
@@ -102,7 +104,7 @@ fn link_target(path: &Path) -> PathBuf {
 /// `path`, then every link it leads through, ending with the first path that
 /// is not a link (which may not exist). Relative targets are taken against
 /// the directory of the link, as the kernel takes them.
-pub(crate) fn link_chain(path: &Path) -> Vec<PathBuf> {
+pub fn link_chain(path: &Path) -> Vec<PathBuf> {
     let mut chain = vec![path.to_path_buf()];
     while chain.len() <= MAX_LINKS {
         let current = &chain[chain.len() - 1];

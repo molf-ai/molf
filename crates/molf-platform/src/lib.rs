@@ -4,6 +4,7 @@
 //! Only things more than one role needs belong here, and only things that
 //! are about the platform rather than about molf's model.
 
+pub mod atomic;
 pub mod paths;
 pub mod persist;
 

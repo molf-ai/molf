@@ -1,25 +1,26 @@
 //! One JSON document on disk that survives `kill -9` (D7, ST6–ST9).
 //!
 //! Written whole by a background thread behind a debounce with a ceiling, the
-//! first write immediate, each write the full ritual: temp file, fsync,
-//! rename, fsync of the directory. One writer per file; the daemon has one for
-//! `daemon/state.json`, the window one for `windows.json`. Only metadata goes
-//! through here — a terminal's screen and scrollback are never written, not
+//! first write immediate, each write the full ritual of [`atomic::write`].
+//! One writer per file, and only after [`load`] has looked at it: the daemon
+//! has one for `daemon/state.json`, the window one for `windows.json`. Only
+//! metadata goes through here — a terminal's screen and scrollback are never written, not
 //! even into the temp file (D62).
 
 use std::{
-    fs::{self, File},
-    io::Write,
+    fs, io,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         mpsc::{RecvTimeoutError, Sender, channel},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+use crate::atomic;
 
 /// How long a change waits for the next one before it is written. A target
 /// for a healthy disk, not a promise about power loss (ST6).
@@ -33,57 +34,92 @@ pub const CEILING: Duration = Duration::from_millis(300);
 /// leaves anyway: a stuck disk must not turn Quit into a hang.
 const FLUSH_WAIT: Duration = Duration::from_secs(2);
 
+/// Permission to write one state file, and the only way to get a [`Writer`].
+///
+/// Handed out by [`load`] only when nothing on disk would be lost by writing:
+/// there was no file, the file was read, or it was moved aside. A file that
+/// could be neither read nor moved yields none, so no writer can replace the
+/// evidence (ST8) — the type says so, not a promise in a comment.
+#[derive(Debug)]
+pub struct Clearance {
+    path: PathBuf,
+}
+
 /// What was found where the state should be.
 #[derive(Debug)]
 pub enum Loaded<T> {
-    Absent,
-    Ok(T),
-    /// Unreadable, or written by a newer molf. The file was moved aside as
+    Absent(Clearance),
+    Ok(T, Clearance),
+    /// Not a document of ours, or written by a newer molf. Moved aside as
     /// evidence, never overwritten in place (ST8): the caller starts safe and
     /// says so.
-    Unusable { kept_as: PathBuf, reason: String },
+    SetAside { kept_as: PathBuf, reason: String, clearance: Clearance },
+    /// Could not be read, or could not be moved aside. It stays where it is,
+    /// and without a clearance nothing replaces it: the caller runs without
+    /// saving and says so. Unreadable is not the same as absent — the file
+    /// may be fine once a permission is fixed.
+    Kept { reason: String },
 }
 
 /// Documents carry their version so that a file from the future is recognised
 /// before its fields are misread.
 pub trait Versioned {
     const VERSION: u32;
-    fn version(&self) -> u32;
+}
+
+/// Only the version, read before the document: a newer molf may have changed
+/// what a field means, and parsing the whole of it with today's types would
+/// either fail with a misleading error or, worse, succeed.
+#[derive(Deserialize)]
+struct Probe {
+    #[serde(default)]
+    version: u32,
 }
 
 pub fn load<T: DeserializeOwned + Versioned>(path: &Path) -> Loaded<T> {
+    let clearance = || Clearance { path: path.to_path_buf() };
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Loaded::Absent,
-        Err(error) => {
-            // Unreadable is not the same as absent: starting fresh here would
-            // overwrite a file that may be fine once the permission is fixed.
-            return Loaded::Unusable { kept_as: path.to_path_buf(), reason: error.to_string() };
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Loaded::Absent(clearance()),
+        Err(error) => return Loaded::Kept { reason: error.to_string() },
     };
-    let reason = match serde_json::from_slice::<T>(&bytes) {
-        Ok(value) if value.version() <= T::VERSION => return Loaded::Ok(value),
-        Ok(value) => format!("written by a newer version ({} > {})", value.version(), T::VERSION),
+    let reason = match serde_json::from_slice::<Probe>(&bytes) {
+        Ok(probe) if probe.version > T::VERSION => {
+            format!("written by a newer version ({} > {})", probe.version, T::VERSION)
+        }
+        Ok(_) => match serde_json::from_slice::<T>(&bytes) {
+            Ok(value) => return Loaded::Ok(value, clearance()),
+            Err(error) => error.to_string(),
+        },
         Err(error) => error.to_string(),
     };
-    let kept_as = set_aside(path);
-    Loaded::Unusable { kept_as, reason }
+    match set_aside(path) {
+        Ok(kept_as) => Loaded::SetAside { kept_as, reason, clearance: clearance() },
+        Err(error) => Loaded::Kept { reason: format!("{reason}; could not be set aside: {error}") },
+    }
 }
 
-fn set_aside(path: &Path) -> PathBuf {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".unusable-{stamp}"));
-    let kept = path.with_file_name(name);
-    match fs::rename(path, &kept) {
-        Ok(()) => kept,
-        // Could not move it: leave it where it is. The writer will refuse to
-        // replace it, because `protect` below says so.
-        Err(_) => path.to_path_buf(),
-    }
+/// `state.json` → `state.json.unusable-<seconds>`, with a counter after it
+/// when that name is taken: two bad starts within one second must not have
+/// the second evidence replace the first, and `rename` replaces silently.
+/// Checking before renaming races with nobody: one file has one writing
+/// process (A4, DM2).
+fn set_aside(path: &Path) -> io::Result<PathBuf> {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let base = path.file_name().unwrap_or_default().to_os_string();
+    let kept = (0u32..)
+        .map(|n| {
+            let mut name = base.clone();
+            match n {
+                0 => name.push(format!(".unusable-{stamp}")),
+                n => name.push(format!(".unusable-{stamp}-{n}")),
+            }
+            path.with_file_name(name)
+        })
+        .find(|candidate| fs::symlink_metadata(candidate).is_err())
+        .expect("an unbounded range has a free name");
+    fs::rename(path, &kept)?;
+    Ok(kept)
 }
 
 enum Job {
@@ -98,7 +134,8 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub fn start(path: PathBuf) -> Self {
+    pub fn start(clearance: Clearance) -> Self {
+        let Clearance { path } = clearance;
         let (sender, receiver) = channel::<Job>();
         let last_error = Arc::new(Mutex::new(None));
         let errors = last_error.clone();
@@ -113,7 +150,7 @@ impl Writer {
                     if last_written.as_deref() == Some(&bytes[..]) {
                         return;
                     }
-                    match write_atomic(&path, &bytes) {
+                    match atomic::write(&path, &bytes) {
                         Ok(()) => {
                             *errors.lock().unwrap() = None;
                             last_written = Some(bytes);
@@ -192,31 +229,11 @@ impl Writer {
     }
 }
 
-/// The full ritual: temp file, fsync, rename, fsync of the directory.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let dir = path.parent().expect("a file has a directory");
-    fs::create_dir_all(dir)?;
-    let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
-    tmp_name.push(".tmp");
-    let tmp = path.with_file_name(tmp_name);
-    let result = (|| {
-        let mut file = File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, path)?;
-        File::open(dir)?.sync_all()
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
-}
-
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
-    use serde::Deserialize;
 
     #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
     struct Doc {
@@ -225,61 +242,147 @@ mod tests {
     }
     impl Versioned for Doc {
         const VERSION: u32 = 2;
-        fn version(&self) -> u32 {
-            self.version
-        }
     }
 
     fn read(path: &Path) -> Doc {
         match load::<Doc>(path) {
-            Loaded::Ok(doc) => doc,
+            Loaded::Ok(doc, _) => doc,
             other => panic!("{other:?}"),
         }
+    }
+
+    fn writer(path: &Path) -> Writer {
+        match load::<Doc>(path) {
+            Loaded::Absent(clearance) | Loaded::Ok(_, clearance) => Writer::start(clearance),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Polls until `done` holds; a condition, not a guess at how long a
+    /// thread needs on a loaded machine.
+    fn until(done: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if done() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        done()
+    }
+
+    fn holds(path: &Path, n: u64) -> bool {
+        matches!(load::<Doc>(path), Loaded::Ok(doc, _) if doc.n == n)
     }
 
     #[test]
     fn the_first_save_lands_immediately_and_the_rest_by_the_ceiling() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("daemon/state.json");
-        let writer = Writer::start(path.clone());
+        let writer = writer(&path);
+        let asked = Instant::now();
         writer.save(&Doc { version: 2, n: 1 });
-        thread::sleep(Duration::from_millis(80));
-        assert_eq!(read(&path).n, 1, "first write is immediate");
+        assert!(until(|| holds(&path, 1)));
+        assert!(asked.elapsed() < DEBOUNCE, "the first write does not wait for the debounce");
         for n in 2..40 {
             writer.save(&Doc { version: 2, n });
             thread::sleep(Duration::from_millis(10));
         }
-        thread::sleep(CEILING + Duration::from_millis(100));
-        assert_eq!(read(&path).n, 39);
+        assert!(until(|| holds(&path, 39)));
     }
 
     #[test]
     fn a_file_from_the_future_or_garbage_is_kept_as_evidence_not_overwritten() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("state.json");
-        for content in [&b"{\"version\": 99, \"n\": 1}"[..], b"not json"] {
+        // The third is from the future and would not even parse as today's
+        // document: the version is read first, so it is not called garbage.
+        let future = &b"{\"version\": 99, \"n\": \"many\"}"[..];
+        for content in [&b"{\"version\": 99, \"n\": 1}"[..], b"not json", future] {
             fs::write(&path, content).unwrap();
-            let Loaded::Unusable { kept_as, .. } = load::<Doc>(&path) else { panic!("should be unusable") };
+            let Loaded::SetAside { kept_as, reason, clearance } = load::<Doc>(&path) else {
+                panic!("should be set aside")
+            };
+            if content == future {
+                assert!(reason.contains("newer"), "{reason}");
+            }
             assert_ne!(kept_as, path);
             assert_eq!(fs::read(&kept_as).unwrap(), content, "the evidence is intact");
             assert!(!path.exists(), "and a fresh start does not collide with it");
+            let writer = Writer::start(clearance);
+            writer.save(&Doc { version: 2, n: 5 });
+            writer.flush();
+            assert_eq!(fs::read(&kept_as).unwrap(), content, "the fresh start leaves it alone");
             fs::remove_file(kept_as).unwrap();
         }
     }
 
     #[test]
-    fn a_failed_write_is_reported_and_leaves_the_previous_file() {
+    fn two_bad_starts_in_one_second_keep_both_pieces_of_evidence() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("state.json");
-        write_atomic(&path, b"{\"version\":2,\"n\":7}").unwrap();
-        // A directory where the temp file should go makes the write fail at
-        // its first step, which is as close to a full disk as a test gets.
-        fs::create_dir(temp.path().join("state.json.tmp")).unwrap();
-        let writer = Writer::start(path.clone());
+        let mut kept = Vec::new();
+        for content in ["first", "second"] {
+            fs::write(&path, content).unwrap();
+            let Loaded::SetAside { kept_as, .. } = load::<Doc>(&path) else { panic!("should be set aside") };
+            kept.push(kept_as);
+        }
+        assert_ne!(kept[0], kept[1]);
+        assert_eq!(fs::read_to_string(&kept[0]).unwrap(), "first");
+        assert_eq!(fs::read_to_string(&kept[1]).unwrap(), "second");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_gets_no_writer() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("state.json");
+        fs::write(&path, "{\"version\":2,\"n\":7}").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        // Root reads through any mode; the case does not exist for it.
+        if fs::read(&path).is_ok() {
+            return;
+        }
+        assert!(matches!(load::<Doc>(&path), Loaded::Kept { .. }), "no clearance, so no writer");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(read(&path).n, 7, "untouched, and fine once the permission is fixed");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_set_aside_gets_no_writer() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("state");
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("state.json");
+        fs::write(&path, "not json").unwrap();
+        // A directory that cannot be written: the rename fails.
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let loaded = load::<Doc>(&path);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if fs::read_dir(&dir).unwrap().count() > 1 {
+            return; // root: the directory was writable after all
+        }
+        assert!(matches!(loaded, Loaded::Kept { .. }), "{loaded:?}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "not json");
+    }
+
+    #[test]
+    fn a_failed_write_is_reported_and_leaves_the_previous_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("state");
+        let path = dir.join("state.json");
+        atomic::write(&path, b"{\"version\":2,\"n\":7}").unwrap();
+        let writer = writer(&path);
+        // A directory that cannot be written makes the write fail at its
+        // first step, which is as close to a full disk as a test gets.
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
         writer.save(&Doc { version: 2, n: 8 });
         writer.flush();
-        thread::sleep(Duration::from_millis(50));
-        assert!(writer.last_error().is_some());
+        let error = writer.last_error();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if error.is_none() && read(&path).n == 8 {
+            return; // root: the directory was writable after all
+        }
+        assert!(error.is_some());
         assert_eq!(read(&path).n, 7, "the previous valid version is untouched");
     }
 
@@ -287,7 +390,7 @@ mod tests {
     fn flush_writes_what_is_pending() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("state.json");
-        let writer = Writer::start(path.clone());
+        let writer = writer(&path);
         writer.save(&Doc { version: 2, n: 1 });
         writer.save(&Doc { version: 2, n: 2 });
         writer.flush();

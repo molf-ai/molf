@@ -17,9 +17,6 @@ pub struct DaemonState {
 
 impl Versioned for DaemonState {
     const VERSION: u32 = 1;
-    fn version(&self) -> u32 {
-        self.version
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

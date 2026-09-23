@@ -6,9 +6,8 @@
 
 use std::{fs, io, path::Path};
 
+use molf_platform::atomic;
 use sha2::{Digest, Sha256};
-
-use crate::atomic;
 
 /// A name for what a file holds at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

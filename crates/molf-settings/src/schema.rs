@@ -9,9 +9,9 @@ use std::{fs, io, path::Path};
 use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 
-use molf_platform::Platform;
+use molf_platform::{Platform, atomic};
 
-use crate::{DaemonSettings, Document, GuiSettings, atomic, document};
+use crate::{DaemonSettings, Document, GuiSettings, document};
 
 /// The JSON Schema of one settings file on one platform.
 pub fn document_schema<T: Document>(platform: Platform) -> Value {

@@ -38,6 +38,7 @@ session-not-connected = Not connected
 session-retry = Retry
 
 state-unusable = The saved layout could not be read ({ $reason }); it was kept as { $path }.
+state-untouchable = The saved layout could not be read ({ $reason }). It was left in { $path }, and the layout is not saved until molf starts again.
 
 tab-close = Close tab
 terminal-screen = Terminal

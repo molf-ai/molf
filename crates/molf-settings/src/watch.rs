@@ -26,10 +26,9 @@ use std::{
 use notify::RecursiveMode;
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 
-use crate::{
-    atomic::link_chain,
-    file::{Content, Revision},
-};
+use molf_platform::atomic::link_chain;
+
+use crate::file::{Content, Revision};
 
 /// One "save" is several syscalls, and every editor spells it differently;
 /// this is how long the directory has to stay quiet before the files are read.

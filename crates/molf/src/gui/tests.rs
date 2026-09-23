@@ -196,8 +196,8 @@ fn a_tab_released_outside_opens_a_window_and_comes_back(cx: &mut TestAppContext)
 }
 
 /// Acceptance 6, the last part: the only terminal of a window can be dragged
-/// out. The window keeps its session list, so it stays (D84); without the
-/// list, carrying the only tab away moves the window instead.
+/// out, and that moves the window — its session list goes along — rather
+/// than leaving one behind with nothing but the list (W25 in the archive).
 #[gpui::test]
 fn the_last_tab_of_a_window_can_be_dragged_out(cx: &mut TestAppContext) {
     let window = start(cx, 1);
@@ -208,27 +208,9 @@ fn the_last_tab_of_a_window_can_be_dragged_out(cx: &mut TestAppContext) {
     let size = vcx.update(|window, _| window.viewport_size());
     drag(&mut vcx, from, point(size.width + px(200.), px(50.)));
     let ws = model(cx);
-    assert_eq!(ws.windows().len(), 2);
-    assert_eq!((terminal_tabs(&ws, 0), terminal_tabs(&ws, 1)), (0, 1));
-    assert!(ws.windows()[0].list_tab().is_some());
-
-    // The terminal back, the list hidden: now its window is only the tab.
-    let torn = ws.windows()[1].id;
-    let handle = cx.update(|cx| shell::shell(cx).read(cx).handle(torn)).unwrap();
-    cx.simulate_keystrokes(handle.into(), "ctrl-shift-n");
-    cx.simulate_keystrokes(window, "ctrl-shift-w");
-    cx.run_until_parked();
-    let ws = model(cx);
     assert_eq!(ws.windows().len(), 1);
-    let window = cx.update(|cx| shell::shell(cx).read(cx).handle(ws.windows()[0].id)).unwrap();
-    let ws_before = model(cx);
-    let tab = tab_selector(&ws_before, 1);
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
-    let from = center(&mut vcx, tab);
-    let size = vcx.update(|window, _| window.viewport_size());
-    drag(&mut vcx, from, point(size.width + px(200.), px(50.)));
-    let ws = model(cx);
-    assert_eq!(ws.windows().len(), 1, "the window moved, none left empty");
+    assert_eq!(terminal_tabs(&ws, 0), 1);
+    assert!(ws.windows()[0].list_tab().is_some(), "the list went with its window");
     assert_eq!(cx.windows().len(), 1);
 }
 
@@ -529,4 +511,29 @@ fn the_list_moves_like_a_tab_and_takes_terminals(cx: &mut TestAppContext) {
     drag(&mut vcx, from, target.center());
     let ws = model(cx);
     assert_eq!(ws.find_tab(ws.tab_of(SessionId(2)).unwrap()).unwrap().1, list_group);
+}
+
+/// P16, W22 in the archive: a session in another window is brought here from
+/// the list, and a window of one terminal puts it back with its button.
+#[gpui::test]
+fn a_session_is_brought_here_and_a_lone_window_goes_back(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-n");
+    cx.run_until_parked();
+    let ws = model(cx);
+    let torn = ws.windows()[1].id;
+    assert!(ws.reattach_target(torn).is_some(), "the torn window has somewhere to go back");
+
+    // Its "Bring here" in the first window's list pulls the session back:
+    // shown on hover, as in the archive.
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let row = center(&mut vcx, "session-2");
+    vcx.simulate_mouse_move(row, None, Modifiers::default());
+    let bring = center(&mut vcx, "bring-2");
+    vcx.simulate_mouse_move(bring, None, Modifiers::default());
+    vcx.simulate_click(bring, Modifiers::default());
+    cx.run_until_parked();
+    let ws = model(cx);
+    assert_eq!(ws.windows().len(), 1, "the torn window lost its terminal and closed");
+    assert_eq!(terminal_tabs(&ws, 0), 2);
 }

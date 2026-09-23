@@ -597,7 +597,7 @@ fn a_terminal_opened_here_goes_beside_a_group_of_only_the_list() {
 }
 
 #[test]
-fn the_list_goes_where_a_tab_goes_and_its_window_outlives_the_terminals() {
+fn the_list_goes_where_a_tab_goes_and_a_window_goes_with_its_last_terminal() {
     let (mut ws, tabs) = with_tabs(2);
     let w = first_window(&ws);
     let list = ws.show_list(w, Side::Left).unwrap();
@@ -609,12 +609,14 @@ fn the_list_goes_where_a_tab_goes_and_its_window_outlives_the_terminals() {
     // Another list cannot join it there: one per window.
     let second = ws.show_list(w, Side::Left).unwrap();
     assert_eq!(ws.move_tab(second, Place::Window(list_window)), Err(Error::AlreadyShown(list)));
-    // A window with only its list is not empty: it stays.
+    // The first window loses its last terminal: it closes, list and all
+    // (W25 in the archive); the window made for the list alone stays.
     for tab in tabs {
         ws.move_tab(tab, Place::Window(list_window)).unwrap();
     }
     ws.check().unwrap();
-    assert_eq!(ws.windows().len(), 2);
+    assert_eq!(ws.windows().len(), 1);
+    assert_eq!(ws.windows()[0].id, list_window);
     // The file keeps what each tab shows.
     let back: Workspace = serde_json::from_str(&serde_json::to_string(&ws).unwrap()).unwrap();
     assert_eq!(back, ws);
@@ -629,4 +631,45 @@ fn the_first_terminal_beside_a_lone_list_leaves_it_its_width() {
     ws.check().unwrap();
     let Node::Split(split) = ws.windows()[0].root() else { panic!() };
     assert!((split.children[0].ratio - molf_layout::LIST_SHARE).abs() < 1e-4);
+}
+
+#[test]
+fn a_lone_terminal_goes_back_where_it_came_from_or_to_the_oldest_window() {
+    let (mut ws, tabs) = with_tabs(3);
+    let first = first_window(&ws);
+    let home = ws.windows()[0].active_group();
+    ws.select(tabs[2]).unwrap();
+    ws.detach(first, None).unwrap();
+    let torn = ws.find_tab(tabs[2]).unwrap().0;
+    assert_eq!(ws.reattach_target(torn), Some(Place::Group { group: home, index: None }));
+    assert_eq!(ws.reattach_target(first), None, "two terminals: nothing to put back");
+    ws.detach(torn, None).unwrap();
+    ws.check().unwrap();
+    assert_eq!(ws.windows().len(), 1, "put back, the torn window closed");
+    assert_eq!(ws.find_tab(tabs[2]).unwrap().1, home);
+
+    // Read back from disk the origin is gone: the oldest other window takes it.
+    ws.select(tabs[1]).unwrap();
+    ws.detach(first, None).unwrap();
+    let mut back: Workspace = serde_json::from_str(&serde_json::to_string(&ws).unwrap()).unwrap();
+    let torn = back.find_tab(tabs[1]).unwrap().0;
+    assert_eq!(back.reattach_target(torn), Some(Place::Window(first)));
+    back.detach(torn, None).unwrap();
+    back.check().unwrap();
+    assert_eq!(back.windows().len(), 1);
+}
+
+#[test]
+fn a_window_carried_away_by_its_only_terminal_takes_its_list() {
+    let (mut ws, tabs) = with_tabs(1);
+    let first = first_window(&ws);
+    let list = ws.show_list(first, Side::Right).unwrap();
+    ws.move_tab(tabs[0], Place::NewWindow { bounds: None }).unwrap();
+    ws.check().unwrap();
+    assert_eq!(ws.windows().len(), 1, "the window moved");
+    let w = &ws.windows()[0];
+    assert_ne!(w.id, first);
+    assert_eq!(w.list_tab(), Some(list), "and its list went along");
+    let Node::Split(split) = w.root() else { panic!() };
+    assert!(matches!(&split.children[1].node, Node::Group(g) if g.only_list()), "on the side it stood");
 }

@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, Context, DragMoveEvent, FocusHandle, Focusable, MouseButton, MouseUpEvent, Pixels, Point, Role,
     SharedString, Subscription, Window, div, prelude::*, px, relative,
 };
-use gpui_component::{ActiveTheme as _, IconName, Root, Sizable as _, h_flex};
+use gpui_component::{ActiveTheme as _, IconName, Root, Sizable as _, h_flex, menu::ContextMenuExt as _};
 use molf_settings::gui::Side as SidebarSide;
 use molf_keymap::actions::{appearance, daemon as daemon_actions, keymap as keymap_actions, settings as settings_actions, workspace as ws_actions};
 use molf_layout::{Axis, Content, GroupId, Node, Place, Side, SplitId, TabId, WindowId, Zone, drop_zone};
@@ -505,6 +505,9 @@ impl WindowView {
         let gid = group.id;
         let shell = shell::shell(cx);
         let theme = cx.theme().clone();
+        // The other windows a tab here can be sent to (P16 in the archive).
+        let targets: Vec<(u32, WindowId)> =
+            shell.read(cx).model.windows().iter().filter(|w| w.id != self.id).map(|w| (w.number, w.id)).collect();
         let strip = div()
             .id(("strip", gid.0))
             .debug_selector(move || format!("strip-{}", gid.0))
@@ -577,6 +580,21 @@ impl WindowView {
                         cx.stop_propagation();
                         this.drop_on_strip(gid, Some(i), drag, cx)
                     }))
+                    .context_menu({
+                        let targets = targets.clone();
+                        move |menu, _, _| {
+                            use gpui_component::menu::PopupMenuItem;
+                            let mut menu = menu;
+                            for (number, target) in targets.iter().copied() {
+                                menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(move |_, _, cx| {
+                                    shell::later(cx, move |shell, cx| drop(shell.apply(cx, |ws| ws.move_tab(tab_id, Place::Window(target)))))
+                                }));
+                            }
+                            menu.item(PopupMenuItem::new(t!("tab-close")).on_click(move |_, _, cx| {
+                                shell::later(cx, move |shell, cx| drop(shell.apply(cx, |ws| ws.close_tab(tab_id))))
+                            }))
+                        }
+                    })
             }))
             // `+` above the list is a new terminal, as `NewTerminal` from
             // here (S2): it goes beside the list, not into its group.
@@ -699,6 +717,28 @@ impl WindowView {
             SidebarSide::Left => (Some(toggle), None),
             SidebarSide::Right => (None, Some(toggle)),
         };
+        // With two windows or more each says which it is, as the list does.
+        let badge_number = (shell.model.windows().len() > 1).then(|| shell.model.window(self.id).map(|w| w.number)).flatten();
+        let window_badge = badge_number.map(|n| {
+            div()
+                .flex_none()
+                .px(px(6.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(theme.border)
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(SharedString::from(t!("session-in-window", n = n)))
+        });
+        // A window with one terminal puts it back where it came from (W22).
+        let reattach = shell.model.reattach_target(self.id).map(|_| {
+            Button::new("reattach")
+                .icon(IconName::ArrowLeft)
+                .ghost()
+                .xsmall()
+                .tooltip_with_action(t!("window-reattach"), &ws_actions::DetachTab, None)
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::DetachTab), cx))
+        });
         h_flex()
             .w_full()
             .h(px(28.))
@@ -710,7 +750,9 @@ impl WindowView {
             .border_b_1()
             .border_color(theme.title_bar_border)
             .children(first)
+            .children(window_badge)
             .child(div().flex_1())
+            .children(reattach)
             .children(badge)
             .child(menu)
             .children(last)

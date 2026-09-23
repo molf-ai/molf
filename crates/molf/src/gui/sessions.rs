@@ -263,6 +263,36 @@ impl SessionList {
                     .child(SharedString::from(cwd.clone())),
             );
 
+        // Where the session is when it is not here: another window, or none.
+        let where_label: Option<SharedString> = match (other, hidden) {
+            (Some(number), _) => Some(t!("session-in-window", n = number).into()),
+            (None, true) => Some(t!("session-not-open").into()),
+            _ => None,
+        };
+        // Pulled from the window that wants it (P16 in the archive): the
+        // session in another window comes here, into the active group.
+        let here = self.window;
+        let bring = other.map(|_| {
+            Button::new(("bring", id.0))
+                .icon(IconName::ArrowLeft)
+                .ghost()
+                .xsmall()
+                .invisible()
+                .group_hover("row", |s| s.visible())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(here), cx));
+                    this.to_terminal(cx);
+                }))
+        });
+        // Every other window but this one and the one the session is in.
+        let targets: Vec<(u32, molf_layout::WindowId)> = {
+            let shell = shell::shell(cx).read(cx);
+            let current = shell.window_of_session(id);
+            shell.model.windows().iter().filter(|w| w.id != here && Some(w.id) != current).map(|w| (w.number, w.id)).collect()
+        };
+        let foreign = hidden || other.is_some();
+
         // A cross at the end of the row, on hover, as on a tab. It carries no
         // tooltip of its own: the row's tooltip is already showing there, and
         // two at once cover each other.
@@ -290,8 +320,10 @@ impl SessionList {
             .text_sm()
             .hover(|s| s.bg(theme.list_hover))
             .when(active, |s| s.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
-            // Not open anywhere: dimmed, not gone (S1, W3).
-            .when(hidden, |s| s.opacity(0.55))
+            // Open elsewhere or nowhere: dimmed, not gone (S1, W3, P15 in
+            // the archive). Every window has the same list; its own
+            // sessions stand out in it.
+            .when(hidden || other.is_some(), |s| s.opacity(0.6))
             // The keyboard's row, the way the library's lists mark it.
             .when(at_cursor && !active, |s| s.bg(theme.list_active))
             .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
@@ -299,9 +331,8 @@ impl SessionList {
             .when_some(tooltip, |row, tooltip| row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)))
             .child(div().w(px(10.)).flex_none().flex().justify_center().children(dot))
             .child(text)
-            .when_some(other, |row, number| {
-                row.child(div().flex_none().text_xs().text_color(theme.muted_foreground).child(SharedString::from(t!("session-in-window", n = number))))
-            })
+            .children(where_label.map(|label| div().flex_none().text_xs().text_color(theme.muted_foreground).child(label)))
+            .children(bring.map(|button| div().flex_none().debug_selector(move || format!("bring-{}", id.0)).child(button)))
             .child(stop)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.cursor = Some(id);
@@ -351,9 +382,21 @@ impl SessionList {
                 cx.notify();
             }))
             .context_menu(move |menu, _, _| {
-                menu.item(PopupMenuItem::new(t!("session-rename")).action(Box::new(Rename)))
+                let mut menu = menu
+                    .item(PopupMenuItem::new(t!("session-rename")).action(Box::new(Rename)))
                     .item(PopupMenuItem::new(t!("session-reset-name")).action(Box::new(ResetName)))
-                    .item(PopupMenuItem::new(t!("session-open-in-new-window")).action(Box::new(OpenInNewWindow)))
+                    .separator();
+                if foreign {
+                    menu = menu.item(PopupMenuItem::new(t!("session-bring-here")).on_click(move |_, _, cx| {
+                        shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(here), cx))
+                    }));
+                }
+                for (number, target) in targets.iter().copied() {
+                    menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(move |_, _, cx| {
+                        shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(target), cx))
+                    }));
+                }
+                menu.item(PopupMenuItem::new(t!("session-open-in-new-window")).action(Box::new(OpenInNewWindow)))
                     .separator()
                     .item(PopupMenuItem::new(t!("session-stop")).action(Box::new(Stop)))
             });

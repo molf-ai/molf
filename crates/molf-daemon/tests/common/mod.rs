@@ -15,7 +15,7 @@ use std::{
 use molf_client::{Client, Event};
 use molf_daemon::hub::Hub;
 use molf_proto::*;
-use molf_settings::paths::Dirs;
+use molf_platform::Dirs;
 
 pub const WAIT: Duration = Duration::from_secs(10);
 

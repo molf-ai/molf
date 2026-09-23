@@ -4,8 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+use molf_platform::Platform;
 use molf_settings::{
-    Content, Platform, Revision,
+    Content, Revision,
     problem::{Problem, ProblemKind},
 };
 

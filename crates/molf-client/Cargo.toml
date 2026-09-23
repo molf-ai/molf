@@ -8,7 +8,7 @@ publish.workspace = true
 # window, the command line and the tests all talk through this.
 [dependencies]
 molf-proto.workspace = true
-molf-settings.workspace = true
+molf-platform.workspace = true
 tungstenite.workspace = true
 futures.workspace = true
 libc.workspace = true

@@ -24,7 +24,7 @@ use molf_proto::{
 };
 use molf_proto::wake::Waker;
 use molf_session::{Event, Session};
-use molf_settings::paths::Dirs;
+use molf_platform::Dirs;
 
 use crate::{
     clock::Clock,

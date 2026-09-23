@@ -9,14 +9,14 @@ use super::shell::{self, Shell};
 
 fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
     let temp = tempfile::tempdir().unwrap();
-    let dirs = molf_settings::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
+    let dirs = molf_platform::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
     // The directory must outlive the test's writes; it is small.
     std::mem::forget(temp);
     cx.update(|cx| {
         gpui_component::init(cx);
         crate::themes::init(cx);
         cx.set_global(super::daemon::Daemon::default());
-        molf_keymap::install(cx, &molf_keymap::load(molf_keymap::Platform::Linux, None));
+        molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
         Shell::start_for_tests(dirs, sessions, cx);
     });
     cx.run_until_parked();

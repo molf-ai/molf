@@ -25,11 +25,13 @@ use molf_client::Client;
 use molf_layout::{Place, Workspace};
 use molf_platform::persist::{Loaded, Versioned, Writer};
 use molf_proto::{Call, CallResult, Encoding, SessionId, SessionInfo, Spawn, Update, WirePath};
-use molf_settings::{ApplyError, Edit, GuiSettings, Problem, Store, gui::Mode, paths::Dirs};
+use molf_platform::Dirs;
+use molf_settings::{ApplyError, Edit, GuiSettings, Problem, Store, gui::Mode};
 use serde::{Deserialize, Serialize};
 
 use super::{
     daemon::Daemon,
+    folders::home_or_root,
     link::{Link, LinkEvent, RECONNECT_AFTER},
     look::{self, TerminalLook},
     terminal::{TerminalEvent, TerminalView},
@@ -151,20 +153,6 @@ pub fn later(cx: &mut App, f: impl FnOnce(&mut Shell, &mut Context<Shell>) + 'st
     });
 }
 
-/// A folder as a person reads it: under the home folder, from `~`.
-pub fn short_path(path: &str) -> String {
-    let home = home_dir();
-    match std::path::Path::new(path).strip_prefix(&home) {
-        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.to_string(),
-    }
-}
-
-pub fn home_dir() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
-}
-
 /// The one bridge between the daemon's name for a session and the layout's.
 /// The layout does not depend on the protocol (W1), and neither type can
 /// have a `From` for the other here, both being foreign to this crate.
@@ -188,7 +176,7 @@ impl Shell {
     ) -> Entity<Shell> {
         let encoding = if json { Encoding::Json } else { Encoding::MessagePack };
         let (link, mut events) = Link::new(dirs.clone(), encoding);
-        let start_dir = std::env::current_dir().ok().and_then(|d| std::fs::canonicalize(d).ok()).unwrap_or_else(home_dir);
+        let start_dir = std::env::current_dir().ok().and_then(|d| std::fs::canonicalize(d).ok()).unwrap_or_else(|| home_or_root(&dirs));
         let shell = cx.new(|cx| {
             // The one place a foreign thread's news enters GPUI (A5).
             cx.spawn(async move |this, cx| {
@@ -351,7 +339,7 @@ impl Shell {
         if self.model.window(window).is_none() {
             return;
         }
-        let folder = path.parent().map(PathBuf::from).unwrap_or_else(home_dir);
+        let folder = path.parent().map(PathBuf::from).unwrap_or_else(|| home_or_root(&self.dirs));
         let _ = std::fs::create_dir_all(&folder);
         // The editor may be a command with arguments of its own; the shell
         // takes it apart the way the person wrote it.
@@ -363,9 +351,10 @@ impl Shell {
     /// terminals in one window: the stand for layer 2 (TS2).
     #[cfg(test)]
     pub fn start_for_tests(dirs: Dirs, sessions: u64, cx: &mut App) -> Entity<Shell> {
-        let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_settings::Platform::Linux);
-        let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_settings::Platform::Linux);
+        let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
+        let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
         let (link, _events) = Link::new(dirs.clone(), Encoding::Json);
+        let start_dir = home_or_root(&dirs);
         let shell = cx.new(|_| Shell {
             writer: Writer::start(dirs.windows_state_file()),
             dirs,
@@ -384,7 +373,7 @@ impl Shell {
             run: None,
             restored: true,
             launch_cwd: None,
-            start_dir: home_dir(),
+            start_dir,
             pending_spawns: 0,
             removed_during_spawn: HashSet::new(),
             notices: Vec::new(),
@@ -398,7 +387,7 @@ impl Shell {
         shell.update(cx, |shell, cx| {
             let window = shell.model.windows()[0].id;
             for _ in 0..sessions {
-                shell.spawn_at(home_dir(), Place::Window(window), cx);
+                shell.spawn_at(home_or_root(&shell.dirs), Place::Window(window), cx);
             }
             let _ = shell.model.show_list(window, shell.list_edge());
             shell.after_layout_change(cx);
@@ -596,7 +585,7 @@ impl Shell {
             .and_then(|session| self.session(wire_id(session)))
             .map(|info| info.cwd.as_path().to_path_buf())
             .filter(|dir| dir.is_dir())
-            .unwrap_or_else(home_dir)
+            .unwrap_or_else(|| home_or_root(&self.dirs))
     }
 
     /// A new session in `cwd`, shown at `place` once the daemon has it.

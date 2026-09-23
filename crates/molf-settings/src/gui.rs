@@ -6,8 +6,10 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use molf_platform::Platform;
+
 use crate::{
-    Document, Platform,
+    Document,
     values::{HexColor, PositiveF32},
 };
 

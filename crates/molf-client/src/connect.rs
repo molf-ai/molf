@@ -11,7 +11,7 @@ use std::{
 };
 
 use molf_proto::{ClientHello, ClientMessage, Encoding, Framed, ProtocolError, ServerHello, ServerMessage};
-use molf_settings::paths::Dirs;
+use molf_platform::Dirs;
 
 pub enum Started {
     /// One was already running.

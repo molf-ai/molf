@@ -21,10 +21,8 @@ use jsonc_parser::{
     ast::{ObjectProp, Value as Ast},
     common::Range,
 };
-use molf_settings::{
-    Platform,
-    problem::{Place, Problem, ProblemKind, nearest},
-};
+use molf_platform::Platform;
+use molf_settings::problem::{Place, Problem, ProblemKind, nearest};
 use serde_json::Value;
 
 use crate::{context, keystroke, registry};

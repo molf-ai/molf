@@ -17,7 +17,7 @@ use std::{
     },
 };
 
-use molf_settings::paths::Dirs;
+use molf_platform::Dirs;
 
 pub struct DaemonLock {
     _file: std::fs::File,

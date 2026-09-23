@@ -15,7 +15,7 @@ use std::{
 
 use molf_proto::SessionId;
 use molf_session::Launch;
-use molf_settings::paths::Dirs;
+use molf_platform::Dirs;
 
 use crate::config::Config;
 

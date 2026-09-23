@@ -7,7 +7,8 @@ use std::{
     time::Duration,
 };
 
-use molf_settings::{DaemonSettings, Platform, Store, Watch, paths::Dirs};
+use molf_platform::{Dirs, Platform};
+use molf_settings::{DaemonSettings, Store, Watch};
 
 use crate::{config::Config, hub::Hub};
 

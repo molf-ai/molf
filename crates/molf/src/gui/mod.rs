@@ -4,6 +4,7 @@
 mod assets;
 mod control;
 mod daemon;
+mod folders;
 mod link;
 mod palette;
 mod problems;
@@ -20,7 +21,8 @@ mod tests;
 use std::path::PathBuf;
 
 use gpui::App;
-use molf_settings::{GuiSettings, Platform, Store, paths::Dirs};
+use molf_platform::{Dirs, Platform};
+use molf_settings::{GuiSettings, Store};
 
 use crate::{fonts, i18n, themes};
 

@@ -22,7 +22,7 @@ pub mod state;
 
 use std::sync::Arc;
 
-use molf_settings::paths::Dirs;
+use molf_platform::Dirs;
 
 use crate::{hub::Hub, launch::Launcher};
 

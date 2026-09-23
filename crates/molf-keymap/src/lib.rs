@@ -24,7 +24,6 @@ pub use file::Keymap;
 #[cfg(feature = "gpui")]
 pub use install::install;
 pub use load::{Binding, Loaded, Source, USER_FILE, load};
-pub use molf_settings::Platform;
 #[cfg(feature = "gpui")]
 pub use registry::actions;
 pub use registry::{

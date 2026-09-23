@@ -3,8 +3,9 @@
 
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
+use molf_platform::Platform;
 use molf_settings::{
-    ApplyError, Content, DaemonSettings, Edit, GuiSettings, Place, Platform, Problem, ProblemKind,
+    ApplyError, Content, DaemonSettings, Edit, GuiSettings, Place, Problem, ProblemKind,
     Revision, Source, Store, document,
     gui::{Cursor, Mode, Side},
 };

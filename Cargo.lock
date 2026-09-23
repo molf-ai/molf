@@ -4039,8 +4039,8 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "libc",
+ "molf-platform",
  "molf-proto",
- "molf-settings",
  "tungstenite",
 ]
 
@@ -4078,6 +4078,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "jsonc-parser",
+ "molf-platform",
  "molf-settings",
  "schemars",
  "serde",
@@ -4097,6 +4098,7 @@ dependencies = [
 name = "molf-platform"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "tempfile",
@@ -4127,7 +4129,7 @@ name = "molf-settings"
 version = "0.1.0"
 dependencies = [
  "jsonc-parser",
- "libc",
+ "molf-platform",
  "notify 8.2.0",
  "notify-debouncer-full",
  "schemars",

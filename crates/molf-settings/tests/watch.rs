@@ -10,7 +10,8 @@ use std::{
     time::Duration,
 };
 
-use molf_settings::{Content, Edit, GuiSettings, Platform, Revision, Store, Watch};
+use molf_platform::Platform;
+use molf_settings::{Content, Edit, GuiSettings, Revision, Store, Watch};
 
 const DEBOUNCE: Duration = Duration::from_millis(40);
 const PATIENCE: Duration = Duration::from_secs(5);

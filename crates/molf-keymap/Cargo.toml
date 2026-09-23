@@ -15,6 +15,7 @@ default = ["gpui"]
 gpui = ["dep:gpui"]
 
 [dependencies]
+molf-platform.workspace = true
 # A path dependency rather than the workspace one: the keymap needs the loader
 # and the revisions, not the directory watch, and a workspace dependency cannot
 # switch default features off.

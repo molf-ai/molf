@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::Platform;
+use molf_platform::Platform;
 
 /// One owner's settings file (S1).
 pub trait Document: DeserializeOwned + JsonSchema + Clone + 'static {

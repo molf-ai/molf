@@ -9,8 +9,10 @@ use jsonc_parser::{ParseOptions, ast};
 use serde_json::{Map, Value};
 use serde_path_to_error::Segment;
 
+use molf_platform::Platform;
+
 use crate::{
-    Document, Platform, document,
+    Document, document,
     file::Revision,
     problem::{Place, Problem, ProblemKind, nearest},
     tree,

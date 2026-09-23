@@ -3,7 +3,8 @@
 
 use std::{fs, time::Instant};
 
-use molf_keymap::{Binding, COMMANDS, Keymap, Loaded, Platform, Source, USER_FILE, command, load, schema};
+use molf_keymap::{Binding, COMMANDS, Keymap, Loaded, Source, USER_FILE, command, load, schema};
+use molf_platform::Platform;
 use molf_settings::{
     Content,
     problem::{ArgumentError, ContextError, KeystrokeError, Place, ProblemKind},

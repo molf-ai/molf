@@ -2,8 +2,7 @@
 //!
 //! All three roles — window, daemon, hook — resolve their directories here, so
 //! a process that spawns its sibling can hand over exactly the directories it
-//! was given itself (`as_args`). The module depends on nothing but `std` and
-//! `libc`: it is the part of this crate every role needs.
+//! was given itself (`as_args`).
 
 use std::{
     ffi::OsString,
@@ -29,6 +28,10 @@ pub struct Dirs {
     /// unix socket path is capped at ~108 bytes, and a state directory under a
     /// deep home would not fit.
     pub runtime: PathBuf,
+    /// The person's home, read once with the rest of the environment. `None`
+    /// in an environment without one, and in tests, which must not depend on
+    /// whose machine they run on.
+    pub home: Option<PathBuf>,
 }
 
 /// The part of the process environment that decides the default directories.
@@ -84,6 +87,7 @@ impl Dirs {
             config: config.into(),
             state: state.into(),
             runtime: runtime.into(),
+            home: None,
         }
     }
 
@@ -197,6 +201,7 @@ fn resolve_with(platform: Platform, env: &Env, args: &[String]) -> Dirs {
         config,
         state,
         runtime,
+        home: env.home.clone(),
     }
 }
 
@@ -303,6 +308,7 @@ mod tests {
         assert_eq!(dirs.config, PathBuf::from("/home/ada/.config/molf"));
         assert_eq!(dirs.state, PathBuf::from("/home/ada/.local/state/molf"));
         assert_eq!(dirs.runtime, PathBuf::from("/run/user/1000/molf"));
+        assert_eq!(dirs.home, Some(PathBuf::from("/home/ada")));
 
         let custom = Env {
             xdg_config_home: Some(PathBuf::from("/cfg")),

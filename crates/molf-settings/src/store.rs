@@ -8,8 +8,10 @@ use std::{
 
 use serde_json::{Map, Value, json};
 
+use molf_platform::Platform;
+
 use crate::{
-    Document, Platform,
+    Document,
     edit::{self, Edit, EditError},
     file::{self, Content, ReplaceError, Revision},
     load::{self, Defaults, Snapshot},

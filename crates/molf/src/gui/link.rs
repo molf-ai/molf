@@ -16,7 +16,7 @@ use std::{
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use molf_client::{Client, Event};
 use molf_proto::{Encoding, Update};
-use molf_settings::paths::Dirs;
+use molf_platform::Dirs;
 
 /// What this window can do with what the daemon sends (PR5).
 pub const CAPABILITIES: &[&str] = molf_proto::CAPABILITIES;

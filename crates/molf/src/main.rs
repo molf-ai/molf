@@ -14,7 +14,7 @@ mod gui;
 mod i18n;
 mod themes;
 
-use molf_settings::paths::Dirs;
+use molf_platform::Dirs;
 
 /// Flags that take a value, so that the value is not mistaken for DIR.
 const VALUE_FLAGS: &[&str] = &["--config-dir", "--state-dir", "--runtime-dir"];

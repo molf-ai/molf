@@ -10,7 +10,8 @@
 
 use std::fmt;
 
-use molf_settings::{Platform, problem::KeystrokeError};
+use molf_platform::Platform;
+use molf_settings::problem::KeystrokeError;
 
 /// Names GPUI's platform layers produce for keys that are not a character
 /// (`gpui_linux/src/linux/platform.rs`, `gpui_macos/src/events.rs`).

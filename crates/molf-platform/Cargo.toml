@@ -1,0 +1,17 @@
+[package]
+name = "molf-platform"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The no-GPUI foundation under every other molf crate: where the files live,
+# the atomic write, the state file that survives `kill -9`, the wake of a
+# sleeping thread. Platform-shaped code lives here and nowhere else.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# getuid(2) for the runtime directory; pipe2(2) and poll(2) for `wake`.
+libc.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

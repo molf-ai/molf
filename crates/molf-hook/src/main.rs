@@ -1,10 +1,15 @@
 //! `molf-hook <agent> <event> [payload-mode]` — what an agent CLI runs on each
-//! of its hook events. It forwards one line into molf's hook socket and gets
-//! out of the way:
+//! of its hook events. It opens one connection to molf's hook socket, writes a
+//! header line with the address and then the CLI's payload as it came, shuts
+//! it down and gets out of the way:
 //!
 //! ```text
-//! {"v":1,"agent":"claude","event":"Stop","session":7,"incarnation":2,"run":"4711-1726740000","payload":null}
+//! {"v":2,"agent":"claude","event":"Stop","session":7,"incarnation":2,"run":"4711-1726740000"}
+//! {"session_id":"…","stop_hook_active":false}
 //! ```
+//!
+//! The version and the rest of the protocol are the listener's, in
+//! `molf-agents/src/listen.rs`; this side only has to write it.
 //!
 //! The third argument says where the agent's JSON comes from:
 //!
@@ -17,7 +22,8 @@
 //! The translation of an event into a state lives on the daemon's side of the
 //! socket. This program knows nothing about any agent, on purpose: it runs on
 //! every tool call, so it has no dependencies, parses nothing and decides
-//! nothing.
+//! nothing — the payload is not even looked at, the daemon reads it apart from
+//! the address.
 //!
 //! It must never get in the agent's way. It prints nothing, always exits 0,
 //! and every step has a deadline — an agent waits for its hooks, so a stuck
@@ -60,39 +66,31 @@ fn main() {
         return;
     };
 
-    let payload = match mode.as_deref() {
-        Some(json) if json.starts_with('{') => Some(json.to_string()),
-        Some("-") => {
+    let payload = match mode {
+        Some(json) if json.starts_with('{') => json.into_bytes(),
+        Some(mode) if mode == "-" => {
             let _ = stdin_with_deadline();
-            None
+            Vec::new()
         }
-        _ => stdin_with_deadline(),
+        _ => stdin_with_deadline().unwrap_or_default(),
     };
-    let payload = payload
-        .as_deref()
-        .map(str::trim)
-        .filter(|json| json.starts_with('{') && json.ends_with('}'));
 
-    let mut line = format!(
-        "{{\"v\":1,\"agent\":\"{}\",\"event\":\"{}\",\"session\":{session},\"incarnation\":{incarnation},\"run\":\"{}\",\"payload\":",
+    let header = format!(
+        "{{\"v\":2,\"agent\":\"{}\",\"event\":\"{}\",\"session\":{session},\"incarnation\":{incarnation},\"run\":\"{}\"}}\n",
         token(&agent),
         token(&event),
         token(&run),
     );
-    match payload {
-        // The protocol is one line per event. A raw line break can only sit
-        // between JSON tokens (inside a string it is escaped), so turning it
-        // into a space changes nothing about the value.
-        Some(json) => line.extend(json.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c })),
-        None => line.push_str("null"),
-    }
-    line.push_str("}\n");
 
     let (done, finished) = mpsc::channel();
     thread::spawn(move || {
         if let Ok(mut stream) = UnixStream::connect(&socket) {
             let _ = stream.set_write_timeout(Some(SEND_DEADLINE));
-            let _ = stream.write_all(line.as_bytes());
+            let _ = stream.write_all(header.as_bytes()).and_then(|()| stream.write_all(&payload));
+            // End of file is what completes the event, and it must be in the
+            // socket before this process exits and the agent runs its next
+            // hook (see the listener on order).
+            let _ = stream.shutdown(std::net::Shutdown::Write);
         }
         let _ = done.send(());
     });
@@ -105,8 +103,8 @@ fn number(name: &str) -> Option<u64> {
     std::env::var(name).ok()?.trim().parse().ok()
 }
 
-/// Names reach the line unescaped, so they are reduced to characters that need
-/// no escaping. Nothing molf generates contains anything else.
+/// Names reach the header unescaped, so they are reduced to characters that
+/// need no escaping. Nothing molf generates contains anything else.
 fn token(raw: &str) -> String {
     raw.chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':'))
@@ -114,12 +112,12 @@ fn token(raw: &str) -> String {
         .collect()
 }
 
-fn stdin_with_deadline() -> Option<String> {
+fn stdin_with_deadline() -> Option<Vec<u8>> {
     let (done, finished) = mpsc::channel();
     thread::spawn(move || {
-        let mut text = String::new();
-        let read = std::io::stdin().lock().read_to_string(&mut text);
-        let _ = done.send(read.ok().map(|_| text));
+        let mut bytes = Vec::new();
+        let read = std::io::stdin().lock().read_to_end(&mut bytes);
+        let _ = done.send(read.ok().map(|_| bytes));
     });
     finished.recv_timeout(STDIN_DEADLINE).ok().flatten()
 }

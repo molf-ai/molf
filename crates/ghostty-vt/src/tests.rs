@@ -58,9 +58,6 @@ mod layout {
             ("GhosttyTerminalModeConfig", std::mem::size_of::<ModeConfig>()),
             ("GhosttyString", std::mem::size_of::<BorrowedString>()),
             ("GhosttyTerminalDesktopNotification", std::mem::size_of::<DesktopNotification>()),
-            ("GhosttyFormatterScreenExtra", std::mem::size_of::<ScreenExtra>()),
-            ("GhosttyFormatterTerminalExtra", std::mem::size_of::<TerminalExtra>()),
-            ("GhosttyFormatterTerminalOptions", std::mem::size_of::<FormatterOptions>()),
             ("GhosttyColorRgb", std::mem::size_of::<Rgb>()),
             ("GhosttyBuffer", std::mem::size_of::<Buffer>()),
             ("GhosttyStyleColor", std::mem::size_of::<StyleColor>()),
@@ -75,9 +72,6 @@ mod layout {
         let mut offsets = vec![
             ("GhosttyTerminalScrollViewport", "value", std::mem::offset_of!(ScrollViewport, value)),
             ("GhosttyTerminalModeConfig", "value", std::mem::offset_of!(ModeConfig, value)),
-            ("GhosttyFormatterTerminalOptions", "extra", std::mem::offset_of!(FormatterOptions, extra)),
-            ("GhosttyFormatterTerminalOptions", "selection", std::mem::offset_of!(FormatterOptions, selection)),
-            ("GhosttyFormatterTerminalExtra", "screen", std::mem::offset_of!(TerminalExtra, screen)),
             ("GhosttyStyle", "bold", std::mem::offset_of!(Style, bold)),
             ("GhosttyStyle", "inverse", std::mem::offset_of!(Style, inverse)),
             ("GhosttyStyle", "invisible", std::mem::offset_of!(Style, invisible)),
@@ -106,7 +100,6 @@ mod layout {
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_LINES", OPT_SCROLLBACK_MAX_LINES),
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_BYTES", OPT_SCROLLBACK_MAX_BYTES),
             ("GhosttyTerminalOption", "DESKTOP_NOTIFICATION", OPT_DESKTOP_NOTIFICATION),
-            ("GhosttyTerminalOption", "CONTINUATION_MAX_BYTES", OPT_CONTINUATION_MAX_BYTES),
             ("GhosttyTerminalData", "COLS", DATA_COLS),
             ("GhosttyTerminalData", "ROWS", DATA_ROWS),
             ("GhosttyTerminalData", "ACTIVE_SCREEN", DATA_ACTIVE_SCREEN),
@@ -115,11 +108,8 @@ mod layout {
             ("GhosttyTerminalData", "MOUSE_TRACKING", DATA_MOUSE_TRACKING),
             ("GhosttyTerminalData", "TITLE", DATA_TITLE),
             ("GhosttyTerminalData", "PWD", DATA_PWD),
-            ("GhosttyTerminalData", "TOTAL_ROWS", DATA_TOTAL_ROWS),
-            ("GhosttyTerminalData", "SCROLLBACK_ROWS", DATA_SCROLLBACK_ROWS),
             ("GhosttyTerminalData", "COLOR_PALETTE_DEFAULT", DATA_COLOR_PALETTE_DEFAULT),
             ("GhosttyTerminalData", "MODE", DATA_MODE),
-            ("GhosttyTerminalData", "VT_GROUND", DATA_VT_GROUND),
             ("GhosttyTerminalData", "CURSOR_AT_PROMPT", DATA_CURSOR_AT_PROMPT),
             ("GhosttyTerminalScrollViewportTag", "TOP", SCROLL_TOP),
             ("GhosttyTerminalScrollViewportTag", "BOTTOM", SCROLL_BOTTOM),
@@ -467,6 +457,17 @@ mod frames {
         assert_eq!(hid.fg, hid.bg, "invisible text is its own background");
     }
 
+    /// A cell's text has no fixed limit: forty-odd bytes of combining marks
+    /// on one letter used to come out as a blank.
+    #[test]
+    fn a_grapheme_longer_than_the_first_buffer_is_drawn_whole() {
+        let mut term = term();
+        let cluster = format!("a{}", "\u{301}".repeat(20));
+        assert!(cluster.len() > 32);
+        term.feed(format!("[{cluster}]").as_bytes());
+        assert_eq!(text_of(&frame_of(&term))[0], format!("[{cluster}]"));
+    }
+
     #[test]
     fn a_wide_character_is_one_piece_of_text_and_no_space_follows_it() {
         let mut term = Term::new(10, 4, 100);
@@ -491,6 +492,35 @@ mod frames {
         let broken: String = frame.rows[2].iter().map(|span| span.text.as_str()).collect();
         assert_eq!(broken, "123456789", "the spacer at the end of the row is not text either");
         assert!(text_of(&frame)[3].starts_with('日'));
+    }
+
+    /// Every column past an emoji sequence was drawn, selected and clicked
+    /// off by the difference between the window's measure and the engine's.
+    /// The engine's is the one that travels now.
+    #[test]
+    fn each_run_says_how_its_text_lies_on_the_grid() {
+        let mut term = Term::new(40, 4, 100);
+        let family = "👨\u{200d}👩\u{200d}👧";
+        // Mode 2027: joined emoji are one cluster. Without it the engine
+        // splits the family into three cells, and that is what travels then.
+        term.feed(format!("\x1b[?2027hab日本{family}e\u{301}x").as_bytes());
+        let frame = frame_of(&term);
+        assert_eq!(frame.cols, 40);
+        let runs: Vec<(&str, Cells)> = frame.rows[0].iter().take(5).map(|s| (s.text.as_str(), s.cells)).collect();
+        assert_eq!(runs[0], ("ab", Cells::Narrow));
+        assert_eq!(runs[1], ("日本", Cells::Wide), "a run of wide characters stays one run");
+        assert!(matches!(runs[2], (text, Cells::Cluster { .. }) if text == family), "{runs:?}");
+        assert_eq!(runs[3], ("e\u{301}", Cells::Cluster { wide: false }));
+        assert!(runs[4].0.starts_with('x') && runs[4].1 == Cells::Narrow);
+        let columns: u16 = frame.rows[0]
+            .iter()
+            .map(|s| match s.cells {
+                Cells::Narrow => s.text.chars().count() as u16,
+                Cells::Wide => 2 * s.text.chars().count() as u16,
+                Cells::Cluster { wide } => 1 + wide as u16,
+            })
+            .sum();
+        assert_eq!(columns, 40, "the runs cover the row exactly, as the engine laid it out");
     }
 
     #[test]
@@ -542,6 +572,11 @@ mod frames {
 
 mod grid_access {
     use super::*;
+
+    /// Rows of history above the screen.
+    fn scrollback_rows(term: &Term) -> u64 {
+        term.scrollbar().total - u64::from(term.size().1)
+    }
 
     /// `count` numbered lines, the cursor left on the line after the last.
     fn numbered(term: &mut Term, count: u32) {
@@ -671,9 +706,9 @@ mod grid_access {
         let back = term.history_revision();
         assert!(back > alternate);
 
-        assert!(term.scrollback_rows() > 0);
-        term.clear_scrollback();
-        assert_eq!(term.scrollback_rows(), 0);
+        assert!(scrollback_rows(&term) > 0);
+        term.feed(b"\x1b[3J");
+        assert_eq!(scrollback_rows(&term), 0);
         assert!(term.history_revision() > back, "a cleared scrollback renumbers");
     }
 
@@ -684,7 +719,7 @@ mod grid_access {
         let before = term.history_revision();
         // What `clear` sends, followed by more output in the same write.
         term.feed(b"\x1b[H\x1b[2J\x1b[3Jfresh\r\n");
-        assert_eq!(term.scrollback_rows(), 0);
+        assert_eq!(scrollback_rows(&term), 0);
         assert!(term.history_revision() > before);
     }
 
@@ -738,81 +773,61 @@ mod grid_access {
         }
         assert!(evicted, "the scrollback limit never evicted anything");
     }
+}
 
-    #[test]
-    fn a_clear_in_the_middle_of_a_sequence_waits_for_its_end() {
-        let mut term = Term::new(40, 5, 1000);
-        numbered(&mut term, 50);
-        // An OSC title, cut before its terminator.
-        term.feed(b"\x1b]0;half a ti");
-        term.clear_scrollback();
-        assert!(term.scrollback_rows() > 0, "nothing may be written into the program's sequence");
-        term.feed(b"tle\x07");
-        assert_eq!(term.title(), "half a title");
-        assert_eq!(term.scrollback_rows(), 0);
+/// Timings, not checks (A6): run with
+/// `cargo test -p ghostty-vt --release -- --ignored --nocapture bench`.
+mod bench {
+    use super::*;
+    use std::time::Instant;
+
+    /// A screen as busy as a build log: every cell used, colours changing
+    /// every few words.
+    fn busy(cols: u16, rows: u16, history: u32) -> Term {
+        let mut term = Term::new(cols, rows, history as usize + rows as usize);
+        for n in 0..history + rows as u32 {
+            let mut line = String::new();
+            let mut col = 0;
+            let mut word = 0;
+            while col + 12 < cols as usize {
+                let text = format!("w{n:05}x{word:03} ");
+                line.push_str(&format!("\x1b[3{}m{text}", word % 8));
+                col += text.len();
+                word += 1;
+            }
+            line.push_str("\x1b[0m\r\n");
+            term.feed(line.as_bytes());
+        }
+        term
     }
 
     #[test]
-    fn the_content_dump_repaints_without_carrying_the_terminal_state() {
-        let mut old = Term::new(20, 6, 1000);
-        numbered(&mut old, 30);
-        old.feed(b"\x1b[1;32mgreen bold\x1b[0m\r\n");
-        old.feed("abcdefghij".repeat(5).as_bytes());
-        old.feed(b"\r\n\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\\r\n");
-        // Everything a dying program may leave behind: the alternate screen,
-        // the mouse, bracketed paste, application cursor keys, kitty keyboard
-        // flags, a hidden cursor, a scroll region, and half a sequence.
-        old.feed(b"\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?1h\x1b[>1u\x1b[?25l\x1b[2;4rALT SCREEN\x1b]0;unfini");
-
-        let dump = old.dump_content_vt();
-        let mut new = Term::new(20, 6, 1000);
-        new.feed(&dump);
-
-        assert!(!new.mouse_reporting());
-        assert_eq!(new.encode_paste(b"x"), b"x", "bracketed paste is not inherited");
-        assert_eq!(new.encode_key(&KeyEvent { key: "up", mods: 0, text: None, action: KeyAction::Press }), b"\x1b[A");
-        assert_eq!(
-            new.encode_key(&KeyEvent { key: "enter", mods: mods::ALT, text: None, action: KeyAction::Press }),
-            b"\x1b\r",
-            "kitty keyboard flags are not inherited"
-        );
-        assert!(frame_of(&new).cursor.is_some(), "the cursor is visible again");
-
-        let total = new.scrollbar().total;
-        let all = new.read_text(Pos { row: 0, col: 0 }, Pos { row: total - 1, col: 19 }).unwrap();
-        assert!(all.starts_with("line 1\nline 2\n"), "{all}");
-        assert!(all.contains(&format!("green bold\n{}\nlink", "abcdefghij".repeat(5))), "{all}");
-        assert!(!all.contains("ALT SCREEN"), "{all}");
-        assert!(!all.contains("unfini"), "{all}");
-
-        // Styles are content and do come along.
-        let frame = frame_of(&new);
-        let spans: Vec<&Span> = frame.rows.iter().flatten().collect();
-        let green = spans.iter().find(|span| span.text.starts_with("green bold")).expect("the styled run");
-        assert_eq!(green.attrs, attrs::BOLD);
-        assert!(green.fg.is_some());
-        // Hyperlinks would be content too, but the engine's VT formatter
-        // writes OSC 8 only for HTML. When this starts failing, it learned to.
-        let link = spans.iter().find(|span| span.text.starts_with("link")).expect("the once-linked run");
-        assert_eq!(link.link, None);
-
-        // New output starts on a line of its own and the parser is between
-        // sequences: a title sent now is a title, not the tail of the old one.
-        new.feed(b"\r\n\x1b]0;fresh\x07next");
-        assert_eq!(new.title(), "fresh");
+    #[ignore]
+    fn bench_frame_120x40() {
+        let term = busy(120, 40, 0);
+        let mut renderer = Renderer::new();
+        let runs = 500;
+        let started = Instant::now();
+        for _ in 0..runs {
+            renderer.update(&term);
+            std::hint::black_box(renderer.frame());
+        }
+        let each = started.elapsed() / runs;
+        eprintln!("frame 120x40: {each:?} per update+frame");
     }
 
     #[test]
-    fn a_dumped_soft_wrap_is_still_one_line_at_another_width() {
-        let mut old = Term::new(20, 6, 1000);
-        let long = "abcdefghij".repeat(5);
-        old.feed(format!("{long}\r\nend").as_bytes());
-        let dump = old.dump_content_vt();
-
-        let mut new = Term::new(33, 6, 1000);
-        new.feed(&dump);
-        let total = new.scrollbar().total;
-        let all = new.read_text(Pos { row: 0, col: 0 }, Pos { row: total - 1, col: 32 }).unwrap();
-        assert_eq!(all, format!("{long}\nend"));
+    #[ignore]
+    fn bench_search_10k_lines() {
+        let mut term = busy(120, 40, 10_000);
+        let started = Instant::now();
+        let found = term.search("no such text", SearchAnchor::Viewport, Direction::Backward);
+        let miss = started.elapsed();
+        assert!(found.is_none());
+        let started = Instant::now();
+        let found = term.search("w00003x", SearchAnchor::Viewport, Direction::Backward);
+        let far = started.elapsed();
+        assert!(found.is_some());
+        eprintln!("search 10k x 120: miss {miss:?}, hit near the top {far:?}");
     }
 }

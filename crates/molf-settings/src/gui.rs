@@ -1,16 +1,19 @@
 //! `settings.json`: what belongs to the person looking at the screen (S13).
 //!
 //! Every field here has its default in `defaults/settings.jsonc` and nowhere
-//! else. `Default` below is the emergency line of S2 — used only if settling
-//! the layers fails in a way the loader did not foresee — and a test holds it
-//! equal to the embedded document so it cannot become a second catalogue.
+//! else: there is no `Default` impl to become a second catalogue.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Document, Platform, Rule};
+use molf_platform::Platform;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+use crate::{
+    Document,
+    values::{HexColor, PositiveF32},
+};
+
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct GuiSettings {
     pub appearance: Appearance,
     pub terminal: TerminalLook,
@@ -18,7 +21,7 @@ pub struct GuiSettings {
     pub agent: Agent,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Appearance {
     pub mode: Mode,
     /// `system`, or a language tag such as `de` or `pt-BR`. A tag nobody
@@ -31,6 +34,8 @@ pub struct Appearance {
     pub dark: String,
 }
 
+/// Also `Serialize`: the window writes it when the mode is chosen from the
+/// menu (C12).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -41,35 +46,31 @@ pub enum Mode {
 
 /// The half of the terminal section that is about looking at a terminal. The
 /// other half — shell, scrollback — belongs to the daemon (`TerminalService`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct TerminalLook {
     pub font_family: String,
-    #[schemars(extend("exclusiveMinimum" = 0))]
-    pub font_size: f32,
+    pub font_size: PositiveF32,
     pub confirm_multiline_paste: bool,
     /// Linux only. Absent on macOS, where there is no primary selection to
     /// switch off; absent reads as `false`.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default)]
     pub primary_selection: bool,
     pub bell: Bell,
-    /// `null` derives the sixteen ANSI colours from the theme.
-    #[schemars(length(equal = 16), inner(regex(pattern = "^#[0-9a-fA-F]{6}$")))]
-    pub palette: Option<Vec<String>>,
+    /// `null` derives the sixteen ANSI colours from the theme. One array
+    /// rather than sixteen keys, and rejected whole: fifteen colours of the
+    /// person's and one of the theme's is a palette nobody chose.
+    pub palette: Option<[HexColor; 16]>,
     pub cursor: Cursor,
 }
 
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Bell {
     Visual,
     None,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Cursor {
     Block,
@@ -79,25 +80,25 @@ pub enum Cursor {
 
 /// The session list beside the layout (W10). Its width and whether it is
 /// open are window state in `windows.json`, not settings.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Sidebar {
     pub side: Side,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Left,
     Right,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Agent {
     pub notify: Notify,
 }
 
 /// `Done` includes `Waiting` (S11).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Notify {
     Waiting,
@@ -114,75 +115,6 @@ impl Document for GuiSettings {
         match platform {
             Platform::MacOs => &["terminal.primary_selection"],
             Platform::Linux => &[],
-        }
-    }
-
-    fn rules() -> &'static [Rule<Self>] {
-        &[
-            Rule {
-                keys: &["terminal.font_size"],
-                check: |settings| positive_size(settings.terminal.font_size),
-            },
-            // One key, but a dependent set all the same: fifteen colours of
-            // the person's and one of the theme's is a palette nobody chose,
-            // so one bad entry rejects the sixteen together.
-            Rule {
-                keys: &["terminal.palette"],
-                check: |settings| palette(&settings.terminal.palette),
-            },
-        ]
-    }
-}
-
-fn positive_size(size: f32) -> Result<(), String> {
-    if size.is_finite() && size > 0.0 {
-        Ok(())
-    } else {
-        Err(format!("a font size is a positive number, not {size}"))
-    }
-}
-
-fn palette(palette: &Option<Vec<String>>) -> Result<(), String> {
-    let Some(colors) = palette else { return Ok(()) };
-    if colors.len() != 16 {
-        return Err(format!(
-            "a palette is exactly 16 colours, not {}",
-            colors.len()
-        ));
-    }
-    for (index, color) in colors.iter().enumerate() {
-        let hex = color.strip_prefix('#').unwrap_or("");
-        if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(format!(
-                "colour {index} of the palette is `{color}`, expected `#rrggbb`"
-            ));
-        }
-    }
-    Ok(())
-}
-
-impl Default for GuiSettings {
-    fn default() -> Self {
-        Self {
-            appearance: Appearance {
-                mode: Mode::System,
-                language: "system".to_string(),
-                light: "Default Light".to_string(),
-                dark: "Default Dark".to_string(),
-            },
-            terminal: TerminalLook {
-                font_family: "Lilex".to_string(),
-                font_size: 13.0,
-                confirm_multiline_paste: true,
-                primary_selection: cfg!(not(target_os = "macos")),
-                bell: Bell::Visual,
-                palette: None,
-                cursor: Cursor::Block,
-            },
-            sidebar: Sidebar { side: Side::Left },
-            agent: Agent {
-                notify: Notify::Done,
-            },
         }
     }
 }

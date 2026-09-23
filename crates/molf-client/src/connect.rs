@@ -4,6 +4,7 @@
 //! a socket can outlive its owner, and only an answer on it means a daemon.
 
 use std::{
+    io,
     os::unix::net::UnixStream,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
@@ -11,14 +12,6 @@ use std::{
 };
 
 use molf_proto::{ClientHello, ClientMessage, Encoding, Framed, ProtocolError, ServerHello, ServerMessage};
-use molf_settings::paths::Dirs;
-
-pub enum Started {
-    /// One was already running.
-    Existing,
-    /// This call started it.
-    Spawned,
-}
 
 /// How long between looks at the socket while a daemon is starting. Measured
 /// in the spike: 21 ms from "no daemon" to "connected".
@@ -29,83 +22,74 @@ const POLL: Duration = Duration::from_millis(10);
 /// leaving, and left with it.
 const RESPAWN_AFTER: Duration = Duration::from_secs(2);
 
-/// Connects without starting anything. What `status`, `list` and tests use:
-/// looking at a daemon must not create one (DM22).
+/// Connects without starting anything. What tests use, and a window that
+/// must not bring back a daemon the person stopped (PR16).
 pub fn connect(
     socket: &Path,
     encoding: Encoding,
     client: &str,
     capabilities: &[&str],
-) -> Result<(Framed<crate::metered::Metered<UnixStream>>, ServerHello), ProtocolError> {
-    let stream = UnixStream::connect(socket).map_err(|e| ProtocolError::Io(e.to_string()))?;
+) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
+    let stream = UnixStream::connect(socket)?;
     let mut framed = handshake(stream, encoding)?;
     framed.send(&ClientMessage::Hello(ClientHello {
-        protocol: molf_proto::PROTOCOL,
         client: client.to_string(),
         capabilities: capabilities.iter().map(|s| s.to_string()).collect(),
     }))?;
-    match framed.recv::<ServerMessage>()?.ok_or(ProtocolError::Closed)? {
+    match framed.recv_message::<ServerMessage>()? {
         ServerMessage::Hello(hello) => Ok((framed, hello)),
         _ => Err(ProtocolError::Handshake("first message was not a hello".into())),
     }
 }
 
-/// Connects, starting a daemon out of this executable if nothing answers.
+/// Connects to `socket`, calling `start` when nothing answers.
+///
+/// How a daemon is started is the caller's business — which executable, with
+/// which arguments — so the client knows a socket and nothing of the binary.
+/// `start` is called again when the daemon it started does not answer in
+/// time; it must return once the daemon is on its way, not once it serves.
 ///
 /// Blocks, so it is called from a background thread; `cancel` ends the wait.
 /// There is no deadline of its own (D66): a machine under load takes what it
-/// takes, and the person can give up. A daemon that cannot start at all says
-/// why in its log, and the error names that log.
+/// takes, and the person can give up.
 pub fn connect_or_start(
-    dirs: &Dirs,
+    socket: &Path,
     encoding: Encoding,
     client: &str,
     capabilities: &[&str],
+    mut start: impl FnMut() -> io::Result<()>,
     cancel: &AtomicBool,
-) -> Result<(Framed<crate::metered::Metered<UnixStream>>, ServerHello, Started), ProtocolError> {
-    let socket = dirs.socket();
-    if let Ok((framed, hello)) = connect(&socket, encoding, client, capabilities) {
-        return Ok((framed, hello, Started::Existing));
+) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
+    if let Ok(connected) = connect(socket, encoding, client, capabilities) {
+        return Ok(connected);
     }
-    let mut spawned_at = spawn_daemon(dirs)?;
+    let mut start = || {
+        start().map_err(|e| io::Error::new(e.kind(), format!("cannot start the daemon: {e}")))?;
+        Ok::<_, ProtocolError>(Instant::now())
+    };
+    let mut started_at = start()?;
     loop {
-        if let Ok((framed, hello)) = connect(&socket, encoding, client, capabilities) {
-            return Ok((framed, hello, Started::Spawned));
+        if let Ok(connected) = connect(socket, encoding, client, capabilities) {
+            return Ok(connected);
         }
         if cancel.load(Ordering::Acquire) {
-            return Err(ProtocolError::Io(format!(
-                "cancelled; no daemon on {} yet, see {}",
-                socket.display(),
-                dirs.daemon_log().display()
-            )));
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                format!("cancelled; no daemon on {} yet", socket.display()),
+            )
+            .into());
         }
-        if spawned_at.elapsed() > RESPAWN_AFTER {
-            spawned_at = spawn_daemon(dirs)?;
+        if started_at.elapsed() > RESPAWN_AFTER {
+            started_at = start()?;
         }
         std::thread::sleep(POLL);
     }
 }
 
-/// Spawned unconditionally; the lock sorts out on the daemon's side which of
-/// several started at once gets to serve (DM2).
-fn spawn_daemon(dirs: &Dirs) -> Result<Instant, ProtocolError> {
-    let exe = std::env::current_exe().map_err(|e| ProtocolError::Io(e.to_string()))?;
-    std::process::Command::new(exe)
-        .arg("--daemon")
-        .args(dirs.as_args())
-        .stdin(std::process::Stdio::null())
-        .spawn()
-        // The child forks and its parent half exits at once; waiting for it
-        // leaves no zombie behind.
-        .and_then(|mut child| child.wait())
-        .map_err(|e| ProtocolError::Io(format!("cannot start the daemon: {e}")))?;
-    Ok(Instant::now())
-}
-
 /// The WebSocket handshake, carrying our version and encoding in the
 /// subprotocol. A daemon that cannot read this refuses here, before either
 /// side has sent a message it might half-understand (PR2).
-fn handshake(stream: UnixStream, encoding: Encoding) -> Result<Framed<crate::metered::Metered<UnixStream>>, ProtocolError> {
+fn handshake(stream: UnixStream, encoding: Encoding) -> Result<Framed<UnixStream>, ProtocolError> {
     let request = tungstenite::http::Request::builder()
         // A unix socket has no host; the header is required all the same.
         .uri("ws://molf/")
@@ -118,7 +102,7 @@ fn handshake(stream: UnixStream, encoding: Encoding) -> Result<Framed<crate::met
         .body(())
         .map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let (socket, response) =
-        tungstenite::client(request, crate::metered::Metered::new(stream)).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
+        tungstenite::client(request, stream).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let agreed = response
         .headers()
         .get("sec-websocket-protocol")

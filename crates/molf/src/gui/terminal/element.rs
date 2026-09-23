@@ -5,21 +5,38 @@
 //! here and no dirty-row tracking of an engine — what is dirty is what the
 //! last delta brought. A tree of `div`s per run was measured at 1.14 s of CPU
 //! for output the shell produced in 0.3 s; this paints quads and shaped lines
-//! directly, and leans on GPUI's line-layout cache for rows that did not
-//! change between frames.
+//! directly.
+//!
+//! A row is laid out and shaped once and kept while the screen holds the same
+//! row: rows are shared allocations ([`Line`]), and one that did not change
+//! is the same pointer from one frame to the next, so a frame after one
+//! printed line shapes one row, not forty. Everything that moves without the
+//! text changing — the cursor, the selection, a hovered link, search marks —
+//! is drawn over the rows rather than cut into them, so none of it spoils
+//! what is kept.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell as SharedCell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui::{
     App, Bounds, Element, ElementId, ElementInputHandler, Entity, FocusHandle, Font, FontStyle, FontWeight,
     GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Point,
-    SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, outline, point, px,
-    relative, rgb, size,
+    ShapedLine, SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, outline,
+    point, px, relative, rgb, size,
 };
-use molf_proto::{Span, attrs};
-use unicode_width::UnicodeWidthChar;
+use molf_proto::{
+    Cell, Cells, CursorShape, Line, Span, attrs,
+    grid::RowText,
+    links::Link,
+    search::Match,
+    selection::Selection,
+};
 
-use super::{links::Link, selection::Selection, view::TerminalView};
+use super::view::TerminalView;
 
 /// Line height as a multiple of the font size. The engine thinks in rows, so
 /// this is what turns a panel's height into a row count (T3).
@@ -29,25 +46,6 @@ const LINE_HEIGHT: f32 = 1.3;
 pub struct Metrics {
     pub cell_width: Pixels,
     pub line_height: Pixels,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CursorShape {
-    Block,
-    Bar,
-    Underline,
-}
-
-impl CursorShape {
-    /// The program's DECSCUSR wins; without one, the person's setting (T13).
-    pub fn resolve(from_program: u8, setting: CursorShape) -> Self {
-        match from_program {
-            1 => CursorShape::Block,
-            2 => CursorShape::Bar,
-            3 => CursorShape::Underline,
-            _ => setting,
-        }
-    }
 }
 
 /// Where the grid sits in the window and how big a cell is, written during
@@ -62,15 +60,15 @@ pub struct Geometry {
 
 impl Geometry {
     /// The cell under a window position, clamped to the grid.
-    pub fn cell_at(&self, position: Point<Pixels>, cols: u16, rows: u16) -> (u16, u16) {
+    pub fn cell_at(&self, position: Point<Pixels>, cols: u16, rows: u16) -> Cell {
         if self.cell_width <= px(0.) || self.line_height <= px(0.) {
-            return (0, 0);
+            return Cell::default();
         }
         let x = f32::from(position.x - self.origin.x) / f32::from(self.cell_width);
         let y = f32::from(position.y - self.origin.y) / f32::from(self.line_height);
         let col = (x.max(0.0) as u32).min(cols.saturating_sub(1) as u32) as u16;
         let row = (y.max(0.0) as u32).min(rows.saturating_sub(1) as u32) as u16;
-        (col, row)
+        Cell { col, row }
     }
 
     /// Pixels inside the grid, for mouse reporting (T5).
@@ -80,22 +78,28 @@ impl Geometry {
 }
 
 /// Everything a frame needs, taken out of the view before painting so that
-/// paint touches no entity (A7).
+/// paint touches no entity (A7). Cheap to build: rows are shared, matches are
+/// the view's cached list.
 pub struct Snapshot {
-    pub rows: Vec<Vec<Span>>,
-    pub cursor: Option<(u16, u16)>,
-    pub cursor_shape: CursorShape,
+    pub rows: Vec<Line>,
+    /// Where to draw the cursor and how; `None` when there is none to draw.
+    pub cursor: Option<(Cell, CursorShape)>,
     pub fg: u32,
     pub bg: u32,
-    /// Absolute row of the first visible row, for the selection.
+    /// Absolute row of the first visible row: selection, matches and the
+    /// hovered link are held in absolute rows.
     pub offset: u64,
     pub cols: u16,
+    /// The size the view last asked the daemon for, and whether it has asked
+    /// at all: the element tells the view only when the panel says otherwise.
+    pub grid: (u16, u16),
+    pub fitted: bool,
     pub selection: Option<Selection>,
-    /// Matches of the search query in the visible rows: `(row, col, len)`.
-    pub matches: Vec<(u16, u16, u16)>,
-    pub current_match: Option<(u16, u16, u16)>,
-    /// The link under the pointer while the modifier is held (T9).
-    pub hovered_link: Option<(u16, Link)>,
+    pub matches: Rc<[Match]>,
+    pub current_match: Option<Match>,
+    /// The link under the pointer while the modifier is held (T8), by
+    /// absolute row.
+    pub hovered_link: Option<(u64, Link)>,
     pub font_family: SharedString,
     pub font_size: f32,
     /// This tab has the keyboard: a filled cursor. Otherwise a hollow one.
@@ -105,16 +109,159 @@ pub struct Snapshot {
     pub current_match_color: Hsla,
 }
 
+/// What the element keeps between frames, owned by the view.
+#[derive(Default)]
+pub struct RowCache {
+    /// What every kept row was laid out for: a change of font or of the
+    /// default colour invalidates all of them.
+    style: Option<(SharedString, u32, u32)>,
+    metrics: Option<Metrics>,
+    /// By the address of the row. The entry holds the row, so the address
+    /// cannot be reused by another row while it is here.
+    rows: HashMap<usize, Rc<RowLayout>>,
+}
+
+/// One row, laid out and shaped.
+struct RowLayout {
+    _line: Line,
+    backgrounds: Vec<Background>,
+    batches: Vec<(u16, ShapedLine)>,
+}
+
+/// A stretch of one background colour, in whole columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Background {
+    col: u16,
+    width: u16,
+    color: u32,
+}
+
+/// Text that is shaped as one line: runs next to each other whose cells are
+/// all one column wide, or all two, or one grapheme cluster.
+#[derive(Debug, Clone, PartialEq)]
+struct Batch {
+    col: u16,
+    text: String,
+    runs: Vec<TextRun>,
+    /// Columns per glyph, which the shaper is told to keep; `None` for a
+    /// cluster, which is one cell whatever glyphs it shapes into.
+    columns: Option<u16>,
+}
+
+fn color(value: u32) -> Hsla {
+    rgb(value).into()
+}
+
+fn font_of(base: &Font, bits: u8) -> Font {
+    Font {
+        weight: if bits & attrs::BOLD != 0 { FontWeight::BOLD } else { FontWeight::NORMAL },
+        style: if bits & attrs::ITALIC != 0 { FontStyle::Italic } else { FontStyle::Normal },
+        ..base.clone()
+    }
+}
+
+fn foreground(span: &Span, default_fg: u32) -> Hsla {
+    let mut fg = color(span.fg.unwrap_or(default_fg));
+    if span.attrs & attrs::FAINT != 0 {
+        fg.a *= 0.6;
+    }
+    fg
+}
+
+/// Backgrounds and text batches of one row, in columns — no pixels and no
+/// window, so it is the same for every frame the row is on screen.
+fn layout_row(row: &[Span], default_fg: u32, base: &Font) -> (Vec<Background>, Vec<Batch>) {
+    let mut backgrounds: Vec<Background> = Vec::new();
+    let mut batches: Vec<Batch> = Vec::new();
+    let mut open: Option<Batch> = None;
+    let mut col = 0u16;
+    for span in row {
+        let width = span.width();
+        if width == 0 {
+            continue;
+        }
+        if let Some(bg) = span.bg {
+            // Neighbouring runs of one colour become one rectangle.
+            match backgrounds.last_mut() {
+                Some(last) if last.color == bg && last.col + last.width == col => last.width += width,
+                _ => backgrounds.push(Background { col, width, color: bg }),
+            }
+        }
+        let underlined = span.attrs & attrs::UNDERLINE != 0;
+        let struck = span.attrs & attrs::STRIKETHROUGH != 0;
+        // Blank runs carry only a background; shaping spaces is work nobody
+        // sees, and most of a shell's screen is spaces.
+        if !underlined && !struck && span.text.bytes().all(|b| b == b' ') {
+            batches.extend(open.take());
+            col += width;
+            continue;
+        }
+        let fg = foreground(span, default_fg);
+        let run = TextRun {
+            len: span.text.len(),
+            font: font_of(base, span.attrs),
+            color: fg,
+            background_color: None,
+            underline: underlined.then_some(UnderlineStyle { thickness: px(1.), color: Some(fg), wavy: false }),
+            strikethrough: struck.then_some(StrikethroughStyle { thickness: px(1.), color: Some(fg) }),
+        };
+        let columns = match span.cells {
+            Cells::Narrow => Some(1),
+            Cells::Wide => Some(2),
+            Cells::Cluster { .. } => None,
+        };
+        match open.as_mut() {
+            Some(batch) if columns.is_some() && batch.columns == columns => {
+                batch.text.push_str(&span.text);
+                match batch.runs.last_mut() {
+                    Some(last) if TextRun { len: last.len, ..run.clone() } == *last => last.len += run.len,
+                    _ => batch.runs.push(run),
+                }
+            }
+            _ => {
+                batches.extend(open.take());
+                open = Some(Batch { col, text: span.text.clone(), runs: vec![run], columns });
+            }
+        }
+        col += width;
+    }
+    batches.extend(open);
+    (backgrounds, batches)
+}
+
+fn shape(batch: Batch, metrics: Metrics, font_size: Pixels, window: &Window) -> (u16, ShapedLine) {
+    let force = batch.columns.map(|columns| metrics.cell_width * columns as f32);
+    let shaped = window.text_system().shape_line(SharedString::from(batch.text), font_size, &batch.runs, force);
+    (batch.col, shaped)
+}
+
+pub fn metrics(window: &Window, family: &SharedString, font_size: f32) -> Metrics {
+    let font = gpui::font(family.clone());
+    let text_system = window.text_system();
+    let font_id = text_system.resolve_font(&font);
+    let size = px(font_size);
+    // `ch_advance` is the advance of `0`: for a monospace face, the cell.
+    let cell_width = text_system.ch_advance(font_id, size).unwrap_or(size * 0.6);
+    Metrics { cell_width, line_height: (size * LINE_HEIGHT).round() }
+}
+
 pub struct TerminalElement {
     view: Entity<TerminalView>,
     focus: FocusHandle,
     snapshot: Snapshot,
-    geometry: Rc<Cell<Geometry>>,
+    geometry: Rc<SharedCell<Geometry>>,
+    cache: Rc<RefCell<RowCache>>,
 }
 
 impl TerminalElement {
-    pub fn new(view: Entity<TerminalView>, focus: FocusHandle, snapshot: Snapshot, geometry: Rc<Cell<Geometry>>) -> Self {
-        Self { view, focus, snapshot, geometry }
+    pub fn new(
+        view: Entity<TerminalView>,
+        focus: FocusHandle,
+        snapshot: Snapshot,
+        geometry: Rc<SharedCell<Geometry>>,
+        cache: Rc<RefCell<RowCache>>,
+    ) -> Self {
+        Self { view, focus, snapshot, geometry, cache }
     }
 }
 
@@ -125,35 +272,21 @@ impl IntoElement for TerminalElement {
     }
 }
 
-struct Batch {
-    row: u16,
-    col: u16,
-    text: String,
-    run: TextRun,
-}
-
 pub struct Layout {
     metrics: Metrics,
     hitbox: Hitbox,
-    backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
+    rows: Vec<(u16, Rc<RowLayout>)>,
     overlays: Vec<(Bounds<Pixels>, Hsla)>,
-    batches: Vec<Batch>,
-    cursor: Option<(Bounds<Pixels>, Hsla, bool)>,
-    font_size: Pixels,
+    cursor: Option<Cursor>,
+    /// Drawn over the text: the hovered link's underline.
+    underline: Option<Bounds<Pixels>>,
 }
 
-fn color(value: u32) -> Hsla {
-    rgb(value).into()
-}
-
-pub fn metrics(window: &Window, family: &SharedString, font_size: f32) -> Metrics {
-    let font = Font { family: family.clone(), ..gpui::font(family.clone()) };
-    let text_system = window.text_system();
-    let font_id = text_system.resolve_font(&font);
-    let size = px(font_size);
-    // `ch_advance` is the advance of `0`: for a monospace face, the cell.
-    let cell_width = text_system.ch_advance(font_id, size).unwrap_or(size * 0.6);
-    Metrics { cell_width, line_height: (size * LINE_HEIGHT).round() }
+struct Cursor {
+    bounds: Bounds<Pixels>,
+    /// The cell's text in the background colour, drawn over a filled block
+    /// so that the character stays readable under it.
+    glyph: Option<ShapedLine>,
 }
 
 impl Element for TerminalElement {
@@ -191,17 +324,28 @@ impl Element for TerminalElement {
         cx: &mut App,
     ) -> Layout {
         let snapshot = &self.snapshot;
-        let metrics = metrics(window, &snapshot.font_family, snapshot.font_size);
+        let mut cache = self.cache.borrow_mut();
+        let style = (snapshot.font_family.clone(), snapshot.font_size.to_bits(), snapshot.fg);
+        if cache.style.as_ref() != Some(&style) {
+            cache.rows.clear();
+            cache.metrics = Some(metrics(window, &snapshot.font_family, snapshot.font_size));
+            cache.style = Some(style);
+        }
+        let metrics = cache.metrics.expect("set above");
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
 
         // The size of the panel decides the size of the grid (T3). Told to the
-        // view after this frame: nothing is updated from inside a paint pass.
+        // view after this frame, and only when it differs: nothing is updated
+        // from inside a paint pass, and a frame that changes nothing must not
+        // schedule another.
         let cols = (f32::from(bounds.size.width) / f32::from(metrics.cell_width)).floor().max(2.0) as u16;
         let rows = (f32::from(bounds.size.height) / f32::from(metrics.line_height)).floor().max(1.0) as u16;
-        let view = self.view.clone();
-        window.defer(cx, move |_, cx| {
-            view.update(cx, |view, cx| view.fit(cols, rows, cx));
-        });
+        if (cols, rows) != snapshot.grid || !snapshot.fitted {
+            let view = self.view.clone();
+            window.defer(cx, move |_, cx| {
+                view.update(cx, |view, cx| view.fit(cols, rows, cx));
+            });
+        }
 
         let cell = |col: u16, row: u16, width: u16| {
             Bounds::new(
@@ -213,137 +357,115 @@ impl Element for TerminalElement {
             )
         };
 
-        let default_fg = color(snapshot.fg);
-        let base = gpui::font(snapshot.font_family.clone());
-        let mut backgrounds: Vec<(Bounds<Pixels>, Hsla)> = Vec::new();
-        let mut batches: Vec<Batch> = Vec::new();
-
         // A frame that arrived with another geometry than the panel has is
         // drawn as it came: what does not fit is clipped, what is missing is
         // background (T3).
-        for (row_index, row) in snapshot.rows.iter().enumerate().take(rows as usize) {
-            let row_index = row_index as u16;
-            let mut col = 0u16;
-            let hovered = snapshot.hovered_link.as_ref().filter(|(r, _)| *r == row_index).map(|(_, link)| link);
-            for span in row {
-                let width: u16 = span.text().chars().map(|c| c.width().unwrap_or(0) as u16).sum();
-                if width == 0 {
-                    continue;
+        let base = gpui::font(snapshot.font_family.clone());
+        let font_size = px(snapshot.font_size);
+        let mut kept: HashMap<usize, Rc<RowLayout>> = HashMap::with_capacity(snapshot.rows.len());
+        let mut laid_out = Vec::with_capacity(snapshot.rows.len());
+        for (index, line) in snapshot.rows.iter().enumerate().take(rows as usize) {
+            let key = Arc::as_ptr(line) as *const Span as usize;
+            let layout = match kept.get(&key).cloned().or_else(|| cache.rows.remove(&key)) {
+                Some(layout) => layout,
+                None => {
+                    let (backgrounds, batches) = layout_row(line, snapshot.fg, &base);
+                    let batches = batches.into_iter().map(|batch| shape(batch, metrics, font_size, window)).collect();
+                    Rc::new(RowLayout { _line: line.clone(), backgrounds, batches })
                 }
-                if let Some(bg) = span.2 {
-                    // Neighbouring runs of one colour become one rectangle.
-                    match backgrounds.last_mut() {
-                        Some((last, last_color))
-                            if *last_color == color(bg)
-                                && last.origin.y == cell(col, row_index, 1).origin.y
-                                && last.origin.x + last.size.width == cell(col, row_index, 1).origin.x =>
-                        {
-                            last.size.width += metrics.cell_width * width as f32;
-                        }
-                        _ => backgrounds.push((cell(col, row_index, width), color(bg))),
-                    }
-                }
-                let bits = span.3;
-                let mut fg = span.1.map(color).unwrap_or(default_fg);
-                if bits & attrs::FAINT != 0 {
-                    fg.a *= 0.6;
-                }
-                let font = Font {
-                    weight: if bits & attrs::BOLD != 0 { FontWeight::BOLD } else { FontWeight::NORMAL },
-                    style: if bits & attrs::ITALIC != 0 { FontStyle::Italic } else { FontStyle::Normal },
-                    ..base.clone()
-                };
-                let underlined = bits & attrs::UNDERLINE != 0;
-                let strikethrough = (bits & attrs::STRIKETHROUGH != 0)
-                    .then(|| StrikethroughStyle { thickness: px(1.), color: Some(fg) });
-
-                // Blank runs carry only a background; shaping spaces is work
-                // nobody sees, and most of a shell's screen is spaces.
-                let mut start = col;
-                let mut text = String::new();
-                let mut flush = |text: &mut String, start: u16, end: u16| {
-                    if text.trim().is_empty() && !underlined && strikethrough.is_none() {
-                        text.clear();
-                        return;
-                    }
-                    let link_here = hovered.is_some_and(|l| l.from <= end.saturating_sub(1) && start <= l.to);
-                    let underline = (underlined || link_here)
-                        .then(|| UnderlineStyle { thickness: px(1.), color: Some(fg), wavy: false });
-                    batches.push(Batch {
-                        row: row_index,
-                        col: start,
-                        text: std::mem::take(text),
-                        run: TextRun {
-                            len: 0,
-                            font: font.clone(),
-                            color: fg,
-                            background_color: None,
-                            underline,
-                            strikethrough,
-                        },
-                    });
-                };
-                for ch in span.text().chars() {
-                    let w = ch.width().unwrap_or(0) as u16;
-                    if w == 0 {
-                        text.push(ch);
-                        continue;
-                    }
-                    // A hovered link is underlined over its own columns only,
-                    // so the run is cut at the link's edges.
-                    // And at the cursor cell, whose character is painted in
-                    // the background colour when the block covers it.
-                    let edge = hovered.is_some_and(|l| col == l.from || col == l.to + 1)
-                        || snapshot.cursor.is_some_and(|(x, y)| y == row_index && (col == x || col == x + 1));
-                    if edge && !text.is_empty() {
-                        flush(&mut text, start, col);
-                    }
-                    if text.is_empty() {
-                        start = col;
-                    }
-                    text.push(ch);
-                    col += w;
-                    // Forced advance places one glyph per cell; a wide glyph
-                    // takes two, so the run ends with it and the next one
-                    // starts at the right column.
-                    if w > 1 {
-                        flush(&mut text, start, col);
-                    }
-                }
-                if !text.is_empty() {
-                    flush(&mut text, start, col);
-                }
-            }
+            };
+            kept.insert(key, layout.clone());
+            laid_out.push((index as u16, layout));
         }
+        // What is not on screen now goes: a row scrolled away comes back as
+        // the same allocation only if the window kept it, and it does not.
+        cache.rows = kept;
 
         // Selection and search marks go over the backgrounds, under the text.
+        let visible = |absolute: u64| {
+            absolute.checked_sub(snapshot.offset).filter(|&row| row < rows.min(snapshot.rows.len() as u16) as u64)
+        };
+        let width = snapshot.cols.max(cols);
         let mut overlays = Vec::new();
-        for row in 0..rows.min(snapshot.rows.len() as u16) {
-            if let Some(selection) = &snapshot.selection
-                && let Some((from, to)) = selection.columns_on(snapshot.offset + row as u64, snapshot.cols.max(cols))
-            {
-                overlays.push((cell(from, row, to - from + 1), snapshot.selection_color));
+        if let Some(selection) = &snapshot.selection {
+            for row in 0..rows.min(snapshot.rows.len() as u16) {
+                if let Some((from, to)) = selection.columns_on(snapshot.offset + row as u64, width) {
+                    overlays.push((cell(from, row, to - from + 1), snapshot.selection_color));
+                }
             }
         }
-        for (row, col, len) in &snapshot.matches {
-            let current = snapshot.current_match == Some((*row, *col, *len));
-            overlays.push((cell(*col, *row, *len), if current { snapshot.current_match_color } else { snapshot.match_color }));
+        let mut mark = |found: &Match, color: Hsla| {
+            // A match that runs over a soft wrap goes on at column zero of
+            // the next row.
+            let (mut row, mut col, mut left) = (found.row, found.col, found.len);
+            while left > 0 && col < width {
+                let take = left.min(width - col);
+                if let Some(on_screen) = visible(row) {
+                    overlays.push((cell(col, on_screen as u16, take), color));
+                }
+                left -= take;
+                row += 1;
+                col = 0;
+            }
+        };
+        for found in snapshot.matches.iter().filter(|m| Some(**m) != snapshot.current_match) {
+            mark(found, snapshot.match_color);
+        }
+        if let Some(current) = &snapshot.current_match {
+            mark(current, snapshot.current_match_color);
         }
 
-        let cursor = snapshot.cursor.filter(|(_, y)| *y < rows).map(|(x, y)| {
-            let cell_bounds = cell(x, y, 1);
-            let shape = match snapshot.cursor_shape {
+        let underline = snapshot.hovered_link.as_ref().and_then(|(row, link)| {
+            let row = visible(*row)? as u16;
+            let under = cell(link.from, row, link.to - link.from + 1);
+            Some(Bounds::new(
+                point(under.origin.x, under.origin.y + metrics.line_height - px(2.)),
+                size(under.size.width, px(1.)),
+            ))
+        });
+
+        let cursor = snapshot.cursor.filter(|(at, _)| at.row < rows).map(|(at, shape)| {
+            let line = snapshot.rows.get(at.row as usize);
+            let text = line.map(|line| RowText::new(line));
+            let index = text.as_ref().and_then(|text| text.index_at_col(at.col));
+            // The whole cell under it: a cursor on the second column of a wide
+            // character covers the character, not the column after it.
+            let (col, wide) =
+                index.and_then(|i| text.as_ref().map(|t| (t.cells[i].col, t.cells[i].width))).unwrap_or((at.col, 1));
+            let cell_bounds = cell(col, at.row, wide);
+            let bounds = match shape {
                 CursorShape::Block => cell_bounds,
                 CursorShape::Bar => Bounds::new(cell_bounds.origin, size(px(2.), metrics.line_height)),
                 CursorShape::Underline => Bounds::new(
                     point(cell_bounds.origin.x, cell_bounds.origin.y + metrics.line_height - px(2.)),
-                    size(metrics.cell_width, px(2.)),
+                    size(cell_bounds.size.width, px(2.)),
                 ),
             };
-            (shape, default_fg, snapshot.focused)
+            // The whole cell's text, a cluster with its marks included: the
+            // cell is what the block covers.
+            let glyph = (shape == CursorShape::Block && snapshot.focused)
+                .then(|| {
+                    let (text, index, line) = (text?, index?, line?);
+                    let content = text.cell_text(index);
+                    if content.trim().is_empty() {
+                        return None;
+                    }
+                    let span = &line[text.cells[index].span];
+                    let run = TextRun {
+                        len: content.len(),
+                        font: font_of(&base, span.attrs),
+                        color: color(snapshot.bg),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    Some(window.text_system().shape_line(SharedString::from(content.to_string()), font_size, &[run], None))
+                })
+                .flatten();
+            Cursor { bounds, glyph }
         });
 
-        Layout { metrics, hitbox, backgrounds, overlays, batches, cursor, font_size: px(snapshot.font_size) }
+        Layout { metrics, hitbox, rows: laid_out, overlays, cursor, underline }
     }
 
     fn paint(
@@ -356,11 +478,12 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let metrics = layout.metrics;
         self.geometry.set(Geometry {
             origin: bounds.origin,
             size: bounds.size,
-            cell_width: layout.metrics.cell_width,
-            line_height: layout.metrics.line_height,
+            cell_width: metrics.cell_width,
+            line_height: metrics.line_height,
         });
         window.set_cursor_style(
             if self.snapshot.hovered_link.is_some() { gpui::CursorStyle::PointingHand } else { gpui::CursorStyle::IBeam },
@@ -371,50 +494,100 @@ impl Element for TerminalElement {
         // while this terminal has the keyboard.
         window.handle_input(&self.focus, ElementInputHandler::new(bounds, self.view.clone()), cx);
 
+        let at = |col: u16, row: u16| {
+            point(
+                bounds.origin.x + metrics.cell_width * col as f32,
+                bounds.origin.y + metrics.line_height * row as f32,
+            )
+        };
+        let fg = color(self.snapshot.fg);
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             window.paint_quad(fill(bounds, color(self.snapshot.bg)));
-            for (rect, background) in &layout.backgrounds {
-                window.paint_quad(fill(*rect, *background));
+            for (row, laid_out) in &layout.rows {
+                for background in &laid_out.backgrounds {
+                    let origin = at(background.col, *row);
+                    let extent = size(metrics.cell_width * background.width as f32, metrics.line_height);
+                    window.paint_quad(fill(Bounds::new(origin, extent), color(background.color)));
+                }
             }
             for (rect, overlay) in &layout.overlays {
                 window.paint_quad(fill(*rect, *overlay));
             }
-            let block_cursor = layout.cursor.filter(|(_, _, focused)| *focused && self.snapshot.cursor_shape == CursorShape::Block);
-            if let Some((rect, cursor_color, _)) = block_cursor {
-                window.paint_quad(fill(rect, cursor_color));
-            }
-            for batch in &mut layout.batches {
-                let origin = point(
-                    bounds.origin.x + layout.metrics.cell_width * batch.col as f32,
-                    bounds.origin.y + layout.metrics.line_height * batch.row as f32,
-                );
-                // The character under a filled block cursor is drawn in the
-                // background colour, or it would vanish into the block.
-                let under_cursor = block_cursor.is_some()
-                    && self.snapshot.cursor.is_some_and(|(x, y)| y == batch.row && x == batch.col && batch.text.chars().count() == 1);
-                let mut run = batch.run.clone();
-                run.len = batch.text.len();
-                if under_cursor {
-                    run.color = color(self.snapshot.bg);
+            for (row, laid_out) in &layout.rows {
+                for (col, shaped) in &laid_out.batches {
+                    let _ = shaped.paint(at(*col, *row), metrics.line_height, TextAlign::Left, None, window, cx);
                 }
-                let shaped = window.text_system().shape_line(
-                    SharedString::from(std::mem::take(&mut batch.text)),
-                    layout.font_size,
-                    std::slice::from_ref(&run),
-                    Some(layout.metrics.cell_width),
-                );
-                let _ = shaped.paint(origin, layout.metrics.line_height, TextAlign::Left, None, window, cx);
             }
-            match layout.cursor {
-                Some((rect, cursor_color, true)) if self.snapshot.cursor_shape != CursorShape::Block => {
-                    window.paint_quad(fill(rect, cursor_color));
-                }
+            if let Some(underline) = layout.underline {
+                window.paint_quad(fill(underline, fg));
+            }
+            let Some(cursor) = &layout.cursor else { return };
+            if !self.snapshot.focused {
                 // Without the keyboard the cursor is hollow (T13).
-                Some((rect, cursor_color, false)) => {
-                    window.paint_quad(outline(rect, cursor_color, gpui::BorderStyle::Solid));
-                }
-                _ => {}
+                window.paint_quad(outline(cursor.bounds, fg, gpui::BorderStyle::Solid));
+                return;
+            }
+            window.paint_quad(fill(cursor.bounds, fg));
+            if let Some(glyph) = &cursor.glyph {
+                let _ = glyph.paint(cursor.bounds.origin, metrics.line_height, TextAlign::Left, None, window, cx);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(text: &str, bg: Option<u32>, cells: Cells) -> Span {
+        Span { text: text.into(), bg, cells, ..Span::default() }
+    }
+
+    #[test]
+    fn backgrounds_merge_in_whole_columns_and_blanks_are_not_shaped() {
+        let base = gpui::font("Lilex");
+        let row = [span("ab", Some(1), Cells::Narrow), span("  ", Some(1), Cells::Narrow), span("日本", Some(2), Cells::Wide)];
+        let (backgrounds, batches) = layout_row(&row, 0xffffff, &base);
+        assert_eq!(
+            backgrounds,
+            vec![Background { col: 0, width: 4, color: 1 }, Background { col: 4, width: 4, color: 2 }]
+        );
+        let placed: Vec<(u16, &str, Option<u16>)> = batches.iter().map(|b| (b.col, b.text.as_str(), b.columns)).collect();
+        assert_eq!(placed, vec![(0, "ab", Some(1)), (4, "日本", Some(2))], "a run of wide text is one line to shape");
+    }
+
+    #[test]
+    fn runs_of_one_width_share_a_batch_and_a_cluster_has_its_own() {
+        let base = gpui::font("Lilex");
+        let bold = Span { text: "b".into(), attrs: attrs::BOLD, ..Span::default() };
+        let row = [span("a", None, Cells::Narrow), bold, span("e\u{301}", None, Cells::Cluster { wide: false }), span("c", None, Cells::Narrow)];
+        let (_, batches) = layout_row(&row, 0xffffff, &base);
+        let placed: Vec<(u16, &str, usize)> = batches.iter().map(|b| (b.col, b.text.as_str(), b.runs.len())).collect();
+        assert_eq!(placed, vec![(0, "ab", 2), (2, "e\u{301}", 1), (3, "c", 1)]);
+    }
+
+    /// A6 asks for a 120×40 frame in 2 ms on the GPUI thread. Shaping needs a
+    /// window and is not measured here; this is everything else a frame of
+    /// changed rows costs, and a frame of kept rows costs nothing of it.
+    /// `cargo test -p molf --release -- --ignored --nocapture bench_layout`
+    #[test]
+    #[ignore]
+    fn bench_layout_of_a_busy_screen() {
+        let base = gpui::font("Lilex");
+        let rows: Vec<Vec<Span>> = (0..40)
+            .map(|n| {
+                (0..12)
+                    .map(|w| Span { text: format!("w{n:05}x{w:03} "), fg: Some(w), bg: (w % 3 == 0).then_some(7), ..Span::default() })
+                    .collect()
+            })
+            .collect();
+        let runs = 500;
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            for row in &rows {
+                std::hint::black_box(layout_row(row, 0xffffff, &base));
+            }
+        }
+        eprintln!("layout of 40 changed rows of 120 columns: {:?}", started.elapsed() / runs);
     }
 }

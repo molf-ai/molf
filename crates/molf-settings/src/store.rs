@@ -3,16 +3,20 @@
 
 use std::{
     io,
+    marker::PhantomData,
     path::{Path, PathBuf},
 };
 
 use serde_json::{Map, Value, json};
 
+use molf_platform::Platform;
+
 use crate::{
-    Document, Platform, document,
+    Document,
     edit::{self, Edit, EditError},
-    file::{self, Content, ReplaceError},
-    load::{self, Problem, ProblemKind, Snapshot},
+    file::{self, Content, ReplaceError, Revision},
+    load::{self, Defaults, Snapshot},
+    problem::{Problem, ProblemKind},
     tree,
 };
 
@@ -20,44 +24,24 @@ use crate::{
 #[derive(Debug)]
 pub enum ApplyError {
     /// The file is not the revision the edit was made against — an editor got
-    /// there first. Carries the state as it is now, so the interface can show
-    /// the new value next to the person's draft instead of overwriting either.
+    /// there first. Carries the state as it is now, which the store has
+    /// already taken in, so the edit can be looked at again against it.
     Conflict(Box<Snapshot>),
     /// The file is not JSONC right now. Somebody is in the middle of typing in
     /// it; their text is not ours to restructure.
     Broken(Problem),
-    /// The edit would put an invalid value into the file. Checked before
-    /// writing: the interface must not be a way to break the config.
-    Invalid(Vec<Problem>),
-    Edit(EditError),
+    /// A parent on the edited path holds something that is not an object.
+    /// Replacing it would destroy what the person wrote there.
+    NotAnObject { key: String },
     /// The write failed (denied, disk full). Never reported as saved (S10).
     Io(io::Error),
 }
-
-impl std::fmt::Display for ApplyError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ApplyError::Conflict(_) => write!(f, "the file changed since it was read"),
-            ApplyError::Broken(problem) => write!(f, "the file cannot be parsed: {problem}"),
-            ApplyError::Invalid(problems) => {
-                write!(f, "the edit is not valid")?;
-                problems
-                    .iter()
-                    .try_for_each(|problem| write!(f, "; {}", problem.message))
-            }
-            ApplyError::Edit(error) => write!(f, "{error}"),
-            ApplyError::Io(error) => write!(f, "{error}"),
-        }
-    }
-}
-
-impl std::error::Error for ApplyError {}
 
 /// The current state of one file: typed values for the owner, a snapshot for
 /// its clients.
 pub struct Store<T: Document> {
     path: PathBuf,
-    defaults: Value,
+    defaults: Defaults,
     settings: T,
     snapshot: Snapshot,
 }
@@ -65,28 +49,21 @@ pub struct Store<T: Document> {
 impl<T: Document> Store<T> {
     /// Read `path` now. A missing file is the defaults, not an error (S2).
     pub fn open(path: impl Into<PathBuf>, platform: Platform) -> Self {
-        let path = path.into();
-        let defaults = document::defaults::<T>(platform);
-        let mut store = Self::from_defaults(path, defaults);
-        store.reload();
-        store
-    }
-
-    fn from_defaults(path: PathBuf, defaults: Value) -> Self {
+        let defaults = Defaults::of::<T>(platform);
         let settled = load::settle::<T>(&defaults, &Value::Object(Map::new()), "", None);
-        let snapshot = Snapshot {
-            revision: file::ABSENT.to_string(),
-            values: settled.effective,
-            overridden: Vec::new(),
-            problems: settled.problems,
-            path: path.to_string_lossy().into_owned(),
-        };
-        Self {
-            path,
+        let mut store = Self {
+            path: path.into(),
             defaults,
             settings: settled.typed,
-            snapshot,
-        }
+            snapshot: Snapshot {
+                revision: Revision::Absent,
+                values: settled.effective,
+                overridden: Vec::new(),
+                problems: settled.problems,
+            },
+        };
+        store.reload();
+        store
     }
 
     pub fn path(&self) -> &Path {
@@ -121,19 +98,17 @@ impl<T: Document> Store<T> {
             // values are gone, and nothing of the last valid state is kept.
             Content::Absent => String::new(),
             Content::Text(text) => text,
-            Content::Unreadable(reason) => {
+            Content::Unreadable(detail) => {
                 self.snapshot.problems = vec![Problem {
-                    kind: ProblemKind::Read,
-                    key: None,
-                    line: 0,
-                    column: 0,
-                    message: format!("{} cannot be read: {reason}", T::FILE_NAME),
+                    file: T::FILE_NAME,
+                    place: None,
+                    kind: ProblemKind::Read { detail },
                 }];
                 return true;
             }
         };
 
-        match load::parse_layer(&text) {
+        match load::parse_layer(T::FILE_NAME, &text) {
             Ok(user) => self.accept(&user, &text),
             // The last valid configuration stays as it is (S7); only the list
             // of problems says the file has moved on.
@@ -153,73 +128,77 @@ impl<T: Document> Store<T> {
             .collect();
     }
 
-    /// Write edits made against `expected_revision` (S9, PR17).
+    /// Write edits made against the revision `expected` (S9, PR17).
     ///
     /// On `Ok` the file holds the edits and the returned snapshot describes
     /// it. On any `Err` the file was not touched.
-    pub fn apply(
-        &mut self,
-        expected_revision: &str,
-        edits: &[Edit],
-    ) -> Result<&Snapshot, ApplyError> {
-        let defaults = self.defaults.clone();
-        let last_valid = self.snapshot.values.clone();
-        let creates_nothing = edits.iter().all(|edit| matches!(edit, Edit::Reset { .. }));
+    pub fn apply(&mut self, expected: Revision, edits: &[Edit]) -> Result<&Snapshot, ApplyError> {
+        let written = self.edit(expected, edits.to_vec()).run();
+        self.settle(written)
+    }
 
-        let outcome = file::replace(&self.path, expected_revision, |current| {
-            let base = match current {
-                Some(text) => text.to_string(),
-                // Resetting a key of a file that does not exist is already done.
-                None if creates_nothing => return Ok(None),
-                None => new_file::<T>(),
-            };
-            load::parse_layer(&base).map_err(ApplyError::Broken)?;
-            let text = edit::apply(&base, edits).map_err(ApplyError::Edit)?;
+    /// [`Store::apply`] in two halves, for an owner whose thread must not
+    /// touch the disk (the window's, A5): the job is run anywhere, and what it
+    /// wrote is handed back to [`Store::settle`] on the owner's thread.
+    pub fn edit(&self, expected: Revision, edits: Vec<Edit>) -> EditJob<T> {
+        EditJob { path: self.path.clone(), expected, edits, document: PhantomData }
+    }
 
-            let user = load::parse_layer(&text).map_err(ApplyError::Broken)?;
-            let settled = load::settle::<T>(&defaults, &user, &text, Some(&last_valid));
-            let caused: Vec<Problem> = settled
-                .problems
-                .into_iter()
-                .filter(|problem| edits.iter().any(|edit| touches(edit, problem)))
-                .collect();
-            if caused.is_empty() {
-                Ok(Some(text))
-            } else {
-                Err(ApplyError::Invalid(caused))
-            }
-        });
-
-        match outcome {
+    /// Takes in what an [`EditJob`] found and wrote; the result is what
+    /// [`Store::apply`] would have returned.
+    pub fn settle(&mut self, written: Written) -> Result<&Snapshot, ApplyError> {
+        match written.0 {
             Ok(content) => {
                 self.ingest(content);
                 Ok(&self.snapshot)
             }
-            Err(ReplaceError::Conflict(content)) => {
+            Err(Failure::Conflict(content)) => {
                 self.ingest(content);
                 Err(ApplyError::Conflict(Box::new(self.snapshot.clone())))
             }
-            Err(ReplaceError::Rejected(error)) => Err(error),
-            Err(ReplaceError::Io(error)) => Err(ApplyError::Io(error)),
+            Err(Failure::Refused(error)) => Err(error),
         }
     }
 }
 
-/// A problem is the edit's doing if it is about the edited key, a key inside
-/// it, or a dependent set the key belongs to. Problems that were in the file
-/// already are the person's, and do not block an unrelated toggle.
-fn touches(edit: &Edit, problem: &Problem) -> bool {
-    let Some(key) = &problem.key else {
-        return false;
-    };
-    let edited = edit.path().join(".");
-    let within = |outer: &str, inner: &str| {
-        inner == outer
-            || inner
-                .strip_prefix(outer)
-                .is_some_and(|rest| rest.starts_with('.'))
-    };
-    within(&edited, key) || within(key, &edited)
+/// Edits on their way to the file, detached from the store.
+pub struct EditJob<T> {
+    path: PathBuf,
+    expected: Revision,
+    edits: Vec<Edit>,
+    document: PhantomData<fn() -> T>,
+}
+
+/// What an [`EditJob`] did, for [`Store::settle`].
+pub struct Written(Result<Content, Failure>);
+
+enum Failure {
+    /// The file moved on; this is what it is now.
+    Conflict(Content),
+    Refused(ApplyError),
+}
+
+impl<T: Document> EditJob<T> {
+    pub fn run(self) -> Written {
+        let outcome = file::replace(&self.path, self.expected, |current| {
+            let base = current.map_or_else(new_file::<T>, str::to_string);
+            load::parse_layer(T::FILE_NAME, &base).map_err(ApplyError::Broken)?;
+            edit::apply(&base, &self.edits).map_err(|error| match error {
+                EditError::Syntax { place, detail } => ApplyError::Broken(Problem {
+                    file: T::FILE_NAME,
+                    place: Some(place),
+                    kind: ProblemKind::Syntax { detail },
+                }),
+                EditError::NotAnObject { key } => ApplyError::NotAnObject { key },
+            })
+        });
+        Written(match outcome {
+            Ok(content) => Ok(content),
+            Err(ReplaceError::Conflict(content)) => Err(Failure::Conflict(content)),
+            Err(ReplaceError::Rejected(error)) => Err(Failure::Refused(error)),
+            Err(ReplaceError::Io(error)) => Err(Failure::Refused(ApplyError::Io(error))),
+        })
+    }
 }
 
 /// The text a settings file starts from when the interface creates it: the

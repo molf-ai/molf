@@ -1,18 +1,10 @@
-//! Selection on the screen copy (T6). Entirely the window's: the daemon hears
-//! about it only when the text is copied.
+//! Selection on a copy of the screen (T6). Entirely the client's: the daemon
+//! hears about it only when the text is copied.
 //!
-//! Rows are absolute — viewport row plus the scrollbar's offset — so a
-//! selection stays on its text while the view scrolls under it.
+//! Rows are absolute ([`Pos`]), so a selection stays on its text while the
+//! view scrolls under it.
 
-use molf_proto::Span;
-
-use super::grid;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Pos {
-    pub row: u64,
-    pub col: u16,
-}
+use super::{Line, Pos, Span, grid::RowText};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Granularity {
@@ -27,7 +19,7 @@ pub enum Granularity {
 pub struct Selection {
     anchor: (Pos, Pos),
     head: (Pos, Pos),
-    pub granularity: Granularity,
+    granularity: Granularity,
 }
 
 /// What a word is made of besides letters and digits (T6): enough to take a
@@ -43,23 +35,24 @@ fn unit(at: Pos, granularity: Granularity, row: Option<&[Span]>, cols: u16) -> (
         (Granularity::Cell, _) | (_, None) => (at, at),
         (Granularity::Line, Some(_)) => (Pos { row: at.row, col: 0 }, Pos { row: at.row, col: cols.saturating_sub(1) }),
         (Granularity::Word, Some(row)) => {
-            let cells = grid::cells(row);
-            let Some(index) = cells.iter().position(|c| c.col <= at.col && at.col < c.col + c.width as u16) else {
-                return (at, at);
-            };
-            let kind = is_word(cells[index].ch);
+            let text = RowText::new(row);
+            let Some(index) = text.index_at_col(at.col) else { return (at, at) };
+            let ch = text.first_char(index);
+            let kind = is_word(ch);
             // A run of the same kind: a word, or the punctuation between two.
-            let same = |c: &grid::Cell| is_word(c.ch) == kind && (kind || c.ch == cells[index].ch);
+            let same = |i: usize| {
+                let other = text.first_char(i);
+                is_word(other) == kind && (kind || other == ch)
+            };
             let mut start = index;
-            while start > 0 && same(&cells[start - 1]) {
+            while start > 0 && same(start - 1) {
                 start -= 1;
             }
             let mut end = index;
-            while end + 1 < cells.len() && same(&cells[end + 1]) {
+            while end + 1 < text.cells.len() && same(end + 1) {
                 end += 1;
             }
-            let last = &cells[end];
-            (Pos { row: at.row, col: cells[start].col }, Pos { row: at.row, col: last.col + last.width as u16 - 1 })
+            (Pos { row: at.row, col: text.cells[start].col }, Pos { row: at.row, col: text.cells[end].last_col() })
         }
     }
 }
@@ -99,6 +92,7 @@ impl Selection {
         Some((from, to))
     }
 
+    /// First and last absolute row, inclusive.
     pub fn rows(&self) -> (u64, u64) {
         let (start, end) = self.range();
         (start.row, end.row)
@@ -108,11 +102,11 @@ impl Selection {
 /// The selected text taken from the visible rows alone. The fallback for a
 /// daemon without `session.selection`: soft-wrapped lines come out with a line
 /// break at the wrap, which the daemon's own reading avoids (T6).
-pub fn text_from_screen(selection: &Selection, rows: &[Vec<Span>], offset: u64, cols: u16) -> String {
+pub fn text_from_screen(selection: &Selection, rows: &[Line], offset: u64, cols: u16) -> String {
     let mut lines = Vec::new();
     for (index, row) in rows.iter().enumerate() {
         if let Some((from, to)) = selection.columns_on(offset + index as u64, cols) {
-            lines.push(grid::slice(row, from, to).trim_end().to_string());
+            lines.push(RowText::new(row).slice(from, to).trim_end().to_string());
         }
     }
     lines.join("\n")
@@ -121,29 +115,26 @@ pub fn text_from_screen(selection: &Selection, rows: &[Vec<Span>], offset: u64, 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn row(text: &str) -> Vec<Span> {
-        vec![Span::plain(text)]
-    }
+    use crate::screen::testing::line;
 
     #[test]
     fn a_double_click_takes_a_path_whole_and_stops_at_a_space() {
-        let line = row("cat ./src/main_file.rs | less");
-        let selection = Selection::start(Pos { row: 5, col: 9 }, Granularity::Word, Some(&line), 80);
+        let row = line("cat ./src/main_file.rs | less");
+        let selection = Selection::start(Pos { row: 5, col: 9 }, Granularity::Word, Some(&row), 80);
         assert_eq!(selection.columns_on(5, 80), Some((4, 21)));
-        assert_eq!(text_from_screen(&selection, &[line], 5, 80), "./src/main_file.rs");
+        assert_eq!(text_from_screen(&selection, &[row], 5, 80), "./src/main_file.rs");
     }
 
     #[test]
     fn a_triple_click_takes_the_row_and_trailing_blanks_are_not_copied() {
-        let line = row("hello world      ");
-        let selection = Selection::start(Pos { row: 0, col: 3 }, Granularity::Line, Some(&line), 40);
-        assert_eq!(text_from_screen(&selection, &[line], 0, 40), "hello world");
+        let row = line("hello world      ");
+        let selection = Selection::start(Pos { row: 0, col: 3 }, Granularity::Line, Some(&row), 40);
+        assert_eq!(text_from_screen(&selection, &[row], 0, 40), "hello world");
     }
 
     #[test]
     fn a_drag_upwards_selects_in_reading_order() {
-        let rows = vec![row("first line"), row("second line")];
+        let rows = vec![line("first line"), line("second line")];
         let mut selection = Selection::start(Pos { row: 11, col: 5 }, Granularity::Cell, Some(&rows[1]), 20);
         assert!(selection.is_empty(), "a bare click selects nothing");
         selection.extend(Pos { row: 10, col: 6 }, Some(&rows[0]), 20);
@@ -152,9 +143,21 @@ mod tests {
 
     #[test]
     fn extending_a_word_selection_moves_by_words() {
-        let line = row("alpha beta gamma");
-        let mut selection = Selection::start(Pos { row: 0, col: 1 }, Granularity::Word, Some(&line), 80);
-        selection.extend(Pos { row: 0, col: 12 }, Some(&line), 80);
-        assert_eq!(text_from_screen(&selection, &[line], 0, 80), "alpha beta gamma");
+        let row = line("alpha beta gamma");
+        let mut selection = Selection::start(Pos { row: 0, col: 1 }, Granularity::Word, Some(&row), 80);
+        selection.extend(Pos { row: 0, col: 12 }, Some(&row), 80);
+        assert_eq!(text_from_screen(&selection, &[row], 0, 80), "alpha beta gamma");
+    }
+
+    #[test]
+    fn a_word_after_an_emoji_sequence_is_where_the_engine_put_it() {
+        use crate::screen::Cells;
+        let row: Line = std::sync::Arc::from(vec![
+            Span { text: "👨\u{200d}👩\u{200d}👧".into(), cells: Cells::Cluster { wide: true }, ..Span::default() },
+            Span::plain(" word"),
+        ]);
+        let selection = Selection::start(Pos { row: 0, col: 4 }, Granularity::Word, Some(&row), 80);
+        assert_eq!(selection.columns_on(0, 80), Some((3, 6)));
+        assert_eq!(text_from_screen(&selection, &[row], 0, 80), "word");
     }
 }

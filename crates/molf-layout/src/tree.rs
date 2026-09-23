@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Axis, GroupId, Origin, Rect, SessionId, Side, SplitId, TabId};
+use crate::{Axis, GroupId, Invalid, Origin, Rect, SessionId, Side, SplitId, TabId};
 
 /// What a tab shows: a terminal session, or the session list of its window.
 /// The list is a tab like any other so that it goes wherever a tab goes — an
@@ -17,7 +17,7 @@ pub enum Content {
     SessionList,
 }
 
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tab {
     pub id: TabId,
     #[serde(flatten)]
@@ -26,6 +26,15 @@ pub struct Tab {
     /// "taken from" that still means anything.
     #[serde(skip)]
     pub(crate) origin: Option<Origin>,
+}
+
+/// Where a tab was taken from is a hint for `DetachTab` that the file does
+/// not keep, not part of what the layout is: a layout read back from disk is
+/// the layout that was written.
+impl PartialEq for Tab {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.content == other.content
+    }
 }
 
 impl Tab {
@@ -191,11 +200,19 @@ impl Node {
         }
     }
 
-    pub(crate) fn collect_groups<'a>(&'a self, out: &mut Vec<&'a Group>) {
-        match self {
-            Node::Group(g) => out.push(g),
-            Node::Split(s) => s.children.iter().for_each(|c| c.node.collect_groups(out)),
-        }
+    /// Every group of the tree, left to right and top to bottom as drawn.
+    pub(crate) fn groups(&self) -> impl Iterator<Item = &Group> {
+        let mut stack = vec![self];
+        std::iter::from_fn(move || {
+            while let Some(node) = stack.pop() {
+                match node {
+                    Node::Group(g) => return Some(g),
+                    // Reversed onto the stack, so the first child comes off first.
+                    Node::Split(s) => stack.extend(s.children.iter().rev().map(|c| &c.node)),
+                }
+            }
+            None
+        })
     }
 
     pub(crate) fn visit_ids(&self, f: &mut impl FnMut(u64)) {
@@ -226,44 +243,47 @@ impl Node {
 
     /// Put `new` beside the group `target`, on `side`. A split along the
     /// same axis takes it as one more child, halving the target's share; any
-    /// other place wraps the target in a new split of two halves.
-    pub(crate) fn insert_beside(&mut self, target: GroupId, side: Side, new: Group, id: SplitId) {
-        let mut new = Some(new);
-        self.insert_beside_inner(target, side, &mut new, id);
-        debug_assert!(new.is_none(), "the target group is in this tree");
-    }
-
-    fn insert_beside_inner(&mut self, target: GroupId, side: Side, new: &mut Option<Group>, id: SplitId) -> bool {
+    /// other place wraps the target in a new split of two halves. With no
+    /// such group in this tree, `new` comes back.
+    pub(crate) fn insert_beside(&mut self, target: GroupId, side: Side, new: Group, id: SplitId) -> Result<(), Group> {
         match self {
             Node::Group(g) if g.id == target => {
-                let old = std::mem::replace(self, Node::Group(Group::new(GroupId(0))));
-                let fresh = Node::Group(new.take().expect("inserted once"));
-                let (first, second) = if side.is_after() { (old, fresh) } else { (fresh, old) };
-                *self = Node::Split(Split {
-                    id,
-                    axis: side.axis(),
-                    children: vec![Child { node: first, ratio: 0.5 }, Child { node: second, ratio: 0.5 }],
-                });
-                true
+                self.wrap(id, side.axis(), Node::Group(new), 0.5, side.is_after());
+                Ok(())
             }
-            Node::Group(_) => false,
+            Node::Group(_) => Err(new),
             Node::Split(s) => {
-                for i in 0..s.children.len() {
-                    let is_target = matches!(&s.children[i].node, Node::Group(g) if g.id == target);
-                    if is_target && s.axis == side.axis() {
-                        let half = s.children[i].ratio / 2.0;
-                        s.children[i].ratio = half;
-                        let at = if side.is_after() { i + 1 } else { i };
-                        s.children.insert(at, Child { node: Node::Group(new.take().expect("inserted once")), ratio: half });
-                        return true;
-                    }
-                    if s.children[i].node.insert_beside_inner(target, side, new, id) {
-                        return true;
+                let is_target = |c: &Child| matches!(&c.node, Node::Group(g) if g.id == target);
+                if s.axis == side.axis()
+                    && let Some(i) = s.children.iter().position(is_target)
+                {
+                    let half = s.children[i].ratio / 2.0;
+                    s.children[i].ratio = half;
+                    let at = if side.is_after() { i + 1 } else { i };
+                    s.children.insert(at, Child { node: Node::Group(new), ratio: half });
+                    return Ok(());
+                }
+                let mut new = new;
+                for child in &mut s.children {
+                    match child.node.insert_beside(target, side, new, id) {
+                        Ok(()) => return Ok(()),
+                        Err(back) => new = back,
                     }
                 }
-                false
+                Err(new)
             }
         }
+    }
+
+    /// Wrap this node in a new split of two: `fresh` goes after it or before
+    /// it and takes `share` of the extent. The split is put in this node's
+    /// place first and the node moved into it after, so that no placeholder
+    /// node ever stands in the tree.
+    pub(crate) fn wrap(&mut self, id: SplitId, axis: Axis, fresh: Node, share: f32, after: bool) {
+        let mut old = Node::Split(Split { id, axis, children: vec![Child { node: fresh, ratio: share }] });
+        std::mem::swap(self, &mut old);
+        let Node::Split(split) = self else { unreachable!("a split was just put here") };
+        split.children.insert(if after { 0 } else { 1 }, Child { node: old, ratio: 1.0 - share });
     }
 
     /// Take the group out of the tree. Its share goes to the sibling that
@@ -314,38 +334,38 @@ impl Node {
         }
     }
 
-    pub(crate) fn check(&self, parent: Option<Axis>, root: bool, ids: &mut std::collections::HashSet<u64>) -> Result<(), String> {
+    pub(crate) fn check(&self, parent: Option<Axis>, root: bool, ids: &mut std::collections::HashSet<u64>) -> Result<(), Invalid> {
         match self {
             Node::Group(g) => {
                 if !ids.insert(g.id.0) {
-                    return Err(format!("id {} used twice", g.id.0));
+                    return Err(Invalid::IdTwice(g.id.0));
                 }
                 if g.tabs.is_empty() && !root {
-                    return Err(format!("{:?} is empty inside a split", g.id));
+                    return Err(Invalid::EmptyGroupInSplit(g.id));
                 }
                 if !g.tabs.is_empty() && g.selected >= g.tabs.len() {
-                    return Err(format!("{:?} selects past its end", g.id));
+                    return Err(Invalid::SelectedPastEnd(g.id));
                 }
                 for t in &g.tabs {
                     if !ids.insert(t.id.0) {
-                        return Err(format!("id {} used twice", t.id.0));
+                        return Err(Invalid::IdTwice(t.id.0));
                     }
                 }
                 Ok(())
             }
             Node::Split(s) => {
                 if !ids.insert(s.id.0) {
-                    return Err(format!("id {} used twice", s.id.0));
+                    return Err(Invalid::IdTwice(s.id.0));
                 }
                 if s.children.len() < 2 {
-                    return Err(format!("{:?} has {} children", s.id, s.children.len()));
+                    return Err(Invalid::TooFewChildren { split: s.id, children: s.children.len() });
                 }
                 if parent == Some(s.axis) {
-                    return Err(format!("{:?} has the axis of its parent", s.id));
+                    return Err(Invalid::SameAxisAsParent(s.id));
                 }
                 let sum: f32 = s.children.iter().map(|c| c.ratio).sum();
-                if (sum - 1.0).abs() > SLACK || s.children.iter().any(|c| !(c.ratio > 0.0)) {
-                    return Err(format!("{:?} has shares {:?}", s.id, s.children.iter().map(|c| c.ratio).collect::<Vec<_>>()));
+                if (sum - 1.0).abs() > SLACK || s.children.iter().any(|c| c.ratio.is_nan() || c.ratio <= 0.0) {
+                    return Err(Invalid::Shares { split: s.id, shares: s.children.iter().map(|c| c.ratio).collect() });
                 }
                 s.children.iter().try_for_each(|c| c.node.check(Some(s.axis), false, ids))
             }

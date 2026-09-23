@@ -13,14 +13,14 @@ use std::{
 };
 
 use molf_client::{Client, Event};
-use molf_daemon::hub::Hub;
+use molf_daemon::InProcess;
 use molf_proto::*;
-use molf_settings::paths::Dirs;
+use molf_platform::Dirs;
 
 pub const WAIT: Duration = Duration::from_secs(10);
 
 pub struct Daemon {
-    pub hub: Arc<Hub>,
+    pub hub: InProcess,
     pub dirs: Dirs,
     _temp: tempfile::TempDir,
 }
@@ -114,7 +114,7 @@ impl Peer {
     pub fn attach(&self, session: SessionId) -> ScreenReplica {
         let mut replica = ScreenReplica::default();
         match self.call(Call::Attach { session, cols: 80, rows: 24, interval_ms: None, observer: false }) {
-            CallResult::Screen { screen } => assert!(replica.apply(&screen), "the first screen is a full one"),
+            CallResult::Screen { screen } => { replica.apply(&screen).expect("the first screen is a full one"); }
             other => panic!("attach: {other:?}"),
         }
         replica
@@ -167,7 +167,7 @@ impl Peer {
                 _ => None,
             });
             let Some(delta) = delta else { return false };
-            if !replica.apply(&delta) {
+            if replica.apply(&delta).is_err() {
                 *replica = self.attach(session);
             }
             if text_of(replica).contains(needle) {
@@ -183,7 +183,7 @@ pub fn text_of(replica: &ScreenReplica) -> String {
         .screen
         .rows
         .iter()
-        .map(|row| row.iter().map(|span| span.text()).collect::<String>().trim_end().to_string())
+        .map(|row| row.iter().map(|span| span.text.as_str()).collect::<String>().trim_end().to_string())
         .collect::<Vec<_>>()
         .join("\n")
 }

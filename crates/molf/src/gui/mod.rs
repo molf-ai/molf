@@ -1,15 +1,17 @@
 //! The window role (A3): windows, layout, terminal copies, focus, themes — and
 //! no pty, no engine.
 
-mod assets;
+mod connection;
 mod control;
-mod daemon;
+mod folders;
 mod link;
 mod palette;
+mod problems;
 mod sessions;
 mod look;
 mod shell;
 mod switcher;
+mod table;
 mod terminal;
 mod window;
 
@@ -19,12 +21,13 @@ mod tests;
 use std::path::PathBuf;
 
 use gpui::App;
-use molf_settings::{GuiSettings, Platform, Store, paths::Dirs};
+use molf_platform::{Dirs, Platform};
+use molf_settings::{GuiSettings, Store};
 
 use crate::{fonts, i18n, themes};
 
 pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
-    gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
+    gpui_platform::application().with_assets(gpui_component_assets::Assets).run(move |cx: &mut App| {
         // Before any window: a font that is always there costs nothing to
         // resolve, and a font that is missing costs a great deal (D2).
         fonts::register(cx);
@@ -38,14 +41,20 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
         i18n::select(&settings.settings().appearance.language);
         themes::apply(&settings.settings().appearance, cx.window_appearance(), cx);
         // Written only when they differ; they are what makes the files
-        // checkable in an editor (C2).
-        let _ = molf_settings::schema::write_all(&dirs.schemas_dir(), platform);
-        let _ = molf_keymap::schema::write(&dirs.schemas_dir());
+        // checkable in an editor (C2). Off this thread: nothing on screen
+        // waits for them (A5).
+        let schemas = dirs.schemas_dir();
+        cx.background_executor()
+            .spawn(async move {
+                let _ = molf_settings::schema::write_all(&schemas, platform);
+                let _ = molf_keymap::schema::write(&schemas);
+            })
+            .detach();
 
         // Installed by the shell, which also watches it (C4).
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), platform);
 
-        cx.set_global(daemon::Daemon::default());
+        cx.set_global(connection::Connection::default());
         shell::Shell::start(dirs.clone(), settings, keymap, cwd.clone(), json, cx);
         cx.activate(true);
     });

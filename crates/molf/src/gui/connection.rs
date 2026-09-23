@@ -7,24 +7,24 @@
 
 use std::sync::Arc;
 
-use gpui::Global;
+use gpui::{App, Global};
 use molf_client::Client;
 
 #[derive(Default)]
-pub struct Daemon {
+pub struct Connection {
     client: Option<Arc<Client>>,
 }
 
-impl Global for Daemon {}
+impl Global for Connection {}
 
-impl Daemon {
-    /// `None` while disconnected: callers do nothing then, and the interface
-    /// shows that they cannot (W28).
-    pub fn client(&self) -> Option<Arc<Client>> {
-        self.client.clone().filter(|c| c.is_connected())
-    }
-
+impl Connection {
     pub fn set(&mut self, client: Option<Arc<Client>>) {
         self.client = client;
     }
+}
+
+/// `None` while disconnected: callers do nothing then, and the interface
+/// shows that they cannot (W28).
+pub fn client(cx: &App) -> Option<Arc<Client>> {
+    cx.global::<Connection>().client.clone().filter(|c| c.is_connected())
 }

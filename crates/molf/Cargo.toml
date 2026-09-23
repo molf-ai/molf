@@ -13,16 +13,16 @@ gpui.workspace = true
 gpui_platform.workspace = true
 gpui-component.workspace = true
 gpui-component-assets.workspace = true
-anyhow.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-unicode-width = "0.2"
+# gethostname(3): a `file://` link opens only when it names this machine (T8).
+libc.workspace = true
 molf-layout.workspace = true
 molf-proto.workspace = true
 molf-client.workspace = true
 molf-daemon.workspace = true
-molf-model.workspace = true
+molf-platform.workspace = true
 molf-settings.workspace = true
 molf-keymap.workspace = true
 # Localisation as decided in D11/D12 (archive): catalogues inside the binary,

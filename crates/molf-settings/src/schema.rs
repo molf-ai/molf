@@ -9,7 +9,9 @@ use std::{fs, io, path::Path};
 use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 
-use crate::{DaemonSettings, Document, GuiSettings, Platform, atomic, document};
+use molf_platform::{Platform, atomic};
+
+use crate::{DaemonSettings, Document, GuiSettings, document};
 
 /// The JSON Schema of one settings file on one platform.
 pub fn document_schema<T: Document>(platform: Platform) -> Value {
@@ -148,7 +150,7 @@ mod tests {
         );
 
         let daemon = document_schema::<DaemonSettings>(Platform::Linux);
-        assert_eq!(daemon["properties"]["log_level"]["default"], "info");
+        assert_eq!(daemon["properties"]["idle_exit_seconds"]["default"], 1);
         assert_eq!(
             daemon["$defs"]["Sessions"]["properties"]["names_from_prompt"]["default"],
             true
@@ -165,6 +167,16 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("#[0-9a-fA-F]{6}"), "{text}");
+    }
+
+    #[test]
+    fn the_rules_of_the_values_are_in_the_schema() {
+        let schema = document_schema::<GuiSettings>(Platform::Linux);
+        let size = &schema["$defs"]["TerminalLook"]["properties"]["font_size"];
+        assert_eq!(size["exclusiveMinimum"], 0, "{size}");
+        let daemon = document_schema::<DaemonSettings>(Platform::Linux);
+        let shell = daemon["$defs"]["TerminalService"]["properties"]["shell"].to_string();
+        assert!(shell.contains("\"minLength\":1"), "{shell}");
     }
 
     #[test]

@@ -11,8 +11,10 @@ fn messages(path: &Path) -> BTreeMap<String, Vec<String>> {
     for entry in &resource.body {
         let ast::Entry::Message(message) = entry else { continue };
         let mut variables = Vec::new();
-        if let Some(value) = &message.value {
-            collect(value, &mut variables);
+        // An attribute is shown with its message and takes the same
+        // arguments, so its variables count as the message's.
+        for pattern in message.value.iter().chain(message.attributes.iter().map(|a| &a.value)) {
+            collect(pattern, &mut variables);
         }
         variables.sort();
         variables.dedup();
@@ -23,22 +25,38 @@ fn messages(path: &Path) -> BTreeMap<String, Vec<String>> {
 
 fn collect(pattern: &ast::Pattern<&str>, into: &mut Vec<String>) {
     for element in &pattern.elements {
-        let ast::PatternElement::Placeable { expression } = element else { continue };
-        match expression {
-            ast::Expression::Inline(inline) => inline_var(inline, into),
-            ast::Expression::Select { selector, variants } => {
-                inline_var(selector, into);
-                for variant in variants {
-                    collect(&variant.value, into);
-                }
+        if let ast::PatternElement::Placeable { expression } = element {
+            expression_vars(expression, into);
+        }
+    }
+}
+
+fn expression_vars(expression: &ast::Expression<&str>, into: &mut Vec<String>) {
+    match expression {
+        ast::Expression::Inline(inline) => inline_vars(inline, into),
+        ast::Expression::Select { selector, variants } => {
+            inline_vars(selector, into);
+            for variant in variants {
+                collect(&variant.value, into);
             }
         }
     }
 }
 
-fn inline_var(inline: &ast::InlineExpression<&str>, into: &mut Vec<String>) {
-    if let ast::InlineExpression::VariableReference { id } = inline {
-        into.push(id.name.to_string());
+/// Variables anywhere in an expression: `{ $n }`, and also inside the
+/// arguments of a function (`NUMBER($count)`) or a term.
+fn inline_vars(inline: &ast::InlineExpression<&str>, into: &mut Vec<String>) {
+    fn arguments(arguments: &ast::CallArguments<&str>, into: &mut Vec<String>) {
+        for argument in arguments.positional.iter().chain(arguments.named.iter().map(|named| &named.value)) {
+            inline_vars(argument, into);
+        }
+    }
+    match inline {
+        ast::InlineExpression::VariableReference { id } => into.push(id.name.to_string()),
+        ast::InlineExpression::FunctionReference { arguments: args, .. } => arguments(args, into),
+        ast::InlineExpression::TermReference { arguments: Some(args), .. } => arguments(args, into),
+        ast::InlineExpression::Placeable { expression } => expression_vars(expression, into),
+        _ => {}
     }
 }
 
@@ -62,24 +80,106 @@ fn keys_used() -> Vec<String> {
     rust_sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut sources);
     let mut used: Vec<String> = molf_keymap::label_keys().into_iter().map(str::to_string).collect();
     for text in sources {
-        let mut rest = text.as_str();
-        while let Some(start) = rest.find("t!(") {
-            rest = &rest[start + 3..];
-            let trimmed = rest.trim_start();
-            if let Some(literal) = trimmed.strip_prefix('"')
-                && let Some(end) = literal.find('"')
-            {
-                used.push(literal[..end].to_string());
-            }
-        }
+        used.extend(t_calls(&text));
     }
     used.sort();
     used.dedup();
     used
 }
 
+/// The first argument of every `t!(` in code: not in a comment, not inside a
+/// string, and not the tail of another macro's name (`print!(`, `concat!(`).
+/// A lexer this small is enough because the gate reads only our own sources.
+fn t_calls(source: &str) -> Vec<String> {
+    let bytes = source.as_bytes();
+    let mut keys = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                i = source[i..].find('\n').map_or(bytes.len(), |end| i + end);
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i = source[i + 2..].find("*/").map_or(bytes.len(), |end| i + 2 + end + 2);
+            }
+            b'"' => i = string_end(bytes, i + 1),
+            // A raw string, `r"…"` or `r#"…"#`, where the `r` starts a token.
+            b'r' if !ident_before(bytes, i) && matches!(bytes.get(i + 1), Some(b'"' | b'#')) => {
+                let hashes = bytes[i + 1..].iter().take_while(|b| **b == b'#').count();
+                if bytes.get(i + 1 + hashes) == Some(&b'"') {
+                    let close = format!("\"{}", "#".repeat(hashes));
+                    let start = i + 2 + hashes;
+                    i = source[start..].find(&close).map_or(bytes.len(), |end| start + end + close.len());
+                } else {
+                    i += 1;
+                }
+            }
+            // A character literal, so that `'"'` does not open a string. A
+            // lifetime has no closing quote and is stepped over.
+            b'\'' => {
+                i = match (bytes.get(i + 1), bytes.get(i + 2)) {
+                    (Some(b'\\'), _) => source[i + 3..].find('\'').map_or(bytes.len(), |end| i + 3 + end + 1),
+                    (Some(_), Some(b'\'')) => i + 3,
+                    _ => i + 1,
+                };
+            }
+            b't' if !ident_before(bytes, i) && source[i..].starts_with("t!(") => {
+                let rest = source[i + 3..].trim_start();
+                if let Some(literal) = rest.strip_prefix('"')
+                    && let Some(end) = literal.find('"')
+                {
+                    keys.push(literal[..end].to_string());
+                }
+                i += 3;
+            }
+            _ => i += 1,
+        }
+    }
+    keys
+}
+
+/// Just past the end of the string whose opening quote is before `i`.
+fn string_end(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return i + 1,
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+
+fn ident_before(bytes: &[u8], i: usize) -> bool {
+    i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')
+}
+
 fn english() -> BTreeMap<String, Vec<String>> {
     messages(&Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n/en/molf.ftl"))
+}
+
+#[test]
+fn the_gate_reads_only_calls_of_t() {
+    let source = r##"
+        print!("print-key"); concat!("concat-key"); format!("{}", 'x');
+        // t!("commented-key")
+        /* t!("block-key") */
+        let s = "t!(\"quoted-key\")"; let c = '"'; let e = '\'';
+        let r = r#"t!("raw-key")"#;
+        let shown = t!("shown-key", n = 1);
+        let also = t!(
+            "wrapped-key"
+        );
+    "##;
+    assert_eq!(t_calls(source), vec!["shown-key", "wrapped-key"]);
+}
+
+#[test]
+fn variables_are_found_in_attributes_and_function_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("x.ftl");
+    fs::write(&file, "count = { NUMBER($count) } items\n    .title = of { $total }\n").unwrap();
+    assert_eq!(messages(&file)["count"], vec!["count".to_string(), "total".to_string()]);
 }
 
 #[test]

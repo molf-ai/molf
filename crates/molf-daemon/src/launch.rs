@@ -15,7 +15,7 @@ use std::{
 
 use molf_proto::SessionId;
 use molf_session::Launch;
-use molf_settings::paths::Dirs;
+use molf_platform::Dirs;
 
 use crate::config::Config;
 
@@ -28,8 +28,6 @@ pub struct Launcher {
     shell_dir: PathBuf,
     shim_dir: PathBuf,
     hooks_socket: PathBuf,
-    /// Settings files the agent adapters wrote, by variable name (DM15).
-    agent_env: Vec<(String, String)>,
     installed: bool,
 }
 
@@ -43,14 +41,8 @@ impl Launcher {
             shell_dir,
             shim_dir: dirs.shim_dir(),
             hooks_socket: dirs.hooks_socket(),
-            agent_env: Vec::new(),
             installed,
         }
-    }
-
-    pub fn with_agent_env(mut self, env: Vec<(String, String)>) -> Self {
-        self.agent_env = env;
-        self
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -74,7 +66,7 @@ impl Launcher {
         launch.cols = cols;
         launch.rows = rows;
         launch.scrollback = config.scrollback as usize;
-        launch.colors = colors.map(|(fg, bg)| (crate::pump::to_rgb(fg), crate::pump::to_rgb(bg)));
+        launch.colors = colors.map(|(fg, bg)| (crate::convert::to_rgb(fg), crate::convert::to_rgb(bg)));
         launch.palette = palette;
 
         // The environment is the daemon's own plus what identifies this
@@ -84,7 +76,6 @@ impl Launcher {
             ("MOLF_INCARNATION".to_string(), incarnation.to_string()),
             ("MOLF_SOCKET".to_string(), self.hooks_socket.to_string_lossy().into_owned()),
         ];
-        env.extend(self.agent_env.iter().cloned());
         let path = std::env::var("PATH").unwrap_or_default();
         env.push(("PATH".to_string(), format!("{}:{path}", self.shim_dir.display())));
 

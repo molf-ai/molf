@@ -5,11 +5,20 @@
 # translations that follow English.
 
 cli-no-such-folder = No such folder: { $path }
+cli-unknown-option = Unknown option: { $option }
+cli-missing-value = { $option } needs a value.
+cli-extra-argument = Only one folder can be given; “{ $argument }” is one too many.
 
 daemon-connecting = Connecting to the daemon…
 daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
 daemon-stopped = The daemon was stopped. Sessions come back when molf is started again.
 daemon-failed = The daemon could not be started. See { $log }
+daemon-seat-taken = Another molf window is connected to the daemon now. This one no longer follows it; close it and use the other.
+daemon-state-set-aside = The daemon could not read its saved sessions and started without them. The file was set aside, not deleted. { $detail }
+daemon-state-unreadable = The daemon could not read its saved sessions and left the file where it is; nothing is saved until the daemon starts again. { $detail }
+daemon-state-not-written = The daemon could not save its sessions; the file still holds what was saved before. { $detail }
+daemon-problem-unknown = The daemon reports a problem this version of molf does not know.
+daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
 
 error-failed = That did not work.
 error-missing = Not found.
@@ -38,19 +47,22 @@ session-not-connected = Not connected
 session-retry = Retry
 
 state-unusable = The saved layout could not be read ({ $reason }); it was kept as { $path }.
+state-not-saved = The layout could not be saved ({ $reason }). It is tried again with the next change.
+state-untouchable = The saved layout could not be read ({ $reason }). It was left in { $path }, and the layout is not saved until molf starts again.
 
 tab-close = Close tab
 terminal-screen = Terminal
 
 window-title = molf
 window-title-numbered = molf — { $n }
+window-badge = Window { $n }
 
 cmd-workspace-new-terminal = New terminal
 cmd-workspace-close-tab = Close tab
 cmd-workspace-cancel-drag = Cancel drag
 cmd-workspace-split-right = Split right
 cmd-workspace-split-down = Split down
-cmd-workspace-detach-tab = Open tab in new window
+cmd-workspace-detach-tab = Move tab into a window of its own, or back
 cmd-workspace-move-tab-to-window = Move tab to window { $window }
 cmd-workspace-next-tab = Next tab
 cmd-workspace-previous-tab = Previous tab
@@ -81,6 +93,8 @@ cmd-sessions-reset-name = Reset name
 cmd-sessions-open-in-new-window = Open in new window
 cmd-sessions-stop = Stop session
 cmd-sessions-leave-list = Back to the terminal
+
+cmd-switcher-show-here = Show the session in this window
 
 cmd-terminal-send-keystroke = Send key to the terminal
 cmd-terminal-copy = Copy
@@ -127,8 +141,10 @@ paste-confirm-body = { $lines ->
 paste-confirm-ok = Paste
 notify-waiting = { $name } is waiting for you
 notify-done = { $name } finished its turn
-config-problem = { $file }:{ $line }:{ $column }: { $message }
-settings-not-saved = settings.json was not changed: { $reason }
+settings-not-saved-conflict = settings.json changed on disk at the same moment, so it was not changed. Try again.
+settings-not-saved-broken = settings.json was not changed: it has an error of its own. Fix that first; it is listed under the problems.
+settings-not-saved-not-an-object = settings.json was not changed: “{ $key }” holds something other than a section.
+settings-not-saved-io = settings.json was not changed: { $detail }
 palette-placeholder = Type a command
 palette-empty = No command matches.
 palette-no-terminal = There is no terminal here.
@@ -138,11 +154,52 @@ palette-unavailable = Not available from here.
 switcher-placeholder = Find a session by name, folder or title
 switcher-empty = No session matches.
 switcher-hidden = not open
-switcher-help = Enter shows the session where it is; with Ctrl (⌘) it opens in this window.
+switcher-help = Enter shows the session where it is; { $key } opens it in this window.
+switcher-help-unbound = Enter shows the session where it is.
+switcher-detail = { $folder } — { $title }
 config-problems = { $count ->
     [one] { $count } problem
    *[other] { $count } problems
 }
-config-problems-title = Problems in the settings
+config-problems-title = Problems
+config-problem-place = { $file }:{ $line }:{ $column }
+config-problem-file = { $file }
+config-read = The file cannot be read: { $detail }
+config-syntax = This is not valid JSON: { $detail }
+config-not-an-object = The whole file must be one JSON object.
+config-unknown-key = Nothing reads “{ $key }”; it is kept and ignored.
+config-unknown-key-near = Nothing reads “{ $key }”. Did you mean “{ $near }”?
+config-bad-value = “{ $key }” keeps its last valid value: { $detail }
+config-unrepairable = The file could not be applied key by key; the built-in defaults are in use.
+keymap-unknown-field = A keymap has only “$schema” and “bindings”, not “{ $field }”.
+keymap-sections-not-an-array = “bindings” must be a list of sections.
+keymap-section-not-an-object = A section must be an object with “context” and “bindings”.
+keymap-unknown-section-field = A section has only “context” and “bindings”, not “{ $field }”.
+keymap-context-not-a-string = A context must be a string; this section is ignored.
+keymap-rows-not-an-object = The “bindings” of a section must map keys to commands.
+keymap-bad-binding = A binding is a command name, [name, argument], or null.
+keymap-context-unexpected = The context cannot be read at “{ $character }”; this section is ignored.
+keymap-context-truncated = The context ends where a name was expected; this section is ignored.
+keymap-context-unclosed = The context has a “(” that is never closed; this section is ignored.
+keymap-unknown-context = There is no context “{ $name }”. Did you mean “{ $near }”?
+keymap-unknown-command = There is no command “{ $name }”.
+keymap-unknown-command-near = There is no command “{ $name }”. Did you mean “{ $near }”?
+keymap-argument-unexpected = “{ $command }” takes no argument.
+keymap-argument-missing = “{ $command }” needs an argument: { $example }
+keymap-argument-not-an-object = The argument of “{ $command }” is an object: { $example }
+keymap-argument-missing-field = “{ $command }” needs “{ $field }”.
+keymap-argument-unknown-field = “{ $command }” has no “{ $field }”.
+keymap-argument-not-a-number = The argument of “{ $command }” must be a whole number, 0 or more.
+keymap-field-not-a-number = “{ $field }” of “{ $command }” must be a whole number, 0 or more.
+keymap-argument-not-a-string = The argument of “{ $command }” must be a string.
+keymap-field-not-a-string = “{ $field }” of “{ $command }” must be a string.
+keymap-argument-not-a-choice = The argument of “{ $command }” must be one of { $choices }.
+keymap-field-not-a-choice = “{ $field }” of “{ $command }” must be one of { $choices }.
+keymap-keystroke-empty = A binding needs a key.
+keymap-keystroke-not-a-modifier = “{ $written }”: “{ $modifier }” is not a modifier.
+keymap-keystroke-no-key = “{ $written }” has no key after its modifiers.
+keymap-keystroke-not-a-key = “{ $written }”: “{ $key }” is not a key.
+keymap-bound-twice = “{ $keystrokes }” is bound twice in the same context: “{ $winner }” wins over “{ $loser }”.
+keymap-refused = This binding was not accepted: { $detail }
 appearance-menu = Appearance
 appearance-mode = Mode

@@ -13,10 +13,11 @@
 //! - `MOLF_LIVE_PROMPT` — the prompt (default: a one-word reply, no tools).
 //! - `MOLF_LIVE_DRY` — for Codex: stop after asking it how it sees molf's hooks
 //!   (recognised events, timeouts, trust). That part costs nothing.
-//! - `MOLF_LIVE_KEEP` — a directory to keep the raw hook lines in (`raw.jsonl`)
-//!   and, for Claude Code, its hook debug log. The raw lines contain the prompt
-//!   and local paths; they are for making fixtures by hand, not for committing
-//!   as they are.
+//! - `MOLF_LIVE_KEEP` — a directory to keep what the hooks sent in
+//!   (`<agent>-raw.jsonl`, one `{"event", "payload"}` per line, the shape of
+//!   `fixtures/`) and, for Claude Code, its hook debug log. The payloads
+//!   contain the prompt and local paths; they are for making fixtures by hand,
+//!   not for committing as they are.
 //!
 //! Each run also plants a hook *of the user's own* in the temporary project —
 //! `.claude/settings.json`, `.codex/hooks.json` — that appends the event's name
@@ -48,35 +49,36 @@ struct Live {
     recorder: PathBuf,
     events: Arc<Mutex<Vec<HookEvent>>>,
     raw: Arc<Mutex<Vec<String>>>,
-    handle: molf_agents::ListenerHandle,
+    _handle: molf_agents::ListenerHandle,
 }
 
 fn live() -> Live {
     let root = tempfile::tempdir().unwrap();
     // A space and a quote in every path molf generates or is given.
     let base = root.path().join("it's live");
-    let (shims, runtime, work) = (base.join("shim dir"), base.join("run time"), base.join("work dir"));
+    // The runtime directory plain, as Codex's adapter needs it.
+    let (shims, runtime, work) = (base.join("shim dir"), root.path().join("runtime"), base.join("work dir"));
     std::fs::create_dir_all(&work).unwrap();
 
-    let installed = molf_agents::install(&shims, &runtime, Path::new(HOOK)).unwrap();
-    for adapter in &installed.adapters {
-        println!(
-            "adapter {}: version {:?}, supported {}, note {:?}",
-            adapter.name, adapter.version, adapter.supported, adapter.note
-        );
+    // Waited for: a CLI too old for its adapter loses its shim only once its
+    // version is known.
+    let (sender, reports) = mpsc::channel();
+    molf_agents::install(&shims, &runtime, Path::new(HOOK), move |reports| sender.send(reports).unwrap()).unwrap();
+    for report in reports.recv().unwrap() {
+        println!("{report}");
     }
 
     let events = Arc::new(Mutex::new(Vec::new()));
     let socket = base.join("hooks.sock");
     let handle = molf_agents::listen(&socket, {
         let events = events.clone();
-        Arc::new(move |event| events.lock().unwrap().push(event))
+        move |event| events.lock().unwrap().push(event)
     })
     .unwrap();
 
-    // Between the hook and the listener sits a recorder, so the raw lines —
-    // the CLI's real payloads — can be kept. One connection at a time, read to
-    // the end and passed on, which keeps the order.
+    // Between the hook and the listener sits a recorder, so the CLI's real
+    // payloads can be kept. One connection at a time, read to the end and
+    // passed on, which keeps the order.
     let recorder = base.join("rec.sock");
     let raw = Arc::new(Mutex::new(Vec::new()));
     let listener = UnixListener::bind(&recorder).unwrap();
@@ -84,11 +86,11 @@ fn live() -> Live {
         let raw = raw.clone();
         move || {
             for mut client in listener.incoming().flatten() {
-                let mut line = String::new();
-                let _ = client.read_to_string(&mut line);
-                raw.lock().unwrap().push(line.clone());
+                let mut message = Vec::new();
+                let _ = client.read_to_end(&mut message);
+                raw.lock().unwrap().push(fixture_line(&message));
                 if let Ok(mut forward) = UnixStream::connect(&socket) {
-                    let _ = forward.write_all(line.as_bytes());
+                    let _ = forward.write_all(&message);
                 }
             }
         }
@@ -102,7 +104,7 @@ fn live() -> Live {
         recorder,
         events,
         raw,
-        handle,
+        _handle: handle,
     }
 }
 
@@ -137,10 +139,9 @@ impl Live {
             };
             println!(
                 "session {} incarnation {} agent {} run {} -> {shown}",
-                event.session, event.incarnation, event.agent, event.run
+                event.session, event.incarnation, event.agent.name(), event.run
             );
         }
-        println!("--- listener: {:?}", self.handle.stats());
         if let Some(keep) = std::env::var_os("MOLF_LIVE_KEEP") {
             std::fs::create_dir_all(&keep).unwrap();
             std::fs::write(
@@ -152,12 +153,21 @@ impl Live {
         assert!(
             events
                 .iter()
-                .all(|event| (event.session, event.incarnation, event.agent.as_str()) == (7, 2, agent))
+                .all(|event| (event.session, event.incarnation, event.agent.name()) == (7, 2, agent))
         );
         let run = &events.first().expect("no hook fired at all").run;
         assert!(events.iter().all(|event| &event.run == run), "one launch, one run id");
         events.into_iter().map(|event| event.signal).collect()
     }
+}
+
+/// One hook's message in the shape of `fixtures/`: the event's name and its
+/// payload, which is `null` where the hook sent none or not JSON.
+fn fixture_line(message: &[u8]) -> String {
+    let end = message.iter().position(|&byte| byte == b'\n').unwrap_or(message.len());
+    let header: serde_json::Value = serde_json::from_slice(&message[..end]).unwrap_or_default();
+    let payload: serde_json::Value = serde_json::from_slice(message.get(end + 1..).unwrap_or_default()).unwrap_or_default();
+    format!("{}\n", serde_json::json!({ "event": header["event"], "payload": payload }))
 }
 
 const USER_HOOK_EVENTS: [&str; 4] = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"];

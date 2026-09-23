@@ -9,6 +9,7 @@ publish.workspace = true
 # Knows nothing about sessions, the map or the protocol: it hands the daemon
 # addressed signals and the daemon decides what they mean.
 [dependencies]
+serde.workspace = true
 serde_json.workspace = true
 # poll(2): one thread over many hook connections, see `listen`.
 libc.workspace = true

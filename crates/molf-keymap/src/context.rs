@@ -6,6 +6,8 @@
 //! evaluated here — GPUI does that against the focus path — so this is a
 //! syntax check, not a second implementation of the matcher.
 
+use molf_settings::problem::ContextError;
+
 /// The contexts the window puts on the focus path (C9). Used for the schema's
 /// suggestions and for catching a misspelt name; a name that is not here is
 /// not an error, because the widget library has contexts of its own.
@@ -19,6 +21,8 @@ pub const CONTEXTS: &[&str] = &[
 ];
 
 /// Two predicates written differently only in whitespace are one context.
+/// Nothing more is normalised: `A && B` and `B && A` stay two, which costs at
+/// worst a missed "bound twice" problem, never a wrong one.
 pub fn normalise(predicate: &str) -> String {
     predicate
         .chars()
@@ -27,7 +31,7 @@ pub fn normalise(predicate: &str) -> String {
 }
 
 /// Check the syntax; returns the names mentioned.
-pub fn check(predicate: &str) -> Result<Vec<String>, String> {
+pub fn check(predicate: &str) -> Result<Vec<String>, ContextError> {
     let mut parser = Parser {
         rest: predicate.trim_start(),
         names: Vec::new(),
@@ -35,7 +39,7 @@ pub fn check(predicate: &str) -> Result<Vec<String>, String> {
     parser.expression()?;
     match parser.rest.chars().next() {
         None => Ok(parser.names),
-        Some(unexpected) => Err(format!("unexpected `{unexpected}`")),
+        Some(character) => Err(ContextError::Unexpected { character }),
     }
 }
 
@@ -45,7 +49,7 @@ struct Parser<'a> {
 }
 
 impl Parser<'_> {
-    fn expression(&mut self) -> Result<(), String> {
+    fn expression(&mut self) -> Result<(), ContextError> {
         self.primary()?;
         while let Some(operator) = ["&&", "||", "==", "!=", ">"]
             .into_iter()
@@ -57,16 +61,16 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn primary(&mut self) -> Result<(), String> {
+    fn primary(&mut self) -> Result<(), ContextError> {
         let Some(next) = self.rest.chars().next() else {
-            return Err("the condition ends where a name was expected".to_string());
+            return Err(ContextError::Truncated);
         };
         match next {
             '(' => {
                 self.advance(1);
                 self.expression()?;
                 if !self.rest.starts_with(')') {
-                    return Err("a `(` is never closed".to_string());
+                    return Err(ContextError::Unclosed);
                 }
                 self.advance(1);
                 Ok(())
@@ -84,7 +88,7 @@ impl Parser<'_> {
                 self.advance(length);
                 Ok(())
             }
-            unexpected => Err(format!("unexpected `{unexpected}`")),
+            character => Err(ContextError::Unexpected { character }),
         }
     }
 

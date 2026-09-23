@@ -7,30 +7,34 @@
 //! and `exec`, and a user who wonders what stands in front of their `claude`
 //! can read it. The same template serves every adapter; an adapter only says
 //! which words to add and when to stand aside.
-
-use std::path::Path;
+//!
+//! The address comes from the environment the daemon gave the pty
+//! (`MOLF_SESSION`, `MOLF_INCARNATION`, `MOLF_SOCKET`), and so it is inherited
+//! by whatever outlives the moment it was started in: an agent launched in a
+//! tmux server that was first started from session 7 reports to session 7,
+//! whichever terminal the tmux client is attached from.
 
 use crate::quote::sh;
 
-pub struct Shim<'a> {
+pub(crate) struct Shim<'a> {
     /// The executable's name: the shim's file name and what it looks for.
-    pub name: &'a str,
+    pub(crate) name: &'a str,
     /// Words put in front of the user's own arguments when hooks are attached.
-    pub inject: &'a [String],
+    pub(crate) inject: &'a [String],
     /// A file the injected words point at. If it is gone — a wiped runtime
     /// directory — the CLI would fail on it, so the shim runs it bare instead.
-    pub needs_file: Option<&'a Path>,
+    pub(crate) needs_file: Option<&'a str>,
     /// Flags of the user's that the injected words would fight with, each
     /// matched as `flag` and `flag=…`. The user's wish wins: the shim adds
     /// nothing and the session falls back to presence.
-    pub stand_aside: &'a [&'a str],
+    pub(crate) stand_aside: &'a [&'a str],
 }
 
-pub fn script(shim: &Shim) -> String {
+pub(crate) fn script(shim: &Shim) -> String {
     let name = sh(shim.name);
     let inject = shim.inject.iter().map(|word| sh(word)).collect::<Vec<_>>().join(" ");
     let needs_file = match shim.needs_file {
-        Some(path) => format!("[ -r {} ] || attach=0\n", sh(&path.to_string_lossy())),
+        Some(path) => format!("[ -r {} ] || attach=0\n", sh(path)),
         None => String::new(),
     };
     let stand_aside = if shim.stand_aside.is_empty() {
@@ -82,6 +86,11 @@ fn fill(template: &str, values: &[(&str, &str)]) -> String {
 //
 // - `set -f`: an unquoted `$PATH` is split *and* globbed; a directory named
 //   `*` must stay a name.
+// - An empty `PATH` entry is skipped, although exec takes it for the current
+//   folder. It is almost always `PATH=$PATH:$X` with `X` unset, and honouring
+//   it would let whichever folder the terminal is in decide which CLI gets our
+//   hooks. The daemon's own search (`find_real`) skips it the same way — and
+//   a trailing one is dropped by the shell's splitting anyway.
 // - `-ef` (same file) rather than comparing directory names: the shim
 //   directory can appear in `PATH` twice, or through a symlink, and every one
 //   of those is still this script.
@@ -119,7 +128,8 @@ set -f
 old_ifs=$IFS
 IFS=:
 for dir in $PATH; do
-  candidate=${dir:-.}/$name
+  [ -n "$dir" ] || continue
+  candidate=$dir/$name
   [ -f "$candidate" ] && [ -x "$candidate" ] || continue
   [ "$candidate" -ef "$0" ] && continue
   if [ -n "$resume_after" ]; then
@@ -162,7 +172,7 @@ mod tests {
         let text = script(&Shim {
             name: "claude",
             inject: &inject,
-            needs_file: Some(Path::new("/run/my dir/it's.json")),
+            needs_file: Some("/run/my dir/it's.json"),
             stand_aside: &["--settings"],
         });
         assert!(

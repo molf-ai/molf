@@ -1,12 +1,14 @@
 [workspace]
 resolver = "3"
-# The layout spike (research/layout) builds against the same lock, so it does
-# not compile a second GPUI; it is left out of the default build.
-members = ["crates/*", "research/layout"]
-# Everything but `crates/live` (TS6): the quick loop must not pay for building
-# the AT-SPI stack. Cargo has no "all except", so the product crates are taken
-# by their common prefix — a new `molf-*` crate joins by itself. `--workspace`
-# ignores this list; that is why the test command says `--exclude live`.
+members = ["crates/*"]
+# Spikes bind nothing and are frozen: each is a workspace of its own with its
+# own lock, so the product's build and `--workspace` never compile them.
+exclude = ["research/*"]
+# The product crates by their common prefix, so a new `molf-*` crate joins by
+# itself. The list exists for TS6: the layer-3 `live` crate, once it lands
+# under `crates/`, stays out of the quick loop and its AT-SPI stack with it.
+# Today it names every member. `--workspace` ignores this list, which is why
+# the plan's test command says `--exclude live`.
 default-members = ["crates/molf", "crates/molf-*", "crates/ghostty-vt"]
 
 [workspace.package]
@@ -27,7 +29,7 @@ ghostty-vt = { path = "crates/ghostty-vt" }
 molf-layout = { path = "crates/molf-layout" }
 molf-session = { path = "crates/molf-session" }
 molf-proto = { path = "crates/molf-proto" }
-molf-model = { path = "crates/molf-model" }
+molf-platform = { path = "crates/molf-platform" }
 molf-settings = { path = "crates/molf-settings" }
 molf-client = { path = "crates/molf-client" }
 molf-daemon = { path = "crates/molf-daemon" }
@@ -45,7 +47,6 @@ notify = "8.2"
 notify-debouncer-full = "0.7"
 futures = "0.3"
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
-anyhow = "1"
 libc = "0.2"
 
 [profile.dev.package.gpui]

@@ -11,7 +11,7 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::{AdapterNote, install_with_path, run_pid, uninstall};
+use crate::{Agent, Outcome, Report, busy::output_once_the_file_is_free, install_with_path, run_pid, uninstall};
 
 struct World {
     _root: tempfile::TempDir,
@@ -22,13 +22,15 @@ struct World {
 }
 
 /// A directory layout with spaces and a quote in it, because that is where
-/// quoting goes wrong and nowhere else.
+/// quoting goes wrong and nowhere else. Except for the runtime directory: the
+/// Codex adapter refuses one that is not plain (see `quote`), and
+/// `a_runtime_dir_that_needs_quoting_keeps_codex_out_and_claude_in` is where that is tried.
 fn world() -> World {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().join("it's a home");
     let world = World {
         shims: base.join("molf shims"),
-        runtime: base.join("run time"),
+        runtime: root.path().join("runtime"),
         real: base.join("real bin"),
         report: base.join("report"),
         _root: root,
@@ -50,21 +52,14 @@ fn stand_in(dir: &Path, name: &str, version_line: &str) {
     executable(&dir.join(name), &script);
 }
 
-/// See `files::write_if_changed`: these tests exec a script microseconds after
-/// writing it while their neighbours fork, which is the one way to meet
-/// `ETXTBSY`. It says nothing about the shim, so it is waited out.
-fn output_once_the_file_is_free(command: &mut Command) -> Output {
-    loop {
-        match command.output() {
-            // Busy for a shell that was asked to run it…
-            Ok(output) if String::from_utf8_lossy(&output.stderr).contains("Text file busy") => {}
-            Ok(output) => return output,
-            // …and busy for us.
-            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
-            Err(error) => panic!("{error}"),
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+fn install_and_wait(shims: &Path, runtime: &Path, hook: &Path, real: &Path) -> Vec<Report> {
+    let (sender, reports) = std::sync::mpsc::channel();
+    install_with_path(shims, runtime, hook, real.into(), move |reports| sender.send(reports).unwrap()).unwrap();
+    reports.recv().unwrap()
+}
+
+fn outcome(reports: &[Report], agent: Agent) -> &Outcome {
+    &reports.iter().find(|report| report.agent == agent).unwrap().outcome
 }
 
 fn executable(path: &Path, script: &str) {
@@ -73,14 +68,10 @@ fn executable(path: &Path, script: &str) {
 }
 
 impl World {
-    fn install(&self) -> crate::Installed {
-        install_with_path(
-            &self.shims,
-            &self.runtime,
-            Path::new("/opt/molf/bin/molf-hook"),
-            self.real.as_os_str(),
-        )
-        .unwrap()
+    /// Installs and waits until every version is known and every unsuitable
+    /// shim is gone again.
+    fn install(&self) -> Vec<Report> {
+        install_and_wait(&self.shims, &self.runtime, Path::new("/opt/molf/bin/molf-hook"), &self.real)
     }
 
     fn path(&self, dirs: &[&Path]) -> OsString {
@@ -339,48 +330,114 @@ fn the_exit_status_is_the_clis_and_a_missing_cli_is_127() {
 fn versions_decide_what_is_installed() {
     let world = world();
     stand_in(&world.real, "claude", "2.1.100 (Claude Code)");
-    let installed = world.install();
-    assert!(installed.env.is_empty());
+    let reports = world.install();
 
-    let claude = &installed.adapters[0];
-    assert_eq!(
-        (claude.name, claude.version.as_deref(), claude.supported),
-        ("claude", Some("2.1.100"), false)
-    );
-    assert_eq!(
-        claude.note,
-        Some(AdapterNote::TooOld {
-            minimum: "2.1.139".into()
-        })
+    assert!(
+        matches!(outcome(&reports, Agent::Claude), Outcome::TooOld { version } if version == "2.1.100"),
+        "{reports:?}"
     );
     assert!(
         !world.shims.join("claude").exists(),
         "flags an old CLI does not know would stop it from starting"
     );
+    assert!(!world.runtime.join("claude-hooks.json").exists());
+    let line = reports.iter().find(|report| report.agent == Agent::Claude).unwrap().to_string();
+    assert!(line.contains("older than 2.1.139"), "{line}");
 
     // Not found on the daemon's PATH is not "not installed": the terminal's
     // PATH is longer than the daemon's.
-    let codex = &installed.adapters[1];
-    assert_eq!(
-        (codex.name, codex.version.as_deref(), codex.supported),
-        ("codex", None, true)
-    );
-    assert_eq!(codex.note, Some(AdapterNote::NotFound));
+    assert!(matches!(outcome(&reports, Agent::Codex), Outcome::Attached { version: None }));
     assert!(world.shims.join("codex").exists());
 
     // The user updates; the next start installs what the last one removed.
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
     stand_in(&world.real, "codex", "codex-cli 0.155.0-alpha.9.2");
-    let installed = world.install();
-    assert_eq!(installed.adapters[0].note, None);
-    assert_eq!(installed.adapters[0].version.as_deref(), Some("2.1.278"));
-    assert_eq!(installed.adapters[1].version.as_deref(), Some("0.155.0-alpha.9.2"));
-    assert_eq!(installed.adapters[1].note, Some(AdapterNote::NeedsReviewInCli));
+    let reports = world.install();
+    assert!(matches!(outcome(&reports, Agent::Claude), Outcome::Attached { version: Some(v) } if v == "2.1.278"));
+    assert!(matches!(outcome(&reports, Agent::Codex), Outcome::Attached { version: Some(v) } if v == "0.155.0-alpha.9.2"));
     assert!(world.shims.join("claude").exists());
 
     stand_in(&world.real, "codex", "codex-cli, some future wording");
-    assert_eq!(world.install().adapters[1].note, Some(AdapterNote::VersionUnreadable));
+    assert!(matches!(outcome(&world.install(), Agent::Codex), Outcome::VersionUnreadable));
     assert!(!world.shims.join("codex").exists());
+}
+
+#[test]
+fn a_cli_that_hangs_on_its_version_holds_nothing_up() {
+    let world = world();
+    executable(
+        &world.real.join("claude"),
+        "#!/bin/sh\n[ \"$1\" = --version ] && exec sleep 600\nexit 0\n",
+    );
+    let (sender, reports) = std::sync::mpsc::channel();
+    install_with_path(
+        &world.shims,
+        &world.runtime,
+        Path::new("/opt/molf/bin/molf-hook"),
+        world.real.clone().into(),
+        move |reports| sender.send(reports).unwrap(),
+    )
+    .unwrap();
+    // Returned before anything was known, with every shim already in place.
+    assert!(reports.try_recv().is_err());
+    assert!(world.shims.join("claude").exists());
+    assert!(world.shims.join("codex").exists());
+
+    // And once the deadline has passed, the one that never answered is out.
+    let reports = reports.recv().unwrap();
+    assert!(matches!(outcome(&reports, Agent::Claude), Outcome::VersionUnreadable));
+    assert!(!world.shims.join("claude").exists());
+    assert!(matches!(outcome(&reports, Agent::Codex), Outcome::Attached { version: None }));
+}
+
+#[test]
+fn a_runtime_dir_that_needs_quoting_keeps_codex_out_and_claude_in() {
+    let world = world();
+    stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
+    stand_in(&world.real, "codex", "codex-cli 0.155.0");
+    let hard = world.shims.parent().unwrap().join("run time");
+    let reports = install_and_wait(&world.shims, &hard, Path::new("/opt/molf/bin/molf-hook"), &world.real);
+
+    // One adapter failing is that adapter's business only.
+    assert!(
+        matches!(outcome(&reports, Agent::Codex), Outcome::Failed(error) if error.kind() == std::io::ErrorKind::InvalidInput),
+        "{reports:?}"
+    );
+    assert!(!world.shims.join("codex").exists());
+    assert!(matches!(outcome(&reports, Agent::Claude), Outcome::Attached { .. }));
+
+    // Claude Code takes the path as a JSON string, and the shim hands it over
+    // intact through its own quoting.
+    world.run("claude", &world.path(&[&world.shims, &world.real]), true, &[]);
+    assert_eq!(
+        world.reported("claude")[2..4],
+        ["[--settings]".to_string(), format!("[{}]", hard.join("claude-hooks.json").display())]
+    );
+}
+
+#[test]
+fn an_empty_path_entry_is_not_the_current_folder() {
+    let world = world();
+    stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
+    world.install();
+    // Whatever folder the terminal is in must not decide which CLI runs.
+    let here = world.real.parent().unwrap().join("a project");
+    fs::create_dir_all(&here).unwrap();
+    executable(&here.join("claude"), "#!/bin/sh\necho wrong > \"$REPORT/claude\"\n");
+
+    // The shell that runs `claude` finds the shim first; what the shim does
+    // with the empty entry after it is the question.
+    let path = std::env::join_paths([world.shims.to_str().unwrap(), "", world.real.to_str().unwrap(), "/usr/bin", "/bin"]).unwrap();
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", "exec claude"])
+        .current_dir(&here)
+        .env_clear()
+        .env("PATH", &path)
+        .env("REPORT", &world.report);
+    assert!(output_once_the_file_is_free(&mut command).status.success());
+    assert_ne!(world.reported("claude"), ["wrong"]);
+    assert!(world.reported("claude")[0].starts_with("pid="));
 }
 
 #[test]
@@ -413,13 +470,7 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     // A new location of the hook binary moves the link and nothing else: the
     // hook definitions name the link, so their text — and Codex's trust in
     // it — stays as it was.
-    install_with_path(
-        &world.shims,
-        &world.runtime,
-        Path::new("/nix/store/new/bin/molf-hook"),
-        world.real.as_os_str(),
-    )
-    .unwrap();
+    install_and_wait(&world.shims, &world.runtime, Path::new("/nix/store/new/bin/molf-hook"), &world.real);
     assert_eq!(fs::read_link(&link).unwrap(), Path::new("/nix/store/new/bin/molf-hook"));
     assert_eq!(files.iter().map(identity).collect::<Vec<_>>(), before[..3]);
 

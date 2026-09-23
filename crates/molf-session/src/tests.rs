@@ -77,7 +77,7 @@ impl Probe {
         }
     }
 
-    fn wait_exit(&mut self) -> i32 {
+    fn wait_exit(&mut self) -> Exit {
         match self.wait_event(|event| matches!(event, Event::Exited(_))) {
             Event::Exited(code) => code,
             _ => unreachable!(),
@@ -106,14 +106,14 @@ mod events {
         let mut probe = Probe::start(
             "printf 'hi there\\n'; printf '\\033]0;hello\\007'; printf '\\033]7;file://localhost/tmp/x%%20y\\007'; exit 3",
         );
-        assert_eq!(probe.wait_exit(), 3);
+        assert_eq!(probe.wait_exit(), Exit::Code(3));
         assert!(probe.seen.contains(&Event::Title("hello".into())), "{:?}", probe.seen);
         assert!(probe.seen.contains(&Event::Pwd(Some(PathBuf::from("/tmp/x y")))), "{:?}", probe.seen);
-        assert_eq!(probe.seen.last(), Some(&Event::Exited(3)));
+        assert_eq!(probe.seen.last(), Some(&Event::Exited(Exit::Code(3))));
         assert!(probe.screen().contains("hi there"));
         assert_eq!(probe.session.meta().title, "hello");
         assert_eq!(probe.session.cwd(), PathBuf::from("/tmp/x y"));
-        assert_eq!(probe.session.exit_code(), Some(3));
+        assert_eq!(probe.session.exit(), Some(Exit::Code(3)));
     }
 
     /// DM8: a program gone before anyone looked is still a program that
@@ -125,20 +125,63 @@ mod events {
             launch.program = "true".to_string();
             launch.args.clear();
             let mut probe = Probe::spawn(launch);
-            assert_eq!(probe.wait_exit(), 0, "round {round}");
-            assert_eq!(probe.session.exit_code(), Some(0));
+            assert_eq!(probe.wait_exit(), Exit::Code(0), "round {round}");
+            assert_eq!(probe.session.exit(), Some(Exit::Code(0)));
             probe.pump(Duration::from_millis(20));
             let exits = probe.seen.iter().filter(|event| matches!(event, Event::Exited(_))).count();
             assert_eq!(exits, 1, "round {round}: {:?}", probe.seen);
         }
     }
 
+    /// A program that cannot start is an error of the start, not a session
+    /// that exits with 127 a moment later.
     #[test]
-    fn a_program_that_cannot_be_started_exits_with_127() {
-        let mut launch = launch("");
-        launch.program = "/nonexistent/molf-test-program".to_string();
+    fn a_program_that_cannot_be_started_is_an_error() {
+        let silent: Listener = Arc::new(|_, _| panic!("a session that never started has no events"));
+        let mut missing = launch("");
+        missing.program = "/nonexistent/molf-test-program".to_string();
+        let error = Session::spawn(SessionId(1), missing, silent.clone()).err().expect("no program, no session");
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+
+        let mut nowhere = launch("");
+        nowhere.cwd = PathBuf::from("/nonexistent/molf-test-folder");
+        assert!(Session::spawn(SessionId(1), nowhere, silent).is_err(), "a folder that cannot be entered");
+    }
+
+    /// The daemon ignores SIGPIPE, as every Rust program does; a program
+    /// started from it must not inherit that, or `yes | head -1` prints
+    /// "Broken pipe" and loops where a terminal's `yes` would just die.
+    #[test]
+    fn a_program_starts_with_default_signal_handling() {
+        let mut probe = Probe::start("yes | head -n 1; grep -E '^Sig(Ign|Blk)' /proc/self/status; exit 0");
+        assert_eq!(probe.wait_exit(), Exit::Code(0));
+        let screen = probe.screen();
+        assert!(!screen.contains("Broken pipe"), "{screen}");
+        if cfg!(target_os = "linux") {
+            let mask = |name: &str| {
+                let line = screen.lines().find(|line| line.starts_with(name)).unwrap_or_else(|| panic!("{name} in {screen}"));
+                u64::from_str_radix(line[name.len()..].trim(), 16).unwrap()
+            };
+            assert_eq!(mask("SigIgn:") & (1 << (libc::SIGPIPE - 1)), 0, "SIGPIPE is ignored:\n{screen}");
+            assert_eq!(mask("SigBlk:"), 0, "signals are blocked:\n{screen}");
+        }
+    }
+
+    /// The size the window gave is the size the program reads, at the start
+    /// and after a resize (W2).
+    #[test]
+    fn the_program_reads_the_size_it_was_given() {
+        let mut launch = launch("stty size; printf 'ready>'; read line; stty size; exec sleep 30");
+        launch.cols = 100;
+        launch.rows = 30;
         let mut probe = Probe::spawn(launch);
-        assert_eq!(probe.wait_exit(), 127);
+        probe.wait_text("ready>");
+        assert!(probe.screen().starts_with("30 100"), "{}", probe.screen());
+        probe.session.resize(90, 20);
+        assert_eq!(probe.session.size(), Size { cols: 90, rows: 20 });
+        probe.press("enter", 0);
+        probe.wait_text("20 90");
+        probe.session.kill();
     }
 
     /// The exit of the program ends the session even if something it started
@@ -148,7 +191,7 @@ mod events {
     fn a_child_left_behind_does_not_hold_the_exit_back() {
         let mut probe = Probe::start("sleep 30 & exit 7");
         let started = Instant::now();
-        assert_eq!(probe.wait_exit(), 7);
+        assert_eq!(probe.wait_exit(), Exit::Code(7));
         assert!(started.elapsed() < Duration::from_secs(5), "waited for the sleep: {:?}", started.elapsed());
     }
 
@@ -169,13 +212,36 @@ mod events {
 
     #[test]
     fn pwd_uris_decode() {
-        assert_eq!(decode_pwd(""), None);
-        assert_eq!(decode_pwd("file://host/a/b"), Some(PathBuf::from("/a/b")));
-        assert_eq!(decode_pwd("file:///a/b"), Some(PathBuf::from("/a/b")));
-        assert_eq!(decode_pwd("/plain"), Some(PathBuf::from("/plain")));
-        assert_eq!(decode_pwd("file://h/a%20b/%C3%A9"), Some(PathBuf::from("/a b/é")));
-        assert_eq!(decode_pwd("kitty-shell-cwd://desktop/home/v/work/uprj"), Some(PathBuf::from("/home/v/work/uprj")));
-        assert_eq!(decode_pwd("kitty-shell-cwd://desktop"), None, "no path after the host");
+        let decode = |raw: &str| decode_pwd(raw.as_bytes());
+        assert_eq!(decode(""), None);
+        assert_eq!(decode("file://host/a/b"), Some(PathBuf::from("/a/b")));
+        assert_eq!(decode("file:///a/b"), Some(PathBuf::from("/a/b")));
+        assert_eq!(decode("/plain"), Some(PathBuf::from("/plain")));
+        assert_eq!(decode("file://h/a%20b/%C3%A9"), Some(PathBuf::from("/a b/é")));
+        assert_eq!(decode("kitty-shell-cwd://desktop/home/v/work/uprj"), Some(PathBuf::from("/home/v/work/uprj")));
+        assert_eq!(decode("kitty-shell-cwd://desktop"), None, "no path after the host");
+    }
+
+    /// A `%` followed by a multi-byte character used to be sliced through the
+    /// middle of it — a panic inside the engine's callback, which aborts the
+    /// daemon. A `%` that is not an escape stays a `%`.
+    #[test]
+    fn a_broken_percent_escape_is_kept_as_it_is() {
+        let decode = |raw: &str| decode_pwd(raw.as_bytes());
+        assert_eq!(decode("file://h/%aé"), Some(PathBuf::from("/%aé")));
+        assert_eq!(decode("file://h/é%"), Some(PathBuf::from("/é%")));
+        assert_eq!(decode("file://h/a%2"), Some(PathBuf::from("/a%2")));
+        assert_eq!(decode("file://h/%zz"), Some(PathBuf::from("/%zz")));
+    }
+
+    /// A directory name is bytes, not text: one that is not UTF-8 comes
+    /// through whole, whether escaped in a URI or sent bare.
+    #[test]
+    fn a_path_that_is_not_utf8_survives() {
+        use std::os::unix::ffi::OsStrExt;
+        let expected = PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe9"));
+        assert_eq!(decode_pwd(b"file://h/tmp/caf%E9"), Some(expected.clone()));
+        assert_eq!(decode_pwd(b"/tmp/caf\xe9"), Some(expected));
     }
 
     /// What the workspace tests rely on: a program that prints nothing sends
@@ -193,6 +259,25 @@ mod events {
         probe.session.kill();
         assert!(probe.events.recv_timeout(Duration::from_millis(500)).is_err(), "nothing after a kill");
         assert!(!probe.session.is_alive());
+    }
+
+    /// What a program says on its way out after a kill is not delivered
+    /// either: the engine's own events go through the same gate as output.
+    #[test]
+    fn a_program_that_speaks_on_hangup_is_not_heard_after_a_kill() {
+        let mut probe = Probe::start("trap 'printf \"\\033]0;bye\\007\\a\"; exit 0' HUP; printf 'ready>'; while :; do sleep 0.05; done");
+        probe.wait_text("ready>");
+        probe.pump(Duration::from_millis(50));
+        probe.session.kill();
+        let deadline = Instant::now() + PATIENCE;
+        while probe.session.is_alive() {
+            assert!(Instant::now() < deadline, "the program never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The reader did see the title, so its silence is the gate's doing.
+        assert_eq!(probe.session.meta().title, "bye");
+        let late: Vec<Event> = probe.events.try_iter().collect();
+        assert!(late.is_empty(), "events after the kill: {late:?}");
     }
 
     /// The hangup reaches the whole group, not only the shell that leads it:
@@ -236,7 +321,7 @@ mod keys {
         let mut probe = Probe::start("printf 'ready>'; exec cat");
         probe.wait_text("ready>");
         probe.press("c", mods::CTRL);
-        assert_eq!(probe.wait_exit(), 128 + libc::SIGINT);
+        assert_eq!(probe.wait_exit(), Exit::Signal(libc::SIGINT));
     }
 
     #[test]
@@ -515,11 +600,11 @@ mod history {
         probe.wait_exit();
         let session = &probe.session;
 
-        let newest = session.search("marker-xyz", SearchDirection::Backward).expect("the newest match");
+        let newest = session.search("marker-xyz", Direction::Backward).expect("the newest match");
         assert_eq!((newest.col, newest.len), (0, 10));
         assert!(session.scrollbar().at_bottom(), "it was on screen already");
 
-        let older = session.search("marker-xyz", SearchDirection::Backward).expect("the one in the middle");
+        let older = session.search("marker-xyz", Direction::Backward).expect("the one in the middle");
         assert_eq!((older.pos.row, older.col, older.len), (2500, 4, 10));
         let bar = session.scrollbar();
         assert!(!bar.at_bottom());
@@ -527,16 +612,16 @@ mod history {
         let shown = frame_text(&session.frame());
         assert_eq!(shown.lines().nth(older.row as usize), Some("The MARKER-xyz line"), "{shown}");
 
-        let next = session.search("marker-xyz", SearchDirection::Forward).expect("forward again");
+        let next = session.search("marker-xyz", Direction::Forward).expect("forward again");
         assert_eq!(next.pos, newest.pos);
-        let wrapped = session.search("marker-xyz", SearchDirection::Forward).expect("around the end");
+        let wrapped = session.search("marker-xyz", Direction::Forward).expect("around the end");
         assert_eq!(wrapped.pos, older.pos);
 
         // A longer query stays on the match it stands on.
-        let longer = session.search("marker-xyz line", SearchDirection::Backward).expect("still there");
+        let longer = session.search("marker-xyz line", Direction::Backward).expect("still there");
         assert_eq!((longer.pos, longer.len), (older.pos, 15));
 
-        assert_eq!(session.search("no-such-marker", SearchDirection::Backward), None);
+        assert_eq!(session.search("no-such-marker", Direction::Backward), None);
         assert!(!session.scrollbar().at_bottom(), "a miss leaves the viewport alone");
         session.search_close();
         assert!(session.scrollbar().at_bottom());
@@ -590,7 +675,7 @@ mod history {
 #[test]
 fn another_program_cannot_keep_a_terminal_slave_open() {
     use std::{io::Read, process::{Command, Stdio}, sync::mpsc, time::Duration};
-    let (mut master, slave) = super::open_terminal(&super::winsize(80, 24)).unwrap();
+    let (mut master, slave) = super::open_terminal(Size::new(80, 24)).unwrap();
     let mut other = Command::new("sleep").arg("10")
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     drop(slave);

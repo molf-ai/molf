@@ -29,6 +29,12 @@ pub enum ErrorCode {
     Failed,
     /// Whether the mutation took effect cannot be established. The one code
     /// after which nothing may be retried automatically.
+    ///
+    /// Also what a code from a newer daemon reads as, on purpose: a reader
+    /// that cannot tell what a code means cannot tell whether the call took
+    /// effect either, and this is the one reading that is never wrong in a
+    /// harmful direction. A separate "unrecognised" arm would have to be
+    /// treated exactly like this one by every caller.
     #[serde(other)]
     Unknown,
 }
@@ -55,12 +61,12 @@ pub enum RefusedReason {
 pub struct ErrorDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<RefusedReason>,
-    /// For `stale` and `stale_incarnation`: what the caller believed and
-    /// what is true.
+    /// For `stale` and `stale_incarnation`: the incarnation or the history
+    /// revision the caller believed, and the one that is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected: Option<String>,
+    pub expected: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub actual: Option<String>,
+    pub actual: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,12 +96,12 @@ impl CallError {
         }
     }
 
-    pub fn mismatch(code: ErrorCode, expected: impl ToString, actual: impl ToString) -> Self {
+    pub fn mismatch(code: ErrorCode, expected: impl Into<u64>, actual: impl Into<u64>) -> Self {
         Self {
             code,
             details: Some(ErrorDetails {
-                expected: Some(expected.to_string()),
-                actual: Some(actual.to_string()),
+                expected: Some(expected.into()),
+                actual: Some(actual.into()),
                 ..Default::default()
             }),
             message: None,

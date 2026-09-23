@@ -2,7 +2,7 @@
 //! acceptance lists and from the archive's defects, then random sequences of
 //! operations against the invariants of W2.
 
-use molf_layout::{Axis, Content, Error, Node, Place, SessionId, Side, TabId, Workspace, Zone, drop_zone};
+use molf_layout::{Axis, Content, Error, ListEdge, Node, Place, SessionId, Side, SplitId, TabId, WindowId, Workspace, Zone, drop_zone};
 
 fn s(n: u64) -> SessionId {
     SessionId(n)
@@ -201,8 +201,13 @@ fn keyboard_walks_and_moves_tabs() {
     assert_eq!(ws.selected_tab(w), Some(tabs[3]));
     ws.activate_nth(w, 3).unwrap();
     assert_eq!(ws.selected_tab(w), Some(tabs[2]));
-    ws.activate_nth(w, 9).unwrap();
+    ws.activate_nth(w, 7).unwrap();
     assert_eq!(ws.selected_tab(w), Some(tabs[2]), "past the end does nothing");
+    ws.activate_nth(w, 0).unwrap();
+    assert_eq!(ws.selected_tab(w), Some(tabs[2]), "nor does zero");
+    ws.activate_nth(w, 9).unwrap();
+    assert_eq!(ws.selected_tab(w), Some(tabs[3]), "nine is the last tab");
+    ws.select(tabs[2]).unwrap();
     ws.shift(w, 1).unwrap();
     let order: Vec<TabId> = ws.windows()[0].active().tabs().iter().map(|t| t.id).collect();
     assert_eq!(order, vec![tabs[0], tabs[1], tabs[3], tabs[2]]);
@@ -292,12 +297,12 @@ fn moving_to_a_pane_that_is_not_there_splits() {
     let w = first_window(&ws);
     ws.move_to_pane(w, Side::Right).unwrap();
     ws.check().unwrap();
-    assert_eq!(ws.windows()[0].groups().len(), 2);
+    assert_eq!(ws.windows()[0].groups().count(), 2);
     assert_eq!(ws.selected_tab(w), Some(tabs[1]));
     // Now there is a neighbour to the left: the tab goes back into it.
     ws.move_to_pane(w, Side::Left).unwrap();
     ws.check().unwrap();
-    assert_eq!(ws.windows()[0].groups().len(), 1);
+    assert_eq!(ws.windows()[0].groups().count(), 1);
 }
 
 /// `DetachTab` in a window of one tab takes it back where it came from (W11).
@@ -319,6 +324,41 @@ fn detach_twice_is_a_round_trip() {
     let w = first_window(&lone);
     lone.detach(w, None).unwrap();
     assert_eq!(lone, before);
+}
+
+/// The session list is not a tab `DetachTab` counts: the only terminal of
+/// `[terminal | list]` stays where it is, rather than carry the list into a
+/// new window and close the old one — the same window under a new id.
+#[test]
+fn detach_counts_terminals_not_the_list() {
+    let (mut ws, tabs) = with_tabs(1);
+    let w = first_window(&ws);
+    ws.show_list(w, ListEdge::Left).unwrap();
+    ws.select(tabs[0]).unwrap();
+    let before = ws.clone();
+    ws.detach(w, None).unwrap();
+    assert_eq!(ws, before, "nothing to detach from");
+
+    // With a second terminal the selected one leaves, the list stays.
+    let group = ws.find_tab(tabs[0]).unwrap().1;
+    let second = ws.open(s(2), Place::Group { group, index: None }).unwrap();
+    ws.detach(w, None).unwrap();
+    ws.check().unwrap();
+    assert_eq!(ws.windows().len(), 2);
+    assert_ne!(ws.find_tab(second).unwrap().0, w);
+    assert!(ws.window(w).unwrap().list_tab().is_some());
+
+    // The list itself leaves a window that keeps a terminal, and not one
+    // that has nothing else.
+    let list = ws.window(w).unwrap().list_tab().unwrap();
+    ws.select(list).unwrap();
+    ws.detach(w, None).unwrap();
+    ws.check().unwrap();
+    let list_window = ws.find_tab(list).unwrap().0;
+    assert_ne!(list_window, w);
+    let before = ws.clone();
+    ws.detach(list_window, None).unwrap();
+    assert_eq!(ws, before);
 }
 
 #[test]
@@ -396,7 +436,7 @@ fn restore_drops_the_dead_and_keeps_ids_unique() {
     let back: Workspace = serde_json::from_str(&json).unwrap();
     assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&ws).unwrap(), "a round trip through the file changes nothing");
 
-    let mut restored = back.restore(|session| session != s(2) && session != s(3)).unwrap();
+    let mut restored = back.restore(|session| session != s(2) && session != s(3));
     assert_eq!(restored.windows().len(), 1);
     assert_eq!(restored.sessions(), vec![s(1)]);
     let group = restored.windows()[0].active_group();
@@ -414,8 +454,163 @@ fn a_broken_file_is_refused() {
     let mut copy = window.clone();
     copy["id"] = serde_json::json!(500);
     value["windows"].as_array_mut().unwrap().push(copy);
-    let broken: Workspace = serde_json::from_value(value).unwrap();
-    assert!(broken.restore(|_| true).is_err());
+    assert!(serde_json::from_value::<Workspace>(value).is_err());
+}
+
+/// What `check` refuses cannot come in through the file either: a list
+/// width that is not a share, or bounds with no size, would flow into the
+/// ratios and the window's placement.
+#[test]
+fn a_file_is_held_to_every_invariant() {
+    let (ws, _) = with_tabs(2);
+    let good = serde_json::to_value(&ws).unwrap();
+    let broken = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut value = good.clone();
+        edit(&mut value);
+        serde_json::from_value::<Workspace>(value).err().map(|e| e.to_string())
+    };
+    assert!(broken(&|_| {}).is_none());
+    for share in [serde_json::json!(0.0), serde_json::json!(1.5), serde_json::json!(-0.2)] {
+        assert!(broken(&|v| v["windows"][0]["list_share"] = share.clone()).is_some(), "{share}");
+    }
+    let no_size = serde_json::json!({ "x": 0.0, "y": 0.0, "width": 0.0, "height": 300.0 });
+    assert!(broken(&|v| v["windows"][0]["bounds"] = no_size.clone()).is_some());
+    // An active window that is not there.
+    assert!(broken(&|v| v["active_window"] = serde_json::json!(999)).is_some());
+
+    // A counter behind the ids is mended, not refused.
+    let mut value = good.clone();
+    value["next_id"] = serde_json::json!(1);
+    let mended: Workspace = serde_json::from_value(value).unwrap();
+    mended.check().unwrap();
+}
+
+#[test]
+fn bounds_with_no_size_are_not_kept() {
+    let (mut ws, tabs) = with_tabs(2);
+    let w = first_window(&ws);
+    let good = molf_layout::Bounds { x: 10.0, y: 20.0, width: 800.0, height: 600.0 };
+    ws.set_bounds(w, good).unwrap();
+    ws.set_bounds(w, molf_layout::Bounds { width: f32::NAN, ..good }).unwrap();
+    ws.set_bounds(w, molf_layout::Bounds { height: 0.0, ..good }).unwrap();
+    assert_eq!(ws.windows()[0].bounds, Some(good));
+    ws.move_tab(tabs[1], Place::NewWindow { bounds: Some(molf_layout::Bounds { width: -1.0, ..good }) }).unwrap();
+    assert_eq!(ws.windows()[1].bounds, None);
+    ws.check().unwrap();
+}
+
+/// The revision moves with the layout and not with news from the desktop: a
+/// window re-runs its focus pass on it, and a pass on nothing steals the
+/// keyboard from a dialog.
+#[test]
+fn the_revision_moves_only_when_the_layout_does() {
+    let (mut ws, tabs) = with_tabs(2);
+    let w = first_window(&ws);
+    let group = ws.windows()[0].active_group();
+    ws.move_tab(tabs[1], Place::Edge { group, side: Side::Right }).unwrap();
+    ws.move_tab(tabs[0], Place::NewWindow { bounds: None }).unwrap();
+    let other = ws.find_tab(tabs[0]).unwrap().0;
+
+    let still = |ws: &mut Workspace, what: &str, f: &dyn Fn(&mut Workspace)| {
+        let before = ws.revision();
+        f(ws);
+        assert_eq!(ws.revision(), before, "{what}");
+    };
+    still(&mut ws, "bounds", &|ws| ws.set_bounds(w, molf_layout::Bounds { x: 1.0, y: 2.0, width: 300.0, height: 200.0 }).unwrap());
+    still(&mut ws, "the active window", &|ws| ws.set_active_window(other).unwrap());
+    still(&mut ws, "a session with no tab", &|ws| assert_eq!(ws.remove_session(s(99)), None));
+    still(&mut ws, "the selected tab again", &|ws| ws.select(tabs[1]).unwrap());
+    still(&mut ws, "a move to nowhere", &|ws| assert!(ws.move_tab(tabs[1], Place::Window(molf_layout::WindowId(999))).is_err()));
+    still(&mut ws, "no neighbour above", &|ws| ws.focus(w, Side::Up).unwrap());
+    still(&mut ws, "tab zero", &|ws| ws.activate_nth(w, 0).unwrap());
+
+    let before = ws.revision();
+    ws.close_tab(tabs[1]).unwrap();
+    assert!(ws.revision() > before, "a tab hidden is a change");
+}
+
+// ── What the window asks of the model ─────────────────────────────────
+
+#[test]
+fn a_border_is_put_where_the_pointer_is() {
+    let (mut ws, tabs) = with_tabs(3);
+    let group = ws.windows()[0].active_group();
+    ws.move_tab(tabs[1], Place::Edge { group, side: Side::Right }).unwrap();
+    let right = ws.windows()[0].active_group();
+    ws.move_tab(tabs[2], Place::Edge { group: right, side: Side::Right }).unwrap();
+    let ratios = |ws: &Workspace| {
+        let Node::Split(split) = ws.windows()[0].root() else { panic!() };
+        (split.id, split.children.iter().map(|c| c.ratio).collect::<Vec<_>>())
+    };
+    let (id, _) = ratios(&ws);
+    // [0.5 | 0.25 | 0.25]: the second border to 0.9 of the width.
+    ws.set_boundary(id, 1, 0.9, 0.05).unwrap();
+    let (_, r) = ratios(&ws);
+    assert!((r[0] - 0.5).abs() < 1e-5 && (r[1] - 0.4).abs() < 1e-5 && (r[2] - 0.1).abs() < 1e-5, "{r:?}");
+    // Past the far edge it stops at the minimum.
+    ws.set_boundary(id, 0, 2.0, 0.05).unwrap();
+    let (_, r) = ratios(&ws);
+    assert!((r[1] - 0.05).abs() < 1e-5, "{r:?}");
+    assert!(r.iter().all(|r| *r > 0.0));
+    ws.check().unwrap();
+}
+
+#[test]
+fn the_list_toggles() {
+    let (mut ws, _) = with_tabs(1);
+    let w = first_window(&ws);
+    ws.toggle_list(w, ListEdge::Right).unwrap();
+    let list = ws.window(w).unwrap().list_tab().expect("shown");
+    let Node::Split(split) = ws.windows()[0].root() else { panic!() };
+    assert!(matches!(&split.children[1].node, Node::Group(g) if g.tabs()[0].id == list), "at the right edge");
+    ws.toggle_list(w, ListEdge::Right).unwrap();
+    assert!(ws.window(w).unwrap().list_tab().is_none());
+    ws.check().unwrap();
+}
+
+#[test]
+fn where_a_session_is_as_a_window_sees_it() {
+    use molf_layout::Whereabouts;
+    let (mut ws, tabs) = with_tabs(3);
+    let first = first_window(&ws);
+    ws.move_tab(tabs[2], Place::NewWindow { bounds: None }).unwrap();
+    let second = ws.find_tab(tabs[2]).unwrap().0;
+    ws.close_tab(tabs[0]).unwrap();
+    ws.select(tabs[1]).unwrap();
+    assert_eq!(ws.whereabouts(s(1), first), Whereabouts::Hidden);
+    assert_eq!(ws.whereabouts(s(2), first), Whereabouts::Here { selected: true });
+    assert_eq!(ws.whereabouts(s(3), first), Whereabouts::Elsewhere { number: 2 });
+    assert_eq!(ws.whereabouts(s(2), second), Whereabouts::Elsewhere { number: 1 });
+    assert_eq!(ws.window_of(s(3)), Some(second));
+    assert_eq!(ws.window_numbered(2).map(|w| w.id), Some(second));
+    assert!(ws.window_numbered(3).is_none());
+
+    // The one looked at last there, from the sessions newest first.
+    assert_eq!(ws.first_shown_in(first, [s(3), s(1), s(2)]), Some(tabs[1]));
+    assert_eq!(ws.first_shown_in(first, [s(3), s(1)]), None);
+
+    // In front: the selected session of the active window only.
+    assert_eq!(ws.front_session(), Some(s(2)));
+    ws.set_active_window(second).unwrap();
+    assert_eq!(ws.front_session(), Some(s(3)));
+    assert_eq!(ws.selected_session(first), Some(s(2)));
+    ws.show_list(first, ListEdge::Left).map(|list| ws.select(list)).unwrap().unwrap();
+    assert_eq!(ws.selected_session(first), None, "the list is no session");
+    assert_eq!(ws.whereabouts(s(2), first), Whereabouts::Here { selected: false });
+}
+
+#[test]
+fn a_place_that_went_away_becomes_the_active_window() {
+    let (mut ws, tabs) = with_tabs(2);
+    let group = ws.windows()[0].active_group();
+    ws.move_tab(tabs[1], Place::Edge { group, side: Side::Right }).unwrap();
+    let right = ws.windows()[0].active_group();
+    let edge = Place::Edge { group: right, side: Side::Down };
+    assert_eq!(ws.still_valid(edge), edge);
+    ws.close_tab(tabs[1]).unwrap();
+    assert_eq!(ws.still_valid(edge), Place::Window(ws.active_window()));
+    let new = Place::NewWindow { bounds: None };
+    assert_eq!(ws.still_valid(new), new);
 }
 
 // ── Random sequences ────────────────────────────────────────────────────
@@ -439,7 +634,7 @@ impl Rng {
 }
 
 fn random_place(ws: &Workspace, rng: &mut Rng) -> Place {
-    let groups: Vec<_> = ws.windows().iter().flat_map(|w| w.groups().into_iter().map(|g| g.id)).collect();
+    let groups: Vec<_> = ws.windows().iter().flat_map(|w| w.groups().map(|g| g.id)).collect();
     let windows: Vec<_> = ws.windows().iter().map(|w| w.id).collect();
     let group = rng.pick(&groups).expect("a window has a group");
     match rng.below(4) {
@@ -450,59 +645,51 @@ fn random_place(ws: &Workspace, rng: &mut Rng) -> Place {
     }
 }
 
-fn step(ws: &mut Workspace, rng: &mut Rng, next_session: &mut u64) -> String {
+/// One operation of a random sequence, decided before it runs: a sequence
+/// that fails is printed whole, including the operation that panicked.
+#[derive(Clone, Copy, Debug)]
+enum Op {
+    Open(SessionId, Place),
+    /// Maybe a session that is shown already: refused then.
+    Reopen(SessionId, Place),
+    Move(TabId, Place),
+    Close(TabId),
+    Exit(SessionId),
+    Cycle(WindowId, isize),
+    Shift(WindowId, isize),
+    Focus(WindowId, Side),
+    ToPane(WindowId, Side),
+    Detach(WindowId),
+    CloseWindow(WindowId),
+    Resize { split: SplitId, boundary: usize, delta: f32 },
+    ShowList(WindowId, ListEdge),
+    HideList(WindowId),
+    Nothing,
+}
+
+fn random_op(ws: &Workspace, rng: &mut Rng, next_session: &mut u64) -> Op {
     let tabs: Vec<TabId> = ws.windows().iter().flat_map(|w| w.tabs().map(|t| t.id)).collect();
     let windows: Vec<_> = ws.windows().iter().map(|w| w.id).collect();
     let window = rng.pick(&windows).unwrap();
     let side = Side::ALL[rng.below(4)];
+    let delta = if rng.below(2) == 0 { 1 } else { -1 };
     match rng.below(18) {
-        16 => format!("show list {window:?} {side:?} → {:?}", ws.show_list(window, side)),
-        17 => format!("hide list {window:?} → {:?}", ws.hide_list(window)),
-        0 | 1 | 2 => {
+        16 => Op::ShowList(window, if rng.below(2) == 0 { ListEdge::Left } else { ListEdge::Right }),
+        17 => Op::HideList(window),
+        0..=2 => {
             *next_session += 1;
-            let place = random_place(ws, rng);
-            let r = ws.open(SessionId(*next_session), place);
-            format!("open {next_session} {place:?} → {r:?}")
+            Op::Open(SessionId(*next_session), random_place(ws, rng))
         }
-        3 => {
-            // An already shown session is refused.
-            let session = SessionId(rng.below(*next_session as usize + 1) as u64);
-            let place = random_place(ws, rng);
-            let r = ws.open(session, place);
-            if let Some(tab) = ws.tab_of(session) {
-                assert!(r.is_ok() || r == Err(Error::AlreadyShown(tab)));
-            }
-            format!("reopen {session:?} {place:?} → {r:?}")
-        }
-        4 | 5 | 6 => match rng.pick(&tabs) {
-            Some(tab) => {
-                let place = random_place(ws, rng);
-                let list = ws.tab(tab).is_some_and(|t| t.is_list());
-                let r = ws.move_tab(tab, place);
-                assert!(r.is_ok() || list && matches!(r, Err(Error::AlreadyShown(_))), "{r:?}");
-                assert!(ws.find_tab(tab).is_some(), "a moved tab is somewhere");
-                format!("move {tab:?} {place:?}")
-            }
-            None => "move nothing".into(),
-        },
-        7 => match rng.pick(&tabs) {
-            Some(tab) => format!("close {tab:?} → {:?}", ws.close_tab(tab)),
-            None => "close nothing".into(),
-        },
-        8 => {
-            let session = SessionId(rng.below(*next_session as usize + 1) as u64);
-            format!("exit {session:?} → {:?}", ws.remove_session(session))
-        }
-        9 => format!("cycle {window:?} → {:?}", ws.cycle(window, if rng.below(2) == 0 { 1 } else { -1 })),
-        10 => format!("shift {window:?} → {:?}", ws.shift(window, if rng.below(2) == 0 { 1 } else { -1 })),
-        11 => format!("focus {window:?} {side:?} → {:?}", ws.focus(window, side)),
-        12 => format!("to pane {window:?} {side:?} → {:?}", ws.move_to_pane(window, side)),
-        13 => format!("detach {window:?} → {:?}", ws.detach(window, None)),
-        14 => {
-            let r = ws.close_window(window);
-            assert_eq!(r.is_err(), windows.len() == 1);
-            format!("close window {window:?} → {r:?}")
-        }
+        3 => Op::Reopen(SessionId(rng.below(*next_session as usize + 1) as u64), random_place(ws, rng)),
+        4..=6 => rng.pick(&tabs).map_or(Op::Nothing, |tab| Op::Move(tab, random_place(ws, rng))),
+        7 => rng.pick(&tabs).map_or(Op::Nothing, Op::Close),
+        8 => Op::Exit(SessionId(rng.below(*next_session as usize + 1) as u64)),
+        9 => Op::Cycle(window, delta),
+        10 => Op::Shift(window, delta),
+        11 => Op::Focus(window, side),
+        12 => Op::ToPane(window, side),
+        13 => Op::Detach(window),
+        14 => Op::CloseWindow(window),
         _ => {
             let splits: Vec<_> = ws
                 .windows()
@@ -517,40 +704,117 @@ fn step(ws: &mut Workspace, rng: &mut Rng, next_session: &mut u64) -> String {
                 Some((split, n)) => {
                     let boundary = rng.below(n - 1);
                     let delta = (rng.below(200) as f32 - 100.0) / 100.0;
-                    format!("resize {split:?} {boundary} {delta} → {:?}", ws.resize(split, boundary, delta, 0.05))
+                    Op::Resize { split, boundary, delta }
                 }
-                None => "resize nothing".into(),
+                None => Op::Nothing,
             }
         }
     }
 }
 
-fn collect_splits(node: &Node, out: &mut Vec<(molf_layout::SplitId, usize)>) {
+/// The smallest share `resize` leaves a side with, as it is asked for here.
+const MIN_SHARE: f32 = 0.05;
+
+/// Run `op`, checking what it promises beyond the invariants; the result, for
+/// the log.
+fn run(ws: &mut Workspace, op: Op) -> String {
+    match op {
+        Op::Open(session, place) => format!("{:?}", ws.open(session, place)),
+        Op::Reopen(session, place) => {
+            let shown = ws.tab_of(session);
+            let r = ws.open(session, place);
+            if let Some(tab) = shown {
+                assert_eq!(r, Err(Error::AlreadyShown(tab)), "a shown session is refused");
+            }
+            format!("{r:?}")
+        }
+        Op::Move(tab, place) => {
+            let list = ws.tab(tab).is_some_and(|t| t.is_list());
+            let r = ws.move_tab(tab, place);
+            assert!(r.is_ok() || list && matches!(r, Err(Error::AlreadyShown(_))), "{r:?}");
+            assert!(ws.find_tab(tab).is_some(), "a moved tab is somewhere");
+            format!("{r:?}")
+        }
+        Op::Close(tab) => format!("{:?}", ws.close_tab(tab)),
+        Op::Exit(session) => format!("{:?}", ws.remove_session(session)),
+        Op::Cycle(window, delta) => format!("{:?}", ws.cycle(window, delta)),
+        Op::Shift(window, delta) => format!("{:?}", ws.shift(window, delta)),
+        Op::Focus(window, side) => format!("{:?}", ws.focus(window, side)),
+        Op::ToPane(window, side) => format!("{:?}", ws.move_to_pane(window, side)),
+        Op::Detach(window) => format!("{:?}", ws.detach(window, None)),
+        Op::CloseWindow(window) => {
+            let last = ws.windows().len() == 1;
+            let r = ws.close_window(window);
+            assert_eq!(r.is_err(), last, "only the last window is refused");
+            format!("{r:?}")
+        }
+        Op::Resize { split, boundary, delta } => {
+            let shares = |ws: &Workspace| {
+                let s = ws.windows().iter().find_map(|w| w.root().split(split)).expect("picked from the tree");
+                (s.children[boundary].ratio, s.children[boundary + 1].ratio)
+            };
+            let (a, b) = shares(ws);
+            let r = ws.resize(split, boundary, delta, MIN_SHARE);
+            let (a2, b2) = shares(ws);
+            // Neither side goes below the minimum, or below half of the two
+            // when they are narrower than two minimums together.
+            let floor = MIN_SHARE.min((a + b) / 2.0) - 1e-5;
+            assert!(a2 > 0.0 && b2 > 0.0 && a2 >= floor && b2 >= floor, "{a} {b} → {a2} {b2}");
+            assert!((a + b - a2 - b2).abs() < 1e-5, "the two keep their sum");
+            format!("{r:?}")
+        }
+        Op::ShowList(window, edge) => format!("{:?}", ws.show_list(window, edge)),
+        Op::HideList(window) => format!("{:?}", ws.hide_list(window)),
+        Op::Nothing => String::new(),
+    }
+}
+
+fn collect_splits(node: &Node, out: &mut Vec<(SplitId, usize)>) {
     if let Node::Split(s) = node {
         out.push((s.id, s.children.len()));
         s.children.iter().for_each(|c| collect_splits(&c.node, out));
     }
 }
 
+/// One seed's sequence; every operation is written to `log` before it runs.
+fn random_sequence(seed: u64, log: &mut Vec<String>) {
+    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut ws = Workspace::new();
+    let mut next_session = 0;
+    for _ in 0..300 {
+        let op = random_op(&ws, &mut rng, &mut next_session);
+        log.push(format!("{op:?}"));
+        let before = ws.clone();
+        let result = run(&mut ws, op);
+        log.last_mut().expect("just pushed").push_str(&format!(" → {result}"));
+        if let Err(broken) = ws.check() {
+            panic!("{broken}\n{ws:#?}");
+        }
+        if ws.revision() == before.revision() {
+            assert_eq!(ws.windows(), before.windows(), "a change the revision did not count");
+        }
+    }
+    // Whatever the sequence, the file round trip is exact and restorable.
+    let json = serde_json::to_string(&ws).unwrap();
+    let back: Workspace = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, ws, "the file round trip is exact");
+    let sessions = ws.sessions();
+    back.restore(|s| sessions.contains(&s)).check().unwrap();
+}
+
 #[test]
 fn random_sequences_keep_the_invariants() {
     for seed in 1..=400u64 {
-        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-        let mut ws = Workspace::new();
-        let mut next_session = 0;
         let mut log = Vec::new();
-        for _ in 0..300 {
-            log.push(step(&mut ws, &mut rng, &mut next_session));
-            if let Err(broken) = ws.check() {
-                let tail = log.iter().rev().take(8).rev().cloned().collect::<Vec<_>>().join("\n  ");
-                panic!("seed {seed}: {broken}\n  {tail}\n{ws:#?}");
-            }
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| random_sequence(seed, &mut log)));
+        if let Err(panic) = outcome {
+            let message = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            panic!("seed {seed}: {message}\nthe whole sequence:\n  {}", log.join("\n  "));
         }
-        // Whatever the sequence, the file round trip is exact and restorable.
-        let json = serde_json::to_string(&ws).unwrap();
-        let back: Workspace = serde_json::from_str(&json).unwrap();
-        let sessions = ws.sessions();
-        back.restore(|s| sessions.contains(&s)).unwrap_or_else(|e| panic!("seed {seed}: restore: {e}"));
     }
 }
 
@@ -561,10 +825,10 @@ fn the_list_takes_an_edge_as_wide_as_it_was_and_a_window_has_one() {
     let (mut ws, _) = with_tabs(2);
     let w = first_window(&ws);
     let active = ws.windows()[0].active_group();
-    let list = ws.show_list(w, Side::Left).unwrap();
+    let list = ws.show_list(w, ListEdge::Left).unwrap();
     ws.check().unwrap();
     assert_eq!(ws.windows()[0].active_group(), active, "showing the list does not move the keyboard");
-    assert_eq!(ws.show_list(w, Side::Right), Ok(list), "shown already: the same tab");
+    assert_eq!(ws.show_list(w, ListEdge::Right), Ok(list), "shown already: the same tab");
     let Node::Split(split) = ws.windows()[0].root() else { panic!("the list stands beside the layout") };
     assert_eq!(split.axis, Axis::Horizontal);
     assert!((split.children[0].ratio - molf_layout::LIST_SHARE).abs() < 1e-4);
@@ -574,7 +838,7 @@ fn the_list_takes_an_edge_as_wide_as_it_was_and_a_window_has_one() {
     ws.close_tab(list).unwrap();
     ws.check().unwrap();
     assert!(ws.windows()[0].list_tab().is_none());
-    ws.show_list(w, Side::Left).unwrap();
+    ws.show_list(w, ListEdge::Left).unwrap();
     let Node::Split(split) = ws.windows()[0].root() else { panic!() };
     assert!((split.children[0].ratio - (molf_layout::LIST_SHARE + 0.1)).abs() < 1e-3);
 }
@@ -583,7 +847,7 @@ fn the_list_takes_an_edge_as_wide_as_it_was_and_a_window_has_one() {
 fn a_terminal_opened_here_goes_beside_a_group_of_only_the_list() {
     let mut ws = Workspace::new();
     let w = first_window(&ws);
-    let list = ws.show_list(w, Side::Left).unwrap();
+    let list = ws.show_list(w, ListEdge::Left).unwrap();
     assert_eq!(ws.windows().len(), 1, "an empty window: the list fills it");
     let tab = ws.open(s(1), Place::Window(w)).unwrap();
     ws.check().unwrap();
@@ -600,14 +864,14 @@ fn a_terminal_opened_here_goes_beside_a_group_of_only_the_list() {
 fn the_list_goes_where_a_tab_goes_and_a_window_goes_with_its_last_terminal() {
     let (mut ws, tabs) = with_tabs(2);
     let w = first_window(&ws);
-    let list = ws.show_list(w, Side::Left).unwrap();
+    let list = ws.show_list(w, ListEdge::Left).unwrap();
     // The list in a window of its own; the terminals stay.
     ws.move_tab(list, Place::NewWindow { bounds: None }).unwrap();
     ws.check().unwrap();
     assert_eq!(ws.windows().len(), 2);
     let list_window = ws.find_tab(list).unwrap().0;
     // Another list cannot join it there: one per window.
-    let second = ws.show_list(w, Side::Left).unwrap();
+    let second = ws.show_list(w, ListEdge::Left).unwrap();
     assert_eq!(ws.move_tab(second, Place::Window(list_window)), Err(Error::AlreadyShown(list)));
     // The first window loses its last terminal: it closes, list and all
     // (W25 in the archive); the window made for the list alone stays.
@@ -626,7 +890,7 @@ fn the_list_goes_where_a_tab_goes_and_a_window_goes_with_its_last_terminal() {
 fn the_first_terminal_beside_a_lone_list_leaves_it_its_width() {
     let mut ws = Workspace::new();
     let w = first_window(&ws);
-    ws.show_list(w, Side::Left).unwrap();
+    ws.show_list(w, ListEdge::Left).unwrap();
     ws.open(s(1), Place::Window(w)).unwrap();
     ws.check().unwrap();
     let Node::Split(split) = ws.windows()[0].root() else { panic!() };
@@ -663,7 +927,7 @@ fn a_lone_terminal_goes_back_where_it_came_from_or_to_the_oldest_window() {
 fn a_window_carried_away_by_its_only_terminal_takes_its_list() {
     let (mut ws, tabs) = with_tabs(1);
     let first = first_window(&ws);
-    let list = ws.show_list(first, Side::Right).unwrap();
+    let list = ws.show_list(first, ListEdge::Right).unwrap();
     ws.move_tab(tabs[0], Place::NewWindow { bounds: None }).unwrap();
     ws.check().unwrap();
     assert_eq!(ws.windows().len(), 1, "the window moved");

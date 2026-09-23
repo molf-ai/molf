@@ -18,49 +18,27 @@
 //! config means one missing comma resets the font, the theme and the keys at
 //! once. Here the last valid configuration stays until the file parses again.
 
-pub mod atomic;
 pub mod daemon;
 pub mod document;
-pub mod edit;
-pub mod file;
+mod edit;
+mod file;
 pub mod gui;
-pub mod load;
-pub mod paths;
+mod load;
+pub mod problem;
 pub mod schema;
-pub mod store;
+mod store;
 mod tree;
+pub mod values;
 #[cfg(feature = "watch")]
 pub mod watch;
 
 pub use daemon::DaemonSettings;
-pub use document::{Document, Rule};
-pub use edit::{Edit, EditError};
-pub use file::{Content, ReplaceError, revision_of};
+pub use document::Document;
+pub use edit::Edit;
+pub use file::{Content, Revision};
 pub use gui::GuiSettings;
-pub use load::{Problem, ProblemKind, Snapshot, Source};
-pub use paths::Dirs;
-pub use store::{ApplyError, Store};
+pub use load::{Snapshot, Source};
+pub use problem::{Place, Problem, ProblemKind};
+pub use store::{ApplyError, EditJob, Store, Written};
 #[cfg(feature = "watch")]
 pub use watch::Watch;
-
-/// Which platform's defaults and paths apply. A value rather than `cfg!`, so
-/// both sets are loaded and tested on one machine — otherwise the macOS half
-/// is only ever exercised on macOS, which is how it rots. Windows, if it ever
-/// appears, shares the Linux keymap (K8) and gets its own paths then.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Platform {
-    Linux,
-    MacOs,
-}
-
-impl Platform {
-    pub const ALL: [Platform; 2] = [Platform::Linux, Platform::MacOs];
-
-    pub fn current() -> Self {
-        if cfg!(target_os = "macos") {
-            Platform::MacOs
-        } else {
-            Platform::Linux
-        }
-    }
-}

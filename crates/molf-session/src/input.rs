@@ -12,7 +12,7 @@ use std::{
     collections::VecDeque,
     fs::File,
     io::Write,
-    sync::{Arc, Condvar, Mutex},
+    sync::{Condvar, Mutex},
 };
 
 use ghostty_vt::{MouseAction, MouseEvent};
@@ -182,25 +182,21 @@ impl InputQueue {
     }
 }
 
-/// The one thread that writes to the pty, in the order things were queued.
+/// The body of the one thread that writes to the pty, in the order things
+/// were queued; it returns when the queue is closed or the pty is gone.
 ///
 /// It may sit in `write` for as long as the program does not read. A kill
 /// ends that the ordinary way: the program dies, the slave side closes and
 /// the write fails. A program that survives its SIGHUP keeps this thread and
 /// the pty alive with it, the same as it keeps the reader.
-pub(crate) fn spawn_writer(name: String, mut master: File, queue: Arc<InputQueue>) {
-    std::thread::Builder::new()
-        .name(name)
-        .spawn(move || {
-            while let Some(item) = queue.next() {
-                let result = master.write_all(&item);
-                queue.written(item.len());
-                if result.is_err() {
-                    // EIO: nothing is on the other side any more.
-                    queue.close();
-                    break;
-                }
-            }
-        })
-        .expect("pty writer thread");
+pub(crate) fn write_queued(queue: &InputQueue, mut master: File) {
+    while let Some(item) = queue.next() {
+        let result = master.write_all(&item);
+        queue.written(item.len());
+        if result.is_err() {
+            // EIO: nothing is on the other side any more.
+            queue.close();
+            break;
+        }
+    }
 }

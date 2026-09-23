@@ -14,13 +14,17 @@
 //! the first two at the engine's mutex, held for one operation at a time.
 
 use std::{
-    ffi::CString,
+    ffi::OsString,
     fs::File,
-    io::Read,
-    os::fd::{AsRawFd, FromRawFd},
+    io::{self, Read},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::{ffi::OsStringExt, process::CommandExt},
+    },
     path::PathBuf,
+    process::Command,
     sync::{
-        Arc, Mutex,
+        Arc, LazyLock, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -28,13 +32,10 @@ use std::{
 
 mod input;
 
-pub use ghostty_vt::{
-    CursorShape, Direction as SearchDirection, Frame, Pos, Rgb, Scroll, Scrollbar, SearchMatch as Match, Span,
-    attrs,
-};
-use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
+pub use ghostty_vt::{Cells, CursorShape, Direction, Frame, Pos, Rgb, Scroll, Scrollbar, SearchMatch, Span, attrs};
+use ghostty_vt::{Hooks, KeyEvent, NOMINAL_CELL_PIXELS, Renderer, SearchAnchor, Term};
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
-use input::{InputQueue, spawn_writer};
+use input::{InputQueue, write_queued};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(pub u64);
@@ -52,7 +53,18 @@ pub enum Event {
     /// The program turned mouse reporting on or off: from here on the mouse
     /// belongs to it, or to the window again (T5, T19).
     Modes { mouse: bool },
-    Exited(i32),
+    Exited(Exit),
+}
+
+/// How the program ended. Kept apart rather than folded into one number the
+/// way a shell does (`128 + n`): exit 130 and death by SIGINT are different
+/// facts, and "the kernel told us nothing" is not a code at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    Code(i32),
+    Signal(i32),
+    /// The status could not be read: somebody else reaped the child.
+    Unknown,
 }
 
 pub type Listener = Arc<dyn Fn(SessionId, Event) + Send + Sync>;
@@ -132,32 +144,153 @@ pub struct Foreground {
     pub cwd: Option<PathBuf>,
 }
 
+/// Columns and rows of a terminal. Never smaller than two by one: the engine
+/// refuses a zero, and one column leaves no room for a wide character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+impl Size {
+    pub fn new(cols: u16, rows: u16) -> Self {
+        Self { cols: cols.max(2), rows: rows.max(1) }
+    }
+
+    /// What the program reads with TIOCGWINSZ. The pixel fields are the
+    /// engine's nominal cell (see [`NOMINAL_CELL_PIXELS`]), computed wide:
+    /// 8 × 8192 columns does not fit a u16.
+    fn winsize(self) -> libc::winsize {
+        let (width, height) = NOMINAL_CELL_PIXELS;
+        let pixels = |cells: u16, per_cell: u32| u16::try_from(u32::from(cells) * per_cell).unwrap_or(u16::MAX);
+        libc::winsize {
+            ws_row: self.rows,
+            ws_col: self.cols,
+            ws_xpixel: pixels(self.cols, width),
+            ws_ypixel: pixels(self.rows, height),
+        }
+    }
+}
+
 pub struct Session {
     pub id: SessionId,
-    pub launch: Launch,
-    pub started: Instant,
-    term: Arc<Mutex<Term>>,
+    /// Everything the reader and writer threads touch too.
+    shared: Arc<Shared>,
     /// Consumes the engine's dirty flags on update, so there is exactly one
     /// per terminal — it lives with the terminal, not with a view.
     renderer: Mutex<Renderer>,
     master: File,
-    /// Everything bound for the pty goes through here; see `input`.
-    input: Arc<InputQueue>,
-    listener: Listener,
     child: libc::pid_t,
-    size: Mutex<(u16, u16)>,
-    meta: Arc<Mutex<Meta>>,
+    size: Mutex<Size>,
+    /// Where the program was started: the answer of last resort to "where is
+    /// it now".
+    start_cwd: PathBuf,
     /// Where a search stands, so that "next" has something to be next to.
     search: Mutex<Option<SearchState>>,
-    exit: Arc<Mutex<Option<i32>>>,
+}
+
+/// The part of a session its threads share.
+struct Shared {
+    id: SessionId,
+    listener: Listener,
+    term: Mutex<Term>,
+    /// Everything bound for the pty goes through here; see `input`.
+    input: InputQueue,
+    /// Title and working directory; `bytes` lives apart, in an atomic, so the
+    /// reader never takes a lock to count.
+    meta: Mutex<Meta>,
+    bytes: AtomicU64,
+    /// What the engine's hooks reported during the current `feed`. The hooks
+    /// run inside a C callback with the terminal lock held; a listener called
+    /// from there could panic across the FFI boundary (an abort), call back
+    /// into the session (a deadlock) or take a lock of its own under ours (an
+    /// ordering the daemon would have to know about). So the hooks only
+    /// queue, and the reader delivers once the lock is released.
+    reported: Mutex<Vec<Reported>>,
+    exit: Mutex<Option<Exit>>,
+    started: Instant,
     /// Milliseconds since `started`; an atomic so the reader thread never
     /// contends with the interface for it.
-    last_output_ms: Arc<AtomicU64>,
+    last_output_ms: AtomicU64,
     /// Set by `kill`: whoever kills a session no longer wants to hear from
     /// it, and the reader thread must not wake anyone on its way out. GPUI's
     /// test scheduler treats a wake-up from a foreign thread as a failure,
     /// and that is how this was found.
-    silenced: Arc<AtomicBool>,
+    silenced: AtomicBool,
+}
+
+/// What a hook saw, still raw.
+enum Reported {
+    Title(String),
+    Pwd(Vec<u8>),
+    Bell,
+    Notification { title: String, body: String },
+}
+
+impl Shared {
+    /// The one way out for events: nothing reaches the listener after a kill.
+    fn emit(&self, event: Event) {
+        if !self.silenced.load(Ordering::SeqCst) {
+            (self.listener)(self.id, event);
+        }
+    }
+
+    /// Deliver what the hooks queued. Called without the terminal lock.
+    fn deliver_reported(&self) {
+        let reported = std::mem::take(&mut *self.reported.lock().unwrap());
+        for item in reported {
+            let event = match item {
+                Reported::Title(title) => {
+                    self.meta.lock().unwrap().title = title.clone();
+                    Event::Title(title)
+                }
+                Reported::Pwd(raw) => {
+                    let path = decode_pwd(&raw);
+                    self.meta.lock().unwrap().pwd = path.clone();
+                    Event::Pwd(path)
+                }
+                Reported::Bell => Event::Bell,
+                Reported::Notification { title, body } => Event::Notification { title, body },
+            };
+            self.emit(event);
+        }
+    }
+
+    /// Wait for the child without reaping it, then reap it under the lock
+    /// `kill` signals under: between a reap and the note of it, the pid is
+    /// free for the system to hand to a stranger.
+    fn reap(&self, child: libc::pid_t) -> Exit {
+        loop {
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let rc = unsafe { libc::waitid(libc::P_PID, child as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
+            if rc == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                break;
+            }
+        }
+        let mut exit = self.exit.lock().unwrap();
+        // WNOHANG: after the wait above the child is a zombie and this
+        // returns at once; if the wait failed — the child is not ours to
+        // wait for — this must not block with the lock held either.
+        let code = loop {
+            let mut status: libc::c_int = 0;
+            let rc = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
+            if rc == child {
+                break if libc::WIFEXITED(status) {
+                    Exit::Code(libc::WEXITSTATUS(status))
+                } else if libc::WIFSIGNALED(status) {
+                    Exit::Signal(libc::WTERMSIG(status))
+                } else {
+                    Exit::Unknown
+                };
+            }
+            if rc < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            break Exit::Unknown;
+        };
+        *exit = Some(code);
+        code
+    }
 }
 
 struct SearchState {
@@ -176,11 +309,16 @@ pub enum ReadError {
     OutOfRange,
 }
 
-struct EngineHooks {
-    id: SessionId,
-    listener: Listener,
-    input: Arc<InputQueue>,
-    meta: Arc<Mutex<Meta>>,
+/// The engine's callbacks. They hold the session weakly because the engine,
+/// and so the hooks, live inside it.
+struct EngineHooks(Weak<Shared>);
+
+impl EngineHooks {
+    fn report(&self, item: Reported) {
+        if let Some(shared) = self.0.upgrade() {
+            shared.reported.lock().unwrap().push(item);
+        }
+    }
 }
 
 impl Hooks for EngineHooks {
@@ -190,29 +328,25 @@ impl Hooks for EngineHooks {
         // to us, is a deadlock with every other user of the lock in it. A
         // reply that does not fit in the queue is dropped; its program has
         // thirty-two megabytes of unread input and is not waiting for it.
-        let _ = self.input.push(bytes.to_vec());
+        if let Some(shared) = self.0.upgrade() {
+            let _ = shared.input.push(bytes.to_vec());
+        }
     }
 
     fn title_changed(&self, title: &str) {
-        self.meta.lock().unwrap().title = title.to_string();
-        (self.listener)(self.id, Event::Title(title.to_string()));
+        self.report(Reported::Title(title.to_string()));
     }
 
-    fn pwd_changed(&self, pwd: &str) {
-        let path = decode_pwd(pwd);
-        self.meta.lock().unwrap().pwd = path.clone();
-        (self.listener)(self.id, Event::Pwd(path));
+    fn pwd_changed(&self, pwd: &[u8]) {
+        self.report(Reported::Pwd(pwd.to_vec()));
     }
 
     fn bell(&self) {
-        (self.listener)(self.id, Event::Bell);
+        self.report(Reported::Bell);
     }
 
     fn notification(&self, title: &str, body: &str) {
-        (self.listener)(
-            self.id,
-            Event::Notification { title: title.to_string(), body: body.to_string() },
-        );
+        self.report(Reported::Notification { title: title.to_string(), body: body.to_string() });
     }
 }
 
@@ -223,134 +357,109 @@ impl Hooks for EngineHooks {
 /// `scheme://host/path` is read the same way; the host is dropped: a
 /// directory on another machine is not one we can open, and every
 /// integration in the wild sends the local hostname.
-pub fn decode_pwd(raw: &str) -> Option<PathBuf> {
+///
+/// Bytes throughout: a directory name need not be UTF-8, and neither is
+/// what a program sends obliged to be well formed.
+pub fn decode_pwd(raw: &[u8]) -> Option<PathBuf> {
     if raw.is_empty() {
         return None;
     }
-    let path = match raw.split_once("://") {
-        Some((scheme, rest)) if !scheme.is_empty() && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')) => {
-            let slash = rest.find('/')?;
+    let path = match uri_rest(raw) {
+        Some(rest) => {
+            let slash = rest.iter().position(|&b| b == b'/')?;
             percent_decode(&rest[slash..])
         }
-        _ => raw.to_string(),
+        None => raw.to_vec(),
     };
-    Some(PathBuf::from(path))
+    Some(PathBuf::from(OsString::from_vec(path)))
 }
 
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
+/// What follows `scheme://`, if `raw` starts with one.
+fn uri_rest(raw: &[u8]) -> Option<&[u8]> {
+    let at = raw.windows(3).position(|window| window == b"://")?;
+    let scheme = &raw[..at];
+    let valid = !scheme.is_empty() && scheme.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+    valid.then(|| &raw[at + 3..])
+}
+
+/// `%XX` becomes the byte it names; a `%` not followed by two hex digits
+/// stays as it is.
+fn percent_decode(text: &[u8]) -> Vec<u8> {
+    let hex = |at: usize| text.get(at).and_then(|&b| (b as char).to_digit(16));
+    let mut out = Vec::with_capacity(text.len());
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(value) = u8::from_str_radix(&text[i + 1..i + 3], 16) {
-                out.push(value);
-                i += 3;
-                continue;
-            }
+    while i < text.len() {
+        if text[i] == b'%'
+            && let (Some(high), Some(low)) = (hex(i + 1), hex(i + 2))
+        {
+            out.push((high * 16 + low) as u8);
+            i += 3;
+            continue;
         }
-        out.push(bytes[i]);
+        out.push(text[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
+/// Read once: the reader would otherwise look the variable up on every read.
+static TRACE_PTY: LazyLock<bool> = LazyLock::new(|| std::env::var_os("MOLF_TRACE_PTY").is_some());
+
 impl Session {
-    pub fn spawn(id: SessionId, launch: Launch, listener: Listener) -> std::io::Result<Self> {
-        let (cols, rows) = (launch.cols.max(2), launch.rows.max(1));
-        let mut term = Term::new(cols, rows, launch.scrollback);
+    /// Start the program on a new pty. An error means there is no program:
+    /// it could not be found or executed, or its folder could not be
+    /// entered — the child's own failure comes back here, not as an exit.
+    pub fn spawn(id: SessionId, launch: Launch, listener: Listener) -> io::Result<Self> {
+        let size = Size::new(launch.cols, launch.rows);
+        let mut term = Term::new(size.cols, size.rows, launch.scrollback);
         if let Some((fg, bg)) = launch.colors {
             term.set_default_colors(fg, bg);
         }
         if let Some(palette) = launch.palette {
             term.set_palette(palette);
         }
-        term.resize(cols, rows);
+        term.resize(size.cols, size.rows);
 
-        let mut master_fd: libc::c_int = -1;
-        let mut size = winsize(cols, rows);
-        let program = CString::new(launch.program.as_str())?;
-        let mut argv: Vec<CString> = vec![program.clone()];
-        for arg in &launch.args {
-            argv.push(CString::new(arg.as_str())?);
-        }
-        let mut env: Vec<(CString, CString)> = Vec::new();
-        for (key, value) in default_env(id).iter().chain(launch.env.iter()) {
-            env.push((CString::new(key.as_str())?, CString::new(value.as_str())?));
-        }
-        let cwd = CString::new(launch.cwd.to_string_lossy().as_bytes())?;
-
-        let pid = unsafe { fork_terminal(&mut master_fd, &mut size) };
-        if pid < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        if pid == 0 {
-            // Child. Only what is safe after fork in a threaded process.
-            unsafe {
-                libc::chdir(cwd.as_ptr());
-                for (key, value) in &env {
-                    libc::setenv(key.as_ptr(), value.as_ptr(), 1);
-                }
-                let mut ptrs: Vec<*const libc::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
-                ptrs.push(std::ptr::null());
-                libc::execvp(program.as_ptr(), ptrs.as_ptr());
-                libc::_exit(127);
+        let (master, slave) = open_terminal(size)?;
+        // Everything that can fail is done before the child exists: after,
+        // an early return would leave it running with nobody to wait for it.
+        let for_writer = master.try_clone()?;
+        let for_reader = master.try_clone()?;
+        let child = start(id, &launch, slave)?;
+        let shared = Arc::new_cyclic(|weak| {
+            term.set_hooks(Box::new(EngineHooks(weak.clone())));
+            Shared {
+                id,
+                listener,
+                term: Mutex::new(term),
+                input: InputQueue::default(),
+                meta: Mutex::new(Meta::default()),
+                bytes: AtomicU64::new(0),
+                reported: Mutex::new(Vec::new()),
+                exit: Mutex::new(None),
+                started: Instant::now(),
+                last_output_ms: AtomicU64::new(0),
+                silenced: AtomicBool::new(false),
             }
-        }
-
-        let master = unsafe { File::from_raw_fd(master_fd) };
-        let meta = Arc::new(Mutex::new(Meta::default()));
-        let input = Arc::new(InputQueue::default());
-        spawn_writer(format!("pty-in-{}", id.0), master.try_clone()?, input.clone());
-        term.set_hooks(Box::new(EngineHooks {
-            id,
-            listener: listener.clone(),
-            input: input.clone(),
-            meta: meta.clone(),
-        }));
-        let term = Arc::new(Mutex::new(term));
-
-        let started = Instant::now();
-        let exit = Arc::new(Mutex::new(None));
-        let last_output_ms = Arc::new(AtomicU64::new(0));
-        let silenced = Arc::new(AtomicBool::new(false));
-        spawn_reader(Reader {
-            id,
-            master: master.try_clone()?,
-            child: pid,
-            term: term.clone(),
-            meta: meta.clone(),
-            input: input.clone(),
-            exit: exit.clone(),
-            last_output_ms: last_output_ms.clone(),
-            started,
-            listener: listener.clone(),
-            silenced: silenced.clone(),
         });
+        spawn_threads(&shared, for_writer, for_reader, child);
 
         Ok(Self {
             id,
-            launch,
-            started,
-            term,
+            shared,
             renderer: Mutex::new(Renderer::new()),
             master,
-            input,
-            listener,
-            child: pid,
-            size: Mutex::new((cols, rows)),
-            meta,
+            child,
+            size: Mutex::new(size),
+            start_cwd: launch.cwd,
             search: Mutex::new(None),
-            exit,
-            last_output_ms,
-            silenced,
         })
     }
 
     /// Bytes for the program exactly as given, for a caller that has already
     /// decided what they are. Like every way in, it queues and returns.
     pub fn write(&self, bytes: &[u8]) -> Result<(), InputError> {
-        self.input.push(bytes.to_vec())
+        self.shared.input.push(bytes.to_vec())
     }
 
     /// A key. The engine turns it into bytes by the modes the program set;
@@ -397,9 +506,9 @@ impl Session {
     /// harmless.
     fn send(&self, follow: bool, encode: impl FnOnce(&mut Term) -> Vec<u8>) -> Result<(), InputError> {
         let moved = {
-            let mut term = self.term.lock().unwrap();
+            let mut term = self.shared.term.lock().unwrap();
             let bytes = encode(&mut term);
-            self.input.push(bytes)?;
+            self.shared.input.push(bytes)?;
             let away = follow && !term.scrollbar().at_bottom();
             if away {
                 term.scroll(Scroll::Bottom);
@@ -408,21 +517,21 @@ impl Session {
         };
         // The picture changed although the program printed nothing, and the
         // caller, who only pressed a key, has no reason to suspect it.
-        if moved && !self.silenced.load(Ordering::SeqCst) {
-            (self.listener)(self.id, Event::Output);
+        if moved {
+            self.shared.emit(Event::Output);
         }
         Ok(())
     }
 
     /// Bytes accepted and not yet taken by the pty.
     pub fn queued_input_bytes(&self) -> usize {
-        self.input.queued_bytes()
+        self.shared.input.queued_bytes()
     }
 
     /// True while the program has a mouse mode on. Changes arrive as
     /// [`Event::Modes`].
     pub fn mouse_reporting(&self) -> bool {
-        self.term.lock().unwrap().mouse_reporting()
+        self.shared.term.lock().unwrap().mouse_reporting()
     }
 
     /// The current screen, from the engine's render state. The terminal lock
@@ -436,7 +545,7 @@ impl Session {
     pub fn frame_snapshot(&self) -> (Frame, Scrollbar, u64) {
         let mut renderer = self.renderer.lock().unwrap();
         let (scrollbar, revision) = {
-            let term = self.term.lock().unwrap();
+            let term = self.shared.term.lock().unwrap();
             renderer.update(&term);
             (term.scrollbar(), term.history_revision())
         };
@@ -445,21 +554,20 @@ impl Session {
 
     /// Both halves of a resize: the grid reflows, the program is told (W2).
     pub fn resize(&self, cols: u16, rows: u16) {
-        let (cols, rows) = (cols.max(2), rows.max(1));
+        let new = Size::new(cols, rows);
         let mut size = self.size.lock().unwrap();
-        if *size == (cols, rows) {
+        if *size == new {
             return;
         }
-        *size = (cols, rows);
-        self.term.lock().unwrap().resize(cols, rows);
-        let ws = winsize(cols, rows);
+        *size = new;
+        self.shared.term.lock().unwrap().resize(new.cols, new.rows);
+        let ws = new.winsize();
         unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &ws) };
     }
 
-    pub fn size(&self) -> (u16, u16) {
+    pub fn size(&self) -> Size {
         *self.size.lock().unwrap()
     }
-
 
     /// Case-insensitive search through history and screen. The same query
     /// again moves on to the next match in `direction`; a changed query
@@ -468,8 +576,8 @@ impl Session {
     /// A hit moves the viewport to show it and comes back in viewport
     /// coordinates. As with [`scroll`](Self::scroll), asking for a new frame
     /// afterwards is the caller's part.
-    pub fn search(&self, query: &str, direction: SearchDirection) -> Option<Match> {
-        let mut term = self.term.lock().unwrap();
+    pub fn search(&self, query: &str, direction: Direction) -> Option<SearchMatch> {
+        let mut term = self.shared.term.lock().unwrap();
         let mut state = self.search.lock().unwrap();
         let revision = term.history_revision();
         let anchor = match state.as_ref().filter(|state| state.revision == revision) {
@@ -491,7 +599,7 @@ impl Session {
     /// The search is over: forget where it stood and go back to the bottom.
     pub fn search_close(&self) {
         *self.search.lock().unwrap() = None;
-        self.term.lock().unwrap().scroll(Scroll::Bottom);
+        self.shared.term.lock().unwrap().scroll(Scroll::Bottom);
     }
 
     /// Text between two cells, both inclusive, by absolute row — the row
@@ -502,7 +610,7 @@ impl Session {
     /// Row numbers age; [`read_text_at`](Self::read_text_at) is the form that
     /// notices.
     pub fn read_text(&self, start: impl Into<Pos>, end: impl Into<Pos>) -> Option<String> {
-        self.term.lock().unwrap().read_text(start.into(), end.into())
+        self.shared.term.lock().unwrap().read_text(start.into(), end.into())
     }
 
     /// [`read_text`](Self::read_text) for rows addressed at a known
@@ -516,7 +624,7 @@ impl Session {
         start: impl Into<Pos>,
         end: impl Into<Pos>,
     ) -> Result<String, ReadError> {
-        let term = self.term.lock().unwrap();
+        let term = self.shared.term.lock().unwrap();
         if term.history_revision() != revision {
             return Err(ReadError::Stale);
         }
@@ -528,7 +636,7 @@ impl Session {
     /// history evicted by new. Eviction is noticed per read from the pty and
     /// per page of the engine, not per line.
     pub fn history_revision(&self) -> u64 {
-        self.term.lock().unwrap().history_revision()
+        self.shared.term.lock().unwrap().history_revision()
     }
 
     /// Moves the viewport through history. The engine holds the position
@@ -539,43 +647,46 @@ impl Session {
     /// picture changed although the program printed nothing, and nothing here
     /// knows who is watching.
     pub fn scroll(&self, scroll: Scroll) {
-        self.term.lock().unwrap().scroll(scroll);
+        self.shared.term.lock().unwrap().scroll(scroll);
     }
 
     pub fn scrollbar(&self) -> Scrollbar {
-        self.term.lock().unwrap().scrollbar()
+        self.shared.term.lock().unwrap().scrollbar()
     }
 
     /// True when OSC 133 marks say the cursor sits at a shell prompt.
     pub fn at_prompt(&self) -> bool {
-        self.term.lock().unwrap().cursor_at_prompt()
+        self.shared.term.lock().unwrap().cursor_at_prompt()
     }
 
     /// The theme changed under a running program.
     pub fn set_colors(&self, fg: Rgb, bg: Rgb) {
-        self.term.lock().unwrap().set_default_colors(fg, bg);
+        self.shared.term.lock().unwrap().set_default_colors(fg, bg);
     }
 
     /// The sixteen ANSI colours of the theme (T12).
     pub fn set_palette(&self, palette: [Rgb; 16]) {
-        self.term.lock().unwrap().set_palette(palette);
+        self.shared.term.lock().unwrap().set_palette(palette);
     }
 
     pub fn meta(&self) -> Meta {
-        self.meta.lock().unwrap().clone()
+        let mut meta = self.shared.meta.lock().unwrap().clone();
+        meta.bytes = self.shared.bytes.load(Ordering::Relaxed);
+        meta
     }
 
-    pub fn exit_code(&self) -> Option<i32> {
-        *self.exit.lock().unwrap()
+    /// How the program ended; `None` while it runs.
+    pub fn exit(&self) -> Option<Exit> {
+        *self.shared.exit.lock().unwrap()
     }
 
     pub fn is_alive(&self) -> bool {
-        self.exit_code().is_none()
+        self.exit().is_none()
     }
 
     pub fn idle_for(&self) -> Duration {
-        let last = Duration::from_millis(self.last_output_ms.load(Ordering::Relaxed));
-        self.started.elapsed().saturating_sub(last)
+        let last = Duration::from_millis(self.shared.last_output_ms.load(Ordering::Relaxed));
+        self.shared.started.elapsed().saturating_sub(last)
     }
 
     /// Resolve the foreground group through the platform, so changing a shell's
@@ -597,10 +708,12 @@ impl Session {
         if let Some(cwd) = self.foreground().and_then(|fg| fg.cwd) {
             return cwd;
         }
-        self.launch.cwd.clone()
+        self.start_cwd.clone()
     }
 
-    /// End the program and stop listening to it: no event follows a kill.
+    /// End the program and stop listening to it: once this returns, no event
+    /// is delivered but one the reader was already in the middle of handing
+    /// over.
     ///
     /// What is signalled is what the kernel signals when a real terminal
     /// hangs up: the session leader's process group and the foreground
@@ -616,17 +729,16 @@ impl Session {
     /// is the promise DM5 does not make, and SIGKILL is never sent: a program
     /// that handles SIGHUP is given the time it takes.
     pub fn kill(&self) {
-        self.silenced.store(true, Ordering::SeqCst);
-        self.input.close();
+        self.shared.silenced.store(true, Ordering::SeqCst);
+        self.shared.input.close();
         // Held across the signals: the reader reaps the child under this
         // lock, so while it says "not exited" the pid is still the child's,
         // at worst a zombie, and cannot have become somebody else's.
-        let exit = self.exit.lock().unwrap();
+        let exit = self.shared.exit.lock().unwrap();
         if exit.is_some() {
             return;
         }
-        // `forkpty` made the child a session leader, so its pid names its
-        // group as well.
+        // The child called `setsid`, so its pid names its group as well.
         let mut groups = vec![self.child];
         let foreground = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
         if foreground > 1 && foreground != self.child {
@@ -643,9 +755,9 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        if self.is_alive() {
-            self.kill();
-        }
+        // A no-op for a program that has exited: `kill` checks under the
+        // lock the reaper writes under.
+        self.kill();
     }
 }
 
@@ -658,6 +770,48 @@ fn default_env(id: SessionId) -> Vec<(String, String)> {
         ("TERM_PROGRAM_VERSION".to_string(), env!("CARGO_PKG_VERSION").to_string()),
         ("MOLF_SESSION".to_string(), id.0.to_string()),
     ]
+}
+
+/// Start the program on the slave side of a pty, as the leader of a new
+/// session with the pty as its controlling terminal — what `login_tty` does,
+/// without doing it by hand after a raw `fork`.
+///
+/// `Command` is the point: between its fork and its exec it runs nothing
+/// that allocates or takes a lock, which is all a child of a threaded daemon
+/// may do; it resets SIGPIPE, which the Rust runtime ignores in the daemon,
+/// and the signal mask to their defaults, so that `yes | head -1` ends
+/// quietly as it does in any other terminal; and a program that cannot be
+/// executed or a folder that cannot be entered comes back as an error
+/// instead of a child that exits 127.
+fn start(id: SessionId, launch: &Launch, slave: File) -> io::Result<libc::pid_t> {
+    let mut command = Command::new(&launch.program);
+    command
+        .args(&launch.args)
+        .current_dir(&launch.cwd)
+        .envs(default_env(id))
+        .envs(launch.env.iter().map(|(key, value)| (key, value)))
+        .stdin(slave.try_clone()?)
+        .stdout(slave.try_clone()?)
+        .stderr(slave);
+    // SAFETY: setsid and ioctl are async-signal-safe, and nothing else runs
+    // here. Standard input is the slave by the time this closure runs.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = command.spawn()?;
+    // The pid is all we keep: the reader waits for it itself, under the lock
+    // `kill` signals under, which `Child::wait` would not know about. The
+    // parent's copies of the slave go with `command`: kept open, they would
+    // keep the reader from ever seeing the hangup.
+    Ok(child.id() as libc::pid_t)
 }
 
 #[cfg(target_os = "linux")]
@@ -689,141 +843,123 @@ fn foreground_process(pid: libc::pid_t) -> Option<Foreground> {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn foreground_process(_: libc::pid_t) -> Option<Foreground> { None }
 
-// forkpty opens the slave without CLOEXEC. Concurrent process launches can
-// inherit it and prevent the reader from ever observing the shell's hangup.
-#[cfg(target_os = "linux")]
-fn open_terminal(size: &libc::winsize) -> std::io::Result<(File, File)> {
-    let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
-    if master < 0 { return Err(std::io::Error::last_os_error()); }
-    let master = unsafe { File::from_raw_fd(master) };
-    if unsafe { libc::grantpt(master.as_raw_fd()) } < 0
-        || unsafe { libc::unlockpt(master.as_raw_fd()) } < 0
-    {
-        return Err(std::io::Error::last_os_error());
+/// A new pty pair, both ends close-on-exec. Nothing but the child may hold
+/// the slave: a copy inherited by any other process — a concurrent launch in
+/// this daemon — keeps the terminal open after the program's exit, and the
+/// reader never sees the hangup that ends the session.
+fn open_terminal(size: Size) -> io::Result<(File, File)> {
+    let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | MASTER_CLOEXEC) };
+    if master < 0 {
+        return Err(io::Error::last_os_error());
     }
-    // TIOCGPTPEER opens the slave atomically with CLOEXEC, without a shared
-    // ptsname buffer or a path lookup that could race with another mount.
-    let slave = unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCGPTPEER, libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
-    if slave < 0 { return Err(std::io::Error::last_os_error()); }
-    let slave = unsafe { File::from_raw_fd(slave) };
-    if unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, size) } < 0 {
-        return Err(std::io::Error::last_os_error());
+    let master = unsafe { File::from_raw_fd(master) };
+    #[cfg(not(target_os = "linux"))]
+    set_cloexec(&master)?;
+    if unsafe { libc::grantpt(master.as_raw_fd()) } < 0 || unsafe { libc::unlockpt(master.as_raw_fd()) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let slave = open_slave(&master)?;
+    if unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &size.winsize()) } < 0 {
+        return Err(io::Error::last_os_error());
     }
     Ok((master, slave))
 }
 
 #[cfg(target_os = "linux")]
-unsafe fn fork_terminal(master_fd: &mut libc::c_int, size: &mut libc::winsize) -> libc::pid_t {
-    use std::os::fd::IntoRawFd;
-    let (master, slave) = match open_terminal(size) {
-        Ok(pair) => pair,
-        Err(_) => return -1,
-    };
-    let pid = unsafe { libc::fork() };
-    if pid == 0 {
-        unsafe {
-            libc::close(master.into_raw_fd());
-            if libc::login_tty(slave.into_raw_fd()) < 0 { libc::_exit(127); }
-        }
-    } else if pid > 0 {
-        *master_fd = master.into_raw_fd();
-    }
-    pid
-}
+const MASTER_CLOEXEC: libc::c_int = libc::O_CLOEXEC;
+// Darwin's posix_openpt rejects O_CLOEXEC; the flag is set right after, and a
+// fork in between is the one window left.
+#[cfg(not(target_os = "linux"))]
+const MASTER_CLOEXEC: libc::c_int = 0;
 
 #[cfg(not(target_os = "linux"))]
-unsafe fn fork_terminal(master_fd: &mut libc::c_int, size: &mut libc::winsize) -> libc::pid_t {
-    unsafe { libc::forkpty(master_fd, std::ptr::null_mut(), std::ptr::null_mut(), size) }
+fn set_cloexec(file: &File) -> io::Result<()> {
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
-fn winsize(cols: u16, rows: u16) -> libc::winsize {
-    libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: cols * 8, ws_ypixel: rows * 16 }
+/// TIOCGPTPEER opens the slave atomically with CLOEXEC, without a shared
+/// ptsname buffer or a path lookup that could race with another mount.
+#[cfg(target_os = "linux")]
+fn open_slave(master: &File) -> io::Result<File> {
+    let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
+    let slave = unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCGPTPEER, flags) };
+    if slave < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { File::from_raw_fd(slave) })
 }
 
-struct Reader {
-    id: SessionId,
-    master: File,
-    child: libc::pid_t,
-    term: Arc<Mutex<Term>>,
-    meta: Arc<Mutex<Meta>>,
-    input: Arc<InputQueue>,
-    exit: Arc<Mutex<Option<i32>>>,
-    last_output_ms: Arc<AtomicU64>,
-    started: Instant,
-    listener: Listener,
-    silenced: Arc<AtomicBool>,
+/// By name, which Darwin hands out through TIOCPTYGNAME into a buffer of our
+/// own rather than through `ptsname`'s static one.
+#[cfg(not(target_os = "linux"))]
+fn open_slave(master: &File) -> io::Result<File> {
+    let mut name = [0 as libc::c_char; 128];
+    if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCPTYGNAME as _, name.as_mut_ptr()) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let slave = unsafe { libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+    if slave < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { File::from_raw_fd(slave) })
 }
 
-fn spawn_reader(reader: Reader) {
-    let Reader { id, mut master, child, term, meta, input, exit, last_output_ms, started, listener, silenced } = reader;
+/// The reader and the writer. Both hold the session's shared part; neither
+/// holds the `Session`, whose drop is what kills the program.
+fn spawn_threads(shared: &Arc<Shared>, writer_master: File, reader_master: File, child: libc::pid_t) {
+    let id = shared.id;
+    let writer = shared.clone();
+    std::thread::Builder::new()
+        .name(format!("pty-in-{}", id.0))
+        .spawn(move || write_queued(&writer.input, writer_master))
+        .expect("pty writer thread");
+
+    let reader = shared.clone();
     std::thread::Builder::new()
         .name(format!("pty-{}", id.0))
-        .spawn(move || {
-            let mut buf = vec![0u8; 65536];
-            let quiet = || silenced.load(Ordering::SeqCst);
-            let mut mouse = false;
-            loop {
-                match master.read(&mut buf) {
-                    // EIO on the master means the slave side is closed: the
-                    // program exited, and with it — it leads the session —
-                    // the kernel hung the terminal up under anything it left
-                    // behind holding it.
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        if std::env::var_os("MOLF_TRACE_PTY").is_some() {
-                            eprintln!("pty-{}: {} bytes: {:?}", id.0, n, String::from_utf8_lossy(&buf[..n.min(80)]));
-                        }
-                        let mouse_now = {
-                            let mut term = term.lock().unwrap();
-                            term.feed(&buf[..n]);
-                            term.mouse_reporting()
-                        };
-                        meta.lock().unwrap().bytes += n as u64;
-                        last_output_ms
-                            .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
-                        if !quiet() {
-                            // The engine has no callback for a mode change, so
-                            // the one mode the window acts on is compared
-                            // after every read.
-                            if mouse_now != mouse {
-                                listener(id, Event::Modes { mouse: mouse_now });
-                            }
-                            listener(id, Event::Output);
-                        }
-                        mouse = mouse_now;
-                    }
-                }
-            }
-            input.close();
-
-            // Wait without reaping, then reap under the lock `kill` signals
-            // under: between a reap and the note of it, the pid is free for
-            // the system to hand to a stranger.
-            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-            unsafe { libc::waitid(libc::P_PID, child as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
-            let code = {
-                let mut exit = exit.lock().unwrap();
-                let mut status: libc::c_int = 0;
-                let code = if unsafe { libc::waitpid(child, &mut status, 0) } == child {
-                    if libc::WIFEXITED(status) {
-                        libc::WEXITSTATUS(status)
-                    } else if libc::WIFSIGNALED(status) {
-                        128 + libc::WTERMSIG(status)
-                    } else {
-                        -1
-                    }
-                } else {
-                    -1
-                };
-                *exit = Some(code);
-                code
-            };
-            if !quiet() {
-                listener(id, Event::Output);
-                listener(id, Event::Exited(code));
-            }
-        })
+        .spawn(move || read_until_exit(&reader, reader_master, child))
         .expect("pty reader thread");
+}
+
+fn read_until_exit(shared: &Shared, mut master: File, child: libc::pid_t) {
+    let mut buf = vec![0u8; 65536];
+    let mut mouse = false;
+    loop {
+        let n = match master.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            // EIO on the master means the slave side is closed: the program
+            // exited, and with it — it leads the session — the kernel hung
+            // the terminal up under anything it left behind holding it.
+            Err(_) => break,
+        };
+        if *TRACE_PTY {
+            eprintln!("pty-{}: {} bytes: {:?}", shared.id.0, n, String::from_utf8_lossy(&buf[..n.min(80)]));
+        }
+        let mouse_now = {
+            let mut term = shared.term.lock().unwrap();
+            term.feed(&buf[..n]);
+            term.mouse_reporting()
+        };
+        shared.bytes.fetch_add(n as u64, Ordering::Relaxed);
+        shared.last_output_ms.store(shared.started.elapsed().as_millis() as u64, Ordering::Relaxed);
+        shared.deliver_reported();
+        // The engine has no callback for a mode change, so the one mode the
+        // window acts on is compared after every read.
+        if mouse_now != mouse {
+            shared.emit(Event::Modes { mouse: mouse_now });
+            mouse = mouse_now;
+        }
+        shared.emit(Event::Output);
+    }
+    shared.input.close();
+    let exit = shared.reap(child);
+    shared.emit(Event::Output);
+    shared.emit(Event::Exited(exit));
 }
 
 /// Plain text of a frame, for tests and for the accessibility tree.

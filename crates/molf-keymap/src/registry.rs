@@ -11,6 +11,7 @@
 //! English lives in the window's `.ftl`, and the catalogue gate checks that
 //! every key below has a message (`label_keys`).
 
+use molf_settings::problem::ArgumentError;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -30,6 +31,20 @@ pub struct CommandSpec {
     /// menu knows (a session, a project, a tab) and commands that only make
     /// sense from a key (moving a cursor in a list) are not offered there.
     pub palette: bool,
+    /// What must be there for the command to do anything. The palette shows
+    /// a command without it dimmed, with the reason.
+    pub requires: &'static [Need],
+}
+
+/// Something a command cannot run without, beyond its context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// A terminal in the window to act on.
+    Terminal,
+    /// A tab in the window to act on.
+    Tab,
+    /// A connection to the daemon: the command starts a shell.
+    Daemon,
 }
 
 /// The catalogue key of a command's name.
@@ -145,8 +160,6 @@ impl Argument for Direction {
     const TYPE: ArgType = ArgType::Choice(&["up", "down", "left", "right"]);
 }
 
-/// `appearance.mode` as a command argument.
-
 macro_rules! args {
     (()) => { Args::None };
     (($slot:ident : $kind:ty)) => { Args::Value(stringify!($slot), <$kind as Argument>::TYPE) };
@@ -200,13 +213,14 @@ macro_rules! action {
     };
 }
 
-/// `Name shape [in "Context"] [, hidden] => label;` — see the module docs.
+/// `Name shape [in "Context"] [needs [Need, …]] [, hidden] => label;` — see
+/// the module docs.
 macro_rules! commands {
     ($(
         $namespace:ident {
             $(
                 $(#[$meta:meta])*
-                $name:ident $shape:tt $(in $context:literal)? $(, $flag:ident)? => $label:tt;
+                $name:ident $shape:tt $(in $context:literal)? $(needs [$($need:ident),+])? $(, $flag:ident)? => $label:tt;
             )*
         }
     )*) => {
@@ -219,6 +233,7 @@ macro_rules! commands {
                     args: args!($shape),
                     context: context!($($context)?),
                     palette: palette!($($flag)?),
+                    requires: &[$($(Need::$need),+)?],
                 },
             )*)*
         ];
@@ -242,21 +257,21 @@ commands! {
     workspace {
         /// A new terminal in the active group, in the active tab's folder
         /// (S5).
-        NewTerminal () => "cmd-workspace-new-terminal";
+        NewTerminal () needs [Daemon] => "cmd-workspace-new-terminal";
         /// Hide the active tab: its session lives on in the list (W3).
-        CloseTab () => "cmd-workspace-close-tab";
+        CloseTab () needs [Tab] => "cmd-workspace-close-tab";
         CancelDrag () in "Dragging", hidden => "cmd-workspace-cancel-drag";
-        SplitRight () => "cmd-workspace-split-right";
-        SplitDown () => "cmd-workspace-split-down";
+        SplitRight () needs [Daemon] => "cmd-workspace-split-right";
+        SplitDown () needs [Daemon] => "cmd-workspace-split-down";
         /// Take the active tab into a new window; from a window with one tab,
         /// give it back to where it was taken from (W11).
-        DetachTab () => "cmd-workspace-detach-tab";
+        DetachTab () needs [Tab] => "cmd-workspace-detach-tab";
         /// The active tab into window number `window` (W11).
-        MoveTabToWindow { window: u64 } => "cmd-workspace-move-tab-to-window";
-        NextTab () => "cmd-workspace-next-tab";
-        PreviousTab () => "cmd-workspace-previous-tab";
-        MoveTabLeft () => "cmd-workspace-move-tab-left";
-        MoveTabRight () => "cmd-workspace-move-tab-right";
+        MoveTabToWindow { window: u64 } needs [Tab] => "cmd-workspace-move-tab-to-window";
+        NextTab () needs [Tab] => "cmd-workspace-next-tab";
+        PreviousTab () needs [Tab] => "cmd-workspace-previous-tab";
+        MoveTabLeft () needs [Tab] => "cmd-workspace-move-tab-left";
+        MoveTabRight () needs [Tab] => "cmd-workspace-move-tab-right";
         /// Counted from 1; nine is the last tab, however many there are.
         ActivateTab (n: u64), hidden => "cmd-workspace-activate-tab";
         /// By geometry, not by the layout tree (W11).
@@ -266,7 +281,7 @@ commands! {
             "left" => "cmd-workspace-focus-pane-left",
             "right" => "cmd-workspace-focus-pane-right",
         ];
-        MoveTabToPane { dir: Direction } => [dir:
+        MoveTabToPane { dir: Direction } needs [Tab] => [dir:
             "up" => "cmd-workspace-move-tab-to-pane-up",
             "down" => "cmd-workspace-move-tab-to-pane-down",
             "left" => "cmd-workspace-move-tab-to-pane-left",
@@ -277,7 +292,7 @@ commands! {
         FocusSidebar () => "cmd-workspace-focus-sidebar";
         CommandPalette () => "cmd-workspace-command-palette";
         SwitchSession () => "cmd-workspace-switch-session";
-        NewWindow () => "cmd-workspace-new-window";
+        NewWindow () needs [Daemon] => "cmd-workspace-new-window";
         /// Close the windows; the sessions live on in the daemon (W9).
         Quit () => "cmd-workspace-quit";
         QuitAndStopSessions () => "cmd-workspace-quit-and-stop-sessions";
@@ -294,21 +309,27 @@ commands! {
         LeaveList () in "SessionList", hidden => "cmd-sessions-leave-list";
     }
 
+    switcher {
+        /// The chosen session into this window, rather than shown where it
+        /// is (S6).
+        ShowHere () in "SessionSwitcher", hidden => "cmd-switcher-show-here";
+    }
+
     terminal {
         /// Give a key back to the program in the terminal: bound in `Terminal`,
         /// it sends the named keystroke to the pty instead of letting the
         /// application — or the widget library — have it (C8).
-        SendKeystroke (keystroke: String) in "Terminal", hidden => "cmd-terminal-send-keystroke";
-        Copy () in "Terminal" => "cmd-terminal-copy";
-        Paste () in "Terminal" => "cmd-terminal-paste";
-        Find () in "Terminal" => "cmd-terminal-find";
-        FindNext () in "SearchBar", hidden => "cmd-terminal-find-next";
-        FindPrevious () in "SearchBar", hidden => "cmd-terminal-find-previous";
-        CloseSearch () in "SearchBar", hidden => "cmd-terminal-close-search";
-        ScrollPageUp () in "Terminal" => "cmd-terminal-scroll-page-up";
-        ScrollPageDown () in "Terminal" => "cmd-terminal-scroll-page-down";
-        ScrollToTop () in "Terminal" => "cmd-terminal-scroll-to-top";
-        ScrollToBottom () in "Terminal" => "cmd-terminal-scroll-to-bottom";
+        SendKeystroke (keystroke: String) in "Terminal" needs [Terminal], hidden => "cmd-terminal-send-keystroke";
+        Copy () in "Terminal" needs [Terminal] => "cmd-terminal-copy";
+        Paste () in "Terminal" needs [Terminal] => "cmd-terminal-paste";
+        Find () in "Terminal" needs [Terminal] => "cmd-terminal-find";
+        FindNext () in "SearchBar" needs [Terminal], hidden => "cmd-terminal-find-next";
+        FindPrevious () in "SearchBar" needs [Terminal], hidden => "cmd-terminal-find-previous";
+        CloseSearch () in "SearchBar" needs [Terminal], hidden => "cmd-terminal-close-search";
+        ScrollPageUp () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-page-up";
+        ScrollPageDown () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-page-down";
+        ScrollToTop () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-to-top";
+        ScrollToBottom () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-to-bottom";
     }
 
     appearance {
@@ -346,51 +367,50 @@ pub fn label_keys() -> Vec<&'static str> {
 }
 
 /// Check the arguments written in a keymap against what the command takes.
-/// `Err` is an English diagnostic (L5).
-pub fn check_args(spec: &CommandSpec, args: Option<&Value>) -> Result<(), String> {
+pub fn check_args(spec: &CommandSpec, args: Option<&Value>) -> Result<(), ArgumentError> {
     match (&spec.args, args) {
         (Args::None, None) => Ok(()),
-        (Args::None, Some(_)) => Err(format!("`{}` takes no argument", spec.id)),
-        (_, None) => Err(format!(
-            "`{id}` needs an argument: [\"{id}\", {example}]",
-            id = spec.id,
-            example = example(&spec.args)
-        )),
-        (Args::Value(_, kind), Some(value)) => check_value(kind, value)
-            .map_err(|problem| format!("the argument of `{}` {problem}", spec.id)),
+        (Args::None, Some(_)) => Err(ArgumentError::Unexpected),
+        (_, None) => Err(ArgumentError::Missing {
+            example: format!("[\"{}\", {}]", spec.id, example(&spec.args)),
+        }),
+        (Args::Value(_, kind), Some(value)) => check_value(None, kind, value),
         (Args::Fields(fields), Some(Value::Object(object))) => {
             for (name, kind) in *fields {
-                let value = object
-                    .get(*name)
-                    .ok_or_else(|| format!("`{}` needs `{name}`", spec.id))?;
-                check_value(kind, value)
-                    .map_err(|problem| format!("`{name}` of `{}` {problem}", spec.id))?;
+                let value = object.get(*name).ok_or_else(|| ArgumentError::MissingField {
+                    field: name.to_string(),
+                })?;
+                check_value(Some(name), kind, value)?;
             }
             match object
                 .keys()
                 .find(|key| !fields.iter().any(|(name, _)| name == key))
             {
-                Some(unknown) => Err(format!("`{}` has no `{unknown}`", spec.id)),
+                Some(unknown) => Err(ArgumentError::UnknownField {
+                    field: unknown.clone(),
+                }),
                 None => Ok(()),
             }
         }
-        (Args::Fields(_), Some(_)) => Err(format!(
-            "the argument of `{}` is an object: {}",
-            spec.id,
-            example(&spec.args)
-        )),
+        (Args::Fields(_), Some(_)) => Err(ArgumentError::NotAnObject {
+            example: example(&spec.args),
+        }),
     }
 }
 
-fn check_value(kind: &ArgType, value: &Value) -> Result<(), String> {
+fn check_value(field: Option<&str>, kind: &ArgType, value: &Value) -> Result<(), ArgumentError> {
+    let field = field.map(str::to_string);
     match kind {
         ArgType::Number if value.as_u64().is_some() => Ok(()),
-        ArgType::Number => Err("is a non-negative whole number".to_string()),
+        ArgType::Number => Err(ArgumentError::NotANumber { field }),
         ArgType::String if value.is_string() => Ok(()),
-        ArgType::String => Err("is a string".to_string()),
+        ArgType::String => Err(ArgumentError::NotAString { field }),
         ArgType::Choice(choices) => match value.as_str() {
             Some(text) if choices.contains(&text) => Ok(()),
-            _ => Err(format!("is one of {}", quoted(choices))),
+            _ => Err(ArgumentError::NotAChoice {
+                field,
+                choices: quoted(choices),
+            }),
         },
     }
 }
@@ -403,6 +423,8 @@ fn quoted(choices: &[&str]) -> String {
         .join(", ")
 }
 
+/// An argument that would fit, as JSON — code, not prose, so it needs no
+/// translation.
 fn example(args: &Args) -> String {
     let one = |kind: &ArgType| match kind {
         ArgType::Number => "1".to_string(),
@@ -504,18 +526,21 @@ mod tests {
         let tab = command("workspace::ActivateTab").unwrap();
         assert!(check_args(tab, Some(&json!(3))).is_ok());
         assert!(check_args(tab, Some(&json!("3"))).is_err());
-        assert!(
-            check_args(tab, None)
-                .unwrap_err()
-                .contains("[\"workspace::ActivateTab\", 1]")
+        assert_eq!(
+            check_args(tab, None),
+            Err(ArgumentError::Missing {
+                example: "[\"workspace::ActivateTab\", 1]".to_string()
+            })
         );
 
         let focus = command("workspace::FocusPane").unwrap();
         assert!(check_args(focus, Some(&json!({ "dir": "up" }))).is_ok());
-        assert!(
-            check_args(focus, Some(&json!({ "dir": "north" })))
-                .unwrap_err()
-                .contains("\"left\"")
+        assert_eq!(
+            check_args(focus, Some(&json!({ "dir": "north" }))),
+            Err(ArgumentError::NotAChoice {
+                field: Some("dir".to_string()),
+                choices: "\"up\", \"down\", \"left\", \"right\"".to_string()
+            })
         );
         assert!(check_args(focus, Some(&json!({ "dir": "up", "far": true }))).is_err());
         assert!(check_args(focus, Some(&json!("up"))).is_err());
@@ -523,6 +548,15 @@ mod tests {
         let copy = command("terminal::Copy").unwrap();
         assert!(check_args(copy, None).is_ok());
         assert!(check_args(copy, Some(&json!(1))).is_err());
+    }
+
+    #[test]
+    fn every_terminal_command_needs_a_terminal() {
+        for spec in COMMANDS.iter().filter(|spec| spec.id.starts_with("terminal::")) {
+            assert_eq!(spec.requires, [Need::Terminal], "{}", spec.id);
+        }
+        assert_eq!(command("workspace::NewWindow").unwrap().requires, [Need::Daemon]);
+        assert_eq!(command("workspace::Quit").unwrap().requires, []);
     }
 
     #[test]

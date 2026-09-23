@@ -8,7 +8,7 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
+    ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::DialogButtonProps,
     input::{Input, InputEvent, InputState},
@@ -17,10 +17,12 @@ use gpui_component::{
     v_flex,
 };
 use molf_keymap::actions::sessions::*;
+use molf_layout::Whereabouts;
 use molf_proto::{AgentState, SessionId, SessionInfo};
 
 use super::{
     control::control_with_id,
+    folders,
     shell::{self, Dragged, Shell},
 };
 use crate::t;
@@ -55,31 +57,6 @@ pub fn agent_dot(info: &SessionInfo, theme: &gpui_component::Theme) -> Option<gp
             .when(hollow && !thick, |d| d.border_1().border_color(color))
             .when(!hollow, |d| d.bg(color)),
     )
-}
-
-/// Where a row's session is, as this window sees it (S1).
-#[derive(Clone, Copy)]
-struct Whereabouts {
-    /// Open in no window: the row is dimmed.
-    hidden: bool,
-    /// Open in another window: its number.
-    elsewhere: Option<u32>,
-    /// The active tab of this window.
-    active: bool,
-}
-
-impl Whereabouts {
-    fn of(session: SessionId, here: molf_layout::WindowId, shell: &Shell) -> Self {
-        // Shown here, in another window, or nowhere: the window's knowledge;
-        // everything else is the daemon's.
-        let shown_in = shell.window_of_session(session);
-        Self {
-            hidden: shown_in.is_none(),
-            elsewhere: shown_in.filter(|w| *w != here).and_then(|w| shell.model.window(w)).map(|w| w.number),
-            active: shown_in == Some(here)
-                && shell.model.selected_tab(here).and_then(|t| shell.model.tab(t)).is_some_and(|t| t.session().is_some_and(|s| s.0 == session.0)),
-        }
-    }
 }
 
 struct Editing {
@@ -117,10 +94,9 @@ impl SessionList {
     pub fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
-        let sessions: Vec<SessionId> = shell.sessions.iter().map(|s| s.id).collect();
-        if self.cursor.is_none_or(|c| !sessions.contains(&c)) {
-            let active = shell.model.selected_tab(self.window).and_then(|t| shell.model.tab(t)).and_then(|t| t.session()).map(|s| SessionId(s.0));
-            self.cursor = active.filter(|s| sessions.contains(s)).or_else(|| sessions.first().copied());
+        if self.cursor.is_none_or(|c| shell.session(c).is_none()) {
+            let active = shell.model().selected_session(self.window).map(shell::wire_id);
+            self.cursor = active.filter(|s| shell.session(*s).is_some()).or_else(|| shell.sessions().first().map(|s| s.id));
         }
         window.focus(&self.focus, cx);
         cx.notify();
@@ -131,16 +107,17 @@ impl SessionList {
     }
 
     fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let sessions: Vec<SessionId> = shell::shell(cx).read(cx).sessions.iter().map(|s| s.id).collect();
+        let shell = shell::shell(cx);
+        let shell = shell.read(cx);
+        let sessions = shell.sessions();
         if sessions.is_empty() {
             return;
         }
-        let at = self.cursor.and_then(|c| sessions.iter().position(|s| *s == c));
-        let next = match at {
+        let next = match self.cursor.and_then(|c| shell.position(c)) {
             Some(i) => (i as isize + delta).clamp(0, sessions.len() as isize - 1) as usize,
             None => 0,
         };
-        self.cursor = Some(sessions[next]);
+        self.cursor = Some(sessions[next].id);
         cx.notify();
     }
 
@@ -150,13 +127,12 @@ impl SessionList {
         let here = self.window;
         shell::later(cx, move |shell, cx| shell.reveal(session, here, cx));
         // Shown to be used: the keyboard goes with it.
-        self.to_terminal(cx);
+        self.keyboard_to_terminal(cx);
     }
 
-    fn to_terminal(&mut self, cx: &mut Context<Self>) {
-        if let Some(view) = shell::shell(cx).read(cx).window_view(self.window).cloned() {
-            view.update(cx, |view, cx| view.focus_terminal(cx));
-        }
+    fn keyboard_to_terminal(&self, cx: &mut Context<Self>) {
+        let here = self.window;
+        shell::later(cx, move |shell, cx| shell.focus_terminal(here, cx));
     }
 
     fn start_rename(&mut self, session: SessionId, window: &mut Window, cx: &mut Context<Self>) {
@@ -229,19 +205,25 @@ impl SessionList {
 
     // ── Drawing ─────────────────────────────────────────────────────────
 
-    fn row(&self, index: usize, info: &SessionInfo, place: Whereabouts, focused: bool, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
+    fn row(&self, index: usize, info: &SessionInfo, place: Whereabouts, focused: bool, shell: &Shell, cx: &Context<Self>) -> AnyElement {
+        let theme: &Theme = cx.theme();
         let id = info.id;
-        let Whereabouts { hidden, elsewhere: other, active } = place;
+        // Open in no window: dimmed; in another: its number; the active tab
+        // of this window: marked.
+        let (hidden, other, active) = match place {
+            Whereabouts::Hidden => (true, None, false),
+            Whereabouts::Here { selected } => (false, None, selected),
+            Whereabouts::Elsewhere { number } => (false, Some(number), false),
+        };
         let at_cursor = focused && self.cursor == Some(id);
         let label: SharedString = info.name.clone().into();
-        let cwd = shell::short_path(&info.cwd.display());
+        let cwd = folders::short_path(info.cwd.as_path(), shell.dirs().home.as_deref());
         // The folder is on the row itself; the tooltip adds the terminal's
         // title, and only when it says something else — a shell's title is
         // often its folder again.
         let tooltip: Option<SharedString> = (!info.title.is_empty() && info.title != cwd).then(|| info.title.clone().into());
 
-        let dot = agent_dot(info, &theme);
+        let dot = agent_dot(info, theme);
 
         let name: AnyElement = match self.editing.as_ref().filter(|e| e.session == id) {
             Some(editing) => Input::new(&editing.input).xsmall().appearance(false).into_any_element(),
@@ -260,7 +242,7 @@ impl SessionList {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(SharedString::from(cwd.clone())),
+                    .child(SharedString::from(cwd)),
             );
 
         // Where the session is when it is not here: another window, or none.
@@ -277,20 +259,15 @@ impl SessionList {
                 .icon(IconName::ArrowLeft)
                 .ghost()
                 .xsmall()
+                .accessibility_label(t!("session-bring-here"))
                 .invisible()
                 .group_hover("row", |s| s.visible())
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(here), cx));
-                    this.to_terminal(cx);
+                    this.keyboard_to_terminal(cx);
                 }))
         });
-        // Every other window but this one and the one the session is in.
-        let targets: Vec<(u32, molf_layout::WindowId)> = {
-            let shell = shell::shell(cx).read(cx);
-            let current = shell.window_of_session(id);
-            shell.model.windows().iter().filter(|w| w.id != here && Some(w.id) != current).map(|w| (w.number, w.id)).collect()
-        };
         let foreign = hidden || other.is_some();
 
         // A cross at the end of the row, on hover, as on a tab. It carries no
@@ -300,6 +277,7 @@ impl SessionList {
             .icon(IconName::Close)
             .ghost()
             .xsmall()
+            .accessibility_label(t!("session-stop"))
             .invisible()
             .group_hover("row", |s| s.visible())
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -307,6 +285,7 @@ impl SessionList {
                 this.stop(id, window, cx);
             }));
 
+        let hover = theme.list_hover;
         let row = control_with_id(("session", id.0), Role::ListItem, label.clone())
             .debug_selector(move || format!("session-{}", id.0))
             .group("row")
@@ -318,12 +297,12 @@ impl SessionList {
             .items_center()
             .rounded(theme.radius)
             .text_sm()
-            .hover(|s| s.bg(theme.list_hover))
+            .hover(move |s| s.bg(hover))
             .when(active, |s| s.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
             // Open elsewhere or nowhere: dimmed, not gone (S1, W3, P15 in
             // the archive). Every window has the same list; its own
             // sessions stand out in it.
-            .when(hidden || other.is_some(), |s| s.opacity(0.6))
+            .when(foreign, |s| s.opacity(0.6))
             // The keyboard's row, the way the library's lists mark it.
             .when(at_cursor && !active, |s| s.bg(theme.list_active))
             .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
@@ -348,7 +327,7 @@ impl SessionList {
                 let ghost = label.clone();
                 move |drag, _, _, cx| {
                     let dragged = *drag;
-                    shell::shell(cx).update(cx, |shell, _| shell.drag = Some(dragged));
+                    shell::shell(cx).update(cx, |shell, _| shell.begin_drag(dragged));
                     let ghost = ghost.clone();
                     cx.new(|_| RowGhost(ghost))
                 }
@@ -371,17 +350,19 @@ impl SessionList {
             .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| {
                 let Dragged::Session(session) = *drag else { return };
                 let to = this.drop_index.take().unwrap_or(index);
-                shell::shell(cx).update(cx, |shell, _| shell.drag = None);
+                shell::shell(cx).update(cx, |shell, _| shell.take_drag());
                 shell::later(cx, move |shell, cx| {
+                    // A session that ended while it was dragged has no place
+                    // to move from, and nothing to ask the daemon.
+                    let Some(from) = shell.position(session) else { return };
                     // `to` counts the row being moved; the daemon's index is
                     // after it is taken out.
-                    let from = shell.sessions.iter().position(|s| s.id == session).unwrap_or(0);
                     let index = if to > from { to - 1 } else { to };
                     shell.reorder(session, index, cx);
                 });
                 cx.notify();
             }))
-            .context_menu(move |menu, _, _| {
+            .context_menu(move |menu, _, cx| {
                 let mut menu = menu
                     .item(PopupMenuItem::new(t!("session-rename")).action(Box::new(Rename)))
                     .item(PopupMenuItem::new(t!("session-reset-name")).action(Box::new(ResetName)))
@@ -391,7 +372,15 @@ impl SessionList {
                         shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(here), cx))
                     }));
                 }
-                for (number, target) in targets.iter().copied() {
+                // Every other window but this one and the one the session is
+                // in, as they are when the menu opens.
+                let targets: Vec<(u32, molf_layout::WindowId)> = {
+                    let shell = shell::shell(cx);
+                    let shell = shell.read(cx);
+                    let current = shell.window_of_session(id);
+                    shell.model().windows().iter().filter(|w| w.id != here && Some(w.id) != current).map(|w| (w.number, w.id)).collect()
+                };
+                for (number, target) in targets {
                     menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(move |_, _, cx| {
                         shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(target), cx))
                     }));
@@ -419,14 +408,22 @@ impl Focusable for SessionList {
 
 impl Render for SessionList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shell_entity = shell::shell(cx);
         let focused = self.focus.contains_focused(window, cx);
-        let (sessions, places): (Vec<SessionInfo>, Vec<Whereabouts>) = {
-            let shell = shell_entity.read(cx);
-            shell.sessions.iter().map(|s| (s.clone(), Whereabouts::of(s.id, self.window, shell))).unzip()
+        let rows: Vec<AnyElement> = {
+            let shell = shell::shell(cx);
+            let shell = shell.read(cx);
+            // Shown here, in another window, or nowhere: the layout's
+            // knowledge; everything else is the daemon's.
+            shell
+                .sessions()
+                .iter()
+                .enumerate()
+                .map(|(i, info)| {
+                    let place = shell.model().whereabouts(shell::layout_id(info.id), self.window);
+                    self.row(i, info, place, focused, shell, cx)
+                })
+                .collect()
         };
-        let rows: Vec<AnyElement> =
-            sessions.iter().zip(places).enumerate().map(|(i, (info, place))| self.row(i, info, place, focused, cx)).collect();
         // While a name is being typed the list's keys are not the list's:
         // Enter commits the name and must not also show the session, Delete
         // deletes a character and must not stop it. The context says so.
@@ -468,7 +465,7 @@ impl Render for SessionList {
             .on_action(cx.listener(|this, _: &LeaveList, _, cx| {
                 // Back to the terminal (S2).
                 this.cancel_rename(cx);
-                this.to_terminal(cx);
+                this.keyboard_to_terminal(cx);
             }))
             .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().p_1().gap(px(2.)).children(rows))
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {

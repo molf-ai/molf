@@ -3580,15 +3580,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "layout-spike"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "gpui_platform",
- "molf-layout",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3998,7 +3989,6 @@ dependencies = [
 name = "molf"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "fluent-syntax",
  "futures",
  "gpui",
@@ -4007,11 +3997,12 @@ dependencies = [
  "gpui_platform",
  "i18n-embed",
  "i18n-embed-fl",
+ "libc",
  "molf-client",
  "molf-daemon",
  "molf-keymap",
  "molf-layout",
- "molf-model",
+ "molf-platform",
  "molf-proto",
  "molf-settings",
  "once_cell",
@@ -4020,7 +4011,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "unic-langid",
- "unicode-width",
 ]
 
 [[package]]
@@ -4028,6 +4018,7 @@ name = "molf-agents"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -4037,9 +4028,8 @@ name = "molf-client"
 version = "0.1.0"
 dependencies = [
  "futures",
- "libc",
+ "molf-platform",
  "molf-proto",
- "molf-settings",
  "tungstenite",
 ]
 
@@ -4047,11 +4037,10 @@ dependencies = [
 name = "molf-daemon"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "libc",
  "molf-agents",
  "molf-client",
- "molf-model",
+ "molf-platform",
  "molf-proto",
  "molf-session",
  "molf-settings",
@@ -4077,11 +4066,11 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "jsonc-parser",
+ "molf-platform",
  "molf-settings",
  "schemars",
  "serde",
  "serde_json",
- "strsim",
  "tempfile",
 ]
 
@@ -4094,9 +4083,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "molf-model"
+name = "molf-platform"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "tempfile",
@@ -4106,7 +4096,6 @@ dependencies = [
 name = "molf-proto"
 version = "0.1.0"
 dependencies = [
- "libc",
  "rmp-serde",
  "serde",
  "serde_bytes",
@@ -4127,7 +4116,7 @@ name = "molf-settings"
 version = "0.1.0"
 dependencies = [
  "jsonc-parser",
- "libc",
+ "molf-platform",
  "notify 8.2.0",
  "notify-debouncer-full",
  "schemars",

@@ -1,8 +1,6 @@
 // Defaults of the daemon's settings (C2). Shipped inside the binary and never
 // read from disk. `daemon.json` overrides them key by key.
 {
-  // "error", "warn", "info", "debug" or "trace".
-  "log_level": "info",
   // How long the daemon stays up with no living terminal and no window.
   "idle_exit_seconds": 1,
   "terminal": {

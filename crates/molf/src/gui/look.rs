@@ -1,8 +1,9 @@
 //! How a terminal looks, as one value handed to every terminal view: the font
 //! and behaviour from `settings.json`, the colours from the active theme (T12).
 
-use gpui::{App, Hsla, Rgba};
+use gpui::{App, Hsla, Rgba, SharedString};
 use gpui_component::ActiveTheme as _;
+use molf_proto::CursorShape;
 use molf_settings::gui::{Bell, Cursor, TerminalLook as Settings};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -15,12 +16,14 @@ pub struct TerminalColors {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TerminalLook {
-    pub font_family: String,
+    /// Shared: every frame of every terminal names it.
+    pub font_family: SharedString,
     pub font_size: f32,
     pub confirm_multiline_paste: bool,
     pub primary_selection: bool,
     pub visual_bell: bool,
-    pub cursor: String,
+    /// The shape when the program asks for none (T13).
+    pub cursor: CursorShape,
     pub colors: TerminalColors,
 }
 
@@ -28,10 +31,6 @@ fn rgb(color: Hsla) -> u32 {
     let Rgba { r, g, b, .. } = Rgba::from(color);
     let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
     (channel(r) << 16) | (channel(g) << 8) | channel(b)
-}
-
-fn parse_hex(text: &str) -> Option<u32> {
-    u32::from_str_radix(text.strip_prefix('#')?, 16).ok().filter(|_| text.len() == 7)
 }
 
 /// The palette comes out of the theme's own fields: background and foreground
@@ -62,28 +61,22 @@ pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
         rgb(theme.cyan_light),
         if theme.is_dark() { rgb(gpui::white()) } else { background },
     ];
-    let palette = settings
-        .palette
-        .as_ref()
-        .and_then(|colors| colors.iter().map(|c| parse_hex(c)).collect::<Option<Vec<u32>>>())
-        .and_then(|colors| <[u32; 16]>::try_from(colors).ok())
-        .unwrap_or(derived);
+    let palette = settings.palette.map_or(derived, |colors| colors.map(|color| color.rgb()));
     TerminalColors { foreground, background, palette }
 }
 
 pub fn terminal_look(settings: &Settings, cx: &App) -> TerminalLook {
     TerminalLook {
-        font_family: settings.font_family.clone(),
-        font_size: settings.font_size,
+        font_family: SharedString::from(settings.font_family.clone()),
+        font_size: settings.font_size.get(),
         confirm_multiline_paste: settings.confirm_multiline_paste,
         primary_selection: settings.primary_selection,
         visual_bell: settings.bell == Bell::Visual,
         cursor: match settings.cursor {
-            Cursor::Block => "block",
-            Cursor::Bar => "bar",
-            Cursor::Underline => "underline",
-        }
-        .to_string(),
+            Cursor::Block => CursorShape::Block,
+            Cursor::Bar => CursorShape::Bar,
+            Cursor::Underline => CursorShape::Underline,
+        },
         colors: colors(settings, cx),
     }
 }

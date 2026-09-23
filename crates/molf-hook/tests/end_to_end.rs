@@ -33,8 +33,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use molf_agents::{HookEvent, ListenerHandle, Signal};
+use molf_agents::{Agent, HookEvent, ListenerHandle, Signal};
 use serde_json::Value;
+
+#[path = "../../molf-agents/src/busy.rs"]
+mod busy;
 
 const HOOK: &str = env!("CARGO_BIN_EXE_molf-hook");
 
@@ -54,9 +57,11 @@ struct Launch {
 
 fn bench() -> Bench {
     let root = tempfile::tempdir().unwrap();
-    // Spaces and a quote in every generated path, as in the shim's own tests.
+    // Spaces and a quote in the paths, as in the shim's own tests — except the
+    // runtime directory, which Codex's adapter needs plain (see `quote` in
+    // molf-agents), and which Claude Code's is tried with there.
     let base = root.path().join("it's a home");
-    let (shims, runtime, real) = (base.join("molf shims"), base.join("run time"), base.join("real bin"));
+    let (shims, runtime, real) = (base.join("molf shims"), root.path().join("runtime"), base.join("real bin"));
     std::fs::create_dir_all(&real).unwrap();
     for (name, version) in [
         ("claude", "2.1.278 (Claude Code)"),
@@ -69,14 +74,22 @@ fn bench() -> Bench {
         std::fs::write(real.join(name), script).unwrap();
         std::fs::set_permissions(real.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let installed = molf_agents::install_with_path(&shims, &runtime, Path::new(HOOK), real.as_os_str()).unwrap();
-    assert!(installed.adapters.iter().all(|adapter| adapter.supported));
+    let (sender, reports) = std::sync::mpsc::channel();
+    molf_agents::install_with_path(&shims, &runtime, Path::new(HOOK), real.clone().into(), move |reports| {
+        sender.send(reports).unwrap()
+    })
+    .unwrap();
+    let reports = reports.recv().unwrap();
+    assert!(
+        reports.iter().all(|report| matches!(report.outcome, molf_agents::Outcome::Attached { .. })),
+        "{reports:?}"
+    );
 
     let events = Arc::new(Mutex::new(Vec::new()));
     let socket = root.path().join("hooks.sock");
     let handle = molf_agents::listen(&socket, {
         let events = events.clone();
-        Arc::new(move |event| events.lock().unwrap().push(event))
+        move |event| events.lock().unwrap().push(event)
     })
     .unwrap();
     let path = std::env::join_paths([
@@ -108,17 +121,7 @@ impl Bench {
             .env("PATH", &self.path)
             .env("REPORT", self.root.path())
             .envs(self.session_env());
-        // A script exec'd microseconds after it was written, while other tests
-        // fork, can be "busy" (see `write_if_changed` in molf-agents). That is
-        // this test's haste, not the shim's fault.
-        let output = loop {
-            let output = command.output().unwrap();
-            if !String::from_utf8_lossy(&output.stderr).contains("Text file busy") {
-                break output;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        assert_silent_success(&output);
+        assert_silent_success(&busy::output_once_the_file_is_free(&mut command));
         let argv = std::fs::read_to_string(self.root.path().join("argv")).unwrap();
         Launch {
             argv: argv.split_terminator('\0').map(str::to_string).collect(),
@@ -197,16 +200,32 @@ impl Bench {
         }
     }
 
-    fn signals(&self, expected: usize) -> Vec<HookEvent> {
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while self.events.lock().unwrap().len() < expected && Instant::now() < deadline {
+    /// Everything delivered so far. The listener serves hooks in the order
+    /// they ran, so once a hook fired after all the others has arrived, every
+    /// event before it has — and an event too many would be among them.
+    fn signals(&self) -> Vec<HookEvent> {
+        let mut command = Command::new(HOOK);
+        command.args(["claude", "Stop", "-"]);
+        run_hook(command, address(&self.socket, SENTINEL), &Value::Null, 5);
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let events = self.events.lock().unwrap().clone();
+            if let Some(at) = events.iter().position(|event| event.run == SENTINEL) {
+                assert_eq!(at + 1, events.len(), "nothing can come after the last hook");
+                return events[..at].to_vec();
+            }
+            assert!(Instant::now() < deadline, "the last hook never arrived");
             std::thread::sleep(Duration::from_millis(5));
         }
-        // A moment more, so that an event too many would be seen as well.
-        std::thread::sleep(Duration::from_millis(50));
-        self.events.lock().unwrap().clone()
     }
 }
+
+/// The run of the hook [`Bench::signals`] fires last.
+const SENTINEL: &str = "0-sentinel";
+
+/// Long enough for a loaded machine; nothing waits for it unless it is about
+/// to fail.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 fn address(socket: &Path, run: &str) -> Vec<(&'static str, OsString)> {
     vec![
@@ -229,12 +248,9 @@ fn run_hook(mut command: Command, env: Vec<(&'static str, OsString)>, payload: &
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(payload.to_string().as_bytes())
-        .unwrap();
+    // A hook with nothing to send may be gone before its input is written;
+    // the pipe is then broken, which a CLI shrugs off as well.
+    let _ = child.stdin.take().unwrap().write_all(payload.to_string().as_bytes());
     let output = child.wait_with_output().unwrap();
     assert_silent_success(&output);
     assert!(
@@ -262,11 +278,11 @@ fn fixture(name: &str) -> Vec<(String, Value)> {
         .collect()
 }
 
-fn addressed(agent: &str, run: &str, signal: Signal) -> HookEvent {
+fn addressed(agent: Agent, run: &str, signal: Signal) -> HookEvent {
     HookEvent {
         session: 7,
         incarnation: 2,
-        agent: agent.into(),
+        agent,
         run: run.into(),
         signal,
     }
@@ -292,12 +308,10 @@ fn a_claude_code_turn_arrives_as_signals_in_order() {
     ];
     let expected: Vec<HookEvent> = expected
         .into_iter()
-        .map(|signal| addressed("claude", &launch.run, signal))
+        .map(|signal| addressed(Agent::Claude, &launch.run, signal))
         .collect();
-    assert_eq!(bench.signals(expected.len()), expected);
-    // `SubagentStop` was in the turn and is not subscribed to: no hook ran, so
-    // there is not even an ignored line.
-    assert_eq!((bench.handle.stats().ignored, bench.handle.stats().malformed), (0, 0));
+    // `SubagentStop` was in the turn too, and is not subscribed to.
+    assert_eq!(bench.signals(), expected);
 }
 
 #[test]
@@ -320,10 +334,9 @@ fn a_codex_turn_arrives_as_signals_in_order() {
     ];
     let expected: Vec<HookEvent> = expected
         .into_iter()
-        .map(|signal| addressed("codex", &launch.run, signal))
+        .map(|signal| addressed(Agent::Codex, &launch.run, signal))
         .collect();
-    assert_eq!(bench.signals(expected.len()), expected);
-    assert_eq!((bench.handle.stats().ignored, bench.handle.stats().malformed), (0, 0));
+    assert_eq!(bench.signals(), expected);
 }
 
 #[test]
@@ -338,12 +351,12 @@ fn a_late_hook_of_an_old_run_still_says_which_run_it_was() {
     // The old agent's `Stop` hook was still in flight when it was killed.
     bench.claude_fires(&old, "Stop", &Value::Null);
 
-    let seen = bench.signals(2);
+    let seen = bench.signals();
     assert_eq!(
         seen,
         [
-            addressed("claude", &new.run, Signal::Started),
-            addressed("claude", &old.run, Signal::Done)
+            addressed(Agent::Claude, &new.run, Signal::Started),
+            addressed(Agent::Claude, &old.run, Signal::Done)
         ]
     );
     assert_eq!(molf_agents::run_pid(&old.run).map(|pid| pid > 1), Some(true));
@@ -358,60 +371,54 @@ fn an_event_nobody_has_a_meaning_for_is_ignored_not_guessed() {
         command.args([agent, event]);
         run_hook(command, bench.agent_env(&launch), &serde_json::json!({}), 5);
     }
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while bench.handle.stats().ignored < 3 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!((bench.handle.stats().ignored, bench.handle.stats().delivered), (3, 0));
-    assert!(bench.signals(0).is_empty());
+    assert!(bench.signals().is_empty());
 }
 
 #[test]
-fn an_incomplete_address_sends_nothing() {
-    let bench = bench();
-    let launch = bench.launch("claude", &[]);
+fn an_incomplete_address_does_not_even_connect() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("raw.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let complete = address(&socket, "41-9");
     for missing in ["MOLF_SOCKET", "MOLF_SESSION", "MOLF_INCARNATION", "MOLF_AGENT_RUN"] {
-        let env: Vec<_> = bench
-            .agent_env(&launch)
-            .into_iter()
-            .filter(|(name, _)| *name != missing)
-            .collect();
+        let env: Vec<_> = complete.iter().filter(|(name, _)| *name != missing).cloned().collect();
         let mut command = Command::new(HOOK);
         command.args(["claude", "Stop"]);
         run_hook(command, env, &Value::Null, 1);
     }
     // A session id that is not a number is not an address either — and it must
-    // not be pasted into the line as it is.
-    let mut env = bench.agent_env(&launch);
+    // not be pasted into the header as it is.
+    let mut env = complete.clone();
     env[1].1 = "7,\"event\":\"Stop\"".into();
     let mut command = Command::new(HOOK);
     command.args(["claude", "Stop"]);
     run_hook(command, env, &Value::Null, 1);
 
-    assert!(bench.signals(0).is_empty());
-    assert_eq!(bench.handle.stats().connections, 0);
+    // A hook that connected did so before it exited: its connection would be
+    // waiting in the backlog now.
+    assert_eq!(
+        listener.accept().map(|_| ()).map_err(|error| error.kind()),
+        Err(std::io::ErrorKind::WouldBlock)
+    );
 }
 
 #[test]
-fn outside_molf_the_hook_is_silent_and_does_not_even_wait_for_stdin() {
-    let started = Instant::now();
-    let mut child = Command::new(HOOK)
-        .args(["claude", "Stop"])
+fn outside_molf_the_hook_is_silent_and_does_not_even_read_stdin() {
+    let (mut unread, mut agent) = std::io::pipe().unwrap();
+    agent.write_all(b"{\"prompt\":\"secret\"}").unwrap();
+    // The agent's end stays open while the hook runs, as a CLI's may.
+    let output = Command::new(HOOK)
+        .args(["claude", "UserPromptSubmit"])
         .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stdin(unread.try_clone().unwrap())
+        .output()
         .unwrap();
-    // stdin is left open on purpose.
-    let _stdin = child.stdin.take();
-    let output = child.wait_with_output().unwrap();
     assert_silent_success(&output);
-    assert!(
-        started.elapsed() < Duration::from_millis(300),
-        "{:?}",
-        started.elapsed()
-    );
+    drop(agent);
+    let mut left = String::new();
+    unread.read_to_string(&mut left).unwrap();
+    assert_eq!(left, "{\"prompt\":\"secret\"}", "the hook read what was not its business");
 
     assert_silent_success(&Command::new(HOOK).env_clear().output().unwrap());
 }
@@ -424,15 +431,9 @@ fn a_dead_socket_costs_a_moment_and_no_noise() {
     drop(UnixListener::bind(&left_behind).unwrap());
 
     for socket in [&never_there, &left_behind] {
-        let started = Instant::now();
         let mut command = Command::new(HOOK);
         command.args(["claude", "Stop", "-"]);
         run_hook(command, address(socket, "1-1"), &Value::Null, 1);
-        assert!(
-            started.elapsed() < Duration::from_millis(500),
-            "{:?}",
-            started.elapsed()
-        );
     }
 }
 
@@ -480,12 +481,13 @@ fn an_agent_that_never_closes_stdin_still_gets_its_event_through() {
         started.elapsed()
     );
     // That the turn ended is known from the event's name alone.
-    assert_eq!(bench.signals(1), [addressed("codex", &launch.run, Signal::Done)]);
+    assert_eq!(bench.signals(), [addressed(Agent::Codex, &launch.run, Signal::Done)]);
     drop(stdin);
 }
 
-/// A listener of the test's own, to see the bytes `molf-hook` actually writes.
-fn raw_line(args: &[&str], stdin: &str) -> String {
+/// A listener of the test's own, to see the bytes `molf-hook` actually writes:
+/// the header, parsed, and the payload as it came.
+fn raw_message(args: &[&str], stdin: &str) -> (Value, String) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("raw.sock");
     let listener = UnixListener::bind(&socket).unwrap();
@@ -500,42 +502,40 @@ fn raw_line(args: &[&str], stdin: &str) -> String {
         .unwrap();
     child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
     let (mut client, _) = listener.accept().unwrap();
-    let mut line = String::new();
-    client.read_to_string(&mut line).unwrap();
+    let mut message = String::new();
+    client.read_to_string(&mut message).unwrap();
     assert!(child.wait().unwrap().success());
-    line
+    let (header, payload) = message.split_once('\n').expect("a header line");
+    (serde_json::from_str(header).unwrap(), payload.to_string())
 }
 
 #[test]
 fn a_payload_that_was_not_asked_for_never_leaves_the_agent() {
     let secret = r#"{"tool_name":"Bash","tool_input":{"command":"export TOKEN=hunter2"}}"#;
-    let line = raw_line(&["claude", "PreToolUse", "-"], secret);
+    let (header, payload) = raw_message(&["claude", "PreToolUse", "-"], secret);
     assert_eq!(
-        line,
-        "{\"v\":1,\"agent\":\"claude\",\"event\":\"PreToolUse\",\"session\":7,\"incarnation\":2,\"run\":\"41-9\",\"payload\":null}\n"
+        header,
+        serde_json::json!({"v": 2, "agent": "claude", "event": "PreToolUse", "session": 7, "incarnation": 2, "run": "41-9"})
     );
+    assert_eq!(payload, "");
 }
 
 #[test]
-fn whatever_the_agent_sends_it_is_one_line_of_json() {
-    // Pretty-printed: line breaks between tokens become spaces.
-    let line = raw_line(
-        &["claude", "UserPromptSubmit"],
+fn the_payload_travels_as_it_came_and_apart_from_the_address() {
+    for sent in [
         "{\n  \"prompt\": \"two\\nlines\"\r\n}\n",
-    );
-    assert_eq!(line.matches('\n').count(), 1);
-    let value: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(value["payload"]["prompt"], "two\nlines");
-
-    // Not JSON at all: the event still goes, without it.
-    let line = raw_line(&["claude", "Stop"], "Traceback (most recent call last):");
-    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["payload"], Value::Null);
+        "Traceback (most recent call last):",
+        r#"{"x":1},"session":99,"y":{}"#,
+    ] {
+        let (header, payload) = raw_message(&["claude", "UserPromptSubmit"], sent);
+        assert_eq!(payload, sent);
+        assert_eq!(header["session"], 7);
+    }
 
     // Names are reduced to what needs no escaping.
-    let line = raw_line(&["cla\"ude", "St\\op\n"], "");
-    let value: Value = serde_json::from_str(&line).unwrap();
+    let (header, _) = raw_message(&["cla\"ude", "St\\op\n"], "");
     assert_eq!(
-        (value["agent"].as_str(), value["event"].as_str()),
+        (header["agent"].as_str(), header["event"].as_str()),
         (Some("claude"), Some("Stop"))
     );
 }
@@ -544,16 +544,9 @@ fn whatever_the_agent_sends_it_is_one_line_of_json() {
 fn json_given_as_an_argument_is_the_payload() {
     // How Codex's legacy `notify` hands over its JSON. molf does not configure
     // it; the hook accepts the form so that trying it costs no new binary.
-    let line = raw_line(
-        &[
-            "codex",
-            "agent-turn-complete",
-            r#"{"type":"agent-turn-complete","turn-id":"12345"}"#,
-        ],
-        "",
-    );
-    let value: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(value["payload"]["turn-id"], "12345");
+    let json = r#"{"type":"agent-turn-complete","turn-id":"12345"}"#;
+    let (_, payload) = raw_message(&["codex", "agent-turn-complete", json], "");
+    assert_eq!(payload, json);
 }
 
 #[test]

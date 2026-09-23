@@ -8,14 +8,9 @@ publish.workspace = true
 # client is written against this crate's documentation, not against its code,
 # so anything platform-shaped that leaks in here is a bug.
 [dependencies]
-serde.workspace = true
+# `rc`: screen rows are shared `Arc<[Span]>`, on the wire and off it.
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 rmp-serde.workspace = true
 serde_bytes.workspace = true
 tungstenite.workspace = true
-# For `wake`: a pipe and `poll`, so a connection thread can sleep on its socket
-# and still be woken by another thread.
-libc.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true

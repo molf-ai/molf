@@ -9,8 +9,9 @@ use std::rc::Rc;
 use gpui::{
     App, KeyBinding, KeyBindingContextPredicate, KeyBindingMetaIndex, NoAction, SharedString,
 };
+use molf_settings::problem::{Problem, ProblemKind};
 
-use crate::load::{Binding, Loaded, Problem, ProblemKind, Source, USER_FILE};
+use crate::load::{Binding, Loaded, Source};
 
 /// Replace the bindings this function installed earlier with `loaded`, leaving
 /// everybody else's alone. Returns what GPUI refused.
@@ -38,16 +39,10 @@ pub fn install(cx: &mut App, loaded: &Loaded) -> Vec<Problem> {
     for binding in &loaded.bindings {
         match build(cx, binding) {
             Ok(built) => ours.push(built),
-            Err(message) => problems.push(Problem {
-                kind: ProblemKind::Rejected,
-                file: match &binding.source {
-                    Source::User => USER_FILE.to_string(),
-                    Source::Plugin(id) => id.clone(),
-                    Source::Default | Source::Platform => "defaults".to_string(),
-                },
-                line: binding.line,
-                column: binding.column,
-                message,
+            Err(detail) => problems.push(Problem {
+                file: binding.source.file(loaded.platform),
+                place: Some(binding.place),
+                kind: ProblemKind::Refused { detail },
             }),
         }
     }
@@ -58,6 +53,9 @@ pub fn install(cx: &mut App, loaded: &Loaded) -> Vec<Problem> {
     problems
 }
 
+/// `Err` is GPUI's own account, shown verbatim: this crate checked the same
+/// things first, so reaching it means the two disagree, and GPUI's words are
+/// the useful ones.
 fn build(cx: &App, binding: &Binding) -> Result<KeyBinding, String> {
     let action = match &binding.command {
         // GPUI's spelling of "this key does nothing here": it silences
@@ -65,14 +63,14 @@ fn build(cx: &App, binding: &Binding) -> Result<KeyBinding, String> {
         None => Box::new(NoAction),
         Some(name) => cx
             .build_action(name, binding.args.clone())
-            .map_err(|error| format!("`{name}`: {error}"))?,
+            .map_err(|error| format!("{name}: {error}"))?,
     };
     let predicate = binding
         .context
         .as_deref()
         .map(KeyBindingContextPredicate::parse)
         .transpose()
-        .map_err(|error| format!("context: {error}"))?
+        .map_err(|error| error.to_string())?
         .map(Rc::new);
     let input = binding
         .args
@@ -87,13 +85,13 @@ fn build(cx: &App, binding: &Binding) -> Result<KeyBinding, String> {
         input,
         cx.keyboard_mapper().as_ref(),
     )
-    .map(|built| built.with_meta(meta(&binding.source)))
-    .map_err(|error| format!("`{}` is not a key: {error}", binding.written))
+    .map(|built| built.with_meta(meta(binding.source)))
+    .map_err(|error| format!("{}: {error}", binding.written))
 }
 
 /// GPUI compares metas when a `null` decides what it silences, and there
 /// **smaller wins** (`gpui/src/keymap.rs`), so the order of `Source::rank` is
 /// turned around.
-fn meta(source: &Source) -> KeyBindingMetaIndex {
+fn meta(source: Source) -> KeyBindingMetaIndex {
     KeyBindingMetaIndex(Source::User.rank() - source.rank())
 }

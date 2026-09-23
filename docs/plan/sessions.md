@@ -125,4 +125,4 @@ molf этот замок не обходит до решения владель�
 | `crates/molf/src/gui/panels/projects.rs` | отрисовку строк, hover-кнопки, курсор клавиатуры, drop-цели — без проектов и групп |
 | `crates/molf/src/gui/switcher.rs`, `notify.rs` | переключатель и уведомления |
 | `docs/implementation/subsystems/agents.md` | карту сигналов, честные пробелы, X5 |
-| `crates/xtask/fixtures/fake-bin/` | подменные `claude` и `codex` для живых тестов |
+| `crates/xtask/fixtures/fake-bin/claude` | подменный `claude` для живых тестов (`crates/live/fixtures/fake-bin`) |

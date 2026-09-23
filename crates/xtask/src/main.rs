@@ -4,7 +4,8 @@
 //! Only building and running. Each test starts its own display, buses and
 //! application and removes them itself, so a failed or interrupted run leaves
 //! nothing for this task to clean up, and `cargo test -p live` works the same
-//! way without it — as long as the binary is fresh, which the tests check.
+//! way without it: the fixture then builds the application itself. What this
+//! task adds is a test process without the person's display and buses.
 
 use std::{
     path::PathBuf,

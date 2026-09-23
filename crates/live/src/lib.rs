@@ -12,7 +12,8 @@
 //! through the layout's own types, and the daemon over its protocol
 //! ([`observer`]). A screenshot is evidence, never an assertion.
 //!
-//! Run with `cargo xtask live`, which builds the application first. The tests
+//! Run with `cargo xtask live`, which builds the application first; run any
+//! other way (`cargo test --workspace`), the fixture builds it itself. The tests
 //! are not `#[ignore]`: the crate stays out of `default-members`, so the quick
 //! loop never builds them, and `#[ignore]` keeps its meaning — a test that is
 //! temporarily broken.

@@ -88,9 +88,6 @@ impl App {
     /// that starts its processes itself.
     pub fn bare(options: Options) -> App {
         let binary = app_binary();
-        // The hook too: the daemon runs the one beside its own executable.
-        refuse_stale(&binary);
-        refuse_stale(&binary.with_file_name("molf-hook"));
         sweep_stale_roots();
 
         let env = Env::start();
@@ -497,10 +494,42 @@ impl Drop for App {
     }
 }
 
-/// `CARGO_BIN_EXE_*` only exists for binaries of the same package, so the
-/// path comes from `cargo xtask live`, with the usual place as a fallback.
+/// The application under test: the one `cargo xtask live` built and named,
+/// or, run any other way, one this process builds.
+///
+/// Not simply whatever lies at `target/debug/molf`. `cargo test` of the
+/// workspace builds that path too, with the features of `molf`'s
+/// dev-dependencies — GPUI's `test-support`, whose leak detector panics at
+/// exit over one terminal handle per window (seen live; most likely the
+/// focused terminal's input handler, which the platform window holds past
+/// the entities) — and a test of that binary tests something no person runs. `CARGO_BIN_EXE_*` only exists
+/// for binaries of the same package, so the build is asked for by name, the
+/// way `xtask` asks: afterwards the path holds the plain build again.
 fn app_binary() -> PathBuf {
-    std::env::var_os("MOLF_APP_BIN").map(PathBuf::from).unwrap_or_else(|| target_dir().join("debug").join("molf"))
+    static BUILT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+    if let Some(named) = std::env::var_os("MOLF_APP_BIN").map(PathBuf::from) {
+        // The hook too: the daemon runs the one beside its own executable.
+        refuse_stale(&named);
+        refuse_stale(&named.with_file_name("molf-hook"));
+        return named;
+    }
+    // Once per test binary: the tests beside this one wait for the same build.
+    BUILT
+        .get_or_init(|| {
+            let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+            let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let built = Command::new(cargo)
+                .current_dir(&workspace)
+                .args(["build", "-p", "molf", "-p", "molf-hook"])
+                .status()
+                .map_err(|err| format!("cargo did not run: {err}"))?;
+            if !built.success() {
+                return Err(format!("`cargo build -p molf -p molf-hook` failed: {built}"));
+            }
+            Ok(target_dir().join("debug").join("molf"))
+        })
+        .clone()
+        .unwrap_or_else(|err| panic!("no application to test: {err}"))
 }
 
 fn target_dir() -> PathBuf {
@@ -512,8 +541,8 @@ fn target_dir() -> PathBuf {
     }
 }
 
-/// A binary older than a source it was built from is a build that was not
-/// run, and testing it would check yesterday's code under today's name. Cargo
+/// A binary named by `MOLF_APP_BIN` that is older than a source it was built
+/// from is a build that was not run, and testing it would check yesterday's code under today's name. Cargo
 /// lists those sources next to the binary (`molf.d`), so the comparison is
 /// exact: no guessing which crates the binary depends on.
 fn refuse_stale(binary: &Path) {

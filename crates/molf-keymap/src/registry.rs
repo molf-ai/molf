@@ -31,6 +31,20 @@ pub struct CommandSpec {
     /// menu knows (a session, a project, a tab) and commands that only make
     /// sense from a key (moving a cursor in a list) are not offered there.
     pub palette: bool,
+    /// What must be there for the command to do anything. The palette shows
+    /// a command without it dimmed, with the reason.
+    pub requires: &'static [Need],
+}
+
+/// Something a command cannot run without, beyond its context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// A terminal in the window to act on.
+    Terminal,
+    /// A tab in the window to act on.
+    Tab,
+    /// A connection to the daemon: the command starts a shell.
+    Daemon,
 }
 
 /// The catalogue key of a command's name.
@@ -201,13 +215,14 @@ macro_rules! action {
     };
 }
 
-/// `Name shape [in "Context"] [, hidden] => label;` — see the module docs.
+/// `Name shape [in "Context"] [needs [Need, …]] [, hidden] => label;` — see
+/// the module docs.
 macro_rules! commands {
     ($(
         $namespace:ident {
             $(
                 $(#[$meta:meta])*
-                $name:ident $shape:tt $(in $context:literal)? $(, $flag:ident)? => $label:tt;
+                $name:ident $shape:tt $(in $context:literal)? $(needs [$($need:ident),+])? $(, $flag:ident)? => $label:tt;
             )*
         }
     )*) => {
@@ -220,6 +235,7 @@ macro_rules! commands {
                     args: args!($shape),
                     context: context!($($context)?),
                     palette: palette!($($flag)?),
+                    requires: &[$($(Need::$need),+)?],
                 },
             )*)*
         ];
@@ -243,21 +259,21 @@ commands! {
     workspace {
         /// A new terminal in the active group, in the active tab's folder
         /// (S5).
-        NewTerminal () => "cmd-workspace-new-terminal";
+        NewTerminal () needs [Daemon] => "cmd-workspace-new-terminal";
         /// Hide the active tab: its session lives on in the list (W3).
-        CloseTab () => "cmd-workspace-close-tab";
+        CloseTab () needs [Tab] => "cmd-workspace-close-tab";
         CancelDrag () in "Dragging", hidden => "cmd-workspace-cancel-drag";
-        SplitRight () => "cmd-workspace-split-right";
-        SplitDown () => "cmd-workspace-split-down";
+        SplitRight () needs [Daemon] => "cmd-workspace-split-right";
+        SplitDown () needs [Daemon] => "cmd-workspace-split-down";
         /// Take the active tab into a new window; from a window with one tab,
         /// give it back to where it was taken from (W11).
-        DetachTab () => "cmd-workspace-detach-tab";
+        DetachTab () needs [Tab] => "cmd-workspace-detach-tab";
         /// The active tab into window number `window` (W11).
-        MoveTabToWindow { window: u64 } => "cmd-workspace-move-tab-to-window";
-        NextTab () => "cmd-workspace-next-tab";
-        PreviousTab () => "cmd-workspace-previous-tab";
-        MoveTabLeft () => "cmd-workspace-move-tab-left";
-        MoveTabRight () => "cmd-workspace-move-tab-right";
+        MoveTabToWindow { window: u64 } needs [Tab] => "cmd-workspace-move-tab-to-window";
+        NextTab () needs [Tab] => "cmd-workspace-next-tab";
+        PreviousTab () needs [Tab] => "cmd-workspace-previous-tab";
+        MoveTabLeft () needs [Tab] => "cmd-workspace-move-tab-left";
+        MoveTabRight () needs [Tab] => "cmd-workspace-move-tab-right";
         /// Counted from 1; nine is the last tab, however many there are.
         ActivateTab (n: u64), hidden => "cmd-workspace-activate-tab";
         /// By geometry, not by the layout tree (W11).
@@ -267,7 +283,7 @@ commands! {
             "left" => "cmd-workspace-focus-pane-left",
             "right" => "cmd-workspace-focus-pane-right",
         ];
-        MoveTabToPane { dir: Direction } => [dir:
+        MoveTabToPane { dir: Direction } needs [Tab] => [dir:
             "up" => "cmd-workspace-move-tab-to-pane-up",
             "down" => "cmd-workspace-move-tab-to-pane-down",
             "left" => "cmd-workspace-move-tab-to-pane-left",
@@ -278,7 +294,7 @@ commands! {
         FocusSidebar () => "cmd-workspace-focus-sidebar";
         CommandPalette () => "cmd-workspace-command-palette";
         SwitchSession () => "cmd-workspace-switch-session";
-        NewWindow () => "cmd-workspace-new-window";
+        NewWindow () needs [Daemon] => "cmd-workspace-new-window";
         /// Close the windows; the sessions live on in the daemon (W9).
         Quit () => "cmd-workspace-quit";
         QuitAndStopSessions () => "cmd-workspace-quit-and-stop-sessions";
@@ -299,17 +315,17 @@ commands! {
         /// Give a key back to the program in the terminal: bound in `Terminal`,
         /// it sends the named keystroke to the pty instead of letting the
         /// application — or the widget library — have it (C8).
-        SendKeystroke (keystroke: String) in "Terminal", hidden => "cmd-terminal-send-keystroke";
-        Copy () in "Terminal" => "cmd-terminal-copy";
-        Paste () in "Terminal" => "cmd-terminal-paste";
-        Find () in "Terminal" => "cmd-terminal-find";
-        FindNext () in "SearchBar", hidden => "cmd-terminal-find-next";
-        FindPrevious () in "SearchBar", hidden => "cmd-terminal-find-previous";
-        CloseSearch () in "SearchBar", hidden => "cmd-terminal-close-search";
-        ScrollPageUp () in "Terminal" => "cmd-terminal-scroll-page-up";
-        ScrollPageDown () in "Terminal" => "cmd-terminal-scroll-page-down";
-        ScrollToTop () in "Terminal" => "cmd-terminal-scroll-to-top";
-        ScrollToBottom () in "Terminal" => "cmd-terminal-scroll-to-bottom";
+        SendKeystroke (keystroke: String) in "Terminal" needs [Terminal], hidden => "cmd-terminal-send-keystroke";
+        Copy () in "Terminal" needs [Terminal] => "cmd-terminal-copy";
+        Paste () in "Terminal" needs [Terminal] => "cmd-terminal-paste";
+        Find () in "Terminal" needs [Terminal] => "cmd-terminal-find";
+        FindNext () in "SearchBar" needs [Terminal], hidden => "cmd-terminal-find-next";
+        FindPrevious () in "SearchBar" needs [Terminal], hidden => "cmd-terminal-find-previous";
+        CloseSearch () in "SearchBar" needs [Terminal], hidden => "cmd-terminal-close-search";
+        ScrollPageUp () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-page-up";
+        ScrollPageDown () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-page-down";
+        ScrollToTop () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-to-top";
+        ScrollToBottom () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-to-bottom";
     }
 
     appearance {
@@ -528,6 +544,15 @@ mod tests {
         let copy = command("terminal::Copy").unwrap();
         assert!(check_args(copy, None).is_ok());
         assert!(check_args(copy, Some(&json!(1))).is_err());
+    }
+
+    #[test]
+    fn every_terminal_command_needs_a_terminal() {
+        for spec in COMMANDS.iter().filter(|spec| spec.id.starts_with("terminal::")) {
+            assert_eq!(spec.requires, [Need::Terminal], "{}", spec.id);
+        }
+        assert_eq!(command("workspace::NewWindow").unwrap().requires, [Need::Daemon]);
+        assert_eq!(command("workspace::Quit").unwrap().requires, []);
     }
 
     #[test]

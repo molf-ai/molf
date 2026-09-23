@@ -9,7 +9,7 @@ use gpui_component::{
     command::{Command, CommandItem, CommandState},
     h_flex, v_flex,
 };
-use molf_keymap::COMMANDS;
+use molf_keymap::{COMMANDS, Need};
 use serde_json::Value;
 
 use super::shell::{self, Shell};
@@ -20,9 +20,16 @@ struct Row {
     id: &'static str,
     args: Option<Value>,
     label: String,
+    requires: &'static [Need],
 }
 
 impl Row {
+    /// What the command needs comes from where it is declared.
+    fn new(id: &'static str, args: Option<Value>, label: String) -> Row {
+        let requires = molf_keymap::command(id).map_or(&[][..], |spec| spec.requires);
+        Row { id, args, label, requires }
+    }
+
     fn identity(&self) -> String {
         format!("{}:{:?}", self.id, self.args)
     }
@@ -72,26 +79,26 @@ pub fn open(window_id: molf_layout::WindowId, fallback: FocusHandle, window: &mu
         .iter()
         .filter(|spec| spec.palette)
         .flat_map(|spec| {
-            spec.invocations().into_iter().map(|invocation| Row { id: spec.id, args: invocation.args, label: i18n::label(invocation.label) })
+            spec.invocations().into_iter().map(|invocation| Row::new(spec.id, invocation.args, i18n::label(invocation.label)))
         })
         .collect();
     // Commands whose argument only the moment knows: the themes there are,
     // the other windows there are (W11, C12).
     for (name, _) in themes::available(cx) {
-        rows.push(Row {
-            id: "appearance::SelectTheme",
-            args: Some(serde_json::json!({ "name": name.as_ref() })),
-            label: t!("cmd-appearance-select-theme", name = name.as_ref()),
-        });
+        rows.push(Row::new(
+            "appearance::SelectTheme",
+            Some(serde_json::json!({ "name": name.as_ref() })),
+            t!("cmd-appearance-select-theme", name = name.as_ref()),
+        ));
     }
     let others: Vec<u32> =
         shell::shell(cx).read(cx).model.windows().iter().filter(|w| w.id != window_id).map(|w| w.number).collect();
     for number in others {
-        rows.push(Row {
-            id: "workspace::MoveTabToWindow",
-            args: Some(serde_json::json!({ "window": number })),
-            label: t!("cmd-workspace-move-tab-to-window", window = number),
-        });
+        rows.push(Row::new(
+            "workspace::MoveTabToWindow",
+            Some(serde_json::json!({ "window": number })),
+            t!("cmd-workspace-move-tab-to-window", window = number),
+        ));
     }
     let recent = &cx.default_global::<RecentCommands>().0;
     rows.sort_by_key(|row| (recent.iter().position(|id| *id == row.identity()).unwrap_or(usize::MAX), row.label.clone()));
@@ -112,28 +119,14 @@ pub fn open(window_id: molf_layout::WindowId, fallback: FocusHandle, window: &mu
 impl Palette {
     /// Why a command cannot run from here, or `None` when it can.
     fn reason(&self, row: &Row, shell: &Shell, window: &Window, cx: &App) -> Option<String> {
-        let window_model = shell.model.window(self.window);
-        let has_tab = window_model.is_some_and(|w| !w.is_empty());
-        if row.id.starts_with("terminal::") && !has_tab {
-            return Some(t!("palette-no-terminal"));
-        }
-        let needs_tab = matches!(
-            row.id,
-            "workspace::CloseTab"
-                | "workspace::DetachTab"
-                | "workspace::MoveTabLeft"
-                | "workspace::MoveTabRight"
-                | "workspace::NextTab"
-                | "workspace::PreviousTab"
-                | "workspace::MoveTabToPane"
-                | "workspace::MoveTabToWindow"
-        );
-        if needs_tab && !has_tab {
-            return Some(t!("palette-no-tab"));
-        }
-        let spawns = matches!(row.id, "workspace::NewTerminal" | "workspace::SplitRight" | "workspace::SplitDown" | "workspace::NewWindow");
-        if spawns && shell.client(cx).is_none() {
-            return Some(t!("palette-disconnected"));
+        let has_tab = shell.model.window(self.window).is_some_and(|w| !w.is_empty());
+        for need in row.requires {
+            match need {
+                Need::Terminal if !has_tab => return Some(t!("palette-no-terminal")),
+                Need::Tab if !has_tab => return Some(t!("palette-no-tab")),
+                Need::Daemon if shell.client(cx).is_none() => return Some(t!("palette-disconnected")),
+                _ => {}
+            }
         }
         match cx.build_action(row.id, row.args.clone()) {
             Ok(action) if window.is_action_available_in(action.as_ref(), &self.origin) => None,

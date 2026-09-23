@@ -28,5 +28,5 @@ pub use molf_settings::Platform;
 #[cfg(feature = "gpui")]
 pub use registry::actions;
 pub use registry::{
-    ArgType, Args, COMMANDS, CommandSpec, Direction, Invocation, Label, command, label_keys,
+    ArgType, Args, COMMANDS, CommandSpec, Direction, Invocation, Label, Need, command, label_keys,
 };

@@ -499,6 +499,36 @@ fn bounds_with_no_size_are_not_kept() {
     ws.check().unwrap();
 }
 
+/// The revision moves with the layout and not with news from the desktop: a
+/// window re-runs its focus pass on it, and a pass on nothing steals the
+/// keyboard from a dialog.
+#[test]
+fn the_revision_moves_only_when_the_layout_does() {
+    let (mut ws, tabs) = with_tabs(2);
+    let w = first_window(&ws);
+    let group = ws.windows()[0].active_group();
+    ws.move_tab(tabs[1], Place::Edge { group, side: Side::Right }).unwrap();
+    ws.move_tab(tabs[0], Place::NewWindow { bounds: None }).unwrap();
+    let other = ws.find_tab(tabs[0]).unwrap().0;
+
+    let still = |ws: &mut Workspace, what: &str, f: &dyn Fn(&mut Workspace)| {
+        let before = ws.revision();
+        f(ws);
+        assert_eq!(ws.revision(), before, "{what}");
+    };
+    still(&mut ws, "bounds", &|ws| ws.set_bounds(w, molf_layout::Bounds { x: 1.0, y: 2.0, width: 300.0, height: 200.0 }).unwrap());
+    still(&mut ws, "the active window", &|ws| ws.set_active_window(other).unwrap());
+    still(&mut ws, "a session with no tab", &|ws| assert_eq!(ws.remove_session(s(99)), None));
+    still(&mut ws, "the selected tab again", &|ws| ws.select(tabs[1]).unwrap());
+    still(&mut ws, "a move to nowhere", &|ws| assert!(ws.move_tab(tabs[1], Place::Window(molf_layout::WindowId(999))).is_err()));
+    still(&mut ws, "no neighbour above", &|ws| ws.focus(w, Side::Up).unwrap());
+    still(&mut ws, "tab zero", &|ws| ws.activate_nth(w, 0).unwrap());
+
+    let before = ws.revision();
+    ws.close_tab(tabs[1]).unwrap();
+    assert!(ws.revision() > before, "a tab hidden is a change");
+}
+
 // ── Random sequences ────────────────────────────────────────────────────
 
 /// A small seeded generator: a failing seed reproduces without a crate.

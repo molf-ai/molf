@@ -175,9 +175,9 @@ impl WindowView {
             width: f32::from(b.size.width),
             height: f32::from(b.size.height),
         };
-        shell::later(cx, move |shell, cx| {
+        shell::later(cx, move |shell, _| {
             if shell.model.window(id).is_some_and(|w| w.bounds != Some(bounds)) {
-                let _ = shell.apply(cx, |ws| ws.set_bounds(id, bounds));
+                shell.set_bounds(id, bounds);
             }
         });
     }
@@ -824,7 +824,7 @@ impl Render for WindowView {
         // group changes, it gets the focus — unless a drag holds it.
         let target = model.active().selected().map(|t| (t.id, t.content));
         let dragging = shell_entity.read(cx).drag.is_some();
-        let revision = shell_entity.read(cx).layout_revision;
+        let revision = shell_entity.read(cx).model.revision();
         if !dragging && (self.seen_revision != Some(revision) || target.map(|t| t.0) != self.focused) {
             self.seen_revision = Some(revision);
             // Another tab came to the front — a new terminal, one shown from

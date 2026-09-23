@@ -88,11 +88,10 @@ pub struct Shell {
     /// Sessions by when they were last looked at, newest first: the order of
     /// the switcher (S6).
     pub recent: Vec<SessionId>,
+    /// A window moves the keyboard when its `revision` moves, and not on
+    /// news that leaves the layout as it was — a session's folder changing
+    /// must not pull focus out of a search field.
     pub model: Workspace,
-    /// Grows with every change of the layout. A window moves the keyboard
-    /// when this moves, and not on news that leaves the layout as it was — a
-    /// session's folder changing must not pull focus out of a search field.
-    pub layout_revision: u64,
     /// In the list's order (S3), as the daemon says it.
     pub sessions: Vec<SessionInfo>,
     views: HashMap<SessionId, Entity<TerminalView>>,
@@ -202,7 +201,6 @@ impl Shell {
                 config_watch: None,
                 recent: Vec::new(),
                 model: Workspace::new(),
-                layout_revision: 0,
                 sessions: Vec::new(),
                 views: HashMap::new(),
                 windows: HashMap::new(),
@@ -373,7 +371,6 @@ impl Shell {
             config_watch: None,
             recent: Vec::new(),
             model: Workspace::new(),
-            layout_revision: 0,
             sessions: Vec::new(),
             views: HashMap::new(),
             windows: HashMap::new(),
@@ -441,17 +438,32 @@ impl Shell {
 
     // ── The layout ──────────────────────────────────────────────────────
 
-    /// Run one model operation, then bring the windows in line with it and
-    /// write the layout down.
+    /// Run one model operation, then — if it changed anything — bring the
+    /// windows in line with it and write the layout down. An operation that
+    /// changed nothing (a session with no tab gone, a tab selected again) is
+    /// not news for the windows.
     pub fn apply<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Workspace) -> R) -> R {
+        let (revision, active) = (self.model.revision(), self.model.active_window());
         let result = f(&mut self.model);
         if let Err(broken) = self.model.check() {
             // A broken invariant is a defect of the model, not of the person;
             // the tests are where it is caught.
             panic!("the layout broke an invariant: {broken}");
         }
-        self.after_layout_change(cx);
+        // Another window in front is no change of any layout, but it is of
+        // what the person looks at: recency and "seen" follow it (S6, S10).
+        if self.model.revision() != revision || self.model.active_window() != active {
+            self.after_layout_change(cx);
+        }
         result
+    }
+
+    /// Where a window is now: written down for the next start (W12), and no
+    /// more — it changes no layout, so no window is told.
+    pub fn set_bounds(&mut self, window: molf_layout::WindowId, bounds: molf_layout::Bounds) {
+        if self.model.set_bounds(window, bounds).is_ok() {
+            self.save();
+        }
     }
 
     /// Whether the person is looking at this session: its tab is the selected
@@ -533,7 +545,6 @@ impl Shell {
     }
 
     fn after_layout_change(&mut self, cx: &mut Context<Self>) {
-        self.layout_revision += 1;
         // The session on view is the most recent one (S6).
         let window = self.model.active_window();
         if let Some(session) = self.model.selected_tab(window).and_then(|t| self.model.tab(t)).and_then(|t| t.session()).map(wire_id) {
@@ -1068,8 +1079,10 @@ impl Shell {
                 }
                 self.sessions.retain(|s| s.id != session);
                 self.views.remove(&session);
-                // The tab goes with it, in any window (DM10).
+                // The tab goes with it, in any window (DM10); the list loses
+                // its row whether or not there was a tab.
                 self.apply(cx, |ws| ws.remove_session(layout_id(session)));
+                cx.notify();
             }
             Update::SessionsReordered { order } => {
                 self.sessions.sort_by_key(|s| order.iter().position(|id| *id == s.id).unwrap_or(usize::MAX));

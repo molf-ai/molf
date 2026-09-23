@@ -210,6 +210,15 @@ impl Window {
         out
     }
 
+    /// Everything but `bounds` (see `Workspace::revision`).
+    fn same_layout(&self, other: &Window) -> bool {
+        self.id == other.id
+            && self.number == other.number
+            && self.list_share == other.list_share
+            && self.root == other.root
+            && self.active_group == other.active_group
+    }
+
     /// The group next to `from` on `side`, by geometry rather than tree order
     /// (W11): the tree of `[[a / b] | c]` has no notion that `b` is left of `c`.
     pub fn neighbour(&self, from: GroupId, side: Side) -> Option<GroupId> {
@@ -236,7 +245,7 @@ struct Origin {
 
 /// Read back through `RawWorkspace`: a file is taken in only if it keeps
 /// every invariant, so a layout that holds together is all this type can be.
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(try_from = "RawWorkspace")]
 pub struct Workspace {
     windows: Vec<Window>,
@@ -244,6 +253,17 @@ pub struct Workspace {
     /// One counter for every id: tabs, groups, splits and windows are never
     /// reused within a layout, including across a restore.
     next_id: u64,
+    /// See [`Workspace::revision`]. Not written down: it counts changes
+    /// within one run, and a layout read back starts again from zero.
+    #[serde(skip)]
+    revision: u64,
+}
+
+/// How many changes led to a layout is not part of what the layout is.
+impl PartialEq for Workspace {
+    fn eq(&self, other: &Self) -> bool {
+        self.windows == other.windows && self.active_window == other.active_window && self.next_id == other.next_id
+    }
 }
 
 /// `windows.json` as written, before it is known to hold together.
@@ -258,7 +278,7 @@ impl TryFrom<RawWorkspace> for Workspace {
     type Error = Invalid;
 
     fn try_from(raw: RawWorkspace) -> Result<Self, Invalid> {
-        let mut ws = Workspace { windows: raw.windows, active_window: raw.active_window, next_id: raw.next_id };
+        let mut ws = Workspace { windows: raw.windows, active_window: raw.active_window, next_id: raw.next_id, revision: 0 };
         // A counter behind the ids in the file is mended rather than refused:
         // moving it forward costs nothing and keeps new ids unique.
         ws.next_id = ws.next_id.max(ws.max_id() + 1);
@@ -276,7 +296,7 @@ impl Default for Workspace {
 impl Workspace {
     /// One empty window: what there is before the first terminal.
     pub fn new() -> Self {
-        let mut ws = Self { windows: Vec::new(), active_window: WindowId(0), next_id: 1 };
+        let mut ws = Self { windows: Vec::new(), active_window: WindowId(0), next_id: 1, revision: 0 };
         let group = Group::new(GroupId(ws.alloc()));
         let id = WindowId(ws.alloc());
         ws.windows.push(Window {
@@ -291,6 +311,20 @@ impl Workspace {
         ws
     }
 
+    /// Run one operation and move the revision if a window came out of it
+    /// different. Comparing is simpler and surer than deciding at every exit
+    /// of every operation whether it changed anything, and a layout is a few
+    /// windows of a few tabs: the copy costs nothing beside a frame.
+    fn change<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let before = self.windows.clone();
+        let result = f(self);
+        let same = before.len() == self.windows.len() && before.iter().zip(&self.windows).all(|(a, b)| a.same_layout(b));
+        if !same {
+            self.revision += 1;
+        }
+        result
+    }
+
     fn alloc(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
@@ -298,6 +332,19 @@ impl Workspace {
     }
 
     // ── Reading ─────────────────────────────────────────────────────────
+
+    /// Moves whenever an operation changes the layout of a window — its
+    /// tree, its tabs, which of them is selected, which group is active, the
+    /// width its list comes back at — and only then. Where a window stands on
+    /// the screen (`set_bounds`) and which window has the desktop's focus
+    /// (`set_active_window`) are not its layout: they are news from the
+    /// desktop, and a window that puts the keyboard where the model says on
+    /// every move of this counter must not do so on them — that takes the
+    /// keyboard from whatever has it, a dialog included. By how much it moves
+    /// says nothing.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
 
     pub fn windows(&self) -> &[Window] {
         &self.windows
@@ -357,98 +404,104 @@ impl Workspace {
     /// Show `session` in a new tab at `place`; the tab is selected and its
     /// group becomes active.
     pub fn open(&mut self, session: SessionId, place: Place) -> Result<TabId, Error> {
-        if let Some(existing) = self.tab_of(session) {
-            return Err(Error::AlreadyShown(existing));
-        }
-        self.validate(place)?;
-        let tab = Tab { id: TabId(self.alloc()), content: Content::Session(session), origin: None };
-        let id = tab.id;
-        self.put(tab, place);
-        // The first tab opened into a new window from an empty last window
-        // leaves that window empty and no longer last.
-        self.tidy(None);
-        Ok(id)
+        self.change(|ws| {
+            if let Some(existing) = ws.tab_of(session) {
+                return Err(Error::AlreadyShown(existing));
+            }
+            ws.validate(place)?;
+            let tab = Tab { id: TabId(ws.alloc()), content: Content::Session(session), origin: None };
+            let id = tab.id;
+            ws.put(tab, place);
+            // The first tab opened into a new window from an empty last window
+            // leaves that window empty and no longer last.
+            ws.tidy(None);
+            Ok(id)
+        })
     }
 
     /// Carry `tab` to `place` (W1). The same tab arrives: its view is not
     /// rebuilt and not detached from the daemon (W3). A move that would leave
     /// nothing changed — a lone tab to the edge of its own group — is a no-op.
     pub fn move_tab(&mut self, tab: TabId, place: Place) -> Result<(), Error> {
-        let (from_window, from_group) = self.find_tab(tab).ok_or(Error::NoSuchTab(tab))?;
-        self.validate(place)?;
-        // A window has one session list: another window's stays where it is.
-        if self.tab(tab).is_some_and(Tab::is_list)
-            && let Some(to) = self.window_of_place(place)
-            && to != from_window
-            && let Some(existing) = self.window(to).and_then(Window::list_tab)
-        {
-            return Err(Error::AlreadyShown(existing));
-        }
-        let lone = self.window(from_window).and_then(|w| w.group(from_group)).is_some_and(|g| g.tabs().len() == 1);
-        match place {
-            Place::Group { group, index } if group == from_group => {
-                let window = self.window_mut(from_window)?;
-                let g = window.root.group_mut(group).expect("found above");
-                g.reorder(tab, index);
-                window.active_group = group;
-                self.active_window = from_window;
-                return Ok(());
+        self.change(|ws| {
+            let (from_window, from_group) = ws.find_tab(tab).ok_or(Error::NoSuchTab(tab))?;
+            ws.validate(place)?;
+            // A window has one session list: another window's stays where it is.
+            if ws.tab(tab).is_some_and(Tab::is_list)
+                && let Some(to) = ws.window_of_place(place)
+                && to != from_window
+                && let Some(existing) = ws.window(to).and_then(Window::list_tab)
+            {
+                return Err(Error::AlreadyShown(existing));
             }
-            Place::Edge { group, .. } if group == from_group && lone => return Ok(()),
-            Place::Window(window) if window == from_window => {
-                let active = self.window(window).expect("validated").active_group;
-                if active == from_group {
+            let lone = ws.window(from_window).and_then(|w| w.group(from_group)).is_some_and(|g| g.tabs().len() == 1);
+            match place {
+                Place::Group { group, index } if group == from_group => {
+                    let window = ws.window_mut(from_window)?;
+                    let g = window.root.group_mut(group).expect("found above");
+                    g.reorder(tab, index);
+                    window.active_group = group;
+                    ws.active_window = from_window;
                     return Ok(());
                 }
-                return self.move_tab(tab, self.terminal_place(window));
+                Place::Edge { group, .. } if group == from_group && lone => return Ok(()),
+                Place::Window(window) if window == from_window => {
+                    let active = ws.window(window).expect("validated").active_group;
+                    if active == from_group {
+                        return Ok(());
+                    }
+                    return ws.move_tab(tab, ws.terminal_place(window));
+                }
+                _ => {}
             }
-            _ => {}
-        }
-        // Carrying a lone tab into a window of its own is moving the window:
-        // it remembers where it came from only if that place outlives the move.
-        let origin = match place {
-            Place::NewWindow { .. } if !lone => Some(Origin { window: from_window, group: from_group }),
-            _ => None,
-        };
-        // The target is made first and the tab taken out after (W6); in the
-        // model both happen in one call, so the order only matters for which
-        // group survives: a lone tab dropped on the edge of another group
-        // must not collapse its own group before the target is found.
-        // The only terminal of a window carried into a window of its own is
-        // the window moving: its session list goes along, where it stood.
-        let carried_list = match place {
-            Place::NewWindow { .. } if self.tab(tab).is_some_and(|t| t.session().is_some()) => {
-                let w = self.window(from_window).expect("found above");
-                w.list_tab().filter(|_| w.terminals() == 1).map(|list| (list, self.list_edge(from_window), w.list_share))
+            // Carrying a lone tab into a window of its own is moving the window:
+            // it remembers where it came from only if that place outlives the move.
+            let origin = match place {
+                Place::NewWindow { .. } if !lone => Some(Origin { window: from_window, group: from_group }),
+                _ => None,
+            };
+            // The target is made first and the tab taken out after (W6); in the
+            // model both happen in one call, so the order only matters for which
+            // group survives: a lone tab dropped on the edge of another group
+            // must not collapse its own group before the target is found.
+            // The only terminal of a window carried into a window of its own is
+            // the window moving: its session list goes along, where it stood.
+            let carried_list = match place {
+                Place::NewWindow { .. } if ws.tab(tab).is_some_and(|t| t.session().is_some()) => {
+                    let w = ws.window(from_window).expect("found above");
+                    w.list_tab().filter(|_| w.terminals() == 1).map(|list| (list, ws.list_edge(from_window), w.list_share))
+                }
+                _ => None,
+            };
+            let Taken { tab: mut moving, orphaned } = ws.take(tab).expect("found above");
+            moving.origin = origin;
+            ws.put(moving, place);
+            if let Some((list, edge, share)) = carried_list {
+                let to = ws.active_window;
+                let list = ws.take(list).expect("the list is in its window").tab;
+                let w = ws.window_mut(to).expect("just made");
+                w.list_share = share;
+                ws.place_list(to, list, edge);
+                ws.active_window = to;
             }
-            _ => None,
-        };
-        let Taken { tab: mut moving, orphaned } = self.take(tab).expect("found above");
-        moving.origin = origin;
-        self.put(moving, place);
-        if let Some((list, edge, share)) = carried_list {
-            let to = self.active_window;
-            let list = self.take(list).expect("the list is in its window").tab;
-            let w = self.window_mut(to).expect("just made");
-            w.list_share = share;
-            self.place_list(to, list, edge);
-            self.active_window = to;
-        }
-        self.tidy(orphaned);
-        Ok(())
+            ws.tidy(orphaned);
+            Ok(())
+        })
     }
 
     /// Hide `tab`: it leaves the layout, the session lives and stays in the
     /// list (W3). Returns what it showed.
     pub fn close_tab(&mut self, tab: TabId) -> Result<Content, Error> {
-        if self.tab(tab).is_some_and(Tab::is_list) {
-            let (window, _) = self.find_tab(tab).ok_or(Error::NoSuchTab(tab))?;
-            self.hide_list(window)?;
-            return Ok(Content::SessionList);
-        }
-        let Taken { tab: taken, orphaned } = self.take(tab).ok_or(Error::NoSuchTab(tab))?;
-        self.tidy(orphaned);
-        Ok(taken.content)
+        self.change(|ws| {
+            if ws.tab(tab).is_some_and(Tab::is_list) {
+                let (window, _) = ws.find_tab(tab).ok_or(Error::NoSuchTab(tab))?;
+                ws.hide_list(window)?;
+                return Ok(Content::SessionList);
+            }
+            let Taken { tab: taken, orphaned } = ws.take(tab).ok_or(Error::NoSuchTab(tab))?;
+            ws.tidy(orphaned);
+            Ok(taken.content)
+        })
     }
 
     // ── The session list ────────────────────────────────────────────────
@@ -457,16 +510,18 @@ impl Workspace {
     /// when last hidden; already shown, it is selected where it is. The
     /// active group stays: showing the list does not move the keyboard.
     pub fn show_list(&mut self, window: WindowId, edge: ListEdge) -> Result<TabId, Error> {
-        let w = self.window(window).ok_or(Error::NoSuchWindow(window))?;
-        if let Some(tab) = w.list_tab() {
-            let group = w.root.group_of_tab(tab).expect("the tab is in this window");
-            self.window_mut(window)?.root.group_mut(group).expect("found").select(tab);
-            return Ok(tab);
-        }
-        let tab = Tab { id: TabId(self.alloc()), content: Content::SessionList, origin: None };
-        let id = tab.id;
-        self.place_list(window, tab, edge);
-        Ok(id)
+        self.change(|ws| {
+            let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
+            if let Some(tab) = w.list_tab() {
+                let group = w.root.group_of_tab(tab).expect("the tab is in this window");
+                ws.window_mut(window)?.root.group_mut(group).expect("found").select(tab);
+                return Ok(tab);
+            }
+            let tab = Tab { id: TabId(ws.alloc()), content: Content::SessionList, origin: None };
+            let id = tab.id;
+            ws.place_list(window, tab, edge);
+            Ok(id)
+        })
     }
 
     /// Put the list's tab at the `edge` of `window`, `list_share` wide; into
@@ -500,17 +555,19 @@ impl Workspace {
     /// unless it is the last (W2). Its width is kept for the next show when
     /// it stood the full height of the window at an edge.
     pub fn hide_list(&mut self, window: WindowId) -> Result<(), Error> {
-        let w = self.window(window).ok_or(Error::NoSuchWindow(window))?;
-        let Some(tab) = w.list_tab() else { return Ok(()) };
-        let group = w.root.group_of_tab(tab).expect("the tab is in this window");
-        let edge = w.rects().into_iter().find(|(g, _)| *g == group).map(|(_, r)| r).filter(|r| r.h > 0.999 && r.w < 0.999);
-        if let Some(rect) = edge {
-            self.window_mut(window)?.list_share = rect.w;
-        }
-        // The list is no terminal: taking it orphans nothing.
-        self.take(tab);
-        self.tidy(None);
-        Ok(())
+        self.change(|ws| {
+            let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
+            let Some(tab) = w.list_tab() else { return Ok(()) };
+            let group = w.root.group_of_tab(tab).expect("the tab is in this window");
+            let edge = w.rects().into_iter().find(|(g, _)| *g == group).map(|(_, r)| r).filter(|r| r.h > 0.999 && r.w < 0.999);
+            if let Some(rect) = edge {
+                ws.window_mut(window)?.list_share = rect.w;
+            }
+            // The list is no terminal: taking it orphans nothing.
+            ws.take(tab);
+            ws.tidy(None);
+            Ok(())
+        })
     }
 
     /// Where a terminal opened "in this window" goes: the active group,
@@ -547,88 +604,104 @@ impl Workspace {
 
     /// The session is gone at the daemon (DM10): its tab, if any, goes too.
     pub fn remove_session(&mut self, session: SessionId) -> Option<TabId> {
-        let tab = self.tab_of(session)?;
-        let orphaned = self.take(tab).and_then(|taken| taken.orphaned);
-        self.tidy(orphaned);
-        Some(tab)
+        self.change(|ws| {
+            let tab = ws.tab_of(session)?;
+            let orphaned = ws.take(tab).and_then(|taken| taken.orphaned);
+            ws.tidy(orphaned);
+            Some(tab)
+        })
     }
 
     /// Select `tab` in its group, make the group active and its window the
     /// active one.
     pub fn select(&mut self, tab: TabId) -> Result<(), Error> {
-        let (window, group) = self.find_tab(tab).ok_or(Error::NoSuchTab(tab))?;
-        let w = self.window_mut(window)?;
-        w.root.group_mut(group).expect("found above").select(tab);
-        w.active_group = group;
-        self.active_window = window;
-        Ok(())
+        self.change(|ws| {
+            let (window, group) = ws.find_tab(tab).ok_or(Error::NoSuchTab(tab))?;
+            let w = ws.window_mut(window)?;
+            w.root.group_mut(group).expect("found above").select(tab);
+            w.active_group = group;
+            ws.active_window = window;
+            Ok(())
+        })
     }
 
     pub fn focus_group(&mut self, group: GroupId) -> Result<(), Error> {
-        let window = self.find_group(group).ok_or(Error::NoSuchGroup(group))?;
-        self.window_mut(window)?.active_group = group;
-        self.active_window = window;
-        Ok(())
+        self.change(|ws| {
+            let window = ws.find_group(group).ok_or(Error::NoSuchGroup(group))?;
+            ws.window_mut(window)?.active_group = group;
+            ws.active_window = window;
+            Ok(())
+        })
     }
 
     /// `ActivateTab { n }`, counted from 1 in the active group; nine is the
     /// last tab however many there are, as in browsers. A number past the end,
     /// or zero, does nothing.
     pub fn activate_nth(&mut self, window: WindowId, n: usize) -> Result<(), Error> {
-        let tabs = self.window(window).ok_or(Error::NoSuchWindow(window))?.active().tabs();
-        let index = if n == 9 { tabs.len().checked_sub(1) } else { n.checked_sub(1) };
-        let tab = index.and_then(|i| tabs.get(i)).map(|t| t.id);
-        match tab {
-            Some(tab) => self.select(tab),
-            None => Ok(()),
-        }
+        self.change(|ws| {
+            let tabs = ws.window(window).ok_or(Error::NoSuchWindow(window))?.active().tabs();
+            let index = if n == 9 { tabs.len().checked_sub(1) } else { n.checked_sub(1) };
+            let tab = index.and_then(|i| tabs.get(i)).map(|t| t.id);
+            match tab {
+                Some(tab) => ws.select(tab),
+                None => Ok(()),
+            }
+        })
     }
 
     /// `NextTab` / `PreviousTab`: round the active group.
     pub fn cycle(&mut self, window: WindowId, delta: isize) -> Result<(), Error> {
-        let group = self.window(window).ok_or(Error::NoSuchWindow(window))?.active();
-        let len = group.tabs().len();
-        if len == 0 {
-            return Ok(());
-        }
-        let next = (group.selected_index() as isize + delta).rem_euclid(len as isize) as usize;
-        let tab = group.tabs()[next].id;
-        self.select(tab)
+        self.change(|ws| {
+            let group = ws.window(window).ok_or(Error::NoSuchWindow(window))?.active();
+            let len = group.tabs().len();
+            if len == 0 {
+                return Ok(());
+            }
+            let next = (group.selected_index() as isize + delta).rem_euclid(len as isize) as usize;
+            let tab = group.tabs()[next].id;
+            ws.select(tab)
+        })
     }
 
     /// `MoveTabLeft` / `MoveTabRight`: the selected tab moves inside its strip
     /// and stops at the ends.
     pub fn shift(&mut self, window: WindowId, delta: isize) -> Result<(), Error> {
-        let w = self.window_mut(window)?;
-        let group = w.active_group;
-        let g = w.root.group_mut(group).expect("active group");
-        if !g.tabs().is_empty() {
-            let to = (g.selected_index() as isize + delta).clamp(0, g.tabs().len() as isize - 1) as usize;
-            g.shift_selected(to);
-        }
-        Ok(())
+        self.change(|ws| {
+            let w = ws.window_mut(window)?;
+            let group = w.active_group;
+            let g = w.root.group_mut(group).expect("active group");
+            if !g.tabs().is_empty() {
+                let to = (g.selected_index() as isize + delta).clamp(0, g.tabs().len() as isize - 1) as usize;
+                g.shift_selected(to);
+            }
+            Ok(())
+        })
     }
 
     /// `FocusPane { dir }`: the geometric neighbour becomes active.
     pub fn focus(&mut self, window: WindowId, side: Side) -> Result<(), Error> {
-        let w = self.window(window).ok_or(Error::NoSuchWindow(window))?;
-        if let Some(next) = w.neighbour(w.active_group, side) {
-            self.window_mut(window)?.active_group = next;
-        }
-        Ok(())
+        self.change(|ws| {
+            let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
+            if let Some(next) = w.neighbour(w.active_group, side) {
+                ws.window_mut(window)?.active_group = next;
+            }
+            Ok(())
+        })
     }
 
     /// `MoveTabToPane { dir }`: the selected tab goes to the neighbour on that
     /// side; with no neighbour there, it splits off to that side (W11).
     pub fn move_to_pane(&mut self, window: WindowId, side: Side) -> Result<(), Error> {
-        let w = self.window(window).ok_or(Error::NoSuchWindow(window))?;
-        let Some(tab) = w.active().selected().map(|t| t.id) else { return Ok(()) };
-        let from = w.active_group;
-        let place = match w.neighbour(from, side) {
-            Some(group) => Place::Group { group, index: None },
-            None => Place::Edge { group: from, side },
-        };
-        self.move_tab(tab, place)
+        self.change(|ws| {
+            let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
+            let Some(tab) = w.active().selected().map(|t| t.id) else { return Ok(()) };
+            let from = w.active_group;
+            let place = match w.neighbour(from, side) {
+                Some(group) => Place::Group { group, index: None },
+                None => Place::Edge { group: from, side },
+            };
+            ws.move_tab(tab, place)
+        })
     }
 
     /// `DetachTab`: the selected tab gets a window of its own. In a window
@@ -639,18 +712,20 @@ impl Workspace {
     /// terminal of `[terminal | list]` would carry the list along (`move_tab`)
     /// and close the old window — the same window again under a new id.
     pub fn detach(&mut self, window: WindowId, bounds: Option<Bounds>) -> Result<(), Error> {
-        let w = self.window(window).ok_or(Error::NoSuchWindow(window))?;
-        let Some(tab) = w.active().selected().map(|t| t.id) else { return Ok(()) };
-        let terminal = self.tab(tab).is_some_and(|t| t.session().is_some());
-        if terminal && let Some(target) = self.reattach_target(window) {
-            return self.move_tab(tab, target);
-        }
-        // A terminal stays behind, or the window would only move.
-        let stays = w.tabs().any(|t| t.id != tab && t.session().is_some());
-        if stays {
-            return self.move_tab(tab, Place::NewWindow { bounds });
-        }
-        Ok(())
+        self.change(|ws| {
+            let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
+            let Some(tab) = w.active().selected().map(|t| t.id) else { return Ok(()) };
+            let terminal = ws.tab(tab).is_some_and(|t| t.session().is_some());
+            if terminal && let Some(target) = ws.reattach_target(window) {
+                return ws.move_tab(tab, target);
+            }
+            // A terminal stays behind, or the window would only move.
+            let stays = w.tabs().any(|t| t.id != tab && t.session().is_some());
+            if stays {
+                return ws.move_tab(tab, Place::NewWindow { bounds });
+            }
+            Ok(())
+        })
     }
 
     /// Where the only terminal of `window` goes back to (W22, P17 in the
@@ -677,33 +752,37 @@ impl Workspace {
     /// Close `window`: its tabs are hidden, their sessions live (W9). Returns
     /// the sessions that lost their tab. The last window is not closed here.
     pub fn close_window(&mut self, window: WindowId) -> Result<Vec<SessionId>, Error> {
-        let index = self.windows.iter().position(|w| w.id == window).ok_or(Error::NoSuchWindow(window))?;
-        if self.windows.len() == 1 {
-            return Err(Error::LastWindow);
-        }
-        let closed = self.windows.remove(index);
-        if self.active_window == window {
-            self.active_window = self.windows.last().expect("another window").id;
-        }
-        Ok(closed.tabs().filter_map(Tab::session).collect())
+        self.change(|ws| {
+            let index = ws.windows.iter().position(|w| w.id == window).ok_or(Error::NoSuchWindow(window))?;
+            if ws.windows.len() == 1 {
+                return Err(Error::LastWindow);
+            }
+            let closed = ws.windows.remove(index);
+            if ws.active_window == window {
+                ws.active_window = ws.windows.last().expect("another window").id;
+            }
+            Ok(closed.tabs().filter_map(Tab::session).collect())
+        })
     }
 
     /// Move the border after child `boundary` of `split` by `delta`, a
     /// fraction of the split's extent. Neither side shrinks below `min`.
     pub fn resize(&mut self, split: SplitId, boundary: usize, delta: f32, min: f32) -> Result<(), Error> {
-        let s = self.windows.iter_mut().find_map(|w| w.root.split_mut(split)).ok_or(Error::NoSuchSplit(split))?;
-        if boundary + 1 >= s.children.len() || !delta.is_finite() {
-            return Ok(());
-        }
-        let (a, b) = (s.children[boundary].ratio, s.children[boundary + 1].ratio);
-        // A share of zero would be a group nobody can see or grab again.
-        let min = min.max(0.01).min((a + b) / 2.0);
-        // `min ≤ (a + b) / 2` makes the range non-empty, up to rounding.
-        let (lo, hi) = (min - a, b - min);
-        let d = delta.clamp(lo.min(hi), hi);
-        s.children[boundary].ratio = a + d;
-        s.children[boundary + 1].ratio = b - d;
-        Ok(())
+        self.change(|ws| {
+            let s = ws.windows.iter_mut().find_map(|w| w.root.split_mut(split)).ok_or(Error::NoSuchSplit(split))?;
+            if boundary + 1 >= s.children.len() || !delta.is_finite() {
+                return Ok(());
+            }
+            let (a, b) = (s.children[boundary].ratio, s.children[boundary + 1].ratio);
+            // A share of zero would be a group nobody can see or grab again.
+            let min = min.max(0.01).min((a + b) / 2.0);
+            // `min ≤ (a + b) / 2` makes the range non-empty, up to rounding.
+            let (lo, hi) = (min - a, b - min);
+            let d = delta.clamp(lo.min(hi), hi);
+            s.children[boundary].ratio = a + d;
+            s.children[boundary + 1].ratio = b - d;
+            Ok(())
+        })
     }
 
     /// Where `window` is now. Bounds that are not finite or have no size

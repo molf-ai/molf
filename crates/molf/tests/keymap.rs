@@ -1,8 +1,9 @@
 //! The seam between the registry and GPUI: the action types exist, GPUI reads
 //! arguments the way the registry describes them, and installing bindings
 //! leaves the widget library's alone.
-
-#![cfg(feature = "gpui")]
+//!
+//! Here rather than in `molf-keymap` so that crate keeps no GPUI in its
+//! dev-dependencies and really tests without it.
 
 use gpui::{KeyBinding, KeyContext, Keystroke, TestAppContext, actions};
 use molf_keymap::{ArgType, Args, COMMANDS, Platform, install, load};

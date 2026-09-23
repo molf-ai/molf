@@ -1,9 +1,8 @@
 //! The window role (A3): windows, layout, terminal copies, focus, themes — and
 //! no pty, no engine.
 
-mod assets;
+mod connection;
 mod control;
-mod daemon;
 mod folders;
 mod link;
 mod palette;
@@ -27,7 +26,7 @@ use molf_settings::{GuiSettings, Store};
 use crate::{fonts, i18n, themes};
 
 pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
-    gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
+    gpui_platform::application().with_assets(gpui_component_assets::Assets).run(move |cx: &mut App| {
         // Before any window: a font that is always there costs nothing to
         // resolve, and a font that is missing costs a great deal (D2).
         fonts::register(cx);
@@ -48,7 +47,7 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
         // Installed by the shell, which also watches it (C4).
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), platform);
 
-        cx.set_global(daemon::Daemon::default());
+        cx.set_global(connection::Connection::default());
         shell::Shell::start(dirs.clone(), settings, keymap, cwd.clone(), json, cx);
         cx.activate(true);
     });

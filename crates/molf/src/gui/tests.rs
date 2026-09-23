@@ -15,7 +15,7 @@ fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
     cx.update(|cx| {
         gpui_component::init(cx);
         crate::themes::init(cx);
-        cx.set_global(super::daemon::Daemon::default());
+        cx.set_global(super::connection::Connection::default());
         molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
         Shell::start_for_tests(dirs, sessions, cx);
     });

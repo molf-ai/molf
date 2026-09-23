@@ -44,7 +44,7 @@ use super::{
 use molf_keymap::actions::terminal::*;
 
 use crate::{
-    gui::{control::control, daemon::Daemon, look::TerminalLook},
+    gui::{connection, control::control, look::TerminalLook},
     t,
 };
 
@@ -206,7 +206,7 @@ impl TerminalView {
     }
 
     fn client(&self, cx: &App) -> Option<Arc<Client>> {
-        cx.global::<Daemon>().client()
+        connection::client(cx)
     }
 
     fn running(&self) -> bool {
@@ -541,7 +541,7 @@ impl TerminalView {
                     .description(SharedString::from(t!("paste-confirm-body", lines = lines)))
                     .button_props(DialogButtonProps::default().show_cancel(true).ok_text(t!("paste-confirm-ok")).cancel_text(t!("dialog-cancel")))
                     .on_ok(move |_, _, cx| {
-                        if let Some(client) = cx.global::<Daemon>().client() {
+                        if let Some(client) = connection::client(cx) {
                             client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
                         }
                         if let Some(view) = view.upgrade() {

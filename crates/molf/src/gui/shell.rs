@@ -30,7 +30,7 @@ use molf_settings::{ApplyError, Edit, GuiSettings, Problem, Store, gui::Mode};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    daemon::Daemon,
+    connection::{self, Connection},
     folders::home_or_root,
     link::{Link, LinkEvent, RECONNECT_AFTER},
     look::{self, TerminalLook},
@@ -106,7 +106,6 @@ pub struct Shell {
     pub drag: Option<Dragged>,
     pub link_state: LinkState,
     link: Link,
-    run: Option<String>,
     /// Made when `windows.json` is first read, not before: an empty layout
     /// written ahead of the saved one would replace it. Stays `None` when the
     /// file could be neither read nor set aside (ST8).
@@ -207,7 +206,6 @@ impl Shell {
                 drag: None,
                 link_state: LinkState::Connecting,
                 link,
-                run: None,
                 restored: false,
                 launch_cwd,
                 start_dir,
@@ -374,7 +372,6 @@ impl Shell {
             drag: None,
             link_state: LinkState::Connected,
             link,
-            run: None,
             restored: true,
             launch_cwd: None,
             start_dir,
@@ -397,10 +394,6 @@ impl Shell {
             shell.after_layout_change(cx);
         });
         shell
-    }
-
-    pub fn client(&self, cx: &App) -> Option<Arc<Client>> {
-        cx.global::<Daemon>().client()
     }
 
     pub fn session(&self, id: SessionId) -> Option<&SessionInfo> {
@@ -622,7 +615,7 @@ impl Shell {
             };
             return self.show_spawned(info, place, cx);
         }
-        let Some(client) = self.client(cx) else { return };
+        let Some(client) = connection::client(cx) else { return };
         let look = self.look(cx);
         let request = Spawn {
             cwd: WirePath::new(cwd),
@@ -731,7 +724,7 @@ impl Shell {
 
     /// Retry or Choose folder for a session with no process (DM13).
     fn restart(&mut self, session: SessionId, cwd: Option<PathBuf>, cx: &mut Context<Self>) {
-        let (Some(client), Some(info)) = (self.client(cx), self.session(session)) else { return };
+        let (Some(client), Some(info)) = (connection::client(cx), self.session(session)) else { return };
         let reply = client.request(Call::RestartSession {
             session,
             incarnation: info.incarnation,
@@ -787,7 +780,7 @@ impl Shell {
 
     /// A call whose answer is handled in its place among the updates (A5).
     pub fn request(&mut self, call: Call, on_reply: impl FnOnce(&mut Shell, CallResult, &mut Context<Shell>) + 'static, cx: &mut Context<Self>) {
-        let Some(client) = self.client(cx) else { return };
+        let Some(client) = connection::client(cx) else { return };
         let token = self.next_token;
         self.next_token += 1;
         self.replies.insert(token, Box::new(on_reply));
@@ -811,7 +804,7 @@ impl Shell {
             }
             return;
         }
-        let Some(client) = self.client(cx) else { return };
+        let Some(client) = connection::client(cx) else { return };
         let reply = client.request(call);
         cx.spawn(async move |this, cx| {
             if let Ok(CallResult::Error(error)) = reply.await {
@@ -844,7 +837,7 @@ impl Shell {
         self.quitting = true;
         self.save();
         self.flush();
-        let reply = self.client(cx).map(|client| client.request(Call::Shutdown));
+        let reply = connection::client(cx).map(|client| client.request(Call::Shutdown));
         cx.spawn(async move |_, cx| {
             if let Some(reply) = reply {
                 let _ = reply.await;
@@ -879,9 +872,7 @@ impl Shell {
     }
 
     fn on_connected(&mut self, client: Arc<Client>, cx: &mut Context<Self>) {
-        let new_run = self.run.as_deref() != Some(client.hello.run.as_str());
-        self.run = Some(client.hello.run.clone());
-        cx.global_mut::<Daemon>().set(Some(client.clone()));
+        cx.global_mut::<Connection>().set(Some(client.clone()));
 
         // The seat first (A4): of two window processes started at the same
         // moment, one keeps the windows and the other hands its request over
@@ -902,14 +893,14 @@ impl Shell {
                 return;
             }
             let Ok(CallResult::Sessions { sessions }) = client.request(Call::SubscribeSessions).await else { return };
-            let _ = this.update(cx, |shell, cx| shell.on_snapshot(sessions, new_run, cx));
+            let _ = this.update(cx, |shell, cx| shell.on_snapshot(sessions, cx));
         })
         .detach();
     }
 
     /// A consistent picture of the daemon, and from here on only what follows
     /// it.
-    fn on_snapshot(&mut self, sessions: Vec<SessionInfo>, _new_run: bool, cx: &mut Context<Self>) {
+    fn on_snapshot(&mut self, sessions: Vec<SessionInfo>, cx: &mut Context<Self>) {
         self.sessions = sessions;
         self.link_state = LinkState::Connected;
         if !self.restored {
@@ -983,7 +974,7 @@ impl Shell {
     }
 
     fn on_closed(&mut self, intended: bool, cx: &mut Context<Self>) {
-        cx.global_mut::<Daemon>().set(None);
+        cx.global_mut::<Connection>().set(None);
         for view in self.views.values() {
             view.update(cx, |view, cx| view.connection_changed(false, cx));
         }
@@ -1117,7 +1108,7 @@ impl Shell {
                 }
             }
         }
-        if let Some(client) = self.client(cx) {
+        if let Some(client) = connection::client(cx) {
             client.send(Call::WindowOpened { request_id });
         }
     }

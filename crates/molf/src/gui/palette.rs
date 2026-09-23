@@ -124,7 +124,7 @@ impl Palette {
             match need {
                 Need::Terminal if !has_tab => return Some(t!("palette-no-terminal")),
                 Need::Tab if !has_tab => return Some(t!("palette-no-tab")),
-                Need::Daemon if shell.client(cx).is_none() => return Some(t!("palette-disconnected")),
+                Need::Daemon if super::connection::client(cx).is_none() => return Some(t!("palette-disconnected")),
                 _ => {}
             }
         }

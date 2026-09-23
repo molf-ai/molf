@@ -6,10 +6,7 @@
 //! an entity, it only sends (A7).
 
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -17,9 +14,6 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use molf_client::{Client, Event};
 use molf_proto::{Encoding, ProtocolError, Update};
 use molf_platform::Dirs;
-
-/// What this window can do with what the daemon sends (PR5).
-pub const CAPABILITIES: &[&str] = molf_proto::CAPABILITIES;
 
 /// How long after a lost connection the next attempt is made (PR16). A
 /// daemon that crashed is started again; one that was told to stop is not.
@@ -40,14 +34,12 @@ pub struct Link {
     dirs: Dirs,
     encoding: Encoding,
     sender: UnboundedSender<LinkEvent>,
-    /// Ends the wait for a daemon that is taking its time to start (DM1).
-    cancel: Arc<AtomicBool>,
 }
 
 impl Link {
     pub fn new(dirs: Dirs, encoding: Encoding) -> (Self, UnboundedReceiver<LinkEvent>) {
         let (sender, receiver) = unbounded();
-        (Self { dirs, encoding, sender, cancel: Arc::new(AtomicBool::new(false)) }, receiver)
+        (Self { dirs, encoding, sender }, receiver)
     }
 
     /// Connects in the background, starting a daemon if `start` allows it.
@@ -55,20 +47,23 @@ impl Link {
     /// and a window that was merely left open must not undo that (PR16).
     pub fn connect(&self, start: bool) {
         let (dirs, encoding, sender) = (self.dirs.clone(), self.encoding, self.sender.clone());
-        let cancel = self.cancel.clone();
-        cancel.store(false, Ordering::Release);
         std::thread::Builder::new()
             .name("daemon-connect".into())
             .spawn(move || {
                 let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
+                let capabilities = molf_proto::CAPABILITIES;
                 let connection = if start {
-                    molf_client::connect_or_start(&dirs.socket(), encoding, &name, CAPABILITIES, || spawn_daemon(&dirs), &cancel)
+                    // Nothing in the window gives up on a daemon that is
+                    // starting: a machine under load takes what it takes
+                    // (DM1, D66), and the window says it is connecting.
+                    let never = AtomicBool::new(false);
+                    molf_client::connect_or_start(&dirs.socket(), encoding, &name, capabilities, || spawn_daemon(&dirs), &never)
                         // A daemon that cannot start says why in its log.
                         .map_err(|error| {
                             ProtocolError::Io(std::io::Error::other(format!("{error}; see {}", dirs.daemon_log().display())))
                         })
                 } else {
-                    molf_client::connect(&dirs.socket(), encoding, &name, CAPABILITIES)
+                    molf_client::connect(&dirs.socket(), encoding, &name, capabilities)
                 };
                 let events = sender.clone();
                 let started = connection.and_then(|(framed, hello)| {

@@ -53,12 +53,18 @@ pub enum Loaded<T> {
     /// Not a document of ours, or written by a newer molf. Moved aside as
     /// evidence, never overwritten in place (ST8): the caller starts safe and
     /// says so.
-    SetAside { kept_as: PathBuf, reason: String, clearance: Clearance },
+    SetAside {
+        kept_as: PathBuf,
+        reason: String,
+        clearance: Clearance,
+    },
     /// Could not be read, or could not be moved aside. It stays where it is,
     /// and without a clearance nothing replaces it: the caller runs without
     /// saving and says so. Unreadable is not the same as absent — the file
     /// may be fine once a permission is fixed.
-    Kept { reason: String },
+    Kept {
+        reason: String,
+    },
 }
 
 /// Documents carry their version so that a file from the future is recognised
@@ -297,7 +303,9 @@ impl Writer {
     /// A5): the document moves to the writer's thread and is turned into
     /// bytes there, when it is written.
     pub fn save_owned<T: Serialize + Send + 'static>(&self, document: T) {
-        let _ = self.sender.send(Job::Save(Box::new(move || serde_json::to_vec_pretty(&document).map_err(|e| e.to_string()))));
+        let _ = self
+            .sender
+            .send(Job::Save(Box::new(move || serde_json::to_vec_pretty(&document).map_err(|e| e.to_string()))));
     }
 
     /// Write whatever is pending, now. For the orderly exit.

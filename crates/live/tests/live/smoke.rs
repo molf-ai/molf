@@ -89,7 +89,10 @@ fn smoke() {
     assert_eq!(app.windows_processes(), vec![app.pid()], "one window process");
     // Window 1's list offers to bring the session of window 2 here.
     let there = app.sessions().unwrap().into_iter().find(|s| s.id.0 == in_tmp.0).unwrap().name;
-    app.wait_for(&format!("{} {}", live::named(role::LIST_ITEM, &there), live::named(role::BUTTON, "Bring here")), SOON);
+    app.wait_for(
+        &format!("{} {}", live::named(role::LIST_ITEM, &there), live::named(role::BUTTON, "Bring here")),
+        SOON,
+    );
 
     // Quit closes the windows and leaves the daemon with every session.
     app.key("ctrl+shift+q");
@@ -107,13 +110,11 @@ fn two_at_once() {
     let app = App::bare(Options::default());
     let mut first = app.spawn_molf(&[]);
     let mut second = app.spawn_molf(&[]);
-    let (left, stayed) = wait_until("one of the two to leave", STARTUP, || {
-        match (first.exited(), second.exited()) {
-            (Some(status), None) => Some((status, second.pid())),
-            (None, Some(status)) => Some((status, first.pid())),
-            (Some(a), Some(b)) => panic!("both left: {a:?} and {b:?}"),
-            (None, None) => None,
-        }
+    let (left, stayed) = wait_until("one of the two to leave", STARTUP, || match (first.exited(), second.exited()) {
+        (Some(status), None) => Some((status, second.pid())),
+        (None, Some(status)) => Some((status, first.pid())),
+        (Some(a), Some(b)) => panic!("both left: {a:?} and {b:?}"),
+        (None, None) => None,
     });
     assert!(left.success(), "the second window process leaves with {left:?}");
     assert_eq!(app.daemons().len(), 1, "one daemon");

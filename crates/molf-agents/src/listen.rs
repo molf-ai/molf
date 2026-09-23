@@ -152,23 +152,10 @@ fn listen_with_deadline(
     let stopped = Arc::new(AtomicBool::new(false));
     let seen_stopped = stopped.clone();
 
-    let thread = std::thread::Builder::new().name("agent-hooks".into()).spawn(move || {
-        Loop {
-            listener,
-            woken,
-            clients: Vec::new(),
-            deliver,
-            deadline,
-            stopped: seen_stopped,
-        }
-        .run()
-    })?;
-    Ok(ListenerHandle {
-        socket: socket.to_path_buf(),
-        wake,
-        stopped,
-        thread: Some(thread),
-    })
+    let thread = std::thread::Builder::new()
+        .name("agent-hooks".into())
+        .spawn(move || Loop { listener, woken, clients: Vec::new(), deliver, deadline, stopped: seen_stopped }.run())?;
+    Ok(ListenerHandle { socket: socket.to_path_buf(), wake, stopped, thread: Some(thread) })
 }
 
 struct Client {
@@ -194,11 +181,7 @@ impl Loop {
             let mut fds: Vec<libc::pollfd> = [self.woken.as_raw_fd(), self.listener.as_raw_fd()]
                 .into_iter()
                 .chain(self.clients.iter().map(|client| client.stream.as_raw_fd()))
-                .map(|fd| libc::pollfd {
-                    fd,
-                    events: libc::POLLIN,
-                    revents: 0,
-                })
+                .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 })
                 .collect();
             let timeout = self
                 .clients
@@ -241,11 +224,7 @@ impl Loop {
             if stream.set_nonblocking(true).is_err() {
                 continue;
             }
-            self.clients.push(Client {
-                stream,
-                accepted: Instant::now(),
-                received: Vec::new(),
-            });
+            self.clients.push(Client { stream, accepted: Instant::now(), received: Vec::new() });
         }
     }
 
@@ -334,13 +313,7 @@ mod tests {
     }
 
     fn done() -> HookEvent {
-        HookEvent {
-            session: 7,
-            incarnation: 2,
-            agent: Agent::Claude,
-            run: "41-9".into(),
-            signal: Signal::Done,
-        }
+        HookEvent { session: 7, incarnation: 2, agent: Agent::Claude, run: "41-9".into(), signal: Signal::Done }
     }
 
     #[test]
@@ -404,12 +377,7 @@ mod tests {
         let (sender, events) = mpsc::channel();
         let deliver = Box::new(move |event| sender.send(event).unwrap());
         let handle = listen_with_deadline(&socket, deliver, deadline).unwrap();
-        Bench {
-            _dir: dir,
-            socket,
-            events,
-            handle,
-        }
+        Bench { _dir: dir, socket, events, handle }
     }
 
     impl Bench {
@@ -444,9 +412,7 @@ mod tests {
         assert_eq!(bench.next(), Signal::Done);
 
         // The stuck one may still finish, and is served when it does.
-        stuck
-            .write_all(b"op\",\"session\":7,\"incarnation\":2,\"run\":\"41-9\"}\n")
-            .unwrap();
+        stuck.write_all(b"op\",\"session\":7,\"incarnation\":2,\"run\":\"41-9\"}\n").unwrap();
         stuck.shutdown(std::net::Shutdown::Write).unwrap();
         assert_eq!(bench.next(), Signal::Done);
     }
@@ -493,9 +459,7 @@ mod tests {
             client.write_all(piece).unwrap();
         }
         client.shutdown(std::net::Shutdown::Write).unwrap();
-        let Signal::Prompt { text: kept } = bench.next() else {
-            panic!("expected the prompt first")
-        };
+        let Signal::Prompt { text: kept } = bench.next() else { panic!("expected the prompt first") };
         assert_eq!(kept.chars().count(), 256, "only the beginning of a prompt is kept");
         assert_eq!(bench.next(), Signal::Working);
     }
@@ -555,10 +519,7 @@ mod tests {
         })
         .unwrap();
         *slot.lock().unwrap() = Some(handle);
-        UnixStream::connect(&socket)
-            .unwrap()
-            .write_all(message("Stop", "").as_bytes())
-            .unwrap();
+        UnixStream::connect(&socket).unwrap().write_all(message("Stop", "").as_bytes()).unwrap();
         dropped.recv_timeout(PATIENCE).unwrap();
         assert!(!socket.exists());
     }

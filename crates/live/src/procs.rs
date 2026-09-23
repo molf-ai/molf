@@ -135,7 +135,8 @@ pub fn run(label: &str, command: &mut Command, within: Duration) -> Finished {
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
     let capture = |stream: &str| -> (PathBuf, std::fs::File) {
         let path = std::env::temp_dir().join(format!("molf-live-{}-{serial}.{stream}", std::process::id()));
-        let file = std::fs::File::create(&path).unwrap_or_else(|err| panic!("could not create {}: {err}", path.display()));
+        let file =
+            std::fs::File::create(&path).unwrap_or_else(|err| panic!("could not create {}: {err}", path.display()));
         (path, file)
     };
     let (stdout_path, stdout) = capture("out");
@@ -163,9 +164,9 @@ pub fn run(label: &str, command: &mut Command, within: Duration) -> Finished {
 pub fn mentions(text: &str, root: &Path) -> bool {
     let root = root.to_string_lossy();
     let value = text.split_once('=').map_or(text, |(_, value)| value);
-    value.split(':').any(|part| {
-        part == root || part.strip_prefix(root.as_ref()).is_some_and(|rest| rest.starts_with('/'))
-    })
+    value
+        .split(':')
+        .any(|part| part == root || part.strip_prefix(root.as_ref()).is_some_and(|rest| rest.starts_with('/')))
 }
 
 /// Every live process whose command line or environment satisfies `wanted`.
@@ -173,7 +174,10 @@ fn processes(wanted: impl Fn(&[String]) -> bool) -> Vec<u32> {
     let own = std::process::id();
     let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
     let split = |raw: Vec<u8>| -> Vec<String> {
-        raw.split(|byte| *byte == 0).filter(|part| !part.is_empty()).map(|part| String::from_utf8_lossy(part).into_owned()).collect()
+        raw.split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect()
     };
     entries
         .flatten()
@@ -208,8 +212,11 @@ pub fn with_cmdline(wanted: impl Fn(&[String]) -> bool) -> Vec<u32> {
         .filter(|pid| *pid != own && alive(*pid))
         .filter(|pid| {
             let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-            let args: Vec<String> =
-                raw.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+            let args: Vec<String> = raw
+                .split(|b| *b == 0)
+                .filter(|a| !a.is_empty())
+                .map(|a| String::from_utf8_lossy(a).into_owned())
+                .collect();
             !args.is_empty() && wanted(&args)
         })
         .collect()
@@ -223,8 +230,11 @@ pub fn started_in(root: &Path, args: &[&str]) -> Vec<u32> {
         .into_iter()
         .filter(|pid| {
             let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-            let own: Vec<String> =
-                raw.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+            let own: Vec<String> = raw
+                .split(|b| *b == 0)
+                .filter(|a| !a.is_empty())
+                .map(|a| String::from_utf8_lossy(a).into_owned())
+                .collect();
             alive(*pid) && own.iter().map(String::as_str).eq(args.iter().copied())
         })
         .collect()
@@ -258,8 +268,7 @@ pub fn parent_of(pid: u32) -> Option<u32> {
 }
 
 pub fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }
 
 #[cfg(test)]

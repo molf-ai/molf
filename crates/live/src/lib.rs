@@ -77,7 +77,8 @@ pub fn holds(what: &str, during: Duration, mut condition: impl FnMut() -> bool) 
 pub fn nonce() -> String {
     use std::sync::atomic::{AtomicU32, Ordering};
     static SERIAL: AtomicU32 = AtomicU32::new(0);
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+    let nanos =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
     format!("{:x}{:x}", nanos, SERIAL.fetch_add(1, Ordering::Relaxed))
 }
 

@@ -6,7 +6,8 @@ use fluent_syntax::{ast, parser};
 
 fn messages(path: &Path) -> BTreeMap<String, Vec<String>> {
     let source = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let resource = parser::parse(source.as_str()).unwrap_or_else(|(_, errors)| panic!("{}: {errors:?}", path.display()));
+    let resource =
+        parser::parse(source.as_str()).unwrap_or_else(|(_, errors)| panic!("{}: {errors:?}", path.display()));
     let mut out = BTreeMap::new();
     for entry in &resource.body {
         let ast::Entry::Message(message) = entry else { continue };

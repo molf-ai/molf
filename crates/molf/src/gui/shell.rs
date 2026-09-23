@@ -28,7 +28,9 @@ use molf_platform::{
     Dirs,
     persist::{self, Loaded, Versioned, Writer},
 };
-use molf_proto::{Call, CallResult, DaemonProblem, RefusedReason, Encoding, SessionId, SessionInfo, Spawn, Update, WirePath};
+use molf_proto::{
+    Call, CallResult, DaemonProblem, Encoding, RefusedReason, SessionId, SessionInfo, Spawn, Update, WirePath,
+};
 use molf_settings::{
     ApplyError, Edit, GuiSettings, Problem, Store,
     gui::{Bell, Mode},
@@ -237,7 +239,10 @@ impl Shell {
     ) -> Entity<Shell> {
         let encoding = if json { Encoding::Json } else { Encoding::MessagePack };
         let backend = Box::new(link::Daemon::new(dirs.clone(), encoding));
-        let start_dir = std::env::current_dir().ok().and_then(|d| std::fs::canonicalize(d).ok()).unwrap_or_else(|| home_or_root(&dirs));
+        let start_dir = std::env::current_dir()
+            .ok()
+            .and_then(|d| std::fs::canonicalize(d).ok())
+            .unwrap_or_else(|| home_or_root(&dirs));
         let launch = Launch { restored: false, cwd: launch_cwd, start_dir };
         let shell = Self::new(dirs, settings, keymap, backend, launch, BATCH, cx);
         // Layer 2 of the tests watches no files: a watcher's thread would
@@ -276,9 +281,30 @@ impl Shell {
             .detach();
             Shell {
                 dirs,
-                config: Config { settings, keymap, problems: Vec::new(), _watch: None, writing: None, queued: Vec::new() },
-                line: Line { link, state: LinkState::Connecting, replies: HashMap::new(), next_token: 1, problems: Vec::new(), told_old_daemon: false, opens_waiting: Vec::new() },
-                layout: Layout { model: Workspace::new(), writer: None, write_failed: false, windows: HashMap::new(), drag: None },
+                config: Config {
+                    settings,
+                    keymap,
+                    problems: Vec::new(),
+                    _watch: None,
+                    writing: None,
+                    queued: Vec::new(),
+                },
+                line: Line {
+                    link,
+                    state: LinkState::Connecting,
+                    replies: HashMap::new(),
+                    next_token: 1,
+                    problems: Vec::new(),
+                    told_old_daemon: false,
+                    opens_waiting: Vec::new(),
+                },
+                layout: Layout {
+                    model: Workspace::new(),
+                    writer: None,
+                    write_failed: false,
+                    windows: HashMap::new(),
+                    drag: None,
+                },
                 table: SessionTable::default(),
                 views: HashMap::new(),
                 notices: Vec::new(),
@@ -297,7 +323,12 @@ impl Shell {
     /// Layer 2 (TS2): the window process against a stand-in daemon, with
     /// the first terminal in `start_dir`.
     #[cfg(test)]
-    pub(super) fn start_for_tests(dirs: Dirs, backend: Box<dyn Backend>, start_dir: PathBuf, cx: &mut App) -> Entity<Shell> {
+    pub(super) fn start_for_tests(
+        dirs: Dirs,
+        backend: Box<dyn Backend>,
+        start_dir: PathBuf,
+        cx: &mut App,
+    ) -> Entity<Shell> {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
         let launch = Launch { restored: false, cwd: None, start_dir };
@@ -427,8 +458,15 @@ impl Shell {
     fn apply_config(&mut self, appearance_changed: bool, cx: &mut Context<Self>) {
         let config = &mut self.config;
         let refused = molf_keymap::install(cx, config.keymap.loaded());
-        config.problems =
-            config.settings.snapshot().problems.iter().chain(&config.keymap.loaded().problems).cloned().chain(refused).collect();
+        config.problems = config
+            .settings
+            .snapshot()
+            .problems
+            .iter()
+            .chain(&config.keymap.loaded().problems)
+            .cloned()
+            .chain(refused)
+            .collect();
         if appearance_changed {
             crate::i18n::select(&self.settings().appearance.language);
             self.apply_appearance(cx);
@@ -455,7 +493,9 @@ impl Shell {
     /// written through the syntax tree, so the person's comments stay; the
     /// mode follows, so the chosen theme is the one shown.
     pub fn select_theme(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some((_, mode)) = crate::themes::available(cx).into_iter().find(|(n, _)| n.as_ref() == name) else { return };
+        let Some((_, mode)) = crate::themes::available(cx).into_iter().find(|(n, _)| n.as_ref() == name) else {
+            return;
+        };
         let (key, mode) = if mode.is_dark() { ("dark", Mode::Dark) } else { ("light", Mode::Light) };
         self.edit_settings(vec![Edit::set(&["appearance", key], name), Edit::set(&["appearance", "mode"], mode)], cx);
     }
@@ -510,7 +550,8 @@ impl Shell {
     /// `settings::OpenFile` and the two others (C5): the file in a new tab,
     /// in the person's editor; without one, in the desktop's handler.
     pub fn open_config_file(&mut self, path: PathBuf, window: WindowId, cx: &mut Context<Self>) {
-        let editor = std::env::var("VISUAL").ok().or_else(|| std::env::var("EDITOR").ok()).filter(|e| !e.trim().is_empty());
+        let editor =
+            std::env::var("VISUAL").ok().or_else(|| std::env::var("EDITOR").ok()).filter(|e| !e.trim().is_empty());
         let Some(editor) = editor else {
             cx.open_with_system(&path);
             return;
@@ -625,16 +666,18 @@ impl Shell {
         let Some(handle) = self.handle(self.layout.model.active_window()) else { return };
         let _ = handle.update(cx, |_, window, cx| {
             use gpui_component::WindowExt as _;
-            let note = gpui_component::notification::Notification::info(title).in_app_and_system().on_click(move |_, _, cx| {
-                // The click shows the session by its id; one that ended
-                // meanwhile opens nothing.
-                later(cx, move |shell, cx| {
-                    if shell.session(session).is_some() {
-                        let window = shell.window_of_session(session).unwrap_or(shell.layout.model.active_window());
-                        shell.reveal(session, window, cx);
-                    }
-                });
-            });
+            let note = gpui_component::notification::Notification::info(title).in_app_and_system().on_click(
+                move |_, _, cx| {
+                    // The click shows the session by its id; one that ended
+                    // meanwhile opens nothing.
+                    later(cx, move |shell, cx| {
+                        if shell.session(session).is_some() {
+                            let window = shell.window_of_session(session).unwrap_or(shell.layout.model.active_window());
+                            shell.reveal(session, window, cx);
+                        }
+                    });
+                },
+            );
             window.push_notification(note, cx);
         });
     }
@@ -703,7 +746,14 @@ impl Shell {
         self.spawn(cwd, None, Vec::new(), place, cx);
     }
 
-    fn spawn(&mut self, cwd: PathBuf, program: Option<String>, args: Vec<String>, place: Place, cx: &mut Context<Self>) {
+    fn spawn(
+        &mut self,
+        cwd: PathBuf,
+        program: Option<String>,
+        args: Vec<String>,
+        place: Place,
+        cx: &mut Context<Self>,
+    ) {
         if !self.connected() {
             return;
         }
@@ -721,14 +771,11 @@ impl Shell {
         // Answered in its place among the updates: a session that ends at
         // once is removed after it was shown, never shown after it was
         // removed.
-        self.request(
-            Call::Spawn(request),
-            move |shell, result, cx| match result {
-                CallResult::Spawned { session } => shell.show_spawned(session, place, cx),
-                CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
-                _ => {}
-            },
-        );
+        self.request(Call::Spawn(request), move |shell, result, cx| match result {
+            CallResult::Spawned { session } => shell.show_spawned(session, place, cx),
+            CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
+            _ => {}
+        });
     }
 
     fn show_spawned(&mut self, info: SessionInfo, place: Place, cx: &mut Context<Self>) {
@@ -780,7 +827,8 @@ impl Shell {
         let look = self.look(cx);
         let view = cx.new(|cx| TerminalView::new(info, look, cx));
         // Kept with the view, so it goes when the view goes.
-        let subscription = cx.subscribe(&view, move |shell, _, event: &TerminalEvent, cx| shell.on_terminal_event(session, event, cx));
+        let subscription =
+            cx.subscribe(&view, move |shell, _, event: &TerminalEvent, cx| shell.on_terminal_event(session, event, cx));
         self.views.insert(session, (view, subscription));
     }
 
@@ -790,7 +838,12 @@ impl Shell {
             TerminalEvent::Typed => self.mark_seen(session, cx),
             TerminalEvent::Retry => self.restart(session, None),
             TerminalEvent::ChooseFolder => {
-                let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+                let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: None,
+                });
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(paths))) = paths.await
                         && let Some(folder) = paths.into_iter().next()
@@ -811,16 +864,13 @@ impl Shell {
             return;
         }
         let call = Call::RestartSession { session, incarnation: info.incarnation, cwd: cwd.map(WirePath::new) };
-        self.request(
-            call,
-            |shell, result, cx| match result {
-                CallResult::Spawned { session } => {
-                    shell.upsert_listed(session, cx);
-                }
-                CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
-                _ => {}
-            },
-        );
+        self.request(call, |shell, result, cx| match result {
+            CallResult::Spawned { session } => {
+                shell.upsert_listed(session, cx);
+            }
+            CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
+            _ => {}
+        });
     }
 
     // ── The list (S2) ───────────────────────────────────────────────────
@@ -869,7 +919,11 @@ impl Shell {
 
     /// A call whose answer is handled in its place among the updates (A5).
     /// Without a connection the answer is "not connected", at once.
-    pub fn request(&mut self, call: Call, on_reply: impl FnOnce(&mut Shell, CallResult, &mut Context<Shell>) + 'static) {
+    pub fn request(
+        &mut self,
+        call: Call,
+        on_reply: impl FnOnce(&mut Shell, CallResult, &mut Context<Shell>) + 'static,
+    ) {
         let token = self.line.next_token;
         self.line.next_token += 1;
         self.line.replies.insert(token, Box::new(on_reply));
@@ -999,7 +1053,8 @@ impl Shell {
             self.line.state = LinkState::SeatTaken;
             cx.notify();
         } else {
-            let request = Call::OpenWindow { request_id: request_id(), cwd: self.launch.cwd.clone().map(WirePath::new) };
+            let request =
+                Call::OpenWindow { request_id: request_id(), cwd: self.launch.cwd.clone().map(WirePath::new) };
             // Whatever comes back, this process is done: a lost answer is
             // not asked again.
             self.request(request, |_, _, cx| cx.quit());
@@ -1115,7 +1170,8 @@ impl Shell {
     /// views learn from the incarnations in the snapshot (PR7).
     fn reconcile_after_reconnect(&mut self, cx: &mut Context<Self>) {
         let table = &self.table;
-        let gone: Vec<molf_layout::SessionId> = self.layout.model.sessions().into_iter().filter(|s| !table.contains(wire_id(*s))).collect();
+        let gone: Vec<molf_layout::SessionId> =
+            self.layout.model.sessions().into_iter().filter(|s| !table.contains(wire_id(*s))).collect();
         self.views.retain(|id, _| table.contains(*id));
         self.apply(cx, |ws| {
             for session in gone {
@@ -1263,7 +1319,11 @@ fn shell_quote(text: &str) -> String {
 }
 
 fn request_id() -> String {
-    format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0))
+    format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+    )
 }
 
 /// The notices waiting for a window, into the active one.
@@ -1299,7 +1359,10 @@ pub fn reconcile(cx: &mut App) {
     let shell = shell(cx);
     let (wanted, open): (Vec<(WindowId, Option<molf_layout::Bounds>)>, HashSet<WindowId>) = {
         let s = shell.read(cx);
-        (s.layout.model.windows().iter().map(|w| (w.id, w.bounds)).collect(), s.layout.windows.keys().copied().collect())
+        (
+            s.layout.model.windows().iter().map(|w| (w.id, w.bounds)).collect(),
+            s.layout.windows.keys().copied().collect(),
+        )
     };
     for (id, bounds) in &wanted {
         if open.contains(id) {
@@ -1332,7 +1395,8 @@ pub fn reconcile(cx: &mut App) {
         }
     }
     let gone: Vec<AnyWindowHandle> = shell.update(cx, |s, _| {
-        let gone: Vec<WindowId> = s.layout.windows.keys().filter(|id| !wanted.iter().any(|(w, _)| w == *id)).copied().collect();
+        let gone: Vec<WindowId> =
+            s.layout.windows.keys().filter(|id| !wanted.iter().any(|(w, _)| w == *id)).copied().collect();
         gone.into_iter().filter_map(|id| s.layout.windows.remove(&id)).map(|(handle, _)| handle).collect()
     });
     for handle in gone {

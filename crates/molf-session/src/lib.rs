@@ -51,10 +51,15 @@ pub enum Event {
     /// Decoded from OSC 7 / OSC 9;9 / OSC 1337; `None` when the shell cleared it.
     Pwd(Option<PathBuf>),
     Bell,
-    Notification { title: String, body: String },
+    Notification {
+        title: String,
+        body: String,
+    },
     /// The program turned mouse reporting on or off: from here on the mouse
     /// belongs to it, or to the window again (T5, T19).
-    Modes { mouse: bool },
+    Modes {
+        mouse: bool,
+    },
     Exited(Exit),
 }
 
@@ -115,7 +120,13 @@ pub fn login_shell() -> String {
     let mut passwd: libc::passwd = unsafe { std::mem::zeroed() };
     let mut result: *mut libc::passwd = std::ptr::null_mut();
     let rc = unsafe {
-        libc::getpwuid_r(libc::getuid(), &mut passwd, buffer.as_mut_ptr() as *mut libc::c_char, buffer.len(), &mut result)
+        libc::getpwuid_r(
+            libc::getuid(),
+            &mut passwd,
+            buffer.as_mut_ptr() as *mut libc::c_char,
+            buffer.len(),
+            &mut result,
+        )
     };
     if rc == 0 && !result.is_null() && !passwd.pw_shell.is_null() {
         let shell = unsafe { std::ffi::CStr::from_ptr(passwd.pw_shell) }.to_string_lossy().into_owned();
@@ -409,7 +420,8 @@ pub fn decode_pwd(raw: &[u8]) -> Option<PathBuf> {
 fn uri_rest(raw: &[u8]) -> Option<&[u8]> {
     let at = raw.windows(3).position(|window| window == b"://")?;
     let scheme = &raw[..at];
-    let valid = !scheme.is_empty() && scheme.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+    let valid =
+        !scheme.is_empty() && scheme.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
     valid.then(|| &raw[at + 3..])
 }
 
@@ -650,12 +662,7 @@ impl Session {
     /// are one step under the engine lock: comparing first and reading after
     /// leaves a gap in which a busy program evicts a page, and the person
     /// copies text they never selected.
-    pub fn read_text_at(
-        &self,
-        revision: u64,
-        start: impl Into<Pos>,
-        end: impl Into<Pos>,
-    ) -> Result<String, ReadError> {
+    pub fn read_text_at(&self, revision: u64, start: impl Into<Pos>, end: impl Into<Pos>) -> Result<String, ReadError> {
         let term = self.shared.term.lock().unwrap();
         if term.history_revision() != revision {
             return Err(ReadError::Stale);
@@ -858,17 +865,29 @@ fn foreground_process(pid: libc::pid_t) -> Option<Foreground> {
     use std::{ffi::CStr, os::unix::ffi::OsStrExt};
     let mut name = [0u8; 1024];
     let count = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
-    if count <= 0 { return None; }
+    if count <= 0 {
+        return None;
+    }
     let comm = CStr::from_bytes_until_nul(&name).ok()?.to_string_lossy().into_owned();
     let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of_val(&info) as i32;
-    let count = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&mut info as *mut libc::proc_vnodepathinfo).cast(), size) };
+    let count = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            (&mut info as *mut libc::proc_vnodepathinfo).cast(),
+            size,
+        )
+    };
     let cwd = if count == size {
         // The kernel ABI uses a fixed NUL-terminated byte path; non-UTF-8 names
         // must stay bytes until the UI boundary.
         let bytes = unsafe { std::slice::from_raw_parts(info.pvi_cdir.vip_path.as_ptr().cast::<u8>(), 1024) };
         CStr::from_bytes_until_nul(bytes).ok().map(|p| PathBuf::from(std::ffi::OsStr::from_bytes(p.to_bytes())))
-    } else { None };
+    } else {
+        None
+    };
     Some(Foreground { pid, comm, cwd })
 }
 

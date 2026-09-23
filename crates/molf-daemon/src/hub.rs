@@ -147,8 +147,10 @@ impl Hub {
         if let Some(error) = &error {
             eprintln!("state file not written: {error}");
         }
-        let problem = error
-            .map(|detail| DaemonProblem::StateNotWritten { path: WirePath::new(self.dirs.daemon_state_file()), detail });
+        let problem = error.map(|detail| DaemonProblem::StateNotWritten {
+            path: WirePath::new(self.dirs.daemon_state_file()),
+            detail,
+        });
         let mut registry = self.registry.lock().unwrap();
         if registry.set_write_problem(problem) {
             let problems = registry.problems();
@@ -322,7 +324,8 @@ impl Hub {
         };
 
         let palette = palette.map(|colors| colors.map(crate::convert::to_rgb));
-        let launch = self.launcher.launch(&config, entry.id, incarnation, cwd, program, args, cols, rows, colors, palette);
+        let launch =
+            self.launcher.launch(&config, entry.id, incarnation, cwd, program, args, cols, rows, colors, palette);
         let (hub, weak_entry) = (Arc::downgrade(self), Arc::downgrade(entry));
         // Holds neither the hub nor the entry: a session that is gone must
         // not be kept by the reader of its dying pty.
@@ -353,7 +356,12 @@ impl Hub {
 
     /// Retry, or Choose folder, for a session that has no process: its folder
     /// was gone when the daemon brought it back (DM13).
-    pub fn restart(self: &Arc<Self>, id: SessionId, incarnation: u32, cwd: Option<WirePath>) -> Result<SessionInfo, CallError> {
+    pub fn restart(
+        self: &Arc<Self>,
+        id: SessionId,
+        incarnation: u32,
+        cwd: Option<WirePath>,
+    ) -> Result<SessionInfo, CallError> {
         let entry = self.find(id)?;
         let current = entry.incarnation();
         if current != incarnation {
@@ -674,7 +682,13 @@ impl Hub {
     }
 
     /// `None` means the answer comes later, when the GUI confirms.
-    pub fn open_window(&self, requester: u64, reply_id: u32, request_id: String, cwd: Option<WirePath>) -> Option<CallResult> {
+    pub fn open_window(
+        &self,
+        requester: u64,
+        reply_id: u32,
+        request_id: String,
+        cwd: Option<WirePath>,
+    ) -> Option<CallResult> {
         let mut registry = self.registry.lock().unwrap();
         match registry.open_window(request_id.clone(), Pending { requester, reply_id }) {
             Open::Answer(result) => Some(result),
@@ -795,11 +809,9 @@ fn random_u64() -> u64 {
     if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
         let _ = std::io::Read::read_exact(&mut file, &mut bytes);
     }
-    let fallback = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0)
-        ^ (std::process::id() as u64) << 32;
+    let fallback =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
+            ^ (std::process::id() as u64) << 32;
     match u64::from_le_bytes(bytes) {
         0 => fallback,
         value => value,

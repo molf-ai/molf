@@ -48,9 +48,10 @@ impl StandIn {
         self.calls.borrow_mut().push(call.clone());
         match call {
             Call::RegisterGui => (self.register.borrow().clone().unwrap_or(CallResult::Ok), Vec::new()),
-            Call::SubscribeSessions => {
-                (CallResult::Sessions { sessions: sessions.clone() }, std::mem::take(&mut *self.before_list.borrow_mut()))
-            }
+            Call::SubscribeSessions => (
+                CallResult::Sessions { sessions: sessions.clone() },
+                std::mem::take(&mut *self.before_list.borrow_mut()),
+            ),
             Call::Spawn(spawn) => {
                 let mut next = self.next.borrow_mut();
                 *next += 1;
@@ -79,7 +80,9 @@ impl StandIn {
                     info.user_name = name;
                     (CallResult::Ok, changed(info))
                 }
-                None => (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::NoSuchSession)), Vec::new()),
+                None => {
+                    (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::NoSuchSession)), Vec::new())
+                }
             },
             Call::Kill { session, .. } => {
                 sessions.retain(|s| s.id != session);
@@ -564,7 +567,6 @@ fn delete_in_the_name_field_is_not_stop(cx: &mut TestAppContext) {
     assert_eq!(sessions(cx).len(), 1, "no agent there, so no question");
 }
 
-
 /// S2, S3: a row dragged above another moves there.
 #[gpui::test]
 fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
@@ -620,7 +622,12 @@ fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
     };
     let ring = |session: u64, cx: &mut TestAppContext| {
         cx.update(|cx| {
-            let meta = molf_proto::SessionMeta { session: molf_proto::SessionId(session), incarnation: 1, bell: true, ..Default::default() };
+            let meta = molf_proto::SessionMeta {
+                session: molf_proto::SessionId(session),
+                incarnation: 1,
+                bell: true,
+                ..Default::default()
+            };
             shell::shell(cx).update(cx, |shell, cx| shell.on_update(molf_proto::Update::Meta(meta), cx));
         })
     };
@@ -713,7 +720,12 @@ fn a_session_is_brought_here_and_a_lone_window_goes_back(cx: &mut TestAppContext
 fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext) {
     let window = start(cx, 4);
     change(cx, 1, |info| {
-        info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state: molf_proto::AgentState::Working, what: None, seen: true })
+        info.agent = Some(molf_proto::AgentInfo {
+            name: "claude".into(),
+            state: molf_proto::AgentState::Working,
+            what: None,
+            seen: true,
+        })
     });
     // Session 3 hidden: its tab closed, the session alive.
     let close = leak(format!("close-{}", model(cx).tab_of(SessionId(3)).unwrap().0));
@@ -738,7 +750,11 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
     assert_eq!(sessions(cx).len(), 4, "and nothing is stopped yet");
 
     for gone in [3, 4] {
-        cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(Update::SessionRemoved { session: molf_proto::SessionId(gone) }, cx)));
+        cx.update(|cx| {
+            shell::shell(cx).update(cx, |shell, cx| {
+                shell.on_update(Update::SessionRemoved { session: molf_proto::SessionId(gone) }, cx)
+            })
+        });
         cx.run_until_parked();
         assert_eq!(focus(cx), (true, asked.clone()), "session {gone} ended; the question still has the keyboard");
     }
@@ -881,7 +897,9 @@ fn agent_changed(cx: &mut TestAppContext, daemon: &Daemon, id: u64, state: molf_
         info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen: false });
         info.clone()
     };
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(Update::SessionChanged { session: info }, cx)));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| shell.on_update(Update::SessionChanged { session: info }, cx))
+    });
     cx.run_until_parked();
 }
 
@@ -932,7 +950,8 @@ fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
 fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     let window = start_focused(cx, &daemon);
-    let marked = |daemon: &Daemon| daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::MarkSeen { .. })).count();
+    let marked =
+        |daemon: &Daemon| daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::MarkSeen { .. })).count();
 
     agent_changed(cx, &daemon, 1, molf_proto::AgentState::Done);
     assert_eq!(marked(&daemon), 0, "out of sight, nobody has looked");
@@ -940,7 +959,8 @@ fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("alt-1");
     cx.run_until_parked();
     assert_eq!(marked(&daemon), 1);
-    let seen = cx.update(|_, cx| shell::shell(cx).read(cx).session(molf_proto::SessionId(1)).and_then(|s| s.agent.clone()));
+    let seen =
+        cx.update(|_, cx| shell::shell(cx).read(cx).session(molf_proto::SessionId(1)).and_then(|s| s.agent.clone()));
     assert!(seen.is_some_and(|agent| agent.seen), "the daemon's answer is taken in");
 
     cx.simulate_keystrokes("alt-2");

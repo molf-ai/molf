@@ -159,7 +159,8 @@ mod events {
         assert!(!screen.contains("Broken pipe"), "{screen}");
         if cfg!(target_os = "linux") {
             let mask = |name: &str| {
-                let line = screen.lines().find(|line| line.starts_with(name)).unwrap_or_else(|| panic!("{name} in {screen}"));
+                let line =
+                    screen.lines().find(|line| line.starts_with(name)).unwrap_or_else(|| panic!("{name} in {screen}"));
                 u64::from_str_radix(line[name.len()..].trim(), 16).unwrap()
             };
             assert_eq!(mask("SigIgn:") & (1 << (libc::SIGPIPE - 1)), 0, "SIGPIPE is ignored:\n{screen}");
@@ -277,7 +278,9 @@ mod events {
     /// either: the engine's own events go through the same gate as output.
     #[test]
     fn a_program_that_speaks_on_hangup_is_not_heard_after_a_kill() {
-        let mut probe = Probe::start("trap 'printf \"\\033]0;bye\\007\\a\"; exit 0' HUP; printf 'ready>'; while :; do sleep 0.05; done");
+        let mut probe = Probe::start(
+            "trap 'printf \"\\033]0;bye\\007\\a\"; exit 0' HUP; printf 'ready>'; while :; do sleep 0.05; done",
+        );
         probe.wait_text("ready>");
         probe.pump(Duration::from_millis(50));
         probe.session.kill();
@@ -686,10 +689,20 @@ mod history {
 #[cfg(target_os = "linux")]
 #[test]
 fn another_program_cannot_keep_a_terminal_slave_open() {
-    use std::{io::Read, process::{Command, Stdio}, sync::mpsc, time::Duration};
+    use std::{
+        io::Read,
+        process::{Command, Stdio},
+        sync::mpsc,
+        time::Duration,
+    };
     let (mut master, slave) = super::open_terminal(Size::new(80, 24)).unwrap();
-    let mut other = Command::new("sleep").arg("10")
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let mut other = Command::new("sleep")
+        .arg("10")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
     drop(slave);
     let (tx, rx) = mpsc::channel();
     let reader = std::thread::spawn(move || {
@@ -701,8 +714,10 @@ fn another_program_cannot_keep_a_terminal_slave_open() {
     let _ = other.wait();
     reader.join().unwrap();
     assert!(still_running, "the unrelated process must still hold any inherited descriptors");
-    assert!(matches!(result, Ok(Err(ref error)) if error.raw_os_error() == Some(libc::EIO)),
-        "closing our slave must hang up the master without waiting for another process: {result:?}");
+    assert!(
+        matches!(result, Ok(Err(ref error)) if error.raw_os_error() == Some(libc::EIO)),
+        "closing our slave must hang up the master without waiting for another process: {result:?}"
+    );
 }
 
 mod colours {

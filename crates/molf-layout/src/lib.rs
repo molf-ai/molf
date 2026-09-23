@@ -96,18 +96,36 @@ pub enum Invalid {
     IdTwice(u64),
     /// Zero, or the number of another window too.
     WindowNumber(u32),
-    NoActiveGroup { window: WindowId, group: GroupId },
+    NoActiveGroup {
+        window: WindowId,
+        group: GroupId,
+    },
     EmptyWindow(WindowId),
     TwoLists(WindowId),
     ShownTwice(SessionId),
-    IdNotBelowCounter { id: u64, next_id: u64 },
+    IdNotBelowCounter {
+        id: u64,
+        next_id: u64,
+    },
     EmptyGroupInSplit(GroupId),
     SelectedPastEnd(GroupId),
-    TooFewChildren { split: SplitId, children: usize },
+    TooFewChildren {
+        split: SplitId,
+        children: usize,
+    },
     SameAxisAsParent(SplitId),
-    Shares { split: SplitId, shares: Vec<f32> },
-    ListShare { window: WindowId, share: f32 },
-    Bounds { window: WindowId, bounds: Bounds },
+    Shares {
+        split: SplitId,
+        shares: Vec<f32>,
+    },
+    ListShare {
+        window: WindowId,
+        share: f32,
+    },
+    Bounds {
+        window: WindowId,
+        bounds: Bounds,
+    },
 }
 
 impl std::fmt::Display for Invalid {
@@ -117,18 +135,28 @@ impl std::fmt::Display for Invalid {
             Invalid::NoActiveWindow(window) => write!(f, "the active window {window:?} is not among the windows"),
             Invalid::IdTwice(id) => write!(f, "id {id} is used twice"),
             Invalid::WindowNumber(number) => write!(f, "window number {number} is zero or taken twice"),
-            Invalid::NoActiveGroup { window, group } => write!(f, "{group:?}, the active group of {window:?}, is not in its tree"),
+            Invalid::NoActiveGroup { window, group } => {
+                write!(f, "{group:?}, the active group of {window:?}, is not in its tree")
+            }
             Invalid::EmptyWindow(window) => write!(f, "{window:?} has no tabs but is not the last window"),
             Invalid::TwoLists(window) => write!(f, "{window:?} shows the session list twice"),
             Invalid::ShownTwice(session) => write!(f, "{session:?} is shown by two tabs"),
             Invalid::IdNotBelowCounter { id, next_id } => write!(f, "id {id} is not below the counter {next_id}"),
             Invalid::EmptyGroupInSplit(group) => write!(f, "{group:?} is empty inside a split"),
             Invalid::SelectedPastEnd(group) => write!(f, "{group:?} selects past its last tab"),
-            Invalid::TooFewChildren { split, children } => write!(f, "{split:?} has {children} children, fewer than two"),
+            Invalid::TooFewChildren { split, children } => {
+                write!(f, "{split:?} has {children} children, fewer than two")
+            }
             Invalid::SameAxisAsParent(split) => write!(f, "{split:?} splits along the axis of its parent"),
-            Invalid::Shares { split, shares } => write!(f, "{split:?} has shares {shares:?}: not all positive, or not summing to 1"),
-            Invalid::ListShare { window, share } => write!(f, "{window:?} keeps a list width of {share}, not between 0 and 1"),
-            Invalid::Bounds { window, bounds } => write!(f, "{window:?} has bounds {bounds:?}: not finite, or of no size"),
+            Invalid::Shares { split, shares } => {
+                write!(f, "{split:?} has shares {shares:?}: not all positive, or not summing to 1")
+            }
+            Invalid::ListShare { window, share } => {
+                write!(f, "{window:?} keeps a list width of {share}, not between 0 and 1")
+            }
+            Invalid::Bounds { window, bounds } => {
+                write!(f, "{window:?} has bounds {bounds:?}: not finite, or of no size")
+            }
         }
     }
 }
@@ -291,7 +319,8 @@ impl TryFrom<RawWorkspace> for Workspace {
     type Error = Invalid;
 
     fn try_from(raw: RawWorkspace) -> Result<Self, Invalid> {
-        let mut ws = Workspace { windows: raw.windows, active_window: raw.active_window, next_id: raw.next_id, revision: 0 };
+        let mut ws =
+            Workspace { windows: raw.windows, active_window: raw.active_window, next_id: raw.next_id, revision: 0 };
         // A counter behind the ids in the file is mended rather than refused:
         // moving it forward costs nothing and keeps new ids unique.
         ws.next_id = ws.next_id.max(ws.max_id() + 1);
@@ -331,7 +360,8 @@ impl Workspace {
     fn change<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let before = self.windows.clone();
         let result = f(self);
-        let same = before.len() == self.windows.len() && before.iter().zip(&self.windows).all(|(a, b)| a.same_layout(b));
+        let same =
+            before.len() == self.windows.len() && before.iter().zip(&self.windows).all(|(a, b)| a.same_layout(b));
         if !same {
             self.revision += 1;
         }
@@ -524,7 +554,9 @@ impl Workspace {
             let carried_list = match place {
                 Place::NewWindow { .. } if ws.tab(tab).is_some_and(|t| t.session().is_some()) => {
                     let w = ws.window(from_window).expect("found above");
-                    w.list_tab().filter(|_| w.terminals() == 1).map(|list| (list, ws.list_edge(from_window), w.list_share))
+                    w.list_tab()
+                        .filter(|_| w.terminals() == 1)
+                        .map(|list| (list, ws.list_edge(from_window), w.list_share))
                 }
                 _ => None,
             };
@@ -623,7 +655,8 @@ impl Workspace {
             let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
             let Some(tab) = w.list_tab() else { return Ok(()) };
             let group = w.root.group_of_tab(tab).expect("the tab is in this window");
-            let edge = w.rects().into_iter().find(|(g, _)| *g == group).map(|(_, r)| r).filter(|r| r.h > 0.999 && r.w < 0.999);
+            let edge =
+                w.rects().into_iter().find(|(g, _)| *g == group).map(|(_, r)| r).filter(|r| r.h > 0.999 && r.w < 0.999);
             if let Some(rect) = edge {
                 ws.window_mut(window)?.list_share = rect.w;
             }
@@ -804,7 +837,10 @@ impl Workspace {
         }
         let tab = w.tabs().find(|t| t.session().is_some())?;
         match tab.origin {
-            Some(origin) if origin.window != window && self.window(origin.window).is_some_and(|w| w.group(origin.group).is_some()) => {
+            Some(origin)
+                if origin.window != window
+                    && self.window(origin.window).is_some_and(|w| w.group(origin.group).is_some()) =>
+            {
                 Some(Place::Group { group: origin.group, index: None })
             }
             _ => self.windows.iter().filter(|w| w.id != window).min_by_key(|w| w.id).map(|w| Place::Window(w.id)),
@@ -983,7 +1019,9 @@ impl Workspace {
                 w.active_group = group;
                 self.active_window = window;
             }
-            Place::Edge { group, .. } if self.windows.iter().any(|w| w.group(group).is_some_and(|g| g.tabs().is_empty())) => {
+            Place::Edge { group, .. }
+                if self.windows.iter().any(|w| w.group(group).is_some_and(|g| g.tabs().is_empty())) =>
+            {
                 // Beside an empty window's empty group there is nothing to
                 // split from: the tab simply fills it.
                 self.put(tab, Place::Group { group, index: None });
@@ -1026,7 +1064,14 @@ impl Workspace {
                 let number = (1..).find(|n| !taken(*n)).expect("a free number");
                 // The new window starts without its session list (W8).
                 let bounds = bounds.filter(Bounds::is_usable);
-                self.windows.push(Window { id: wid, number, bounds, list_share: LIST_SHARE, root: Node::Group(group), active_group: gid });
+                self.windows.push(Window {
+                    id: wid,
+                    number,
+                    bounds,
+                    list_share: LIST_SHARE,
+                    root: Node::Group(group),
+                    active_group: gid,
+                });
                 self.active_window = wid;
             }
         }

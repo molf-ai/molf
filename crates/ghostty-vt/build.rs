@@ -52,7 +52,9 @@ fn main() {
                 .arg("--global-cache-dir")
                 .arg(cache.join("global"))
                 .status()
-                .unwrap_or_else(|e| panic!("cannot run `zig` ({e}); enter the environment with `nix develop` or set GHOSTTY_VT_LIB_DIR"));
+                .unwrap_or_else(|e| {
+                    panic!("cannot run `zig` ({e}); enter the environment with `nix develop` or set GHOSTTY_VT_LIB_DIR")
+                });
             assert!(status.success(), "`zig build` of vendor/ghostty failed");
             out.join("lib")
         }

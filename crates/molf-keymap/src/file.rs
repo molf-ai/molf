@@ -76,11 +76,9 @@ impl Keymap {
                     Some(problem) => self.keep_last_valid(problem),
                 }
             }
-            Content::Unreadable(detail) => self.keep_last_valid(Problem {
-                file: USER_FILE,
-                place: None,
-                kind: ProblemKind::Read { detail },
-            }),
+            Content::Unreadable(detail) => {
+                self.keep_last_valid(Problem { file: USER_FILE, place: None, kind: ProblemKind::Read { detail } })
+            }
         }
         true
     }
@@ -89,9 +87,7 @@ impl Keymap {
         self.loaded = load::load(self.loaded.platform, self.last_valid.as_deref());
         // Places in the last valid text would point into a file that no longer
         // looks like that; the one problem worth showing is the new one.
-        self.loaded
-            .problems
-            .retain(|problem| problem.file != USER_FILE);
+        self.loaded.problems.retain(|problem| problem.file != USER_FILE);
         self.loaded.problems.push(problem);
     }
 }

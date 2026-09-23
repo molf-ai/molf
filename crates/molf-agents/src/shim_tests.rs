@@ -83,27 +83,16 @@ impl World {
         // The lookup happens in a shell of its own so that it is the *PATH of
         // the terminal* that finds the shim, exactly as when a user types it.
         let mut command = Command::new("/bin/sh");
-        command
-            .arg("-c")
-            .arg(format!("exec {name} \"$@\""))
-            .arg("sh")
-            .args(args);
+        command.arg("-c").arg(format!("exec {name} \"$@\"")).arg("sh").args(args);
         command.env_clear().env("PATH", path).env("REPORT", &self.report);
         if in_molf {
-            command
-                .env("MOLF_SOCKET", "/nowhere.sock")
-                .env("MOLF_SESSION", "7")
-                .env("MOLF_INCARNATION", "2");
+            command.env("MOLF_SOCKET", "/nowhere.sock").env("MOLF_SESSION", "7").env("MOLF_INCARNATION", "2");
         }
         output_once_the_file_is_free(&mut command)
     }
 
     fn reported(&self, name: &str) -> Vec<String> {
-        fs::read_to_string(self.report.join(name))
-            .unwrap()
-            .lines()
-            .map(str::to_string)
-            .collect()
+        fs::read_to_string(self.report.join(name)).unwrap().lines().map(str::to_string).collect()
     }
 }
 
@@ -112,12 +101,7 @@ fn the_real_cli_is_found_behind_the_shim_and_gets_the_hooks() {
     let world = world();
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
     world.install();
-    let out = world.run(
-        "claude",
-        &world.path(&[&world.shims, &world.real]),
-        true,
-        &["-p", "hello"],
-    );
+    let out = world.run("claude", &world.path(&[&world.shims, &world.real]), true, &["-p", "hello"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     // Silent even on a PATH with nothing but the CLI on it — no `date`, no
     // coreutils: whatever the shim prints, the user reads as the agent's.
@@ -128,12 +112,7 @@ fn the_real_cli_is_found_behind_the_shim_and_gets_the_hooks() {
     let report = world.reported("claude");
     assert_eq!(
         report[2..],
-        [
-            "[--settings]".to_string(),
-            format!("[{}]", settings.display()),
-            "[-p]".into(),
-            "[hello]".into()
-        ]
+        ["[--settings]".to_string(), format!("[{}]", settings.display()), "[-p]".into(), "[hello]".into()]
     );
 }
 
@@ -157,16 +136,7 @@ fn arguments_arrive_exactly_as_typed() {
     let world = world();
     stand_in(&world.real, "codex", "codex-cli 0.155.0");
     world.install();
-    let typed = [
-        "exec",
-        "fix the  \"quoted\" thing",
-        "it's",
-        "$HOME `x` *",
-        "",
-        "-c",
-        "model=\"o3\"",
-        "two\nlines",
-    ];
+    let typed = ["exec", "fix the  \"quoted\" thing", "it's", "$HOME `x` *", "", "-c", "model=\"o3\"", "two\nlines"];
     world.run("codex", &world.path(&[&world.shims, &world.real]), true, &typed);
 
     let report = fs::read_to_string(world.report.join("codex")).unwrap();
@@ -178,11 +148,7 @@ fn arguments_arrive_exactly_as_typed() {
     assert_eq!(injected.len(), 16, "{injected:?}");
     assert!(injected.iter().step_by(2).all(|word| *word == "[-c]"));
     assert!(
-        injected
-            .iter()
-            .skip(1)
-            .step_by(2)
-            .all(|word| word.starts_with("[hooks.") && word.ends_with("}]}]]")),
+        injected.iter().skip(1).step_by(2).all(|word| word.starts_with("[hooks.") && word.ends_with("}]}]]")),
         "{injected:?}"
     );
 }
@@ -197,10 +163,7 @@ fn every_launch_is_a_new_run_named_after_the_agents_own_pid() {
     for _ in 0..2 {
         world.run("claude", &path, true, &[]);
         let report = world.reported("claude");
-        let (pid, run) = (
-            report[0].strip_prefix("pid=").unwrap(),
-            report[1].strip_prefix("run=").unwrap(),
-        );
+        let (pid, run) = (report[0].strip_prefix("pid=").unwrap(), report[1].strip_prefix("run=").unwrap());
         assert_eq!(run_pid(run).unwrap().to_string(), pid, "the shim must exec, not spawn");
         runs.push(run.to_string());
     }
@@ -284,25 +247,12 @@ fn somebody_elses_path_walking_wrapper_does_not_make_a_loop() {
         &theirs.join("claude"),
         "#!/bin/sh\nIFS=:\nfor d in $PATH; do\n  c=$d/claude\n  [ -x \"$c\" ] && ! [ \"$c\" -ef \"$0\" ] && exec \"$c\" --theirs \"$@\"\ndone\nexit 99\n",
     );
-    let out = world.run(
-        "claude",
-        &world.path(&[&world.shims, &theirs, &world.real]),
-        true,
-        &["-p"],
-    );
+    let out = world.run("claude", &world.path(&[&world.shims, &theirs, &world.real]), true, &["-p"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let report = world.reported("claude");
     // Through theirs exactly once, with our hooks added exactly once.
-    assert_eq!(
-        report.iter().filter(|line| *line == "[--theirs]").count(),
-        1,
-        "{report:?}"
-    );
-    assert_eq!(
-        report.iter().filter(|line| *line == "[--settings]").count(),
-        1,
-        "{report:?}"
-    );
+    assert_eq!(report.iter().filter(|line| *line == "[--theirs]").count(), 1, "{report:?}");
+    assert_eq!(report.iter().filter(|line| *line == "[--settings]").count(), 1, "{report:?}");
     assert_eq!(report.last().unwrap(), "[-p]");
 }
 
@@ -336,10 +286,7 @@ fn versions_decide_what_is_installed() {
         matches!(outcome(&reports, Agent::Claude), Outcome::TooOld { version } if version == "2.1.100"),
         "{reports:?}"
     );
-    assert!(
-        !world.shims.join("claude").exists(),
-        "flags an old CLI does not know would stop it from starting"
-    );
+    assert!(!world.shims.join("claude").exists(), "flags an old CLI does not know would stop it from starting");
     assert!(!world.runtime.join("claude-hooks.json").exists());
     let line = reports.iter().find(|report| report.agent == Agent::Claude).unwrap().to_string();
     assert!(line.contains("older than 2.1.139"), "{line}");
@@ -354,7 +301,9 @@ fn versions_decide_what_is_installed() {
     stand_in(&world.real, "codex", "codex-cli 0.155.0-alpha.9.2");
     let reports = world.install();
     assert!(matches!(outcome(&reports, Agent::Claude), Outcome::Attached { version: Some(v) } if v == "2.1.278"));
-    assert!(matches!(outcome(&reports, Agent::Codex), Outcome::Attached { version: Some(v) } if v == "0.155.0-alpha.9.2"));
+    assert!(
+        matches!(outcome(&reports, Agent::Codex), Outcome::Attached { version: Some(v) } if v == "0.155.0-alpha.9.2")
+    );
     assert!(world.shims.join("claude").exists());
 
     stand_in(&world.real, "codex", "codex-cli, some future wording");
@@ -365,10 +314,7 @@ fn versions_decide_what_is_installed() {
 #[test]
 fn a_cli_that_hangs_on_its_version_holds_nothing_up() {
     let world = world();
-    executable(
-        &world.real.join("claude"),
-        "#!/bin/sh\n[ \"$1\" = --version ] && exec sleep 600\nexit 0\n",
-    );
+    executable(&world.real.join("claude"), "#!/bin/sh\n[ \"$1\" = --version ] && exec sleep 600\nexit 0\n");
     let (sender, reports) = std::sync::mpsc::channel();
     install_with_path(
         &world.shims,
@@ -463,14 +409,11 @@ fn an_empty_path_entry_is_not_the_current_folder() {
 
     // The shell that runs `claude` finds the shim first; what the shim does
     // with the empty entry after it is the question.
-    let path = std::env::join_paths([world.shims.to_str().unwrap(), "", world.real.to_str().unwrap(), "/usr/bin", "/bin"]).unwrap();
+    let path =
+        std::env::join_paths([world.shims.to_str().unwrap(), "", world.real.to_str().unwrap(), "/usr/bin", "/bin"])
+            .unwrap();
     let mut command = Command::new("/bin/sh");
-    command
-        .args(["-c", "exec claude"])
-        .current_dir(&here)
-        .env_clear()
-        .env("PATH", &path)
-        .env("REPORT", &world.report);
+    command.args(["-c", "exec claude"]).current_dir(&here).env_clear().env("PATH", &path).env("REPORT", &world.report);
     assert!(output_once_the_file_is_free(&mut command).status.success());
     assert_ne!(world.reported("claude"), ["wrong"]);
     assert!(world.reported("claude")[0].starts_with("pid="));
@@ -482,11 +425,7 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
     stand_in(&world.real, "codex", "codex-cli 0.155.0");
     world.install();
-    let files = [
-        world.shims.join("claude"),
-        world.shims.join("codex"),
-        world.runtime.join("claude-hooks.json"),
-    ];
+    let files = [world.shims.join("claude"), world.shims.join("codex"), world.runtime.join("claude-hooks.json")];
     let identity = |path: &PathBuf| {
         let meta = fs::symlink_metadata(path).unwrap();
         (meta.ino(), meta.mtime(), meta.mtime_nsec())
@@ -498,10 +437,7 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
 
     world.install();
     let after: Vec<_> = files.iter().chain([&link]).map(identity).collect();
-    assert_eq!(
-        before, after,
-        "a running shim must not have its file replaced under it for nothing"
-    );
+    assert_eq!(before, after, "a running shim must not have its file replaced under it for nothing");
 
     // A new location of the hook binary moves the link and nothing else: the
     // hook definitions name the link, so their text — and Codex's trust in

@@ -78,17 +78,8 @@ impl Dirs {
     }
 
     /// Explicit directories, for tests.
-    pub fn new(
-        config: impl Into<PathBuf>,
-        state: impl Into<PathBuf>,
-        runtime: impl Into<PathBuf>,
-    ) -> Dirs {
-        Dirs {
-            config: config.into(),
-            state: state.into(),
-            runtime: runtime.into(),
-            home: None,
-        }
+    pub fn new(config: impl Into<PathBuf>, state: impl Into<PathBuf>, runtime: impl Into<PathBuf>) -> Dirs {
+        Dirs { config: config.into(), state: state.into(), runtime: runtime.into(), home: None }
     }
 
     /// The three flags that reproduce these directories in another process.
@@ -163,11 +154,7 @@ impl Dirs {
     /// socket inside a directory another user owns is a socket they can
     /// replace; that is refused rather than repaired.
     pub fn ensure_runtime(&self) -> io::Result<()> {
-        match fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.runtime)
-        {
+        match fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.runtime) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
@@ -179,11 +166,7 @@ impl Dirs {
         if metadata.uid() != uid {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!(
-                    "{} belongs to uid {}, not to uid {uid}",
-                    self.runtime.display(),
-                    metadata.uid()
-                ),
+                format!("{} belongs to uid {}, not to uid {uid}", self.runtime.display(), metadata.uid()),
             ));
         }
         if metadata.permissions().mode() & 0o077 != 0 {
@@ -197,12 +180,7 @@ fn resolve_with(platform: Platform, env: &Env, args: &[String]) -> Dirs {
     let runtime = flag(args, RUNTIME_FLAG).unwrap_or_else(|| default_runtime(platform, env));
     let config = flag(args, CONFIG_FLAG).unwrap_or_else(|| default_config(platform, env, &runtime));
     let state = flag(args, STATE_FLAG).unwrap_or_else(|| default_state(platform, env, &runtime));
-    Dirs {
-        config,
-        state,
-        runtime,
-        home: env.home.clone(),
-    }
+    Dirs { config, state, runtime, home: env.home.clone() }
 }
 
 // A process without a home is a broken environment, not a reason to scatter
@@ -213,10 +191,7 @@ fn default_config(platform: Platform, env: &Env, runtime: &Path) -> PathBuf {
     match (platform, &env.xdg_config_home, &env.home) {
         (Platform::Linux, Some(base), _) => base.join("molf"),
         (Platform::Linux, None, Some(home)) => home.join(".config").join("molf"),
-        (Platform::MacOs, _, Some(home)) => home
-            .join("Library")
-            .join("Application Support")
-            .join("molf"),
+        (Platform::MacOs, _, Some(home)) => home.join("Library").join("Application Support").join("molf"),
         (_, _, None) => runtime.join("config"),
     }
 }
@@ -225,11 +200,7 @@ fn default_state(platform: Platform, env: &Env, runtime: &Path) -> PathBuf {
     match (platform, &env.xdg_state_home, &env.home) {
         (Platform::Linux, Some(base), _) => base.join("molf"),
         (Platform::Linux, None, Some(home)) => home.join(".local").join("state").join("molf"),
-        (Platform::MacOs, _, Some(home)) => home
-            .join("Library")
-            .join("Application Support")
-            .join("molf")
-            .join("state"),
+        (Platform::MacOs, _, Some(home)) => home.join("Library").join("Application Support").join("molf").join("state"),
         (_, _, None) => runtime.join("state"),
     }
 }
@@ -242,11 +213,7 @@ fn default_runtime(platform: Platform, env: &Env) -> PathBuf {
             Some(base) => base.join("molf"),
             None => PathBuf::from("/tmp").join(per_user),
         },
-        Platform::MacOs => env
-            .tmpdir
-            .clone()
-            .unwrap_or_else(|| PathBuf::from("/tmp"))
-            .join(per_user),
+        Platform::MacOs => env.tmpdir.clone().unwrap_or_else(|| PathBuf::from("/tmp")).join(per_user),
     }
 }
 
@@ -259,11 +226,7 @@ fn daemon_log_with(platform: Platform, env: &Env, state: &Path) -> PathBuf {
         && let Some(home) = &env.home
         && state == default_state(platform, env, Path::new(""))
     {
-        return home
-            .join("Library")
-            .join("Logs")
-            .join("molf")
-            .join("daemon.log");
+        return home.join("Library").join("Logs").join("molf").join("daemon.log");
     }
     state.join("daemon.log")
 }
@@ -277,10 +240,7 @@ fn flag(args: &[String], name: &str) -> Option<PathBuf> {
             if let Some(value) = iter.next() {
                 found = Some(PathBuf::from(value));
             }
-        } else if let Some(value) = arg
-            .strip_prefix(name)
-            .and_then(|rest| rest.strip_prefix('='))
-        {
+        } else if let Some(value) = arg.strip_prefix(name).and_then(|rest| rest.strip_prefix('=')) {
             found = Some(PathBuf::from(value));
         }
     }
@@ -325,14 +285,8 @@ mod tests {
     #[test]
     fn macos_defaults_live_in_library() {
         let dirs = resolve_with(Platform::MacOs, &env(), &[]);
-        assert_eq!(
-            dirs.config,
-            PathBuf::from("/home/ada/Library/Application Support/molf")
-        );
-        assert_eq!(
-            dirs.state,
-            PathBuf::from("/home/ada/Library/Application Support/molf/state")
-        );
+        assert_eq!(dirs.config, PathBuf::from("/home/ada/Library/Application Support/molf"));
+        assert_eq!(dirs.state, PathBuf::from("/home/ada/Library/Application Support/molf/state"));
         assert_eq!(dirs.runtime, PathBuf::from("/var/folders/xy/T/molf-1000"));
         assert_eq!(
             daemon_log_with(Platform::MacOs, &env(), &dirs.state),
@@ -343,39 +297,24 @@ mod tests {
             PathBuf::from("/portable/state/daemon.log"),
         );
         assert_eq!(
-            daemon_log_with(
-                Platform::Linux,
-                &env(),
-                Path::new("/home/ada/.local/state/molf")
-            ),
+            daemon_log_with(Platform::Linux, &env(), Path::new("/home/ada/.local/state/molf")),
             PathBuf::from("/home/ada/.local/state/molf/daemon.log"),
         );
     }
 
     #[test]
     fn flags_override_and_round_trip() {
-        let args: Vec<String> = [
-            "attach",
-            "--config-dir",
-            "/c",
-            "--state-dir=/s",
-            "--verbose",
-            "--runtime-dir",
-            "/r",
-        ]
-        .iter()
-        .map(|arg| arg.to_string())
-        .collect();
+        let args: Vec<String> = ["attach", "--config-dir", "/c", "--state-dir=/s", "--verbose", "--runtime-dir", "/r"]
+            .iter()
+            .map(|arg| arg.to_string())
+            .collect();
         let dirs = resolve_with(Platform::Linux, &env(), &args);
         assert_eq!(dirs.config, PathBuf::from("/c"));
         assert_eq!(dirs.state, PathBuf::from("/s"));
         assert_eq!(dirs.runtime, PathBuf::from("/r"));
 
         let again = resolve_with(Platform::MacOs, &Env::default(), &dirs.as_args());
-        assert_eq!(
-            (again.config, again.state, again.runtime),
-            (dirs.config, dirs.state, dirs.runtime)
-        );
+        assert_eq!((again.config, again.state, again.runtime), (dirs.config, dirs.state, dirs.runtime));
     }
 
     #[test]
@@ -385,10 +324,7 @@ mod tests {
         assert_eq!(dirs.keymap_file(), PathBuf::from("/c/keymap.json"));
         assert_eq!(dirs.daemon_file(), PathBuf::from("/c/daemon.json"));
         assert_eq!(dirs.schemas_dir(), PathBuf::from("/c/schemas"));
-        assert_eq!(
-            dirs.daemon_state_file(),
-            PathBuf::from("/s/daemon/state.json")
-        );
+        assert_eq!(dirs.daemon_state_file(), PathBuf::from("/s/daemon/state.json"));
         assert_eq!(dirs.windows_state_file(), PathBuf::from("/s/windows.json"));
         assert_eq!(dirs.socket(), PathBuf::from("/r/daemon.sock"));
         assert_eq!(dirs.lock(), PathBuf::from("/r/daemon.lock"));
@@ -399,10 +335,7 @@ mod tests {
 
     #[test]
     fn no_home_falls_into_the_runtime_directory() {
-        let homeless = Env {
-            home: None,
-            ..env()
-        };
+        let homeless = Env { home: None, ..env() };
         let dirs = resolve_with(Platform::Linux, &homeless, &[]);
         assert_eq!(dirs.config, PathBuf::from("/run/user/1000/molf/config"));
         assert_eq!(dirs.state, PathBuf::from("/run/user/1000/molf/state"));
@@ -411,11 +344,7 @@ mod tests {
     #[test]
     fn runtime_directory_is_private() {
         let temp = tempfile::tempdir().unwrap();
-        let dirs = Dirs::new(
-            temp.path(),
-            temp.path(),
-            temp.path().join("deep").join("run"),
-        );
+        let dirs = Dirs::new(temp.path(), temp.path(), temp.path().join("deep").join("run"));
         dirs.ensure_runtime().unwrap();
         let mode = fs::metadata(&dirs.runtime).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
@@ -423,10 +352,6 @@ mod tests {
         fs::set_permissions(&dirs.runtime, fs::Permissions::from_mode(0o755)).unwrap();
         dirs.ensure_runtime().unwrap();
         let mode = fs::metadata(&dirs.runtime).unwrap().permissions().mode();
-        assert_eq!(
-            mode & 0o777,
-            0o700,
-            "a loose directory of ours is tightened"
-        );
+        assert_eq!(mode & 0o777, 0o700, "a loose directory of ours is tightened");
     }
 }

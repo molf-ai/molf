@@ -32,7 +32,15 @@ struct RowGhost(SharedString);
 impl Render for RowGhost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        div().px_2().py_1().rounded(px(4.)).bg(theme.secondary).border_1().border_color(theme.border).text_sm().child(self.0.clone())
+        div()
+            .px_2()
+            .py_1()
+            .rounded(px(4.))
+            .bg(theme.secondary)
+            .border_1()
+            .border_color(theme.border)
+            .text_sm()
+            .child(self.0.clone())
     }
 }
 
@@ -46,7 +54,9 @@ pub fn agent_dot(info: &SessionInfo, theme: &gpui_component::Theme) -> Option<gp
         (AgentState::Waiting, _) => (theme.warning, true, true),
         (AgentState::Done, false) => (theme.success, false, false),
         (AgentState::Working, _) => (theme.primary, false, false),
-        (AgentState::Done, true) | (AgentState::Present, _) | (AgentState::Unknown, _) => (theme.muted_foreground, true, false),
+        (AgentState::Done, true) | (AgentState::Present, _) | (AgentState::Unknown, _) => {
+            (theme.muted_foreground, true, false)
+        }
     };
     Some(
         div()
@@ -96,7 +106,8 @@ impl SessionList {
         let shell = shell.read(cx);
         if self.cursor.is_none_or(|c| shell.session(c).is_none()) {
             let active = shell.model().selected_session(self.window).map(shell::wire_id);
-            self.cursor = active.filter(|s| shell.session(*s).is_some()).or_else(|| shell.sessions().first().map(|s| s.id));
+            self.cursor =
+                active.filter(|s| shell.session(*s).is_some()).or_else(|| shell.sessions().first().map(|s| s.id));
         }
         window.focus(&self.focus, cx);
         cx.notify();
@@ -189,7 +200,12 @@ impl SessionList {
                 .confirm()
                 .title(SharedString::from(t!("stop-confirm-title")))
                 .description(SharedString::from(t!("stop-confirm-body", name = name.as_str())))
-                .button_props(DialogButtonProps::default().show_cancel(true).ok_text(t!("stop-confirm-ok")).cancel_text(t!("dialog-cancel")))
+                .button_props(
+                    DialogButtonProps::default()
+                        .show_cancel(true)
+                        .ok_text(t!("stop-confirm-ok"))
+                        .cancel_text(t!("dialog-cancel")),
+                )
                 .on_ok(move |_, _, cx| {
                     shell::later(cx, move |shell, cx| shell.stop(session, cx));
                     true
@@ -205,7 +221,15 @@ impl SessionList {
 
     // ── Drawing ─────────────────────────────────────────────────────────
 
-    fn row(&self, index: usize, info: &SessionInfo, place: Whereabouts, focused: bool, shell: &Shell, cx: &Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        index: usize,
+        info: &SessionInfo,
+        place: Whereabouts,
+        focused: bool,
+        shell: &Shell,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let theme: &Theme = cx.theme();
         let id = info.id;
         // Open in no window: dimmed; in another: its number; the active tab
@@ -221,7 +245,8 @@ impl SessionList {
         // The folder is on the row itself; the tooltip adds the terminal's
         // title, and only when it says something else — a shell's title is
         // often its folder again.
-        let tooltip: Option<SharedString> = (!info.title.is_empty() && info.title != cwd).then(|| info.title.clone().into());
+        let tooltip: Option<SharedString> =
+            (!info.title.is_empty() && info.title != cwd).then(|| info.title.clone().into());
 
         let dot = agent_dot(info, theme);
 
@@ -230,20 +255,15 @@ impl SessionList {
             None => div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.clone()).into_any_element(),
         };
         // Two lines: the name, and under it the folder (S1).
-        let text = v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap(px(1.))
-            .child(name)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .child(SharedString::from(cwd)),
-            );
+        let text = v_flex().flex_1().min_w_0().gap(px(1.)).child(name).child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .child(SharedString::from(cwd)),
+        );
 
         // Where the session is when it is not here: another window, or none.
         let where_label: Option<SharedString> = match (other, hidden) {
@@ -307,11 +327,17 @@ impl SessionList {
             .when(at_cursor && !active, |s| s.bg(theme.list_active))
             .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
             .when(self.drop_index == Some(index), |s| s.border_t_2().border_color(theme.drop_target))
-            .when_some(tooltip, |row, tooltip| row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)))
+            .when_some(tooltip, |row, tooltip| {
+                row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            })
             .child(div().w(px(10.)).flex_none().flex().justify_center().children(dot))
             .child(text)
-            .children(where_label.map(|label| div().flex_none().text_xs().text_color(theme.muted_foreground).child(label)))
-            .children(bring.map(|button| div().flex_none().debug_selector(move || format!("bring-{}", id.0)).child(button)))
+            .children(
+                where_label.map(|label| div().flex_none().text_xs().text_color(theme.muted_foreground).child(label)),
+            )
+            .children(
+                bring.map(|button| div().flex_none().debug_selector(move || format!("bring-{}", id.0)).child(button)),
+            )
             .child(stop)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.cursor = Some(id);
@@ -378,7 +404,13 @@ impl SessionList {
                     let shell = shell::shell(cx);
                     let shell = shell.read(cx);
                     let current = shell.window_of_session(id);
-                    shell.model().windows().iter().filter(|w| w.id != here && Some(w.id) != current).map(|w| (w.number, w.id)).collect()
+                    shell
+                        .model()
+                        .windows()
+                        .iter()
+                        .filter(|w| w.id != here && Some(w.id) != current)
+                        .map(|w| (w.number, w.id))
+                        .collect()
                 };
                 for (number, target) in targets {
                     menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(move |_, _, cx| {
@@ -391,10 +423,13 @@ impl SessionList {
             });
         // The menu's commands act on the cursor: a right click puts it here.
         div()
-            .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, _, _, cx| {
-                this.cursor = Some(id);
-                cx.notify();
-            }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, _, _, cx| {
+                    this.cursor = Some(id);
+                    cx.notify();
+                }),
+            )
             .child(row)
             .into_any_element()
     }

@@ -130,9 +130,7 @@ mod tests {
         fs::write(&path, "two").unwrap();
 
         let result = replace::<()>(&path, seen, |_| Ok("three".to_string()));
-        assert!(
-            matches!(result, Err(ReplaceError::Conflict(Content::Text(text))) if text == "two")
-        );
+        assert!(matches!(result, Err(ReplaceError::Conflict(Content::Text(text))) if text == "two"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "two");
 
         let written = replace::<()>(&path, Revision::of("two"), |_| Ok("three".to_string()));

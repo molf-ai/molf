@@ -19,9 +19,7 @@
 /// something to one shell or another.
 pub(crate) fn plain_path(path: &str) -> bool {
     path.starts_with('/')
-        && path
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | ':' | ',' | '.' | '/' | '-'))
+        && path.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | ':' | ',' | '.' | '/' | '-'))
 }
 
 /// One word for a POSIX shell — the shim's `/bin/sh`, and only that. Single
@@ -80,22 +78,9 @@ mod tests {
 
     #[test]
     fn a_shell_reads_back_exactly_what_was_quoted() {
-        for word in [
-            "/my dir/it's here/molf-hook",
-            "a\\b",
-            "tab\there",
-            "$(rm -rf x)",
-            "*",
-            "~",
-            "-n",
-            "new\nline",
-        ] {
+        for word in ["/my dir/it's here/molf-hook", "a\\b", "tab\there", "$(rm -rf x)", "*", "~", "-n", "new\nline"] {
             let script = format!("printf %s {}", sh(word));
-            let out = std::process::Command::new("/bin/sh")
-                .arg("-c")
-                .arg(&script)
-                .output()
-                .unwrap();
+            let out = std::process::Command::new("/bin/sh").arg("-c").arg(&script).output().unwrap();
             assert_eq!(String::from_utf8_lossy(&out.stdout), word, "through: {script}");
         }
     }

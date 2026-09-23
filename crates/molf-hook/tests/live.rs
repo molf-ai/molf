@@ -98,14 +98,7 @@ fn live() -> Live {
 
     let mut dirs = vec![shims];
     dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    Live {
-        path: std::env::join_paths(dirs).unwrap(),
-        root,
-        recorder,
-        events,
-        raw,
-        _handle: handle,
-    }
+    Live { path: std::env::join_paths(dirs).unwrap(), root, recorder, events, raw, _handle: handle }
 }
 
 impl Live {
@@ -118,10 +111,7 @@ impl Live {
         let mut command = Command::new("/bin/sh");
         command.arg("-c").arg(format!("exec {name} \"$@\"")).arg("sh");
         command.current_dir(self.work()).env("PATH", &self.path);
-        command
-            .env("MOLF_SOCKET", &self.recorder)
-            .env("MOLF_SESSION", "7")
-            .env("MOLF_INCARNATION", "2");
+        command.env("MOLF_SOCKET", &self.recorder).env("MOLF_SESSION", "7").env("MOLF_INCARNATION", "2");
         command.env_remove("MOLF_AGENT_RUN");
         command
     }
@@ -139,22 +129,18 @@ impl Live {
             };
             println!(
                 "session {} incarnation {} agent {} run {} -> {shown}",
-                event.session, event.incarnation, event.agent.name(), event.run
+                event.session,
+                event.incarnation,
+                event.agent.name(),
+                event.run
             );
         }
         if let Some(keep) = std::env::var_os("MOLF_LIVE_KEEP") {
             std::fs::create_dir_all(&keep).unwrap();
-            std::fs::write(
-                Path::new(&keep).join(format!("{agent}-raw.jsonl")),
-                self.raw.lock().unwrap().concat(),
-            )
-            .unwrap();
+            std::fs::write(Path::new(&keep).join(format!("{agent}-raw.jsonl")), self.raw.lock().unwrap().concat())
+                .unwrap();
         }
-        assert!(
-            events
-                .iter()
-                .all(|event| (event.session, event.incarnation, event.agent.name()) == (7, 2, agent))
-        );
+        assert!(events.iter().all(|event| (event.session, event.incarnation, event.agent.name()) == (7, 2, agent)));
         let run = &events.first().expect("no hook fired at all").run;
         assert!(events.iter().all(|event| &event.run == run), "one launch, one run id");
         events.into_iter().map(|event| event.signal).collect()
@@ -166,7 +152,8 @@ impl Live {
 fn fixture_line(message: &[u8]) -> String {
     let end = message.iter().position(|&byte| byte == b'\n').unwrap_or(message.len());
     let header: serde_json::Value = serde_json::from_slice(&message[..end]).unwrap_or_default();
-    let payload: serde_json::Value = serde_json::from_slice(message.get(end + 1..).unwrap_or_default()).unwrap_or_default();
+    let payload: serde_json::Value =
+        serde_json::from_slice(message.get(end + 1..).unwrap_or_default()).unwrap_or_default();
     format!("{}\n", serde_json::json!({ "event": header["event"], "payload": payload }))
 }
 
@@ -178,10 +165,7 @@ fn user_hooks() -> String {
         .iter()
         .map(|event| {
             let command = format!("echo {event} >> user-hook.log");
-            (
-                event.to_string(),
-                serde_json::json!([{ "hooks": [{ "type": "command", "command": command }] }]),
-            )
+            (event.to_string(), serde_json::json!([{ "hooks": [{ "type": "command", "command": command }] }]))
         })
         .collect();
     serde_json::json!({ "hooks": hooks }).to_string()
@@ -189,10 +173,7 @@ fn user_hooks() -> String {
 
 fn user_hook_log(live: &Live) -> Vec<String> {
     let log = std::fs::read_to_string(live.work().join("user-hook.log")).unwrap_or_default();
-    println!(
-        "--- the user's own hooks ran for: {:?}",
-        log.lines().collect::<Vec<_>>()
-    );
+    println!("--- the user's own hooks ran for: {:?}", log.lines().collect::<Vec<_>>());
     log.lines().map(str::to_string).collect()
 }
 
@@ -210,16 +191,10 @@ fn claude_live() {
     command.args(["-p", &prompt(), "--model", "haiku"]);
     if let Some(keep) = std::env::var_os("MOLF_LIVE_KEEP") {
         std::fs::create_dir_all(&keep).unwrap();
-        command
-            .arg("--debug-file")
-            .arg(Path::new(&keep).join("claude-debug.log"));
+        command.arg("--debug-file").arg(Path::new(&keep).join("claude-debug.log"));
     }
     let output = command.stdin(Stdio::null()).output().unwrap();
-    println!(
-        "--- claude exited {:?}\n{}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stdout)
-    );
+    println!("--- claude exited {:?}\n{}", output.status.code(), String::from_utf8_lossy(&output.stdout));
 
     // What fired is reported before anything is asserted: a run that failed —
     // a quota, an outage — still cost a prompt and still shows what the CLI
@@ -248,21 +223,9 @@ fn codex_live() {
         return;
     }
     let mut command = live.command("codex");
-    command.args([
-        "-c",
-        &trust,
-        "-c",
-        &project_trust(&live),
-        "exec",
-        "--skip-git-repo-check",
-        &prompt(),
-    ]);
+    command.args(["-c", &trust, "-c", &project_trust(&live), "exec", "--skip-git-repo-check", &prompt()]);
     let output = command.stdin(Stdio::null()).output().unwrap();
-    println!(
-        "--- codex exited {:?}\n{}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stdout)
-    );
+    println!("--- codex exited {:?}\n{}", output.status.code(), String::from_utf8_lossy(&output.stdout));
     println!("--- codex stderr\n{}", String::from_utf8_lossy(&output.stderr));
 
     let theirs = user_hook_log(&live);
@@ -279,10 +242,7 @@ fn codex_live() {
 /// A user who trusts the project directory, which is what makes Codex read its
 /// `.codex/` at all.
 fn project_trust(live: &Live) -> String {
-    format!(
-        "projects={{{}={{trust_level=\"trusted\"}}}}",
-        serde_json::Value::from(live.work().to_string_lossy())
-    )
+    format!("projects={{{}={{trust_level=\"trusted\"}}}}", serde_json::Value::from(live.work().to_string_lossy()))
 }
 
 /// Asks Codex — through the shim, so with molf's hooks attached — how it sees
@@ -318,9 +278,7 @@ fn codex_trust(live: &Live) -> String {
             }
         }
     });
-    let answer = answers
-        .recv_timeout(Duration::from_secs(30))
-        .expect("codex app-server did not answer hooks/list");
+    let answer = answers.recv_timeout(Duration::from_secs(30)).expect("codex app-server did not answer hooks/list");
     let _ = server.kill();
     let _ = server.wait();
 
@@ -339,10 +297,7 @@ fn codex_trust(live: &Live) -> String {
         answer["result"]["data"][0]["warnings"], answer["result"]["data"][0]["errors"]
     );
     let ours = hooks.iter().filter(|hook| hook["source"] == "sessionFlags").count();
-    assert_eq!(
-        ours, 8,
-        "every event molf subscribes to must be a hook Codex recognises"
-    );
+    assert_eq!(ours, 8, "every event molf subscribes to must be a hook Codex recognises");
     assert_eq!(
         hooks.len(),
         ours + USER_HOOK_EVENTS.len(),

@@ -16,7 +16,12 @@ fn session() -> SessionInfo {
         cols: 120,
         rows: 40,
         lifecycle: Lifecycle::MissingCwd,
-        agent: Some(AgentInfo { name: "claude".into(), state: AgentState::Waiting, what: Some("permission".into()), seen: false }),
+        agent: Some(AgentInfo {
+            name: "claude".into(),
+            state: AgentState::Waiting,
+            what: Some("permission".into()),
+            seen: false,
+        }),
         history_lost: false,
     }
 }
@@ -30,10 +35,7 @@ where
 
 #[test]
 fn both_encodings_carry_the_same_values() {
-    let message = ServerMessage::Reply(Reply {
-        id: 7,
-        result: CallResult::Sessions { sessions: vec![session()] },
-    });
+    let message = ServerMessage::Reply(Reply { id: 7, result: CallResult::Sessions { sessions: vec![session()] } });
     for back in round_trip(&message) {
         let ServerMessage::Reply(Reply { id: 7, result: CallResult::Sessions { sessions, .. } }) = back else {
             panic!("shape changed")
@@ -66,10 +68,7 @@ fn a_message_kind_from_a_newer_peer_is_ignored_rather_than_fatal() {
     let update = json!({"t": "update", "update": "weather", "rain": true});
     for encoding in BOTH {
         let bytes = encoding.encode(&update).unwrap();
-        assert!(matches!(
-            encoding.decode::<ServerMessage>(&bytes).unwrap(),
-            ServerMessage::Update(Update::Unknown)
-        ));
+        assert!(matches!(encoding.decode::<ServerMessage>(&bytes).unwrap(), ServerMessage::Update(Update::Unknown)));
     }
 }
 
@@ -124,7 +123,10 @@ fn every_error_code_round_trips_and_a_future_one_reads_as_unknown() {
         assert_eq!(error.code, ErrorCode::Unknown, "never read as success or as retryable");
     }
     let refused = CallError::refused(RefusedReason::QueueFull);
-    assert_eq!(serde_json::to_value(&refused).unwrap(), json!({"code": "refused", "details": {"reason": "queue_full"}}));
+    assert_eq!(
+        serde_json::to_value(&refused).unwrap(),
+        json!({"code": "refused", "details": {"reason": "queue_full"}})
+    );
 }
 
 #[test]
@@ -136,8 +138,10 @@ fn daemon_problems_round_trip_and_a_future_kind_reads_as_unknown() {
         ],
     });
     for back in round_trip(&update) {
-        let (ServerMessage::Update(Update::Problems { problems: back }), ServerMessage::Update(Update::Problems { problems })) =
-            (back, &update)
+        let (
+            ServerMessage::Update(Update::Problems { problems: back }),
+            ServerMessage::Update(Update::Problems { problems }),
+        ) = (back, &update)
         else {
             panic!("shape changed")
         };
@@ -153,7 +157,8 @@ fn daemon_problems_round_trip_and_a_future_kind_reads_as_unknown() {
 
 #[test]
 fn input_is_positional_and_a_paste_stays_a_byte_string() {
-    let paste = ClientMessage::Input { input: Input(9, SessionId(5), 2, InputEvent::Paste { data: vec![b'l', b's', b'\n'] }) };
+    let paste =
+        ClientMessage::Input { input: Input(9, SessionId(5), 2, InputEvent::Paste { data: vec![b'l', b's', b'\n'] }) };
     let packed = Encoding::MessagePack.encode(&paste).unwrap();
     assert!(packed.windows(3).any(|w| w == b"ls\n"), "bytes, not an array of numbers");
     for back in round_trip(&paste) {
@@ -162,9 +167,12 @@ fn input_is_positional_and_a_paste_stays_a_byte_string() {
         assert_eq!(input.event(), &InputEvent::Paste { data: b"ls\n".to_vec() });
     }
 
-    let key = Input(1, SessionId(5), 1, InputEvent::Key(KeyInput {
-        key: "c".into(), mods: mods::CTRL, text: None, action: KeyAction::Release,
-    }));
+    let key = Input(
+        1,
+        SessionId(5),
+        1,
+        InputEvent::Key(KeyInput { key: "c".into(), mods: mods::CTRL, text: None, action: KeyAction::Release }),
+    );
     for back in round_trip(&key) {
         assert_eq!(back, key);
     }
@@ -205,19 +213,22 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
         rows_total: Some(24),
         full: true,
         scroll: 0,
-        rows: vec![Row(0, std::sync::Arc::from(vec![
-            Span::plain("plain "),
-            Span {
-                text: "link".into(),
-                fg: Some(0xff0000),
-                bg: None,
-                attrs: attrs::BOLD | attrs::UNDERLINE,
-                link: Some("https://example.com".into()),
-                cells: Cells::Narrow,
-            },
-            Span { text: "日本".into(), cells: Cells::Wide, ..Span::default() },
-            Span { text: "❤\u{fe0f}".into(), cells: Cells::Cluster { wide: true }, ..Span::default() },
-        ]))],
+        rows: vec![Row(
+            0,
+            std::sync::Arc::from(vec![
+                Span::plain("plain "),
+                Span {
+                    text: "link".into(),
+                    fg: Some(0xff0000),
+                    bg: None,
+                    attrs: attrs::BOLD | attrs::UNDERLINE,
+                    link: Some("https://example.com".into()),
+                    cells: Cells::Narrow,
+                },
+                Span { text: "日本".into(), cells: Cells::Wide, ..Span::default() },
+                Span { text: "❤\u{fe0f}".into(), cells: Cells::Cluster { wide: true }, ..Span::default() },
+            ]),
+        )],
         cursor: Some(Cursor::Shown { at: Cell { col: 3, row: 0 }, shape: Some(CursorShape::Bar), blink: true }),
         fg: Some(0xc0c0c0),
         bg: Some(0),
@@ -266,7 +277,11 @@ fn a_span_has_a_sixth_element_only_for_geometry() {
 #[test]
 fn links_reach_only_a_client_that_asked_for_them() {
     let screen = std::sync::Arc::new(Screen {
-        rows: vec![std::sync::Arc::from(vec![Span { text: "x".into(), link: Some("https://example.com".into()), ..Span::default() }])],
+        rows: vec![std::sync::Arc::from(vec![Span {
+            text: "x".into(),
+            link: Some("https://example.com".into()),
+            ..Span::default()
+        }])],
         ..Default::default()
     });
     let without = ScreenTracker::new(true).delta(SessionId(1), 1, &screen).unwrap();
@@ -277,14 +292,18 @@ fn links_reach_only_a_client_that_asked_for_them() {
 
 #[test]
 fn a_reorder_names_the_whole_order() {
-    let update = ServerMessage::Update(Update::SessionsReordered { order: vec![SessionId(3), SessionId(1), SessionId(2)] });
+    let update =
+        ServerMessage::Update(Update::SessionsReordered { order: vec![SessionId(3), SessionId(1), SessionId(2)] });
     for back in round_trip(&update) {
         let ServerMessage::Update(Update::SessionsReordered { order }) = back else { panic!() };
         assert_eq!(order, vec![SessionId(3), SessionId(1), SessionId(2)]);
     }
-    let call = ClientMessage::Request(Request { id: 2, call: Call::ReorderSession { session: SessionId(3), index: 0 } });
+    let call =
+        ClientMessage::Request(Request { id: 2, call: Call::ReorderSession { session: SessionId(3), index: 0 } });
     for back in round_trip(&call) {
-        let ClientMessage::Request(Request { call: Call::ReorderSession { session, index }, .. }) = back else { panic!() };
+        let ClientMessage::Request(Request { call: Call::ReorderSession { session, index }, .. }) = back else {
+            panic!()
+        };
         assert_eq!((session, index), (SessionId(3), 0));
     }
 }

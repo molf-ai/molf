@@ -165,7 +165,7 @@ fn handshake(stream: UnixStream) -> Result<Framed<UnixStream>, ProtocolError> {
     let mut chosen = None;
     // The shape is tungstenite's handshake callback, not ours to shrink.
     #[allow(clippy::result_large_err)]
-    let negotiate =|request: &Request, mut response: Response| -> Result<Response, ErrorResponse> {
+    let negotiate = |request: &Request, mut response: Response| -> Result<Response, ErrorResponse> {
         let offered = request
             .headers()
             .get_all("sec-websocket-protocol")
@@ -183,7 +183,9 @@ fn handshake(stream: UnixStream) -> Result<Framed<UnixStream>, ProtocolError> {
             return Err(error);
         };
         chosen = Some(encoding);
-        response.headers_mut().insert("sec-websocket-protocol", molf_proto::subprotocol(encoding).parse().expect("ascii"));
+        response
+            .headers_mut()
+            .insert("sec-websocket-protocol", molf_proto::subprotocol(encoding).parse().expect("ascii"));
         Ok(response)
     };
     let socket = tungstenite::accept_hdr(stream, negotiate).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
@@ -192,7 +194,12 @@ fn handshake(stream: UnixStream) -> Result<Framed<UnixStream>, ProtocolError> {
 }
 
 impl Connection {
-    fn run(&mut self, stream: UnixStream, receiver: Receiver<ServerMessage>, mut wake_reader: WakeReader) -> Result<(), ProtocolError> {
+    fn run(
+        &mut self,
+        stream: UnixStream,
+        receiver: Receiver<ServerMessage>,
+        mut wake_reader: WakeReader,
+    ) -> Result<(), ProtocolError> {
         stream.set_read_timeout(Some(HANDSHAKE_WAIT))?;
         let mut framed = handshake(stream)?;
         framed.get_mut().set_read_timeout(Some(READ_SLICE))?;
@@ -259,8 +266,11 @@ impl Connection {
             ClientMessage::Unknown => {}
             ClientMessage::Hello(hello) => {
                 let named = |capability: &str| hello.capabilities.iter().any(|c| c == capability);
-                self.understands =
-                    Understands { scroll: named("screen.scroll"), links: named("screen.links"), cells: named("screen.cells") };
+                self.understands = Understands {
+                    scroll: named("screen.scroll"),
+                    links: named("screen.links"),
+                    cells: named("screen.cells"),
+                };
             }
             ClientMessage::Input { input } => self.input(input),
             ClientMessage::Request(request) => {
@@ -284,7 +294,8 @@ impl Connection {
     /// Input has no reply; its failures still have a voice (PR12).
     fn input(&mut self, input: Input) {
         let (input_id, session_id, incarnation) = (input.input_id(), input.session(), input.incarnation());
-        let reject = move |error: CallError| Update::InputRejected { input_id, session: session_id, incarnation, error };
+        let reject =
+            move |error: CallError| Update::InputRejected { input_id, session: session_id, incarnation, error };
         let entry = match self.entry(session_id) {
             Ok(entry) => entry,
             Err(error) => return self.outbox.update(reject(error)),

@@ -47,17 +47,11 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"))?
         .to_string_lossy()
         .into_owned();
-    let temporary = directory.join(format!(
-        ".{name}.tmp-{}-{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
+    let temporary =
+        directory.join(format!(".{name}.tmp-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
 
     let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
         // The temporary is born with the umask's mode, usually 0644; renamed
         // over a file somebody made 0600 it would quietly make it readable to
         // everyone. The existing file's permissions are what the person chose.
@@ -80,10 +74,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 
     if let Err(error) = File::open(&directory).and_then(|directory| directory.sync_all()) {
-        eprintln!(
-            "{} is written, but its directory could not be synced: {error}",
-            target.display()
-        );
+        eprintln!("{} is written, but its directory could not be synced: {error}", target.display());
     }
     Ok(())
 }
@@ -164,10 +155,8 @@ mod tests {
         write(&path, b"one").unwrap();
         write(&path, b"two").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "two");
-        let names: Vec<_> = fs::read_dir(path.parent().unwrap())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
+        let names: Vec<_> =
+            fs::read_dir(path.parent().unwrap()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
         assert_eq!(names.len(), 1, "{names:?}");
     }
 
@@ -181,12 +170,7 @@ mod tests {
         symlink(&real, &link).unwrap();
 
         write(&link, b"new").unwrap();
-        assert!(
-            fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(fs::read_to_string(&real).unwrap(), "new");
     }
 
@@ -200,16 +184,8 @@ mod tests {
         symlink("../dotfiles/settings.json", &link).unwrap();
 
         write(&link, b"first").unwrap();
-        assert!(
-            fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        assert_eq!(
-            fs::read_to_string(temp.path().join("dotfiles").join("settings.json")).unwrap(),
-            "first"
-        );
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_to_string(temp.path().join("dotfiles").join("settings.json")).unwrap(), "first");
     }
 
     #[test]

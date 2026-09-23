@@ -99,11 +99,8 @@ impl<T: Document> Store<T> {
             Content::Absent => String::new(),
             Content::Text(text) => text,
             Content::Unreadable(detail) => {
-                self.snapshot.problems = vec![Problem {
-                    file: T::FILE_NAME,
-                    place: None,
-                    kind: ProblemKind::Read { detail },
-                }];
+                self.snapshot.problems =
+                    vec![Problem { file: T::FILE_NAME, place: None, kind: ProblemKind::Read { detail } }];
                 return true;
             }
         };
@@ -122,10 +119,7 @@ impl<T: Document> Store<T> {
         self.settings = settled.typed;
         self.snapshot.values = settled.effective;
         self.snapshot.problems = settled.problems;
-        self.snapshot.overridden = tree::leaves(user)
-            .into_iter()
-            .filter(|key| key != "$schema")
-            .collect();
+        self.snapshot.overridden = tree::leaves(user).into_iter().filter(|key| key != "$schema").collect();
     }
 
     /// Write edits made against the revision `expected` (S9, PR17).

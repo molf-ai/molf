@@ -40,24 +40,11 @@ pub(crate) fn script(shim: &Shim) -> String {
     let stand_aside = if shim.stand_aside.is_empty() {
         String::new()
     } else {
-        let patterns = shim
-            .stand_aside
-            .iter()
-            .map(|flag| format!("{0}|{0}=*", sh(flag)))
-            .collect::<Vec<_>>()
-            .join("|");
+        let patterns = shim.stand_aside.iter().map(|flag| format!("{0}|{0}=*", sh(flag))).collect::<Vec<_>>().join("|");
         // Everything after `--` is the user's text, not flags.
         format!("for arg do\n  case $arg in\n    --) break ;;\n    {patterns}) attach=0 ;;\n  esac\ndone\n")
     };
-    fill(
-        TEMPLATE,
-        &[
-            ("NAME", &name),
-            ("NEEDS_FILE", &needs_file),
-            ("STAND_ASIDE", &stand_aside),
-            ("INJECT", &inject),
-        ],
-    )
+    fill(TEMPLATE, &[("NAME", &name), ("NEEDS_FILE", &needs_file), ("STAND_ASIDE", &stand_aside), ("INJECT", &inject)])
 }
 
 /// One pass over the template, so a path that happens to spell a placeholder
@@ -69,11 +56,8 @@ fn fill(template: &str, values: &[(&str, &str)]) -> String {
         let (before, tail) = rest.split_at(open);
         let close = tail.find('}').expect("an unclosed placeholder in the shim template");
         let key = &tail[2..close];
-        let value = values
-            .iter()
-            .find(|(name, _)| *name == key)
-            .expect("an unknown placeholder in the shim template")
-            .1;
+        let value =
+            values.iter().find(|(name, _)| *name == key).expect("an unknown placeholder in the shim template").1;
         out.push_str(before);
         out.push_str(value);
         rest = &tail[close + 1..];
@@ -175,14 +159,8 @@ mod tests {
             needs_file: Some("/run/my dir/it's.json"),
             stand_aside: &["--settings"],
         });
-        assert!(
-            text.contains("exec \"$real\" --settings '/run/my dir/it'\\''s.json' \"$@\""),
-            "{text}"
-        );
-        assert!(
-            text.contains("[ -r '/run/my dir/it'\\''s.json' ] || attach=0"),
-            "{text}"
-        );
+        assert!(text.contains("exec \"$real\" --settings '/run/my dir/it'\\''s.json' \"$@\""), "{text}");
+        assert!(text.contains("[ -r '/run/my dir/it'\\''s.json' ] || attach=0"), "{text}");
         assert!(text.contains("--settings|--settings=*) attach=0 ;;"), "{text}");
         assert!(!text.contains("@{"), "a placeholder was left in:\n{text}");
     }

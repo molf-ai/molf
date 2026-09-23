@@ -41,16 +41,9 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn source_of(&self, key: &str) -> Source {
         let inside = |overridden: &String| {
-            overridden == key
-                || overridden
-                    .strip_prefix(key)
-                    .is_some_and(|rest| rest.starts_with('.'))
+            overridden == key || overridden.strip_prefix(key).is_some_and(|rest| rest.starts_with('.'))
         };
-        if self.overridden.iter().any(inside) {
-            Source::User
-        } else {
-            Source::Default
-        }
+        if self.overridden.iter().any(inside) { Source::User } else { Source::Default }
     }
 }
 
@@ -66,10 +59,7 @@ pub(crate) struct Defaults {
 
 impl Defaults {
     pub fn of<T: Document>(platform: Platform) -> Defaults {
-        Defaults {
-            applied: document::defaults::<T>(platform),
-            known: document::all_defaults::<T>(),
-        }
+        Defaults { applied: document::defaults::<T>(platform), known: document::all_defaults::<T>() }
     }
 }
 
@@ -79,20 +69,11 @@ pub(crate) fn parse_layer(file: &'static str, text: &str) -> Result<Value, Probl
     match jsonc_parser::parse_to_serde_value::<Option<Value>>(text, &ParseOptions::default()) {
         Ok(None) => Ok(Value::Object(Map::new())),
         Ok(Some(value)) if value.is_object() => Ok(value),
-        Ok(Some(_)) => Err(Problem {
-            file,
-            place: Some(Place { line: 1, column: 1 }),
-            kind: ProblemKind::NotAnObject,
-        }),
+        Ok(Some(_)) => Err(Problem { file, place: Some(Place { line: 1, column: 1 }), kind: ProblemKind::NotAnObject }),
         Err(error) => Err(Problem {
             file,
-            place: Some(Place {
-                line: error.line_display() as u32,
-                column: error.column_display() as u32,
-            }),
-            kind: ProblemKind::Syntax {
-                detail: error.kind().to_string(),
-            },
+            place: Some(Place { line: error.line_display() as u32, column: error.column_display() as u32 }),
+            kind: ProblemKind::Syntax { detail: error.kind().to_string() },
         }),
     }
 }
@@ -120,8 +101,7 @@ pub(crate) fn settle<T: Document>(
     tree::merge(&mut effective, user);
 
     // Parsed once for every place this load reports.
-    let parsed =
-        jsonc_parser::parse_to_ast(user_text, &Default::default(), &ParseOptions::default()).ok();
+    let parsed = jsonc_parser::parse_to_ast(user_text, &Default::default(), &ParseOptions::default()).ok();
     let root = parsed.as_ref().and_then(|parsed| parsed.value.as_ref());
     let place = |key: &str| locate(root, user_text, key);
 
@@ -137,11 +117,7 @@ pub(crate) fn settle<T: Document>(
                 // In the order of the file, which is the order a person fixes
                 // them in; problems without a place last.
                 problems.sort_by_key(|problem| (problem.place.is_none(), problem.place));
-                return Settled {
-                    typed,
-                    effective,
-                    problems,
-                };
+                return Settled { typed, effective, problems };
             }
             Err(error) => error,
         };
@@ -155,17 +131,14 @@ pub(crate) fn settle<T: Document>(
 
         // A key whose last valid value failed too is rejected a second time,
         // down to the default; the person hears about it once.
-        let reported = problems.iter().any(
-            |problem| matches!(&problem.kind, ProblemKind::BadValue { key: known, .. } if *known == key),
-        );
+        let reported = problems
+            .iter()
+            .any(|problem| matches!(&problem.kind, ProblemKind::BadValue { key: known, .. } if *known == key));
         if !reported {
             problems.push(Problem {
                 file: T::FILE_NAME,
                 place: place(&key),
-                kind: ProblemKind::BadValue {
-                    key: key.clone(),
-                    detail: error.inner().to_string(),
-                },
+                kind: ProblemKind::BadValue { key: key.clone(), detail: error.inner().to_string() },
             });
         }
 
@@ -173,10 +146,7 @@ pub(crate) fn settle<T: Document>(
             Some(last_valid) if !rejected.contains(&key) => last_valid,
             _ => defaults_tree,
         };
-        match tree::get(source, &key)
-            .or_else(|| tree::get(defaults_tree, &key))
-            .cloned()
-        {
+        match tree::get(source, &key).or_else(|| tree::get(defaults_tree, &key)).cloned() {
             Some(value) => tree::set(&mut effective, &key, value),
             None => tree::remove(&mut effective, &key),
         }
@@ -184,18 +154,10 @@ pub(crate) fn settle<T: Document>(
     }
 
     // The emergency line of S2.
-    problems.push(Problem {
-        file: T::FILE_NAME,
-        place: None,
-        kind: ProblemKind::Unrepairable,
-    });
-    let typed = T::deserialize(defaults_tree)
-        .expect("the embedded defaults fit the type; a test loads them on every platform");
-    Settled {
-        typed,
-        effective: defaults_tree.clone(),
-        problems,
-    }
+    problems.push(Problem { file: T::FILE_NAME, place: None, kind: ProblemKind::Unrepairable });
+    let typed =
+        T::deserialize(defaults_tree).expect("the embedded defaults fit the type; a test loads them on every platform");
+    Settled { typed, effective: defaults_tree.clone(), problems }
 }
 
 /// The longest prefix of an error path that names a key of the defaults.
@@ -239,11 +201,7 @@ fn unknown_keys(
             return;
         };
         for (key, value) in user {
-            let child_path = if path.is_empty() {
-                key.clone()
-            } else {
-                format!("{path}.{key}")
-            };
+            let child_path = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
             if let Some(known_child) = known.get(key) {
                 walk(file, known_child, value, &child_path, place, out);
                 continue;
@@ -258,10 +216,7 @@ fn unknown_keys(
             out.push(Problem {
                 file,
                 place: place(&child_path),
-                kind: ProblemKind::UnknownKey {
-                    key: child_path,
-                    near: near.map(str::to_string),
-                },
+                kind: ProblemKind::UnknownKey { key: child_path, near: near.map(str::to_string) },
             });
         }
     }
@@ -280,11 +235,7 @@ fn locate(root: Option<&ast::Value<'_>>, text: &str, key: &str) -> Option<Place>
             return None;
         };
         // The last of duplicate properties is the one that took effect.
-        let property = object
-            .properties
-            .iter()
-            .rev()
-            .find(|property| property.name.as_str() == part)?;
+        let property = object.properties.iter().rev().find(|property| property.name.as_str() == part)?;
         start = Some(property.range.start);
         node = &property.value;
     }

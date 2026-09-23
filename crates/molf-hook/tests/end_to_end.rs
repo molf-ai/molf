@@ -63,10 +63,7 @@ fn bench() -> Bench {
     let base = root.path().join("it's a home");
     let (shims, runtime, real) = (base.join("molf shims"), root.path().join("runtime"), base.join("real bin"));
     std::fs::create_dir_all(&real).unwrap();
-    for (name, version) in [
-        ("claude", "2.1.278 (Claude Code)"),
-        ("codex", "codex-cli 0.155.0-alpha.9.2"),
-    ] {
+    for (name, version) in [("claude", "2.1.278 (Claude Code)"), ("codex", "codex-cli 0.155.0-alpha.9.2")] {
         let script = format!(
             "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '{version}'; exit 0; fi\n\
              printf '%s\\0' \"$@\" > \"$REPORT/argv\"\nprintf %s \"$MOLF_AGENT_RUN\" > \"$REPORT/run\"\n"
@@ -92,35 +89,16 @@ fn bench() -> Bench {
         move |event| events.lock().unwrap().push(event)
     })
     .unwrap();
-    let path = std::env::join_paths([
-        shims.as_path(),
-        real.as_path(),
-        Path::new("/usr/bin"),
-        Path::new("/bin"),
-    ])
-    .unwrap();
-    Bench {
-        root,
-        path,
-        socket,
-        events,
-        handle,
-    }
+    let path =
+        std::env::join_paths([shims.as_path(), real.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    Bench { root, path, socket, events, handle }
 }
 
 impl Bench {
     fn launch(&self, name: &str, args: &[&str]) -> Launch {
         let mut command = Command::new("/bin/sh");
-        command
-            .arg("-c")
-            .arg(format!("exec {name} \"$@\""))
-            .arg("sh")
-            .args(args);
-        command
-            .env_clear()
-            .env("PATH", &self.path)
-            .env("REPORT", self.root.path())
-            .envs(self.session_env());
+        command.arg("-c").arg(format!("exec {name} \"$@\"")).arg("sh").args(args);
+        command.env_clear().env("PATH", &self.path).env("REPORT", self.root.path()).envs(self.session_env());
         assert_silent_success(&busy::output_once_the_file_is_free(&mut command));
         let argv = std::fs::read_to_string(self.root.path().join("argv")).unwrap();
         Launch {
@@ -142,30 +120,17 @@ impl Bench {
     /// Claude Code: the `--settings` file, hooks in exec form, all of an
     /// event's hooks fed the same JSON on stdin.
     fn claude_fires(&self, launch: &Launch, event: &str, payload: &Value) {
-        let at = launch
-            .argv
-            .iter()
-            .position(|word| word == "--settings")
-            .expect("the shim adds --settings");
+        let at = launch.argv.iter().position(|word| word == "--settings").expect("the shim adds --settings");
         let settings: Value = serde_json::from_str(&std::fs::read_to_string(&launch.argv[at + 1]).unwrap()).unwrap();
         for group in settings["hooks"][event].as_array().into_iter().flatten() {
             assert!(group.get("matcher").is_none(), "no matcher means every tool");
             for hook in group["hooks"].as_array().unwrap() {
                 assert_eq!(hook["type"], "command");
-                let args: Vec<&str> = hook["args"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|arg| arg.as_str().unwrap())
-                    .collect();
+                let args: Vec<&str> =
+                    hook["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap()).collect();
                 let mut command = Command::new(hook["command"].as_str().unwrap());
                 command.args(args);
-                run_hook(
-                    command,
-                    self.agent_env(launch),
-                    payload,
-                    hook["timeout"].as_u64().unwrap(),
-                );
+                run_hook(command, self.agent_env(launch), payload, hook["timeout"].as_u64().unwrap());
             }
         }
     }
@@ -173,11 +138,7 @@ impl Bench {
     /// Codex: every `-c hooks.<Event>=…` value parsed as TOML, the command run
     /// through a shell as one string.
     fn codex_fires(&self, launch: &Launch, event: &str, payload: &Value) {
-        let values = launch
-            .argv
-            .windows(2)
-            .filter(|pair| pair[0] == "-c")
-            .map(|pair| pair[1].as_str());
+        let values = launch.argv.windows(2).filter(|pair| pair[0] == "-c").map(|pair| pair[1].as_str());
         for value in values {
             let Some(groups) = value.strip_prefix(&format!("hooks.{event}=")) else {
                 continue;
@@ -189,12 +150,7 @@ impl Bench {
                     assert_eq!(hook["type"].as_str(), Some("command"));
                     let mut command = Command::new("/bin/sh");
                     command.arg("-c").arg(hook["command"].as_str().unwrap());
-                    run_hook(
-                        command,
-                        self.agent_env(launch),
-                        payload,
-                        hook["timeout"].as_integer().unwrap() as u64,
-                    );
+                    run_hook(command, self.agent_env(launch), payload, hook["timeout"].as_integer().unwrap() as u64);
                 }
             }
         }
@@ -253,18 +209,12 @@ fn run_hook(mut command: Command, env: Vec<(&'static str, OsString)>, payload: &
     let _ = child.stdin.take().unwrap().write_all(payload.to_string().as_bytes());
     let output = child.wait_with_output().unwrap();
     assert_silent_success(&output);
-    assert!(
-        started.elapsed() < Duration::from_secs(timeout),
-        "slower than the CLI's patience"
-    );
+    assert!(started.elapsed() < Duration::from_secs(timeout), "slower than the CLI's patience");
 }
 
 fn assert_silent_success(output: &Output) {
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        (output.stdout.as_slice(), output.stderr.as_slice()),
-        (&b""[..], &b""[..])
-    );
+    assert_eq!((output.stdout.as_slice(), output.stderr.as_slice()), (&b""[..], &b""[..]));
 }
 
 fn fixture(name: &str) -> Vec<(String, Value)> {
@@ -279,13 +229,7 @@ fn fixture(name: &str) -> Vec<(String, Value)> {
 }
 
 fn addressed(agent: Agent, run: &str, signal: Signal) -> HookEvent {
-    HookEvent {
-        session: 7,
-        incarnation: 2,
-        agent,
-        run: run.into(),
-        signal,
-    }
+    HookEvent { session: 7, incarnation: 2, agent, run: run.into(), signal }
 }
 
 #[test]
@@ -306,10 +250,8 @@ fn a_claude_code_turn_arrives_as_signals_in_order() {
         Signal::Done,
         Signal::Ended,
     ];
-    let expected: Vec<HookEvent> = expected
-        .into_iter()
-        .map(|signal| addressed(Agent::Claude, &launch.run, signal))
-        .collect();
+    let expected: Vec<HookEvent> =
+        expected.into_iter().map(|signal| addressed(Agent::Claude, &launch.run, signal)).collect();
     // `SubagentStop` was in the turn too, and is not subscribed to.
     assert_eq!(bench.signals(), expected);
 }
@@ -323,19 +265,15 @@ fn a_codex_turn_arrives_as_signals_in_order() {
     }
     let expected = [
         Signal::Started,
-        Signal::Prompt {
-            text: "reply with the single word ok".into(),
-        },
+        Signal::Prompt { text: "reply with the single word ok".into() },
         Signal::Working,
         Signal::Working,
         Signal::Working,
         Signal::Done,
         Signal::Ended,
     ];
-    let expected: Vec<HookEvent> = expected
-        .into_iter()
-        .map(|signal| addressed(Agent::Codex, &launch.run, signal))
-        .collect();
+    let expected: Vec<HookEvent> =
+        expected.into_iter().map(|signal| addressed(Agent::Codex, &launch.run, signal)).collect();
     assert_eq!(bench.signals(), expected);
 }
 
@@ -354,10 +292,7 @@ fn a_late_hook_of_an_old_run_still_says_which_run_it_was() {
     let seen = bench.signals();
     assert_eq!(
         seen,
-        [
-            addressed(Agent::Claude, &new.run, Signal::Started),
-            addressed(Agent::Claude, &old.run, Signal::Done)
-        ]
+        [addressed(Agent::Claude, &new.run, Signal::Started), addressed(Agent::Claude, &old.run, Signal::Done)]
     );
     assert_eq!(molf_agents::run_pid(&old.run).map(|pid| pid > 1), Some(true));
 }
@@ -397,10 +332,7 @@ fn an_incomplete_address_does_not_even_connect() {
 
     // A hook that connected did so before it exited: its connection would be
     // waiting in the backlog now.
-    assert_eq!(
-        listener.accept().map(|_| ()).map_err(|error| error.kind()),
-        Err(std::io::ErrorKind::WouldBlock)
-    );
+    assert_eq!(listener.accept().map(|_| ()).map_err(|error| error.kind()), Err(std::io::ErrorKind::WouldBlock));
 }
 
 #[test]
@@ -450,11 +382,7 @@ fn a_daemon_that_stopped_reading_holds_the_agent_for_a_second_at_most() {
     let mut command = Command::new(HOOK);
     command.args(["claude", "UserPromptSubmit"]);
     run_hook(command, address(&socket, "1-1"), &huge, 5);
-    assert!(
-        started.elapsed() < Duration::from_millis(1500),
-        "{:?}",
-        started.elapsed()
-    );
+    assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
 }
 
 #[test]
@@ -475,11 +403,7 @@ fn an_agent_that_never_closes_stdin_still_gets_its_event_through() {
     stdin.write_all(b"{\"half\":").unwrap();
     let output = child.wait_with_output().unwrap();
     assert_silent_success(&output);
-    assert!(
-        started.elapsed() < Duration::from_millis(1500),
-        "{:?}",
-        started.elapsed()
-    );
+    assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
     // That the turn ended is known from the event's name alone.
     assert_eq!(bench.signals(), [addressed(Agent::Codex, &launch.run, Signal::Done)]);
     drop(stdin);
@@ -493,13 +417,8 @@ fn raw_message(args: &[&str], stdin: &str) -> (Value, String) {
     let listener = UnixListener::bind(&socket).unwrap();
     let mut command = Command::new(HOOK);
     command.args(args);
-    let mut child = command
-        .env_clear()
-        .envs(address(&socket, "41-9"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child =
+        command.env_clear().envs(address(&socket, "41-9")).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
     let (mut client, _) = listener.accept().unwrap();
     let mut message = String::new();
@@ -534,10 +453,7 @@ fn the_payload_travels_as_it_came_and_apart_from_the_address() {
 
     // Names are reduced to what needs no escaping.
     let (header, _) = raw_message(&["cla\"ude", "St\\op\n"], "");
-    assert_eq!(
-        (header["agent"].as_str(), header["event"].as_str()),
-        (Some("claude"), Some("Stop"))
-    );
+    assert_eq!((header["agent"].as_str(), header["event"].as_str()), (Some("claude"), Some("Stop")));
 }
 
 #[test]

@@ -13,9 +13,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use molf_platform::Dirs;
 use molf_proto::SessionId;
 use molf_session::Launch;
-use molf_platform::Dirs;
 
 use crate::config::Config;
 
@@ -36,13 +36,9 @@ impl Launcher {
     /// start without integration and their folder comes from polling (T18).
     pub fn install(dirs: &Dirs) -> Self {
         let shell_dir = dirs.shell_dir();
-        let installed = write_scripts(&shell_dir).map_err(|e| eprintln!("shell integration not installed: {e}")).is_ok();
-        Self {
-            shell_dir,
-            shim_dir: dirs.shim_dir(),
-            hooks_socket: dirs.hooks_socket(),
-            installed,
-        }
+        let installed =
+            write_scripts(&shell_dir).map_err(|e| eprintln!("shell integration not installed: {e}")).is_ok();
+        Self { shell_dir, shim_dir: dirs.shim_dir(), hooks_socket: dirs.hooks_socket(), installed }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -105,7 +101,8 @@ impl Launcher {
                 let original = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
                 // An unset XDG_DATA_DIRS means these two; naming only ours
                 // would hide the system's own vendor configuration from fish.
-                let rest = if original.is_empty() { "/usr/local/share:/usr/share".to_string() } else { original.clone() };
+                let rest =
+                    if original.is_empty() { "/usr/local/share:/usr/share".to_string() } else { original.clone() };
                 env.push(("MOLF_ORIG_XDG_DATA_DIRS".into(), original));
                 env.push(("XDG_DATA_DIRS".into(), format!("{dir}/fish-data:{rest}")));
                 env.push(("MOLF_SHELL_DIR".into(), dir));

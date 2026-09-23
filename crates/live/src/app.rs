@@ -236,7 +236,8 @@ impl App {
         // only here.
         let number = self.spawned.get() + 1;
         self.spawned.set(number);
-        let stderr = std::fs::File::create(self.root.join(format!("more-{number}.stderr"))).expect("the root is writable");
+        let stderr =
+            std::fs::File::create(self.root.join(format!("more-{number}.stderr"))).expect("the root is writable");
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr);
         Proc::spawn("molf (more)", &mut command)
     }
@@ -382,7 +383,11 @@ impl App {
             if !found.is_empty() {
                 return found;
             }
-            assert!(started.elapsed() < within, "nothing matched {selector:?} within {within:?}. The tree:\n{}", self.dump());
+            assert!(
+                started.elapsed() < within,
+                "nothing matched {selector:?} within {within:?}. The tree:\n{}",
+                self.dump()
+            );
             thread::sleep(crate::POLL);
         }
     }
@@ -408,7 +413,12 @@ impl App {
         let win = self.x_window(number);
         let title = self.x.name(win);
         let (x, y, _, _) = self.x.geometry(win).expect("a mapped window has a geometry");
-        let root = self.one(&crate::named(role::WINDOW, &title)).data().bounds.unwrap_or(xa11y::Rect { x: 0, y: 0, width: 0, height: 0 });
+        let root = self.one(&crate::named(role::WINDOW, &title)).data().bounds.unwrap_or(xa11y::Rect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        });
         xa11y::Rect { x: bounds.x + x - root.x, y: bounds.y + y - root.y, ..bounds }
     }
 
@@ -418,7 +428,8 @@ impl App {
         let windows = self.x_windows();
         let title = if windows.len() == 1 { "molf".to_string() } else { format!("molf — {number}") };
         let element = self.one(&format!("{} {selector}", crate::named(role::WINDOW, &title)));
-        let bounds = element.data().bounds.unwrap_or_else(|| panic!("{selector:?} has no bounds. The tree:\n{}", self.dump()));
+        let bounds =
+            element.data().bounds.unwrap_or_else(|| panic!("{selector:?} has no bounds. The tree:\n{}", self.dump()));
         self.on_screen(number, bounds)
     }
 

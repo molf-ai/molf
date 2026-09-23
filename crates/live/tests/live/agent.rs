@@ -59,7 +59,9 @@ fn agent() {
     app.key("ctrl+shift+t");
     wait_until("another tab in front", SOON, || (app.front_session() != session).then_some(()));
     open(&gates, 1);
-    wait_until("the agent waiting", SOON, || with_agent(&app, session).filter(|s| state(s) == Some(AgentState::Waiting)));
+    wait_until("the agent waiting", SOON, || {
+        with_agent(&app, session).filter(|s| state(s) == Some(AgentState::Waiting))
+    });
     let notes = wait_until("a notification", SOON, || Some(app.notifications()).filter(|n| !n.is_empty()));
     assert_eq!(notes.len(), 1, "exactly one: {notes:?}");
     assert!(notes[0].summary.contains(&working.name), "it names the session: {notes:?}");

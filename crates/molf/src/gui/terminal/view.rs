@@ -22,16 +22,15 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
-    dialog::DialogButtonProps,
     button::{Button, ButtonVariants as _},
+    dialog::DialogButtonProps,
     h_flex,
     input::{Input, InputEvent as FieldEvent, InputState},
 };
 use molf_client::Client;
 use molf_proto::{
     Call, CallResult, Cell, Cursor, InputEvent, KeyAction, Lifecycle, Line, MouseButton as WireButton, MouseInput,
-    MouseKind, Pos, ScreenDelta, ScreenReplica, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta,
-    grid,
+    MouseKind, Pos, ScreenDelta, ScreenReplica, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta, grid,
     links::{self, Link},
     search::{self, Match},
     selection::{self, Granularity, Selection},
@@ -312,7 +311,8 @@ impl TerminalView {
     fn screen_changed(&mut self) {
         self.screen += 1;
         let rows = &self.replica.screen.rows;
-        self.spoken = rows.iter().enumerate().map(|(i, row)| text_run(grid::text(row).trim_end(), i + 1 < rows.len())).collect();
+        self.spoken =
+            rows.iter().enumerate().map(|(i, row)| text_run(grid::text(row).trim_end(), i + 1 < rows.len())).collect();
     }
 
     pub fn connection_changed(&mut self, connected: bool, cx: &mut Context<Self>) {
@@ -527,7 +527,12 @@ impl TerminalView {
                     .confirm()
                     .title(SharedString::from(t!("paste-confirm-title")))
                     .description(SharedString::from(t!("paste-confirm-body", lines = lines)))
-                    .button_props(DialogButtonProps::default().show_cancel(true).ok_text(t!("paste-confirm-ok")).cancel_text(t!("dialog-cancel")))
+                    .button_props(
+                        DialogButtonProps::default()
+                            .show_cancel(true)
+                            .ok_text(t!("paste-confirm-ok"))
+                            .cancel_text(t!("dialog-cancel")),
+                    )
                     .on_ok(move |_, _, cx| {
                         if let Some(client) = connection::client(cx) {
                             client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
@@ -588,7 +593,14 @@ impl TerminalView {
         self.mouse_mode && !shift && self.running()
     }
 
-    fn report_mouse(&self, kind: MouseKind, button: WireButton, modifiers: &gpui::Modifiers, position: gpui::Point<Pixels>, cx: &App) {
+    fn report_mouse(
+        &self,
+        kind: MouseKind,
+        button: WireButton,
+        modifiers: &gpui::Modifiers,
+        position: gpui::Point<Pixels>,
+        cx: &App,
+    ) {
         let geometry = self.geometry.get();
         let (x, y) = geometry.local(position);
         self.send(
@@ -914,7 +926,13 @@ impl TerminalView {
 /// IME (T4): composition lives here and nowhere else; committed text goes out
 /// once, as text, never doubled by the physical key that produced it.
 impl EntityInputHandler for TerminalView {
-    fn text_for_range(&mut self, _: Range<usize>, _: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
+    fn text_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
         None
     }
 
@@ -940,12 +958,25 @@ impl EntityInputHandler for TerminalView {
         cx.notify();
     }
 
-    fn replace_and_mark_text_in_range(&mut self, _: Option<Range<usize>>, new_text: &str, _: Option<Range<usize>>, _: &mut Window, cx: &mut Context<Self>) {
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        new_text: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.marked = (!new_text.is_empty()).then(|| new_text.to_string());
         cx.notify();
     }
 
-    fn bounds_for_range(&mut self, _: Range<usize>, element_bounds: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
         // Where the IME's candidate window goes: at the cursor.
         let geometry = self.geometry.get();
         let at = self.replica.screen.cursor.at().unwrap_or_default();
@@ -958,7 +989,12 @@ impl EntityInputHandler for TerminalView {
         ))
     }
 
-    fn character_index_for_point(&mut self, _: gpui::Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+    fn character_index_for_point(
+        &mut self,
+        _: gpui::Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
         None
     }
 }
@@ -1009,7 +1045,9 @@ impl Render for TerminalView {
                 .border_color(border)
                 .items_center()
                 .child(div().flex_1().child(Input::new(&search.field).small()))
-                .when_some(status, |el, text| el.child(div().text_xs().text_color(muted).child(SharedString::from(text))))
+                .when_some(status, |el, text| {
+                    el.child(div().text_xs().text_color(muted).child(SharedString::from(text)))
+                })
                 .child(
                     Button::new("search-close")
                         .icon(IconName::Close)
@@ -1024,7 +1062,9 @@ impl Render for TerminalView {
         // archive); the daemon sends states, not text.
         let overlay = match (&self.info.lifecycle, self.connected) {
             (_, false) => Some((t!("session-not-connected"), false)),
-            (Lifecycle::MissingCwd, _) => Some((t!("session-folder-unavailable", path = self.info.cwd.display()), true)),
+            (Lifecycle::MissingCwd, _) => {
+                Some((t!("session-folder-unavailable", path = self.info.cwd.display()), true))
+            }
             (Lifecycle::Failed { .. }, _) => Some((t!("session-failed"), false)),
             _ => None,
         };
@@ -1131,15 +1171,18 @@ impl Render for TerminalView {
                                 .right_0()
                                 .bottom_0()
                                 .w(px(10.))
-                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                    let geometry = this.geometry.get();
-                                    let height = f32::from(geometry.size.height).max(1.0);
-                                    let at = f32::from(event.position.y - geometry.origin.y) / height;
-                                    let inside = at >= start && at <= start + length;
-                                    this.thumb_grab = Some(if inside { (at - start) / length } else { 0.5 });
-                                    this.drag_thumb(event.position.y, cx);
-                                    cx.stop_propagation();
-                                }))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                        let geometry = this.geometry.get();
+                                        let height = f32::from(geometry.size.height).max(1.0);
+                                        let at = f32::from(event.position.y - geometry.origin.y) / height;
+                                        let inside = at >= start && at <= start + length;
+                                        this.thumb_grab = Some(if inside { (at - start) / length } else { 0.5 });
+                                        this.drag_thumb(event.position.y, cx);
+                                        cx.stop_propagation();
+                                    }),
+                                )
                                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                                     if this.thumb_grab.is_some() && event.pressed_button == Some(MouseButton::Left) {
                                         this.drag_thumb(event.position.y, cx);

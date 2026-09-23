@@ -16,8 +16,8 @@
 #![allow(non_camel_case_types)]
 
 use std::ffi::c_void;
-use std::ptr::NonNull;
 use std::os::raw::c_int;
+use std::ptr::NonNull;
 
 mod grid;
 mod input;
@@ -76,12 +76,7 @@ struct DesktopNotification {
 }
 
 unsafe extern "C" {
-    fn ghostty_terminal_new(
-        allocator: *const c_void,
-        terminal: *mut Terminal,
-        cols: u16,
-        rows: u16,
-    ) -> Result_;
+    fn ghostty_terminal_new(allocator: *const c_void, terminal: *mut Terminal, cols: u16, rows: u16) -> Result_;
     fn ghostty_terminal_free(terminal: Terminal);
     fn ghostty_terminal_set(terminal: Terminal, option: c_int, value: *const c_void) -> Result_;
     fn ghostty_terminal_get(terminal: Terminal, data: c_int, out: *mut c_void) -> Result_;
@@ -216,24 +211,13 @@ impl Term {
         // long before the line limit we are comparing against, so it is lifted
         // and only the line limit stays.
         let lines = scrollback_lines;
-        let rc = unsafe {
-            ghostty_terminal_set(
-                raw,
-                OPT_SCROLLBACK_MAX_LINES,
-                &lines as *const usize as *const c_void,
-            )
-        };
-        assert_eq!(rc, SUCCESS, "set scrollback lines");
         let rc =
-            unsafe { ghostty_terminal_set(raw, OPT_SCROLLBACK_MAX_BYTES, std::ptr::null()) };
+            unsafe { ghostty_terminal_set(raw, OPT_SCROLLBACK_MAX_LINES, &lines as *const usize as *const c_void) };
+        assert_eq!(rc, SUCCESS, "set scrollback lines");
+        let rc = unsafe { ghostty_terminal_set(raw, OPT_SCROLLBACK_MAX_BYTES, std::ptr::null()) };
         assert_eq!(rc, SUCCESS, "clear scrollback bytes");
 
-        Self {
-            raw,
-            hooks: None,
-            encoders: input::Encoders::new(),
-            history: grid::HistoryWatch::new(raw),
-        }
+        Self { raw, hooks: None, encoders: input::Encoders::new(), history: grid::HistoryWatch::new(raw) }
     }
 
     /// Install the callbacks. The engine keeps one userdata pointer for all of
@@ -247,8 +231,7 @@ impl Term {
         let bell: unsafe extern "C" fn(Terminal, *mut c_void) = hook_bell;
         let title: unsafe extern "C" fn(Terminal, *mut c_void) = hook_title;
         let pwd: unsafe extern "C" fn(Terminal, *mut c_void) = hook_pwd;
-        let notification: unsafe extern "C" fn(Terminal, *mut c_void, *const DesktopNotification) =
-            hook_notification;
+        let notification: unsafe extern "C" fn(Terminal, *mut c_void, *const DesktopNotification) = hook_notification;
         // Every one of these can only fail on a wrong option number, which
         // is our bug and the same on every run; a terminal missing its
         // write-back channel would leave a program waiting for replies
@@ -291,17 +274,11 @@ impl Term {
     /// `set_default_colors`.
     pub fn set_palette(&mut self, ansi: [Rgb; 16]) {
         let mut palette = [Rgb::default(); 256];
-        let rc = unsafe {
-            ghostty_terminal_get(
-                self.raw,
-                DATA_COLOR_PALETTE_DEFAULT,
-                palette.as_mut_ptr() as *mut c_void,
-            )
-        };
+        let rc =
+            unsafe { ghostty_terminal_get(self.raw, DATA_COLOR_PALETTE_DEFAULT, palette.as_mut_ptr() as *mut c_void) };
         assert_eq!(rc, SUCCESS, "default palette");
         palette[..16].copy_from_slice(&ansi);
-        let rc =
-            unsafe { ghostty_terminal_set(self.raw, OPT_COLOR_PALETTE, palette.as_ptr() as *const c_void) };
+        let rc = unsafe { ghostty_terminal_set(self.raw, OPT_COLOR_PALETTE, palette.as_ptr() as *const c_void) };
         assert_eq!(rc, SUCCESS, "set palette");
     }
 
@@ -309,26 +286,20 @@ impl Term {
     /// mouse stops belonging to the window (T5).
     pub fn mouse_reporting(&self) -> bool {
         let mut out = false;
-        let rc = unsafe {
-            ghostty_terminal_get(self.raw, DATA_MOUSE_TRACKING, &mut out as *mut bool as *mut c_void)
-        };
+        let rc = unsafe { ghostty_terminal_get(self.raw, DATA_MOUSE_TRACKING, &mut out as *mut bool as *mut c_void) };
         rc == SUCCESS && out
     }
 
     /// A DEC private mode by its number.
     fn mode(&self, number: u16) -> bool {
         let mut config = ModeConfig { mode: number & 0x7fff, value: false };
-        let rc = unsafe {
-            ghostty_terminal_get(self.raw, DATA_MODE, &mut config as *mut ModeConfig as *mut c_void)
-        };
+        let rc = unsafe { ghostty_terminal_get(self.raw, DATA_MODE, &mut config as *mut ModeConfig as *mut c_void) };
         rc == SUCCESS && config.value
     }
 
     fn kitty_keyboard_flags(&self) -> u8 {
         let mut out = 0u8;
-        unsafe {
-            ghostty_terminal_get(self.raw, DATA_KITTY_KEYBOARD_FLAGS, &mut out as *mut u8 as *mut c_void)
-        };
+        unsafe { ghostty_terminal_get(self.raw, DATA_KITTY_KEYBOARD_FLAGS, &mut out as *mut u8 as *mut c_void) };
         out
     }
 
@@ -346,13 +317,7 @@ impl Term {
     /// prompt — a shell with integration is waiting for a human.
     pub fn cursor_at_prompt(&self) -> bool {
         let mut out = false;
-        let rc = unsafe {
-            ghostty_terminal_get(
-                self.raw,
-                DATA_CURSOR_AT_PROMPT,
-                &mut out as *mut bool as *mut c_void,
-            )
-        };
+        let rc = unsafe { ghostty_terminal_get(self.raw, DATA_CURSOR_AT_PROMPT, &mut out as *mut bool as *mut c_void) };
         rc == SUCCESS && out
     }
 
@@ -371,19 +336,10 @@ impl Term {
     /// Moves the viewport. Cheap: it is an offset, not a copy.
     pub fn scroll(&mut self, scroll: Scroll) {
         let behavior = match scroll {
-            Scroll::Top => {
-                ScrollViewport { tag: SCROLL_TOP, value: ScrollValue { _padding: [0, 0] } }
-            }
-            Scroll::Bottom => {
-                ScrollViewport { tag: SCROLL_BOTTOM, value: ScrollValue { _padding: [0, 0] } }
-            }
-            Scroll::By(delta) => ScrollViewport {
-                tag: SCROLL_DELTA,
-                value: ScrollValue { delta: delta as isize },
-            },
-            Scroll::Row(row) => {
-                ScrollViewport { tag: SCROLL_ROW, value: ScrollValue { row: row as usize } }
-            }
+            Scroll::Top => ScrollViewport { tag: SCROLL_TOP, value: ScrollValue { _padding: [0, 0] } },
+            Scroll::Bottom => ScrollViewport { tag: SCROLL_BOTTOM, value: ScrollValue { _padding: [0, 0] } },
+            Scroll::By(delta) => ScrollViewport { tag: SCROLL_DELTA, value: ScrollValue { delta: delta as isize } },
+            Scroll::Row(row) => ScrollViewport { tag: SCROLL_ROW, value: ScrollValue { row: row as usize } },
         };
         unsafe { ghostty_terminal_scroll_viewport(self.raw, behavior) };
     }
@@ -400,9 +356,8 @@ impl Term {
 
     pub fn scrollbar(&self) -> Scrollbar {
         let mut raw = RawScrollbar::default();
-        let rc = unsafe {
-            ghostty_terminal_get(self.raw, DATA_SCROLLBAR, &mut raw as *mut RawScrollbar as *mut c_void)
-        };
+        let rc =
+            unsafe { ghostty_terminal_get(self.raw, DATA_SCROLLBAR, &mut raw as *mut RawScrollbar as *mut c_void) };
         if rc != SUCCESS {
             return Scrollbar::default();
         }
@@ -467,11 +422,7 @@ unsafe extern "C" fn hook_pwd(terminal: Terminal, userdata: *mut c_void) {
     }
 }
 
-unsafe extern "C" fn hook_notification(
-    _: Terminal,
-    userdata: *mut c_void,
-    notification: *const DesktopNotification,
-) {
+unsafe extern "C" fn hook_notification(_: Terminal, userdata: *mut c_void, notification: *const DesktopNotification) {
     let (Some(hooks), Some(notification)) = (unsafe { hooks(userdata) }, unsafe { notification.as_ref() }) else {
         return;
     };
@@ -587,21 +538,13 @@ unsafe extern "C" {
     fn ghostty_render_state_free(state: RenderState);
     fn ghostty_render_state_update(state: RenderState, terminal: Terminal) -> Result_;
     fn ghostty_render_state_get(state: RenderState, data: c_int, out: *mut c_void) -> Result_;
-    fn ghostty_render_state_row_iterator_new(
-        allocator: *const c_void,
-        out_iterator: *mut RowIterator,
-    ) -> Result_;
+    fn ghostty_render_state_row_iterator_new(allocator: *const c_void, out_iterator: *mut RowIterator) -> Result_;
     fn ghostty_render_state_row_iterator_free(iterator: RowIterator);
     fn ghostty_render_state_row_iterator_next(iterator: RowIterator) -> bool;
-    fn ghostty_render_state_row_get(iterator: RowIterator, data: c_int, out: *mut c_void)
-        -> Result_;
-    fn ghostty_render_state_row_cells_new(
-        allocator: *const c_void,
-        out_cells: *mut RowCells,
-    ) -> Result_;
+    fn ghostty_render_state_row_get(iterator: RowIterator, data: c_int, out: *mut c_void) -> Result_;
+    fn ghostty_render_state_row_cells_new(allocator: *const c_void, out_cells: *mut RowCells) -> Result_;
     fn ghostty_render_state_row_cells_next(cells: RowCells) -> bool;
-    fn ghostty_render_state_row_cells_get(cells: RowCells, data: c_int, out: *mut c_void)
-        -> Result_;
+    fn ghostty_render_state_row_cells_get(cells: RowCells, data: c_int, out: *mut c_void) -> Result_;
     fn ghostty_render_state_row_cells_free(cells: RowCells);
 }
 
@@ -712,24 +655,12 @@ impl Renderer {
     pub fn frame(&mut self) -> Frame {
         let mut frame = Frame { cols: self.cols, ..Frame::default() };
         unsafe {
-            ghostty_render_state_get(
-                self.state,
-                RS_DATA_COLOR_FOREGROUND,
-                &mut frame.fg as *mut Rgb as *mut c_void,
-            );
-            ghostty_render_state_get(
-                self.state,
-                RS_DATA_COLOR_BACKGROUND,
-                &mut frame.bg as *mut Rgb as *mut c_void,
-            );
+            ghostty_render_state_get(self.state, RS_DATA_COLOR_FOREGROUND, &mut frame.fg as *mut Rgb as *mut c_void);
+            ghostty_render_state_get(self.state, RS_DATA_COLOR_BACKGROUND, &mut frame.bg as *mut Rgb as *mut c_void);
 
             let mut visible = false;
             let mut has_pos = false;
-            ghostty_render_state_get(
-                self.state,
-                RS_DATA_CURSOR_VISIBLE,
-                &mut visible as *mut bool as *mut c_void,
-            );
+            ghostty_render_state_get(self.state, RS_DATA_CURSOR_VISIBLE, &mut visible as *mut bool as *mut c_void);
             ghostty_render_state_get(
                 self.state,
                 RS_DATA_CURSOR_VIEWPORT_HAS_VALUE,
@@ -737,25 +668,13 @@ impl Renderer {
             );
             if visible && has_pos {
                 let (mut x, mut y): (u16, u16) = (0, 0);
-                ghostty_render_state_get(
-                    self.state,
-                    RS_DATA_CURSOR_VIEWPORT_X,
-                    &mut x as *mut u16 as *mut c_void,
-                );
-                ghostty_render_state_get(
-                    self.state,
-                    RS_DATA_CURSOR_VIEWPORT_Y,
-                    &mut y as *mut u16 as *mut c_void,
-                );
+                ghostty_render_state_get(self.state, RS_DATA_CURSOR_VIEWPORT_X, &mut x as *mut u16 as *mut c_void);
+                ghostty_render_state_get(self.state, RS_DATA_CURSOR_VIEWPORT_Y, &mut y as *mut u16 as *mut c_void);
                 frame.cursor = Some((x, y));
             }
 
             let mut shape: c_int = 1;
-            ghostty_render_state_get(
-                self.state,
-                RS_DATA_CURSOR_VISUAL_STYLE,
-                &mut shape as *mut c_int as *mut c_void,
-            );
+            ghostty_render_state_get(self.state, RS_DATA_CURSOR_VISUAL_STYLE, &mut shape as *mut c_int as *mut c_void);
             // The hollow block is how an unfocused cursor is drawn, which is
             // the window's knowledge, not the engine's; here it is a block.
             frame.cursor_shape = match shape {
@@ -929,7 +848,14 @@ impl Renderer {
                         {
                             last.text.push_str(text)
                         }
-                        _ => spans.push(Span { text: text.to_string(), fg, bg, attrs, link: link.map(str::to_string), cells }),
+                        _ => spans.push(Span {
+                            text: text.to_string(),
+                            fg,
+                            bg,
+                            attrs,
+                            link: link.map(str::to_string),
+                            cells,
+                        }),
                     }
                     x += 1;
                 }

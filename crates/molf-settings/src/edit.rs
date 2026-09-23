@@ -50,10 +50,7 @@ pub(crate) enum EditError {
 /// Apply the edits in order and return the new text.
 pub(crate) fn apply(text: &str, edits: &[Edit]) -> Result<String, EditError> {
     let root = CstRootNode::parse(text, &Default::default()).map_err(|error| EditError::Syntax {
-        place: Place {
-            line: error.line_display() as u32,
-            column: error.column_display() as u32,
-        },
+        place: Place { line: error.line_display() as u32, column: error.column_display() as u32 },
         detail: error.kind().to_string(),
     })?;
     for edit in edits {
@@ -63,18 +60,14 @@ pub(crate) fn apply(text: &str, edits: &[Edit]) -> Result<String, EditError> {
 }
 
 fn set(root: &CstRootNode, path: &[String], value: &Value) -> Result<(), EditError> {
-    let (last, parents) = path
-        .split_last()
-        .expect("`Edit::set` refuses an empty path");
+    let (last, parents) = path.split_last().expect("`Edit::set` refuses an empty path");
     // `_or_set` creates the root object in an empty file — which is exactly
     // what should happen the first time the menu writes anything.
     let mut object = root.object_value_or_set();
     for (depth, part) in parents.iter().enumerate() {
         object = object
             .object_value_or_create(part)
-            .ok_or_else(|| EditError::NotAnObject {
-                key: path[..=depth].join("."),
-            })?;
+            .ok_or_else(|| EditError::NotAnObject { key: path[..=depth].join(".") })?;
     }
     match object.get(last) {
         Some(property) => property.set_value(to_input(value)),
@@ -94,12 +87,9 @@ fn to_input(value: &Value) -> CstInputValue {
         Value::Number(number) => CstInputValue::Number(number.to_string()),
         Value::String(text) => CstInputValue::String(text.clone()),
         Value::Array(items) => CstInputValue::Array(items.iter().map(to_input).collect()),
-        Value::Object(object) => CstInputValue::Object(
-            object
-                .iter()
-                .map(|(key, value)| (key.clone(), to_input(value)))
-                .collect(),
-        ),
+        Value::Object(object) => {
+            CstInputValue::Object(object.iter().map(|(key, value)| (key.clone(), to_input(value))).collect())
+        }
     }
 }
 
@@ -132,41 +122,20 @@ mod tests {
         )
         .unwrap();
 
-        assert!(
-            edited.starts_with("// my settings\n{\n    // I like it big\n"),
-            "{edited}"
-        );
-        assert!(
-            edited.contains("\"font_size\": 18, // trailing note"),
-            "{edited}"
-        );
+        assert!(edited.starts_with("// my settings\n{\n    // I like it big\n"), "{edited}");
+        assert!(edited.contains("\"font_size\": 18, // trailing note"), "{edited}");
         assert!(edited.contains("\"future_key\": [1, 2]"), "{edited}");
-        assert!(
-            edited.contains("\"plugin.thing\": { \"kept\": true }"),
-            "{edited}"
-        );
-        assert!(
-            edited.contains("\n        \"cursor\": \"bar\""),
-            "four-space indentation: {edited}"
-        );
+        assert!(edited.contains("\"plugin.thing\": { \"kept\": true }"), "{edited}");
+        assert!(edited.contains("\n        \"cursor\": \"bar\""), "four-space indentation: {edited}");
         let cursor = edited.find("cursor").unwrap();
-        assert!(
-            edited.find("future_key").unwrap() < cursor,
-            "new keys go last: {edited}"
-        );
+        assert!(edited.find("future_key").unwrap() < cursor, "new keys go last: {edited}");
         assert!(crate::load::parse_layer("settings.json", &edited).is_ok());
     }
 
     #[test]
     fn set_refuses_to_replace_a_non_object_parent() {
-        let error = apply("{ \"terminal\": 5 }", &[Edit::set(&["terminal", "font_size"], 1)])
-            .unwrap_err();
-        assert_eq!(
-            error,
-            EditError::NotAnObject {
-                key: "terminal".to_string()
-            }
-        );
+        let error = apply("{ \"terminal\": 5 }", &[Edit::set(&["terminal", "font_size"], 1)]).unwrap_err();
+        assert_eq!(error, EditError::NotAnObject { key: "terminal".to_string() });
     }
 
     #[test]
@@ -181,9 +150,6 @@ mod tests {
     #[test]
     fn a_broken_file_is_not_edited() {
         let error = apply("{ \"a\": ", &[Edit::set(&["a"], 1)]).unwrap_err();
-        assert!(
-            matches!(error, EditError::Syntax { place: Place { line: 1, .. }, .. }),
-            "{error:?}"
-        );
+        assert!(matches!(error, EditError::Syntax { place: Place { line: 1, .. }, .. }), "{error:?}");
     }
 }

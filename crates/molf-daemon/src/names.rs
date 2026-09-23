@@ -66,7 +66,10 @@ mod tests {
 
     #[test]
     fn the_first_words_of_a_prompt_become_the_name() {
-        assert_eq!(from_prompt("fix the flaky worktree test in session.rs please").as_deref(), Some("fix the flaky worktree test in"));
+        assert_eq!(
+            from_prompt("fix the flaky worktree test in session.rs please").as_deref(),
+            Some("fix the flaky worktree test in")
+        );
         assert_eq!(from_prompt("  hello  ").as_deref(), Some("hello"));
     }
 

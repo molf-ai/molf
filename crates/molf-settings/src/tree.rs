@@ -7,8 +7,7 @@
 use serde_json::{Map, Value};
 
 pub(crate) fn get<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    key.split('.')
-        .try_fold(tree, |node, part| node.as_object()?.get(part))
+    key.split('.').try_fold(tree, |node, part| node.as_object()?.get(part))
 }
 
 /// Put `value` at `key`. The parents exist in every tree this is used on (they
@@ -47,11 +46,7 @@ pub(crate) fn leaves(tree: &Value) -> Vec<String> {
         match node.as_object() {
             Some(object) if !object.is_empty() || path.is_empty() => {
                 for (key, child) in object {
-                    let child_path = if path.is_empty() {
-                        key.clone()
-                    } else {
-                        format!("{path}.{key}")
-                    };
+                    let child_path = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
                     walk(child, &child_path, out);
                 }
             }

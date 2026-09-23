@@ -2,7 +2,9 @@
 //! acceptance lists and from the archive's defects, then random sequences of
 //! operations against the invariants of W2.
 
-use molf_layout::{Axis, Content, Error, ListEdge, Node, Place, SessionId, Side, SplitId, TabId, WindowId, Workspace, Zone, drop_zone};
+use molf_layout::{
+    Axis, Content, Error, ListEdge, Node, Place, SessionId, Side, SplitId, TabId, WindowId, Workspace, Zone, drop_zone,
+};
 
 fn s(n: u64) -> SessionId {
     SessionId(n)
@@ -434,7 +436,11 @@ fn restore_drops_the_dead_and_keeps_ids_unique() {
     ws.move_tab(tabs[2], Place::NewWindow { bounds: None }).unwrap();
     let json = serde_json::to_string(&ws).unwrap();
     let back: Workspace = serde_json::from_str(&json).unwrap();
-    assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&ws).unwrap(), "a round trip through the file changes nothing");
+    assert_eq!(
+        serde_json::to_value(&back).unwrap(),
+        serde_json::to_value(&ws).unwrap(),
+        "a round trip through the file changes nothing"
+    );
 
     let mut restored = back.restore(|session| session != s(2) && session != s(3));
     assert_eq!(restored.windows().len(), 1);
@@ -516,11 +522,15 @@ fn the_revision_moves_only_when_the_layout_does() {
         f(ws);
         assert_eq!(ws.revision(), before, "{what}");
     };
-    still(&mut ws, "bounds", &|ws| ws.set_bounds(w, molf_layout::Bounds { x: 1.0, y: 2.0, width: 300.0, height: 200.0 }).unwrap());
+    still(&mut ws, "bounds", &|ws| {
+        ws.set_bounds(w, molf_layout::Bounds { x: 1.0, y: 2.0, width: 300.0, height: 200.0 }).unwrap()
+    });
     still(&mut ws, "the active window", &|ws| ws.set_active_window(other).unwrap());
     still(&mut ws, "a session with no tab", &|ws| assert_eq!(ws.remove_session(s(99)), None));
     still(&mut ws, "the selected tab again", &|ws| ws.select(tabs[1]).unwrap());
-    still(&mut ws, "a move to nowhere", &|ws| assert!(ws.move_tab(tabs[1], Place::Window(molf_layout::WindowId(999))).is_err()));
+    still(&mut ws, "a move to nowhere", &|ws| {
+        assert!(ws.move_tab(tabs[1], Place::Window(molf_layout::WindowId(999))).is_err())
+    });
     still(&mut ws, "no neighbour above", &|ws| ws.focus(w, Side::Up).unwrap());
     still(&mut ws, "tab zero", &|ws| ws.activate_nth(w, 0).unwrap());
 
@@ -661,7 +671,11 @@ enum Op {
     ToPane(WindowId, Side),
     Detach(WindowId),
     CloseWindow(WindowId),
-    Resize { split: SplitId, boundary: usize, delta: f32 },
+    Resize {
+        split: SplitId,
+        boundary: usize,
+        delta: f32,
+    },
     ShowList(WindowId, ListEdge),
     HideList(WindowId),
     Nothing,

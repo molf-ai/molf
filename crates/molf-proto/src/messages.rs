@@ -30,7 +30,9 @@ pub enum ClientMessage {
     /// would be a pending entry per character. Failure still has a voice —
     /// `Update::InputRejected` (PR12). The tuple sits in a field because an
     /// internally tagged enum cannot hold a sequence directly.
-    Input { input: Input },
+    Input {
+        input: Input,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -187,9 +189,13 @@ pub enum ScrollTo {
     Top,
     Bottom,
     /// Rows, negative for up.
-    By { rows: i32 },
+    By {
+        rows: i32,
+    },
     /// Absolute row from the top of the history, in `Scrollbar` space.
-    Row { row: u64 },
+    Row {
+        row: u64,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -275,7 +281,10 @@ pub struct Reply {
 pub enum CallResult {
     /// Unsent outbox messages, including one currently being written. Screens
     /// bypass this queue and coalesce in their attachment instead.
-    ConnectionStats { pending_messages: u64, high_water_messages: u64 },
+    ConnectionStats {
+        pending_messages: u64,
+        high_water_messages: u64,
+    },
     Ok,
     /// In the order of the list (S3).
     Sessions {

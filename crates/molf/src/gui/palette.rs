@@ -3,7 +3,10 @@
 //! that cannot run here is shown dimmed, with why. A choice dispatches the
 //! same action a key would, into the focus the palette was opened from.
 
-use gpui::{Action, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Global, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    Action, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Global, SharedString, Window, div,
+    prelude::*, px,
+};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, WindowExt as _,
     command::{Command, CommandItem, CommandState},
@@ -89,7 +92,11 @@ pub fn open(window_id: molf_layout::WindowId, fallback: FocusHandle, window: &mu
     let mut offered: Vec<(Invocation, SharedString)> = COMMANDS
         .iter()
         .filter(|spec| spec.palette)
-        .flat_map(|spec| spec.invocations().into_iter().map(|invocation| ((spec.id, invocation.args), i18n::label(invocation.label).into())))
+        .flat_map(|spec| {
+            spec.invocations()
+                .into_iter()
+                .map(|invocation| ((spec.id, invocation.args), i18n::label(invocation.label).into()))
+        })
         .collect();
     // Commands whose argument only the moment knows: the themes there are,
     // the other windows there are (W11, C12).
@@ -108,7 +115,8 @@ pub fn open(window_id: molf_layout::WindowId, fallback: FocusHandle, window: &mu
         .map(|(invocation, label)| {
             let (id, args) = &invocation;
             let action = cx.build_action(id, args.clone()).ok();
-            let available = action.as_ref().is_some_and(|action| window.is_action_available_in(action.as_ref(), &origin));
+            let available =
+                action.as_ref().is_some_and(|action| window.is_action_available_in(action.as_ref(), &origin));
             let shortcut = action
                 .as_ref()
                 .and_then(|action| window.highest_precedence_binding_for_action_in(action.as_ref(), &origin))
@@ -122,7 +130,9 @@ pub fn open(window_id: molf_layout::WindowId, fallback: FocusHandle, window: &mu
         })
         .collect();
     let recent = &cx.default_global::<RecentCommands>().0;
-    rows.sort_by_cached_key(|row| (recent.iter().position(|r| *r == row.invocation).unwrap_or(usize::MAX), row.label.clone()));
+    rows.sort_by_cached_key(|row| {
+        (recent.iter().position(|r| *r == row.invocation).unwrap_or(usize::MAX), row.label.clone())
+    });
     let view = cx.new(|cx| {
         cx.observe(&shell::shell(cx), |_, _, cx| cx.notify()).detach();
         Palette { window: window_id, origin, search: search.clone(), rows, visible: Vec::new() }
@@ -192,31 +202,29 @@ impl Render for Palette {
         self.visible = matches.iter().map(|(index, _)| *index).collect();
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
-        let items: Vec<CommandItem> = self
-            .visible
-            .iter()
-            .map(|index| {
-                let row = &self.rows[*index];
-                let label = row.label.clone();
-                let reason = self.reason(row, shell);
-                let shortcut = row.shortcut.clone();
-                let disabled = reason.is_some();
-                let detail = SharedString::from(reason.unwrap_or_else(|| row.invocation.0.to_string()));
-                CommandItem::new().label(label.clone()).disabled(disabled).child(move |_, cx| {
-                    v_flex()
-                        .w_full()
-                        .gap(px(3.))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .gap(px(16.))
-                                .child(div().flex_1().child(label.clone()))
-                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(shortcut.clone())),
-                        )
-                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(detail.clone()))
+        let items: Vec<CommandItem> =
+            self.visible
+                .iter()
+                .map(|index| {
+                    let row = &self.rows[*index];
+                    let label = row.label.clone();
+                    let reason = self.reason(row, shell);
+                    let shortcut = row.shortcut.clone();
+                    let disabled = reason.is_some();
+                    let detail = SharedString::from(reason.unwrap_or_else(|| row.invocation.0.to_string()));
+                    CommandItem::new().label(label.clone()).disabled(disabled).child(move |_, cx| {
+                        v_flex()
+                            .w_full()
+                            .gap(px(3.))
+                            .child(
+                                h_flex().w_full().gap(px(16.)).child(div().flex_1().child(label.clone())).child(
+                                    div().text_xs().text_color(cx.theme().muted_foreground).child(shortcut.clone()),
+                                ),
+                            )
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(detail.clone()))
+                    })
                 })
-            })
-            .collect();
+                .collect();
         let owner = cx.weak_entity();
         div().key_context("CommandPalette").child(
             Command::new(&self.search)

@@ -40,7 +40,9 @@ pub enum InputEvent {
     Key(KeyInput),
     /// Committed IME text. Sent once, never together with the physical key
     /// that produced it.
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// Indivisible: all of it reaches the pty or none of it does. Bracketed
     /// paste is added by the engine when the program asked for it.
     Paste {
@@ -50,7 +52,9 @@ pub enum InputEvent {
     Mouse(MouseInput),
     /// Terminal focus reporting. Not the same event as "the person saw this
     /// session" — that one is `Call::MarkSeen` (P36).
-    Focus { focused: bool },
+    Focus {
+        focused: bool,
+    },
     #[serde(other)]
     Unknown,
 }

@@ -75,8 +75,7 @@ impl ScreenTracker {
         let colours_moved = known.is_none_or(|k| (k.fg, k.bg) != (screen.fg, screen.bg));
         let scrollback_moved = known.is_none_or(|k| k.scrollback != screen.scrollback);
         let history_moved = known.is_none_or(|k| k.history_revision != screen.history_revision);
-        if indices.is_empty() && scroll == 0 && !cursor_moved && !colours_moved && !scrollback_moved && !history_moved
-        {
+        if indices.is_empty() && scroll == 0 && !cursor_moved && !colours_moved && !scrollback_moved && !history_moved {
             return None;
         }
 

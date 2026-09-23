@@ -109,10 +109,7 @@ pub(crate) fn prepare(hook: &Path) -> std::io::Result<Injection> {
             format!("the hook path {hook:?} would need quoting, and Codex hands it to the user's $SHELL"),
         ));
     }
-    Ok(Injection {
-        words: overrides(hook),
-        stand_aside: &[],
-    })
+    Ok(Injection { words: overrides(hook), stand_aside: &[] })
 }
 
 pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
@@ -121,9 +118,7 @@ pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
         "SessionStart" => vec![Signal::Started],
         "UserPromptSubmit" => prompt(payload).into_iter().chain([Signal::Working]).collect(),
         "PreToolUse" | "PostToolUse" => vec![Signal::Working],
-        "PermissionRequest" => vec![Signal::Waiting {
-            what: text(payload, "tool_name").to_string(),
-        }],
+        "PermissionRequest" => vec![Signal::Waiting { what: text(payload, "tool_name").to_string() }],
         // Root turns only: a spawned sub-agent ends with `SubagentStop`,
         // which is not subscribed to.
         "Stop" => vec![Signal::Done],
@@ -142,11 +137,7 @@ fn overrides(hook: &str) -> Vec<String> {
             if !wants_payload {
                 command.push_str(" -");
             }
-            let timeout = if matches!(event, "SessionEnd" | "Interrupt") {
-                TIMEOUT_AT_EXIT
-            } else {
-                TIMEOUT
-            };
+            let timeout = if matches!(event, "SessionEnd" | "Interrupt") { TIMEOUT_AT_EXIT } else { TIMEOUT };
             let value = format!(
                 "hooks.{event}=[{{hooks=[{{type=\"command\",command={},timeout={timeout}}}]}}]",
                 toml_basic(&command)
@@ -242,29 +233,16 @@ mod tests {
     fn exit_events_stay_under_the_clamp() {
         let words = overrides("/x/molf-hook");
         for event in ["SessionEnd", "Interrupt"] {
-            let word = words
-                .iter()
-                .find(|word| word.starts_with(&format!("hooks.{event}=")))
-                .unwrap();
+            let word = words.iter().find(|word| word.starts_with(&format!("hooks.{event}="))).unwrap();
             assert!(word.ends_with("timeout=2}]}]"), "{word}");
         }
     }
 
     #[test]
     fn states_that_have_no_event_are_not_invented() {
-        for event in [
-            "SubagentStop",
-            "PreCompact",
-            "PostCompact",
-            "agent-turn-complete",
-            "Notification",
-            "",
-        ] {
+        for event in ["SubagentStop", "PreCompact", "PostCompact", "agent-turn-complete", "Notification", ""] {
             assert_eq!(translate(event, &Value::Null), vec![], "{event}");
         }
-        assert_eq!(
-            translate("SessionStart", &serde_json::json!({ "source": "compact" })),
-            vec![]
-        );
+        assert_eq!(translate("SessionStart", &serde_json::json!({ "source": "compact" })), vec![]);
     }
 }

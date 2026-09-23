@@ -64,7 +64,10 @@ fn tearoff() {
     let before = app.x_window(2);
     let elsewhere = (400, 930);
     drag_until(&app, 2, &tab, elsewhere, "the last tab in a window of its own", |l| {
-        l.windows().len() == 2 && l.windows().iter().any(|w| w.bounds.is_some_and(|b| near((b.x as i32, b.y as i32), (elsewhere.0 - 60, elsewhere.1 - 15))))
+        l.windows().len() == 2
+            && l.windows()
+                .iter()
+                .any(|w| w.bounds.is_some_and(|b| near((b.x as i32, b.y as i32), (elsewhere.0 - 60, elsewhere.1 - 15))))
     });
     wait_until("the window it left destroyed", SOON, || {
         let windows = app.x_windows();

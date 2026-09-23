@@ -12,7 +12,8 @@ type Raw = Framed<UnixStream>;
 /// A connection read message by message, so the order of replies and
 /// screens is what the test sees — `Client` hands them out on two channels.
 fn raw(daemon: &Daemon) -> Raw {
-    let (mut framed, _) = molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, "raw", CAPABILITIES).unwrap();
+    let (mut framed, _) =
+        molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, "raw", CAPABILITIES).unwrap();
     framed.get_mut().set_read_timeout(Some(Duration::from_millis(50))).unwrap();
     framed
 }
@@ -23,7 +24,11 @@ fn text(replica: &ScreenReplica, row: usize) -> String {
 
 /// Reads until `done` says so, folding screens into the replica on the way;
 /// returns the reply `done` picked.
-fn read_until(framed: &mut Raw, replica: &mut ScreenReplica, mut done: impl FnMut(&ScreenReplica, Option<&Reply>) -> bool) -> Option<Reply> {
+fn read_until(
+    framed: &mut Raw,
+    replica: &mut ScreenReplica,
+    mut done: impl FnMut(&ScreenReplica, Option<&Reply>) -> bool,
+) -> Option<Reply> {
     let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline {
         match framed.recv::<ServerMessage>() {
@@ -91,7 +96,11 @@ fn a_search_answer_arrives_after_the_screen_it_speaks_of() {
 fn the_window_and_the_engine_find_the_same_matches() {
     let daemon = start();
     let control = connect(&daemon);
-    let session = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "printf 'x aİb ΣΑΣ\\n'; sleep 60"]);
+    let session = control.spawn_program(
+        std::path::Path::new("/tmp"),
+        Some("/bin/sh"),
+        &["-c", "printf 'x aİb ΣΑΣ\\n'; sleep 60"],
+    );
     let mut replica = control.attach(session.id);
     assert!(control.wait_for_text(session.id, &mut replica, "ΣΑΣ"));
     for query in ["İb", "iİB", "σας"] {

@@ -170,11 +170,9 @@ pub(crate) struct SelectionFormatOptions {
 
 unsafe extern "C" {
     fn ghostty_terminal_grid_ref(terminal: Terminal, point: Point, out_ref: *mut GridRef) -> Result_;
-    fn ghostty_terminal_grid_ref_track(terminal: Terminal, point: Point, out_ref: *mut TrackedGridRef)
-        -> Result_;
+    fn ghostty_terminal_grid_ref_track(terminal: Terminal, point: Point, out_ref: *mut TrackedGridRef) -> Result_;
     fn ghostty_tracked_grid_ref_free(tracked: TrackedGridRef);
-    fn ghostty_tracked_grid_ref_point(tracked: TrackedGridRef, tag: c_int, out: *mut PointCoordinate)
-        -> Result_;
+    fn ghostty_tracked_grid_ref_point(tracked: TrackedGridRef, tag: c_int, out: *mut PointCoordinate) -> Result_;
     fn ghostty_tracked_grid_ref_set(tracked: TrackedGridRef, terminal: Terminal, point: Point) -> Result_;
 
     fn ghostty_grid_ref_cell(grid_ref: *const GridRef, out_cell: *mut u64) -> Result_;
@@ -349,9 +347,8 @@ impl Term {
         };
         let mut ptr: *mut u8 = std::ptr::null_mut();
         let mut len = 0usize;
-        let rc = unsafe {
-            ghostty_terminal_selection_format_alloc(self.raw, std::ptr::null(), options, &mut ptr, &mut len)
-        };
+        let rc =
+            unsafe { ghostty_terminal_selection_format_alloc(self.raw, std::ptr::null(), options, &mut ptr, &mut len) };
         if rc != SUCCESS {
             return None;
         }
@@ -507,8 +504,13 @@ impl Term {
             ];
             let ok = unsafe {
                 ghostty_grid_ref_cell(&grid_ref, &mut cell) == SUCCESS
-                    && ghostty_cell_get_multi(cell, keys.len(), keys.as_ptr(), values.as_mut_ptr(), std::ptr::null_mut())
-                        == SUCCESS
+                    && ghostty_cell_get_multi(
+                        cell,
+                        keys.len(),
+                        keys.as_ptr(),
+                        values.as_mut_ptr(),
+                        std::ptr::null_mut(),
+                    ) == SUCCESS
             };
             if !ok || wide == CELL_WIDE_SPACER_TAIL || wide == CELL_WIDE_SPACER_HEAD {
                 continue;
@@ -517,9 +519,8 @@ impl Term {
             out.cells.push((out.text.len(), col, width));
             if tag == CELL_CONTENT_CODEPOINT_GRAPHEME {
                 let mut len = 0usize;
-                let rc = unsafe {
-                    ghostty_grid_ref_graphemes(&grid_ref, graphemes.as_mut_ptr(), graphemes.len(), &mut len)
-                };
+                let rc =
+                    unsafe { ghostty_grid_ref_graphemes(&grid_ref, graphemes.as_mut_ptr(), graphemes.len(), &mut len) };
                 // A cluster longer than the buffer keeps its base character,
                 // which is enough to be found by.
                 let cluster = if rc == SUCCESS { &graphemes[..len] } else { std::slice::from_ref(&codepoint) };
@@ -542,9 +543,8 @@ impl Term {
         let mut uri = vec![0u8; 256];
         for y in 0..rows {
             let mut grid_ref = GridRef::empty();
-            let rc = unsafe {
-                ghostty_terminal_grid_ref(self.raw, Point::new(POINT_VIEWPORT, 0, y as u32), &mut grid_ref)
-            };
+            let rc =
+                unsafe { ghostty_terminal_grid_ref(self.raw, Point::new(POINT_VIEWPORT, 0, y as u32), &mut grid_ref) };
             if rc != SUCCESS || grid_ref.node.is_null() {
                 continue;
             }
@@ -573,9 +573,7 @@ impl Term {
                     unsafe { ghostty_grid_ref_hyperlink_uri(&grid_ref, uri.as_mut_ptr(), uri.len(), &mut len) };
                 if rc == crate::OUT_OF_SPACE {
                     uri.resize(len, 0);
-                    rc = unsafe {
-                        ghostty_grid_ref_hyperlink_uri(&grid_ref, uri.as_mut_ptr(), uri.len(), &mut len)
-                    };
+                    rc = unsafe { ghostty_grid_ref_hyperlink_uri(&grid_ref, uri.as_mut_ptr(), uri.len(), &mut len) };
                 }
                 if rc != SUCCESS || len == 0 {
                     continue;
@@ -685,7 +683,11 @@ pub(crate) mod layout {
             ("GhosttyGridRef", "y", std::mem::offset_of!(GridRef, y)),
             ("GhosttySelection", "end", std::mem::offset_of!(Selection, end)),
             ("GhosttySelection", "rectangle", std::mem::offset_of!(Selection, rectangle)),
-            ("GhosttyTerminalSelectionFormatOptions", "selection", std::mem::offset_of!(SelectionFormatOptions, selection)),
+            (
+                "GhosttyTerminalSelectionFormatOptions",
+                "selection",
+                std::mem::offset_of!(SelectionFormatOptions, selection),
+            ),
         ]
     }
 

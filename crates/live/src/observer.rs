@@ -5,11 +5,7 @@
 //! resizes nor scrolls what the window shows (DM10), so looking cannot change
 //! what is looked at.
 
-use std::{
-    path::PathBuf,
-    sync::Arc,
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use molf_client::{Client, Event};
 use molf_proto::{Call, CallResult, Encoding, ScreenReplica, SessionId, SessionInfo};
@@ -73,7 +69,8 @@ impl Observer {
     /// The session's screen as text, one line per row, trailing blanks cut.
     pub fn screen(&mut self, id: SessionId) -> Option<String> {
         let session = self.session(id)?;
-        let attach = Call::Attach { session: id, cols: session.cols, rows: session.rows, interval_ms: None, observer: true };
+        let attach =
+            Call::Attach { session: id, cols: session.cols, rows: session.rows, interval_ms: None, observer: true };
         let result = self.call(attach)?;
         // An observer that stayed attached would be sent every delta of the
         // test's run for nothing.

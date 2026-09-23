@@ -96,12 +96,8 @@ pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
         // user (`AskUserQuestion`) and plan approval go through the same
         // path — their permission check answers "ask" — so this one event
         // covers "waits for a human" in all its forms.
-        "PermissionRequest" => vec![Signal::Waiting {
-            what: text(payload, "tool_name").to_string(),
-        }],
-        "Elicitation" => vec![Signal::Waiting {
-            what: "elicitation".into(),
-        }],
+        "PermissionRequest" => vec![Signal::Waiting { what: text(payload, "tool_name").to_string() }],
+        "Elicitation" => vec![Signal::Waiting { what: "elicitation".into() }],
         "Notification" => match text(payload, "notification_type") {
             // The same dialog as `PermissionRequest`, announced a few
             // seconds later if nobody answered; harmless as a repeat, and
@@ -133,7 +129,8 @@ fn settings(hook: &str) -> Value {
             }
             let timeout = if event == "SessionEnd" { TIMEOUT_AT_EXIT } else { TIMEOUT };
             // No `matcher`: an absent one matches every tool and every reason.
-            let entry = json!([{ "hooks": [{ "type": "command", "command": hook, "args": args, "timeout": timeout }] }]);
+            let entry =
+                json!([{ "hooks": [{ "type": "command", "command": hook, "args": args, "timeout": timeout }] }]);
             (event.to_string(), entry)
         })
         .collect();
@@ -173,32 +170,13 @@ mod tests {
 
     #[test]
     fn states_that_have_no_event_are_not_invented() {
-        for event in [
-            "SubagentStop",
-            "PreCompact",
-            "TaskCompleted",
-            "MessageDisplay",
-            "",
-            "stop",
-        ] {
+        for event in ["SubagentStop", "PreCompact", "TaskCompleted", "MessageDisplay", "", "stop"] {
             assert_eq!(translate(event, &Value::Null), vec![], "{event}");
         }
-        for kind in [
-            "auth_success",
-            "agent_needs_input",
-            "agent_completed",
-            "computer_use_exit",
-        ] {
-            assert_eq!(
-                translate("Notification", &json!({ "notification_type": kind })),
-                vec![],
-                "{kind}"
-            );
+        for kind in ["auth_success", "agent_needs_input", "agent_completed", "computer_use_exit"] {
+            assert_eq!(translate("Notification", &json!({ "notification_type": kind })), vec![], "{kind}");
         }
-        assert_eq!(
-            translate("SessionStart", &json!({ "source": "compact" })),
-            vec![]
-        );
+        assert_eq!(translate("SessionStart", &json!({ "source": "compact" })), vec![]);
         assert_eq!(translate("SessionEnd", &json!({ "reason": "clear" })), vec![]);
     }
 }

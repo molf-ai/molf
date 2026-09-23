@@ -138,11 +138,9 @@ impl std::fmt::Display for Report {
                 }
                 Ok(())
             }
-            Outcome::TooOld { version } => write!(
-                f,
-                "agent adapter {name}: {version} is older than {}, no hooks",
-                self.agent.minimum()
-            ),
+            Outcome::TooOld { version } => {
+                write!(f, "agent adapter {name}: {version} is older than {}, no hooks", self.agent.minimum())
+            }
             Outcome::VersionUnreadable => write!(f, "agent adapter {name}: --version unreadable, no hooks"),
             Outcome::Failed(error) => write!(f, "agent adapter {name}: not installed: {error}"),
         }
@@ -174,13 +172,7 @@ pub fn install(
     hook_bin: &Path,
     detected: impl FnOnce(Vec<Report>) + Send + 'static,
 ) -> io::Result<()> {
-    install_with_path(
-        shim_dir,
-        runtime_dir,
-        hook_bin,
-        std::env::var_os("PATH").unwrap_or_default(),
-        detected,
-    )
+    install_with_path(shim_dir, runtime_dir, hook_bin, std::env::var_os("PATH").unwrap_or_default(), detected)
 }
 
 /// [`install`], looking for the CLIs on `path` instead of this process's
@@ -296,17 +288,11 @@ fn remove(agent: Agent, shim_path: &Path, runtime_dir: &Path) -> io::Result<()> 
 /// same search the shim does, for the same reason, empty entries skipped as
 /// the shim skips them.
 fn find_real(name: &str, shim_dir: &Path, path: &OsStr) -> Option<PathBuf> {
-    let ours = std::fs::metadata(shim_dir.join(name))
-        .ok()
-        .map(|meta| (meta.dev(), meta.ino()));
-    std::env::split_paths(path)
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .map(|dir| dir.join(name))
-        .find(|candidate| {
-            std::fs::metadata(candidate).is_ok_and(|meta| {
-                meta.is_file() && meta.mode() & 0o111 != 0 && Some((meta.dev(), meta.ino())) != ours
-            })
-        })
+    let ours = std::fs::metadata(shim_dir.join(name)).ok().map(|meta| (meta.dev(), meta.ino()));
+    std::env::split_paths(path).filter(|dir| !dir.as_os_str().is_empty()).map(|dir| dir.join(name)).find(|candidate| {
+        std::fs::metadata(candidate)
+            .is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0 && Some((meta.dev(), meta.ino())) != ours)
+    })
 }
 
 #[cfg(test)]

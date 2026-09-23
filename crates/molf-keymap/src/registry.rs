@@ -56,10 +56,7 @@ pub enum Label {
     /// One whole message per value of an enumerated argument — "Focus pane to
     /// the left" is a different sentence from "Focus pane above", not the same
     /// one with a word swapped in (L4, rule 3).
-    ByVariant {
-        field: &'static str,
-        keys: &'static [(&'static str, &'static str)],
-    },
+    ByVariant { field: &'static str, keys: &'static [(&'static str, &'static str)] },
 }
 
 impl Label {
@@ -70,9 +67,7 @@ impl Label {
             Label::Key(key) => Some(key),
             Label::ByVariant { field, keys } => {
                 let chosen = args?.get(field)?.as_str()?;
-                keys.iter()
-                    .find(|(variant, _)| *variant == chosen)
-                    .map(|(_, key)| *key)
+                keys.iter().find(|(variant, _)| *variant == chosen).map(|(_, key)| *key)
             }
         }
     }
@@ -104,10 +99,7 @@ impl CommandSpec {
             (Label::Key(_), _) => Vec::new(),
             (Label::ByVariant { field, keys }, _) => keys
                 .iter()
-                .map(|(variant, label)| Invocation {
-                    args: Some(serde_json::json!({ *field: variant })),
-                    label,
-                })
+                .map(|(variant, label)| Invocation { args: Some(serde_json::json!({ *field: variant })), label })
                 .collect(),
         }
     }
@@ -371,30 +363,19 @@ pub fn check_args(spec: &CommandSpec, args: Option<&Value>) -> Result<(), Argume
     match (&spec.args, args) {
         (Args::None, None) => Ok(()),
         (Args::None, Some(_)) => Err(ArgumentError::Unexpected),
-        (_, None) => Err(ArgumentError::Missing {
-            example: format!("[\"{}\", {}]", spec.id, example(&spec.args)),
-        }),
+        (_, None) => Err(ArgumentError::Missing { example: format!("[\"{}\", {}]", spec.id, example(&spec.args)) }),
         (Args::Value(_, kind), Some(value)) => check_value(None, kind, value),
         (Args::Fields(fields), Some(Value::Object(object))) => {
             for (name, kind) in *fields {
-                let value = object.get(*name).ok_or_else(|| ArgumentError::MissingField {
-                    field: name.to_string(),
-                })?;
+                let value = object.get(*name).ok_or_else(|| ArgumentError::MissingField { field: name.to_string() })?;
                 check_value(Some(name), kind, value)?;
             }
-            match object
-                .keys()
-                .find(|key| !fields.iter().any(|(name, _)| name == key))
-            {
-                Some(unknown) => Err(ArgumentError::UnknownField {
-                    field: unknown.clone(),
-                }),
+            match object.keys().find(|key| !fields.iter().any(|(name, _)| name == key)) {
+                Some(unknown) => Err(ArgumentError::UnknownField { field: unknown.clone() }),
                 None => Ok(()),
             }
         }
-        (Args::Fields(_), Some(_)) => Err(ArgumentError::NotAnObject {
-            example: example(&spec.args),
-        }),
+        (Args::Fields(_), Some(_)) => Err(ArgumentError::NotAnObject { example: example(&spec.args) }),
     }
 }
 
@@ -407,20 +388,13 @@ fn check_value(field: Option<&str>, kind: &ArgType, value: &Value) -> Result<(),
         ArgType::String => Err(ArgumentError::NotAString { field }),
         ArgType::Choice(choices) => match value.as_str() {
             Some(text) if choices.contains(&text) => Ok(()),
-            _ => Err(ArgumentError::NotAChoice {
-                field,
-                choices: quoted(choices),
-            }),
+            _ => Err(ArgumentError::NotAChoice { field, choices: quoted(choices) }),
         },
     }
 }
 
 fn quoted(choices: &[&str]) -> String {
-    choices
-        .iter()
-        .map(|choice| format!("\"{choice}\""))
-        .collect::<Vec<_>>()
-        .join(", ")
+    choices.iter().map(|choice| format!("\"{choice}\"")).collect::<Vec<_>>().join(", ")
 }
 
 /// An argument that would fit, as JSON — code, not prose, so it needs no
@@ -435,10 +409,7 @@ fn example(args: &Args) -> String {
         Args::None => String::new(),
         Args::Value(_, kind) => one(kind),
         Args::Fields(fields) => {
-            let inner: Vec<String> = fields
-                .iter()
-                .map(|(name, kind)| format!("\"{name}\": {}", one(kind)))
-                .collect();
+            let inner: Vec<String> = fields.iter().map(|(name, kind)| format!("\"{name}\": {}", one(kind))).collect();
             format!("{{ {} }}", inner.join(", "))
         }
     }
@@ -471,11 +442,7 @@ mod tests {
             for key in label_keys {
                 // Not a derivation of the name — the catalogue holds that — but
                 // a convention that lets a person find the message of a command.
-                assert!(
-                    key.starts_with(&expected),
-                    "{key} does not belong to {}",
-                    spec.id
-                );
+                assert!(key.starts_with(&expected), "{key} does not belong to {}", spec.id);
                 assert!(keys.insert(key), "{key} names two commands");
             }
         }
@@ -488,21 +455,14 @@ mod tests {
             let Label::ByVariant { field, keys } = spec.label else {
                 continue;
             };
-            let Args::Fields(fields) = spec.args else {
-                panic!("{}", spec.id)
-            };
+            let Args::Fields(fields) = spec.args else { panic!("{}", spec.id) };
             let (_, kind) = fields.iter().find(|(name, _)| *name == field).unwrap();
-            let ArgType::Choice(choices) = kind else {
-                panic!("{}", spec.id)
-            };
+            let ArgType::Choice(choices) = kind else { panic!("{}", spec.id) };
             let labelled: Vec<&str> = keys.iter().map(|(variant, _)| *variant).collect();
             assert_eq!(&labelled, choices, "{}", spec.id);
         }
         let focus = command("workspace::FocusPane").unwrap();
-        assert_eq!(
-            focus.label.key_for(Some(&json!({ "dir": "left" }))),
-            Some("cmd-workspace-focus-pane-left")
-        );
+        assert_eq!(focus.label.key_for(Some(&json!({ "dir": "left" }))), Some("cmd-workspace-focus-pane-left"));
         assert_eq!(focus.label.key_for(None), None);
 
         let ways = focus.invocations();
@@ -513,12 +473,7 @@ mod tests {
             assert!(check_args(focus, way.args.as_ref()).is_ok());
         }
         assert_eq!(command("terminal::Copy").unwrap().invocations().len(), 1);
-        assert!(
-            command("workspace::ActivateTab")
-                .unwrap()
-                .invocations()
-                .is_empty()
-        );
+        assert!(command("workspace::ActivateTab").unwrap().invocations().is_empty());
     }
 
     #[test]
@@ -528,9 +483,7 @@ mod tests {
         assert!(check_args(tab, Some(&json!("3"))).is_err());
         assert_eq!(
             check_args(tab, None),
-            Err(ArgumentError::Missing {
-                example: "[\"workspace::ActivateTab\", 1]".to_string()
-            })
+            Err(ArgumentError::Missing { example: "[\"workspace::ActivateTab\", 1]".to_string() })
         );
 
         let focus = command("workspace::FocusPane").unwrap();

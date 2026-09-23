@@ -30,8 +30,13 @@ pub enum LinkEvent {
     Update(Update),
     /// The answer to a call made with [`Link::request`], in its place among
     /// the updates.
-    Reply { token: u64, result: CallResult },
-    Closed { intended: bool },
+    Reply {
+        token: u64,
+        result: CallResult,
+    },
+    Closed {
+        intended: bool,
+    },
 }
 
 /// Where the window's calls go: the daemon behind its socket, or, in layer 2
@@ -105,11 +110,21 @@ impl Backend for Daemon {
                     // starting: a machine under load takes what it takes
                     // (DM1, D66), and the window says it is connecting.
                     let never = AtomicBool::new(false);
-                    molf_client::connect_or_start(&dirs.socket(), encoding, &name, capabilities, || spawn_daemon(&dirs), &never)
-                        // A daemon that cannot start says why in its log.
-                        .map_err(|error| {
-                            ProtocolError::Io(std::io::Error::other(format!("{error}; see {}", dirs.daemon_log().display())))
-                        })
+                    molf_client::connect_or_start(
+                        &dirs.socket(),
+                        encoding,
+                        &name,
+                        capabilities,
+                        || spawn_daemon(&dirs),
+                        &never,
+                    )
+                    // A daemon that cannot start says why in its log.
+                    .map_err(|error| {
+                        ProtocolError::Io(std::io::Error::other(format!(
+                            "{error}; see {}",
+                            dirs.daemon_log().display()
+                        )))
+                    })
                 } else {
                     molf_client::connect(&dirs.socket(), encoding, &name, capabilities)
                 };

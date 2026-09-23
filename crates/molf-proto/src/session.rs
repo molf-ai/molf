@@ -7,9 +7,7 @@ use crate::path::WirePath;
 /// A session's lasting identity (ST3). Random, so a state file rolled back
 /// from a backup cannot hand a new session the id an old tab still points at;
 /// below 2^53, so a JSON client keeps every bit.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct SessionId(pub u64);
 

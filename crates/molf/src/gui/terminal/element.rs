@@ -29,11 +29,7 @@ use gpui::{
     point, px, relative, rgb, size,
 };
 use molf_proto::{
-    Cell, Cells, CursorShape, Line, Span, attrs,
-    grid::RowText,
-    links::Link,
-    search::Match,
-    selection::Selection,
+    Cell, Cells, CursorShape, Line, Span, attrs, grid::RowText, links::Link, search::Match, selection::Selection,
 };
 
 use super::view::TerminalView;
@@ -459,7 +455,12 @@ impl Element for TerminalElement {
                         underline: None,
                         strikethrough: None,
                     };
-                    Some(window.text_system().shape_line(SharedString::from(content.to_string()), font_size, &[run], None))
+                    Some(window.text_system().shape_line(
+                        SharedString::from(content.to_string()),
+                        font_size,
+                        &[run],
+                        None,
+                    ))
                 })
                 .flatten();
             Cursor { bounds, glyph }
@@ -486,7 +487,11 @@ impl Element for TerminalElement {
             line_height: metrics.line_height,
         });
         window.set_cursor_style(
-            if self.snapshot.hovered_link.is_some() { gpui::CursorStyle::PointingHand } else { gpui::CursorStyle::IBeam },
+            if self.snapshot.hovered_link.is_some() {
+                gpui::CursorStyle::PointingHand
+            } else {
+                gpui::CursorStyle::IBeam
+            },
             &layout.hitbox,
         );
 
@@ -495,10 +500,7 @@ impl Element for TerminalElement {
         window.handle_input(&self.focus, ElementInputHandler::new(bounds, self.view.clone()), cx);
 
         let at = |col: u16, row: u16| {
-            point(
-                bounds.origin.x + metrics.cell_width * col as f32,
-                bounds.origin.y + metrics.line_height * row as f32,
-            )
+            point(bounds.origin.x + metrics.cell_width * col as f32, bounds.origin.y + metrics.line_height * row as f32)
         };
         let fg = color(self.snapshot.fg);
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
@@ -546,13 +548,18 @@ mod tests {
     #[test]
     fn backgrounds_merge_in_whole_columns_and_blanks_are_not_shaped() {
         let base = gpui::font("Lilex");
-        let row = [span("ab", Some(1), Cells::Narrow), span("  ", Some(1), Cells::Narrow), span("日本", Some(2), Cells::Wide)];
+        let row = [
+            span("ab", Some(1), Cells::Narrow),
+            span("  ", Some(1), Cells::Narrow),
+            span("日本", Some(2), Cells::Wide),
+        ];
         let (backgrounds, batches) = layout_row(&row, 0xffffff, &base);
         assert_eq!(
             backgrounds,
             vec![Background { col: 0, width: 4, color: 1 }, Background { col: 4, width: 4, color: 2 }]
         );
-        let placed: Vec<(u16, &str, Option<u16>)> = batches.iter().map(|b| (b.col, b.text.as_str(), b.columns)).collect();
+        let placed: Vec<(u16, &str, Option<u16>)> =
+            batches.iter().map(|b| (b.col, b.text.as_str(), b.columns)).collect();
         assert_eq!(placed, vec![(0, "ab", Some(1)), (4, "日本", Some(2))], "a run of wide text is one line to shape");
     }
 
@@ -560,7 +567,12 @@ mod tests {
     fn runs_of_one_width_share_a_batch_and_a_cluster_has_its_own() {
         let base = gpui::font("Lilex");
         let bold = Span { text: "b".into(), attrs: attrs::BOLD, ..Span::default() };
-        let row = [span("a", None, Cells::Narrow), bold, span("e\u{301}", None, Cells::Cluster { wide: false }), span("c", None, Cells::Narrow)];
+        let row = [
+            span("a", None, Cells::Narrow),
+            bold,
+            span("e\u{301}", None, Cells::Cluster { wide: false }),
+            span("c", None, Cells::Narrow),
+        ];
         let (_, batches) = layout_row(&row, 0xffffff, &base);
         let placed: Vec<(u16, &str, usize)> = batches.iter().map(|b| (b.col, b.text.as_str(), b.runs.len())).collect();
         assert_eq!(placed, vec![(0, "ab", 2), (2, "e\u{301}", 1), (3, "c", 1)]);
@@ -577,7 +589,12 @@ mod tests {
         let rows: Vec<Vec<Span>> = (0..40)
             .map(|n| {
                 (0..12)
-                    .map(|w| Span { text: format!("w{n:05}x{w:03} "), fg: Some(w), bg: (w % 3 == 0).then_some(7), ..Span::default() })
+                    .map(|w| Span {
+                        text: format!("w{n:05}x{w:03} "),
+                        fg: Some(w),
+                        bg: (w % 3 == 0).then_some(7),
+                        ..Span::default()
+                    })
                     .collect()
             })
             .collect();

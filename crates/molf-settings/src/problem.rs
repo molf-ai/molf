@@ -43,14 +43,8 @@ impl Place {
     pub fn at(text: &str, offset: usize) -> Place {
         let before = &text[..offset.min(text.len())];
         let line = before.matches('\n').count() + 1;
-        let column = before
-            .rsplit('\n')
-            .next()
-            .map_or(1, |last| last.chars().count() + 1);
-        Place {
-            line: line as u32,
-            column: column as u32,
-        }
+        let column = before.rsplit('\n').next().map_or(1, |last| last.chars().count() + 1);
+        Place { line: line as u32, column: column as u32 }
     }
 }
 
@@ -59,54 +53,90 @@ pub enum ProblemKind {
     // --- any file ---------------------------------------------------------
     /// The file exists and could not be read. The last valid configuration
     /// stays.
-    Read { detail: String },
+    Read {
+        detail: String,
+    },
     /// The text is not JSONC. The whole file is not applied; the last valid
     /// configuration stays.
-    Syntax { detail: String },
+    Syntax {
+        detail: String,
+    },
     /// The text parses, but its root is not an object.
     NotAnObject,
 
     // --- settings.json, daemon.json --------------------------------------
     /// A key inside a known section that nothing reads. Kept in the file,
     /// applied to nothing.
-    UnknownKey { key: String, near: Option<String> },
+    UnknownKey {
+        key: String,
+        near: Option<String>,
+    },
     /// A value of the wrong type or out of range. The key keeps its last
     /// valid value.
-    BadValue { key: String, detail: String },
+    BadValue {
+        key: String,
+        detail: String,
+    },
     /// The file could not be applied key by key, and the built-in defaults
     /// are in use. Cannot happen while the defaults fit the type.
     Unrepairable,
 
     // --- keymap.json ------------------------------------------------------
     /// A top-level field other than `$schema` and `bindings`.
-    UnknownKeymapField { field: String },
+    UnknownKeymapField {
+        field: String,
+    },
     /// `bindings` at the top is not an array of sections.
     SectionsNotAnArray,
     SectionNotAnObject,
     /// A field of a section other than `context` and `bindings`.
-    UnknownSectionField { field: String },
+    UnknownSectionField {
+        field: String,
+    },
     ContextNotAString,
     /// `bindings` of a section is not an object of keys.
     RowsNotAnObject,
     /// A row's value is not a name, `[name, argument]` or `null`.
     BadBinding,
     /// The context cannot be read; the whole section is dropped.
-    BadContext { error: ContextError },
+    BadContext {
+        error: ContextError,
+    },
     /// Almost a context of ours: most likely a typo.
-    UnknownContext { name: String, near: String },
-    UnknownCommand { name: String, near: Option<String> },
-    BadArgument { command: String, error: ArgumentError },
-    BadKeystroke { written: String, error: KeystrokeError },
+    UnknownContext {
+        name: String,
+        near: String,
+    },
+    UnknownCommand {
+        name: String,
+        near: Option<String>,
+    },
+    BadArgument {
+        command: String,
+        error: ArgumentError,
+    },
+    BadKeystroke {
+        written: String,
+        error: KeystrokeError,
+    },
     /// One key twice in one context of one file (K13). The later row wins.
-    BoundTwice { keystrokes: String, winner: String, loser: String },
+    BoundTwice {
+        keystrokes: String,
+        winner: String,
+        loser: String,
+    },
     /// GPUI refused a binding this crate accepted. `detail` is GPUI's.
-    Refused { detail: String },
+    Refused {
+        detail: String,
+    },
 }
 
 /// Why a context predicate cannot be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContextError {
-    Unexpected { character: char },
+    Unexpected {
+        character: char,
+    },
     /// The text ends where a name was expected.
     Truncated,
     /// A `(` is never closed.
@@ -118,10 +148,14 @@ pub enum ContextError {
 pub enum KeystrokeError {
     /// Nothing but whitespace.
     Empty,
-    NotAModifier { modifier: String },
+    NotAModifier {
+        modifier: String,
+    },
     /// Modifiers and no key after them.
     NoKey,
-    NotAKey { key: String },
+    NotAKey {
+        key: String,
+    },
 }
 
 /// Why the arguments written for a command do not fit it. `field` is `None`
@@ -131,15 +165,30 @@ pub enum ArgumentError {
     /// The command takes no argument.
     Unexpected,
     /// `example` is a whole binding value that would fit, as JSON.
-    Missing { example: String },
+    Missing {
+        example: String,
+    },
     /// The argument is a set of named fields; `example` shows them, as JSON.
-    NotAnObject { example: String },
-    MissingField { field: String },
-    UnknownField { field: String },
-    NotANumber { field: Option<String> },
-    NotAString { field: Option<String> },
+    NotAnObject {
+        example: String,
+    },
+    MissingField {
+        field: String,
+    },
+    UnknownField {
+        field: String,
+    },
+    NotANumber {
+        field: Option<String>,
+    },
+    NotAString {
+        field: Option<String>,
+    },
     /// `choices` lists the allowed values as JSON strings.
-    NotAChoice { field: Option<String>, choices: String },
+    NotAChoice {
+        field: Option<String>,
+        choices: String,
+    },
 }
 
 /// A name close enough to one of `candidates` to be a typo of it: a

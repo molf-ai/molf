@@ -127,10 +127,13 @@ enum Job {
     Flush(Sender<()>),
 }
 
+/// Hears the reason writing fails, and `None` once it works again.
+type Report = Box<dyn Fn(Option<&str>) + Send + Sync>;
+
 /// Why the last write failed, and whom to tell when that changes.
 struct Errors {
     last: Mutex<Option<String>>,
-    report: Box<dyn Fn(Option<&str>) + Send + Sync>,
+    report: Report,
 }
 
 impl Errors {

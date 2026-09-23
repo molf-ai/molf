@@ -86,7 +86,9 @@ impl App {
     /// that starts its processes itself.
     pub fn bare(options: Options) -> App {
         let binary = app_binary();
+        // The hook too: the daemon runs the one beside its own executable.
         refuse_stale(&binary);
+        refuse_stale(&binary.with_file_name("molf-hook"));
         sweep_stale_roots();
 
         let env = Env::start();

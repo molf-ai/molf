@@ -41,9 +41,15 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
         i18n::select(&settings.settings().appearance.language);
         themes::apply(&settings.settings().appearance, cx.window_appearance(), cx);
         // Written only when they differ; they are what makes the files
-        // checkable in an editor (C2).
-        let _ = molf_settings::schema::write_all(&dirs.schemas_dir(), platform);
-        let _ = molf_keymap::schema::write(&dirs.schemas_dir());
+        // checkable in an editor (C2). Off this thread: nothing on screen
+        // waits for them (A5).
+        let schemas = dirs.schemas_dir();
+        cx.background_executor()
+            .spawn(async move {
+                let _ = molf_settings::schema::write_all(&schemas, platform);
+                let _ = molf_keymap::schema::write(&schemas);
+            })
+            .detach();
 
         // Installed by the shell, which also watches it (C4).
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), platform);

@@ -23,6 +23,9 @@ pub enum Attention {
 pub struct SessionTable {
     /// In the list's order, as the daemon says it.
     sessions: Vec<SessionInfo>,
+    /// Where each session is in `sessions`: every tab and row of every frame
+    /// looks a session up, and the list changes far less often than that.
+    index: HashMap<SessionId, usize>,
     /// Newest first: the order of the switcher.
     recent: Vec<SessionId>,
     /// A bell rang while the session's tab was not looked at.
@@ -34,7 +37,7 @@ pub struct SessionTable {
 
 impl SessionTable {
     pub fn get(&self, id: SessionId) -> Option<&SessionInfo> {
-        self.sessions.iter().find(|s| s.id == id)
+        self.index.get(&id).map(|at| &self.sessions[*at])
     }
 
     pub fn contains(&self, id: SessionId) -> bool {
@@ -47,13 +50,18 @@ impl SessionTable {
     }
 
     pub fn position(&self, id: SessionId) -> Option<usize> {
-        self.sessions.iter().position(|s| s.id == id)
+        self.index.get(&id).copied()
+    }
+
+    fn reindex(&mut self) {
+        self.index = self.sessions.iter().enumerate().map(|(at, s)| (s.id, at)).collect();
     }
 
     /// A new picture from the daemon (a snapshot after connecting): what the
     /// window kept for sessions that are gone goes with them.
     pub fn replace(&mut self, sessions: Vec<SessionInfo>) {
         self.sessions = sessions;
+        self.reindex();
         let alive: HashSet<SessionId> = self.sessions.iter().map(|s| s.id).collect();
         self.recent.retain(|id| alive.contains(id));
         self.bells.retain(|id| alive.contains(id));
@@ -77,9 +85,12 @@ impl SessionTable {
         if answered {
             self.seen_asked.remove(&session.id);
         }
-        match self.sessions.iter_mut().find(|s| s.id == session.id) {
-            Some(slot) => *slot = session,
-            None => self.sessions.push(session),
+        match self.position(session.id) {
+            Some(at) => self.sessions[at] = session,
+            None => {
+                self.index.insert(session.id, self.sessions.len());
+                self.sessions.push(session);
+            }
         }
         attention
     }
@@ -88,16 +99,17 @@ impl SessionTable {
         self.recent.retain(|s| *s != id);
         self.bells.remove(&id);
         self.seen_asked.remove(&id);
-        let before = self.sessions.len();
-        self.sessions.retain(|s| s.id != id);
-        self.sessions.len() != before
+        let Some(at) = self.position(id) else { return false };
+        self.sessions.remove(at);
+        self.reindex();
+        true
     }
 
     /// The terminal's title, kept for the tooltip and the switcher; never a
     /// name (S4).
     pub fn set_title(&mut self, id: SessionId, title: &str) {
-        if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
-            session.title = title.to_string();
+        if let Some(at) = self.position(id) {
+            self.sessions[at].title = title.to_string();
         }
     }
 
@@ -107,6 +119,7 @@ impl SessionTable {
         let Some(from) = self.position(id) else { return false };
         let row = self.sessions.remove(from);
         self.sessions.insert(index.min(self.sessions.len()), row);
+        self.reindex();
         true
     }
 
@@ -117,6 +130,7 @@ impl SessionTable {
         // Stable: sessions the order does not name keep theirs among
         // themselves.
         self.sessions.sort_by_key(|s| rank.get(&s.id).copied().unwrap_or(usize::MAX));
+        self.reindex();
     }
 
     /// Looked at now: first in the switcher.
@@ -233,6 +247,9 @@ mod tests {
         assert!(table.move_to(SessionId(3), 99), "past the end is the end");
         assert_eq!(ids(table.all()), vec![1, 2, 3]);
         assert!(!table.move_to(SessionId(7), 0));
+        assert_eq!(table.get(SessionId(3)).map(|s| s.id), Some(SessionId(3)), "found where it went");
+        assert!(table.remove(SessionId(1)));
+        assert_eq!(table.position(SessionId(3)), Some(1));
     }
 
     #[test]

@@ -13,7 +13,6 @@ gpui.workspace = true
 gpui_platform.workspace = true
 gpui-component.workspace = true
 gpui-component-assets.workspace = true
-anyhow.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true

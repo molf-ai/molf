@@ -3989,7 +3989,6 @@ dependencies = [
 name = "molf"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "fluent-syntax",
  "futures",
  "gpui",
@@ -4038,7 +4037,6 @@ dependencies = [
 name = "molf-daemon"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "libc",
  "molf-agents",
  "molf-client",

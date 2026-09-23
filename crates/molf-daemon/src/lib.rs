@@ -28,7 +28,7 @@ use crate::{hub::Hub, launch::Launcher};
 
 /// Runs as the daemon: detach, take the lock, bind, serve. Returns only when
 /// another daemon already holds the lock.
-pub fn run(dirs: Dirs) -> anyhow::Result<()> {
+pub fn run(dirs: Dirs) -> std::io::Result<()> {
     lifecycle::daemonise(&dirs)?;
     // The lock decides which of several daemons started at the same moment
     // gets to be the daemon. Every loser must leave before touching the

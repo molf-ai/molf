@@ -66,6 +66,10 @@ use std::{
         },
     },
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -85,6 +89,10 @@ const CONNECTION_DEADLINE: Duration = Duration::from_secs(10);
 pub struct ListenerHandle {
     socket: PathBuf,
     wake: UnixStream,
+    /// Seen by the loop before every delivery. The wake-up alone ends the
+    /// loop only at its next `poll`: stopped from inside `deliver`, the rest
+    /// of the pass would still be delivered.
+    stopped: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -97,6 +105,7 @@ impl ListenerHandle {
 
     fn stop(&mut self) {
         let Some(thread) = self.thread.take() else { return };
+        self.stopped.store(true, Ordering::Release);
         // Closing our end of the pair is the wake-up: the loop polls the other
         // end and sees it hang up.
         let _ = self.wake.shutdown(std::net::Shutdown::Both);
@@ -140,6 +149,8 @@ fn listen_with_deadline(
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
     let (wake, woken) = UnixStream::pair()?;
+    let stopped = Arc::new(AtomicBool::new(false));
+    let seen_stopped = stopped.clone();
 
     let thread = std::thread::Builder::new().name("agent-hooks".into()).spawn(move || {
         Loop {
@@ -148,12 +159,14 @@ fn listen_with_deadline(
             clients: Vec::new(),
             deliver,
             deadline,
+            stopped: seen_stopped,
         }
         .run()
     })?;
     Ok(ListenerHandle {
         socket: socket.to_path_buf(),
         wake,
+        stopped,
         thread: Some(thread),
     })
 }
@@ -172,6 +185,7 @@ struct Loop {
     clients: Vec<Client>,
     deliver: Box<dyn FnMut(HookEvent) + Send>,
     deadline: Duration,
+    stopped: Arc<AtomicBool>,
 }
 
 impl Loop {
@@ -242,7 +256,12 @@ impl Loop {
             loop {
                 match client.stream.read(&mut chunk) {
                     Ok(0) => {
-                        parse(&client.received).into_iter().for_each(&mut self.deliver);
+                        for event in parse(&client.received) {
+                            if self.stopped.load(Ordering::Acquire) {
+                                break;
+                            }
+                            (self.deliver)(event);
+                        }
                         return None;
                     }
                     Ok(read) => client.received.extend_from_slice(&chunk[..read]),
@@ -542,5 +561,45 @@ mod tests {
             .unwrap();
         dropped.recv_timeout(PATIENCE).unwrap();
         assert!(!socket.exists());
+    }
+
+    /// Stopped from inside `deliver`, nothing more is delivered — not even
+    /// what the same pass had already read from another hook.
+    #[test]
+    fn nothing_is_delivered_after_a_stop_from_inside_deliver() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("hooks.sock");
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(None::<ListenerHandle>));
+        let (go, gate) = mpsc::channel::<()>();
+        let (sender, delivered) = mpsc::channel();
+        let mut calls = 0;
+        let handle = listen(&socket, {
+            let slot = slot.clone();
+            move |_| {
+                calls += 1;
+                let _ = sender.send(calls);
+                match calls {
+                    // Held until the next two hooks have finished writing:
+                    // they are then read in one pass.
+                    1 => gate.recv_timeout(PATIENCE).unwrap(),
+                    2 => drop(slot.lock().unwrap().take()),
+                    _ => {}
+                }
+            }
+        })
+        .unwrap();
+        *slot.lock().unwrap() = Some(handle);
+        let send = || {
+            let mut stream = UnixStream::connect(&socket).unwrap();
+            stream.write_all(message("Stop", "").as_bytes()).unwrap();
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            stream
+        };
+        let _first = send();
+        assert_eq!(delivered.recv_timeout(PATIENCE).unwrap(), 1);
+        let _later = [send(), send()];
+        go.send(()).unwrap();
+        assert_eq!(delivered.recv_timeout(PATIENCE).unwrap(), 2);
+        assert!(delivered.recv_timeout(Duration::from_millis(300)).is_err(), "delivered after the stop");
     }
 }

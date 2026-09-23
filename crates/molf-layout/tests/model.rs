@@ -201,8 +201,13 @@ fn keyboard_walks_and_moves_tabs() {
     assert_eq!(ws.selected_tab(w), Some(tabs[3]));
     ws.activate_nth(w, 3).unwrap();
     assert_eq!(ws.selected_tab(w), Some(tabs[2]));
-    ws.activate_nth(w, 9).unwrap();
+    ws.activate_nth(w, 7).unwrap();
     assert_eq!(ws.selected_tab(w), Some(tabs[2]), "past the end does nothing");
+    ws.activate_nth(w, 0).unwrap();
+    assert_eq!(ws.selected_tab(w), Some(tabs[2]), "nor does zero");
+    ws.activate_nth(w, 9).unwrap();
+    assert_eq!(ws.selected_tab(w), Some(tabs[3]), "nine is the last tab");
+    ws.select(tabs[2]).unwrap();
     ws.shift(w, 1).unwrap();
     let order: Vec<TabId> = ws.windows()[0].active().tabs().iter().map(|t| t.id).collect();
     assert_eq!(order, vec![tabs[0], tabs[1], tabs[3], tabs[2]]);

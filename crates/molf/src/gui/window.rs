@@ -250,11 +250,7 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &ws_actions::MoveTabRight, _, cx| this.with_model(cx, |ws, id| drop(ws.shift(id, 1)))))
         .on_action(cx.listener(|this, action: &ws_actions::ActivateTab, _, cx| {
             let n = action.0 as usize;
-            this.with_model(cx, move |ws, id| {
-                // Nine is the last tab, however many there are.
-                let n = if n == 9 { ws.window(id).map_or(9, |w| w.active().tabs().len()) } else { n };
-                let _ = ws.activate_nth(id, n);
-            })
+            this.with_model(cx, move |ws, id| drop(ws.activate_nth(id, n)))
         }))
         .on_action(cx.listener(|this, action: &ws_actions::FocusPane, _, cx| {
             let dir = side(action.dir);

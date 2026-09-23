@@ -17,13 +17,22 @@ use std::{
 /// in the name does the same across processes.
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// The kernel gives up on a chain of links at 40 (`ELOOP`); so do we.
+const MAX_LINKS: usize = 40;
+
 /// Write `bytes` to `path`, creating the directory if it is missing.
 ///
 /// An error means the file on disk is what it was before the call. Nothing
 /// here retries or swallows: "saved" is reported by the caller only after this
 /// returns `Ok` (S10).
+///
+/// The one step whose failure is *not* an error is the fsync of the directory
+/// after the rename: by then every reader sees the new content, and reporting
+/// "not saved" for a file that did change would be the lie S10 forbids in the
+/// other direction. What is lost is only the guarantee across a power cut,
+/// and that is logged.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let target = resolve_symlink(path)?;
+    let target = link_target(path);
     let directory = target
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -47,33 +56,72 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
             .write(true)
             .create_new(true)
             .open(&temporary)?;
+        // The temporary is born with the umask's mode, usually 0644; renamed
+        // over a file somebody made 0600 it would quietly make it readable to
+        // everyone. The existing file's permissions are what the person chose.
+        match fs::metadata(&target) {
+            Ok(existing) => file.set_permissions(existing.permissions())?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temporary, &target)?;
-        File::open(&directory)?.sync_all()
+        fs::rename(&temporary, &target)
     })();
 
-    if result.is_err() {
+    if let Err(error) = result {
         // Best effort: the temporary may not exist, and the error worth
         // reporting is the one that stopped the write.
         let _ = fs::remove_file(&temporary);
+        return Err(error);
     }
-    result
+
+    if let Err(error) = File::open(&directory).and_then(|directory| directory.sync_all()) {
+        eprintln!(
+            "{} is written, but its directory could not be synced: {error}",
+            target.display()
+        );
+    }
+    Ok(())
 }
 
 /// People keep dotfiles in a repository and link them into place. Renaming
 /// over the link would replace it with a plain file and quietly detach the
 /// config from the repository, so the write goes to where the link points.
-fn resolve_symlink(path: &Path) -> io::Result<PathBuf> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => fs::canonicalize(path),
-        _ => Ok(path.to_path_buf()),
+///
+/// Followed by hand rather than with `canonicalize`: a link whose target does
+/// not exist yet — a fresh clone of the dotfiles without that file — is a
+/// place to write to, and `canonicalize` fails on it.
+fn link_target(path: &Path) -> PathBuf {
+    link_chain(path)
+        .pop()
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// `path`, then every link it leads through, ending with the first path that
+/// is not a link (which may not exist). Relative targets are taken against
+/// the directory of the link, as the kernel takes them.
+pub(crate) fn link_chain(path: &Path) -> Vec<PathBuf> {
+    let mut chain = vec![path.to_path_buf()];
+    while chain.len() <= MAX_LINKS {
+        let current = &chain[chain.len() - 1];
+        let Ok(target) = fs::read_link(current) else {
+            break;
+        };
+        let next = match current.parent() {
+            Some(parent) => parent.join(target),
+            None => target,
+        };
+        chain.push(next);
     }
+    chain
 }
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
     use super::*;
 
     #[test]
@@ -97,7 +145,7 @@ mod tests {
         fs::create_dir_all(real.parent().unwrap()).unwrap();
         fs::write(&real, "old").unwrap();
         let link = temp.path().join("settings.json");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
+        symlink(&real, &link).unwrap();
 
         write(&link, b"new").unwrap();
         assert!(
@@ -107,5 +155,39 @@ mod tests {
                 .is_symlink()
         );
         assert_eq!(fs::read_to_string(&real).unwrap(), "new");
+    }
+
+    #[test]
+    fn a_dangling_relative_link_is_written_through() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("config");
+        fs::create_dir_all(&config).unwrap();
+        let link = config.join("settings.json");
+        // Relative to the link's directory, and pointing at nothing yet.
+        symlink("../dotfiles/settings.json", &link).unwrap();
+
+        write(&link, b"first").unwrap();
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("dotfiles").join("settings.json")).unwrap(),
+            "first"
+        );
+    }
+
+    #[test]
+    fn the_permissions_of_the_file_survive_a_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("secret.json");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        write(&path, b"new").unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 }

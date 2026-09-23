@@ -131,6 +131,9 @@ struct Line {
     /// What is wrong with the daemon's own files, as it last said: the
     /// whole set each time.
     problems: Vec<DaemonProblem>,
+    /// Said that the daemon is too old to draw wide characters: once per
+    /// window process, not on every reconnect to the same daemon.
+    told_old_daemon: bool,
 }
 
 /// The model of every window and the GPUI windows that draw it.
@@ -255,7 +258,7 @@ impl Shell {
             Shell {
                 dirs,
                 config: Config { settings, keymap, problems: Vec::new(), _watch: None, writing: None, queued: Vec::new() },
-                line: Line { link, state: LinkState::Connecting, replies: HashMap::new(), next_token: 1, problems: Vec::new() },
+                line: Line { link, state: LinkState::Connecting, replies: HashMap::new(), next_token: 1, problems: Vec::new(), told_old_daemon: false },
                 layout: Layout { model: Workspace::new(), writer: None, write_failed: false, windows: HashMap::new(), drag: None },
                 table: SessionTable::default(),
                 views: HashMap::new(),
@@ -919,6 +922,15 @@ impl Shell {
     }
 
     fn on_connected(&mut self, client: Option<Arc<Client>>, cx: &mut Context<Self>) {
+        // A daemon from before `screen.cells` sends no cell widths, and the
+        // window has no second source of them on purpose: one width table,
+        // the daemon's, is what keeps the cursor and the text in step. Said
+        // rather than acted on — restarting the daemon ends every session's
+        // process and loses its output, which is the person's call.
+        if client.as_ref().is_some_and(|c| !c.can("screen.cells")) && !self.line.told_old_daemon {
+            self.line.told_old_daemon = true;
+            self.notice(t!("daemon-older-than-window"), cx);
+        }
         cx.global_mut::<Connection>().set(client);
         // The seat first (A4): of two window processes started at the same
         // moment, one keeps the windows and the other hands its request over
@@ -1196,13 +1208,21 @@ fn show_notices(cx: &mut App) {
     if notices.is_empty() {
         return;
     }
-    let _ = handle.update(cx, |_, window, cx| {
+    let shown = handle.update(cx, |_, window, cx| {
         use gpui_component::WindowExt as _;
-        for text in notices {
+        for text in notices.iter().cloned() {
             // A problem stays until it is read and dismissed.
             window.push_notification(gpui_component::notification::Notification::error(text).autohide(false), cx);
         }
     });
+    // The window closed in between: the notices wait for the next one,
+    // ahead of any said since.
+    if shown.is_err() {
+        shell.update(cx, |shell, _| {
+            let later = std::mem::replace(&mut shell.notices, notices);
+            shell.notices.extend(later);
+        });
+    }
 }
 
 /// Open a GPUI window for every model window that has none; close the GPUI

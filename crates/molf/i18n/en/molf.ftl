@@ -18,6 +18,7 @@ daemon-state-set-aside = The daemon could not read its saved sessions and starte
 daemon-state-unreadable = The daemon could not read its saved sessions and left the file where it is; nothing is saved until the daemon starts again. { $detail }
 daemon-state-not-written = The daemon could not save its sessions; the file still holds what was saved before. { $detail }
 daemon-problem-unknown = The daemon reports a problem this version of molf does not know.
+daemon-older-than-window = The running daemon is older than this window, so wide characters such as CJK and emoji are drawn one cell wide and the rest of their line shifts. Choose “Quit and stop all sessions” and start molf again to draw them correctly; sessions come back as fresh shells.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
 
 error-failed = That did not work.

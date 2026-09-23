@@ -145,9 +145,6 @@ struct Line {
     /// What is wrong with the daemon's own files, as it last said: the
     /// whole set each time.
     problems: Vec<DaemonProblem>,
-    /// Said that the daemon is too old to draw wide characters: once per
-    /// window process, not on every reconnect to the same daemon.
-    told_old_daemon: bool,
     /// Windows other `molf` asked for (A4) while this connection's list of
     /// sessions was still on its way: honoured once it is in.
     opens_waiting: Vec<(String, Option<PathBuf>)>,
@@ -295,7 +292,6 @@ impl Shell {
                     replies: HashMap::new(),
                     next_token: 1,
                     problems: Vec::new(),
-                    told_old_daemon: false,
                     opens_waiting: Vec::new(),
                 },
                 layout: Layout {
@@ -999,15 +995,6 @@ impl Shell {
     }
 
     fn on_connected(&mut self, client: Option<Arc<Client>>, cx: &mut Context<Self>) {
-        // A daemon from before `screen.cells` sends no cell widths, and the
-        // window has no second source of them on purpose: one width table,
-        // the daemon's, is what keeps the cursor and the text in step. Said
-        // rather than acted on — restarting the daemon ends every session's
-        // process and loses its output, which is the person's call.
-        if client.as_ref().is_some_and(|c| !c.can("screen.cells")) && !self.line.told_old_daemon {
-            self.line.told_old_daemon = true;
-            self.notice(t!("daemon-older-than-window"), cx);
-        }
         cx.global_mut::<Connection>().set(client);
         // The seat first (A4): of two window processes started at the same
         // moment, one keeps the windows and the other hands its request over

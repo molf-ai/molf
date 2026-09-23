@@ -28,8 +28,7 @@ pub struct Span {
     /// The OSC 8 address the run belongs to, which only a client that named
     /// `screen.links` ever sees (T9).
     pub link: Option<String>,
-    /// How the text maps onto columns. Only a client that named
-    /// `screen.cells` ever sees anything but [`Cells::Narrow`].
+    /// How the text maps onto columns.
     pub cells: Cells,
 }
 
@@ -111,9 +110,8 @@ impl Span {
 
 impl Serialize for Span {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // The sixth element only when it says something: an older window
-        // reads five and would refuse a sixth, and it is never sent one — the
-        // tracker narrows spans for a client that did not name `screen.cells`.
+        // The sixth element only when it says something: most spans are
+        // narrow, and five elements are what they always cost.
         let narrow = self.cells == Cells::Narrow;
         let mut tuple = serializer.serialize_tuple(if narrow { 5 } else { 6 })?;
         tuple.serialize_element(&self.text)?;
@@ -146,16 +144,16 @@ impl<'de> Deserialize<'de> for Span {
                 let bg = seq.next_element()?.ok_or_else(|| missing(2))?;
                 let attrs = seq.next_element()?.ok_or_else(|| missing(3))?;
                 let link = seq.next_element()?.ok_or_else(|| missing(4))?;
-                // Absent from an older daemon, which knew no better than one
-                // column per character.
+                // Absent for a narrow span: see `serialize`.
                 let cells = match seq.next_element::<u8>()? {
                     None => Cells::Narrow,
                     Some(code) => Cells::from_code(code).ok_or_else(|| {
                         de::Error::invalid_value(de::Unexpected::Unsigned(code as u64), &"a cell geometry 0..=3")
                     })?,
                 };
-                // Whatever a newer peer appends is not ours to understand.
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                if seq.next_element::<IgnoredAny>()?.is_some() {
+                    return Err(de::Error::invalid_length(7, &self));
+                }
                 Ok(Span { text, fg, bg, attrs, link, cells })
             }
         }

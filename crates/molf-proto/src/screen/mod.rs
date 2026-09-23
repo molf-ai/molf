@@ -96,8 +96,7 @@ impl Cursor {
 }
 
 /// On the wire: `[]` for hidden, otherwise `[col, row, shape, blink]` with the
-/// shape numbered 0 none, 1 block, 2 bar, 3 underline — the form the protocol
-/// has had since before this type existed.
+/// shape numbered 0 none, 1 block, 2 bar, 3 underline.
 impl Serialize for Cursor {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
@@ -127,22 +126,26 @@ impl<'de> Deserialize<'de> for Cursor {
             type Value = Cursor;
 
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a cursor: [] or [col, row, shape?, blink?]")
+                f.write_str("a cursor: [] or [col, row, shape, blink]")
             }
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Cursor, A::Error> {
                 let Some(col) = seq.next_element::<u16>()? else { return Ok(Cursor::Hidden) };
-                let row = seq.next_element::<u16>()?.ok_or_else(|| de::Error::invalid_length(1, &self))?;
-                let shape = match seq.next_element::<u16>()?.unwrap_or(0) {
+                let mut next = |at| seq.next_element::<u16>()?.ok_or_else(|| de::Error::invalid_length(at, &self));
+                let row = next(1)?;
+                let shape = match next(2)? {
+                    0 => None,
                     1 => Some(CursorShape::Block),
                     2 => Some(CursorShape::Bar),
                     3 => Some(CursorShape::Underline),
-                    // A shape from a newer daemon is drawn as the window's
-                    // own: a cursor in the wrong shape beats no picture.
-                    _ => None,
+                    code => {
+                        return Err(de::Error::invalid_value(de::Unexpected::Unsigned(code.into()), &"a shape 0..=3"));
+                    }
                 };
-                let blink = seq.next_element::<u16>()?.unwrap_or(0) != 0;
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                let blink = next(3)? != 0;
+                if seq.next_element::<IgnoredAny>()?.is_some() {
+                    return Err(de::Error::invalid_length(5, &self));
+                }
                 Ok(Cursor::Shown { at: Cell { col, row }, shape, blink })
             }
         }
@@ -195,7 +198,6 @@ pub struct ScreenDelta {
     pub session: SessionId,
     /// Which process drew this. A screen of the shell that was here before a
     /// restart must not be painted over the new one.
-    #[serde(default)]
     pub incarnation: u32,
     /// Increases by one per screen the daemon has produced for this session.
     /// The client echoes it back so the daemon knows what to diff against.

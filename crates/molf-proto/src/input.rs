@@ -81,12 +81,10 @@ pub mod mods {
 pub struct KeyInput {
     /// The key by GPUI's vocabulary: `a`, `enter`, `f5`, `pageup`.
     pub key: String,
-    #[serde(default)]
     pub mods: u8,
     /// What the key would type with the current layout, if anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    #[serde(default)]
     pub action: KeyAction,
 }
 
@@ -115,7 +113,6 @@ pub enum MouseButton {
 pub struct MouseInput {
     pub kind: MouseKind,
     pub button: MouseButton,
-    #[serde(default)]
     pub mods: u8,
     /// Position in pixels inside the grid, plus the cell size the window drew
     /// with: the engine needs both for SGR-pixel reporting.

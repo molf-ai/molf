@@ -1,10 +1,12 @@
 //! The wire protocol between a molf client and the daemon that owns the
 //! sessions.
 //!
-//! Three constraints shaped everything here, and they pull against each other:
-//! the types must be checked by a compiler on both ends, the bytes must be
-//! cheap enough to send to a phone over a cellular link, and a daemon that
-//! outlives an app update must still talk to the new client.
+//! Two constraints shaped everything here, and they pull against each other:
+//! the types must be checked by a compiler on both ends, and the bytes must be
+//! cheap enough to send to a phone over a cellular link. A third — a daemon
+//! that outlives an app update still talking to the new client — is not taken
+//! on in the first version: window and daemon are one build (see
+//! [`PROTOCOL`]).
 //!
 //! ## Why not protobuf
 //!
@@ -28,11 +30,10 @@
 //!
 //! ## Where field names go and where they do not
 //!
-//! Control messages are encoded with their field names, in both encodings.
-//! That is what makes an added field harmless and a daemon older than its
-//! client still useful. Screen updates are the hot path and their shape does
-//! not evolve casually, so they are positional tuples: no field names on the
-//! wire, and a change to them is a change of protocol version.
+//! Control messages are encoded with their field names, in both encodings:
+//! a capture reads as what it is, and an optional field costs nothing when
+//! absent. Screen updates are the hot path, so they are positional tuples: no
+//! field names on the wire.
 
 pub mod error;
 pub mod input;
@@ -50,8 +51,12 @@ pub use screen::*;
 pub use session::*;
 pub use wire::{Encoding, Framed, ProtocolError, Recv};
 
-/// Bumped only when an old peer can no longer make sense of the stream at all.
-/// Everything smaller than that is a capability, see [`CAPABILITIES`].
+/// The first version has no protocol versioning: the window and the daemon
+/// are one build of one binary, and nothing is kept so that a peer of another
+/// build can still read the stream. The number stays in the subprotocol only
+/// because the handshake names one; it is not bumped. A daemon left running
+/// from an older build is stopped by the person ("Quit and stop all
+/// sessions") — nothing here recognises it.
 pub const PROTOCOL: u32 = 1;
 
 /// What this build can do, by name.
@@ -76,12 +81,6 @@ pub const CAPABILITIES: &[&str] = &[
     "screen.scroll",
     // OSC 8 addresses inside spans (T8). Sent only to a client that named it.
     "screen.links",
-    // How a span's text lies on the grid, as the engine measured it (the
-    // sixth element of a span). Without it a window can only count one
-    // column per character, and draws every emoji sequence and every run of
-    // CJK misplaced — but an older window refuses a sixth element outright,
-    // which is worse, so it is sent only to a client that named it.
-    "screen.cells",
 ];
 
 /// The WebSocket subprotocol string carrying version and encoding together.

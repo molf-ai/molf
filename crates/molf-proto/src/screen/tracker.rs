@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::{Cells, Line, Row, Screen, ScreenDelta, Span};
+use super::{Line, Row, Screen, ScreenDelta, Span};
 use crate::session::SessionId;
 
 /// One of these per attachment, not per session: two clients of the same
@@ -17,7 +17,6 @@ pub struct ScreenTracker {
     generation: u64,
     scroll_allowed: bool,
     links_allowed: bool,
-    cells_allowed: bool,
 }
 
 impl ScreenTracker {
@@ -32,13 +31,6 @@ impl ScreenTracker {
     /// Link addresses go only to a client that said it understands them.
     pub fn with_links(mut self, links: bool) -> Self {
         self.links_allowed = links;
-        self
-    }
-
-    /// Cell geometry goes only to a client that named `screen.cells`: an
-    /// older one reads a span as five elements and would refuse a sixth.
-    pub fn with_cells(mut self, cells: bool) -> Self {
-        self.cells_allowed = cells;
         self
     }
 
@@ -104,18 +96,10 @@ impl ScreenTracker {
     /// the copy is made only for a row that goes out, and only for a client
     /// that did not name what the row carries.
     fn narrowed(&self, row: &Line) -> Line {
-        let strip_links = !self.links_allowed && row.iter().any(|s| s.link.is_some());
-        let strip_cells = !self.cells_allowed && row.iter().any(|s| s.cells != Cells::Narrow);
-        if !strip_links && !strip_cells {
+        if self.links_allowed || !row.iter().any(|s| s.link.is_some()) {
             return row.clone();
         }
-        row.iter()
-            .map(|span| Span {
-                link: if strip_links { None } else { span.link.clone() },
-                cells: if strip_cells { Cells::Narrow } else { span.cells },
-                ..span.clone()
-            })
-            .collect()
+        row.iter().map(|span| Span { link: None, ..span.clone() }).collect()
     }
 }
 
@@ -177,7 +161,7 @@ fn best_scroll(known: &[Line], new: &[Line]) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::screen::{ScreenReplica, testing::screen};
+    use crate::screen::{Cells, ScreenReplica, testing::screen};
 
     fn delta(tracker: &mut ScreenTracker, lines: &[&str]) -> Option<ScreenDelta> {
         tracker.delta(SessionId(1), 1, &Arc::new(screen(lines)))
@@ -262,15 +246,13 @@ mod tests {
     }
 
     #[test]
-    fn geometry_goes_only_to_a_client_that_named_it() {
+    fn geometry_goes_to_every_client_and_costs_no_copy() {
         let mut picture = screen(&["x"]);
         picture.rows[0] = Arc::from(vec![Span { text: "日本".into(), cells: Cells::Wide, ..Span::default() }]);
         let picture = Arc::new(picture);
-        let old = ScreenTracker::new(true).delta(SessionId(1), 1, &picture).unwrap();
-        assert_eq!(old.rows[0].1[0].cells, Cells::Narrow, "an older window gets the five-element span");
-        let new = ScreenTracker::new(true).with_cells(true).delta(SessionId(1), 1, &picture).unwrap();
-        assert_eq!(new.rows[0].1[0].cells, Cells::Wide);
-        assert!(Arc::ptr_eq(&new.rows[0].1, &picture.rows[0]), "nothing to strip, nothing copied");
+        let sent = ScreenTracker::new(true).delta(SessionId(1), 1, &picture).unwrap();
+        assert_eq!(sent.rows[0].1[0].cells, Cells::Wide);
+        assert!(Arc::ptr_eq(&sent.rows[0].1, &picture.rows[0]), "nothing to strip, nothing copied");
     }
 
     /// Timing, not a check (A6, item 9 of the review): run with

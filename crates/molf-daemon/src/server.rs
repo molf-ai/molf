@@ -87,7 +87,6 @@ impl Attachment {
 struct Understands {
     scroll: bool,
     links: bool,
-    cells: bool,
 }
 
 struct Connection {
@@ -266,11 +265,7 @@ impl Connection {
             ClientMessage::Unknown => {}
             ClientMessage::Hello(hello) => {
                 let named = |capability: &str| hello.capabilities.iter().any(|c| c == capability);
-                self.understands = Understands {
-                    scroll: named("screen.scroll"),
-                    links: named("screen.links"),
-                    cells: named("screen.cells"),
-                };
+                self.understands = Understands { scroll: named("screen.scroll"), links: named("screen.links") };
             }
             ClientMessage::Input { input } => self.input(input),
             ClientMessage::Request(request) => {
@@ -514,9 +509,7 @@ impl Connection {
         // The screen, its generation and its incarnation are one reading: a
         // publish between separate reads would mark as seen a screen the
         // client never got.
-        let mut tracker = ScreenTracker::new(self.understands.scroll)
-            .with_links(self.understands.links)
-            .with_cells(self.understands.cells);
+        let mut tracker = ScreenTracker::new(self.understands.scroll).with_links(self.understands.links);
         let published = entry.published();
         let delta = tracker
             .delta(session, published.incarnation, &published.screen)

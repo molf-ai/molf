@@ -16,5 +16,24 @@
     // The first prompt of an agent run names a session that has no name of
     // yours.
     "names_from_prompt": true
+  },
+  "voice": {
+    // Which speech service turns a dictated recording into text. Only
+    // "gemini" so far. The microphone itself is the window's: settings.json.
+    "provider": "gemini",
+    // "smart" drops fillers and self-corrections and formats numbers and
+    // dates; "verbatim" keeps every word as it was said.
+    "mode": "smart",
+    // BCP-47 tags of the languages you speak, e.g. ["ru-RU", "en-US"], as a
+    // hint to the recogniser; empty detects the language by itself.
+    "languages": [],
+    // Words the recogniser should expect: names, tools, jargon. A hundred
+    // or so; a thousand at most.
+    "vocabulary": [],
+    "gemini": {
+      // null reads GEMINI_API_KEY from the daemon's environment instead.
+      "api_key": null,
+      "model": "gemini-3.5-transcribe"
+    }
   }
 }

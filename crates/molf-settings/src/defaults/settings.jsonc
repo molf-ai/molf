@@ -36,5 +36,15 @@
     // When to notify: an agent is "waiting" for an answer, has "done" its
     // turn (which includes waiting), or "never".
     "notify": "done"
+  },
+  "voice": {
+    // The program that records the microphone for dictation, with its
+    // arguments. It must write raw PCM to stdout — signed 16-bit
+    // little-endian, mono, 16 kHz — until it is terminated. Any recorder
+    // that can does: this one is PipeWire's;
+    // "arecord -q -f S16_LE -c 1 -r 16000 -t raw" is ALSA's;
+    // "sox -q -d -t raw -r 16000 -c 1 -b 16 -e signed-integer -" is sox.
+    // The speech service and its key are the daemon's: daemon.json.
+    "record": ["pw-record", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"]
   }
 }

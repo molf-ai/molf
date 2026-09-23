@@ -44,6 +44,7 @@ use super::{
     look::{self, TerminalLook},
     table::{Attention, SessionTable},
     terminal::{TerminalEvent, TerminalView},
+    voice,
     window::WindowView,
 };
 use crate::t;
@@ -188,10 +189,19 @@ pub struct Shell {
     layout: Layout,
     table: SessionTable,
     views: HashMap<SessionId, (Entity<TerminalView>, Subscription)>,
-    /// Problems to say, waiting for a window to say them in.
-    notices: Vec<String>,
+    /// What to say, waiting for a window to say it in.
+    notices: Vec<Notice>,
     launch: Launch,
+    /// The one dictation there can be (V1); its methods are in `voice`.
+    pub(super) voice: voice::Voice,
     quitting: bool,
+}
+
+/// Something said in a window: a problem stays until dismissed, news goes
+/// by itself.
+enum Notice {
+    Problem(String),
+    Info(String),
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -310,6 +320,7 @@ impl Shell {
                 views: HashMap::new(),
                 notices: Vec::new(),
                 launch,
+                voice: voice::Voice::default(),
                 quitting: false,
             }
         });
@@ -947,9 +958,20 @@ impl Shell {
 
     /// A problem, said in the active window; kept until there is one.
     pub fn notice(&mut self, text: String, cx: &mut Context<Self>) {
-        self.notices.push(text);
+        self.notices.push(Notice::Problem(text));
         // Outside the shell's update: showing it updates a window.
         cx.defer(show_notices);
+    }
+
+    /// News that needs no answer, said in the active window and gone by
+    /// itself.
+    pub fn inform(&mut self, text: String, cx: &mut Context<Self>) {
+        self.notices.push(Notice::Info(text));
+        cx.defer(show_notices);
+    }
+
+    pub fn active_window(&self) -> WindowId {
+        self.layout.model.active_window()
     }
 
     /// The window process ends: the layout is written down, the daemon and
@@ -1335,10 +1357,14 @@ fn show_notices(cx: &mut App) {
         return;
     }
     let shown = handle.update(cx, |_, window, cx| {
-        use gpui_component::WindowExt as _;
-        for text in notices.iter().cloned() {
-            // A problem stays until it is read and dismissed.
-            window.push_notification(gpui_component::notification::Notification::error(text).autohide(false), cx);
+        use gpui_component::{WindowExt as _, notification::Notification};
+        for notice in &notices {
+            let note = match notice {
+                // A problem stays until it is read and dismissed.
+                Notice::Problem(text) => Notification::error(text.clone()).autohide(false),
+                Notice::Info(text) => Notification::info(text.clone()),
+            };
+            window.push_notification(note, cx);
         }
     });
     // The window closed in between: the notices wait for the next one,

@@ -40,10 +40,10 @@ use super::{
     element::{Geometry, RowCache, Snapshot, TerminalElement},
     keys,
 };
-use molf_keymap::actions::terminal::*;
+use molf_keymap::actions::{terminal::*, voice as voice_actions};
 
 use crate::{
-    gui::{connection, control::control, look::TerminalLook},
+    gui::{connection, control::control, look::TerminalLook, shell, voice},
     t,
 };
 
@@ -218,6 +218,12 @@ impl TerminalView {
 
     fn client(&self, cx: &App) -> Option<Arc<Client>> {
         connection::client(cx)
+    }
+
+    /// The session and the process behind this view right now: what a
+    /// result that took its time checks before landing (V2).
+    pub fn address(&self) -> (SessionId, u32) {
+        (self.session, self.info.incarnation)
     }
 
     fn running(&self) -> bool {
@@ -513,7 +519,8 @@ impl TerminalView {
     /// `terminal.confirm_multiline_paste` it asks first (T5). The address is
     /// taken now: switching tabs while the question is open does not
     /// redirect it, and a shell that was replaced meanwhile refuses it.
-    fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// Dictated text comes in this way too (V4).
+    pub(in crate::gui) fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if text.is_empty() || !self.running() {
             return;
         }
@@ -547,6 +554,24 @@ impl TerminalView {
         }
         self.send(InputEvent::Paste { data: text.into_bytes() }, cx);
         cx.emit(TerminalEvent::Typed);
+    }
+
+    /// `voice::Dictate` (V1). A stop is a stop from whichever terminal it is
+    /// pressed in; a start needs a process here to type into.
+    fn on_dictate(&mut self, _: &voice_actions::Dictate, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.running().then(|| voice::Target {
+            session: self.session,
+            incarnation: self.info.incarnation,
+            view: cx.weak_entity(),
+        });
+        shell::later(cx, move |shell, cx| match target {
+            Some(target) => shell.toggle_dictation(target, cx),
+            None => shell.stop_dictation(cx),
+        });
+    }
+
+    fn on_cancel_dictation(&mut self, _: &voice_actions::Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        shell::later(cx, |shell, cx| shell.cancel_dictation(cx));
     }
 
     fn primary_from_selection(&self, cx: &mut Context<Self>) {
@@ -1140,6 +1165,8 @@ impl Render for TerminalView {
                     .on_action(cx.listener(Self::on_scroll_page_down))
                     .on_action(cx.listener(Self::on_scroll_to_top))
                     .on_action(cx.listener(Self::on_scroll_to_bottom))
+                    .on_action(cx.listener(Self::on_dictate))
+                    .on_action(cx.listener(Self::on_cancel_dictation))
                     .child(element)
                     .when_some(target, |el, url| {
                         el.child(

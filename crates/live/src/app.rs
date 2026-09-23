@@ -36,6 +36,9 @@ pub struct Options {
     pub path_prepend: Option<PathBuf>,
     /// More environment for the window and what it starts.
     pub env: Vec<(String, String)>,
+    /// `settings.json` before the first start: what the window reads on the
+    /// way up rather than as a change.
+    pub settings: Option<String>,
     /// Environment naming a directory the fixture creates under the test's
     /// root, such as the stand-in agent's gates: the root does not exist
     /// before the launch, and a directory elsewhere would outlive the test.
@@ -100,6 +103,9 @@ impl App {
         // every screen a test reads.
         std::fs::write(dirs.daemon_file(), r#"{ "terminal": { "shell": "/bin/sh" } }"#)
             .expect("the config directory was just created");
+        if let Some(settings) = &options.settings {
+            std::fs::write(dirs.settings_file(), settings).expect("the config directory was just created");
+        }
 
         let provider = env.provider();
         App {

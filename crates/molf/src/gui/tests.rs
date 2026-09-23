@@ -158,8 +158,17 @@ fn start_with(cx: &mut TestAppContext, sessions: u64, daemon: Daemon) -> AnyWind
 
 /// The window process started against `daemon`, run until it settles.
 fn launch(cx: &mut TestAppContext, daemon: Daemon) {
+    launch_with_settings(cx, daemon, None);
+}
+
+/// [`launch`] with a `settings.json` in place before the start.
+fn launch_with_settings(cx: &mut TestAppContext, daemon: Daemon, settings: Option<&str>) {
     let temp = tempfile::tempdir().unwrap();
     let dirs = molf_platform::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
+    if let Some(settings) = settings {
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        std::fs::write(dirs.settings_file(), settings).unwrap();
+    }
     cx.update(|cx| {
         cx.set_global(TestDirs { _dir: temp });
         gpui_component::init(cx);
@@ -967,4 +976,40 @@ fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("alt-1");
     cx.run_until_parked();
     assert_eq!(marked(&daemon), 1, "seen once is seen");
+}
+
+/// V1–V2: the key opens the microphone for the terminal it is pressed in,
+/// and there is one recording for the whole window process: cancelled from
+/// another terminal, it is gone. Stopping is not tested here — it sends the
+/// recording to the service from a thread of its own, which the test
+/// scheduler cannot follow (TS2); the live layer does that end to end.
+#[gpui::test]
+fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &mut TestAppContext) {
+    let settings = r#"{ "voice": { "record": ["sh", "-c", "exec sleep 100"] } }"#;
+    launch_with_settings(cx, Daemon::default(), Some(settings));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let window = shell.model().windows()[0].id;
+            shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
+        })
+    });
+    cx.run_until_parked();
+    let window = cx.windows()[0];
+    let dictation = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell::shell(cx).read(cx).dictation().map(|d| (d.phase, d.target.session)))
+    };
+
+    cx.simulate_keystrokes(window, "alt-1");
+    cx.simulate_keystrokes(window, "ctrl-q");
+    cx.run_until_parked();
+    assert_eq!(dictation(cx), Some((super::voice::Phase::Recording, molf_proto::SessionId(1))));
+
+    cx.simulate_keystrokes(window, "alt-2");
+    cx.run_until_parked();
+    assert_eq!(dictation(cx).map(|d| d.1), Some(molf_proto::SessionId(1)), "the target does not follow the focus");
+    window
+        .update(cx, |_, window, cx| window.dispatch_action(Box::new(molf_keymap::actions::voice::Cancel), cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(dictation(cx), None);
 }

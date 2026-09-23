@@ -83,6 +83,7 @@ fn to_config(settings: &DaemonSettings) -> Config {
         shell_integration: settings.terminal.shell_integration,
         names_from_prompt: settings.sessions.names_from_prompt,
         idle_exit: Duration::from_secs(settings.idle_exit_seconds),
+        voice: settings.voice.clone(),
     }
 }
 

@@ -57,10 +57,30 @@ pub enum RefusedReason {
     Other,
 }
 
+/// Why `Transcribe` gave no text (V6). Typed, so the window picks its own
+/// words; the messages inside are the transport's and the service's, quoted
+/// as details — they are not ours to translate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum VoiceFailure {
+    /// Neither `voice.gemini.api_key` in daemon.json nor the daemon's
+    /// environment names a key.
+    NoApiKey,
+    /// More audio than one request carries.
+    TooLong,
+    /// The request could not be sent or the reply not read.
+    Transport { message: String },
+    /// The service answered with a refusal: its HTTP status and its words.
+    Refused { status: u16, message: String },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ErrorDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<RefusedReason>,
+    /// For `failed` from `Transcribe`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<VoiceFailure>,
     /// For `stale` and `stale_incarnation`: the incarnation or the history
     /// revision the caller believed, and the one that is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,6 +130,18 @@ impl CallError {
 
     pub fn failed(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::Failed).with_message(message)
+    }
+
+    pub fn voice(failure: VoiceFailure) -> Self {
+        Self {
+            code: ErrorCode::Failed,
+            details: Some(ErrorDetails { voice: Some(failure), ..Default::default() }),
+            message: None,
+        }
+    }
+
+    pub fn voice_failure(&self) -> Option<&VoiceFailure> {
+        self.details.as_ref().and_then(|d| d.voice.as_ref())
     }
 
     pub fn reason(&self) -> Option<RefusedReason> {

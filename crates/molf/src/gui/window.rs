@@ -24,6 +24,7 @@ use super::{
     control::control_with_id,
     sessions::SessionList,
     shell::{self, Dragged, LinkState, Shell, ShellEvent},
+    voice::Phase,
 };
 use crate::t;
 
@@ -879,6 +880,24 @@ impl WindowView {
                 .text_color(theme.muted_foreground)
                 .child(SharedString::from(t!("window-badge", n = n)))
         });
+        // Dictation is shown in every window: the recording follows nobody's
+        // focus, and the person must see that the microphone is open (V5).
+        let dictation = shell.dictation().map(|dictation| match dictation.phase {
+            Phase::Recording => Button::new("dictation")
+                .label(SharedString::from(t!("voice-recording")))
+                .danger()
+                .xsmall()
+                .tooltip(t!("voice-stop"))
+                .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.stop_dictation(cx)))
+                .into_any_element(),
+            Phase::Transcribing => div()
+                .flex_none()
+                .px(px(6.))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(SharedString::from(t!("voice-transcribing")))
+                .into_any_element(),
+        });
         // A window with one terminal puts it back where it came from (W22).
         let reattach = model.reattach_target(self.id).map(|_| {
             Button::new("reattach")
@@ -903,6 +922,7 @@ impl WindowView {
             .children(window_badge)
             .child(div().flex_1())
             .children(reattach)
+            .children(dictation)
             .children(badge)
             .child(menu)
             .children(last)

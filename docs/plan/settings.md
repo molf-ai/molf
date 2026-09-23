@@ -42,7 +42,9 @@
     "bell": "visual", "confirm_multiline_paste": true, "primary_selection": true
   },
   "sidebar": { "side": "left" },
-  "agent": { "notify": "done" }
+  "agent": { "notify": "done" },
+  "voice": { "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
+             "record": ["pw-record", "…"], "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } }
 }
 ```
 
@@ -59,7 +61,8 @@
 
 Форма и числа — допущения; значение каждого ключа описано там, где он
 действует ([terminal.md](terminal.md#настройки-терминала),
-[sessions.md](sessions.md), [windowing.md](windowing.md#окна)).
+[sessions.md](sessions.md), [windowing.md](windowing.md#окна),
+[voice.md](voice.md#настройки)).
 
 ## Клавиши
 
@@ -90,6 +93,7 @@
 | `workspace` | из [windowing.md](windowing.md#клавиатура), плюс `CommandPalette`, `SwitchSession`, `NewWindow` |
 | `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `LeaveList` |
 | `terminal` | `SendKeystroke`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom` |
+| `voice` | `Dictate`, `Cancel` ([voice.md](voice.md)) |
 | `appearance` | `SelectTheme { name }`, `SelectModeSystem`, `SelectModeLight`, `SelectModeDark` |
 | `settings`, `keymap`, `daemon` | `OpenFile` |
 

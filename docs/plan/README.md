@@ -64,6 +64,7 @@
 | [windowing.md](windowing.md) | модель раскладки, вкладки, сплиты, окна, drag, клавиатура, `windows.json` |
 | [sessions.md](sessions.md) | список сессий, имена, агенты, уведомления |
 | [settings.md](settings.md) | файлы настроек, клавиши, палитра, переключатель, темы |
+| [voice.md](voice.md) | голосовой ввод: клавиша, запись, Gemini, куда идёт текст |
 | [testing.md](testing.md) | три слоя проверок, раннер, гейт каталога |
 
 Журнал решений — [`docs/decisions.md`](../decisions.md).

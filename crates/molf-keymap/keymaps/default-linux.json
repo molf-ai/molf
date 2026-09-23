@@ -54,7 +54,12 @@
       "bindings": {
         "ctrl-shift-c": "terminal::Copy",
         "ctrl-shift-v": "terminal::Paste",
-        "ctrl-shift-f": "terminal::Find"
+        "ctrl-shift-f": "terminal::Find",
+        // Dictation: one press records, the next one stops and inserts the
+        // text. M for microphone; the keys dictation tools use elsewhere —
+        // ctrl-alt-v in VS Code, ctrl-shift-space in others — are outside
+        // the zone or taken by the session switcher.
+        "ctrl-shift-m": "voice::Dictate"
       }
     },
     {

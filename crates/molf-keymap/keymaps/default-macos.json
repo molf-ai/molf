@@ -51,7 +51,9 @@
       "bindings": {
         "cmd-c": "terminal::Copy",
         "cmd-v": "terminal::Paste",
-        "cmd-f": "terminal::Find"
+        "cmd-f": "terminal::Find",
+        // Dictation, as on Linux: M for microphone.
+        "cmd-shift-m": "voice::Dictate"
       }
     },
     {

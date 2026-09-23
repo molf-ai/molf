@@ -324,6 +324,14 @@ commands! {
         ScrollToBottom () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-to-bottom";
     }
 
+    voice {
+        /// Start recording the microphone into this terminal; pressed again,
+        /// stop and turn the recording into text there (V1).
+        Dictate () in "Terminal" needs [Terminal] => "cmd-voice-dictate";
+        /// Throw the recording away, or the text if it is already on its way.
+        Cancel () in "Terminal" needs [Terminal] => "cmd-voice-cancel";
+    }
+
     appearance {
         /// The palette lists one entry per built-in theme; the window knows them.
         SelectTheme { name: String } => "cmd-appearance-select-theme";

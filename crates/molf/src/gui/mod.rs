@@ -13,6 +13,7 @@ mod shell;
 mod switcher;
 mod table;
 mod terminal;
+mod voice;
 mod window;
 
 #[cfg(test)]

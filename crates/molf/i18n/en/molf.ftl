@@ -108,6 +108,9 @@ cmd-terminal-scroll-page-down = Scroll page down
 cmd-terminal-scroll-to-top = Scroll to top
 cmd-terminal-scroll-to-bottom = Scroll to bottom
 
+cmd-voice-dictate = Start or stop dictation
+cmd-voice-cancel = Cancel dictation
+
 cmd-appearance-select-theme = Theme: { $name }
 cmd-appearance-select-mode-system = Appearance: follow the system
 cmd-appearance-select-mode-light = Appearance: light
@@ -145,6 +148,17 @@ settings-not-saved-conflict = settings.json changed on disk at the same moment, 
 settings-not-saved-broken = settings.json was not changed: it has an error of its own. Fix that first; it is listed under the problems.
 settings-not-saved-not-an-object = settings.json was not changed: “{ $key }” holds something other than a section.
 settings-not-saved-io = settings.json was not changed: { $detail }
+voice-recording = Recording…
+voice-transcribing = Transcribing…
+voice-stop = Stop recording and put the text into the terminal
+voice-no-api-key = Dictation needs an API key: set “voice.gemini.api_key” in settings.json, or GEMINI_API_KEY in the environment.
+voice-recorder-failed = The recorder could not be started: { $detail }
+voice-recorder-exited = The recorder stopped on its own: { $detail }
+voice-too-long = The recording is too long to send. Ten minutes is the most.
+voice-failed = The speech could not be sent for recognition: { $detail }
+voice-refused = The speech service refused ({ $status }): { $detail }
+voice-nothing-heard = Nothing was recognised.
+voice-terminal-gone = The terminal the dictation was for is gone. The text is in the clipboard.
 palette-placeholder = Type a command
 palette-empty = No command matches.
 palette-no-terminal = There is no terminal here.

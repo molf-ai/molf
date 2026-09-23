@@ -364,7 +364,7 @@ impl Node {
                     return Err(Invalid::SameAxisAsParent(s.id));
                 }
                 let sum: f32 = s.children.iter().map(|c| c.ratio).sum();
-                if (sum - 1.0).abs() > SLACK || s.children.iter().any(|c| !(c.ratio > 0.0)) {
+                if (sum - 1.0).abs() > SLACK || s.children.iter().any(|c| c.ratio.is_nan() || c.ratio <= 0.0) {
                     return Err(Invalid::Shares { split: s.id, shares: s.children.iter().map(|c| c.ratio).collect() });
                 }
                 s.children.iter().try_for_each(|c| c.node.check(Some(s.axis), false, ids))

@@ -30,6 +30,7 @@ use crate::{hub::Hub, launch::Launcher};
 /// another daemon already holds the lock.
 pub fn run(dirs: Dirs) -> std::io::Result<()> {
     lifecycle::daemonise(&dirs)?;
+    abort_on_panic();
     // The lock decides which of several daemons started at the same moment
     // gets to be the daemon. Every loser must leave before touching the
     // socket file: unlinking a socket the winner just bound is how you end up
@@ -58,6 +59,23 @@ pub fn run_in_process(dirs: Dirs) -> std::io::Result<Arc<Hub>> {
     let serving = hub.clone();
     std::thread::spawn(move || server::serve(listener, serving));
     Ok(hub)
+}
+
+/// A panic anywhere ends the daemon. Unwinding would leave a poisoned lock
+/// behind — every later call on it panics in turn — or a dead helper thread
+/// such as the clock, and the result is a daemon that accepts connections
+/// and serves none of them. Dying is the recovery that is designed: the next
+/// window starts a new daemon, which brings every session back (DM13).
+///
+/// A hook rather than `panic = "abort"` in the profile: the window shares the
+/// binary, and there a panic in one view need not take everything down.
+fn abort_on_panic() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        // The message and the place go to the daemon's log first.
+        report(info);
+        std::process::abort();
+    }));
 }
 
 fn assemble(dirs: Dirs) -> Arc<Hub> {

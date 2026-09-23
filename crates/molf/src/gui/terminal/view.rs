@@ -123,9 +123,9 @@ pub struct TerminalView {
     thumb_grab: Option<f32>,
     search: Option<Search>,
     matches: Option<Matches>,
-    /// The rows as text, for the accessibility tree (TS5): rebuilt per screen,
-    /// not per frame.
-    spoken: SharedString,
+    /// The rows as text runs of the accessibility tree (TS5): built per
+    /// screen, and only copied into the tree that GPUI rebuilds each frame.
+    spoken: Rc<[gpui::accesskit::Node]>,
     /// The pane's frame flashes for a moment on a bell (T10).
     flash: bool,
     /// Whether this terminal has the keyboard, as its focus events said.
@@ -167,6 +167,23 @@ fn take_whole(debt: &mut f32, travel: f32) -> i32 {
     whole as i32
 }
 
+/// One row of the screen as an accessibility text run. A row that ends a
+/// line carries the line break, counted as one character (AccessKit's rule
+/// for a hard break). The lengths are what AccessKit indexes by; word starts
+/// are left out — optional, and a `u8` each, which a row wider than 255
+/// columns would overflow.
+fn text_run(text: &str, line_break: bool) -> gpui::accesskit::Node {
+    let mut run = gpui::accesskit::Node::new(gpui::Role::TextRun);
+    let mut value = String::with_capacity(text.len() + 1);
+    value.push_str(text);
+    if line_break {
+        value.push('\n');
+    }
+    run.set_character_lengths(value.chars().map(|c| c.len_utf8() as u8).collect::<Vec<_>>());
+    run.set_value(value);
+    run
+}
+
 impl TerminalView {
     pub fn new(info: SessionInfo, look: TerminalLook, cx: &mut Context<Self>) -> Self {
         Self {
@@ -191,7 +208,7 @@ impl TerminalView {
             thumb_grab: None,
             search: None,
             matches: None,
-            spoken: SharedString::default(),
+            spoken: Rc::new([]),
             flash: false,
             has_focus: false,
             focus_events: None,
@@ -294,9 +311,8 @@ impl TerminalView {
 
     fn screen_changed(&mut self) {
         self.screen += 1;
-        let spoken: Vec<String> =
-            self.replica.screen.rows.iter().map(|row| grid::text(row).trim_end().to_string()).collect();
-        self.spoken = SharedString::from(spoken.join("\n"));
+        let rows = &self.replica.screen.rows;
+        self.spoken = rows.iter().enumerate().map(|(i, row)| text_run(grid::text(row).trim_end(), i + 1 < rows.len())).collect();
     }
 
     pub fn connection_changed(&mut self, connected: bool, cx: &mut Context<Self>) {
@@ -1024,13 +1040,39 @@ impl Render for TerminalView {
             .when(history_lost, |el| {
                 // Said, not hidden: what was on this screen went with the
                 // daemon that held it (DM13).
-                el.child(div().px(px(8.)).py(px(2.)).text_xs().text_color(muted).child(SharedString::from(t!("session-history-lost"))))
+                // A label of its own: plain text is not in the
+                // accessibility tree, and this is news a person must hear.
+                // A label's accessible name is its value, not its label.
+                let said = SharedString::from(t!("session-history-lost"));
+                el.child(
+                    div()
+                        .id("history-lost")
+                        .role(gpui::Role::Label)
+                        .aria_value(said.clone())
+                        .px(px(8.))
+                        .py(px(2.))
+                        .text_xs()
+                        .text_color(muted)
+                        .child(said),
+                )
             })
             .child(
                 control(gpui::Role::Terminal, t!("terminal-screen"))
                     .key_context("Terminal")
                     .track_focus(&self.focus)
-                    .aria_value(self.spoken.clone())
+                    // Text runs, not a value: AccessKit's AT-SPI adapter
+                    // gives a string value only to a label, and reads the
+                    // text of a terminal from its runs alone — which is what
+                    // a screen reader asks for.
+                    .a11y_synthetic_children({
+                        let runs = self.spoken.clone();
+                        move |builder| {
+                            for (row, run) in runs.iter().enumerate() {
+                                let id = builder.synthetic_node_id(row);
+                                builder.push_child(id, run.clone());
+                            }
+                        }
+                    })
                     .relative()
                     .flex_1()
                     .min_h_0()
@@ -1157,6 +1199,17 @@ impl Render for TerminalView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_becomes_a_text_run_measured_in_characters() {
+        let run = text_run("ok é", true);
+        assert_eq!(run.role(), gpui::Role::TextRun);
+        assert_eq!(run.value(), Some("ok é\n"));
+        assert_eq!(run.character_lengths(), [1, 1, 1, 2, 1]);
+        let last = text_run("", false);
+        assert_eq!(last.value(), Some(""));
+        assert!(last.character_lengths().is_empty());
+    }
 
     /// A trackpad reports a row in slivers, and a sideways swipe reports no
     /// rows at all: the slivers add up, and nothing is nothing — it used to

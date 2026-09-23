@@ -502,7 +502,7 @@ impl WindowView {
             .children(group.tabs().iter().enumerate().map(|(i, tab)| {
                 let selected = group.selected_index() == i;
                 let tab_id = tab.id;
-                let session = tab.session().and_then(|s| shell.read(cx).session(molf_proto::SessionId(s.0)));
+                let session = tab.session().and_then(|s| shell.read(cx).session(shell::wire_id(s)));
                 let label: SharedString = match tab.content {
                     Content::SessionList => t!("sessions-title").into(),
                     Content::Session(_) => session.map(|s| s.name.clone()).unwrap_or_default().into(),

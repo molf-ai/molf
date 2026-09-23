@@ -934,7 +934,7 @@ impl Shell {
     /// No file — one window with one terminal where `molf` was started.
     fn restore(&mut self, cx: &mut Context<Self>) {
         self.restored = true;
-        let alive: HashSet<u64> = self.sessions.iter().map(|s| s.id.0).collect();
+        let alive: HashSet<SessionId> = self.sessions.iter().map(|s| s.id).collect();
         let saved = match molf_model::persist::load::<WindowsState>(&self.dirs.windows_state_file()) {
             Loaded::Ok(state) => Some(state.layout),
             Loaded::Absent => None,
@@ -949,7 +949,7 @@ impl Shell {
         // it, and set aside above like any other unusable file.
         let fresh = match saved {
             Some(layout) => {
-                self.model = layout.restore(|s| alive.contains(&s.0));
+                self.model = layout.restore(|s| alive.contains(&wire_id(s)));
                 false
             }
             None => true,
@@ -1009,14 +1009,14 @@ impl Shell {
     /// no longer has lose their tabs; a new run means new processes, which the
     /// views learn from the incarnations in the snapshot (PR7).
     fn reconcile_after_reconnect(&mut self, cx: &mut Context<Self>) {
-        let alive: HashSet<u64> = self.sessions.iter().map(|s| s.id.0).collect();
-        let gone: Vec<molf_layout::SessionId> = self.model.sessions().into_iter().filter(|s| !alive.contains(&s.0)).collect();
+        let alive: HashSet<SessionId> = self.sessions.iter().map(|s| s.id).collect();
+        let gone: Vec<molf_layout::SessionId> = self.model.sessions().into_iter().filter(|s| !alive.contains(&wire_id(*s))).collect();
         self.apply(cx, |ws| {
             for session in gone {
                 ws.remove_session(session);
             }
         });
-        self.views.retain(|id, _| alive.contains(&id.0));
+        self.views.retain(|id, _| alive.contains(id));
         let look = self.look(cx);
         for (id, view) in &self.views {
             let info = self.sessions.iter().find(|s| s.id == *id).cloned();
@@ -1180,8 +1180,8 @@ pub fn reconcile(cx: &mut App) {
     // its first frame (DM8).
     let hidden: Vec<Entity<TerminalView>> = {
         let s = shell.read(cx);
-        let shown: HashSet<u64> = s.model.sessions().iter().map(|id| id.0).collect();
-        s.views.iter().filter(|(id, _)| !shown.contains(&id.0)).map(|(_, view)| view.clone()).collect()
+        let shown: HashSet<SessionId> = s.model.sessions().into_iter().map(wire_id).collect();
+        s.views.iter().filter(|(id, _)| !shown.contains(*id)).map(|(_, view)| view.clone()).collect()
     };
     for view in hidden {
         view.update(cx, |view, cx| view.detach(cx));

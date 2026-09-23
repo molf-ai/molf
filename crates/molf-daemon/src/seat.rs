@@ -5,7 +5,7 @@
 //! caller, and replies are returned rather than sent, so the rules are
 //! testable without a socket.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use molf_proto::{CallError, CallResult, ErrorCode, RefusedReason};
 
@@ -20,10 +20,16 @@ pub struct Pending {
 pub struct Seat {
     gui: Option<u64>,
     pending: HashMap<String, Pending>,
-    /// Requests the GUI has already honoured in this run: a repeat is
-    /// answered, not opened twice.
-    opened: Vec<String>,
+    /// Requests the GUI has recently honoured: a repeat is answered, not
+    /// opened twice. The newest [`OPENED_KEPT`], not every one of the run.
+    opened: VecDeque<String>,
 }
+
+/// How many honoured requests are remembered. A repeat is a retry of a
+/// request whose answer was lost, sent right after it — not one from
+/// hundreds of windows ago — and a daemon that runs for months must not
+/// keep a name for every window it ever opened.
+const OPENED_KEPT: usize = 32;
 
 /// What to do with an `OpenWindow`.
 #[derive(Debug)]
@@ -69,8 +75,12 @@ impl Seat {
 
     /// The GUI says the window exists. Returns whom to tell.
     pub fn opened(&mut self, request_id: &str) -> Option<Pending> {
-        self.opened.push(request_id.to_string());
-        self.pending.remove(request_id)
+        let pending = self.pending.remove(request_id)?;
+        if self.opened.len() == OPENED_KEPT {
+            self.opened.pop_front();
+        }
+        self.opened.push_back(request_id.to_string());
+        Some(pending)
     }
 
     /// `client` is gone. Returns the requests that will now never be
@@ -141,5 +151,18 @@ mod tests {
         assert_eq!(busy.reason(), Some(RefusedReason::Busy));
         assert!(seat.opened("r").is_some());
         assert!(matches!(ask(&mut seat), Open::Answer(CallResult::Ok)));
+    }
+
+    #[test]
+    fn only_the_newest_honoured_requests_are_remembered() {
+        let mut seat = Seat::default();
+        seat.register(GUI, |_| true).unwrap();
+        for n in 0..OPENED_KEPT + 10 {
+            seat.open(n.to_string(), Pending { requester: ASKER, reply_id: 1 }, |_| true);
+            seat.opened(&n.to_string());
+        }
+        assert_eq!(seat.opened.len(), OPENED_KEPT);
+        assert_eq!(seat.opened("unasked"), None);
+        assert_eq!(seat.opened.len(), OPENED_KEPT, "a confirmation nobody asked for is not kept");
     }
 }

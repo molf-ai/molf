@@ -355,11 +355,10 @@ impl Term {
         if rc != SUCCESS {
             return None;
         }
-        if ptr.is_null() {
-            return Some(String::new());
+        let text = String::from_utf8_lossy(unsafe { crate::bytes(ptr, len) }).into_owned();
+        if !ptr.is_null() {
+            unsafe { ghostty_free(std::ptr::null(), ptr, len) };
         }
-        let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) }).into_owned();
-        unsafe { ghostty_free(std::ptr::null(), ptr, len) };
         Some(text)
     }
 

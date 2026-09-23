@@ -16,6 +16,7 @@
 #![allow(non_camel_case_types)]
 
 use std::ffi::c_void;
+use std::ptr::NonNull;
 use std::os::raw::c_int;
 
 mod grid;
@@ -169,9 +170,13 @@ struct ModeConfig {
 
 pub struct Term {
     raw: Terminal,
-    /// Owned here so the userdata pointer the engine holds stays valid for
-    /// exactly as long as the terminal does.
-    hooks: Option<Box<Box<dyn Hooks>>>,
+    /// The userdata the engine holds, from `Box::into_raw` and freed in
+    /// `Drop` after the terminal. Kept as a raw pointer rather than a `Box`:
+    /// a `Box` asserts unique ownership, and the engine reads through its copy
+    /// of the pointer while `feed` holds `&mut self` — under Stacked Borrows
+    /// that is a live alias of a unique reference. Doubly boxed because a
+    /// `dyn` pointer is two words and userdata is one.
+    hooks: Option<NonNull<Box<dyn Hooks>>>,
     encoders: input::Encoders,
     history: grid::HistoryWatch,
 }
@@ -224,8 +229,8 @@ impl Term {
     /// Install the callbacks. The engine keeps one userdata pointer for all of
     /// them, so they are installed together.
     pub fn set_hooks(&mut self, hooks: Box<dyn Hooks>) {
-        let boxed: Box<Box<dyn Hooks>> = Box::new(hooks);
-        let userdata = &*boxed as *const Box<dyn Hooks> as *const c_void;
+        let installed = NonNull::from(Box::leak(Box::new(hooks)));
+        let userdata = installed.as_ptr() as *const c_void;
         // The value for a callback option is the function pointer itself,
         // not a pointer to it (example/c-vt-effects/src/main.c:162).
         let write_pty: unsafe extern "C" fn(Terminal, *mut c_void, *const u8, usize) = hook_write_pty;
@@ -234,28 +239,37 @@ impl Term {
         let pwd: unsafe extern "C" fn(Terminal, *mut c_void) = hook_pwd;
         let notification: unsafe extern "C" fn(Terminal, *mut c_void, *const DesktopNotification) =
             hook_notification;
-        unsafe {
-            ghostty_terminal_set(self.raw, OPT_USERDATA, userdata);
-            ghostty_terminal_set(self.raw, OPT_WRITE_PTY, write_pty as *const () as *const c_void);
-            ghostty_terminal_set(self.raw, OPT_BELL, bell as *const () as *const c_void);
-            ghostty_terminal_set(self.raw, OPT_TITLE_CHANGED, title as *const () as *const c_void);
-            ghostty_terminal_set(self.raw, OPT_PWD_CHANGED, pwd as *const () as *const c_void);
-            ghostty_terminal_set(
-                self.raw,
-                OPT_DESKTOP_NOTIFICATION,
-                notification as *const () as *const c_void,
-            );
+        // Every one of these can only fail on a wrong option number, which
+        // is our bug and the same on every run; a terminal missing its
+        // write-back channel would leave a program waiting for replies
+        // forever, which is worse than stopping here.
+        for (option, value) in [
+            (OPT_USERDATA, userdata),
+            (OPT_WRITE_PTY, write_pty as *const () as *const c_void),
+            (OPT_BELL, bell as *const () as *const c_void),
+            (OPT_TITLE_CHANGED, title as *const () as *const c_void),
+            (OPT_PWD_CHANGED, pwd as *const () as *const c_void),
+            (OPT_DESKTOP_NOTIFICATION, notification as *const () as *const c_void),
+        ] {
+            let rc = unsafe { ghostty_terminal_set(self.raw, option, value) };
+            assert_eq!(rc, SUCCESS, "install hook option {option}");
         }
-        self.hooks = Some(boxed);
+        // The engine points at the new hooks now; the old ones, if any, are
+        // nobody's.
+        if let Some(old) = self.hooks.replace(installed) {
+            drop(unsafe { Box::from_raw(old.as_ptr()) });
+        }
     }
 
     /// The colours a program gets when it asks for none — the theme's, so a
     /// light interface does not hold a black terminal. OSC 10/11 overrides
     /// from the program still win, as they should.
     pub fn set_default_colors(&mut self, fg: Rgb, bg: Rgb) {
-        unsafe {
-            ghostty_terminal_set(self.raw, OPT_COLOR_FOREGROUND, &fg as *const Rgb as *const c_void);
-            ghostty_terminal_set(self.raw, OPT_COLOR_BACKGROUND, &bg as *const Rgb as *const c_void);
+        // A wrong option number or layout is caught here in tests; in a
+        // running daemon a theme that did not apply is not worth a session.
+        for (option, colour) in [(OPT_COLOR_FOREGROUND, &fg), (OPT_COLOR_BACKGROUND, &bg)] {
+            let rc = unsafe { ghostty_terminal_set(self.raw, option, colour as *const Rgb as *const c_void) };
+            debug_assert_eq!(rc, SUCCESS, "set default colour option {option}");
         }
     }
 
@@ -383,7 +397,16 @@ impl Term {
         }
         Scrollbar { total: raw.total, offset: raw.offset, len: raw.len }
     }
+}
 
+/// A byte string the engine lends. C hands out a null pointer for an empty
+/// string, and `slice::from_raw_parts` on null is undefined even at length
+/// zero, so every borrowed slice comes through here.
+///
+/// # Safety
+/// A non-null `ptr` must be valid for `len` bytes for as long as `'a`.
+pub(crate) unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+    if ptr.is_null() || len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(ptr, len) } }
 }
 
 /// Copy out a string the engine lends: the pointer is valid only until the
@@ -391,10 +414,10 @@ impl Term {
 fn read_string(raw: Terminal, data: c_int) -> String {
     let mut out = BorrowedString { ptr: std::ptr::null(), len: 0 };
     let rc = unsafe { ghostty_terminal_get(raw, data, &mut out as *mut BorrowedString as *mut c_void) };
-    if rc != SUCCESS || out.ptr.is_null() || out.len == 0 {
+    if rc != SUCCESS {
         return String::new();
     }
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(out.ptr, out.len) }).into_owned()
+    String::from_utf8_lossy(unsafe { bytes(out.ptr, out.len) }).into_owned()
 }
 
 unsafe fn hooks<'a>(userdata: *mut c_void) -> Option<&'a Box<dyn Hooks>> {
@@ -403,8 +426,7 @@ unsafe fn hooks<'a>(userdata: *mut c_void) -> Option<&'a Box<dyn Hooks>> {
 
 unsafe extern "C" fn hook_write_pty(_: Terminal, userdata: *mut c_void, data: *const u8, len: usize) {
     if let Some(hooks) = unsafe { hooks(userdata) } {
-        let bytes = unsafe { std::slice::from_raw_parts(data, len) };
-        hooks.write_pty(bytes);
+        hooks.write_pty(unsafe { bytes(data, len) });
     }
 }
 
@@ -434,13 +456,7 @@ unsafe extern "C" fn hook_notification(
     let (Some(hooks), Some(notification)) = (unsafe { hooks(userdata) }, unsafe { notification.as_ref() }) else {
         return;
     };
-    let text = |s: &BorrowedString| {
-        if s.ptr.is_null() || s.len == 0 {
-            String::new()
-        } else {
-            String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(s.ptr, s.len) }).into_owned()
-        }
-    };
+    let text = |s: &BorrowedString| String::from_utf8_lossy(unsafe { bytes(s.ptr, s.len) }).into_owned();
     hooks.notification(&text(&notification.title), &text(&notification.body));
 }
 
@@ -457,6 +473,10 @@ impl Drop for Term {
         // itself; the other order works too, but only by the engine's grace.
         self.history.free();
         unsafe { ghostty_terminal_free(self.raw) };
+        // After the terminal, which is the only other holder of the pointer.
+        if let Some(hooks) = self.hooks.take() {
+            drop(unsafe { Box::from_raw(hooks.as_ptr()) });
+        }
     }
 }
 

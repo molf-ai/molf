@@ -63,15 +63,14 @@ pub fn message(kind: &ProblemKind) -> String {
                     t!("keymap-keystroke-not-a-modifier", written = written, modifier = modifier.as_str())
                 }
                 KeystrokeError::NoKey => t!("keymap-keystroke-no-key", written = written),
-                KeystrokeError::NotAKey { key } => t!("keymap-keystroke-not-a-key", written = written, key = key.as_str()),
+                KeystrokeError::NotAKey { key } => {
+                    t!("keymap-keystroke-not-a-key", written = written, key = key.as_str())
+                }
             }
         }
-        ProblemKind::BoundTwice { keystrokes, winner, loser } => t!(
-            "keymap-bound-twice",
-            keystrokes = keystrokes.as_str(),
-            winner = winner.as_str(),
-            loser = loser.as_str()
-        ),
+        ProblemKind::BoundTwice { keystrokes, winner, loser } => {
+            t!("keymap-bound-twice", keystrokes = keystrokes.as_str(), winner = winner.as_str(), loser = loser.as_str())
+        }
         ProblemKind::Refused { detail } => t!("keymap-refused", detail = detail.as_str()),
     }
 }
@@ -81,12 +80,18 @@ pub fn message(kind: &ProblemKind) -> String {
 fn argument(command: &str, error: &ArgumentError) -> String {
     match error {
         ArgumentError::Unexpected => t!("keymap-argument-unexpected", command = command),
-        ArgumentError::Missing { example } => t!("keymap-argument-missing", command = command, example = example.as_str()),
+        ArgumentError::Missing { example } => {
+            t!("keymap-argument-missing", command = command, example = example.as_str())
+        }
         ArgumentError::NotAnObject { example } => {
             t!("keymap-argument-not-an-object", command = command, example = example.as_str())
         }
-        ArgumentError::MissingField { field } => t!("keymap-argument-missing-field", command = command, field = field.as_str()),
-        ArgumentError::UnknownField { field } => t!("keymap-argument-unknown-field", command = command, field = field.as_str()),
+        ArgumentError::MissingField { field } => {
+            t!("keymap-argument-missing-field", command = command, field = field.as_str())
+        }
+        ArgumentError::UnknownField { field } => {
+            t!("keymap-argument-unknown-field", command = command, field = field.as_str())
+        }
         ArgumentError::NotANumber { field: None } => t!("keymap-argument-not-a-number", command = command),
         ArgumentError::NotANumber { field: Some(field) } => {
             t!("keymap-field-not-a-number", command = command, field = field.as_str())

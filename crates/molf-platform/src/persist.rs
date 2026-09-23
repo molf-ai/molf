@@ -53,12 +53,18 @@ pub enum Loaded<T> {
     /// Not a document of ours, or written by a newer molf. Moved aside as
     /// evidence, never overwritten in place (ST8): the caller starts safe and
     /// says so.
-    SetAside { kept_as: PathBuf, reason: String, clearance: Clearance },
+    SetAside {
+        kept_as: PathBuf,
+        reason: String,
+        clearance: Clearance,
+    },
     /// Could not be read, or could not be moved aside. It stays where it is,
     /// and without a clearance nothing replaces it: the caller runs without
     /// saving and says so. Unreadable is not the same as absent — the file
     /// may be fine once a permission is fixed.
-    Kept { reason: String },
+    Kept {
+        reason: String,
+    },
 }
 
 /// Documents carry their version so that a file from the future is recognised
@@ -151,6 +157,67 @@ impl Errors {
     }
 }
 
+/// How soon a document that failed to be written is tried again when nothing
+/// newer comes along. A full disk may be freed at any moment, and the last
+/// change must not wait for another change to reach the disk; slower than the
+/// debounce, since each attempt against a disk that stays full is wasted.
+const RETRY: Duration = Duration::from_secs(5);
+
+/// The writer thread's side of the file.
+struct Disk {
+    path: PathBuf,
+    errors: Arc<Errors>,
+    /// What is on disk now, as far as this writer knows: the same bytes
+    /// again are not written.
+    last_written: Option<Vec<u8>>,
+    /// The newest document, when writing it failed. It stays until it is
+    /// written or replaced: dropping it would lose the last change for good,
+    /// since its owner does not hand over the same document twice.
+    unwritten: Option<Vec<u8>>,
+}
+
+impl Disk {
+    /// The newest document if there is one, else the one that failed.
+    fn catch_up(&mut self, pending: Option<Document>) {
+        match pending {
+            Some(document) => self.write(document),
+            None => {
+                if let Some(bytes) = self.unwritten.take() {
+                    self.write_bytes(bytes);
+                }
+            }
+        }
+    }
+
+    fn write(&mut self, document: Document) {
+        match document() {
+            Ok(bytes) => self.write_bytes(bytes),
+            Err(error) => self.errors.set(Some(error)),
+        }
+    }
+
+    fn write_bytes(&mut self, bytes: Vec<u8>) {
+        // Newer than anything that failed, whatever becomes of it.
+        self.unwritten = None;
+        if self.last_written.as_deref() == Some(&bytes[..]) {
+            return;
+        }
+        match atomic::write(&self.path, &bytes) {
+            Ok(()) => {
+                self.errors.set(None);
+                self.last_written = Some(bytes);
+            }
+            // The previous valid file is still there: the rename never
+            // happened. The error is kept for the owner to show, and the
+            // document for the next attempt.
+            Err(error) => {
+                self.errors.set(Some(error.to_string()));
+                self.unwritten = Some(bytes);
+            }
+        }
+    }
+}
+
 /// What the owner pays per change: a serialisation and a channel send — or,
 /// with [`Writer::save_owned`], only the send: the document is serialised on
 /// the writer's thread, and a document replaced before it is written is never
@@ -179,38 +246,17 @@ impl Writer {
         thread::Builder::new()
             .name("state-writer".into())
             .spawn(move || {
+                let mut disk = Disk { path, errors: written, last_written: None, unwritten: None };
                 let mut pending: Option<Document> = None;
                 let mut first_deferred: Option<Instant> = None;
                 let mut written_once = false;
-                let mut last_written: Option<Vec<u8>> = None;
-                let mut write = |document: Document| {
-                    let bytes = match document() {
-                        Ok(bytes) => bytes,
-                        Err(error) => {
-                            written.set(Some(error));
-                            return;
-                        }
-                    };
-                    if last_written.as_deref() == Some(&bytes[..]) {
-                        return;
-                    }
-                    match atomic::write(&path, &bytes) {
-                        Ok(()) => {
-                            written.set(None);
-                            last_written = Some(bytes);
-                        }
-                        // The previous valid file is still there: the rename
-                        // never happened. The error is kept for the owner to
-                        // show; it is not retried in a loop.
-                        Err(error) => written.set(Some(error.to_string())),
-                    }
-                };
                 loop {
                     let timeout = match (&pending, first_deferred) {
                         (Some(_), Some(since)) => {
                             let waited = since.elapsed();
                             if waited >= CEILING { Duration::ZERO } else { DEBOUNCE.min(CEILING - waited) }
                         }
+                        _ if disk.unwritten.is_some() => RETRY,
                         // Nothing pending: sleep until somebody has something.
                         _ => Duration::from_secs(3600),
                     };
@@ -218,29 +264,23 @@ impl Writer {
                         Ok(Job::Save(document)) => {
                             if !written_once {
                                 written_once = true;
-                                write(document);
+                                disk.write(document);
                                 continue;
                             }
                             first_deferred.get_or_insert_with(Instant::now);
                             pending = Some(document);
                         }
                         Ok(Job::Flush(done)) => {
-                            if let Some(bytes) = pending.take() {
-                                write(bytes);
-                                first_deferred = None;
-                            }
+                            disk.catch_up(pending.take());
+                            first_deferred = None;
                             let _ = done.send(());
                         }
                         Err(RecvTimeoutError::Timeout) => {
-                            if let Some(bytes) = pending.take() {
-                                write(bytes);
-                                first_deferred = None;
-                            }
+                            disk.catch_up(pending.take());
+                            first_deferred = None;
                         }
                         Err(RecvTimeoutError::Disconnected) => {
-                            if let Some(bytes) = pending.take() {
-                                write(bytes);
-                            }
+                            disk.catch_up(pending.take());
                             break;
                         }
                     }
@@ -263,7 +303,9 @@ impl Writer {
     /// A5): the document moves to the writer's thread and is turned into
     /// bytes there, when it is written.
     pub fn save_owned<T: Serialize + Send + 'static>(&self, document: T) {
-        let _ = self.sender.send(Job::Save(Box::new(move || serde_json::to_vec_pretty(&document).map_err(|e| e.to_string()))));
+        let _ = self
+            .sender
+            .send(Job::Save(Box::new(move || serde_json::to_vec_pretty(&document).map_err(|e| e.to_string()))));
     }
 
     /// Write whatever is pending, now. For the orderly exit.
@@ -435,6 +477,27 @@ mod tests {
         }
         assert!(error.is_some());
         assert_eq!(read(&path).n, 7, "the previous valid version is untouched");
+    }
+
+    #[test]
+    fn a_document_that_failed_to_be_written_is_written_by_the_next_flush() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("state");
+        let path = dir.join("state.json");
+        atomic::write(&path, b"{\"version\":2,\"n\":7}").unwrap();
+        let writer = writer(&path);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        writer.save(&Doc { version: 2, n: 8 });
+        writer.flush();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if writer.last_error().is_none() {
+            return; // root: the directory was writable after all
+        }
+        // Nothing new is saved: its owner has handed this document over
+        // once, and will not again.
+        writer.flush();
+        assert_eq!(read(&path).n, 8, "the failed document was kept and written");
+        assert!(writer.last_error().is_none());
     }
 
     #[test]

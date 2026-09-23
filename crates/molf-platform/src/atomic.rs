@@ -34,7 +34,7 @@ const MAX_LINKS: usize = 40;
 /// other direction. What is lost is only the guarantee across a power cut,
 /// and that is logged.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let target = link_target(path);
+    let target = link_target(path)?;
     let directory = target
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -47,17 +47,11 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"))?
         .to_string_lossy()
         .into_owned();
-    let temporary = directory.join(format!(
-        ".{name}.tmp-{}-{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
+    let temporary =
+        directory.join(format!(".{name}.tmp-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
 
     let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
         // The temporary is born with the umask's mode, usually 0644; renamed
         // over a file somebody made 0600 it would quietly make it readable to
         // everyone. The existing file's permissions are what the person chose.
@@ -80,10 +74,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 
     if let Err(error) = File::open(&directory).and_then(|directory| directory.sync_all()) {
-        eprintln!(
-            "{} is written, but its directory could not be synced: {error}",
-            target.display()
-        );
+        eprintln!("{} is written, but its directory could not be synced: {error}", target.display());
     }
     Ok(())
 }
@@ -95,10 +86,16 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Followed by hand rather than with `canonicalize`: a link whose target does
 /// not exist yet — a fresh clone of the dotfiles without that file — is a
 /// place to write to, and `canonicalize` fails on it.
-fn link_target(path: &Path) -> PathBuf {
-    link_chain(path)
-        .pop()
-        .unwrap_or_else(|| path.to_path_buf())
+///
+/// A chain longer than the kernel follows is its error, `ELOOP`, as opening
+/// the path would be: writing over the last link reached would replace a
+/// link with a plain file, the very thing following them is for.
+fn link_target(path: &Path) -> io::Result<PathBuf> {
+    let target = link_chain(path).pop().unwrap_or_else(|| path.to_path_buf());
+    if fs::read_link(&target).is_ok() {
+        return Err(io::Error::from_raw_os_error(libc::ELOOP));
+    }
+    Ok(target)
 }
 
 /// `path`, then every link it leads through, ending with the first path that
@@ -127,16 +124,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_chain_of_links_too_long_to_follow_is_refused_and_left_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("link-0");
+        for n in 0..=MAX_LINKS {
+            symlink(format!("link-{}", n + 1), temp.path().join(format!("link-{n}"))).unwrap();
+        }
+        let error = write(&path, b"text").unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+        for n in 0..=MAX_LINKS {
+            assert!(fs::symlink_metadata(temp.path().join(format!("link-{n}"))).unwrap().is_symlink());
+        }
+    }
+
+    // The same chain cut to the kernel's limit is written through.
+    #[test]
+    fn a_chain_of_links_the_kernel_follows_is_written_through() {
+        let temp = tempfile::tempdir().unwrap();
+        for n in 0..MAX_LINKS {
+            symlink(format!("link-{}", n + 1), temp.path().join(format!("link-{n}"))).unwrap();
+        }
+        write(&temp.path().join("link-0"), b"text").unwrap();
+        assert_eq!(fs::read_to_string(temp.path().join(format!("link-{MAX_LINKS}"))).unwrap(), "text");
+    }
+
+    #[test]
     fn writes_and_leaves_no_temporary() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("nested").join("file.json");
         write(&path, b"one").unwrap();
         write(&path, b"two").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "two");
-        let names: Vec<_> = fs::read_dir(path.parent().unwrap())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
+        let names: Vec<_> =
+            fs::read_dir(path.parent().unwrap()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
         assert_eq!(names.len(), 1, "{names:?}");
     }
 
@@ -150,12 +170,7 @@ mod tests {
         symlink(&real, &link).unwrap();
 
         write(&link, b"new").unwrap();
-        assert!(
-            fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(fs::read_to_string(&real).unwrap(), "new");
     }
 
@@ -169,16 +184,8 @@ mod tests {
         symlink("../dotfiles/settings.json", &link).unwrap();
 
         write(&link, b"first").unwrap();
-        assert!(
-            fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        assert_eq!(
-            fs::read_to_string(temp.path().join("dotfiles").join("settings.json")).unwrap(),
-            "first"
-        );
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_to_string(temp.path().join("dotfiles").join("settings.json")).unwrap(), "first");
     }
 
     #[test]

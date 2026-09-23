@@ -1,7 +1,7 @@
 //! Exit observation independent of PTY traffic. A pidfd stays attached to the
 //! opened process even if its numeric PID is later reused (Linux 5.3+).
-use std::sync::Arc;
 use molf_platform::wake::Waker;
+use std::sync::Arc;
 
 pub struct Watch {
     cancel: Arc<Waker>,
@@ -14,14 +14,21 @@ impl std::fmt::Debug for Watch {
 }
 
 impl Drop for Watch {
-    fn drop(&mut self) { self.cancel.wake(); }
+    fn drop(&mut self) {
+        self.cancel.wake();
+    }
 }
 
 #[cfg(target_os = "linux")]
 pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Result<Arc<Watch>> {
-    use std::{fs::File, os::fd::{AsRawFd, FromRawFd}};
     use molf_platform::wake::{self, Ready};
-    let pid = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0)
+    use std::{
+        fs::File,
+        os::fd::{AsRawFd, FromRawFd},
+    };
+    let pid = libc::pid_t::try_from(pid)
+        .ok()
+        .filter(|pid| *pid > 0)
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid agent PID"))?;
     // The kernel supplies CLOEXEC atomically. No /proc descriptor can replace
     // this: those descriptors do not become readable when a process exits.
@@ -30,7 +37,9 @@ pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Resul
         Some(unsafe { File::from_raw_fd(fd as _) })
     } else {
         let error = std::io::Error::last_os_error();
-        if error.raw_os_error() != Some(libc::ESRCH) { return Err(error); }
+        if error.raw_os_error() != Some(libc::ESRCH) {
+            return Err(error);
+        }
         None
     };
     let (cancel, mut reader) = wake::pair()?;
@@ -64,7 +73,10 @@ mod tests {
     #[test]
     fn cancellation_releases_the_worker_without_reporting_exit() {
         let (sent, received) = mpsc::channel();
-        let watch = watch(std::process::id(), move || { let _ = sent.send(()); }).unwrap();
+        let watch = watch(std::process::id(), move || {
+            let _ = sent.send(());
+        })
+        .unwrap();
         drop(watch);
         // Disconnection proves the worker released the callback, not merely
         // that it has not yet reported a false exit.
@@ -75,7 +87,10 @@ mod tests {
     fn exit_is_observed_before_the_parent_reaps_the_child() {
         let mut child = Command::new("sleep").arg("60").spawn().unwrap();
         let (sent, received) = mpsc::channel();
-        let _watch = watch(child.id(), move || { let _ = sent.send(()); }).unwrap();
+        let _watch = watch(child.id(), move || {
+            let _ = sent.send(());
+        })
+        .unwrap();
         child.kill().unwrap();
         let result = received.recv_timeout(Duration::from_secs(5));
         child.wait().unwrap();

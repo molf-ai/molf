@@ -113,11 +113,7 @@ pub struct Loaded {
 /// all a live reload is (K3): the layers are re-read from scratch, which
 /// costs well under a millisecond, and the result replaces the old one.
 pub fn load(platform: Platform, user: Option<&str>) -> Loaded {
-    let mut loaded = Loaded {
-        platform,
-        bindings: Vec::new(),
-        problems: Vec::new(),
-    };
+    let mut loaded = Loaded { platform, bindings: Vec::new(), problems: Vec::new() };
     for source in [Source::Default, Source::Platform] {
         read_file(source.text(platform), source, &mut loaded);
     }
@@ -134,33 +130,21 @@ impl Loaded {
     /// stays bound (S7).
     pub(crate) fn unreadable(&self) -> Option<&Problem> {
         self.problems.iter().find(|problem| {
-            problem.file == USER_FILE
-                && matches!(problem.kind, ProblemKind::Syntax { .. } | ProblemKind::NotAnObject)
+            problem.file == USER_FILE && matches!(problem.kind, ProblemKind::Syntax { .. } | ProblemKind::NotAnObject)
         })
     }
 }
 
 fn read_file(text: &str, source: Source, loaded: &mut Loaded) {
-    let mut reader = Reader {
-        text,
-        file: source.file(loaded.platform),
-        source,
-        loaded,
-    };
+    let mut reader = Reader { text, file: source.file(loaded.platform), source, loaded };
 
-    let root = match jsonc_parser::parse_to_ast(text, &Default::default(), &ParseOptions::default())
-    {
+    let root = match jsonc_parser::parse_to_ast(text, &Default::default(), &ParseOptions::default()) {
         Ok(parsed) => parsed.value,
         Err(error) => {
             reader.loaded.problems.push(Problem {
                 file: reader.file,
-                place: Some(Place {
-                    line: error.line_display() as u32,
-                    column: error.column_display() as u32,
-                }),
-                kind: ProblemKind::Syntax {
-                    detail: error.kind().to_string(),
-                },
+                place: Some(Place { line: error.line_display() as u32, column: error.column_display() as u32 }),
+                kind: ProblemKind::Syntax { detail: error.kind().to_string() },
             });
             return;
         }
@@ -175,15 +159,10 @@ fn read_file(text: &str, source: Source, loaded: &mut Loaded) {
                 match (property.name.as_str(), property.value) {
                     ("$schema", _) => {}
                     ("bindings", Ast::Array(array)) => sections = Some(array),
-                    ("bindings", other) => {
-                        reader.problem(range_of(&other), ProblemKind::SectionsNotAnArray)
+                    ("bindings", other) => reader.problem(range_of(&other), ProblemKind::SectionsNotAnArray),
+                    (unknown, _) => {
+                        reader.problem(property.range, ProblemKind::UnknownKeymapField { field: unknown.to_string() })
                     }
-                    (unknown, _) => reader.problem(
-                        property.range,
-                        ProblemKind::UnknownKeymapField {
-                            field: unknown.to_string(),
-                        },
-                    ),
                 }
             }
             match sections {
@@ -217,11 +196,7 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn problem(&mut self, range: Range, kind: ProblemKind) {
-        self.loaded.problems.push(Problem {
-            file: self.file,
-            place: Some(Place::at(self.text, range.start)),
-            kind,
-        });
+        self.loaded.problems.push(Problem { file: self.file, place: Some(Place::at(self.text, range.start)), kind });
     }
 
     fn section(&mut self, properties: Vec<ObjectProp<'_>>) {
@@ -244,10 +219,7 @@ impl Reader<'_> {
                                 if let Some(near) = nearest(&name, context::CONTEXTS.iter().copied()) {
                                     self.problem(
                                         literal.range,
-                                        ProblemKind::UnknownContext {
-                                            name,
-                                            near: near.to_string(),
-                                        },
+                                        ProblemKind::UnknownContext { name, near: near.to_string() },
                                     );
                                 }
                             }
@@ -267,15 +239,10 @@ impl Reader<'_> {
                     return;
                 }
                 ("bindings", Ast::Object(object)) => rows = Some(object.properties),
-                ("bindings", other) => {
-                    self.problem(range_of(&other), ProblemKind::RowsNotAnObject)
+                ("bindings", other) => self.problem(range_of(&other), ProblemKind::RowsNotAnObject),
+                (unknown, _) => {
+                    self.problem(property.range, ProblemKind::UnknownSectionField { field: unknown.to_string() })
                 }
-                (unknown, _) => self.problem(
-                    property.range,
-                    ProblemKind::UnknownSectionField {
-                        field: unknown.to_string(),
-                    },
-                ),
             }
         }
 
@@ -301,8 +268,7 @@ impl Reader<'_> {
             Ast::StringLit(name) => (Some(name.value.to_string()), None),
             Ast::Array(array) => {
                 let mut elements = array.elements.iter();
-                let (Some(Ast::StringLit(name)), argument, None) =
-                    (elements.next(), elements.next(), elements.next())
+                let (Some(Ast::StringLit(name)), argument, None) = (elements.next(), elements.next(), elements.next())
                 else {
                     self.problem(array.range, ProblemKind::BadBinding);
                     return;
@@ -330,34 +296,19 @@ impl Reader<'_> {
                 let near = nearest(name, registry::COMMANDS.iter().map(|spec| spec.id));
                 self.problem(
                     range_of(&property.value),
-                    ProblemKind::UnknownCommand {
-                        name: name.clone(),
-                        near: near.map(str::to_string),
-                    },
+                    ProblemKind::UnknownCommand { name: name.clone(), near: near.map(str::to_string) },
                 );
                 return;
             };
             if let Err(error) = registry::check_args(spec, args.as_ref()) {
-                self.problem(
-                    range_of(&property.value),
-                    ProblemKind::BadArgument {
-                        command: name.clone(),
-                        error,
-                    },
-                );
+                self.problem(range_of(&property.value), ProblemKind::BadArgument { command: name.clone(), error });
                 return;
             }
             if name == "terminal::SendKeystroke"
                 && let Some(Value::String(sent)) = &args
                 && let Err(error) = keystroke::canonical(sent, self.loaded.platform)
             {
-                self.problem(
-                    range_of(&property.value),
-                    ProblemKind::BadKeystroke {
-                        written: sent.clone(),
-                        error,
-                    },
-                );
+                self.problem(range_of(&property.value), ProblemKind::BadKeystroke { written: sent.clone(), error });
                 return;
             }
         }
@@ -393,22 +344,15 @@ fn bound_twice(loaded: &mut Loaded) {
         let same_group = |other: &Binding| {
             other.source == winner.source
                 && other.keystrokes == winner.keystrokes
-                && other.context.as_deref().map(context::normalise)
-                    == winner.context.as_deref().map(context::normalise)
+                && other.context.as_deref().map(context::normalise) == winner.context.as_deref().map(context::normalise)
         };
         // Only the last row of a group speaks for it.
         if loaded.bindings[index + 1..].iter().any(same_group) {
             continue;
         }
-        let earlier: Vec<&Binding> = loaded.bindings[..index]
-            .iter()
-            .filter(|other| same_group(other))
-            .collect();
+        let earlier: Vec<&Binding> = loaded.bindings[..index].iter().filter(|other| same_group(other)).collect();
         // Everything before the last `null` of the group was dismissed.
-        let live = earlier
-            .iter()
-            .rposition(|other| other.command.is_none())
-            .map_or(0, |last_null| last_null + 1);
+        let live = earlier.iter().rposition(|other| other.command.is_none()).map_or(0, |last_null| last_null + 1);
         for loser in &earlier[live..] {
             let Some(losing) = &loser.command else {
                 continue;

@@ -99,11 +99,8 @@ impl<T: Document> Store<T> {
             Content::Absent => String::new(),
             Content::Text(text) => text,
             Content::Unreadable(detail) => {
-                self.snapshot.problems = vec![Problem {
-                    file: T::FILE_NAME,
-                    place: None,
-                    kind: ProblemKind::Read { detail },
-                }];
+                self.snapshot.problems =
+                    vec![Problem { file: T::FILE_NAME, place: None, kind: ProblemKind::Read { detail } }];
                 return true;
             }
         };
@@ -122,10 +119,7 @@ impl<T: Document> Store<T> {
         self.settings = settled.typed;
         self.snapshot.values = settled.effective;
         self.snapshot.problems = settled.problems;
-        self.snapshot.overridden = tree::leaves(user)
-            .into_iter()
-            .filter(|key| key != "$schema")
-            .collect();
+        self.snapshot.overridden = tree::leaves(user).into_iter().filter(|key| key != "$schema").collect();
     }
 
     /// Write edits made against the revision `expected` (S9, PR17).
@@ -146,14 +140,29 @@ impl<T: Document> Store<T> {
 
     /// Takes in what an [`EditJob`] found and wrote; the result is what
     /// [`Store::apply`] would have returned.
+    ///
+    /// While the job ran, the store may have taken in a later save of the
+    /// file from the watch: then what the job saw is older than what the
+    /// store holds, and taking it in would put the store behind the disk with
+    /// no event left to bring it forward. Only a store still at the job's
+    /// revision takes the job's content. One that moved on is left as it is
+    /// rather than read again: it moved because the watch delivered a save,
+    /// and the watch delivers every save after that one too — reading the
+    /// file here would put the disk on the owner's thread (A5) for nothing.
     pub fn settle(&mut self, written: Written) -> Result<&Snapshot, ApplyError> {
-        match written.0 {
+        let Written { outcome, expected } = written;
+        let take = |store: &mut Self, content: Content| {
+            if store.snapshot.revision == expected {
+                store.ingest(content);
+            }
+        };
+        match outcome {
             Ok(content) => {
-                self.ingest(content);
+                take(self, content);
                 Ok(&self.snapshot)
             }
             Err(Failure::Conflict(content)) => {
-                self.ingest(content);
+                take(self, content);
                 Err(ApplyError::Conflict(Box::new(self.snapshot.clone())))
             }
             Err(Failure::Refused(error)) => Err(error),
@@ -170,7 +179,11 @@ pub struct EditJob<T> {
 }
 
 /// What an [`EditJob`] did, for [`Store::settle`].
-pub struct Written(Result<Content, Failure>);
+pub struct Written {
+    outcome: Result<Content, Failure>,
+    /// The revision the job was made against.
+    expected: Revision,
+}
 
 enum Failure {
     /// The file moved on; this is what it is now.
@@ -192,12 +205,13 @@ impl<T: Document> EditJob<T> {
                 EditError::NotAnObject { key } => ApplyError::NotAnObject { key },
             })
         });
-        Written(match outcome {
+        let outcome = match outcome {
             Ok(content) => Ok(content),
             Err(ReplaceError::Conflict(content)) => Err(Failure::Conflict(content)),
             Err(ReplaceError::Rejected(error)) => Err(Failure::Refused(error)),
             Err(ReplaceError::Io(error)) => Err(Failure::Refused(ApplyError::Io(error))),
-        })
+        };
+        Written { outcome, expected: self.expected }
     }
 }
 

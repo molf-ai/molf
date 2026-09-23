@@ -105,7 +105,8 @@ pub struct Registry {
     next_client: u64,
     seat: Seat,
     /// Set by `Shutdown`: nothing new starts, and the ptys' ends are not
-    /// natural exits (DM4).
+    /// natural exits (DM4). Set as well when the daemon decides to leave for
+    /// being idle: from then on nobody new is served.
     pub shutting_down: bool,
     /// Why the state file could not be read, for this whole run.
     load_problem: Option<DaemonProblem>,
@@ -120,11 +121,16 @@ impl Registry {
 
     // ------------------------------------------------------------ clients
 
-    pub fn add_client(&mut self, outbox: Outbox) -> u64 {
+    /// `None` once the daemon is leaving: a client served now would be
+    /// talking to a daemon about to exit without telling it.
+    pub fn add_client(&mut self, outbox: Outbox) -> Option<u64> {
+        if self.shutting_down {
+            return None;
+        }
         let id = self.next_client;
         self.next_client += 1;
         self.clients.insert(id, Client { outbox, subscribed: false });
-        id
+        Some(id)
     }
 
     pub fn remove_client(&mut self, client: u64) {

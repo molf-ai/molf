@@ -28,7 +28,9 @@ use molf_platform::{
     Dirs,
     persist::{self, Loaded, Versioned, Writer},
 };
-use molf_proto::{Call, CallResult, DaemonProblem, Encoding, SessionId, SessionInfo, Spawn, Update, WirePath};
+use molf_proto::{
+    Call, CallResult, DaemonProblem, Encoding, RefusedReason, SessionId, SessionInfo, Spawn, Update, WirePath,
+};
 use molf_settings::{
     ApplyError, Edit, GuiSettings, Problem, Store,
     gui::{Bell, Mode},
@@ -100,6 +102,18 @@ enum ConfigFile {
     Keymap,
 }
 
+/// The writer of `windows.json`. A failure is said in the window by `save`,
+/// the next time the layout changes; the log hears of it as it happens, which
+/// is the only place the last write at quit can be heard of at all — no
+/// window is left to say it in.
+fn layout_writer(clearance: persist::Clearance) -> Writer {
+    Writer::reporting(clearance, |error| {
+        if let Some(error) = error {
+            eprintln!("windows.json not written: {error}");
+        }
+    })
+}
+
 /// How often news from the daemon's thread is taken in, at most: forty deltas
 /// of a build scrolling by are one repaint, not forty.
 const BATCH: Duration = Duration::from_millis(4);
@@ -131,6 +145,13 @@ struct Line {
     /// What is wrong with the daemon's own files, as it last said: the
     /// whole set each time.
     problems: Vec<DaemonProblem>,
+    /// Logged that the line went down before the seat was answered, since
+    /// the last seat taken: a daemon that drops every connection would
+    /// otherwise print a line per reconnect, once a second, for ever.
+    told_register_lost: bool,
+    /// Windows other `molf` asked for (A4) while this connection's list of
+    /// sessions was still on its way: honoured once it is in.
+    opens_waiting: Vec<(String, Option<PathBuf>)>,
 }
 
 /// The model of every window and the GPUI windows that draw it.
@@ -138,7 +159,11 @@ struct Layout {
     model: Workspace,
     /// Made when `windows.json` is first read, not before: an empty layout
     /// written ahead of the saved one would replace it. Stays `None` when the
-    /// file could be neither read nor set aside (ST8).
+    /// file could be neither read nor set aside (ST8) — and for a whole run
+    /// without the daemon's list (`LinkState::NoSessionList`): the file is
+    /// read only against that list, and a run that could not restore it has
+    /// nothing to write but a layout without terminals over the saved one,
+    /// which then waits for a run where the list comes.
     writer: Option<Writer>,
     /// The last write failed and that was said; said again only after one
     /// succeeds and another fails.
@@ -215,7 +240,10 @@ impl Shell {
     ) -> Entity<Shell> {
         let encoding = if json { Encoding::Json } else { Encoding::MessagePack };
         let backend = Box::new(link::Daemon::new(dirs.clone(), encoding));
-        let start_dir = std::env::current_dir().ok().and_then(|d| std::fs::canonicalize(d).ok()).unwrap_or_else(|| home_or_root(&dirs));
+        let start_dir = std::env::current_dir()
+            .ok()
+            .and_then(|d| std::fs::canonicalize(d).ok())
+            .unwrap_or_else(|| home_or_root(&dirs));
         let launch = Launch { restored: false, cwd: launch_cwd, start_dir };
         let shell = Self::new(dirs, settings, keymap, backend, launch, BATCH, cx);
         // Layer 2 of the tests watches no files: a watcher's thread would
@@ -254,9 +282,30 @@ impl Shell {
             .detach();
             Shell {
                 dirs,
-                config: Config { settings, keymap, problems: Vec::new(), _watch: None, writing: None, queued: Vec::new() },
-                line: Line { link, state: LinkState::Connecting, replies: HashMap::new(), next_token: 1, problems: Vec::new() },
-                layout: Layout { model: Workspace::new(), writer: None, write_failed: false, windows: HashMap::new(), drag: None },
+                config: Config {
+                    settings,
+                    keymap,
+                    problems: Vec::new(),
+                    _watch: None,
+                    writing: None,
+                    queued: Vec::new(),
+                },
+                line: Line {
+                    link,
+                    state: LinkState::Connecting,
+                    replies: HashMap::new(),
+                    next_token: 1,
+                    problems: Vec::new(),
+                    told_register_lost: false,
+                    opens_waiting: Vec::new(),
+                },
+                layout: Layout {
+                    model: Workspace::new(),
+                    writer: None,
+                    write_failed: false,
+                    windows: HashMap::new(),
+                    drag: None,
+                },
                 table: SessionTable::default(),
                 views: HashMap::new(),
                 notices: Vec::new(),
@@ -275,7 +324,12 @@ impl Shell {
     /// Layer 2 (TS2): the window process against a stand-in daemon, with
     /// the first terminal in `start_dir`.
     #[cfg(test)]
-    pub(super) fn start_for_tests(dirs: Dirs, backend: Box<dyn Backend>, start_dir: PathBuf, cx: &mut App) -> Entity<Shell> {
+    pub(super) fn start_for_tests(
+        dirs: Dirs,
+        backend: Box<dyn Backend>,
+        start_dir: PathBuf,
+        cx: &mut App,
+    ) -> Entity<Shell> {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
         let launch = Launch { restored: false, cwd: None, start_dir };
@@ -405,8 +459,15 @@ impl Shell {
     fn apply_config(&mut self, appearance_changed: bool, cx: &mut Context<Self>) {
         let config = &mut self.config;
         let refused = molf_keymap::install(cx, config.keymap.loaded());
-        config.problems =
-            config.settings.snapshot().problems.iter().chain(&config.keymap.loaded().problems).cloned().chain(refused).collect();
+        config.problems = config
+            .settings
+            .snapshot()
+            .problems
+            .iter()
+            .chain(&config.keymap.loaded().problems)
+            .cloned()
+            .chain(refused)
+            .collect();
         if appearance_changed {
             crate::i18n::select(&self.settings().appearance.language);
             self.apply_appearance(cx);
@@ -433,7 +494,9 @@ impl Shell {
     /// written through the syntax tree, so the person's comments stay; the
     /// mode follows, so the chosen theme is the one shown.
     pub fn select_theme(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some((_, mode)) = crate::themes::available(cx).into_iter().find(|(n, _)| n.as_ref() == name) else { return };
+        let Some((_, mode)) = crate::themes::available(cx).into_iter().find(|(n, _)| n.as_ref() == name) else {
+            return;
+        };
         let (key, mode) = if mode.is_dark() { ("dark", Mode::Dark) } else { ("light", Mode::Light) };
         self.edit_settings(vec![Edit::set(&["appearance", key], name), Edit::set(&["appearance", "mode"], mode)], cx);
     }
@@ -488,7 +551,8 @@ impl Shell {
     /// `settings::OpenFile` and the two others (C5): the file in a new tab,
     /// in the person's editor; without one, in the desktop's handler.
     pub fn open_config_file(&mut self, path: PathBuf, window: WindowId, cx: &mut Context<Self>) {
-        let editor = std::env::var("VISUAL").ok().or_else(|| std::env::var("EDITOR").ok()).filter(|e| !e.trim().is_empty());
+        let editor =
+            std::env::var("VISUAL").ok().or_else(|| std::env::var("EDITOR").ok()).filter(|e| !e.trim().is_empty());
         let Some(editor) = editor else {
             cx.open_with_system(&path);
             return;
@@ -603,16 +667,18 @@ impl Shell {
         let Some(handle) = self.handle(self.layout.model.active_window()) else { return };
         let _ = handle.update(cx, |_, window, cx| {
             use gpui_component::WindowExt as _;
-            let note = gpui_component::notification::Notification::info(title).in_app_and_system().on_click(move |_, _, cx| {
-                // The click shows the session by its id; one that ended
-                // meanwhile opens nothing.
-                later(cx, move |shell, cx| {
-                    if shell.session(session).is_some() {
-                        let window = shell.window_of_session(session).unwrap_or(shell.layout.model.active_window());
-                        shell.reveal(session, window, cx);
-                    }
-                });
-            });
+            let note = gpui_component::notification::Notification::info(title).in_app_and_system().on_click(
+                move |_, _, cx| {
+                    // The click shows the session by its id; one that ended
+                    // meanwhile opens nothing.
+                    later(cx, move |shell, cx| {
+                        if shell.session(session).is_some() {
+                            let window = shell.window_of_session(session).unwrap_or(shell.layout.model.active_window());
+                            shell.reveal(session, window, cx);
+                        }
+                    });
+                },
+            );
             window.push_notification(note, cx);
         });
     }
@@ -681,7 +747,14 @@ impl Shell {
         self.spawn(cwd, None, Vec::new(), place, cx);
     }
 
-    fn spawn(&mut self, cwd: PathBuf, program: Option<String>, args: Vec<String>, place: Place, cx: &mut Context<Self>) {
+    fn spawn(
+        &mut self,
+        cwd: PathBuf,
+        program: Option<String>,
+        args: Vec<String>,
+        place: Place,
+        cx: &mut Context<Self>,
+    ) {
         if !self.connected() {
             return;
         }
@@ -699,19 +772,18 @@ impl Shell {
         // Answered in its place among the updates: a session that ends at
         // once is removed after it was shown, never shown after it was
         // removed.
-        self.request(
-            Call::Spawn(request),
-            move |shell, result, cx| match result {
-                CallResult::Spawned { session } => shell.show_spawned(session, place, cx),
-                CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
-                _ => {}
-            },
-        );
+        self.request(Call::Spawn(request), move |shell, result, cx| match result {
+            CallResult::Spawned { session } => shell.show_spawned(session, place, cx),
+            CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
+            _ => {}
+        });
     }
 
     fn show_spawned(&mut self, info: SessionInfo, place: Place, cx: &mut Context<Self>) {
         let id = info.id;
-        self.upsert(info, cx);
+        if !self.upsert_listed(info, cx) {
+            return;
+        }
         // The place was chosen when the terminal was asked for; the group may
         // be gone by the time it arrives, and then it goes where the person
         // is now.
@@ -756,7 +828,8 @@ impl Shell {
         let look = self.look(cx);
         let view = cx.new(|cx| TerminalView::new(info, look, cx));
         // Kept with the view, so it goes when the view goes.
-        let subscription = cx.subscribe(&view, move |shell, _, event: &TerminalEvent, cx| shell.on_terminal_event(session, event, cx));
+        let subscription =
+            cx.subscribe(&view, move |shell, _, event: &TerminalEvent, cx| shell.on_terminal_event(session, event, cx));
         self.views.insert(session, (view, subscription));
     }
 
@@ -766,7 +839,12 @@ impl Shell {
             TerminalEvent::Typed => self.mark_seen(session, cx),
             TerminalEvent::Retry => self.restart(session, None),
             TerminalEvent::ChooseFolder => {
-                let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+                let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: None,
+                });
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(paths))) = paths.await
                         && let Some(folder) = paths.into_iter().next()
@@ -787,14 +865,13 @@ impl Shell {
             return;
         }
         let call = Call::RestartSession { session, incarnation: info.incarnation, cwd: cwd.map(WirePath::new) };
-        self.request(
-            call,
-            |shell, result, cx| match result {
-                CallResult::Spawned { session } => shell.upsert(session, cx),
-                CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
-                _ => {}
-            },
-        );
+        self.request(call, |shell, result, cx| match result {
+            CallResult::Spawned { session } => {
+                shell.upsert_listed(session, cx);
+            }
+            CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
+            _ => {}
+        });
     }
 
     // ── The list (S2) ───────────────────────────────────────────────────
@@ -843,7 +920,11 @@ impl Shell {
 
     /// A call whose answer is handled in its place among the updates (A5).
     /// Without a connection the answer is "not connected", at once.
-    pub fn request(&mut self, call: Call, on_reply: impl FnOnce(&mut Shell, CallResult, &mut Context<Shell>) + 'static) {
+    pub fn request(
+        &mut self,
+        call: Call,
+        on_reply: impl FnOnce(&mut Shell, CallResult, &mut Context<Shell>) + 'static,
+    ) {
         let token = self.line.next_token;
         self.line.next_token += 1;
         self.line.replies.insert(token, Box::new(on_reply));
@@ -923,36 +1004,61 @@ impl Shell {
         // The seat first (A4): of two window processes started at the same
         // moment, one keeps the windows and the other hands its request over
         // and leaves.
-        self.request(Call::RegisterGui, |shell, result, cx| shell.on_registered(matches!(result, CallResult::Ok), cx));
+        self.request(Call::RegisterGui, |shell, result, cx| shell.on_registered(result, cx));
     }
 
-    fn on_registered(&mut self, seated: bool, cx: &mut Context<Self>) {
-        if !seated {
-            if self.launch.restored {
-                // Lost the seat while away: another window process has it
-                // now, and this one would no longer hear of anything.
-                self.line.state = LinkState::SeatTaken;
-                cx.notify();
-            } else {
-                let request = Call::OpenWindow { request_id: request_id(), cwd: self.launch.cwd.clone().map(WirePath::new) };
-                // Whatever comes back, this process is done: a lost answer
-                // is not asked again.
-                self.request(request, |_, _, cx| cx.quit());
+    fn on_registered(&mut self, result: CallResult, cx: &mut Context<Self>) {
+        match result {
+            CallResult::Ok => self.line.told_register_lost = false,
+            // Only the daemon's own refusal means another process holds the
+            // seat. Any other failure is the line itself going down, and its
+            // `Closed` — before or after this answer — brings the reconnect;
+            // reading it as a lost seat would stop the reconnecting for good.
+            CallResult::Error(error) if error.reason() != Some(RefusedReason::GuiAlreadyRegistered) => {
+                if !std::mem::replace(&mut self.line.told_register_lost, true) {
+                    // What ended the line is known to the daemon, not here:
+                    // it dropped the connection, and its log says why.
+                    eprintln!(
+                        "daemon: the line went down before the seat was answered ({}); reconnecting. See {}",
+                        error.message.as_deref().unwrap_or("no reason given"),
+                        self.dirs().daemon_log().display()
+                    );
+                }
+                return;
             }
-            return;
+            _ => return self.on_seat_taken(cx),
         }
         // Answered in order with the updates: nothing that follows the
         // snapshot is taken in before it.
         self.request(Call::SubscribeSessions, |shell, result, cx| {
             let reason = match result {
-                CallResult::Sessions { sessions } => return shell.on_snapshot(sessions, cx),
+                CallResult::Sessions { sessions } => {
+                    shell.on_snapshot(sessions, cx);
+                    return shell.open_waiting(cx);
+                }
                 CallResult::Error(error) => crate::errors::describe(&error),
                 _ => t!("error-unsupported"),
             };
             shell.line.state = LinkState::NoSessionList(reason);
             shell.show_first_window(cx);
+            shell.open_waiting(cx);
             cx.notify();
         });
+    }
+
+    fn on_seat_taken(&mut self, cx: &mut Context<Self>) {
+        if self.launch.restored {
+            // Lost the seat while away: another window process has it now,
+            // and this one would no longer hear of anything.
+            self.line.state = LinkState::SeatTaken;
+            cx.notify();
+        } else {
+            let request =
+                Call::OpenWindow { request_id: request_id(), cwd: self.launch.cwd.clone().map(WirePath::new) };
+            // Whatever comes back, this process is done: a lost answer is
+            // not asked again.
+            self.request(request, |_, _, cx| cx.quit());
+        }
     }
 
     /// A consistent picture of the daemon, and from here on only what follows
@@ -975,17 +1081,17 @@ impl Shell {
         let path = self.dirs.windows_state_file();
         let saved = match persist::load::<WindowsState>(&path) {
             Loaded::Ok(state, clearance) => {
-                self.layout.writer = Some(Writer::start(clearance));
+                self.layout.writer = Some(layout_writer(clearance));
                 Some(state.layout)
             }
             Loaded::Absent(clearance) => {
-                self.layout.writer = Some(Writer::start(clearance));
+                self.layout.writer = Some(layout_writer(clearance));
                 None
             }
             // Kept aside as evidence and said, and the start is a fresh one:
             // never a silent overwrite.
             Loaded::SetAside { kept_as, reason, clearance } => {
-                self.layout.writer = Some(Writer::start(clearance));
+                self.layout.writer = Some(layout_writer(clearance));
                 self.notice(t!("state-unusable", path = kept_as.display().to_string(), reason = reason), cx);
                 None
             }
@@ -1064,7 +1170,8 @@ impl Shell {
     /// views learn from the incarnations in the snapshot (PR7).
     fn reconcile_after_reconnect(&mut self, cx: &mut Context<Self>) {
         let table = &self.table;
-        let gone: Vec<molf_layout::SessionId> = self.layout.model.sessions().into_iter().filter(|s| !table.contains(wire_id(*s))).collect();
+        let gone: Vec<molf_layout::SessionId> =
+            self.layout.model.sessions().into_iter().filter(|s| !table.contains(wire_id(*s))).collect();
         self.views.retain(|id, _| table.contains(*id));
         self.apply(cx, |ws| {
             for session in gone {
@@ -1124,7 +1231,20 @@ impl Shell {
                 // swallowed — and never sent again by us (PR5).
                 self.notice(crate::errors::describe(&error), cx);
             }
-            Update::OpenWindow { request_id, cwd } => self.on_open_window(request_id, cwd.map(PathBuf::from), cx),
+            Update::OpenWindow { request_id, cwd } => {
+                let cwd = cwd.map(PathBuf::from);
+                // The seat is taken before the list of sessions is asked
+                // for, so another `molf` can hand its request over in
+                // between. Honoured now it would open a window into a
+                // layout not yet restored, or be dropped for want of a
+                // connection — and the other process waits for the answer
+                // for ever.
+                if matches!(self.line.state, LinkState::Connecting | LinkState::Reconnecting) {
+                    self.line.opens_waiting.push((request_id, cwd));
+                } else {
+                    self.on_open_window(request_id, cwd, cx);
+                }
+            }
             Update::ShuttingDown => {
                 self.line.state = LinkState::Stopped;
                 cx.notify();
@@ -1153,6 +1273,19 @@ impl Shell {
         cx.notify();
     }
 
+    /// The session a `Spawned` answer names, taken in only if the list still
+    /// holds it. The answer comes after every update the daemon sent before
+    /// it, so a session missing from the list here has already ended: its
+    /// removal came first, or a program that exited at once was never listed
+    /// at all. Taking the answer in would bring back a row nothing removes.
+    fn upsert_listed(&mut self, session: SessionInfo, cx: &mut Context<Self>) -> bool {
+        let listed = self.table.contains(session.id);
+        if listed {
+            self.upsert(session, cx);
+        }
+        listed
+    }
+
     /// A second `molf` handed its request over (A4): a new window with a
     /// terminal in its folder, or, without a folder, the last window raised.
     fn on_open_window(&mut self, request_id: String, cwd: Option<PathBuf>, cx: &mut Context<Self>) {
@@ -1164,7 +1297,20 @@ impl Shell {
                 }
             }
         }
-        self.call(Call::WindowOpened { request_id }, cx);
+        // Not `call`, which sends nothing unless the list is in: without
+        // the list the window still exists, and the other `molf` is waiting
+        // for this answer to leave.
+        self.request(Call::WindowOpened { request_id }, |shell, result, cx| {
+            if let CallResult::Error(error) = result {
+                shell.notice(crate::errors::describe(&error), cx);
+            }
+        });
+    }
+
+    fn open_waiting(&mut self, cx: &mut Context<Self>) {
+        for (request_id, cwd) in std::mem::take(&mut self.line.opens_waiting) {
+            self.on_open_window(request_id, cwd, cx);
+        }
     }
 }
 
@@ -1173,7 +1319,11 @@ fn shell_quote(text: &str) -> String {
 }
 
 fn request_id() -> String {
-    format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0))
+    format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+    )
 }
 
 /// The notices waiting for a window, into the active one.
@@ -1184,13 +1334,21 @@ fn show_notices(cx: &mut App) {
     if notices.is_empty() {
         return;
     }
-    let _ = handle.update(cx, |_, window, cx| {
+    let shown = handle.update(cx, |_, window, cx| {
         use gpui_component::WindowExt as _;
-        for text in notices {
+        for text in notices.iter().cloned() {
             // A problem stays until it is read and dismissed.
             window.push_notification(gpui_component::notification::Notification::error(text).autohide(false), cx);
         }
     });
+    // The window closed in between: the notices wait for the next one,
+    // ahead of any said since.
+    if shown.is_err() {
+        shell.update(cx, |shell, _| {
+            let later = std::mem::replace(&mut shell.notices, notices);
+            shell.notices.extend(later);
+        });
+    }
 }
 
 /// Open a GPUI window for every model window that has none; close the GPUI
@@ -1201,7 +1359,10 @@ pub fn reconcile(cx: &mut App) {
     let shell = shell(cx);
     let (wanted, open): (Vec<(WindowId, Option<molf_layout::Bounds>)>, HashSet<WindowId>) = {
         let s = shell.read(cx);
-        (s.layout.model.windows().iter().map(|w| (w.id, w.bounds)).collect(), s.layout.windows.keys().copied().collect())
+        (
+            s.layout.model.windows().iter().map(|w| (w.id, w.bounds)).collect(),
+            s.layout.windows.keys().copied().collect(),
+        )
     };
     for (id, bounds) in &wanted {
         if open.contains(id) {
@@ -1234,7 +1395,8 @@ pub fn reconcile(cx: &mut App) {
         }
     }
     let gone: Vec<AnyWindowHandle> = shell.update(cx, |s, _| {
-        let gone: Vec<WindowId> = s.layout.windows.keys().filter(|id| !wanted.iter().any(|(w, _)| w == *id)).copied().collect();
+        let gone: Vec<WindowId> =
+            s.layout.windows.keys().filter(|id| !wanted.iter().any(|(w, _)| w == *id)).copied().collect();
         gone.into_iter().filter_map(|id| s.layout.windows.remove(&id)).map(|(handle, _)| handle).collect()
     });
     for handle in gone {

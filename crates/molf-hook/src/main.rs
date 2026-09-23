@@ -106,10 +106,7 @@ fn number(name: &str) -> Option<u64> {
 /// Names reach the header unescaped, so they are reduced to characters that
 /// need no escaping. Nothing molf generates contains anything else.
 fn token(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':'))
-        .take(96)
-        .collect()
+    raw.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':')).take(96).collect()
 }
 
 fn stdin_with_deadline() -> Option<Vec<u8>> {

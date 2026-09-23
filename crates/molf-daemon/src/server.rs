@@ -39,6 +39,14 @@ use crate::{
 /// long for the rest of a frame before the loop goes back to `poll`.
 const READ_SLICE: Duration = Duration::from_millis(1);
 
+/// How long a new connection may take to finish its handshake. It is counted
+/// as a client from the moment it is accepted (see `serve`), and a client
+/// keeps the daemon from leaving when idle: a stray connection that never
+/// says anything must not keep it alive for ever. Generous next to what a
+/// handshake over a local socket takes, which is well under a millisecond
+/// (A7: nothing waits without a bound).
+const HANDSHAKE_WAIT: Duration = Duration::from_secs(2);
+
 /// How long `serve` waits after a failed `accept` before the next one.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
@@ -79,7 +87,6 @@ impl Attachment {
 struct Understands {
     scroll: bool,
     links: bool,
-    cells: bool,
 }
 
 struct Connection {
@@ -116,7 +123,11 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
         // check counts clients under the same lock, and a connection it did
         // not count could be talking to a daemon that has decided to leave
         // (DM3).
-        let client = hub.add_client(outbox.clone());
+        let Some(client) = hub.add_client(outbox.clone()) else {
+            // Leaving: the connection closes unanswered, and its client
+            // starts the next daemon as after any other lost connection.
+            continue;
+        };
         let hub = hub.clone();
         std::thread::Builder::new()
             .name("connection".into())
@@ -153,7 +164,7 @@ fn handshake(stream: UnixStream) -> Result<Framed<UnixStream>, ProtocolError> {
     let mut chosen = None;
     // The shape is tungstenite's handshake callback, not ours to shrink.
     #[allow(clippy::result_large_err)]
-    let negotiate =|request: &Request, mut response: Response| -> Result<Response, ErrorResponse> {
+    let negotiate = |request: &Request, mut response: Response| -> Result<Response, ErrorResponse> {
         let offered = request
             .headers()
             .get_all("sec-websocket-protocol")
@@ -171,7 +182,9 @@ fn handshake(stream: UnixStream) -> Result<Framed<UnixStream>, ProtocolError> {
             return Err(error);
         };
         chosen = Some(encoding);
-        response.headers_mut().insert("sec-websocket-protocol", molf_proto::subprotocol(encoding).parse().expect("ascii"));
+        response
+            .headers_mut()
+            .insert("sec-websocket-protocol", molf_proto::subprotocol(encoding).parse().expect("ascii"));
         Ok(response)
     };
     let socket = tungstenite::accept_hdr(stream, negotiate).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
@@ -180,7 +193,13 @@ fn handshake(stream: UnixStream) -> Result<Framed<UnixStream>, ProtocolError> {
 }
 
 impl Connection {
-    fn run(&mut self, stream: UnixStream, receiver: Receiver<ServerMessage>, mut wake_reader: WakeReader) -> Result<(), ProtocolError> {
+    fn run(
+        &mut self,
+        stream: UnixStream,
+        receiver: Receiver<ServerMessage>,
+        mut wake_reader: WakeReader,
+    ) -> Result<(), ProtocolError> {
+        stream.set_read_timeout(Some(HANDSHAKE_WAIT))?;
         let mut framed = handshake(stream)?;
         framed.get_mut().set_read_timeout(Some(READ_SLICE))?;
         let fd = framed.get_mut().as_raw_fd();
@@ -246,8 +265,7 @@ impl Connection {
             ClientMessage::Unknown => {}
             ClientMessage::Hello(hello) => {
                 let named = |capability: &str| hello.capabilities.iter().any(|c| c == capability);
-                self.understands =
-                    Understands { scroll: named("screen.scroll"), links: named("screen.links"), cells: named("screen.cells") };
+                self.understands = Understands { scroll: named("screen.scroll"), links: named("screen.links") };
             }
             ClientMessage::Input { input } => self.input(input),
             ClientMessage::Request(request) => {
@@ -271,7 +289,8 @@ impl Connection {
     /// Input has no reply; its failures still have a voice (PR12).
     fn input(&mut self, input: Input) {
         let (input_id, session_id, incarnation) = (input.input_id(), input.session(), input.incarnation());
-        let reject = move |error: CallError| Update::InputRejected { input_id, session: session_id, incarnation, error };
+        let reject =
+            move |error: CallError| Update::InputRejected { input_id, session: session_id, incarnation, error };
         let entry = match self.entry(session_id) {
             Ok(entry) => entry,
             Err(error) => return self.outbox.update(reject(error)),
@@ -490,9 +509,7 @@ impl Connection {
         // The screen, its generation and its incarnation are one reading: a
         // publish between separate reads would mark as seen a screen the
         // client never got.
-        let mut tracker = ScreenTracker::new(self.understands.scroll)
-            .with_links(self.understands.links)
-            .with_cells(self.understands.cells);
+        let mut tracker = ScreenTracker::new(self.understands.scroll).with_links(self.understands.links);
         let published = entry.published();
         let delta = tracker
             .delta(session, published.incarnation, &published.screen)

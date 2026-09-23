@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use molf_proto::{Cell, Cells, Cursor, CursorShape, KeyAction, MouseButton, MouseInput, MouseKind, Screen, Scrollbar, Span};
+use molf_proto::{
+    Cell, Cells, Cursor, CursorShape, KeyAction, MouseButton, MouseInput, MouseKind, Screen, Scrollbar, Span,
+};
 
 pub fn to_rgb(value: u32) -> molf_session::Rgb {
     molf_session::Rgb { r: (value >> 16) as u8, g: (value >> 8) as u8, b: value as u8 }

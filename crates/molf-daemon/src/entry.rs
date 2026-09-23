@@ -76,7 +76,8 @@ pub struct Entry {
     incarnation: AtomicU32,
     pub meta: Mutex<Meta>,
     /// The pty and the engine. `None` for a session whose folder was gone
-    /// when the daemon brought it back (DM13).
+    /// when the daemon brought it back (DM13), and for one whose process
+    /// could not be started.
     live: Mutex<Option<Live>>,
     /// Set by the pty reader thread, cleared by whoever renders. The engine
     /// already knows what is dirty; this only says "worth asking".
@@ -128,6 +129,13 @@ impl Entry {
     pub fn set_live(&self, session: Arc<Session>, incarnation: u32) {
         *self.live.lock().unwrap() = Some(Live { session, incarnation });
         self.dirty.store(true, Ordering::Release);
+    }
+
+    /// No process draws here: the one of the current incarnation could not
+    /// be started. Whatever an earlier one left is let go with it rather than
+    /// kept under a number that is no longer its own.
+    pub fn clear_live(&self) {
+        *self.live.lock().unwrap() = None;
     }
 
     pub fn has_process(&self) -> bool {

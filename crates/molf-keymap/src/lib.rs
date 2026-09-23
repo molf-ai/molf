@@ -26,6 +26,4 @@ pub use install::install;
 pub use load::{Binding, Loaded, Source, USER_FILE, load};
 #[cfg(feature = "gpui")]
 pub use registry::actions;
-pub use registry::{
-    ArgType, Args, COMMANDS, CommandSpec, Direction, Invocation, Label, Need, command, label_keys,
-};
+pub use registry::{ArgType, Args, COMMANDS, CommandSpec, Direction, Invocation, Label, Need, command, label_keys};

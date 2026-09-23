@@ -25,10 +25,6 @@ impl Platform {
     pub const ALL: [Platform; 2] = [Platform::Linux, Platform::MacOs];
 
     pub fn current() -> Self {
-        if cfg!(target_os = "macos") {
-            Platform::MacOs
-        } else {
-            Platform::Linux
-        }
+        if cfg!(target_os = "macos") { Platform::MacOs } else { Platform::Linux }
     }
 }

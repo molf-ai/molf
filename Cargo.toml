@@ -5,10 +5,10 @@ members = ["crates/*"]
 # own lock, so the product's build and `--workspace` never compile them.
 exclude = ["research/*"]
 # The product crates by their common prefix, so a new `molf-*` crate joins by
-# itself. The list exists for TS6: the layer-3 `live` crate, once it lands
-# under `crates/`, stays out of the quick loop and its AT-SPI stack with it.
-# Today it names every member. `--workspace` ignores this list, which is why
-# the plan's test command says `--exclude live`.
+# itself. The list exists for TS6: the layer-3 `live` crate stays out of the
+# quick loop and its AT-SPI stack with it, and `xtask` with it. `--workspace`
+# ignores this list, which is why the plan's test command says
+# `--exclude live`.
 default-members = ["crates/molf", "crates/molf-*", "crates/ghostty-vt"]
 
 [workspace.package]

@@ -315,9 +315,8 @@ impl Node {
         let mut flat = Vec::with_capacity(s.children.len());
         for child in s.children.drain(..) {
             match child.node {
-                Node::Split(inner) if inner.axis == axis => {
-                    flat.extend(inner.children.into_iter().map(|c| Child { node: c.node, ratio: c.ratio * child.ratio }))
-                }
+                Node::Split(inner) if inner.axis == axis => flat
+                    .extend(inner.children.into_iter().map(|c| Child { node: c.node, ratio: c.ratio * child.ratio })),
                 node => flat.push(Child { node, ratio: child.ratio }),
             }
         }
@@ -334,7 +333,12 @@ impl Node {
         }
     }
 
-    pub(crate) fn check(&self, parent: Option<Axis>, root: bool, ids: &mut std::collections::HashSet<u64>) -> Result<(), Invalid> {
+    pub(crate) fn check(
+        &self,
+        parent: Option<Axis>,
+        root: bool,
+        ids: &mut std::collections::HashSet<u64>,
+    ) -> Result<(), Invalid> {
         match self {
             Node::Group(g) => {
                 if !ids.insert(g.id.0) {

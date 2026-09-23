@@ -732,12 +732,12 @@ mod grid_access {
         numbered(&mut term, 30);
         let before = term.history_revision();
         for sequence in [
-            &b"\x1b[H\x1b[M"[..],       // delete the top line
-            b"\x1b[H\x1b[L",            // insert one there
+            &b"\x1b[H\x1b[M"[..],        // delete the top line
+            b"\x1b[H\x1b[L",             // insert one there
             b"\x1b[3S",                  // scroll the screen up
             b"\x1b[2T",                  // and down
             b"\x1b[1;5r\x1b[5;1H\n\n\n", // a region, scrolled by line feeds
-            b"\x1b[r\x1b[H\x1bM",       // reverse index at the top
+            b"\x1b[r\x1b[H\x1bM",        // reverse index at the top
             b"\x1b[2J",                  // erase the screen
         ] {
             term.feed(sequence);

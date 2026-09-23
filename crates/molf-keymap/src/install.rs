@@ -6,9 +6,7 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    App, KeyBinding, KeyBindingContextPredicate, KeyBindingMetaIndex, NoAction, SharedString,
-};
+use gpui::{App, KeyBinding, KeyBindingContextPredicate, KeyBindingMetaIndex, NoAction, SharedString};
 use molf_settings::problem::{Problem, ProblemKind};
 
 use crate::load::{Binding, Loaded, Source};
@@ -26,13 +24,8 @@ use crate::load::{Binding, Loaded, Source};
 /// Reinstalling from scratch rather than adding on top is what makes deleting
 /// a row of `keymap.json` give the default back without a restart.
 pub fn install(cx: &mut App, loaded: &Loaded) -> Vec<Problem> {
-    let foreign: Vec<KeyBinding> = cx
-        .key_bindings()
-        .borrow()
-        .bindings()
-        .filter(|binding| binding.meta().is_none())
-        .cloned()
-        .collect();
+    let foreign: Vec<KeyBinding> =
+        cx.key_bindings().borrow().bindings().filter(|binding| binding.meta().is_none()).cloned().collect();
 
     let mut problems = Vec::new();
     let mut ours = Vec::new();
@@ -61,9 +54,7 @@ fn build(cx: &App, binding: &Binding) -> Result<KeyBinding, String> {
         // GPUI's spelling of "this key does nothing here": it silences
         // bindings of equal or weaker precedence, which the meta below names.
         None => Box::new(NoAction),
-        Some(name) => cx
-            .build_action(name, binding.args.clone())
-            .map_err(|error| format!("{name}: {error}"))?,
+        Some(name) => cx.build_action(name, binding.args.clone()).map_err(|error| format!("{name}: {error}"))?,
     };
     let predicate = binding
         .context
@@ -72,21 +63,11 @@ fn build(cx: &App, binding: &Binding) -> Result<KeyBinding, String> {
         .transpose()
         .map_err(|error| error.to_string())?
         .map(Rc::new);
-    let input = binding
-        .args
-        .as_ref()
-        .map(|args| SharedString::from(args.to_string()));
+    let input = binding.args.as_ref().map(|args| SharedString::from(args.to_string()));
 
-    KeyBinding::load(
-        &binding.written,
-        action,
-        predicate,
-        false,
-        input,
-        cx.keyboard_mapper().as_ref(),
-    )
-    .map(|built| built.with_meta(meta(binding.source)))
-    .map_err(|error| format!("{}: {error}", binding.written))
+    KeyBinding::load(&binding.written, action, predicate, false, input, cx.keyboard_mapper().as_ref())
+        .map(|built| built.with_meta(meta(binding.source)))
+        .map_err(|error| format!("{}: {error}", binding.written))
 }
 
 /// GPUI compares metas when a `null` decides what it silences, and there

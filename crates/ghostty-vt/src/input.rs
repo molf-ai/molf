@@ -212,11 +212,7 @@ impl Encoders {
             assert_eq!(ghostty_key_encoder_new(std::ptr::null(), &mut encoders.key), SUCCESS, "key encoder");
             assert_eq!(ghostty_key_event_new(std::ptr::null(), &mut encoders.key_event), SUCCESS, "key event");
             assert_eq!(ghostty_mouse_encoder_new(std::ptr::null(), &mut encoders.mouse), SUCCESS, "mouse encoder");
-            assert_eq!(
-                ghostty_mouse_event_new(std::ptr::null(), &mut encoders.mouse_event),
-                SUCCESS,
-                "mouse event"
-            );
+            assert_eq!(ghostty_mouse_event_new(std::ptr::null(), &mut encoders.mouse_event), SUCCESS, "mouse event");
         }
         encoders
     }

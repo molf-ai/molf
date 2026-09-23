@@ -5,8 +5,8 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 use molf_platform::Platform;
 use molf_settings::{
-    ApplyError, Content, DaemonSettings, Edit, GuiSettings, Place, Problem, ProblemKind,
-    Revision, Source, Store, document,
+    ApplyError, Content, DaemonSettings, Edit, GuiSettings, Place, Problem, ProblemKind, Revision, Source, Store,
+    document,
     gui::{Cursor, Mode, Side},
 };
 use serde_json::json;
@@ -49,18 +49,12 @@ fn first_start_without_files_is_the_defaults() {
     assert!(gui.snapshot().overridden.is_empty());
     assert_eq!(gui.settings().terminal.font_family, "Lilex");
     assert_eq!(gui.settings().sidebar.side, Side::Left);
-    assert_eq!(
-        gui.snapshot().source_of("terminal.font_size"),
-        Source::Default
-    );
+    assert_eq!(gui.snapshot().source_of("terminal.font_size"), Source::Default);
 
     assert!(daemon.snapshot().problems.is_empty());
     assert_eq!(daemon.settings().terminal.scrollback, 10_000);
     assert_eq!(daemon.settings().idle_exit_seconds, 1);
-    assert!(
-        !temp.path().join("settings.json").exists(),
-        "reading creates nothing"
-    );
+    assert!(!temp.path().join("settings.json").exists(), "reading creates nothing");
 }
 
 #[test]
@@ -69,11 +63,7 @@ fn defaults_of_both_platforms_fit_the_types() {
         let temp = tempfile::tempdir().unwrap();
         let gui = Store::<GuiSettings>::open(temp.path().join("settings.json"), platform);
         let daemon = Store::<DaemonSettings>::open(temp.path().join("daemon.json"), platform);
-        assert!(
-            gui.snapshot().problems.is_empty(),
-            "{platform:?}: {:?}",
-            gui.snapshot().problems
-        );
+        assert!(gui.snapshot().problems.is_empty(), "{platform:?}: {:?}", gui.snapshot().problems);
         assert!(daemon.snapshot().problems.is_empty(), "{platform:?}");
 
         let knob = gui.snapshot().values["terminal"].get("primary_selection");
@@ -134,26 +124,16 @@ fn first_start_with_a_partly_bad_file_applies_the_good_keys() {
 
     assert_eq!(store.settings().terminal.cursor, Cursor::Bar);
     assert_eq!(store.settings().appearance.mode, Mode::Dark);
-    assert_eq!(
-        store.settings().terminal.font_size.get(),
-        13.0,
-        "the key's built-in default"
-    );
+    assert_eq!(store.settings().terminal.font_size.get(), 13.0, "the key's built-in default");
     assert_eq!(store.settings().sidebar.side, Side::Left);
 
     let problems = &store.snapshot().problems;
     assert_eq!(problems.len(), 2, "{problems:?}");
-    let size = problems
-        .iter()
-        .find(|p| key(p) == Some("terminal.font_size"))
-        .unwrap();
+    let size = problems.iter().find(|p| key(p) == Some("terminal.font_size")).unwrap();
     assert!(matches!(size.kind, ProblemKind::BadValue { .. }), "{size}");
     assert_eq!(size.place, Some(Place { line: 3, column: 5 }));
     assert_eq!(size.file, "settings.json");
-    let side = problems
-        .iter()
-        .find(|p| key(p) == Some("sidebar.side"))
-        .unwrap();
+    let side = problems.iter().find(|p| key(p) == Some("sidebar.side")).unwrap();
     assert_eq!(side.place.unwrap().line, 6);
     assert_eq!(store.snapshot().source_of("terminal.cursor"), Source::User);
     assert_eq!(store.snapshot().source_of("terminal.bell"), Source::Default);
@@ -165,41 +145,22 @@ fn first_start_with_a_partly_bad_file_applies_the_good_keys() {
 fn a_broken_live_file_keeps_the_last_valid_configuration() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("settings.json");
-    fs::write(
-        &file,
-        r#"{ "terminal": { "font_size": 17 }, "appearance": { "mode": "dark" } }"#,
-    )
-    .unwrap();
+    fs::write(&file, r#"{ "terminal": { "font_size": 17 }, "appearance": { "mode": "dark" } }"#).unwrap();
     let mut store = Store::<GuiSettings>::open(&file, Platform::Linux);
     assert_eq!(store.settings().terminal.font_size.get(), 17.0);
 
     // The person is half way through typing a new key.
-    fs::write(
-        &file,
-        "{ \"terminal\": { \"font_size\": 17 },\n  \"appearance\": { \"mode\": \n",
-    )
-    .unwrap();
+    fs::write(&file, "{ \"terminal\": { \"font_size\": 17 },\n  \"appearance\": { \"mode\": \n").unwrap();
     assert!(store.reload());
     assert_eq!(store.settings().terminal.font_size.get(), 17.0, "not reset to 13");
-    assert_eq!(
-        store.settings().appearance.mode,
-        Mode::Dark,
-        "not reset to system"
-    );
-    assert_eq!(
-        store.snapshot().source_of("terminal.font_size"),
-        Source::User
-    );
+    assert_eq!(store.settings().appearance.mode, Mode::Dark, "not reset to system");
+    assert_eq!(store.snapshot().source_of("terminal.font_size"), Source::User);
     let problems = &store.snapshot().problems;
     assert_eq!(problems.len(), 1);
     assert!(matches!(problems[0].kind, ProblemKind::Syntax { .. }), "{problems:?}");
     assert!(problems[0].place.unwrap().line >= 2, "{problems:?}");
 
-    fs::write(
-        &file,
-        r#"{ "terminal": { "font_size": 17 }, "appearance": { "mode": "light" } }"#,
-    )
-    .unwrap();
+    fs::write(&file, r#"{ "terminal": { "font_size": 17 }, "appearance": { "mode": "light" } }"#).unwrap();
     assert!(store.reload());
     assert_eq!(store.settings().appearance.mode, Mode::Light);
     assert!(store.snapshot().problems.is_empty());
@@ -220,45 +181,25 @@ fn a_broken_file_on_first_start_is_the_defaults_and_a_problem() {
 fn a_bad_value_in_a_live_file_keeps_that_keys_last_valid_value() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("daemon.json");
-    fs::write(
-        &file,
-        r#"{ "terminal": { "shell": "/bin/zsh" }, "idle_exit_seconds": 5 }"#,
-    )
-    .unwrap();
+    fs::write(&file, r#"{ "terminal": { "shell": "/bin/zsh" }, "idle_exit_seconds": 5 }"#).unwrap();
     let mut store = Store::<DaemonSettings>::open(&file, Platform::Linux);
     let shell = |store: &Store<DaemonSettings>| {
         store.settings().terminal.shell.as_ref().map(|shell| shell.as_str().to_string())
     };
     assert_eq!(shell(&store).as_deref(), Some("/bin/zsh"));
 
-    fs::write(
-        &file,
-        r#"{ "terminal": { "shell": "" }, "idle_exit_seconds": 7 }"#,
-    )
-    .unwrap();
+    fs::write(&file, r#"{ "terminal": { "shell": "" }, "idle_exit_seconds": 7 }"#).unwrap();
     store.reload();
-    assert_eq!(
-        shell(&store).as_deref(),
-        Some("/bin/zsh"),
-        "last valid, not the default"
-    );
+    assert_eq!(shell(&store).as_deref(), Some("/bin/zsh"), "last valid, not the default");
     assert_eq!(store.snapshot().values["terminal"]["shell"], "/bin/zsh");
-    assert_eq!(
-        store.settings().idle_exit_seconds,
-        7,
-        "the other keys apply"
-    );
+    assert_eq!(store.settings().idle_exit_seconds, 7, "the other keys apply");
     let problems = &store.snapshot().problems;
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(key(&problems[0]), Some("terminal.shell"));
 
     fs::write(&file, r#"{ "terminal": { "shell": 4 } }"#).unwrap();
     store.reload();
-    assert_eq!(
-        shell(&store).as_deref(),
-        Some("/bin/zsh"),
-        "a type error is no different"
-    );
+    assert_eq!(shell(&store).as_deref(), Some("/bin/zsh"), "a type error is no different");
 }
 
 #[test]
@@ -266,35 +207,22 @@ fn a_palette_is_accepted_or_rejected_whole() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("settings.json");
     let good: Vec<String> = (0..16).map(|index| format!("#0000{index:02x}")).collect();
-    fs::write(
-        &file,
-        json!({ "terminal": { "palette": good } }).to_string(),
-    )
-    .unwrap();
+    fs::write(&file, json!({ "terminal": { "palette": good } }).to_string()).unwrap();
     let mut store = Store::<GuiSettings>::open(&file, Platform::Linux);
-    let palette = |store: &Store<GuiSettings>| {
-        store.settings().terminal.palette.map(|colors| colors.map(|color| color.rgb()))
-    };
+    let palette =
+        |store: &Store<GuiSettings>| store.settings().terminal.palette.map(|colors| colors.map(|color| color.rgb()));
     let expected: [u32; 16] = std::array::from_fn(|index| index as u32);
     assert_eq!(palette(&store), Some(expected));
 
     let mut bad = good.clone();
     bad[7] = "red".to_string();
-    fs::write(
-        &file,
-        json!({ "terminal": { "palette": bad, "cursor": "underline" } }).to_string(),
-    )
-    .unwrap();
+    fs::write(&file, json!({ "terminal": { "palette": bad, "cursor": "underline" } }).to_string()).unwrap();
     store.reload();
     assert_eq!(palette(&store), Some(expected), "the last valid sixteen");
     assert_eq!(store.settings().terminal.cursor, Cursor::Underline);
     assert_eq!(key(&store.snapshot().problems[0]), Some("terminal.palette"));
 
-    fs::write(
-        &file,
-        json!({ "terminal": { "palette": ["#000000"] } }).to_string(),
-    )
-    .unwrap();
+    fs::write(&file, json!({ "terminal": { "palette": ["#000000"] } }).to_string()).unwrap();
     store.reload();
     assert_eq!(palette(&store), Some(expected));
 }
@@ -317,23 +245,14 @@ fn unknown_keys_are_kept_and_only_likely_typos_are_reported() {
     assert_eq!(problems.len(), 2, "{problems:?}");
     assert_eq!(
         problems[0].kind,
-        ProblemKind::UnknownKey {
-            key: "terminal.font_sise".to_string(),
-            near: Some("font_size".to_string())
-        }
+        ProblemKind::UnknownKey { key: "terminal.font_sise".to_string(), near: Some("font_size".to_string()) }
     );
     assert_eq!(problems[0].place, Some(Place { line: 2, column: 17 }));
     assert_eq!(
         problems[1].kind,
-        ProblemKind::UnknownKey {
-            key: "apearance".to_string(),
-            near: Some("appearance".to_string())
-        }
+        ProblemKind::UnknownKey { key: "apearance".to_string(), near: Some("appearance".to_string()) }
     );
-    assert_eq!(
-        store.snapshot().values["some-plugin"]["anything"],
-        json!([1, 2, 3])
-    );
+    assert_eq!(store.snapshot().values["some-plugin"]["anything"], json!([1, 2, 3]));
 }
 
 #[test]
@@ -342,10 +261,7 @@ fn a_key_of_the_other_platform_is_not_a_typo() {
     let file = temp.path().join("settings.json");
     fs::write(&file, r#"{ "terminal": { "primary_selection": false } }"#).unwrap();
     let store = Store::<GuiSettings>::open(&file, Platform::MacOs);
-    assert!(
-        store.snapshot().problems.is_empty(),
-        "one file shared by two machines"
-    );
+    assert!(store.snapshot().problems.is_empty(), "one file shared by two machines");
 }
 
 // --- writing (S8–S10) ------------------------------------------------------
@@ -356,15 +272,9 @@ fn the_first_edit_creates_the_file_with_its_schema_line() {
     let file = temp.path().join("config").join("settings.json");
     let mut store = Store::<GuiSettings>::open(&file, Platform::Linux);
 
-    let snapshot = store
-        .apply(Revision::Absent, &[set("sidebar.side", json!("right"))])
-        .unwrap()
-        .clone();
+    let snapshot = store.apply(Revision::Absent, &[set("sidebar.side", json!("right"))]).unwrap().clone();
     let text = fs::read_to_string(&file).unwrap();
-    assert!(
-        text.starts_with("{\n  \"$schema\": \"./schemas/settings.json\","),
-        "{text}"
-    );
+    assert!(text.starts_with("{\n  \"$schema\": \"./schemas/settings.json\","), "{text}");
     assert_eq!(snapshot.revision, Revision::of(&text));
     assert_eq!(snapshot.overridden, vec!["sidebar.side".to_string()]);
     assert_eq!(store.settings().sidebar.side, Side::Right);
@@ -391,13 +301,7 @@ fn edits_keep_comments_and_keys_nobody_here_knows() {
     let revision = store.snapshot().revision;
 
     store
-        .apply(
-            revision,
-            &[
-                set("terminal.font_size", json!(16)),
-                set("terminal.confirm_multiline_paste", json!(false)),
-            ],
-        )
+        .apply(revision, &[set("terminal.font_size", json!(16)), set("terminal.confirm_multiline_paste", json!(false))])
         .unwrap();
     let text = fs::read_to_string(&file).unwrap();
     for kept in [
@@ -425,30 +329,14 @@ fn an_editor_that_got_there_first_wins_and_the_interface_is_told() {
     let from_editor = OWNED.replace("\"font_size\": 15", "\"font_size\": 22");
     fs::write(&file, &from_editor).unwrap();
 
-    let error = store
-        .apply(
-            seen_by_the_interface,
-            &[set("terminal.font_size", json!(16))],
-        )
-        .unwrap_err();
-    let ApplyError::Conflict(current) = error else {
-        panic!("expected a conflict")
-    };
-    assert_eq!(
-        fs::read_to_string(&file).unwrap(),
-        from_editor,
-        "the editor's text is untouched"
-    );
-    assert_eq!(
-        current.values["terminal"]["font_size"], 22,
-        "the conflict shows the new value"
-    );
+    let error = store.apply(seen_by_the_interface, &[set("terminal.font_size", json!(16))]).unwrap_err();
+    let ApplyError::Conflict(current) = error else { panic!("expected a conflict") };
+    assert_eq!(fs::read_to_string(&file).unwrap(), from_editor, "the editor's text is untouched");
+    assert_eq!(current.values["terminal"]["font_size"], 22, "the conflict shows the new value");
     assert_eq!(store.settings().terminal.font_size.get(), 22.0);
 
     // Having looked at it, the person repeats the change.
-    store
-        .apply(current.revision, &[set("terminal.font_size", json!(16))])
-        .unwrap();
+    store.apply(current.revision, &[set("terminal.font_size", json!(16))]).unwrap();
     assert_eq!(store.settings().terminal.font_size.get(), 16.0);
 }
 
@@ -459,9 +347,7 @@ fn a_problem_the_person_already_has_does_not_block_other_edits() {
     fs::write(&file, r#"{ "terminal": { "cursor": "beam" } }"#).unwrap();
     let mut store = Store::<GuiSettings>::open(&file, Platform::Linux);
     let revision = store.snapshot().revision;
-    store
-        .apply(revision, &[set("terminal.confirm_multiline_paste", json!(false))])
-        .unwrap();
+    store.apply(revision, &[set("terminal.confirm_multiline_paste", json!(false))]).unwrap();
     assert!(!store.settings().terminal.confirm_multiline_paste);
     assert_eq!(store.snapshot().problems.len(), 1);
 }
@@ -473,9 +359,7 @@ fn a_file_somebody_is_typing_in_is_not_restructured() {
     fs::write(&file, "{ \"terminal\": { ").unwrap();
     let mut store = Store::<GuiSettings>::open(&file, Platform::Linux);
     let revision = store.snapshot().revision;
-    let error = store
-        .apply(revision, &[set("terminal.confirm_multiline_paste", json!(false))])
-        .unwrap_err();
+    let error = store.apply(revision, &[set("terminal.confirm_multiline_paste", json!(false))]).unwrap_err();
     assert!(matches!(error, ApplyError::Broken(_)), "{error:?}");
     assert_eq!(fs::read_to_string(&file).unwrap(), "{ \"terminal\": { ");
 }
@@ -494,20 +378,14 @@ fn a_denied_write_is_an_error_and_not_a_saved_value() {
     let before = store.snapshot().clone();
 
     fs::set_permissions(&config, fs::Permissions::from_mode(0o555)).unwrap();
-    let result = store
-        .apply(before.revision, &[set("terminal.font_size", json!(16))])
-        .map(|_| ());
+    let result = store.apply(before.revision, &[set("terminal.font_size", json!(16))]).map(|_| ());
     fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).unwrap();
 
     assert!(matches!(result, Err(ApplyError::Io(_))), "{result:?}");
     assert_eq!(fs::read_to_string(&file).unwrap(), OWNED);
     assert_eq!(*store.snapshot(), before, "nothing is shown as saved");
     assert_eq!(store.settings().terminal.font_size.get(), 15.0);
-    assert_eq!(
-        fs::read_dir(&config).unwrap().count(),
-        1,
-        "no temporary left behind"
-    );
+    assert_eq!(fs::read_dir(&config).unwrap().count(), 1, "no temporary left behind");
 }
 
 // --- the file changing under us (S11) --------------------------------------
@@ -525,10 +403,7 @@ fn deleting_the_file_is_an_explicit_return_to_the_defaults() {
     assert_eq!(store.snapshot().revision, Revision::Absent);
     assert_eq!(store.settings().terminal.font_size.get(), 13.0);
     assert!(store.snapshot().overridden.is_empty());
-    assert!(
-        store.snapshot().problems.is_empty(),
-        "a deleted file is not an error"
-    );
+    assert!(store.snapshot().problems.is_empty(), "a deleted file is not an error");
 }
 
 #[test]
@@ -547,9 +422,8 @@ fn an_unreadable_file_keeps_the_last_valid_configuration() {
     assert!(matches!(store.snapshot().problems[0].kind, ProblemKind::Read { .. }));
     assert!(!store.reload(), "unreadable twice is one state");
 
-    let result = store
-        .apply(Revision::Unreadable, &[set("terminal.confirm_multiline_paste", json!(false))])
-        .map(|_| ());
+    let result =
+        store.apply(Revision::Unreadable, &[set("terminal.confirm_multiline_paste", json!(false))]).map(|_| ());
     assert!(matches!(result, Err(ApplyError::Io(_))), "{result:?}");
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
 }
@@ -559,11 +433,30 @@ fn our_own_write_coming_back_is_not_a_change() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("settings.json");
     let mut store = Store::<GuiSettings>::open(&file, Platform::Linux);
-    store
-        .apply(Revision::Absent, &[set("terminal.confirm_multiline_paste", json!(false))])
-        .unwrap();
+    store.apply(Revision::Absent, &[set("terminal.confirm_multiline_paste", json!(false))]).unwrap();
 
     // What the watch will deliver a moment later.
     assert!(!store.ingest(Content::read(&file)));
     assert!(!store.reload());
+}
+
+/// An edit written off the owner's thread comes back after the watch has
+/// already seen an editor's later save: the store keeps what the disk holds,
+/// not what the edit wrote.
+#[test]
+fn a_background_edit_settled_after_a_later_save_keeps_the_later_save() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    fs::write(&file, OWNED).unwrap();
+    let mut store = Store::<GuiSettings>::open(&file, Platform::Linux);
+
+    let written = store.edit(store.snapshot().revision, vec![set("terminal.font_size", json!(16))]).run();
+    let from_editor = OWNED.replace("\"font_size\": 15", "\"font_size\": 22");
+    fs::write(&file, &from_editor).unwrap();
+    // The watch sees the editor's save before the edit is settled.
+    store.ingest(Content::read(&file));
+
+    store.settle(written).unwrap();
+    assert_eq!(store.settings().terminal.font_size.get(), 22.0);
+    assert_eq!(fs::read_to_string(&file).unwrap(), from_editor);
 }

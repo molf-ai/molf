@@ -4,8 +4,9 @@
 //! `#[serde(other)]`. That arm is the whole forward-compatibility story for
 //! message *kinds* (PR6): a client one version ahead can send something this
 //! daemon has never heard of, and the daemon answers `unsupported` instead of
-//! dropping the connection. Fields are the other half, covered by `default`.
-//! A *known* kind with a malformed body is a decode error, not `Unknown`.
+//! dropping the connection. A field this side does not know is ignored; a
+//! field it requires and does not get is a decode error, as is a *known*
+//! kind with a malformed body — never `Unknown`.
 
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +31,9 @@ pub enum ClientMessage {
     /// would be a pending entry per character. Failure still has a voice —
     /// `Update::InputRejected` (PR12). The tuple sits in a field because an
     /// internally tagged enum cannot hold a sequence directly.
-    Input { input: Input },
+    Input {
+        input: Input,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -40,9 +43,7 @@ pub enum ClientMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientHello {
     /// Free-form, for logs: `molf-gui/0.1.0`, `molf-cli/0.1.0`.
-    #[serde(default)]
     pub client: String,
-    #[serde(default)]
     pub capabilities: Vec<String>,
 }
 
@@ -187,9 +188,13 @@ pub enum ScrollTo {
     Top,
     Bottom,
     /// Rows, negative for up.
-    By { rows: i32 },
+    By {
+        rows: i32,
+    },
     /// Absolute row from the top of the history, in `Scrollbar` space.
-    Row { row: u64 },
+    Row {
+        row: u64,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -210,11 +215,8 @@ pub struct Spawn {
     /// own environment: the daemon outlives clients (DM11).
     #[serde(default)]
     pub program: Option<String>,
-    #[serde(default)]
     pub args: Vec<String>,
-    #[serde(default = "default_cols")]
     pub cols: u16,
-    #[serde(default = "default_rows")]
     pub rows: u16,
     #[serde(default)]
     pub name: Option<String>,
@@ -227,12 +229,6 @@ pub struct Spawn {
     pub palette: Option<[u32; 16]>,
 }
 
-fn default_cols() -> u16 {
-    80
-}
-fn default_rows() -> u16 {
-    24
-}
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -253,14 +249,11 @@ pub enum ServerMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerHello {
     pub daemon_version: String,
-    #[serde(default)]
     pub capabilities: Vec<String>,
     /// Identifies this start of the daemon. A client that reconnects and sees
     /// another value knows every incarnation and subscription it held is void (PR16). Uptime cannot tell two runs apart; this can.
-    #[serde(default)]
     pub run: String,
     /// Diagnostic only.
-    #[serde(default)]
     pub uptime_secs: u64,
 }
 
@@ -275,12 +268,19 @@ pub struct Reply {
 pub enum CallResult {
     /// Unsent outbox messages, including one currently being written. Screens
     /// bypass this queue and coalesce in their attachment instead.
-    ConnectionStats { pending_messages: u64, high_water_messages: u64 },
+    ConnectionStats {
+        pending_messages: u64,
+        high_water_messages: u64,
+    },
     Ok,
     /// In the order of the list (S3).
     Sessions {
         sessions: Vec<SessionInfo>,
     },
+    /// The process started. It may have ended already: a program that exits
+    /// before the daemon lists it is never announced, and one that exits
+    /// after is removed by an update sent before this answer. The list is
+    /// what says whether the session is still there.
     Spawned {
         session: SessionInfo,
     },

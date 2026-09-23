@@ -147,8 +147,10 @@ impl Hub {
         if let Some(error) = &error {
             eprintln!("state file not written: {error}");
         }
-        let problem = error
-            .map(|detail| DaemonProblem::StateNotWritten { path: WirePath::new(self.dirs.daemon_state_file()), detail });
+        let problem = error.map(|detail| DaemonProblem::StateNotWritten {
+            path: WirePath::new(self.dirs.daemon_state_file()),
+            detail,
+        });
         let mut registry = self.registry.lock().unwrap();
         if registry.set_write_problem(problem) {
             let problems = registry.problems();
@@ -158,7 +160,7 @@ impl Hub {
 
     // ------------------------------------------------------------ clients
 
-    pub fn add_client(&self, outbox: Outbox) -> u64 {
+    pub fn add_client(&self, outbox: Outbox) -> Option<u64> {
         self.registry.lock().unwrap().add_client(outbox)
     }
 
@@ -322,7 +324,8 @@ impl Hub {
         };
 
         let palette = palette.map(|colors| colors.map(crate::convert::to_rgb));
-        let launch = self.launcher.launch(&config, entry.id, incarnation, cwd, program, args, cols, rows, colors, palette);
+        let launch =
+            self.launcher.launch(&config, entry.id, incarnation, cwd, program, args, cols, rows, colors, palette);
         let (hub, weak_entry) = (Arc::downgrade(self), Arc::downgrade(entry));
         // Holds neither the hub nor the entry: a session that is gone must
         // not be kept by the reader of its dying pty.
@@ -342,6 +345,9 @@ impl Hub {
                 Ok(())
             }
             Err(error) => {
+                // The incarnation was counted for a process that never came:
+                // a process of an earlier one must not stay as if it were it.
+                entry.clear_live();
                 entry.meta.lock().unwrap().lifecycle = Lifecycle::Failed { reason: error.to_string() };
                 Err(CallError::failed(error.to_string()))
             }
@@ -350,7 +356,12 @@ impl Hub {
 
     /// Retry, or Choose folder, for a session that has no process: its folder
     /// was gone when the daemon brought it back (DM13).
-    pub fn restart(self: &Arc<Self>, id: SessionId, incarnation: u32, cwd: Option<WirePath>) -> Result<SessionInfo, CallError> {
+    pub fn restart(
+        self: &Arc<Self>,
+        id: SessionId,
+        incarnation: u32,
+        cwd: Option<WirePath>,
+    ) -> Result<SessionInfo, CallError> {
         let entry = self.find(id)?;
         let current = entry.incarnation();
         if current != incarnation {
@@ -358,6 +369,9 @@ impl Hub {
         }
         if entry.has_process() {
             return Err(CallError::refused(RefusedReason::SessionRunning));
+        }
+        if self.registry.lock().unwrap().shutting_down {
+            return Err(CallError::refused(RefusedReason::ShuttingDown));
         }
         let cwd = match cwd {
             Some(chosen) => existing_dir(chosen.as_path())?,
@@ -668,7 +682,13 @@ impl Hub {
     }
 
     /// `None` means the answer comes later, when the GUI confirms.
-    pub fn open_window(&self, requester: u64, reply_id: u32, request_id: String, cwd: Option<WirePath>) -> Option<CallResult> {
+    pub fn open_window(
+        &self,
+        requester: u64,
+        reply_id: u32,
+        request_id: String,
+        cwd: Option<WirePath>,
+    ) -> Option<CallResult> {
         let mut registry = self.registry.lock().unwrap();
         match registry.open_window(request_id.clone(), Pending { requester, reply_id }) {
             Open::Answer(result) => Some(result),
@@ -709,10 +729,14 @@ impl Hub {
             let Some(hub) = hub.upgrade() else { return };
             // Checked under the same lock a new client is counted under, so a
             // connection accepted a moment ago is never talking to a corpse.
-            let registry = hub.registry.lock().unwrap();
-            if registry.has_clients() || registry.all().any(|e| e.has_process()) {
+            let mut registry = hub.registry.lock().unwrap();
+            if registry.shutting_down || registry.has_clients() || registry.all().any(|e| e.has_process()) {
                 return;
             }
+            // Decided under the lock that counts clients and starts sessions:
+            // a connection accepted after this is refused, not served by a
+            // daemon on its way out.
+            registry.shutting_down = true;
             hub.persist.save(registry);
             hub.leave();
         });
@@ -785,11 +809,9 @@ fn random_u64() -> u64 {
     if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
         let _ = std::io::Read::read_exact(&mut file, &mut bytes);
     }
-    let fallback = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0)
-        ^ (std::process::id() as u64) << 32;
+    let fallback =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
+            ^ (std::process::id() as u64) << 32;
     match u64::from_le_bytes(bytes) {
         0 => fallback,
         value => value,

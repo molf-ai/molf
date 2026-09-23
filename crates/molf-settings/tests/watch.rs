@@ -26,9 +26,7 @@ fn start(directory: &Path, names: &[&'static str]) -> (Watch, Receiver<(&'static
     start_files(files)
 }
 
-fn start_files(
-    files: Vec<(&'static str, PathBuf, Revision)>,
-) -> (Watch, Receiver<(&'static str, Content)>) {
+fn start_files(files: Vec<(&'static str, PathBuf, Revision)>) -> (Watch, Receiver<(&'static str, Content)>) {
     let (sender, receiver) = channel();
     let watch = Watch::start(files, DEBOUNCE, move |name, content| {
         let _ = sender.send((name, content));
@@ -55,9 +53,7 @@ fn rename_saves_keep_arriving() {
     for size in [14, 15, 16] {
         let text = format!(r#"{{ "terminal": {{ "font_size": {size} }} }}"#);
         rename_save(&file, &text);
-        let (name, content) = changes
-            .recv_timeout(PATIENCE)
-            .expect("a save went unnoticed");
+        let (name, content) = changes.recv_timeout(PATIENCE).expect("a save went unnoticed");
         assert_eq!(name, "settings.json");
         assert_eq!(content, Content::Text(text));
     }
@@ -77,10 +73,7 @@ fn appearing_disappearing_and_the_neighbour_file() {
     assert_eq!((name, content), ("keymap.json", Content::Absent));
 
     fs::write(temp.path().join("unrelated.txt"), "x").unwrap();
-    assert!(
-        changes.recv_timeout(QUIET).is_err(),
-        "other files are not ours"
-    );
+    assert!(changes.recv_timeout(QUIET).is_err(), "other files are not ours");
 }
 
 #[test]
@@ -111,8 +104,7 @@ fn a_save_before_the_watch_started_is_not_lost() {
     // Saved after the store read the file, before anybody watched it.
     fs::write(&file, "{}").unwrap();
 
-    let (_watch, changes) =
-        start_files(vec![("settings.json", file, store.snapshot().revision)]);
+    let (_watch, changes) = start_files(vec![("settings.json", file, store.snapshot().revision)]);
     let (_, content) = changes.try_recv().expect("reported before `start` returned");
     assert_eq!(content, Content::Text("{}".to_string()));
 }
@@ -163,17 +155,9 @@ fn an_edit_from_the_interface_and_a_save_from_an_editor() {
 
     // The interface writes. The watch sees a new file, as it must — but the
     // store already holds that content, so nothing is applied twice.
-    store
-        .apply(
-            Revision::Absent,
-            &[Edit::set(&["terminal", "confirm_multiline_paste"], true)],
-        )
-        .unwrap();
+    store.apply(Revision::Absent, &[Edit::set(&["terminal", "confirm_multiline_paste"], true)]).unwrap();
     let (_, content) = changes.recv_timeout(PATIENCE).unwrap();
-    assert!(
-        !store.ingest(content),
-        "our own write is deduplicated by content"
-    );
+    assert!(!store.ingest(content), "our own write is deduplicated by content");
 
     // An editor writes. That is a change.
     let text = fs::read_to_string(&file).unwrap().replace("true", "false");

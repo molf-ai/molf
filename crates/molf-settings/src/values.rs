@@ -102,11 +102,7 @@ impl TryFrom<String> for Program {
     type Error = &'static str;
 
     fn try_from(text: String) -> Result<Self, &'static str> {
-        if text.is_empty() {
-            Err("an empty program; null is the login shell")
-        } else {
-            Ok(Program(text))
-        }
+        if text.is_empty() { Err("an empty program; null is the login shell") } else { Ok(Program(text)) }
     }
 }
 

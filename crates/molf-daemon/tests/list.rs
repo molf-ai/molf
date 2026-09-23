@@ -54,7 +54,8 @@ fn the_order_is_creation_then_the_persons() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::SubscribeSessions);
-    let ids: Vec<SessionId> = (0..3).map(|_| peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id).collect();
+    let ids: Vec<SessionId> =
+        (0..3).map(|_| peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id).collect();
     assert_eq!(sessions(&peer).iter().map(|s| s.id).collect::<Vec<_>>(), ids);
 
     peer.ok(Call::ReorderSession { session: ids[2], index: 0 });

@@ -153,7 +153,9 @@ mod tests {
     fn a_word_after_an_emoji_sequence_is_where_the_engine_put_it() {
         use crate::screen::Cells;
         let row: Line = std::sync::Arc::from(vec![
-            Span { text: "👨\u{200d}👩\u{200d}👧".into(), cells: Cells::Cluster { wide: true }, ..Span::default() },
+            Span {
+                text: "👨\u{200d}👩\u{200d}👧".into(), cells: Cells::Cluster { wide: true }, ..Span::default()
+            },
             Span::plain(" word"),
         ]);
         let selection = Selection::start(Pos { row: 0, col: 4 }, Granularity::Word, Some(&row), 80);

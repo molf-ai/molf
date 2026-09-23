@@ -24,11 +24,7 @@ impl Version {
         text.split(|c: char| c.is_whitespace()).find_map(|word| {
             let core = word.split(['-', '+']).next()?;
             let mut parts = core.split('.');
-            let numbers = [
-                parts.next()?.parse().ok()?,
-                parts.next()?.parse().ok()?,
-                parts.next()?.parse().ok()?,
-            ];
+            let numbers = [parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?];
             parts.next().is_none().then(|| (Version(numbers), word.to_string()))
         })
     }
@@ -138,10 +134,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("pid");
         // The helper keeps stdout open, as a daemonising child would.
-        let cli = script(
-            dir.path(),
-            &format!("sleep 600 & echo $! > '{}'; wait", pid_file.display()),
-        );
+        let cli = script(dir.path(), &format!("sleep 600 & echo $! > '{}'; wait", pid_file.display()));
         assert_eq!(ask_within(&cli, Duration::from_secs(1)), None);
 
         // On a machine slow enough the helper was never started, and then

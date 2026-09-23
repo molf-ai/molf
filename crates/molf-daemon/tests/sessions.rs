@@ -83,7 +83,8 @@ fn a_program_that_exits_at_once_leaves_no_session_to_restore() {
     let CallResult::Sessions { sessions, .. } = peer.call(Call::ListSessions) else { panic!() };
     assert!(sessions.is_empty());
     daemon.hub.flush();
-    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(daemon.dirs.daemon_state_file()).unwrap()).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(daemon.dirs.daemon_state_file()).unwrap()).unwrap();
     assert!(saved["sessions"].as_array().unwrap().is_empty());
 }
 
@@ -97,14 +98,21 @@ fn natural_exit_removes_the_session_and_rejects_restart() {
     peer.type_line(&session, "echo before-exit");
     assert!(peer.wait_for_text(session.id, &mut replica, "before-exit"));
     peer.type_line(&session, "exit 7");
-    assert_eq!(peer.wait_for(|u| match u {
-        Update::SessionRemoved { session: id } if *id == session.id => Some(*id),
-        _ => None,
-    }), Some(session.id));
+    assert_eq!(
+        peer.wait_for(|u| match u {
+            Update::SessionRemoved { session: id } if *id == session.id => Some(*id),
+            _ => None,
+        }),
+        Some(session.id)
+    );
     assert!(!daemon.hub.has_session(session.id));
-    assert_eq!(peer.error(Call::RestartSession { session: session.id, incarnation: 1, cwd: None }).code, ErrorCode::NoSuchSession);
+    assert_eq!(
+        peer.error(Call::RestartSession { session: session.id, incarnation: 1, cwd: None }).code,
+        ErrorCode::NoSuchSession
+    );
     daemon.hub.flush();
-    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(daemon.dirs.daemon_state_file()).unwrap()).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(daemon.dirs.daemon_state_file()).unwrap()).unwrap();
     assert!(saved["sessions"].as_array().unwrap().is_empty());
 }
 
@@ -143,10 +151,7 @@ fn kill_removes_the_session_and_says_so() {
     let peer = connect(&daemon);
     peer.call(Call::SubscribeSessions);
     let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
-    assert_eq!(
-        peer.error(Call::Kill { session: session.id, incarnation: 5 }).code,
-        ErrorCode::StaleIncarnation
-    );
+    assert_eq!(peer.error(Call::Kill { session: session.id, incarnation: 5 }).code, ErrorCode::StaleIncarnation);
     peer.ok(Call::Kill { session: session.id, incarnation: 1 });
     let removed = peer.wait_for(|u| match u {
         Update::SessionRemoved { session } => Some(*session),
@@ -218,7 +223,9 @@ fn a_window_request_is_answered_when_the_gui_dies_before_opening_it() {
     gui.ok(Call::RegisterGui);
     let asker = connect(&daemon);
     let client = asker.client.clone();
-    let answer = std::thread::spawn(move || client.call_blocking(Call::OpenWindow { request_id: "req-1".into(), cwd: None }, WAIT));
+    let answer = std::thread::spawn(move || {
+        client.call_blocking(Call::OpenWindow { request_id: "req-1".into(), cwd: None }, WAIT)
+    });
     assert!(gui.wait_for(|u| matches!(u, Update::OpenWindow { .. }).then_some(())).is_some());
     drop(gui);
     match answer.join().unwrap() {
@@ -269,7 +276,10 @@ fn connection_queue_stats_are_available_in_both_encodings() {
         let peer = connect_as(&daemon, encoding, ALL);
         assert!(peer.client.hello.capabilities.iter().any(|c| c == "connection.stats"));
         assert!(matches!(peer.call(Call::ListSessions), CallResult::Sessions { .. }));
-        let CallResult::ConnectionStats { pending_messages, high_water_messages } = peer.call(Call::ConnectionStats) else { panic!("missing stats") };
+        let CallResult::ConnectionStats { pending_messages, high_water_messages } = peer.call(Call::ConnectionStats)
+        else {
+            panic!("missing stats")
+        };
         assert_eq!(pending_messages, 0);
         assert!(high_water_messages >= 1);
     }
@@ -328,4 +338,21 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
         &AtomicBool::new(false),
     );
     assert!(again.is_ok());
+}
+
+/// A connection that never finishes its handshake counts as a client, and a
+/// client keeps the daemon from leaving: it is dropped instead of kept.
+#[test]
+fn a_connection_that_never_says_hello_is_dropped() {
+    use std::io::Read as _;
+    let daemon = start();
+    let mut stray = std::os::unix::net::UnixStream::connect(daemon.dirs.socket()).unwrap();
+    stray.set_read_timeout(Some(WAIT)).unwrap();
+    // Closed by the daemon — at the end of the wait, or at once by a daemon
+    // already leaving — and not timed out here.
+    match stray.read(&mut [0u8; 64]) {
+        Ok(0) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+        other => panic!("the connection was kept: {other:?}"),
+    }
 }

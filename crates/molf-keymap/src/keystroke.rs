@@ -64,14 +64,8 @@ impl Keystroke {
     /// elsewhere; which one is decided by the platform the keymap is loaded
     /// *for*, so the macOS defaults resolve correctly on a Linux test machine.
     pub fn parse(source: &str, platform: Platform) -> Result<Self, KeystrokeError> {
-        let mut keystroke = Keystroke {
-            ctrl: false,
-            alt: false,
-            shift: false,
-            platform: false,
-            function: false,
-            key: String::new(),
-        };
+        let mut keystroke =
+            Keystroke { ctrl: false, alt: false, shift: false, platform: false, function: false, key: String::new() };
 
         // `ctrl--` is ctrl with the minus key: the last dash is the key.
         let (modifiers, key) = match source.strip_suffix('-') {
@@ -94,9 +88,7 @@ impl Keystroke {
                     Platform::Linux => keystroke.ctrl = true,
                 },
                 other => {
-                    return Err(KeystrokeError::NotAModifier {
-                        modifier: other.to_string(),
-                    });
+                    return Err(KeystrokeError::NotAModifier { modifier: other.to_string() });
                 }
             }
         }
@@ -117,9 +109,7 @@ impl Keystroke {
                     .and_then(|number| number.parse::<u8>().ok())
                     .is_some_and(|number| (1..=35).contains(&number));
                 if !function_key && !NAMED_KEYS.contains(&name.as_str()) {
-                    return Err(KeystrokeError::NotAKey {
-                        key: key.to_string(),
-                    });
+                    return Err(KeystrokeError::NotAKey { key: key.to_string() });
                 }
                 keystroke.key = name;
             }
@@ -179,14 +169,8 @@ mod tests {
 
     #[test]
     fn secondary_depends_on_the_platform_asked_for() {
-        assert_eq!(
-            canonical("secondary-enter", Platform::Linux).unwrap(),
-            "ctrl-enter"
-        );
-        assert_eq!(
-            canonical("secondary-enter", Platform::MacOs).unwrap(),
-            "cmd-enter"
-        );
+        assert_eq!(canonical("secondary-enter", Platform::Linux).unwrap(), "ctrl-enter");
+        assert_eq!(canonical("secondary-enter", Platform::MacOs).unwrap(), "cmd-enter");
     }
 
     #[test]
@@ -202,17 +186,10 @@ mod tests {
 
     #[test]
     fn what_is_not_a_key() {
-        let not_a_modifier = |modifier: &str| KeystrokeError::NotAModifier {
-            modifier: modifier.to_string(),
-        };
+        let not_a_modifier = |modifier: &str| KeystrokeError::NotAModifier { modifier: modifier.to_string() };
         assert_eq!(linux("not-a-key"), Err(not_a_modifier("not")));
         assert_eq!(linux("ctrl-shfit-t"), Err(not_a_modifier("shfit")));
-        assert_eq!(
-            linux("ctrl-pgup"),
-            Err(KeystrokeError::NotAKey {
-                key: "pgup".to_string()
-            })
-        );
+        assert_eq!(linux("ctrl-pgup"), Err(KeystrokeError::NotAKey { key: "pgup".to_string() }));
         assert!(linux("f99").is_err());
         assert_eq!(linux("ctrl-"), Err(KeystrokeError::NoKey));
         assert_eq!(linux(""), Err(KeystrokeError::Empty));

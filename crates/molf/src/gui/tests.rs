@@ -30,14 +30,28 @@ struct StandIn {
     events: RefCell<Option<UnboundedSender<LinkEvent>>>,
     sessions: RefCell<Vec<SessionInfo>>,
     next: RefCell<u64>,
+    /// Spawned programs exit before the daemon lists them.
+    exit_at_once: std::cell::Cell<bool>,
+    /// What `RegisterGui` is answered with, when not the seat.
+    register: RefCell<Option<CallResult>>,
+    /// News sent ahead of the answer to `SubscribeSessions`: what reaches the
+    /// window between taking the seat and having the list.
+    before_list: RefCell<Vec<Update>>,
+    /// Every call, in the order it was made.
+    calls: RefCell<Vec<Call>>,
 }
 
 impl StandIn {
     fn answer(&self, call: Call) -> (CallResult, Vec<Update>) {
         let mut sessions = self.sessions.borrow_mut();
         let changed = |info: &SessionInfo| vec![Update::SessionChanged { session: info.clone() }];
+        self.calls.borrow_mut().push(call.clone());
         match call {
-            Call::SubscribeSessions => (CallResult::Sessions { sessions: sessions.clone() }, Vec::new()),
+            Call::RegisterGui => (self.register.borrow().clone().unwrap_or(CallResult::Ok), Vec::new()),
+            Call::SubscribeSessions => (
+                CallResult::Sessions { sessions: sessions.clone() },
+                std::mem::take(&mut *self.before_list.borrow_mut()),
+            ),
             Call::Spawn(spawn) => {
                 let mut next = self.next.borrow_mut();
                 *next += 1;
@@ -54,6 +68,9 @@ impl StandIn {
                     agent: None,
                     history_lost: false,
                 };
+                if self.exit_at_once.get() {
+                    return (CallResult::Spawned { session: info }, Vec::new());
+                }
                 sessions.push(info.clone());
                 (CallResult::Spawned { session: info.clone() }, vec![Update::SessionAdded { session: info }])
             }
@@ -63,7 +80,9 @@ impl StandIn {
                     info.user_name = name;
                     (CallResult::Ok, changed(info))
                 }
-                None => (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::NoSuchSession)), Vec::new()),
+                None => {
+                    (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::NoSuchSession)), Vec::new())
+                }
             },
             Call::Kill { session, .. } => {
                 sessions.retain(|s| s.id != session);
@@ -117,17 +136,12 @@ impl Backend for Daemon {
 /// one window: the first opened by the start itself (W12), the rest as
 /// `NewTerminal` opens them.
 fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
-    let temp = tempfile::tempdir().unwrap();
-    let dirs = molf_platform::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
-    cx.update(|cx| {
-        cx.set_global(TestDirs { _dir: temp });
-        gpui_component::init(cx);
-        crate::themes::init(cx);
-        cx.set_global(super::connection::Connection::default());
-        molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
-        Shell::start_for_tests(dirs, Box::new(Daemon::default()), PathBuf::from("/"), cx);
-    });
-    cx.run_until_parked();
+    start_with(cx, sessions, Daemon::default())
+}
+
+/// [`start`] against a stand-in the test keeps a handle to.
+fn start_with(cx: &mut TestAppContext, sessions: u64, daemon: Daemon) -> AnyWindowHandle {
+    launch(cx, daemon);
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             let window = shell.model().windows()[0].id;
@@ -140,6 +154,21 @@ fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
     let windows = cx.windows();
     assert_eq!(windows.len(), 1);
     windows[0]
+}
+
+/// The window process started against `daemon`, run until it settles.
+fn launch(cx: &mut TestAppContext, daemon: Daemon) {
+    let temp = tempfile::tempdir().unwrap();
+    let dirs = molf_platform::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
+    cx.update(|cx| {
+        cx.set_global(TestDirs { _dir: temp });
+        gpui_component::init(cx);
+        crate::themes::init(cx);
+        cx.set_global(super::connection::Connection::default());
+        molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
+        Shell::start_for_tests(dirs, Box::new(daemon), PathBuf::from("/"), cx);
+    });
+    cx.run_until_parked();
 }
 
 /// News from the daemon about one session, as if it had sent it.
@@ -538,7 +567,6 @@ fn delete_in_the_name_field_is_not_stop(cx: &mut TestAppContext) {
     assert_eq!(sessions(cx).len(), 1, "no agent there, so no question");
 }
 
-
 /// S2, S3: a row dragged above another moves there.
 #[gpui::test]
 fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
@@ -594,7 +622,12 @@ fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
     };
     let ring = |session: u64, cx: &mut TestAppContext| {
         cx.update(|cx| {
-            let meta = molf_proto::SessionMeta { session: molf_proto::SessionId(session), incarnation: 1, bell: true, ..Default::default() };
+            let meta = molf_proto::SessionMeta {
+                session: molf_proto::SessionId(session),
+                incarnation: 1,
+                bell: true,
+                ..Default::default()
+            };
             shell::shell(cx).update(cx, |shell, cx| shell.on_update(molf_proto::Update::Meta(meta), cx));
         })
     };
@@ -687,7 +720,12 @@ fn a_session_is_brought_here_and_a_lone_window_goes_back(cx: &mut TestAppContext
 fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext) {
     let window = start(cx, 4);
     change(cx, 1, |info| {
-        info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state: molf_proto::AgentState::Working, what: None, seen: true })
+        info.agent = Some(molf_proto::AgentInfo {
+            name: "claude".into(),
+            state: molf_proto::AgentState::Working,
+            what: None,
+            seen: true,
+        })
     });
     // Session 3 hidden: its tab closed, the session alive.
     let close = leak(format!("close-{}", model(cx).tab_of(SessionId(3)).unwrap().0));
@@ -712,7 +750,11 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
     assert_eq!(sessions(cx).len(), 4, "and nothing is stopped yet");
 
     for gone in [3, 4] {
-        cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(Update::SessionRemoved { session: molf_proto::SessionId(gone) }, cx)));
+        cx.update(|cx| {
+            shell::shell(cx).update(cx, |shell, cx| {
+                shell.on_update(Update::SessionRemoved { session: molf_proto::SessionId(gone) }, cx)
+            })
+        });
         cx.run_until_parked();
         assert_eq!(focus(cx), (true, asked.clone()), "session {gone} ended; the question still has the keyboard");
     }
@@ -756,4 +798,173 @@ fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
     assert_eq!(problems(cx), vec![not_written]);
     say(cx, Vec::new());
     assert!(problems(cx).is_empty());
+}
+
+/// Sends the stand-in's line a lost connection and a new one, the second
+/// answered at `RegisterGui` with `register`.
+fn reconnect_answered(cx: &mut TestAppContext, daemon: &Daemon, register: CallResult) {
+    *daemon.0.register.borrow_mut() = Some(register);
+    let events = daemon.0.events.borrow().clone().expect("connected");
+    let _ = events.unbounded_send(LinkEvent::Closed { intended: false });
+    let _ = events.unbounded_send(LinkEvent::Connected(None));
+    cx.run_until_parked();
+}
+
+fn link_state(cx: &mut TestAppContext) -> shell::LinkState {
+    cx.update(|cx| shell::shell(cx).read(cx).link_state().clone())
+}
+
+/// A registration that failed because the line went down is not a lost seat:
+/// the window keeps reconnecting, and the next connection takes the seat.
+#[gpui::test]
+fn a_line_lost_while_registering_is_reconnected(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    start_with(cx, 1, daemon.clone());
+    reconnect_answered(cx, &daemon, CallResult::Error(molf_proto::CallError::failed("connection closed")));
+    assert_eq!(link_state(cx), shell::LinkState::Reconnecting);
+
+    *daemon.0.register.borrow_mut() = None;
+    cx.executor().advance_clock(super::link::RECONNECT_AFTER);
+    cx.run_until_parked();
+    assert_eq!(link_state(cx), shell::LinkState::Connected);
+}
+
+#[gpui::test]
+fn a_seat_held_by_another_window_process_is_said(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    start_with(cx, 1, daemon.clone());
+    let refused = molf_proto::CallError::refused(molf_proto::RefusedReason::GuiAlreadyRegistered);
+    reconnect_answered(cx, &daemon, CallResult::Error(refused));
+    assert_eq!(link_state(cx), shell::LinkState::SeatTaken);
+}
+
+/// Another `molf` hands its request over between this process taking the
+/// seat and receiving the list (A4): the window is opened once the layout is
+/// restored, and the daemon is told, which is what lets the other process
+/// leave. Found by the live layer, where `two_at_once` hung one run in five.
+#[gpui::test]
+fn a_window_asked_for_before_the_list_is_opened_after_it(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.before_list.borrow_mut() = vec![
+        Update::OpenWindow { request_id: "raise".into(), cwd: None },
+        Update::OpenWindow { request_id: "open".into(), cwd: Some(molf_proto::WirePath::new("/elsewhere")) },
+    ];
+    launch(cx, daemon.clone());
+
+    let confirmed: Vec<String> = daemon
+        .0
+        .calls
+        .borrow()
+        .iter()
+        .filter_map(|call| match call {
+            Call::WindowOpened { request_id } => Some(request_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(confirmed, ["raise", "open"]);
+    let layout = model(cx);
+    assert_eq!(layout.windows().len(), 2, "the restored window and the one asked for");
+    let opened = layout.windows()[1].tabs().find_map(|t| t.session()).expect("a terminal in the new window");
+    let info = cx.update(|cx| shell::shell(cx).read(cx).session(molf_proto::SessionId(opened.0)).cloned());
+    assert_eq!(info.expect("listed").cwd.as_path(), std::path::Path::new("/elsewhere"));
+}
+
+/// A program that exits before the daemon lists it is answered `Spawned`
+/// and never announced: the window shows no row and no tab for it.
+#[gpui::test]
+fn a_program_that_ended_before_it_was_listed_gets_no_tab(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    start_with(cx, 1, daemon.clone());
+    daemon.0.exit_at_once.set(true);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let window = shell.model().windows()[0].id;
+            shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(sessions(cx), vec![1]);
+    assert_eq!(terminal_tabs(&model(cx), 0), 1);
+}
+
+/// Tells the shell, as the daemon would, that session `id`'s agent is now in
+/// `state` and nobody has looked since. The stand-in learns it too, so its
+/// answer to `MarkSeen` carries the agent on.
+fn agent_changed(cx: &mut TestAppContext, daemon: &Daemon, id: u64, state: molf_proto::AgentState) {
+    let info = {
+        let mut sessions = daemon.0.sessions.borrow_mut();
+        let info = sessions.iter_mut().find(|s| s.id.0 == id).expect("a made-up session");
+        info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen: false });
+        info.clone()
+    };
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| shell.on_update(Update::SessionChanged { session: info }, cx))
+    });
+    cx.run_until_parked();
+}
+
+/// Starts two terminals against `daemon`, with the window focused and system
+/// notifications shown. The test platform shows nothing without an identity
+/// (the real ones need none: Linux names the executable), and focuses no
+/// window until something does, as the desktop does the real one.
+fn start_focused(cx: &mut TestAppContext, daemon: &Daemon) -> AnyWindowHandle {
+    let window = start_with(cx, 2, daemon.clone());
+    cx.update(|cx| cx.set_app_identity("molf", "molf"));
+    VisualTestContext::from_window(window, cx).update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    window
+}
+
+/// S11: one system notification per transition into "waiting" and into
+/// "finished" of a session out of sight, naming it; none for "working",
+/// none for a hook that repeats the state, none for the session in front of
+/// the focused window.
+#[gpui::test]
+fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
+    use molf_proto::AgentState;
+    let daemon = Daemon::default();
+    start_focused(cx, &daemon);
+    let titles = |cx: &mut TestAppContext| -> Vec<String> {
+        cx.shown_system_notifications().into_iter().map(|n| n.title.to_string()).collect()
+    };
+
+    agent_changed(cx, &daemon, 1, AgentState::Working);
+    assert!(titles(cx).is_empty(), "working is nothing to tell: {:?}", titles(cx));
+    agent_changed(cx, &daemon, 1, AgentState::Waiting);
+    assert_eq!(titles(cx).len(), 1);
+    assert!(titles(cx)[0].contains("session 1"), "names the session: {:?}", titles(cx));
+    agent_changed(cx, &daemon, 1, AgentState::Waiting);
+    assert_eq!(titles(cx).len(), 1, "a repeated hook is not a new request");
+    agent_changed(cx, &daemon, 1, AgentState::Done);
+    assert_eq!(titles(cx).len(), 2);
+    assert!(titles(cx)[1].contains("session 1"), "{:?}", titles(cx));
+
+    // Session 2 is the tab in front of the only, focused window.
+    agent_changed(cx, &daemon, 2, AgentState::Waiting);
+    assert_eq!(titles(cx).len(), 2, "the person is looking at it: {:?}", titles(cx));
+}
+
+/// S10: a finished turn out of sight is seen when its tab comes to the front
+/// of the focused window — said to the daemon once, not on every return.
+#[gpui::test]
+fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_focused(cx, &daemon);
+    let marked =
+        |daemon: &Daemon| daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::MarkSeen { .. })).count();
+
+    agent_changed(cx, &daemon, 1, molf_proto::AgentState::Done);
+    assert_eq!(marked(&daemon), 0, "out of sight, nobody has looked");
+    let mut cx = VisualTestContext::from_window(window, cx);
+    cx.simulate_keystrokes("alt-1");
+    cx.run_until_parked();
+    assert_eq!(marked(&daemon), 1);
+    let seen =
+        cx.update(|_, cx| shell::shell(cx).read(cx).session(molf_proto::SessionId(1)).and_then(|s| s.agent.clone()));
+    assert!(seen.is_some_and(|agent| agent.seen), "the daemon's answer is taken in");
+
+    cx.simulate_keystrokes("alt-2");
+    cx.simulate_keystrokes("alt-1");
+    cx.run_until_parked();
+    assert_eq!(marked(&daemon), 1, "seen once is seen");
 }

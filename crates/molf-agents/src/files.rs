@@ -29,11 +29,7 @@ pub(crate) fn write_if_changed(path: &Path, content: &[u8], mode: u32) -> io::Re
     }
     let temp = sibling(path);
     let _ = fs::remove_file(&temp);
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(&temp)?;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&temp)?;
     file.write_all(content)?;
     // The mode given to `open` is filtered through the umask; a shim that is
     // not executable is no shim.

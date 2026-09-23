@@ -72,11 +72,7 @@ impl Watch {
         }
 
         let slot: Arc<Mutex<Option<Debounced>>> = Arc::new(Mutex::new(None));
-        let state = Arc::new(Mutex::new(Files {
-            files,
-            watched: directories.clone(),
-            on_change,
-        }));
+        let state = Arc::new(Mutex::new(Files { files, watched: directories.clone(), on_change }));
         // Held until the first comparison is done: an event that arrives
         // meanwhile waits for it rather than racing it.
         let mut first = state.lock().unwrap();
@@ -114,11 +110,7 @@ struct Files<K, F> {
 
 impl<K: Copy, F: FnMut(K, Content)> Files<K, F> {
     fn look(&mut self, debouncer: &Mutex<Option<Debounced>>) {
-        let Files {
-            files,
-            watched,
-            on_change,
-        } = self;
+        let Files { files, watched, on_change } = self;
 
         for (_, path, _) in files.iter() {
             for hop in link_chain(path).iter().skip(1) {
@@ -134,10 +126,7 @@ impl<K: Copy, F: FnMut(K, Content)> Files<K, F> {
                 // again on the next event. A link that is moved elsewhere
                 // leaves its old directory watched: one more directory to
                 // hear from costs a re-read that finds nothing new.
-                if debouncer
-                    .watch(&directory, RecursiveMode::NonRecursive)
-                    .is_ok()
-                {
+                if debouncer.watch(&directory, RecursiveMode::NonRecursive).is_ok() {
                     watched.push(directory);
                 }
             }
@@ -155,7 +144,5 @@ impl<K: Copy, F: FnMut(K, Content)> Files<K, F> {
 }
 
 fn directory_of(path: &Path) -> PathBuf {
-    path.parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+    path.parent().filter(|parent| !parent.as_os_str().is_empty()).map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 }

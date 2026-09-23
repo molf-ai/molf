@@ -2,7 +2,10 @@
 mod common;
 use common::*;
 use molf_proto::*;
-use std::{os::fd::AsRawFd, time::{Duration, Instant}};
+use std::{
+    os::fd::AsRawFd,
+    time::{Duration, Instant},
+};
 
 #[test]
 fn a_client_that_stops_reading_does_not_block_other_clients() {
@@ -24,13 +27,18 @@ fn a_client_that_stops_reading_does_not_block_other_clients() {
         let mut buffered: libc::c_int = 0;
         loop {
             assert_eq!(unsafe { libc::ioctl(slow.get_mut().as_raw_fd(), libc::FIONREAD, &mut buffered) }, 0);
-            if buffered > 0 { break; }
+            if buffered > 0 {
+                break;
+            }
             assert!(Instant::now() < deadline, "server produced no bytes");
             std::thread::sleep(Duration::from_millis(10));
         }
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(unsafe { libc::ioctl(slow.get_mut().as_raw_fd(), libc::FIONREAD, &mut buffered) }, 0);
-        assert!(buffered > 0 && (buffered as usize) < 16 * large_name.len(), "all replies unexpectedly fit in the socket: {buffered}");
+        assert!(
+            buffered > 0 && (buffered as usize) < 16 * large_name.len(),
+            "all replies unexpectedly fit in the socket: {buffered}"
+        );
         let started = Instant::now();
         let response = control.client.call_blocking(Call::ListSessions, Duration::from_secs(2));
         assert!(matches!(response, CallResult::Sessions { .. }), "other client stalled: {response:?}");
@@ -60,7 +68,9 @@ fn a_client_that_stops_reading_does_not_block_other_clients() {
                 other => panic!("no queue diagnostics after recovery: {other:?}"),
             }
         };
-        let CallResult::ConnectionStats { pending_messages, high_water_messages } = stats else { panic!("unexpected diagnostics") };
+        let CallResult::ConnectionStats { pending_messages, high_water_messages } = stats else {
+            panic!("unexpected diagnostics")
+        };
         assert_eq!(pending_messages, 0);
         assert!(high_water_messages >= 2, "the fixture must exercise a queued backlog");
     }
@@ -75,12 +85,15 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
         let session = fast.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
         let mut fast_screen = fast.attach(session.id);
         fast.ok(Call::Rename { session: session.id, name: Some("x".repeat(128 * 1024)) });
-        let (mut slow, _) = molf_client::connect(&daemon.dirs.socket(), encoding, "paused-screen", CAPABILITIES).unwrap();
+        let (mut slow, _) =
+            molf_client::connect(&daemon.dirs.socket(), encoding, "paused-screen", CAPABILITIES).unwrap();
         slow.get_mut().set_read_timeout(Some(Duration::from_millis(100))).unwrap();
         slow.get_mut().set_write_timeout(Some(Duration::from_secs(2))).unwrap();
-        slow.send(&ClientMessage::Request(Request { id: 1, call: Call::Attach {
-            session: session.id, cols: 80, rows: 24, interval_ms: Some(16), observer: true,
-        }})).unwrap();
+        slow.send(&ClientMessage::Request(Request {
+            id: 1,
+            call: Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: Some(16), observer: true },
+        }))
+        .unwrap();
         let mut slow_screen = ScreenReplica::default();
         let deadline = Instant::now() + WAIT;
         loop {
@@ -110,7 +123,9 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
         let mut updates = 0;
         while Instant::now() < deadline && (replies.len() < 16 || slow_screen.screen.rows != expected) {
             match slow.recv::<ServerMessage>() {
-                Ok(Recv::Message(ServerMessage::Reply(Reply { id, result: CallResult::Sessions { .. } }))) => replies.push(id),
+                Ok(Recv::Message(ServerMessage::Reply(Reply { id, result: CallResult::Sessions { .. } }))) => {
+                    replies.push(id)
+                }
                 Ok(Recv::Message(ServerMessage::Update(Update::Screen { delta }))) => {
                     slow_screen.apply(&delta).expect("the server skipped a delivered generation");
                     updates += 1;

@@ -16,7 +16,12 @@ fn session() -> SessionInfo {
         cols: 120,
         rows: 40,
         lifecycle: Lifecycle::MissingCwd,
-        agent: Some(AgentInfo { name: "claude".into(), state: AgentState::Waiting, what: Some("permission".into()), seen: false }),
+        agent: Some(AgentInfo {
+            name: "claude".into(),
+            state: AgentState::Waiting,
+            what: Some("permission".into()),
+            seen: false,
+        }),
         history_lost: false,
     }
 }
@@ -30,10 +35,7 @@ where
 
 #[test]
 fn both_encodings_carry_the_same_values() {
-    let message = ServerMessage::Reply(Reply {
-        id: 7,
-        result: CallResult::Sessions { sessions: vec![session()] },
-    });
+    let message = ServerMessage::Reply(Reply { id: 7, result: CallResult::Sessions { sessions: vec![session()] } });
     for back in round_trip(&message) {
         let ServerMessage::Reply(Reply { id: 7, result: CallResult::Sessions { sessions, .. } }) = back else {
             panic!("shape changed")
@@ -66,10 +68,7 @@ fn a_message_kind_from_a_newer_peer_is_ignored_rather_than_fatal() {
     let update = json!({"t": "update", "update": "weather", "rain": true});
     for encoding in BOTH {
         let bytes = encoding.encode(&update).unwrap();
-        assert!(matches!(
-            encoding.decode::<ServerMessage>(&bytes).unwrap(),
-            ServerMessage::Update(Update::Unknown)
-        ));
+        assert!(matches!(encoding.decode::<ServerMessage>(&bytes).unwrap(), ServerMessage::Update(Update::Unknown)));
     }
 }
 
@@ -85,16 +84,23 @@ fn a_known_call_with_a_malformed_body_is_an_error_not_unknown() {
 }
 
 #[test]
-fn added_and_missing_fields_both_survive() {
-    let text = json!({
-        "t": "hello", "protocol": 1, "daemon_version": "0.1.0", "run": "r1",
-        "capabilities": ["session.spawn"], "from_the_future": {"x": 1}
+fn an_unknown_field_is_ignored_and_a_missing_one_is_an_error() {
+    let hello = json!({
+        "t": "hello", "daemon_version": "0.1.0", "run": "r1", "uptime_secs": 3,
+        "capabilities": ["screen.scroll"], "from_the_future": {"x": 1}
     });
     for encoding in BOTH {
-        let bytes = encoding.encode(&text).unwrap();
+        let bytes = encoding.encode(&hello).unwrap();
         let ServerMessage::Hello(hello) = encoding.decode::<ServerMessage>(&bytes).unwrap() else { panic!() };
         assert_eq!(hello.run, "r1");
-        assert_eq!(hello.uptime_secs, 0, "absent field took its default");
+    }
+    // No defaults stand in for what the other side always sends: window and
+    // daemon are one build, and a field that is absent means a peer of some
+    // other build, which must fail loudly rather than read as zero.
+    let without_run = json!({"t": "hello", "daemon_version": "0.1.0", "uptime_secs": 3, "capabilities": []});
+    for encoding in BOTH {
+        let bytes = encoding.encode(&without_run).unwrap();
+        assert!(encoding.decode::<ServerMessage>(&bytes).is_err());
     }
 }
 
@@ -124,7 +130,10 @@ fn every_error_code_round_trips_and_a_future_one_reads_as_unknown() {
         assert_eq!(error.code, ErrorCode::Unknown, "never read as success or as retryable");
     }
     let refused = CallError::refused(RefusedReason::QueueFull);
-    assert_eq!(serde_json::to_value(&refused).unwrap(), json!({"code": "refused", "details": {"reason": "queue_full"}}));
+    assert_eq!(
+        serde_json::to_value(&refused).unwrap(),
+        json!({"code": "refused", "details": {"reason": "queue_full"}})
+    );
 }
 
 #[test]
@@ -136,8 +145,10 @@ fn daemon_problems_round_trip_and_a_future_kind_reads_as_unknown() {
         ],
     });
     for back in round_trip(&update) {
-        let (ServerMessage::Update(Update::Problems { problems: back }), ServerMessage::Update(Update::Problems { problems })) =
-            (back, &update)
+        let (
+            ServerMessage::Update(Update::Problems { problems: back }),
+            ServerMessage::Update(Update::Problems { problems }),
+        ) = (back, &update)
         else {
             panic!("shape changed")
         };
@@ -153,7 +164,8 @@ fn daemon_problems_round_trip_and_a_future_kind_reads_as_unknown() {
 
 #[test]
 fn input_is_positional_and_a_paste_stays_a_byte_string() {
-    let paste = ClientMessage::Input { input: Input(9, SessionId(5), 2, InputEvent::Paste { data: vec![b'l', b's', b'\n'] }) };
+    let paste =
+        ClientMessage::Input { input: Input(9, SessionId(5), 2, InputEvent::Paste { data: vec![b'l', b's', b'\n'] }) };
     let packed = Encoding::MessagePack.encode(&paste).unwrap();
     assert!(packed.windows(3).any(|w| w == b"ls\n"), "bytes, not an array of numbers");
     for back in round_trip(&paste) {
@@ -162,9 +174,12 @@ fn input_is_positional_and_a_paste_stays_a_byte_string() {
         assert_eq!(input.event(), &InputEvent::Paste { data: b"ls\n".to_vec() });
     }
 
-    let key = Input(1, SessionId(5), 1, InputEvent::Key(KeyInput {
-        key: "c".into(), mods: mods::CTRL, text: None, action: KeyAction::Release,
-    }));
+    let key = Input(
+        1,
+        SessionId(5),
+        1,
+        InputEvent::Key(KeyInput { key: "c".into(), mods: mods::CTRL, text: None, action: KeyAction::Release }),
+    );
     for back in round_trip(&key) {
         assert_eq!(back, key);
     }
@@ -205,19 +220,22 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
         rows_total: Some(24),
         full: true,
         scroll: 0,
-        rows: vec![Row(0, std::sync::Arc::from(vec![
-            Span::plain("plain "),
-            Span {
-                text: "link".into(),
-                fg: Some(0xff0000),
-                bg: None,
-                attrs: attrs::BOLD | attrs::UNDERLINE,
-                link: Some("https://example.com".into()),
-                cells: Cells::Narrow,
-            },
-            Span { text: "日本".into(), cells: Cells::Wide, ..Span::default() },
-            Span { text: "❤\u{fe0f}".into(), cells: Cells::Cluster { wide: true }, ..Span::default() },
-        ]))],
+        rows: vec![Row(
+            0,
+            std::sync::Arc::from(vec![
+                Span::plain("plain "),
+                Span {
+                    text: "link".into(),
+                    fg: Some(0xff0000),
+                    bg: None,
+                    attrs: attrs::BOLD | attrs::UNDERLINE,
+                    link: Some("https://example.com".into()),
+                    cells: Cells::Narrow,
+                },
+                Span { text: "日本".into(), cells: Cells::Wide, ..Span::default() },
+                Span { text: "❤\u{fe0f}".into(), cells: Cells::Cluster { wide: true }, ..Span::default() },
+            ]),
+        )],
         cursor: Some(Cursor::Shown { at: Cell { col: 3, row: 0 }, shape: Some(CursorShape::Bar), blink: true }),
         fg: Some(0xc0c0c0),
         bg: Some(0),
@@ -229,31 +247,21 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
     }
 }
 
-/// The span and the cursor had these shapes before they had names; a daemon
-/// that is older than its window still sends them so.
 #[test]
-fn the_screen_as_an_older_daemon_sends_it_still_reads() {
-    let old = json!({
-        "session": 1, "generation": 1, "full": true, "rows_total": 1,
-        "rows": [[0, [["ab", null, 255, 1, null], ["日", null, null, 0, "https://x.org"]]]],
-        "cursor": [2, 0],
-    });
-    for encoding in BOTH {
-        let delta: ScreenDelta = encoding.decode(&encoding.encode(&old).unwrap()).unwrap();
-        let spans = &delta.rows[0].1;
-        assert_eq!(spans[0], Span { text: "ab".into(), bg: Some(255), attrs: 1, ..Span::default() });
-        assert_eq!(spans[1].cells, Cells::Narrow, "no geometry from a daemon that had none");
-        assert_eq!(spans[1].link.as_deref(), Some("https://x.org"));
-        assert_eq!(delta.cursor, Some(Cursor::Shown { at: Cell { col: 2, row: 0 }, shape: None, blink: false }));
+fn the_cursor_is_empty_when_hidden_and_four_numbers_when_shown() {
+    let shown = Cursor::Shown { at: Cell { col: 2, row: 0 }, shape: Some(CursorShape::Bar), blink: true };
+    assert_eq!(serde_json::to_value(shown).unwrap(), json!([2, 0, 2, 1]));
+    assert_eq!(serde_json::to_value(Cursor::Hidden).unwrap(), json!([]));
+    for back in round_trip(&shown) {
+        assert_eq!(back, shown);
     }
-    let hidden = json!({"session": 1, "generation": 2, "cursor": []});
-    let delta: ScreenDelta = serde_json::from_value(hidden).unwrap();
-    assert_eq!(delta.cursor, Some(Cursor::Hidden));
+    for wrong in [json!([2, 0]), json!([2, 0, 9, 0]), json!([2, 0, 0, 0, 0])] {
+        assert!(serde_json::from_value::<Cursor>(wrong.clone()).is_err(), "{wrong}");
+    }
 }
 
-/// A narrow span goes out in the old five elements, so the common case costs
-/// nothing and an older window reads it; geometry is a sixth only when there
-/// is something to say.
+/// A narrow span goes out in five elements, so the common case costs nothing;
+/// geometry is a sixth only when there is something to say.
 #[test]
 fn a_span_has_a_sixth_element_only_for_geometry() {
     assert_eq!(serde_json::to_value(Span::plain("ls")).unwrap(), json!(["ls", null, null, 0, null]));
@@ -261,12 +269,18 @@ fn a_span_has_a_sixth_element_only_for_geometry() {
     assert_eq!(serde_json::to_value(&wide).unwrap(), json!(["日", null, null, 0, null, 1]));
     let unknown = json!(["x", null, null, 0, null, 9]);
     assert!(serde_json::from_value::<Span>(unknown).is_err(), "a geometry nobody defined is an error, not a guess");
+    let seventh = json!(["x", null, null, 0, null, 1, 0]);
+    assert!(serde_json::from_value::<Span>(seventh).is_err());
 }
 
 #[test]
 fn links_reach_only_a_client_that_asked_for_them() {
     let screen = std::sync::Arc::new(Screen {
-        rows: vec![std::sync::Arc::from(vec![Span { text: "x".into(), link: Some("https://example.com".into()), ..Span::default() }])],
+        rows: vec![std::sync::Arc::from(vec![Span {
+            text: "x".into(),
+            link: Some("https://example.com".into()),
+            ..Span::default()
+        }])],
         ..Default::default()
     });
     let without = ScreenTracker::new(true).delta(SessionId(1), 1, &screen).unwrap();
@@ -277,14 +291,18 @@ fn links_reach_only_a_client_that_asked_for_them() {
 
 #[test]
 fn a_reorder_names_the_whole_order() {
-    let update = ServerMessage::Update(Update::SessionsReordered { order: vec![SessionId(3), SessionId(1), SessionId(2)] });
+    let update =
+        ServerMessage::Update(Update::SessionsReordered { order: vec![SessionId(3), SessionId(1), SessionId(2)] });
     for back in round_trip(&update) {
         let ServerMessage::Update(Update::SessionsReordered { order }) = back else { panic!() };
         assert_eq!(order, vec![SessionId(3), SessionId(1), SessionId(2)]);
     }
-    let call = ClientMessage::Request(Request { id: 2, call: Call::ReorderSession { session: SessionId(3), index: 0 } });
+    let call =
+        ClientMessage::Request(Request { id: 2, call: Call::ReorderSession { session: SessionId(3), index: 0 } });
     for back in round_trip(&call) {
-        let ClientMessage::Request(Request { call: Call::ReorderSession { session, index }, .. }) = back else { panic!() };
+        let ClientMessage::Request(Request { call: Call::ReorderSession { session, index }, .. }) = back else {
+            panic!()
+        };
         assert_eq!((session, index), (SessionId(3), 0));
     }
 }

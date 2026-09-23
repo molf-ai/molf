@@ -10,8 +10,13 @@ use gpui::{
     AnyElement, App, Context, DragMoveEvent, FocusHandle, Focusable, MouseButton, MouseUpEvent, Pixels, Point, Role,
     SharedString, Subscription, Window, div, prelude::*, px, relative,
 };
-use gpui_component::{ActiveTheme as _, IconName, Root, Sizable as _, Theme, WindowExt as _, h_flex, menu::ContextMenuExt as _};
-use molf_keymap::actions::{appearance, daemon as daemon_actions, keymap as keymap_actions, settings as settings_actions, workspace as ws_actions};
+use gpui_component::{
+    ActiveTheme as _, IconName, Root, Sizable as _, Theme, WindowExt as _, h_flex, menu::ContextMenuExt as _,
+};
+use molf_keymap::actions::{
+    appearance, daemon as daemon_actions, keymap as keymap_actions, settings as settings_actions,
+    workspace as ws_actions,
+};
 use molf_layout::{Axis, Content, GroupId, Node, Place, Side, SplitId, TabId, WindowId, Zone, drop_zone};
 use molf_settings::gui::{Mode, Side as SidebarSide};
 
@@ -243,9 +248,9 @@ impl WindowView {
     }
 
     fn register_actions(&self, root: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        root.on_action(cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| {
-            this.new_terminal(|w| Place::Window(w.id), cx)
-        }))
+        root.on_action(
+            cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| this.new_terminal(|w| Place::Window(w.id), cx)),
+        )
         .on_action(cx.listener(|this, _: &ws_actions::SplitRight, _, cx| {
             this.new_terminal(|w| Place::Edge { group: w.active_group(), side: Side::Right }, cx)
         }))
@@ -286,10 +291,24 @@ impl WindowView {
                 }
             })
         }))
-        .on_action(cx.listener(|this, _: &ws_actions::NextTab, _, cx| this.with_model(cx, |ws, id| drop(ws.cycle(id, 1)))))
-        .on_action(cx.listener(|this, _: &ws_actions::PreviousTab, _, cx| this.with_model(cx, |ws, id| drop(ws.cycle(id, -1)))))
-        .on_action(cx.listener(|this, _: &ws_actions::MoveTabLeft, _, cx| this.with_model(cx, |ws, id| drop(ws.shift(id, -1)))))
-        .on_action(cx.listener(|this, _: &ws_actions::MoveTabRight, _, cx| this.with_model(cx, |ws, id| drop(ws.shift(id, 1)))))
+        .on_action(
+            cx.listener(|this, _: &ws_actions::NextTab, _, cx| this.with_model(cx, |ws, id| drop(ws.cycle(id, 1)))),
+        )
+        .on_action(
+            cx.listener(|this, _: &ws_actions::PreviousTab, _, cx| {
+                this.with_model(cx, |ws, id| drop(ws.cycle(id, -1)))
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &ws_actions::MoveTabLeft, _, cx| {
+                this.with_model(cx, |ws, id| drop(ws.shift(id, -1)))
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &ws_actions::MoveTabRight, _, cx| {
+                this.with_model(cx, |ws, id| drop(ws.shift(id, 1)))
+            }),
+        )
         .on_action(cx.listener(|this, action: &ws_actions::ActivateTab, _, cx| {
             let n = action.0 as usize;
             this.with_model(cx, move |ws, id| drop(ws.activate_nth(id, n)))
@@ -324,14 +343,22 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &ws_actions::CommandPalette, window, cx| {
             super::palette::open(this.id, this.root_focus.clone(), window, cx)
         }))
-        .on_action(cx.listener(|this, _: &ws_actions::SwitchSession, window, cx| super::switcher::open(this.id, window, cx)))
+        .on_action(
+            cx.listener(|this, _: &ws_actions::SwitchSession, window, cx| super::switcher::open(this.id, window, cx)),
+        )
         .on_action(cx.listener(|this, action: &appearance::SelectTheme, _, cx| {
             let name = action.name.clone();
             this.act(cx, move |shell, _, cx| shell.select_theme(&name, cx))
         }))
-        .on_action(cx.listener(|this, _: &appearance::SelectModeSystem, _, cx| this.act(cx, |shell, _, cx| shell.select_mode(Mode::System, cx))))
-        .on_action(cx.listener(|this, _: &appearance::SelectModeLight, _, cx| this.act(cx, |shell, _, cx| shell.select_mode(Mode::Light, cx))))
-        .on_action(cx.listener(|this, _: &appearance::SelectModeDark, _, cx| this.act(cx, |shell, _, cx| shell.select_mode(Mode::Dark, cx))))
+        .on_action(cx.listener(|this, _: &appearance::SelectModeSystem, _, cx| {
+            this.act(cx, |shell, _, cx| shell.select_mode(Mode::System, cx))
+        }))
+        .on_action(cx.listener(|this, _: &appearance::SelectModeLight, _, cx| {
+            this.act(cx, |shell, _, cx| shell.select_mode(Mode::Light, cx))
+        }))
+        .on_action(cx.listener(|this, _: &appearance::SelectModeDark, _, cx| {
+            this.act(cx, |shell, _, cx| shell.select_mode(Mode::Dark, cx))
+        }))
         .on_action(cx.listener(|this, _: &settings_actions::OpenFile, _, cx| {
             this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs().settings_file(), id, cx))
         }))
@@ -415,7 +442,9 @@ impl WindowView {
                     let place = match target {
                         Some(other) => Place::Window(other),
                         // The tab's strip lands under the cursor.
-                        None => Place::NewWindow { bounds: Some(molf_layout::Bounds { x: x - 60.0, y: y - 15.0, width, height }) },
+                        None => Place::NewWindow {
+                            bounds: Some(molf_layout::Bounds { x: x - 60.0, y: y - 15.0, width, height }),
+                        },
                     };
                     shell.drop_at(drag, place, cx);
                 })
@@ -438,7 +467,14 @@ impl WindowView {
         shell::later(cx, move |shell, cx| shell.drop_at(dragged, place, cx));
     }
 
-    fn drop_on_strip(&mut self, group: GroupId, index: Option<usize>, drag: &Dragged, window: &mut Window, cx: &mut Context<Self>) {
+    fn drop_on_strip(
+        &mut self,
+        group: GroupId,
+        index: Option<usize>,
+        drag: &Dragged,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let dragged = *drag;
         self.end_drag(window, cx);
         shell::later(cx, move |shell, cx| shell.drop_at(dragged, Place::Group { group, index }, cx));
@@ -449,7 +485,10 @@ impl WindowView {
         let p = event.event.position;
         let next = if b.contains(&p) {
             let local: Point<Pixels> = p - b.origin;
-            Some((group, drop_zone(f32::from(b.size.width), f32::from(b.size.height), f32::from(local.x), f32::from(local.y))))
+            Some((
+                group,
+                drop_zone(f32::from(b.size.width), f32::from(b.size.height), f32::from(local.x), f32::from(local.y)),
+            ))
         } else if self.hover.is_some_and(|(g, _)| g == group) {
             None
         } else {
@@ -496,13 +535,20 @@ impl WindowView {
                     // The border goes where the pointer is, not by a delta from
                     // the ratios drawn last frame: those are stale after the
                     // first step.
-                    shell::later(cx, move |shell, cx| drop(shell.apply(cx, |ws| ws.set_boundary(id, drag.boundary, target, min))));
+                    shell::later(cx, move |shell, cx| {
+                        drop(shell.apply(cx, |ws| ws.set_boundary(id, drag.boundary, target, min)))
+                    });
                 }));
                 let border_color = cx.theme().border;
                 let count = split.children.len();
                 for (i, child) in split.children.iter().enumerate() {
-                    let mut cell =
-                        div().min_w_0().min_h_0().overflow_hidden().flex().child(self.node(&child.node, active, shell, targets, cx));
+                    let mut cell = div().min_w_0().min_h_0().overflow_hidden().flex().child(self.node(
+                        &child.node,
+                        active,
+                        shell,
+                        targets,
+                        cx,
+                    ));
                     // Grow by share from a zero basis: the borders take their
                     // pixels first and the rest is split exactly by ratio.
                     cell.style().flex_basis = Some(relative(0.).into());
@@ -609,7 +655,9 @@ impl WindowView {
                 let mut menu = menu;
                 for (number, target) in targets.iter().copied() {
                     menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(move |_, _, cx| {
-                        shell::later(cx, move |shell, cx| drop(shell.apply(cx, |ws| ws.move_tab(tab_id, Place::Window(target)))))
+                        shell::later(cx, move |shell, cx| {
+                            drop(shell.apply(cx, |ws| ws.move_tab(tab_id, Place::Window(target))))
+                        })
                     }));
                 }
                 menu.item(PopupMenuItem::new(t!("tab-close")).on_click(move |_, _, cx| {
@@ -619,7 +667,14 @@ impl WindowView {
             .into_any_element()
     }
 
-    fn group(&self, group: &molf_layout::Group, active: bool, shell: &Shell, targets: &Targets, cx: &Context<Self>) -> AnyElement {
+    fn group(
+        &self,
+        group: &molf_layout::Group,
+        active: bool,
+        shell: &Shell,
+        targets: &Targets,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let gid = group.id;
         let theme: &Theme = cx.theme();
         let strip = div()
@@ -634,7 +689,9 @@ impl WindowView {
             .border_b_1()
             .border_color(theme.border)
             .drag_over::<Dragged>(move |style, _, _, cx| style.bg(cx.theme().drop_target))
-            .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| this.drop_on_strip(gid, None, drag, window, cx)))
+            .on_drop(
+                cx.listener(move |this, drag: &Dragged, window, cx| this.drop_on_strip(gid, None, drag, window, cx)),
+            )
             .children(
                 group
                     .tabs()
@@ -660,10 +717,14 @@ impl WindowView {
             });
 
         let content = match group.selected().map(|tab| tab.content) {
-            Some(Content::SessionList) => div().size_full().bg(theme.sidebar).child(self.list.clone()).into_any_element(),
-            Some(Content::Session(session)) => {
-                shell.view(session).cloned().map(|view| view.into_any_element()).unwrap_or_else(|| div().into_any_element())
+            Some(Content::SessionList) => {
+                div().size_full().bg(theme.sidebar).child(self.list.clone()).into_any_element()
             }
+            Some(Content::Session(session)) => shell
+                .view(session)
+                .cloned()
+                .map(|view| view.into_any_element())
+                .unwrap_or_else(|| div().into_any_element()),
             None => div().into_any_element(),
         };
         let zone = self.hover.filter(|(g, _)| *g == gid).map(|(_, z)| z);
@@ -676,9 +737,14 @@ impl WindowView {
             .min_h_0()
             .flex()
             .child(content)
-            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.hover_group(gid, event, cx)))
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.hover_group(gid, event, cx)),
+            )
             .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| this.drop_on_group(gid, drag, window, cx)))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.with_model(cx, move |ws, _| drop(ws.focus_group(gid)))))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| this.with_model(cx, move |ws, _| drop(ws.focus_group(gid)))),
+            )
             .when_some(zone, |body, zone| body.child(zone_overlay(zone, overlay)));
 
         div()
@@ -727,16 +793,20 @@ impl WindowView {
                     let mono = mono.clone();
                     window.open_dialog(cx, move |dialog, _, _| {
                         dialog.title(SharedString::from(t!("config-problems-title"))).w(px(720.)).child(
-                            gpui_component::v_flex()
-                                .gap_1()
-                                .children(problems.iter().map(|(place, message)| {
-                                    gpui_component::h_flex()
-                                        .gap_2()
-                                        .items_start()
-                                        .text_sm()
-                                        .child(div().flex_none().font_family(mono.clone()).text_color(muted).child(place.clone()))
-                                        .child(div().child(message.clone()))
-                                })),
+                            gpui_component::v_flex().gap_1().children(problems.iter().map(|(place, message)| {
+                                gpui_component::h_flex()
+                                    .gap_2()
+                                    .items_start()
+                                    .text_sm()
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .font_family(mono.clone())
+                                            .text_color(muted)
+                                            .child(place.clone()),
+                                    )
+                                    .child(div().child(message.clone()))
+                            })),
                         )
                     });
                 })
@@ -749,9 +819,21 @@ impl WindowView {
             .tooltip(t!("appearance-menu"))
             .dropdown_menu(move |menu, window, cx| {
                 let mut menu = menu.submenu(t!("appearance-mode"), window, cx, move |sub, _, _| {
-                    sub.menu_with_check(t!("cmd-appearance-select-mode-system"), mode == Mode::System, Box::new(appearance::SelectModeSystem))
-                        .menu_with_check(t!("cmd-appearance-select-mode-light"), mode == Mode::Light, Box::new(appearance::SelectModeLight))
-                        .menu_with_check(t!("cmd-appearance-select-mode-dark"), mode == Mode::Dark, Box::new(appearance::SelectModeDark))
+                    sub.menu_with_check(
+                        t!("cmd-appearance-select-mode-system"),
+                        mode == Mode::System,
+                        Box::new(appearance::SelectModeSystem),
+                    )
+                    .menu_with_check(
+                        t!("cmd-appearance-select-mode-light"),
+                        mode == Mode::Light,
+                        Box::new(appearance::SelectModeLight),
+                    )
+                    .menu_with_check(
+                        t!("cmd-appearance-select-mode-dark"),
+                        mode == Mode::Dark,
+                        Box::new(appearance::SelectModeDark),
+                    )
                 });
                 menu = menu.separator();
                 // The check marks the theme actually on screen, not the one
@@ -864,9 +946,17 @@ fn hovered_window(except: WindowId, cx: &mut App) -> Option<WindowId> {
     let shell = shell::shell(cx);
     let candidates: Vec<(WindowId, gpui::AnyWindowHandle)> = {
         let shell = shell.read(cx);
-        shell.model().windows().iter().filter(|w| w.id != except).filter_map(|w| Some((w.id, shell.handle(w.id)?))).collect()
+        shell
+            .model()
+            .windows()
+            .iter()
+            .filter(|w| w.id != except)
+            .filter_map(|w| Some((w.id, shell.handle(w.id)?)))
+            .collect()
     };
-    candidates.into_iter().find_map(|(id, handle)| handle.update(cx, |_, window, _| window.is_window_hovered()).ok()?.then_some(id))
+    candidates
+        .into_iter()
+        .find_map(|(id, handle)| handle.update(cx, |_, window, _| window.is_window_hovered()).ok()?.then_some(id))
 }
 
 /// The part of a group a drop would take, tinted.
@@ -894,8 +984,13 @@ impl Render for WindowView {
             let shell = shell_entity.read(cx);
             let Some(model) = shell.model().window(self.id) else { return div().into_any_element() };
             // "molf", and with two or more windows "molf — N" (W8).
-            let title = if shell.model().windows().len() > 1 { t!("window-title-numbered", n = model.number) } else { t!("window-title") };
-            let targets: Targets = shell.model().windows().iter().filter(|w| w.id != self.id).map(|w| (w.number, w.id)).collect();
+            let title = if shell.model().windows().len() > 1 {
+                t!("window-title-numbered", n = model.number)
+            } else {
+                t!("window-title")
+            };
+            let targets: Targets =
+                shell.model().windows().iter().filter(|w| w.id != self.id).map(|w| (w.number, w.id)).collect();
             let layout = self.node(model.root(), model.active_group(), shell, &targets, cx);
             (title, shell.drag().is_some(), layout, self.status(shell, cx), self.top_bar(shell, cx))
         };
@@ -920,11 +1015,15 @@ impl Render for WindowView {
             .on_drag_move(cx.listener(|this, _: &DragMoveEvent<Dragged>, window, cx| this.begin_drag(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::drop_outside))
             // A release inside the window but on no target ends the gesture.
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                this.end_drag(window, cx);
-            }));
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.end_drag(window, cx);
+                }),
+            );
         let root = self.register_actions(root, cx);
-        let body = div().id("body").flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().flex().child(layout));
+        let body =
+            div().id("body").flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().flex().child(layout));
         root.child(top_bar)
             .children(status)
             .child(body)

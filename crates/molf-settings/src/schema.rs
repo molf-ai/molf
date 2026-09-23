@@ -33,14 +33,8 @@ pub fn document_schema<T: Document>(platform: Platform) -> Value {
 /// Write `settings.json` and `daemon.json` into `schemas_dir`. The keymap's
 /// schema is written by the keymap crate with `write_if_changed`.
 pub fn write_all(schemas_dir: &Path, platform: Platform) -> io::Result<()> {
-    write_if_changed(
-        &schemas_dir.join(GuiSettings::FILE_NAME),
-        &document_schema::<GuiSettings>(platform),
-    )?;
-    write_if_changed(
-        &schemas_dir.join(DaemonSettings::FILE_NAME),
-        &document_schema::<DaemonSettings>(platform),
-    )?;
+    write_if_changed(&schemas_dir.join(GuiSettings::FILE_NAME), &document_schema::<GuiSettings>(platform))?;
+    write_if_changed(&schemas_dir.join(DaemonSettings::FILE_NAME), &document_schema::<DaemonSettings>(platform))?;
     Ok(())
 }
 
@@ -88,9 +82,7 @@ fn remove_property(schema: &mut Value, key: &str) {
     let mut parts = key.split('.').peekable();
     while let Some(part) = parts.next() {
         if parts.peek().is_none() {
-            if let Some(Value::Object(properties)) =
-                schema.pointer_mut(&format!("{pointer}/properties"))
-            {
+            if let Some(Value::Object(properties)) = schema.pointer_mut(&format!("{pointer}/properties")) {
                 properties.retain(|name, _| name != part);
             }
             return;
@@ -131,30 +123,15 @@ mod tests {
     #[test]
     fn schema_carries_the_shipped_defaults() {
         let schema = document_schema::<GuiSettings>(Platform::Linux);
-        assert_eq!(
-            schema["$defs"]["TerminalLook"]["properties"]["font_size"]["default"],
-            13
-        );
-        assert_eq!(
-            schema["$defs"]["Sidebar"]["properties"]["side"]["default"],
-            "left"
-        );
-        assert_eq!(
-            schema["$defs"]["Appearance"]["properties"]["dark"]["default"],
-            "Default Dark"
-        );
+        assert_eq!(schema["$defs"]["TerminalLook"]["properties"]["font_size"]["default"], 13);
+        assert_eq!(schema["$defs"]["Sidebar"]["properties"]["side"]["default"], "left");
+        assert_eq!(schema["$defs"]["Appearance"]["properties"]["dark"]["default"], "Default Dark");
         assert!(schema["properties"]["$schema"].is_object());
-        assert!(
-            schema.get("required").is_none(),
-            "a user file may omit everything"
-        );
+        assert!(schema.get("required").is_none(), "a user file may omit everything");
 
         let daemon = document_schema::<DaemonSettings>(Platform::Linux);
         assert_eq!(daemon["properties"]["idle_exit_seconds"]["default"], 1);
-        assert_eq!(
-            daemon["$defs"]["Sessions"]["properties"]["names_from_prompt"]["default"],
-            true
-        );
+        assert_eq!(daemon["$defs"]["Sessions"]["properties"]["names_from_prompt"]["default"], true);
     }
 
     #[test]
@@ -162,10 +139,7 @@ mod tests {
         let schema = document_schema::<GuiSettings>(Platform::Linux);
         let palette = &schema["$defs"]["TerminalLook"]["properties"]["palette"];
         let text = palette.to_string();
-        assert!(
-            text.contains("\"minItems\":16") && text.contains("\"maxItems\":16"),
-            "{text}"
-        );
+        assert!(text.contains("\"minItems\":16") && text.contains("\"maxItems\":16"), "{text}");
         assert!(text.contains("#[0-9a-fA-F]{6}"), "{text}");
     }
 
@@ -183,11 +157,7 @@ mod tests {
     fn macos_has_no_primary_selection_knob() {
         let linux = document_schema::<GuiSettings>(Platform::Linux);
         let macos = document_schema::<GuiSettings>(Platform::MacOs);
-        let knob = |schema: &Value| {
-            schema["$defs"]["TerminalLook"]["properties"]
-                .get("primary_selection")
-                .is_some()
-        };
+        let knob = |schema: &Value| schema["$defs"]["TerminalLook"]["properties"].get("primary_selection").is_some();
         assert!(knob(&linux));
         assert!(!knob(&macos));
     }
@@ -201,10 +171,7 @@ mod tests {
         let path = dir.join("settings.json");
         let schema = document_schema::<GuiSettings>(Platform::Linux);
         let before = fs::metadata(&path).unwrap().modified().unwrap();
-        assert!(
-            !write_if_changed(&path, &schema).unwrap(),
-            "same content is not rewritten"
-        );
+        assert!(!write_if_changed(&path, &schema).unwrap(), "same content is not rewritten");
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before);
 
         assert!(write_if_changed(&path, &document_schema::<GuiSettings>(Platform::MacOs)).unwrap());

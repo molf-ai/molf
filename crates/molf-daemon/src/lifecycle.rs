@@ -27,12 +27,7 @@ pub struct DaemonLock {
 /// running", because nothing else ever takes this lock.
 pub fn try_lock(dirs: &Dirs) -> std::io::Result<Option<DaemonLock>> {
     dirs.ensure_runtime()?;
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(dirs.lock())?;
+    let file = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dirs.lock())?;
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if rc == 0 {
         return Ok(Some(DaemonLock { _file: file }));

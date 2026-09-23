@@ -166,9 +166,15 @@ pub(crate) fn neighbour(rects: &[(GroupId, Rect)], from: GroupId, side: Side) ->
         .filter(|(g, _)| *g != from)
         .filter_map(|&(g, r)| {
             let (gap, overlap, cross) = match side {
-                Side::Right => (r.x - cur.right(), span(cur.y, cur.bottom(), r.y, r.bottom()), (r.center().y - c.y).abs()),
-                Side::Left => (cur.x - r.right(), span(cur.y, cur.bottom(), r.y, r.bottom()), (r.center().y - c.y).abs()),
-                Side::Down => (r.y - cur.bottom(), span(cur.x, cur.right(), r.x, r.right()), (r.center().x - c.x).abs()),
+                Side::Right => {
+                    (r.x - cur.right(), span(cur.y, cur.bottom(), r.y, r.bottom()), (r.center().y - c.y).abs())
+                }
+                Side::Left => {
+                    (cur.x - r.right(), span(cur.y, cur.bottom(), r.y, r.bottom()), (r.center().y - c.y).abs())
+                }
+                Side::Down => {
+                    (r.y - cur.bottom(), span(cur.x, cur.right(), r.x, r.right()), (r.center().x - c.x).abs())
+                }
                 Side::Up => (cur.y - r.bottom(), span(cur.x, cur.right(), r.x, r.right()), (r.center().x - c.x).abs()),
             };
             (gap > -TOUCH).then_some((g, overlap > TOUCH, gap.max(0.0), cross))

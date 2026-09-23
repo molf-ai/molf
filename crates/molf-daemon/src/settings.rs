@@ -57,11 +57,7 @@ pub fn open(dirs: &Dirs) -> DaemonConfigFile {
             None
         }
     };
-    DaemonConfigFile {
-        store,
-        hub,
-        _watch: watch,
-    }
+    DaemonConfigFile { store, hub, _watch: watch }
 }
 
 impl DaemonConfigFile {
@@ -82,11 +78,7 @@ impl DaemonConfigFile {
 
 fn to_config(settings: &DaemonSettings) -> Config {
     Config {
-        shell: settings
-            .terminal
-            .shell
-            .as_ref()
-            .map(|program| program.as_str().to_string()),
+        shell: settings.terminal.shell.as_ref().map(|program| program.as_str().to_string()),
         scrollback: settings.terminal.scrollback,
         shell_integration: settings.terminal.shell_integration,
         names_from_prompt: settings.sessions.names_from_prompt,

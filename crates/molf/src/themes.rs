@@ -56,8 +56,16 @@ pub fn available(cx: &App) -> Vec<(SharedString, ThemeMode)> {
 pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) {
     let (light, dark) = {
         let registry = ThemeRegistry::global(cx);
-        let light = registry.themes().get(settings.light.as_str()).cloned().unwrap_or_else(|| registry.default_light_theme().clone());
-        let dark = registry.themes().get(settings.dark.as_str()).cloned().unwrap_or_else(|| registry.default_dark_theme().clone());
+        let light = registry
+            .themes()
+            .get(settings.light.as_str())
+            .cloned()
+            .unwrap_or_else(|| registry.default_light_theme().clone());
+        let dark = registry
+            .themes()
+            .get(settings.dark.as_str())
+            .cloned()
+            .unwrap_or_else(|| registry.default_dark_theme().clone());
         (light, dark)
     };
     let theme = Theme::global_mut(cx);
@@ -74,4 +82,3 @@ pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) 
     theme.mono_font_family = SharedString::from(crate::fonts::MONO_FAMILY);
     Theme::sync_base(cx);
 }
-

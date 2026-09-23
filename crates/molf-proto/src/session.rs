@@ -7,9 +7,7 @@ use crate::path::WirePath;
 /// A session's lasting identity (ST3). Random, so a state file rolled back
 /// from a backup cannot hand a new session the id an old tab still points at;
 /// below 2^53, so a JSON client keeps every bit.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct SessionId(pub u64);
 
@@ -56,13 +54,11 @@ pub enum AgentState {
 pub struct AgentInfo {
     /// `claude`, `codex`.
     pub name: String,
-    #[serde(default)]
     pub state: AgentState,
     /// What it waits for, as the adapter put it. Data, not a label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub what: Option<String>,
     /// Whether the person has looked since the state last changed (P36).
-    #[serde(default)]
     pub seen: bool,
 }
 
@@ -70,20 +66,15 @@ pub struct AgentInfo {
 pub struct SessionInfo {
     pub id: SessionId,
     /// Grows with every new pty in this session.
-    #[serde(default)]
     pub incarnation: u32,
     /// The name the ladder chose (S4): person > first prompt > folder.
-    #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub user_name: Option<String>,
-    #[serde(default)]
     pub cwd: WirePath,
-    #[serde(default)]
     pub title: String,
     pub cols: u16,
     pub rows: u16,
-    #[serde(default)]
     pub lifecycle: Lifecycle,
     #[serde(default)]
     pub agent: Option<AgentInfo>,
@@ -92,7 +83,6 @@ pub struct SessionInfo {
     /// shell says so rather than pass for the same terminal (DM13). It holds
     /// for the whole run of this daemon — nothing the new shell prints brings
     /// the old output back — so nothing clears it.
-    #[serde(default)]
     pub history_lost: bool,
 }
 
@@ -114,7 +104,6 @@ impl Scrollbar {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct SessionMeta {
     pub session: SessionId,
-    #[serde(default)]
     pub incarnation: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,

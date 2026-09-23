@@ -35,10 +35,12 @@ pub use connect::{connect, connect_or_start};
 /// What reaches the owner of the connection without having been asked for.
 #[derive(Debug)]
 pub enum Event {
-    Update(Update),
+    Update(Box<Update>),
     /// The connection is over. `intended` means the daemon said it was
     /// stopping on purpose — and then a new one must not be started (PR16).
-    Closed { intended: bool },
+    Closed {
+        intended: bool,
+    },
 }
 
 pub type Sink = Box<dyn Fn(Event) + Send>;
@@ -78,7 +80,8 @@ impl Client {
         let alive = Arc::new(AtomicBool::new(true));
         let closing = Arc::new(AtomicBool::new(false));
 
-        let thread = Thread { pending: pending.clone(), alive: alive.clone(), closing: closing.clone(), waker: waker.clone() };
+        let thread =
+            Thread { pending: pending.clone(), alive: alive.clone(), closing: closing.clone(), waker: waker.clone() };
         std::thread::Builder::new().name("daemon-connection".into()).spawn(move || {
             let intended = thread.run(&mut framed, fd, &out_rx, &mut wake_reader, &sink);
             thread.alive.store(false, Ordering::Release);
@@ -219,7 +222,7 @@ impl Thread {
                         if matches!(update, Update::ShuttingDown) {
                             intended = true;
                         }
-                        sink(Event::Update(update));
+                        sink(Event::Update(Box::new(update)));
                     }
                     Ok(Recv::Message(_)) => {}
                     Ok(Recv::Idle) => break,

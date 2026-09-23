@@ -14,8 +14,8 @@ use std::{
 
 use molf_client::{Client, Event};
 use molf_daemon::InProcess;
-use molf_proto::*;
 use molf_platform::Dirs;
+use molf_proto::*;
 
 pub const WAIT: Duration = Duration::from_secs(10);
 
@@ -114,7 +114,9 @@ impl Peer {
     pub fn attach(&self, session: SessionId) -> ScreenReplica {
         let mut replica = ScreenReplica::default();
         match self.call(Call::Attach { session, cols: 80, rows: 24, interval_ms: None, observer: false }) {
-            CallResult::Screen { screen } => { replica.apply(&screen).expect("the first screen is a full one"); }
+            CallResult::Screen { screen } => {
+                replica.apply(&screen).expect("the first screen is a full one");
+            }
             other => panic!("attach: {other:?}"),
         }
         replica
@@ -146,7 +148,7 @@ impl Peer {
                     if let Some(found) = pick(&update) {
                         return Some(found);
                     }
-                    self.seen.lock().unwrap().push(update);
+                    self.seen.lock().unwrap().push(*update);
                 }
                 Ok(Event::Closed { .. }) => return None,
                 Err(_) => {}

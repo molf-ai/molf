@@ -8,10 +8,15 @@ fn ended_and_superseded_agent_runs_cannot_reopen_through_late_hooks() {
     let daemon = start();
     let peer = connect(&daemon);
     let session = peer.spawn(std::path::Path::new("/tmp"));
-    let event = |run: &str, signal| daemon.hub.agent_event(HookEvent {
-        session: session.id.0, incarnation: session.incarnation,
-        agent: molf_agents::Agent::Claude, run: run.into(), signal,
-    });
+    let event = |run: &str, signal| {
+        daemon.hub.agent_event(HookEvent {
+            session: session.id.0,
+            incarnation: session.incarnation,
+            agent: molf_agents::Agent::Claude,
+            run: run.into(),
+            signal,
+        })
+    };
     let agent = || daemon.hub.sessions().into_iter().find(|s| s.id == session.id).unwrap().agent;
     event("first", Signal::Started);
     event("first", Signal::Ended);
@@ -42,8 +47,11 @@ fn silent_agent_exit_is_observed_without_terminal_output() {
     let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
     let run = format!("{}-silent", child.id());
     daemon.hub.agent_event(HookEvent {
-        session: session.id.0, incarnation: session.incarnation,
-        agent: molf_agents::Agent::Codex, run: run.clone(), signal: Signal::Working,
+        session: session.id.0,
+        incarnation: session.incarnation,
+        agent: molf_agents::Agent::Codex,
+        run: run.clone(),
+        signal: Signal::Working,
     });
     // Let the shell's initial output and two cwd observations drain before
     // killing a process that has no connection to the PTY's output stream.
@@ -52,8 +60,11 @@ fn silent_agent_exit_is_observed_without_terminal_output() {
     child.wait().unwrap();
     assert!(until(|| daemon.hub.sessions()[0].agent.is_none()));
     daemon.hub.agent_event(HookEvent {
-        session: session.id.0, incarnation: session.incarnation,
-        agent: molf_agents::Agent::Codex, run, signal: Signal::Done,
+        session: session.id.0,
+        incarnation: session.incarnation,
+        agent: molf_agents::Agent::Codex,
+        run,
+        signal: Signal::Done,
     });
     assert!(daemon.hub.sessions()[0].agent.is_none());
     peer.ok(Call::Shutdown);

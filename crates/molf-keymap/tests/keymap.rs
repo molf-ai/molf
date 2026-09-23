@@ -38,18 +38,8 @@ fn both_platforms_load_clean_on_one_machine() {
     }
 
     let macos = load(Platform::MacOs, None);
-    assert!(
-        macos
-            .bindings
-            .iter()
-            .any(|binding| binding.keystrokes == "cmd-t")
-    );
-    assert!(
-        !macos
-            .bindings
-            .iter()
-            .any(|binding| binding.keystrokes == "ctrl-shift-t")
-    );
+    assert!(macos.bindings.iter().any(|binding| binding.keystrokes == "cmd-t"));
+    assert!(!macos.bindings.iter().any(|binding| binding.keystrokes == "ctrl-shift-t"));
     // The platform is the one asked for, not the machine's (C7).
     assert_eq!(find(&macos, Source::Platform, "terminal::Copy").keystrokes, "cmd-c");
     let linux = load(Platform::Linux, None);
@@ -57,12 +47,7 @@ fn both_platforms_load_clean_on_one_machine() {
 }
 
 /// One row of a table in the spec: context, key, command, argument.
-type Row = (
-    Option<&'static str>,
-    &'static str,
-    &'static str,
-    Option<Value>,
-);
+type Row = (Option<&'static str>, &'static str, &'static str, Option<Value>);
 
 fn rows(loaded: &Loaded, source: Source) -> Vec<(Option<String>, String, String, Option<Value>)> {
     let mut rows: Vec<_> = loaded
@@ -70,12 +55,7 @@ fn rows(loaded: &Loaded, source: Source) -> Vec<(Option<String>, String, String,
         .iter()
         .filter(|binding| binding.source == source)
         .map(|binding| {
-            (
-                binding.context.clone(),
-                binding.written.clone(),
-                binding.command.clone().unwrap(),
-                binding.args.clone(),
-            )
+            (binding.context.clone(), binding.written.clone(), binding.command.clone().unwrap(), binding.args.clone())
         })
         .collect();
     rows.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
@@ -85,14 +65,7 @@ fn rows(loaded: &Loaded, source: Source) -> Vec<(Option<String>, String, String,
 fn expect(table: Vec<Row>) -> Vec<(Option<String>, String, String, Option<Value>)> {
     let mut rows: Vec<_> = table
         .into_iter()
-        .map(|(context, key, command, args)| {
-            (
-                context.map(str::to_string),
-                key.to_string(),
-                command.to_string(),
-                args,
-            )
-        })
+        .map(|(context, key, command, args)| (context.map(str::to_string), key.to_string(), command.to_string(), args))
         .collect();
     rows.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
     rows
@@ -157,7 +130,9 @@ fn the_linux_layer_is_table_w11() {
         (Some("Terminal"), "ctrl-shift-f", "terminal::Find", None),
         (Some("SearchBar"), "ctrl-shift-f", "terminal::Find", None),
     ];
-    for (index, key) in ["alt-1", "alt-2", "alt-3", "alt-4", "alt-5", "alt-6", "alt-7", "alt-8", "alt-9"].into_iter().enumerate() {
+    for (index, key) in
+        ["alt-1", "alt-2", "alt-3", "alt-4", "alt-5", "alt-6", "alt-7", "alt-8", "alt-9"].into_iter().enumerate()
+    {
         table.push((None, key, "workspace::ActivateTab", Some(json!(index + 1))));
     }
     assert_eq!(rows(&load(Platform::Linux, None), Source::Platform), expect(table));
@@ -194,7 +169,9 @@ fn the_macos_layer_is_table_w11() {
         (Some("Terminal"), "cmd-f", "terminal::Find", None),
         (Some("SearchBar"), "cmd-f", "terminal::Find", None),
     ];
-    for (index, key) in ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"].into_iter().enumerate() {
+    for (index, key) in
+        ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"].into_iter().enumerate()
+    {
         table.push((None, key, "workspace::ActivateTab", Some(json!(index + 1))));
     }
     assert_eq!(rows(&load(Platform::MacOs, None), Source::Platform), expect(table));
@@ -211,14 +188,8 @@ fn commands_without_a_default_key_have_none() {
         "keymap::OpenFile",
         "daemon::OpenFile",
     ] {
-        assert!(
-            !loaded.bindings.iter().any(|binding| binding.command.as_deref() == Some(name)),
-            "{name}"
-        );
-        assert!(
-            command(name).unwrap().palette,
-            "{name} is reached from the palette"
-        );
+        assert!(!loaded.bindings.iter().any(|binding| binding.command.as_deref() == Some(name)), "{name}");
+        assert!(command(name).unwrap().palette, "{name} is reached from the palette");
     }
 }
 
@@ -273,20 +244,13 @@ fn a_typo_in_a_command_and_in_a_key_are_two_problems_and_nothing_else_breaks() {
         key.kind,
         ProblemKind::BadKeystroke {
             written: "not-a-key".to_string(),
-            error: KeystrokeError::NotAModifier {
-                modifier: "not".to_string()
-            }
+            error: KeystrokeError::NotAModifier { modifier: "not".to_string() }
         }
     );
 
     let good = find(&loaded, Source::User, "workspace::SplitDown");
     assert_eq!(good.keystrokes, "ctrl-shift-y");
-    assert!(
-        loaded
-            .bindings
-            .iter()
-            .any(|binding| binding.source == Source::Platform)
-    );
+    assert!(loaded.bindings.iter().any(|binding| binding.source == Source::Platform));
 }
 
 #[test]
@@ -294,12 +258,7 @@ fn the_research_format_is_not_a_keymap() {
     let loaded = user(r#"[ { "bindings": { "ctrl-shift-x": "workspace::SplitRight" } } ]"#);
     assert_eq!(loaded.problems.len(), 1);
     assert_eq!(loaded.problems[0].kind, ProblemKind::NotAnObject);
-    assert!(
-        !loaded
-            .bindings
-            .iter()
-            .any(|binding| binding.source == Source::User)
-    );
+    assert!(!loaded.bindings.iter().any(|binding| binding.source == Source::User));
 }
 
 #[test]
@@ -308,12 +267,7 @@ fn a_broken_file_is_one_problem_with_a_place() {
     assert_eq!(loaded.problems.len(), 1);
     assert!(matches!(loaded.problems[0].kind, ProblemKind::Syntax { .. }));
     assert!(loaded.problems[0].place.unwrap().line >= 2);
-    assert!(
-        loaded
-            .bindings
-            .iter()
-            .all(|binding| binding.source != Source::User)
-    );
+    assert!(loaded.bindings.iter().all(|binding| binding.source != Source::User));
 }
 
 #[test]
@@ -322,12 +276,7 @@ fn a_wrong_shape_is_named_and_not_a_syntax_error() {
     let kinds: Vec<_> = loaded.problems.iter().map(|problem| &problem.kind).collect();
     assert_eq!(
         kinds,
-        [
-            &ProblemKind::SectionsNotAnArray,
-            &ProblemKind::UnknownKeymapField {
-                field: "extra".to_string()
-            }
-        ]
+        [&ProblemKind::SectionsNotAnArray, &ProblemKind::UnknownKeymapField { field: "extra".to_string() }]
     );
 }
 
@@ -344,15 +293,10 @@ fn arguments_are_checked_where_they_are_written() {
   "ctrl-shift-i": 5
 } } ] }"#,
     );
-    let argument = |command: &str, error: ArgumentError| ProblemKind::BadArgument {
-        command: command.to_string(),
-        error,
-    };
-    let kinds: Vec<_> = loaded
-        .problems
-        .iter()
-        .map(|problem| (problem.place.unwrap().line, problem.kind.clone()))
-        .collect();
+    let argument =
+        |command: &str, error: ArgumentError| ProblemKind::BadArgument { command: command.to_string(), error };
+    let kinds: Vec<_> =
+        loaded.problems.iter().map(|problem| (problem.place.unwrap().line, problem.kind.clone())).collect();
     assert_eq!(
         kinds,
         [
@@ -361,9 +305,7 @@ fn arguments_are_checked_where_they_are_written() {
                 3,
                 argument(
                     "workspace::ActivateTab",
-                    ArgumentError::Missing {
-                        example: "[\"workspace::ActivateTab\", 1]".to_string()
-                    }
+                    ArgumentError::Missing { example: "[\"workspace::ActivateTab\", 1]".to_string() }
                 )
             ),
             (
@@ -381,9 +323,7 @@ fn arguments_are_checked_where_they_are_written() {
                 7,
                 ProblemKind::BadKeystroke {
                     written: "ctrl-shfit-u".to_string(),
-                    error: KeystrokeError::NotAModifier {
-                        modifier: "shfit".to_string()
-                    }
+                    error: KeystrokeError::NotAModifier { modifier: "shfit".to_string() }
                 }
             ),
             (8, ProblemKind::BadBinding),
@@ -405,27 +345,14 @@ fn a_misspelt_context_is_said_and_an_unreadable_one_drops_its_section() {
     assert_eq!(loaded.problems.len(), 2, "{:?}", loaded.problems);
     assert_eq!(
         loaded.problems[0].kind,
-        ProblemKind::UnknownContext {
-            name: "Termnal".to_string(),
-            near: "Terminal".to_string()
-        }
+        ProblemKind::UnknownContext { name: "Termnal".to_string(), near: "Terminal".to_string() }
     );
     assert_eq!(
         (&loaded.problems[1].kind, loaded.problems[1].place.unwrap().line),
         (&ProblemKind::BadContext { error: ContextError::Truncated }, 3)
     );
-    assert!(
-        !loaded
-            .bindings
-            .iter()
-            .any(|binding| binding.keystrokes == "ctrl-shift-y")
-    );
-    assert!(
-        loaded
-            .bindings
-            .iter()
-            .any(|binding| binding.keystrokes == "ctrl-shift-z")
-    );
+    assert!(!loaded.bindings.iter().any(|binding| binding.keystrokes == "ctrl-shift-y"));
+    assert!(loaded.bindings.iter().any(|binding| binding.keystrokes == "ctrl-shift-z"));
 }
 
 // --- K2, K13: layers and conflicts ------------------------------------------
@@ -433,8 +360,7 @@ fn a_misspelt_context_is_said_and_an_unreadable_one_drops_its_section() {
 #[test]
 fn a_row_of_the_person_over_a_shipped_one_is_not_a_problem() {
     // An override is what the layer is for.
-    let loaded =
-        user(r#"{ "bindings": [ { "bindings": { "shift-ctrl-d": "workspace::SplitDown" } } ] }"#);
+    let loaded = user(r#"{ "bindings": [ { "bindings": { "shift-ctrl-d": "workspace::SplitDown" } } ] }"#);
     assert_eq!(loaded.problems, []);
     let mine = find(&loaded, Source::User, "workspace::SplitDown");
     assert_eq!(mine.keystrokes, "ctrl-shift-d");
@@ -517,32 +443,19 @@ fn a_deeper_context_winning_is_the_design_not_a_conflict() {
 #[test]
 fn the_schema_lists_every_command() {
     let schema = schema::keymap_schema();
-    assert_eq!(
-        schema["type"], "object",
-        "K1: an object, so `$schema` has somewhere to live"
-    );
+    assert_eq!(schema["type"], "object", "K1: an object, so `$schema` has somewhere to live");
     assert!(schema["properties"]["$schema"].is_object());
     assert_eq!(schema["properties"]["bindings"]["type"], "array");
 
     let text = schema.to_string();
     for spec in COMMANDS {
-        assert!(
-            text.contains(&format!("\"{}\"", spec.id)),
-            "{} is not in the schema",
-            spec.id
-        );
+        assert!(text.contains(&format!("\"{}\"", spec.id)), "{} is not in the schema", spec.id);
     }
-    assert!(
-        text.contains(r#""enum":["up","down","left","right"]"#),
-        "{text}"
-    );
+    assert!(text.contains(r#""enum":["up","down","left","right"]"#), "{text}");
 
     let temp = tempfile::tempdir().unwrap();
     assert!(schema::write(temp.path()).unwrap());
-    assert!(
-        !schema::write(temp.path()).unwrap(),
-        "unchanged content is not rewritten"
-    );
+    assert!(!schema::write(temp.path()).unwrap(), "unchanged content is not rewritten");
     assert!(temp.path().join("keymap.json").exists());
 }
 
@@ -556,14 +469,20 @@ fn a_file_being_typed_in_keeps_the_last_valid_keys() {
     fs::write(&path, valid).unwrap();
     let mut keymap = Keymap::open(&path, Platform::Linux);
     let given_back = |keymap: &Keymap| {
-        keymap.loaded().bindings.iter().any(|b| b.keystrokes == "ctrl-shift-t" && b.command.as_deref() == Some("terminal::SendKeystroke"))
+        keymap
+            .loaded()
+            .bindings
+            .iter()
+            .any(|b| b.keystrokes == "ctrl-shift-t" && b.command.as_deref() == Some("terminal::SendKeystroke"))
     };
     assert!(given_back(&keymap));
 
     fs::write(&path, r#"{ "bindings": [ { "context": "Terminal", "bindings": { "ctrl-shift-t": "#).unwrap();
     assert!(keymap.reload());
     assert!(given_back(&keymap), "the last valid file stays bound");
-    assert!(keymap.loaded().problems.iter().any(|p| p.file == USER_FILE && matches!(p.kind, ProblemKind::Syntax { .. })));
+    assert!(
+        keymap.loaded().problems.iter().any(|p| p.file == USER_FILE && matches!(p.kind, ProblemKind::Syntax { .. }))
+    );
 
     // Unreadable is the same: the last valid keys stay, and it says why.
     assert!(keymap.ingest(Content::Unreadable("denied".to_string())));

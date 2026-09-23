@@ -40,7 +40,9 @@ pub enum InputEvent {
     Key(KeyInput),
     /// Committed IME text. Sent once, never together with the physical key
     /// that produced it.
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// Indivisible: all of it reaches the pty or none of it does. Bracketed
     /// paste is added by the engine when the program asked for it.
     Paste {
@@ -50,7 +52,9 @@ pub enum InputEvent {
     Mouse(MouseInput),
     /// Terminal focus reporting. Not the same event as "the person saw this
     /// session" — that one is `Call::MarkSeen` (P36).
-    Focus { focused: bool },
+    Focus {
+        focused: bool,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -77,12 +81,10 @@ pub mod mods {
 pub struct KeyInput {
     /// The key by GPUI's vocabulary: `a`, `enter`, `f5`, `pageup`.
     pub key: String,
-    #[serde(default)]
     pub mods: u8,
     /// What the key would type with the current layout, if anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    #[serde(default)]
     pub action: KeyAction,
 }
 
@@ -111,7 +113,6 @@ pub enum MouseButton {
 pub struct MouseInput {
     pub kind: MouseKind,
     pub button: MouseButton,
-    #[serde(default)]
     pub mods: u8,
     /// Position in pixels inside the grid, plus the cell size the window drew
     /// with: the engine needs both for SGR-pixel reporting.

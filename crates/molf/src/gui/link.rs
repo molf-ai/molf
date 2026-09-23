@@ -30,8 +30,13 @@ pub enum LinkEvent {
     Update(Update),
     /// The answer to a call made with [`Link::request`], in its place among
     /// the updates.
-    Reply { token: u64, result: CallResult },
-    Closed { intended: bool },
+    Reply {
+        token: u64,
+        result: CallResult,
+    },
+    Closed {
+        intended: bool,
+    },
 }
 
 /// Where the window's calls go: the daemon behind its socket, or, in layer 2
@@ -105,22 +110,42 @@ impl Backend for Daemon {
                     // starting: a machine under load takes what it takes
                     // (DM1, D66), and the window says it is connecting.
                     let never = AtomicBool::new(false);
-                    molf_client::connect_or_start(&dirs.socket(), encoding, &name, capabilities, || spawn_daemon(&dirs), &never)
-                        // A daemon that cannot start says why in its log.
-                        .map_err(|error| {
-                            ProtocolError::Io(std::io::Error::other(format!("{error}; see {}", dirs.daemon_log().display())))
-                        })
+                    molf_client::connect_or_start(
+                        &dirs.socket(),
+                        encoding,
+                        &name,
+                        capabilities,
+                        || spawn_daemon(&dirs),
+                        &never,
+                    )
+                    // A daemon that cannot start says why in its log.
+                    .map_err(|error| {
+                        ProtocolError::Io(std::io::Error::other(format!(
+                            "{error}; see {}",
+                            dirs.daemon_log().display()
+                        )))
+                    })
                 } else {
                     molf_client::connect(&dirs.socket(), encoding, &name, capabilities)
                 };
                 let events = sender.clone();
+                // The connection's thread starts inside `Client::start` and
+                // may hear the socket close before `Connected` is sent from
+                // here. A `Closed` ahead of its `Connected` would leave the
+                // window holding a dead client as if it were the live one:
+                // the thread's news waits at this gate until `Connected` is
+                // out.
+                let gate = Arc::new(Mutex::new(()));
+                let held = gate.lock().unwrap();
+                let reader_gate = gate.clone();
                 let started = connection.and_then(|(framed, hello)| {
                     Client::start(
                         framed,
                         hello,
                         Box::new(move |event| {
+                            let _order = reader_gate.lock().unwrap();
                             let _ = events.unbounded_send(match event {
-                                Event::Update(update) => LinkEvent::Update(update),
+                                Event::Update(update) => LinkEvent::Update(*update),
                                 Event::Closed { intended } => LinkEvent::Closed { intended },
                             });
                         }),
@@ -133,6 +158,7 @@ impl Backend for Daemon {
                     }
                     Err(error) => LinkEvent::Failed(error.to_string()),
                 });
+                drop(held);
             })
             .expect("connect thread");
     }

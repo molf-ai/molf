@@ -22,16 +22,15 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
-    dialog::DialogButtonProps,
     button::{Button, ButtonVariants as _},
+    dialog::DialogButtonProps,
     h_flex,
     input::{Input, InputEvent as FieldEvent, InputState},
 };
 use molf_client::Client;
 use molf_proto::{
     Call, CallResult, Cell, Cursor, InputEvent, KeyAction, Lifecycle, Line, MouseButton as WireButton, MouseInput,
-    MouseKind, Pos, ScreenDelta, ScreenReplica, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta,
-    grid,
+    MouseKind, Pos, ScreenDelta, ScreenReplica, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta, grid,
     links::{self, Link},
     search::{self, Match},
     selection::{self, Granularity, Selection},
@@ -123,9 +122,9 @@ pub struct TerminalView {
     thumb_grab: Option<f32>,
     search: Option<Search>,
     matches: Option<Matches>,
-    /// The rows as text, for the accessibility tree (TS5): rebuilt per screen,
-    /// not per frame.
-    spoken: SharedString,
+    /// The rows as text runs of the accessibility tree (TS5): built per
+    /// screen, and only copied into the tree that GPUI rebuilds each frame.
+    spoken: Rc<[gpui::accesskit::Node]>,
     /// The pane's frame flashes for a moment on a bell (T10).
     flash: bool,
     /// Whether this terminal has the keyboard, as its focus events said.
@@ -167,6 +166,23 @@ fn take_whole(debt: &mut f32, travel: f32) -> i32 {
     whole as i32
 }
 
+/// One row of the screen as an accessibility text run. A row that ends a
+/// line carries the line break, counted as one character (AccessKit's rule
+/// for a hard break). The lengths are what AccessKit indexes by; word starts
+/// are left out — optional, and a `u8` each, which a row wider than 255
+/// columns would overflow.
+fn text_run(text: &str, line_break: bool) -> gpui::accesskit::Node {
+    let mut run = gpui::accesskit::Node::new(gpui::Role::TextRun);
+    let mut value = String::with_capacity(text.len() + 1);
+    value.push_str(text);
+    if line_break {
+        value.push('\n');
+    }
+    run.set_character_lengths(value.chars().map(|c| c.len_utf8() as u8).collect::<Vec<_>>());
+    run.set_value(value);
+    run
+}
+
 impl TerminalView {
     pub fn new(info: SessionInfo, look: TerminalLook, cx: &mut Context<Self>) -> Self {
         Self {
@@ -191,7 +207,7 @@ impl TerminalView {
             thumb_grab: None,
             search: None,
             matches: None,
-            spoken: SharedString::default(),
+            spoken: Rc::new([]),
             flash: false,
             has_focus: false,
             focus_events: None,
@@ -282,8 +298,10 @@ impl TerminalView {
                 self.selection = None;
             }
         }
-        // The pointer is over another row now.
-        if self.replica.screen.scrollback.offset != offset {
+        // The pointer is over another row now, or the row under it holds
+        // other text: the underline and the target would both be stale.
+        let moved = self.replica.screen.scrollback.offset != offset;
+        if self.hovered_link.as_ref().is_some_and(|(row, _)| moved || changes.touches(*row, *row)) {
             self.hovered_link = None;
         }
         self.screen_changed();
@@ -292,9 +310,9 @@ impl TerminalView {
 
     fn screen_changed(&mut self) {
         self.screen += 1;
-        let spoken: Vec<String> =
-            self.replica.screen.rows.iter().map(|row| grid::text(row).trim_end().to_string()).collect();
-        self.spoken = SharedString::from(spoken.join("\n"));
+        let rows = &self.replica.screen.rows;
+        self.spoken =
+            rows.iter().enumerate().map(|(i, row)| text_run(grid::text(row).trim_end(), i + 1 < rows.len())).collect();
     }
 
     pub fn connection_changed(&mut self, connected: bool, cx: &mut Context<Self>) {
@@ -509,7 +527,12 @@ impl TerminalView {
                     .confirm()
                     .title(SharedString::from(t!("paste-confirm-title")))
                     .description(SharedString::from(t!("paste-confirm-body", lines = lines)))
-                    .button_props(DialogButtonProps::default().show_cancel(true).ok_text(t!("paste-confirm-ok")).cancel_text(t!("dialog-cancel")))
+                    .button_props(
+                        DialogButtonProps::default()
+                            .show_cancel(true)
+                            .ok_text(t!("paste-confirm-ok"))
+                            .cancel_text(t!("dialog-cancel")),
+                    )
                     .on_ok(move |_, _, cx| {
                         if let Some(client) = connection::client(cx) {
                             client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
@@ -570,7 +593,14 @@ impl TerminalView {
         self.mouse_mode && !shift && self.running()
     }
 
-    fn report_mouse(&self, kind: MouseKind, button: WireButton, modifiers: &gpui::Modifiers, position: gpui::Point<Pixels>, cx: &App) {
+    fn report_mouse(
+        &self,
+        kind: MouseKind,
+        button: WireButton,
+        modifiers: &gpui::Modifiers,
+        position: gpui::Point<Pixels>,
+        cx: &App,
+    ) {
         let geometry = self.geometry.get();
         let (x, y) = geometry.local(position);
         self.send(
@@ -896,7 +926,13 @@ impl TerminalView {
 /// IME (T4): composition lives here and nowhere else; committed text goes out
 /// once, as text, never doubled by the physical key that produced it.
 impl EntityInputHandler for TerminalView {
-    fn text_for_range(&mut self, _: Range<usize>, _: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
+    fn text_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
         None
     }
 
@@ -922,12 +958,25 @@ impl EntityInputHandler for TerminalView {
         cx.notify();
     }
 
-    fn replace_and_mark_text_in_range(&mut self, _: Option<Range<usize>>, new_text: &str, _: Option<Range<usize>>, _: &mut Window, cx: &mut Context<Self>) {
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        new_text: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.marked = (!new_text.is_empty()).then(|| new_text.to_string());
         cx.notify();
     }
 
-    fn bounds_for_range(&mut self, _: Range<usize>, element_bounds: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
         // Where the IME's candidate window goes: at the cursor.
         let geometry = self.geometry.get();
         let at = self.replica.screen.cursor.at().unwrap_or_default();
@@ -940,7 +989,12 @@ impl EntityInputHandler for TerminalView {
         ))
     }
 
-    fn character_index_for_point(&mut self, _: gpui::Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+    fn character_index_for_point(
+        &mut self,
+        _: gpui::Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
         None
     }
 }
@@ -991,7 +1045,9 @@ impl Render for TerminalView {
                 .border_color(border)
                 .items_center()
                 .child(div().flex_1().child(Input::new(&search.field).small()))
-                .when_some(status, |el, text| el.child(div().text_xs().text_color(muted).child(SharedString::from(text))))
+                .when_some(status, |el, text| {
+                    el.child(div().text_xs().text_color(muted).child(SharedString::from(text)))
+                })
                 .child(
                     Button::new("search-close")
                         .icon(IconName::Close)
@@ -1006,7 +1062,9 @@ impl Render for TerminalView {
         // archive); the daemon sends states, not text.
         let overlay = match (&self.info.lifecycle, self.connected) {
             (_, false) => Some((t!("session-not-connected"), false)),
-            (Lifecycle::MissingCwd, _) => Some((t!("session-folder-unavailable", path = self.info.cwd.display()), true)),
+            (Lifecycle::MissingCwd, _) => {
+                Some((t!("session-folder-unavailable", path = self.info.cwd.display()), true))
+            }
             (Lifecycle::Failed { .. }, _) => Some((t!("session-failed"), false)),
             _ => None,
         };
@@ -1022,13 +1080,39 @@ impl Render for TerminalView {
             .when(history_lost, |el| {
                 // Said, not hidden: what was on this screen went with the
                 // daemon that held it (DM13).
-                el.child(div().px(px(8.)).py(px(2.)).text_xs().text_color(muted).child(SharedString::from(t!("session-history-lost"))))
+                // A label of its own: plain text is not in the
+                // accessibility tree, and this is news a person must hear.
+                // A label's accessible name is its value, not its label.
+                let said = SharedString::from(t!("session-history-lost"));
+                el.child(
+                    div()
+                        .id("history-lost")
+                        .role(gpui::Role::Label)
+                        .aria_value(said.clone())
+                        .px(px(8.))
+                        .py(px(2.))
+                        .text_xs()
+                        .text_color(muted)
+                        .child(said),
+                )
             })
             .child(
                 control(gpui::Role::Terminal, t!("terminal-screen"))
                     .key_context("Terminal")
                     .track_focus(&self.focus)
-                    .aria_value(self.spoken.clone())
+                    // Text runs, not a value: AccessKit's AT-SPI adapter
+                    // gives a string value only to a label, and reads the
+                    // text of a terminal from its runs alone — which is what
+                    // a screen reader asks for.
+                    .a11y_synthetic_children({
+                        let runs = self.spoken.clone();
+                        move |builder| {
+                            for (row, run) in runs.iter().enumerate() {
+                                let id = builder.synthetic_node_id(row);
+                                builder.push_child(id, run.clone());
+                            }
+                        }
+                    })
                     .relative()
                     .flex_1()
                     .min_h_0()
@@ -1087,15 +1171,18 @@ impl Render for TerminalView {
                                 .right_0()
                                 .bottom_0()
                                 .w(px(10.))
-                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                    let geometry = this.geometry.get();
-                                    let height = f32::from(geometry.size.height).max(1.0);
-                                    let at = f32::from(event.position.y - geometry.origin.y) / height;
-                                    let inside = at >= start && at <= start + length;
-                                    this.thumb_grab = Some(if inside { (at - start) / length } else { 0.5 });
-                                    this.drag_thumb(event.position.y, cx);
-                                    cx.stop_propagation();
-                                }))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                        let geometry = this.geometry.get();
+                                        let height = f32::from(geometry.size.height).max(1.0);
+                                        let at = f32::from(event.position.y - geometry.origin.y) / height;
+                                        let inside = at >= start && at <= start + length;
+                                        this.thumb_grab = Some(if inside { (at - start) / length } else { 0.5 });
+                                        this.drag_thumb(event.position.y, cx);
+                                        cx.stop_propagation();
+                                    }),
+                                )
                                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                                     if this.thumb_grab.is_some() && event.pressed_button == Some(MouseButton::Left) {
                                         this.drag_thumb(event.position.y, cx);
@@ -1155,6 +1242,17 @@ impl Render for TerminalView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_becomes_a_text_run_measured_in_characters() {
+        let run = text_run("ok é", true);
+        assert_eq!(run.role(), gpui::Role::TextRun);
+        assert_eq!(run.value(), Some("ok é\n"));
+        assert_eq!(run.character_lengths(), [1, 1, 1, 2, 1]);
+        let last = text_run("", false);
+        assert_eq!(last.value(), Some(""));
+        assert!(last.character_lengths().is_empty());
+    }
 
     /// A trackpad reports a row in slivers, and a sideways swipe reports no
     /// rows at all: the slivers add up, and nothing is nothing — it used to

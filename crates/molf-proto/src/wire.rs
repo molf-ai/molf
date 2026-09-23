@@ -56,12 +56,8 @@ impl Encoding {
 
     pub fn decode<T: DeserializeOwned>(self, bytes: &[u8]) -> Result<T, ProtocolError> {
         match self {
-            Encoding::Json => {
-                serde_json::from_slice(bytes).map_err(|e| ProtocolError::Decode(e.to_string()))
-            }
-            Encoding::MessagePack => {
-                rmp_serde::from_slice(bytes).map_err(|e| ProtocolError::Decode(e.to_string()))
-            }
+            Encoding::Json => serde_json::from_slice(bytes).map_err(|e| ProtocolError::Decode(e.to_string())),
+            Encoding::MessagePack => rmp_serde::from_slice(bytes).map_err(|e| ProtocolError::Decode(e.to_string())),
         }
     }
 

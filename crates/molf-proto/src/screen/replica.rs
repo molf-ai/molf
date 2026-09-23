@@ -93,13 +93,18 @@ impl ScreenReplica {
         }
         self.generation = delta.generation;
 
+        // Every row on screen is looked at, not only the ones the delta
+        // carries: a scroll moves rows without sending them, and when the
+        // scrollback offset stays where it was — the alternate screen, a
+        // scroll region: less, vim, an agent's interface — a moved row lands
+        // on another absolute number and is different text there. A row
+        // that is still the same shared line is passed over on its pointer.
+        //
         // Rows that were not on screen before say nothing about what changed:
         // whatever they held was never shown here.
         let offset = self.screen.scrollback.offset;
-        let rows = delta
-            .rows
-            .iter()
-            .map(|Row(index, _)| offset + *index as u64)
+        let rows = (0..self.screen.rows.len() as u64)
+            .map(|index| offset + index)
             .filter(|&absolute| {
                 let Some(old) = absolute.checked_sub(before_offset).and_then(|i| before.get(i as usize)) else {
                     return false;
@@ -197,5 +202,24 @@ mod tests {
         let changes = replica.apply(&tracker.delta(SessionId(1), 1, &at(&rewritten, 0)).unwrap()).unwrap();
         assert_eq!(changes.rows(), &[4]);
         assert!(changes.touches(2, 6) && !changes.touches(5, 9));
+    }
+
+    /// A scroll that leaves the scrollback offset where it was — the
+    /// alternate screen, a scroll region — moves every row onto another
+    /// absolute number: each of them is different text there now.
+    #[test]
+    fn rows_scrolled_under_an_unchanged_offset_are_changes() {
+        let mut tracker = ScreenTracker::new(true);
+        let mut replica = ScreenReplica::default();
+        let mut lines: Vec<String> = (0..5).map(|i| format!("line {i}")).collect();
+        replica.apply(&tracker.delta(SessionId(1), 1, &at(&lines, 0)).unwrap()).unwrap();
+
+        lines.remove(0);
+        lines.push("line 5".into());
+        let delta = tracker.delta(SessionId(1), 1, &at(&lines, 0)).unwrap();
+        assert_eq!(delta.scroll, 1, "the tracker sends this as a scroll");
+        let changes = replica.apply(&delta).unwrap();
+        assert_eq!(replica.screen.rows, at(&lines, 0).rows);
+        assert_eq!(changes.rows(), &[0, 1, 2, 3, 4]);
     }
 }

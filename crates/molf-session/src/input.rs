@@ -15,8 +15,8 @@ use std::{
     sync::{Condvar, Mutex},
 };
 
-use ghostty_vt::{MouseAction, MouseEvent};
 pub use ghostty_vt::{KeyAction, MouseButton, mods};
+use ghostty_vt::{MouseAction, MouseEvent};
 
 /// A key press as the window saw it, in GPUI's vocabulary: `a`, `enter`,
 /// `f5`, `pageup`. Turning it into bytes is the engine's business, because

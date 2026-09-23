@@ -170,6 +170,15 @@ impl Window {
     }
 }
 
+/// A tab taken out of the layout (`Workspace::take`), and the window that lost
+/// its last terminal with it, if one did. The window is closed by `tidy` once
+/// the operation is done, unless a terminal came back to it — which only the
+/// operation knows, so this is handed to it rather than kept in the model.
+struct Taken {
+    tab: Tab,
+    orphaned: Option<WindowId>,
+}
+
 /// Where a tab came from when it was carried into a window of its own, so that
 /// `DetachTab` in that window can take it back (W11).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -185,10 +194,6 @@ pub struct Workspace {
     /// One counter for every id: tabs, groups, splits and windows are never
     /// reused within a layout, including across a restore.
     next_id: u64,
-    /// Windows whose last terminal left during the operation under way: they
-    /// close once it is done, unless a terminal came back (`tidy`).
-    #[serde(skip)]
-    orphaned: Vec<WindowId>,
 }
 
 impl Default for Workspace {
@@ -200,7 +205,7 @@ impl Default for Workspace {
 impl Workspace {
     /// One empty window: what there is before the first terminal.
     pub fn new() -> Self {
-        let mut ws = Self { windows: Vec::new(), active_window: WindowId(0), next_id: 1, orphaned: Vec::new() };
+        let mut ws = Self { windows: Vec::new(), active_window: WindowId(0), next_id: 1 };
         let group = Group::new(GroupId(ws.alloc()));
         let id = WindowId(ws.alloc());
         ws.windows.push(Window {
@@ -290,7 +295,7 @@ impl Workspace {
         self.put(tab, place);
         // The first tab opened into a new window from an empty last window
         // leaves that window empty and no longer last.
-        self.tidy();
+        self.tidy(None);
         Ok(id)
     }
 
@@ -347,18 +352,18 @@ impl Workspace {
             }
             _ => None,
         };
-        let mut moving = self.take(tab).expect("found above");
+        let Taken { tab: mut moving, orphaned } = self.take(tab).expect("found above");
         moving.origin = origin;
         self.put(moving, place);
         if let Some((list, side, share)) = carried_list {
             let to = self.active_window;
-            let list = self.take(list).expect("the list is in its window");
+            let list = self.take(list).expect("the list is in its window").tab;
             let w = self.window_mut(to).expect("just made");
             w.list_share = share;
             self.place_list(to, list, side);
             self.active_window = to;
         }
-        self.tidy();
+        self.tidy(orphaned);
         Ok(())
     }
 
@@ -370,8 +375,8 @@ impl Workspace {
             self.hide_list(window)?;
             return Ok(Content::SessionList);
         }
-        let taken = self.take(tab).ok_or(Error::NoSuchTab(tab))?;
-        self.tidy();
+        let Taken { tab: taken, orphaned } = self.take(tab).ok_or(Error::NoSuchTab(tab))?;
+        self.tidy(orphaned);
         Ok(taken.content)
     }
 
@@ -433,8 +438,9 @@ impl Workspace {
         if let Some(rect) = edge {
             self.window_mut(window)?.list_share = rect.w;
         }
+        // The list is no terminal: taking it orphans nothing.
         self.take(tab);
-        self.tidy();
+        self.tidy(None);
         Ok(())
     }
 
@@ -473,8 +479,8 @@ impl Workspace {
     /// The session is gone at the daemon (DM10): its tab, if any, goes too.
     pub fn remove_session(&mut self, session: SessionId) -> Option<TabId> {
         let tab = self.tab_of(session)?;
-        self.take(tab);
-        self.tidy();
+        let orphaned = self.take(tab).and_then(|taken| taken.orphaned);
+        self.tidy(orphaned);
         Some(tab)
     }
 
@@ -790,13 +796,15 @@ impl Workspace {
     /// still in it: the list is every window's, and a window kept only for it
     /// is one more to close by hand (W25 in the archive). A window made for
     /// the list alone lost no terminal and stays.
-    fn tidy(&mut self) {
-        let orphaned = std::mem::take(&mut self.orphaned);
+    ///
+    /// `orphaned` is the window whose last terminal the operation took out, if
+    /// it did (`Taken`); it closes unless a terminal came back to it.
+    fn tidy(&mut self, orphaned: Option<WindowId>) {
         while self.windows.len() > 1 {
             let gone = self
                 .windows
                 .iter()
-                .find(|w| w.is_empty() || orphaned.contains(&w.id) && w.terminals() == 0)
+                .find(|w| w.is_empty() || orphaned == Some(w.id) && w.terminals() == 0)
                 .map(|w| w.id);
             let Some(gone) = gone else { break };
             let _ = self.close_window(gone);
@@ -804,18 +812,16 @@ impl Workspace {
     }
 
     /// Take a tab out of the layout. A group left empty leaves the tree.
-    fn take(&mut self, tab: TabId) -> Option<Tab> {
+    fn take(&mut self, tab: TabId) -> Option<Taken> {
         let (window, group) = self.find_tab(tab)?;
         let rects = self.window(window)?.rects();
         let w = self.window_mut(window).ok()?;
         let g = w.root.group_mut(group)?;
         let taken = g.remove(tab)?;
-        if taken.session().is_some() && w.terminals() == 0 {
-            self.orphaned.push(window);
-        }
-        let w = self.window_mut(window).ok()?;
-        let g = w.root.group_mut(group)?;
-        if !g.tabs().is_empty() {
+        let emptied = g.tabs().is_empty();
+        let orphaned = (taken.session().is_some() && w.terminals() == 0).then_some(window);
+        let taken = Taken { tab: taken, orphaned };
+        if !emptied {
             return Some(taken);
         }
         if matches!(w.root, Node::Group(_)) {

@@ -34,15 +34,23 @@ struct StandIn {
     exit_at_once: std::cell::Cell<bool>,
     /// What `RegisterGui` is answered with, when not the seat.
     register: RefCell<Option<CallResult>>,
+    /// News sent ahead of the answer to `SubscribeSessions`: what reaches the
+    /// window between taking the seat and having the list.
+    before_list: RefCell<Vec<Update>>,
+    /// Every call, in the order it was made.
+    calls: RefCell<Vec<Call>>,
 }
 
 impl StandIn {
     fn answer(&self, call: Call) -> (CallResult, Vec<Update>) {
         let mut sessions = self.sessions.borrow_mut();
         let changed = |info: &SessionInfo| vec![Update::SessionChanged { session: info.clone() }];
+        self.calls.borrow_mut().push(call.clone());
         match call {
             Call::RegisterGui => (self.register.borrow().clone().unwrap_or(CallResult::Ok), Vec::new()),
-            Call::SubscribeSessions => (CallResult::Sessions { sessions: sessions.clone() }, Vec::new()),
+            Call::SubscribeSessions => {
+                (CallResult::Sessions { sessions: sessions.clone() }, std::mem::take(&mut *self.before_list.borrow_mut()))
+            }
             Call::Spawn(spawn) => {
                 let mut next = self.next.borrow_mut();
                 *next += 1;
@@ -130,17 +138,7 @@ fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
 
 /// [`start`] against a stand-in the test keeps a handle to.
 fn start_with(cx: &mut TestAppContext, sessions: u64, daemon: Daemon) -> AnyWindowHandle {
-    let temp = tempfile::tempdir().unwrap();
-    let dirs = molf_platform::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
-    cx.update(|cx| {
-        cx.set_global(TestDirs { _dir: temp });
-        gpui_component::init(cx);
-        crate::themes::init(cx);
-        cx.set_global(super::connection::Connection::default());
-        molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
-        Shell::start_for_tests(dirs, Box::new(daemon), PathBuf::from("/"), cx);
-    });
-    cx.run_until_parked();
+    launch(cx, daemon);
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             let window = shell.model().windows()[0].id;
@@ -153,6 +151,21 @@ fn start_with(cx: &mut TestAppContext, sessions: u64, daemon: Daemon) -> AnyWind
     let windows = cx.windows();
     assert_eq!(windows.len(), 1);
     windows[0]
+}
+
+/// The window process started against `daemon`, run until it settles.
+fn launch(cx: &mut TestAppContext, daemon: Daemon) {
+    let temp = tempfile::tempdir().unwrap();
+    let dirs = molf_platform::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
+    cx.update(|cx| {
+        cx.set_global(TestDirs { _dir: temp });
+        gpui_component::init(cx);
+        crate::themes::init(cx);
+        cx.set_global(super::connection::Connection::default());
+        molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
+        Shell::start_for_tests(dirs, Box::new(daemon), PathBuf::from("/"), cx);
+    });
+    cx.run_until_parked();
 }
 
 /// News from the daemon about one session, as if it had sent it.
@@ -807,6 +820,37 @@ fn a_seat_held_by_another_window_process_is_said(cx: &mut TestAppContext) {
     let refused = molf_proto::CallError::refused(molf_proto::RefusedReason::GuiAlreadyRegistered);
     reconnect_answered(cx, &daemon, CallResult::Error(refused));
     assert_eq!(link_state(cx), shell::LinkState::SeatTaken);
+}
+
+/// Another `molf` hands its request over between this process taking the
+/// seat and receiving the list (A4): the window is opened once the layout is
+/// restored, and the daemon is told, which is what lets the other process
+/// leave. Found by the live layer, where `two_at_once` hung one run in five.
+#[gpui::test]
+fn a_window_asked_for_before_the_list_is_opened_after_it(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.before_list.borrow_mut() = vec![
+        Update::OpenWindow { request_id: "raise".into(), cwd: None },
+        Update::OpenWindow { request_id: "open".into(), cwd: Some(molf_proto::WirePath::new("/elsewhere")) },
+    ];
+    launch(cx, daemon.clone());
+
+    let confirmed: Vec<String> = daemon
+        .0
+        .calls
+        .borrow()
+        .iter()
+        .filter_map(|call| match call {
+            Call::WindowOpened { request_id } => Some(request_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(confirmed, ["raise", "open"]);
+    let layout = model(cx);
+    assert_eq!(layout.windows().len(), 2, "the restored window and the one asked for");
+    let opened = layout.windows()[1].tabs().find_map(|t| t.session()).expect("a terminal in the new window");
+    let info = cx.update(|cx| shell::shell(cx).read(cx).session(molf_proto::SessionId(opened.0)).cloned());
+    assert_eq!(info.expect("listed").cwd.as_path(), std::path::Path::new("/elsewhere"));
 }
 
 /// A program that exits before the daemon lists it is answered `Spawned`

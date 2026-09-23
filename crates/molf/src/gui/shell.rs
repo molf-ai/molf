@@ -146,6 +146,9 @@ struct Line {
     /// Said that the daemon is too old to draw wide characters: once per
     /// window process, not on every reconnect to the same daemon.
     told_old_daemon: bool,
+    /// Windows other `molf` asked for (A4) while this connection's list of
+    /// sessions was still on its way: honoured once it is in.
+    opens_waiting: Vec<(String, Option<PathBuf>)>,
 }
 
 /// The model of every window and the GPUI windows that draw it.
@@ -274,7 +277,7 @@ impl Shell {
             Shell {
                 dirs,
                 config: Config { settings, keymap, problems: Vec::new(), _watch: None, writing: None, queued: Vec::new() },
-                line: Line { link, state: LinkState::Connecting, replies: HashMap::new(), next_token: 1, problems: Vec::new(), told_old_daemon: false },
+                line: Line { link, state: LinkState::Connecting, replies: HashMap::new(), next_token: 1, problems: Vec::new(), told_old_daemon: false, opens_waiting: Vec::new() },
                 layout: Layout { model: Workspace::new(), writer: None, write_failed: false, windows: HashMap::new(), drag: None },
                 table: SessionTable::default(),
                 views: HashMap::new(),
@@ -975,12 +978,16 @@ impl Shell {
         // snapshot is taken in before it.
         self.request(Call::SubscribeSessions, |shell, result, cx| {
             let reason = match result {
-                CallResult::Sessions { sessions } => return shell.on_snapshot(sessions, cx),
+                CallResult::Sessions { sessions } => {
+                    shell.on_snapshot(sessions, cx);
+                    return shell.open_waiting(cx);
+                }
                 CallResult::Error(error) => crate::errors::describe(&error),
                 _ => t!("error-unsupported"),
             };
             shell.line.state = LinkState::NoSessionList(reason);
             shell.show_first_window(cx);
+            shell.open_waiting(cx);
             cx.notify();
         });
     }
@@ -1168,7 +1175,20 @@ impl Shell {
                 // swallowed — and never sent again by us (PR5).
                 self.notice(crate::errors::describe(&error), cx);
             }
-            Update::OpenWindow { request_id, cwd } => self.on_open_window(request_id, cwd.map(PathBuf::from), cx),
+            Update::OpenWindow { request_id, cwd } => {
+                let cwd = cwd.map(PathBuf::from);
+                // The seat is taken before the list of sessions is asked
+                // for, so another `molf` can hand its request over in
+                // between. Honoured now it would open a window into a
+                // layout not yet restored, or be dropped for want of a
+                // connection — and the other process waits for the answer
+                // for ever.
+                if matches!(self.line.state, LinkState::Connecting | LinkState::Reconnecting) {
+                    self.line.opens_waiting.push((request_id, cwd));
+                } else {
+                    self.on_open_window(request_id, cwd, cx);
+                }
+            }
             Update::ShuttingDown => {
                 self.line.state = LinkState::Stopped;
                 cx.notify();
@@ -1221,7 +1241,20 @@ impl Shell {
                 }
             }
         }
-        self.call(Call::WindowOpened { request_id }, cx);
+        // Not `call`, which sends nothing unless the list is in: without
+        // the list the window still exists, and the other `molf` is waiting
+        // for this answer to leave.
+        self.request(Call::WindowOpened { request_id }, |shell, result, cx| {
+            if let CallResult::Error(error) = result {
+                shell.notice(crate::errors::describe(&error), cx);
+            }
+        });
+    }
+
+    fn open_waiting(&mut self, cx: &mut Context<Self>) {
+        for (request_id, cwd) in std::mem::take(&mut self.line.opens_waiting) {
+            self.on_open_window(request_id, cwd, cx);
+        }
     }
 }
 

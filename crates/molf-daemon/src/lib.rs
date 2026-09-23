@@ -13,6 +13,7 @@ pub mod entry;
 pub mod hub;
 pub mod launch;
 pub mod lifecycle;
+mod names;
 pub mod pump;
 mod process_watch;
 pub mod server;

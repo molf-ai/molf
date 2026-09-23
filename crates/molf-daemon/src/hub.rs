@@ -31,6 +31,7 @@ use crate::{
     config::Config,
     entry::{CwdSource, Entry, Meta},
     launch::Launcher,
+    names,
     state::{DaemonState, SessionState},
 };
 
@@ -872,7 +873,7 @@ impl Hub {
                     // only the cleaned first words are kept (S4).
                     if names_from_prompt && !meta.named_this_run {
                         meta.named_this_run = true;
-                        if let Some(name) = molf_platform::names::from_prompt(&text) {
+                        if let Some(name) = names::from_prompt(&text) {
                             meta.prompt_name = Some(name);
                         }
                     }

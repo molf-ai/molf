@@ -97,6 +97,14 @@ unsafe extern "C" {
     fn ghostty_free(allocator: *const c_void, ptr: *mut u8, len: usize);
 }
 
+/// The size of a cell in pixels, as far as a program can ask (XTWINOPS,
+/// the pty's `ws_xpixel`). A made-up number: the daemon draws nothing and
+/// knows no font, and a window's real cell size does not travel with a
+/// resize. Named once, here, so that the engine and the pty tell a program
+/// the same thing, and so there is one place to change when the size does
+/// travel.
+pub const NOMINAL_CELL_PIXELS: (u32, u32) = (8, 16);
+
 /// Where the viewport should go. The engine owns the scroll position, which
 /// is the only place it can live: history is its pages, and a copy of the
 /// picture on the other side of a socket has nothing to scroll through.
@@ -183,15 +191,17 @@ pub struct Term {
 
 /// What the engine tells the host while it parses. Every call happens inside
 /// `feed`, on the thread that called it, with the terminal borrowed — so a hook
-/// must not touch the terminal and should return quickly.
+/// must not touch the terminal, should return quickly, and must not panic: it
+/// runs inside a C callback, where unwinding aborts the process.
 pub trait Hooks: Send {
     /// A reply the program asked for (device attributes, cursor position, mode
     /// reports). Without this a TUI that queries the terminal waits forever.
     fn write_pty(&self, bytes: &[u8]);
     fn title_changed(&self, title: &str);
     /// The raw value of OSC 7 / OSC 9;9 / OSC 1337: usually a `file://` URI,
-    /// sometimes a bare path, empty when the shell cleared it.
-    fn pwd_changed(&self, pwd: &str);
+    /// sometimes a bare path, empty when the shell cleared it. Bytes, because
+    /// a path need not be UTF-8.
+    fn pwd_changed(&self, pwd: &[u8]);
     fn bell(&self);
     fn notification(&self, title: &str, body: &str);
 }
@@ -352,7 +362,8 @@ impl Term {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        let rc = unsafe { ghostty_terminal_resize(self.raw, cols, rows, 8, 16) };
+        let (width, height) = NOMINAL_CELL_PIXELS;
+        let rc = unsafe { ghostty_terminal_resize(self.raw, cols, rows, width, height) };
         assert_eq!(rc, SUCCESS, "ghostty_terminal_resize");
         self.history.invalidate(self.raw);
     }
@@ -412,16 +423,24 @@ pub(crate) unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
 /// Copy out a string the engine lends: the pointer is valid only until the
 /// next mutating call, so nothing keeps it.
 fn read_string(raw: Terminal, data: c_int) -> String {
+    String::from_utf8_lossy(unsafe { borrow_string(raw, data) }).into_owned()
+}
+
+/// The string itself, valid until the next call that changes the terminal.
+///
+/// # Safety
+/// The slice must be dropped before `raw` is used mutably again.
+unsafe fn borrow_string<'a>(raw: Terminal, data: c_int) -> &'a [u8] {
     let mut out = BorrowedString { ptr: std::ptr::null(), len: 0 };
     let rc = unsafe { ghostty_terminal_get(raw, data, &mut out as *mut BorrowedString as *mut c_void) };
     if rc != SUCCESS {
-        return String::new();
+        return &[];
     }
-    String::from_utf8_lossy(unsafe { bytes(out.ptr, out.len) }).into_owned()
+    unsafe { bytes(out.ptr, out.len) }
 }
 
-unsafe fn hooks<'a>(userdata: *mut c_void) -> Option<&'a Box<dyn Hooks>> {
-    unsafe { (userdata as *const Box<dyn Hooks>).as_ref() }
+unsafe fn hooks<'a>(userdata: *mut c_void) -> Option<&'a dyn Hooks> {
+    unsafe { (userdata as *const Box<dyn Hooks>).as_ref() }.map(|boxed| &**boxed)
 }
 
 unsafe extern "C" fn hook_write_pty(_: Terminal, userdata: *mut c_void, data: *const u8, len: usize) {
@@ -444,7 +463,7 @@ unsafe extern "C" fn hook_title(terminal: Terminal, userdata: *mut c_void) {
 
 unsafe extern "C" fn hook_pwd(terminal: Terminal, userdata: *mut c_void) {
     if let Some(hooks) = unsafe { hooks(userdata) } {
-        hooks.pwd_changed(&read_string(terminal, DATA_PWD));
+        hooks.pwd_changed(unsafe { borrow_string(terminal, DATA_PWD) });
     }
 }
 

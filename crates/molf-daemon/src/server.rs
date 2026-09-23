@@ -389,8 +389,8 @@ impl Connection {
                     Err(error) => CallResult::Error(error),
                     Ok(entry) => {
                         let direction = match direction {
-                            molf_proto::SearchDirection::Backward => molf_session::SearchDirection::Backward,
-                            molf_proto::SearchDirection::Forward => molf_session::SearchDirection::Forward,
+                            molf_proto::SearchDirection::Backward => molf_session::Direction::Backward,
+                            molf_proto::SearchDirection::Forward => molf_session::Direction::Forward,
                         };
                         let found = entry.live().and_then(|live| live.search(&query, direction)).map(|m| {
                             SearchMatch { row: m.row, col: m.col, len: m.len }

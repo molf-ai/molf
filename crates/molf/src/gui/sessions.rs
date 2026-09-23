@@ -17,11 +17,12 @@ use gpui_component::{
     v_flex,
 };
 use molf_keymap::actions::sessions::*;
+use molf_layout::Whereabouts;
 use molf_proto::{AgentState, SessionId, SessionInfo};
 
 use super::{
     control::control_with_id,
-    shell::{self, Dragged, Shell},
+    shell::{self, Dragged},
 };
 use crate::t;
 
@@ -55,31 +56,6 @@ pub fn agent_dot(info: &SessionInfo, theme: &gpui_component::Theme) -> Option<gp
             .when(hollow && !thick, |d| d.border_1().border_color(color))
             .when(!hollow, |d| d.bg(color)),
     )
-}
-
-/// Where a row's session is, as this window sees it (S1).
-#[derive(Clone, Copy)]
-struct Whereabouts {
-    /// Open in no window: the row is dimmed.
-    hidden: bool,
-    /// Open in another window: its number.
-    elsewhere: Option<u32>,
-    /// The active tab of this window.
-    active: bool,
-}
-
-impl Whereabouts {
-    fn of(session: SessionId, here: molf_layout::WindowId, shell: &Shell) -> Self {
-        // Shown here, in another window, or nowhere: the window's knowledge;
-        // everything else is the daemon's.
-        let shown_in = shell.window_of_session(session);
-        Self {
-            hidden: shown_in.is_none(),
-            elsewhere: shown_in.filter(|w| *w != here).and_then(|w| shell.model.window(w)).map(|w| w.number),
-            active: shown_in == Some(here)
-                && shell.model.selected_tab(here).and_then(|t| shell.model.tab(t)).is_some_and(|t| t.session().is_some_and(|s| s.0 == session.0)),
-        }
-    }
 }
 
 struct Editing {
@@ -119,7 +95,7 @@ impl SessionList {
         let shell = shell.read(cx);
         let sessions: Vec<SessionId> = shell.sessions.iter().map(|s| s.id).collect();
         if self.cursor.is_none_or(|c| !sessions.contains(&c)) {
-            let active = shell.model.selected_tab(self.window).and_then(|t| shell.model.tab(t)).and_then(|t| t.session()).map(|s| SessionId(s.0));
+            let active = shell.model.selected_session(self.window).map(shell::wire_id);
             self.cursor = active.filter(|s| sessions.contains(s)).or_else(|| sessions.first().copied());
         }
         window.focus(&self.focus, cx);
@@ -232,7 +208,13 @@ impl SessionList {
     fn row(&self, index: usize, info: &SessionInfo, place: Whereabouts, focused: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let id = info.id;
-        let Whereabouts { hidden, elsewhere: other, active } = place;
+        // Open in no window: dimmed; in another: its number; the active tab
+        // of this window: marked.
+        let (hidden, other, active) = match place {
+            Whereabouts::Hidden => (true, None, false),
+            Whereabouts::Here { selected } => (false, None, selected),
+            Whereabouts::Elsewhere { number } => (false, Some(number), false),
+        };
         let at_cursor = focused && self.cursor == Some(id);
         let label: SharedString = info.name.clone().into();
         let cwd = shell::short_path(&info.cwd.display());
@@ -423,7 +405,9 @@ impl Render for SessionList {
         let focused = self.focus.contains_focused(window, cx);
         let (sessions, places): (Vec<SessionInfo>, Vec<Whereabouts>) = {
             let shell = shell_entity.read(cx);
-            shell.sessions.iter().map(|s| (s.clone(), Whereabouts::of(s.id, self.window, shell))).unzip()
+            // Shown here, in another window, or nowhere: the layout's
+            // knowledge; everything else is the daemon's.
+            shell.sessions.iter().map(|s| (s.clone(), shell.model.whereabouts(shell::layout_id(s.id), self.window))).unzip()
         };
         let rows: Vec<AnyElement> =
             sessions.iter().zip(places).enumerate().map(|(i, (info, place))| self.row(i, info, place, focused, cx)).collect();

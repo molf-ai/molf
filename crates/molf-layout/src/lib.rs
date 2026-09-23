@@ -135,6 +135,19 @@ impl std::fmt::Display for Invalid {
 
 impl std::error::Error for Invalid {}
 
+/// Where a session is shown, as one window sees it (S1): the session list
+/// draws each row by this.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Whereabouts {
+    /// In no window.
+    Hidden,
+    /// In this window; `selected` when its tab is the selected one of the
+    /// active group.
+    Here { selected: bool },
+    /// In another window, by that window's number.
+    Elsewhere { number: u32 },
+}
+
 /// The share of the window the session list takes when it is shown at an
 /// edge and has no width of its own yet: 240 of 1100 pixels.
 pub const LIST_SHARE: f32 = 0.22;
@@ -385,6 +398,36 @@ impl Workspace {
         self.windows.iter().flat_map(|w| w.tabs()).find(|t| t.session() == Some(session)).map(|t| t.id)
     }
 
+    /// The window a tab of `session` is in, or `None` when it is hidden.
+    pub fn window_of(&self, session: SessionId) -> Option<WindowId> {
+        self.window_showing(session).map(|w| w.id)
+    }
+
+    fn window_showing(&self, session: SessionId) -> Option<&Window> {
+        self.windows.iter().find(|w| w.tabs().any(|t| t.session() == Some(session)))
+    }
+
+    /// Where `session` is shown, as the window `here` sees it.
+    pub fn whereabouts(&self, session: SessionId, here: WindowId) -> Whereabouts {
+        match self.window_showing(session) {
+            None => Whereabouts::Hidden,
+            Some(w) if w.id == here => Whereabouts::Here { selected: self.selected_session(here) == Some(session) },
+            Some(w) => Whereabouts::Elsewhere { number: w.number },
+        }
+    }
+
+    /// The window numbered `number` (W8), as `MoveTabToWindow` names it.
+    pub fn window_numbered(&self, number: u32) -> Option<&Window> {
+        self.windows.iter().find(|w| w.number == number)
+    }
+
+    /// The first of `sessions` that has a tab in `window`: with the sessions
+    /// newest first, the tab last looked at there.
+    pub fn first_shown_in(&self, window: WindowId, sessions: impl IntoIterator<Item = SessionId>) -> Option<TabId> {
+        let w = self.window(window)?;
+        sessions.into_iter().find_map(|s| w.tabs().find(|t| t.session() == Some(s)).map(|t| t.id))
+    }
+
     pub fn find_group(&self, group: GroupId) -> Option<WindowId> {
         self.windows.iter().find(|w| w.group(group).is_some()).map(|w| w.id)
     }
@@ -392,6 +435,18 @@ impl Workspace {
     /// The selected tab of the active group of `window`.
     pub fn selected_tab(&self, window: WindowId) -> Option<TabId> {
         self.window(window)?.active().selected().map(|t| t.id)
+    }
+
+    /// The session of the selected tab of the active group of `window`;
+    /// `None` when that is the list, or nothing.
+    pub fn selected_session(&self, window: WindowId) -> Option<SessionId> {
+        self.window(window)?.active().selected()?.session()
+    }
+
+    /// The session the person is looking at (S10): the selected one of the
+    /// active window. A session shown in a second, inactive group is not.
+    pub fn front_session(&self) -> Option<SessionId> {
+        self.selected_session(self.active_window)
     }
 
     /// Every session that has a tab, in window and tree order.
@@ -549,6 +604,15 @@ impl Workspace {
         let group = w.list_tab().and_then(|t| w.root.group_of_tab(t));
         let right = w.rects().into_iter().find(|(g, _)| Some(*g) == group).is_some_and(|(_, r)| r.center().x > 0.5);
         if right { ListEdge::Right } else { ListEdge::Left }
+    }
+
+    /// `ToggleSidebar`: the list of `window` hidden when it is shown, and
+    /// shown at `edge` when it is not.
+    pub fn toggle_list(&mut self, window: WindowId, edge: ListEdge) -> Result<(), Error> {
+        match self.window(window).ok_or(Error::NoSuchWindow(window))?.list_tab() {
+            Some(_) => self.hide_list(window),
+            None => self.show_list(window, edge).map(drop),
+        }
     }
 
     /// Hide the session list of `window`; a window left with nothing closes,
@@ -785,6 +849,15 @@ impl Workspace {
         })
     }
 
+    /// Put the border after child `boundary` of `split` at `at`, a fraction
+    /// of the split's extent from its start: where the pointer is while the
+    /// border is dragged. Neither side shrinks below `min`, as in `resize`.
+    pub fn set_boundary(&mut self, split: SplitId, boundary: usize, at: f32, min: f32) -> Result<(), Error> {
+        let s = self.windows.iter().find_map(|w| w.root.split(split)).ok_or(Error::NoSuchSplit(split))?;
+        let now: f32 = s.children.iter().take(boundary + 1).map(|c| c.ratio).sum();
+        self.resize(split, boundary, at - now, min)
+    }
+
     /// Where `window` is now. Bounds that are not finite or have no size
     /// are not kept: they are no place to put a window back at, and the ones
     /// it had are the better hint.
@@ -875,6 +948,16 @@ impl Workspace {
     }
 
     // ── The two halves of every move ────────────────────────────────────
+
+    /// `place` while it is there, else the active window. A place chosen
+    /// when a terminal was asked for may be gone by the time the daemon
+    /// answers; then the terminal goes where the person is now.
+    pub fn still_valid(&self, place: Place) -> Place {
+        match self.validate(place) {
+            Ok(()) => place,
+            Err(_) => Place::Window(self.active_window),
+        }
+    }
 
     fn validate(&self, place: Place) -> Result<(), Error> {
         match place {

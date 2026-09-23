@@ -157,11 +157,15 @@ pub fn home_dir() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
 
-fn layout_id(session: SessionId) -> molf_layout::SessionId {
+/// The one bridge between the daemon's name for a session and the layout's.
+/// The layout does not depend on the protocol (W1), and neither type can
+/// have a `From` for the other here, both being foreign to this crate.
+pub fn layout_id(session: SessionId) -> molf_layout::SessionId {
     molf_layout::SessionId(session.0)
 }
 
-fn wire_id(session: molf_layout::SessionId) -> SessionId {
+/// The way back from [`layout_id`].
+pub fn wire_id(session: molf_layout::SessionId) -> SessionId {
     SessionId(session.0)
 }
 
@@ -470,11 +474,7 @@ impl Shell {
     /// one of the active group of the active window (S10). Shown in a second,
     /// inactive group is not looking.
     pub fn in_front(&self, session: SessionId) -> bool {
-        let window = self.model.active_window();
-        self.model
-            .selected_tab(window)
-            .and_then(|tab| self.model.tab(tab))
-            .is_some_and(|tab| tab.session() == Some(layout_id(session)))
+        self.model.front_session() == Some(layout_id(session))
     }
 
     /// Looked at for real: on view in the window that has the desktop's focus
@@ -546,8 +546,7 @@ impl Shell {
 
     fn after_layout_change(&mut self, cx: &mut Context<Self>) {
         // The session on view is the most recent one (S6).
-        let window = self.model.active_window();
-        if let Some(session) = self.model.selected_tab(window).and_then(|t| self.model.tab(t)).and_then(|t| t.session()).map(wire_id) {
+        if let Some(session) = self.model.front_session().map(wire_id) {
             self.recent.retain(|s| *s != session);
             self.recent.insert(0, session);
         }
@@ -586,17 +585,14 @@ impl Shell {
 
     /// The window a session's tab is in, or `None` when it is hidden.
     pub fn window_of_session(&self, session: SessionId) -> Option<molf_layout::WindowId> {
-        let tab = self.model.tab_of(layout_id(session))?;
-        self.model.find_tab(tab).map(|(window, _)| window)
+        self.model.window_of(layout_id(session))
     }
 
     /// The folder a new terminal opens in, from where the person is (S5):
     /// the active tab's live folder, or home from an empty window.
     pub fn cwd_for(&self, window: molf_layout::WindowId) -> PathBuf {
         self.model
-            .selected_tab(window)
-            .and_then(|tab| self.model.tab(tab))
-            .and_then(|tab| tab.session())
+            .selected_session(window)
             .and_then(|session| self.session(wire_id(session)))
             .map(|info| info.cwd.as_path().to_path_buf())
             .filter(|dir| dir.is_dir())
@@ -676,18 +672,8 @@ impl Shell {
         // The place was chosen when the terminal was asked for; the group may
         // be gone by the time it arrives, and then it goes where the person
         // is now.
-        let place = self.still_valid(place);
+        let place = self.model.still_valid(place);
         self.show_at(id, place, cx);
-    }
-
-    fn still_valid(&self, place: Place) -> Place {
-        let group_exists = |group| self.model.find_group(group).is_some();
-        match place {
-            Place::Group { group, .. } | Place::Edge { group, .. } if group_exists(group) => place,
-            Place::Window(window) if self.model.window(window).is_some() => place,
-            Place::NewWindow { .. } => place,
-            _ => Place::Window(self.model.active_window()),
-        }
     }
 
     /// Show a session at `place`: a new tab if it has none, or its tab moved

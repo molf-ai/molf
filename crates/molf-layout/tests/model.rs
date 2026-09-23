@@ -529,6 +529,90 @@ fn the_revision_moves_only_when_the_layout_does() {
     assert!(ws.revision() > before, "a tab hidden is a change");
 }
 
+// ── What the window asks of the model ─────────────────────────────────
+
+#[test]
+fn a_border_is_put_where_the_pointer_is() {
+    let (mut ws, tabs) = with_tabs(3);
+    let group = ws.windows()[0].active_group();
+    ws.move_tab(tabs[1], Place::Edge { group, side: Side::Right }).unwrap();
+    let right = ws.windows()[0].active_group();
+    ws.move_tab(tabs[2], Place::Edge { group: right, side: Side::Right }).unwrap();
+    let ratios = |ws: &Workspace| {
+        let Node::Split(split) = ws.windows()[0].root() else { panic!() };
+        (split.id, split.children.iter().map(|c| c.ratio).collect::<Vec<_>>())
+    };
+    let (id, _) = ratios(&ws);
+    // [0.5 | 0.25 | 0.25]: the second border to 0.9 of the width.
+    ws.set_boundary(id, 1, 0.9, 0.05).unwrap();
+    let (_, r) = ratios(&ws);
+    assert!((r[0] - 0.5).abs() < 1e-5 && (r[1] - 0.4).abs() < 1e-5 && (r[2] - 0.1).abs() < 1e-5, "{r:?}");
+    // Past the far edge it stops at the minimum.
+    ws.set_boundary(id, 0, 2.0, 0.05).unwrap();
+    let (_, r) = ratios(&ws);
+    assert!((r[1] - 0.05).abs() < 1e-5, "{r:?}");
+    assert!(r.iter().all(|r| *r > 0.0));
+    ws.check().unwrap();
+}
+
+#[test]
+fn the_list_toggles() {
+    let (mut ws, _) = with_tabs(1);
+    let w = first_window(&ws);
+    ws.toggle_list(w, ListEdge::Right).unwrap();
+    let list = ws.window(w).unwrap().list_tab().expect("shown");
+    let Node::Split(split) = ws.windows()[0].root() else { panic!() };
+    assert!(matches!(&split.children[1].node, Node::Group(g) if g.tabs()[0].id == list), "at the right edge");
+    ws.toggle_list(w, ListEdge::Right).unwrap();
+    assert!(ws.window(w).unwrap().list_tab().is_none());
+    ws.check().unwrap();
+}
+
+#[test]
+fn where_a_session_is_as_a_window_sees_it() {
+    use molf_layout::Whereabouts;
+    let (mut ws, tabs) = with_tabs(3);
+    let first = first_window(&ws);
+    ws.move_tab(tabs[2], Place::NewWindow { bounds: None }).unwrap();
+    let second = ws.find_tab(tabs[2]).unwrap().0;
+    ws.close_tab(tabs[0]).unwrap();
+    ws.select(tabs[1]).unwrap();
+    assert_eq!(ws.whereabouts(s(1), first), Whereabouts::Hidden);
+    assert_eq!(ws.whereabouts(s(2), first), Whereabouts::Here { selected: true });
+    assert_eq!(ws.whereabouts(s(3), first), Whereabouts::Elsewhere { number: 2 });
+    assert_eq!(ws.whereabouts(s(2), second), Whereabouts::Elsewhere { number: 1 });
+    assert_eq!(ws.window_of(s(3)), Some(second));
+    assert_eq!(ws.window_numbered(2).map(|w| w.id), Some(second));
+    assert!(ws.window_numbered(3).is_none());
+
+    // The one looked at last there, from the sessions newest first.
+    assert_eq!(ws.first_shown_in(first, [s(3), s(1), s(2)]), Some(tabs[1]));
+    assert_eq!(ws.first_shown_in(first, [s(3), s(1)]), None);
+
+    // In front: the selected session of the active window only.
+    assert_eq!(ws.front_session(), Some(s(2)));
+    ws.set_active_window(second).unwrap();
+    assert_eq!(ws.front_session(), Some(s(3)));
+    assert_eq!(ws.selected_session(first), Some(s(2)));
+    ws.show_list(first, ListEdge::Left).map(|list| ws.select(list)).unwrap().unwrap();
+    assert_eq!(ws.selected_session(first), None, "the list is no session");
+    assert_eq!(ws.whereabouts(s(2), first), Whereabouts::Here { selected: false });
+}
+
+#[test]
+fn a_place_that_went_away_becomes_the_active_window() {
+    let (mut ws, tabs) = with_tabs(2);
+    let group = ws.windows()[0].active_group();
+    ws.move_tab(tabs[1], Place::Edge { group, side: Side::Right }).unwrap();
+    let right = ws.windows()[0].active_group();
+    let edge = Place::Edge { group: right, side: Side::Down };
+    assert_eq!(ws.still_valid(edge), edge);
+    ws.close_tab(tabs[1]).unwrap();
+    assert_eq!(ws.still_valid(edge), Place::Window(ws.active_window()));
+    let new = Place::NewWindow { bounds: None };
+    assert_eq!(ws.still_valid(new), new);
+}
+
 // ── Random sequences ────────────────────────────────────────────────────
 
 /// A small seeded generator: a failing seed reproduces without a crate.

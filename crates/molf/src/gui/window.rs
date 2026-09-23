@@ -144,11 +144,7 @@ impl WindowView {
             if !on_list {
                 return;
             }
-            let last = shell
-                .recent
-                .iter()
-                .filter_map(|s| shell.model.tab_of(molf_layout::SessionId(s.0)))
-                .find(|tab| shell.model.find_tab(*tab).is_some_and(|(w, _)| w == id));
+            let last = shell.model.first_shown_in(id, shell.recent.iter().copied().map(shell::layout_id));
             if let Some(tab) = last {
                 shell.apply(cx, |ws| ws.select(tab)).ok();
             }
@@ -236,7 +232,7 @@ impl WindowView {
         .on_action(cx.listener(|this, action: &ws_actions::MoveTabToWindow, _, cx| {
             let number = action.window as u32;
             this.with_model(cx, move |ws, id| {
-                let target = ws.windows().iter().find(|w| w.number == number).map(|w| w.id);
+                let target = ws.window_numbered(number).map(|w| w.id);
                 if let (Some(target), Some(tab)) = (target, ws.selected_tab(id))
                     && target != id
                 {
@@ -263,12 +259,7 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &ws_actions::ToggleSidebar, _, cx| {
             this.act(cx, |shell, id, cx| {
                 let edge = shell.list_edge();
-                shell
-                    .apply(cx, |ws| match ws.window(id).and_then(|w| w.list_tab()) {
-                        Some(_) => ws.hide_list(id),
-                        None => ws.show_list(id, edge).map(drop),
-                    })
-                    .ok();
+                shell.apply(cx, |ws| ws.toggle_list(id, edge)).ok();
             })
         }))
         .on_action(cx.listener(|this, _: &ws_actions::FocusSidebar, _, cx| {
@@ -451,19 +442,10 @@ impl WindowView {
                     }
                     let target = f32::from(pos - start) / extent;
                     let min = MIN_GROUP / extent;
-                    shell::later(cx, move |shell, cx| {
-                        // Measured from the model each time: the ratios drawn
-                        // last frame are stale after the first step.
-                        let now: Option<f32> = shell
-                            .model
-                            .windows()
-                            .iter()
-                            .find_map(|w| w.root().split(id))
-                            .map(|s| s.children[..=drag.boundary].iter().map(|c| c.ratio).sum());
-                        if let Some(now) = now {
-                            let _ = shell.apply(cx, |ws| ws.resize(id, drag.boundary, target - now, min));
-                        }
-                    });
+                    // The border goes where the pointer is, not by a delta from
+                    // the ratios drawn last frame: those are stale after the
+                    // first step.
+                    shell::later(cx, move |shell, cx| drop(shell.apply(cx, |ws| ws.set_boundary(id, drag.boundary, target, min))));
                 }));
                 let border_color = cx.theme().border;
                 let count = split.children.len();

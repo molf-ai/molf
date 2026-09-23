@@ -282,8 +282,10 @@ impl TerminalView {
                 self.selection = None;
             }
         }
-        // The pointer is over another row now.
-        if self.replica.screen.scrollback.offset != offset {
+        // The pointer is over another row now, or the row under it holds
+        // other text: the underline and the target would both be stale.
+        let moved = self.replica.screen.scrollback.offset != offset;
+        if self.hovered_link.as_ref().is_some_and(|(row, _)| moved || changes.touches(*row, *row)) {
             self.hovered_link = None;
         }
         self.screen_changed();

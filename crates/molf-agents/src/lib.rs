@@ -36,10 +36,12 @@ mod shim;
 mod version;
 
 use std::{
+    collections::HashMap,
     ffi::{OsStr, OsString},
     io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
 };
 
 pub use listen::{ListenerHandle, listen};
@@ -196,7 +198,12 @@ pub fn install_with_path(
     let hook = runtime_dir.join(HOOK_LINK);
     files::link_if_changed(&hook, &std::path::absolute(hook_bin)?)?;
 
-    let attached = Agent::ALL.map(|agent| (agent, attach(agent, shim_dir, runtime_dir, &hook)));
+    let (attached, generation) = {
+        let mut generations = GENERATIONS.lock().unwrap();
+        let generation = generations.entry(shim_dir.to_path_buf()).or_default();
+        *generation += 1;
+        (Agent::ALL.map(|agent| (agent, attach(agent, shim_dir, runtime_dir, &hook))), *generation)
+    };
     let (shim_dir, runtime_dir) = (shim_dir.to_path_buf(), runtime_dir.to_path_buf());
     std::thread::Builder::new().name("agent-versions".into()).spawn(move || {
         // Both at once: each may take up to the deadline.
@@ -204,7 +211,7 @@ pub fn install_with_path(
             let asking = attached.map(|(agent, result)| {
                 let (shim_dir, runtime_dir, path) = (&shim_dir, &runtime_dir, &path);
                 let checking = scope.spawn(move || match result {
-                    Ok(()) => check(agent, shim_dir, runtime_dir, path),
+                    Ok(()) => check(agent, shim_dir, runtime_dir, path, generation),
                     Err(error) => Outcome::Failed(error),
                 });
                 (agent, checking)
@@ -218,6 +225,14 @@ pub fn install_with_path(
     })?;
     Ok(())
 }
+
+/// Which [`install`] of each shim directory is the newest in this process.
+/// A version check takes up to its deadline, and one begun by an earlier
+/// install must not remove a shim a later install wrote in the meantime —
+/// for a CLI the later one found new enough. Writing the shims and removing
+/// one both happen under this lock, so the comparison cannot go stale
+/// between the look and the removal.
+static GENERATIONS: LazyLock<Mutex<HashMap<PathBuf, u64>>> = LazyLock::new(Default::default);
 
 /// The adapter's own file and its shim. A failure leaves no shim behind: an
 /// old one would hand the CLI hooks that nothing maintains.
@@ -241,8 +256,9 @@ fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path) -> io:
 }
 
 /// Whether the CLI on `path` is new enough for the shim already installed;
-/// removes the shim if it is not.
-fn check(agent: Agent, shim_dir: &Path, runtime_dir: &Path, path: &OsStr) -> Outcome {
+/// removes the shim if it is not, unless a later install than `generation`
+/// has taken the directory over: then the shim is that install's to judge.
+fn check(agent: Agent, shim_dir: &Path, runtime_dir: &Path, path: &OsStr, generation: u64) -> Outcome {
     let Some(real) = find_real(agent.name(), shim_dir, path) else {
         return Outcome::Attached { version: None };
     };
@@ -251,6 +267,10 @@ fn check(agent: Agent, shim_dir: &Path, runtime_dir: &Path, path: &OsStr) -> Out
         Some((_, shown)) => Outcome::TooOld { version: shown },
         None => Outcome::VersionUnreadable,
     };
+    let generations = GENERATIONS.lock().unwrap();
+    if generations.get(shim_dir) != Some(&generation) {
+        return outcome;
+    }
     match remove(agent, &shim_dir.join(agent.name()), runtime_dir) {
         Ok(()) => outcome,
         Err(error) => Outcome::Failed(error),

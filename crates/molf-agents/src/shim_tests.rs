@@ -390,6 +390,42 @@ fn a_cli_that_hangs_on_its_version_holds_nothing_up() {
     assert!(matches!(outcome(&reports, Agent::Codex), Outcome::Attached { version: None }));
 }
 
+/// A check still waiting on the old CLI's version must not take away the
+/// shim a later install wrote for the new one.
+#[test]
+fn a_late_check_of_an_earlier_install_leaves_the_later_ones_shim() {
+    let world = world();
+    // Not under the report folder: its name has a quote in it.
+    let asked = world.runtime.join("asked");
+    executable(
+        &world.real.join("claude"),
+        &format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ : > '{}'; exec sleep 600; }}\nexit 0\n", asked.display()),
+    );
+    let (sender, first) = std::sync::mpsc::channel();
+    install_with_path(
+        &world.shims,
+        &world.runtime,
+        Path::new("/opt/molf/bin/molf-hook"),
+        world.real.clone().into(),
+        move |reports| sender.send(reports).unwrap(),
+    )
+    .unwrap();
+    // The first check is waiting on the old CLI before the new one arrives.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !asked.exists() {
+        assert!(std::time::Instant::now() < deadline, "the version was never asked");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
+    let reports = world.install();
+    assert!(matches!(outcome(&reports, Agent::Claude), Outcome::Attached { .. }), "{reports:?}");
+
+    let late = first.recv().unwrap();
+    assert!(matches!(outcome(&late, Agent::Claude), Outcome::VersionUnreadable), "{late:?}");
+    assert!(world.shims.join("claude").exists(), "the later install's shim stays");
+}
+
 #[test]
 fn a_runtime_dir_that_needs_quoting_keeps_codex_out_and_claude_in() {
     let world = world();

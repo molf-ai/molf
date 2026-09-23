@@ -3,6 +3,7 @@
 
 use std::{
     io,
+    marker::PhantomData,
     path::{Path, PathBuf},
 };
 
@@ -132,10 +133,57 @@ impl<T: Document> Store<T> {
     /// On `Ok` the file holds the edits and the returned snapshot describes
     /// it. On any `Err` the file was not touched.
     pub fn apply(&mut self, expected: Revision, edits: &[Edit]) -> Result<&Snapshot, ApplyError> {
-        let outcome = file::replace(&self.path, expected, |current| {
+        let written = self.edit(expected, edits.to_vec()).run();
+        self.settle(written)
+    }
+
+    /// [`Store::apply`] in two halves, for an owner whose thread must not
+    /// touch the disk (the window's, A5): the job is run anywhere, and what it
+    /// wrote is handed back to [`Store::settle`] on the owner's thread.
+    pub fn edit(&self, expected: Revision, edits: Vec<Edit>) -> EditJob<T> {
+        EditJob { path: self.path.clone(), expected, edits, document: PhantomData }
+    }
+
+    /// Takes in what an [`EditJob`] found and wrote; the result is what
+    /// [`Store::apply`] would have returned.
+    pub fn settle(&mut self, written: Written) -> Result<&Snapshot, ApplyError> {
+        match written.0 {
+            Ok(content) => {
+                self.ingest(content);
+                Ok(&self.snapshot)
+            }
+            Err(Failure::Conflict(content)) => {
+                self.ingest(content);
+                Err(ApplyError::Conflict(Box::new(self.snapshot.clone())))
+            }
+            Err(Failure::Refused(error)) => Err(error),
+        }
+    }
+}
+
+/// Edits on their way to the file, detached from the store.
+pub struct EditJob<T> {
+    path: PathBuf,
+    expected: Revision,
+    edits: Vec<Edit>,
+    document: PhantomData<fn() -> T>,
+}
+
+/// What an [`EditJob`] did, for [`Store::settle`].
+pub struct Written(Result<Content, Failure>);
+
+enum Failure {
+    /// The file moved on; this is what it is now.
+    Conflict(Content),
+    Refused(ApplyError),
+}
+
+impl<T: Document> EditJob<T> {
+    pub fn run(self) -> Written {
+        let outcome = file::replace(&self.path, self.expected, |current| {
             let base = current.map_or_else(new_file::<T>, str::to_string);
             load::parse_layer(T::FILE_NAME, &base).map_err(ApplyError::Broken)?;
-            edit::apply(&base, edits).map_err(|error| match error {
+            edit::apply(&base, &self.edits).map_err(|error| match error {
                 EditError::Syntax { place, detail } => ApplyError::Broken(Problem {
                     file: T::FILE_NAME,
                     place: Some(place),
@@ -144,19 +192,12 @@ impl<T: Document> Store<T> {
                 EditError::NotAnObject { key } => ApplyError::NotAnObject { key },
             })
         });
-
-        match outcome {
-            Ok(content) => {
-                self.ingest(content);
-                Ok(&self.snapshot)
-            }
-            Err(ReplaceError::Conflict(content)) => {
-                self.ingest(content);
-                Err(ApplyError::Conflict(Box::new(self.snapshot.clone())))
-            }
-            Err(ReplaceError::Rejected(error)) => Err(error),
-            Err(ReplaceError::Io(error)) => Err(ApplyError::Io(error)),
-        }
+        Written(match outcome {
+            Ok(content) => Ok(content),
+            Err(ReplaceError::Conflict(content)) => Err(Failure::Conflict(content)),
+            Err(ReplaceError::Rejected(error)) => Err(Failure::Refused(error)),
+            Err(ReplaceError::Io(error)) => Err(Failure::Refused(ApplyError::Io(error))),
+        })
     }
 }
 

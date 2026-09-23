@@ -39,6 +39,6 @@ pub use file::{Content, Revision};
 pub use gui::GuiSettings;
 pub use load::{Snapshot, Source};
 pub use problem::{Place, Problem, ProblemKind};
-pub use store::{ApplyError, Store};
+pub use store::{ApplyError, EditJob, Store, Written};
 #[cfg(feature = "watch")]
 pub use watch::Watch;

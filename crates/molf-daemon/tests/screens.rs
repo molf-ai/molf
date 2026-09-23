@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Raw = Framed<molf_client::metered::Metered<UnixStream>>;
+type Raw = Framed<UnixStream>;
 
 /// A connection read message by message, so the order of replies and
 /// screens is what the test sees — `Client` hands them out on two channels.
@@ -27,13 +27,13 @@ fn read_until(framed: &mut Raw, replica: &mut ScreenReplica, mut done: impl FnMu
     let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline {
         match framed.recv::<ServerMessage>() {
-            Ok(Some(ServerMessage::Update(Update::Screen { delta }))) => {
+            Ok(Recv::Message(ServerMessage::Update(Update::Screen { delta }))) => {
                 replica.apply(&delta).expect("no gaps on one connection");
                 if done(replica, None) {
                     return None;
                 }
             }
-            Ok(Some(ServerMessage::Reply(reply))) => {
+            Ok(Recv::Message(ServerMessage::Reply(reply))) => {
                 if let CallResult::Screen { screen } = &reply.result {
                     *replica = ScreenReplica::default();
                     replica.apply(screen).expect("a full screen");
@@ -42,7 +42,7 @@ fn read_until(framed: &mut Raw, replica: &mut ScreenReplica, mut done: impl FnMu
                     return Some(reply);
                 }
             }
-            Ok(_) | Err(ProtocolError::WouldBlock) => {}
+            Ok(_) => {}
             Err(error) => panic!("connection failed: {error}"),
         }
     }
@@ -81,7 +81,7 @@ fn a_search_answer_arrives_after_the_screen_it_speaks_of() {
     let CallResult::Match { found: Some(found), .. } = reply.result else { panic!("no match: {:?}", reply.result) };
     let row = text(&replica, found.row as usize);
     assert!(row.contains("entry-017"), "the match is not where the answer says, on the screen before it: {row:?}");
-    control.ok(Call::Kill { session: session.id, expected_incarnation: Some(session.incarnation) });
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation });
 }
 
 /// The window marks matches on its copy, the daemon's engine finds them in
@@ -111,5 +111,5 @@ fn the_window_and_the_engine_find_the_same_matches() {
         assert_eq!(engine, window, "{query}");
         control.ok(Call::SearchClose { session: session.id });
     }
-    control.ok(Call::Kill { session: session.id, expected_incarnation: Some(session.incarnation) });
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation });
 }

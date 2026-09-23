@@ -78,8 +78,7 @@ fn a_program_that_exits_at_once_leaves_no_session_to_restore() {
     peer.call(Call::SubscribeSessions);
     for _ in 0..20 {
         let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "exit 3"]);
-        assert!(until(|| daemon.hub.get(session.id).is_none()), "remaining session: {:?}",
-            daemon.hub.get(session.id).map(|entry| (entry.info(), entry.live().map(|live| (live.exit(), live.is_alive())))));
+        assert!(until(|| !daemon.hub.has_session(session.id)), "remaining sessions: {:?}", daemon.hub.sessions());
     }
     let CallResult::Sessions { sessions, .. } = peer.call(Call::ListSessions) else { panic!() };
     assert!(sessions.is_empty());
@@ -102,8 +101,8 @@ fn natural_exit_removes_the_session_and_rejects_restart() {
         Update::SessionRemoved { session: id } if *id == session.id => Some(*id),
         _ => None,
     }), Some(session.id));
-    assert!(daemon.hub.get(session.id).is_none());
-    assert_eq!(peer.error(Call::RestartSession { session: session.id, expected_incarnation: 1, cwd: None }).code, ErrorCode::NoSuchSession);
+    assert!(!daemon.hub.has_session(session.id));
+    assert_eq!(peer.error(Call::RestartSession { session: session.id, incarnation: 1, cwd: None }).code, ErrorCode::NoSuchSession);
     daemon.hub.flush();
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(daemon.dirs.daemon_state_file()).unwrap()).unwrap();
     assert!(saved["sessions"].as_array().unwrap().is_empty());
@@ -115,9 +114,8 @@ fn natural_exit_without_any_gui_also_removes_the_session() {
     let peer = connect(&daemon);
     let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "sleep 0.2; exit"]);
     drop(peer);
-    assert!(until(|| daemon.hub.get(session.id).is_none()), "remaining session: {:?}",
-            daemon.hub.get(session.id).map(|entry| (entry.info(), entry.live().map(|live| (live.exit(), live.is_alive())))));
-    assert!(daemon.hub.snapshot().is_empty());
+    assert!(until(|| !daemon.hub.has_session(session.id)), "remaining sessions: {:?}", daemon.hub.sessions());
+    assert!(daemon.hub.sessions().is_empty());
 }
 
 #[test]
@@ -146,16 +144,16 @@ fn kill_removes_the_session_and_says_so() {
     peer.call(Call::SubscribeSessions);
     let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
     assert_eq!(
-        peer.error(Call::Kill { session: session.id, expected_incarnation: Some(5) }).code,
+        peer.error(Call::Kill { session: session.id, incarnation: 5 }).code,
         ErrorCode::StaleIncarnation
     );
-    peer.ok(Call::Kill { session: session.id, expected_incarnation: Some(1) });
+    peer.ok(Call::Kill { session: session.id, incarnation: 1 });
     let removed = peer.wait_for(|u| match u {
         Update::SessionRemoved { session } => Some(*session),
         _ => None,
     });
     assert_eq!(removed, Some(session.id));
-    assert_eq!(peer.error(Call::Kill { session: session.id, expected_incarnation: None }).code, ErrorCode::NoSuchSession);
+    assert_eq!(peer.error(Call::Kill { session: session.id, incarnation: 1 }).code, ErrorCode::NoSuchSession);
 }
 
 #[test]
@@ -251,11 +249,9 @@ fn after_shutdown_the_next_daemon_brings_the_sessions_back() {
     let daemon = start();
     let peer = connect(&daemon);
     let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
-    let gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let flag = gone.clone();
-    daemon.hub.on_exit(move || flag.store(true, std::sync::atomic::Ordering::Release));
     peer.ok(Call::Shutdown);
-    assert!(until(|| gone.load(std::sync::atomic::Ordering::Acquire)), "the daemon left");
+    assert!(peer.wait_for(|u| matches!(u, Update::ShuttingDown).then_some(())).is_some(), "said before leaving");
+    assert!(until(|| daemon.hub.has_left()), "the daemon left");
     drop(peer);
     let next = start_in(daemon.into_temp());
     let peer = connect(&next);
@@ -310,7 +306,7 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
 
     let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let started: Arc<Mutex<Vec<Arc<molf_daemon::hub::Hub>>>> = Arc::default();
+    let started: Arc<Mutex<Vec<molf_daemon::InProcess>>> = Arc::default();
     let launcher = {
         let (dirs, started) = (dirs.clone(), started.clone());
         move || {
@@ -318,10 +314,9 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
             Ok(())
         }
     };
-    let (_framed, _hello, how) =
+    let (_framed, _hello) =
         molf_client::connect_or_start(&dirs.socket(), Encoding::Json, "test", ALL, launcher, &AtomicBool::new(false))
             .expect("connected");
-    assert!(matches!(how, molf_client::Started::Spawned));
     assert_eq!(started.lock().unwrap().len(), 1);
 
     let again = molf_client::connect_or_start(
@@ -332,5 +327,5 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
         || panic!("a running daemon is not started again"),
         &AtomicBool::new(false),
     );
-    assert!(matches!(again, Ok((_, _, molf_client::Started::Existing))));
+    assert!(again.is_ok());
 }

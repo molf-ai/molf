@@ -609,7 +609,6 @@ impl Shell {
             *next += 1;
             let info = SessionInfo {
                 id,
-                ordinal: id.0 as u32,
                 incarnation: 1,
                 name: format!("session {}", id.0),
                 user_name: None,
@@ -618,11 +617,8 @@ impl Shell {
                 cols: 80,
                 rows: 24,
                 lifecycle: molf_proto::Lifecycle::Running,
-                foreground: None,
                 agent: None,
                 history_lost: false,
-                attached: false,
-                bytes: 0,
             };
             return self.show_spawned(info, place, cx);
         }
@@ -738,7 +734,7 @@ impl Shell {
         let (Some(client), Some(info)) = (self.client(cx), self.session(session)) else { return };
         let reply = client.request(Call::RestartSession {
             session,
-            expected_incarnation: info.incarnation,
+            incarnation: info.incarnation,
             cwd: cwd.map(WirePath::new),
         });
         cx.spawn(async move |this, cx| {
@@ -774,8 +770,8 @@ impl Shell {
     /// Stop: the process ends and the session leaves the list (S2, DM10).
     /// The question about a living agent is the list's to ask, before this.
     pub fn stop(&mut self, session: SessionId, cx: &mut Context<Self>) {
-        let expected_incarnation = self.session(session).map(|s| s.incarnation);
-        self.call(Call::Kill { session, expected_incarnation }, cx);
+        let Some(incarnation) = self.session(session).map(|s| s.incarnation) else { return };
+        self.call(Call::Kill { session, incarnation }, cx);
     }
 
     /// "Open in new window": the session's tab, wherever it was or wasn't,
@@ -1087,6 +1083,9 @@ impl Shell {
                 self.link_state = LinkState::Stopped;
                 cx.notify();
             }
+            // Shown by the window's own problems display, which is not built
+            // yet; until then the daemon's log says the same.
+            Update::Problems { .. } => {}
             Update::Unknown => {}
         }
     }
@@ -1119,7 +1118,7 @@ impl Shell {
             }
         }
         if let Some(client) = self.client(cx) {
-            let _ = client.request(Call::WindowOpened { request_id });
+            client.send(Call::WindowOpened { request_id });
         }
     }
 }

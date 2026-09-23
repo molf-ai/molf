@@ -48,7 +48,7 @@ pub use messages::*;
 pub use path::WirePath;
 pub use screen::*;
 pub use session::*;
-pub use wire::{Encoding, Framed, ProtocolError};
+pub use wire::{Encoding, Framed, ProtocolError, Recv};
 
 /// Bumped only when an old peer can no longer make sense of the stream at all.
 /// Everything smaller than that is a capability, see [`CAPABILITIES`].
@@ -62,22 +62,14 @@ pub const PROTOCOL: u32 = 1;
 /// because a daemon survives the app that spawned it and a single number
 /// cannot say "this old one still handles everything except one new call".
 /// A peer uses a capability only if the other side named it.
+///
+/// Only names some peer checks are listed. Everything the first version
+/// does, both sides do; a name nobody looks at would only be a promise that
+/// a later build could not take back.
 pub const CAPABILITIES: &[&str] = &[
     "connection.stats",
-    "session.spawn",
-    "session.attach",
-    "session.input",
-    "session.resize",
-    "session.kill",
-    "session.restart",
-    "session.reorder",
-    // Moving the viewport through history. The history itself never crosses
-    // the wire: what comes back is the screen the viewport now shows.
-    "session.scroll",
-    "session.search",
+    // Reading a selection that reaches beyond the viewport (T6).
     "session.selection",
-    "session.colors",
-    "screen.delta",
     // A delta that says "the viewport moved up by n" instead of resending
     // every row. Optional because a client that ignores the field would draw
     // a wrong screen rather than a slow one.
@@ -90,10 +82,6 @@ pub const CAPABILITIES: &[&str] = &[
     // CJK misplaced — but an older window refuses a sixth element outright,
     // which is worse, so it is sent only to a client that named it.
     "screen.cells",
-    "sessions.list",
-    "agent.events",
-    "window.open",
-    "daemon.shutdown",
 ];
 
 /// The WebSocket subprotocol string carrying version and encoding together.

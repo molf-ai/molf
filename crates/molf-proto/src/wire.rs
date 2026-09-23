@@ -79,11 +79,12 @@ pub enum ProtocolError {
     /// The peer speaks a version or an encoding this build does not.
     Handshake(String),
     Closed,
-    /// The read timed out with no frame ready. Not an error: it is how a
-    /// single-threaded connection loop gets its tick without a second thread
-    /// and without a lock over the socket.
-    WouldBlock,
-    Io(String),
+    /// The socket itself failed. Kept whole: its kind says what happened,
+    /// which a string would only describe.
+    Io(std::io::Error),
+    /// The WebSocket broke its own rules: a malformed frame, a message over
+    /// the limit.
+    WebSocket(tungstenite::Error),
 }
 
 impl std::fmt::Display for ProtocolError {
@@ -93,13 +94,29 @@ impl std::fmt::Display for ProtocolError {
             ProtocolError::Decode(m) => write!(f, "decode: {m}"),
             ProtocolError::Handshake(m) => write!(f, "handshake: {m}"),
             ProtocolError::Closed => write!(f, "connection closed"),
-            ProtocolError::WouldBlock => write!(f, "no frame ready"),
-            ProtocolError::Io(m) => write!(f, "io: {m}"),
+            ProtocolError::Io(error) => write!(f, "io: {error}"),
+            ProtocolError::WebSocket(error) => write!(f, "websocket: {error}"),
         }
     }
 }
 
 impl std::error::Error for ProtocolError {}
+
+impl From<std::io::Error> for ProtocolError {
+    fn from(error: std::io::Error) -> Self {
+        ProtocolError::Io(error)
+    }
+}
+
+/// What a read found.
+#[derive(Debug)]
+pub enum Recv<T> {
+    Message(T),
+    /// Nothing complete arrived before the read timed out. Not an error: it
+    /// is how a single-threaded connection loop gets its tick without a
+    /// second thread and without a lock over the socket.
+    Idle,
+}
 
 /// A WebSocket carrying one of the two encodings.
 ///
@@ -109,17 +126,11 @@ impl std::error::Error for ProtocolError {}
 pub struct Framed<S: std::io::Read + std::io::Write> {
     socket: tungstenite::WebSocket<S>,
     encoding: Encoding,
-    /// Payload bytes in and out, before WebSocket framing and before any
-    /// compression. Here rather than in a wrapper because the question the
-    /// measurements ask is "how big is the protocol", not "how big is the
-    /// socket traffic".
-    pub sent: u64,
-    pub received: u64,
 }
 
 impl<S: std::io::Read + std::io::Write> Framed<S> {
     pub fn new(socket: tungstenite::WebSocket<S>, encoding: Encoding) -> Self {
-        Self { socket, encoding, sent: 0, received: 0 }
+        Self { socket, encoding }
     }
 
     pub fn encoding(&self) -> Encoding {
@@ -128,7 +139,6 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
 
     pub fn send<T: Serialize>(&mut self, value: &T) -> Result<(), ProtocolError> {
         let bytes = self.encoding.encode(value)?;
-        self.sent += bytes.len() as u64;
         let message = if self.encoding.is_text() {
             tungstenite::Message::Text(
                 String::from_utf8(bytes).map_err(|e| ProtocolError::Encode(e.to_string()))?.into(),
@@ -139,23 +149,34 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
         self.socket.send(message).map_err(map_ws_error)
     }
 
-    /// `Ok(None)` for a frame that carries no message — a ping, a pong, or a
-    /// close the caller has already been told about by `Err(Closed)`.
-    pub fn recv<T: DeserializeOwned>(&mut self) -> Result<Option<T>, ProtocolError> {
+    /// The next message, or `Idle` once the read times out. Pings and pongs
+    /// are answered and skipped; a close is `Err(Closed)`.
+    pub fn recv<T: DeserializeOwned>(&mut self) -> Result<Recv<T>, ProtocolError> {
         loop {
-            let message = self.socket.read().map_err(map_ws_error)?;
+            let message = match self.socket.read() {
+                Ok(message) => message,
+                Err(tungstenite::Error::Io(error))
+                    if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) =>
+                {
+                    return Ok(Recv::Idle);
+                }
+                Err(error) => return Err(map_ws_error(error)),
+            };
             return match message {
-                tungstenite::Message::Text(text) => {
-                    self.received += text.len() as u64;
-                    self.encoding.decode(text.as_bytes()).map(Some)
-                }
-                tungstenite::Message::Binary(bytes) => {
-                    self.received += bytes.len() as u64;
-                    self.encoding.decode(&bytes).map(Some)
-                }
+                tungstenite::Message::Text(text) => self.encoding.decode(text.as_bytes()).map(Recv::Message),
+                tungstenite::Message::Binary(bytes) => self.encoding.decode(&bytes).map(Recv::Message),
                 tungstenite::Message::Close(_) => Err(ProtocolError::Closed),
                 _ => continue,
             };
+        }
+    }
+
+    /// The next message, waiting through any number of read timeouts.
+    pub fn recv_message<T: DeserializeOwned>(&mut self) -> Result<T, ProtocolError> {
+        loop {
+            if let Recv::Message(message) = self.recv()? {
+                return Ok(message);
+            }
         }
     }
 
@@ -166,15 +187,8 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
 
 fn map_ws_error(error: tungstenite::Error) -> ProtocolError {
     match error {
-        tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed => {
-            ProtocolError::Closed
-        }
-        tungstenite::Error::Io(e)
-            if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) =>
-        {
-            ProtocolError::WouldBlock
-        }
-        tungstenite::Error::Io(e) => ProtocolError::Io(e.to_string()),
-        other => ProtocolError::Io(other.to_string()),
+        tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed => ProtocolError::Closed,
+        tungstenite::Error::Io(error) => ProtocolError::Io(error),
+        other => ProtocolError::WebSocket(other),
     }
 }

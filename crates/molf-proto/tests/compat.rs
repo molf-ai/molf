@@ -8,7 +8,6 @@ const BOTH: [Encoding; 2] = [Encoding::Json, Encoding::MessagePack];
 fn session() -> SessionInfo {
     SessionInfo {
         id: SessionId(0x1f_ffff_ffff_ffff),
-        ordinal: 3,
         incarnation: 2,
         name: "build".into(),
         user_name: None,
@@ -17,11 +16,8 @@ fn session() -> SessionInfo {
         cols: 120,
         rows: 40,
         lifecycle: Lifecycle::MissingCwd,
-        foreground: Some("claude".into()),
         agent: Some(AgentInfo { name: "claude".into(), state: AgentState::Waiting, what: Some("permission".into()), seen: false }),
         history_lost: false,
-        attached: true,
-        bytes: 4096,
     }
 }
 
@@ -116,7 +112,7 @@ fn every_error_code_round_trips_and_a_future_one_reads_as_unknown() {
         ErrorCode::Unknown,
     ];
     for code in codes {
-        let error = CallError::mismatch(code, "a", "b").with_message("diagnostic");
+        let error = CallError::mismatch(code, 3u32, 4u32).with_message("diagnostic");
         for back in round_trip(&error) {
             assert_eq!(back, error);
         }
@@ -129,6 +125,30 @@ fn every_error_code_round_trips_and_a_future_one_reads_as_unknown() {
     }
     let refused = CallError::refused(RefusedReason::QueueFull);
     assert_eq!(serde_json::to_value(&refused).unwrap(), json!({"code": "refused", "details": {"reason": "queue_full"}}));
+}
+
+#[test]
+fn daemon_problems_round_trip_and_a_future_kind_reads_as_unknown() {
+    let update = ServerMessage::Update(Update::Problems {
+        problems: vec![
+            DaemonProblem::StateSetAside { kept_as: WirePath::from("/s/state.json.unusable-1"), detail: "EOF".into() },
+            DaemonProblem::StateNotWritten { path: WirePath::from("/s/state.json"), detail: "disk full".into() },
+        ],
+    });
+    for back in round_trip(&update) {
+        let (ServerMessage::Update(Update::Problems { problems: back }), ServerMessage::Update(Update::Problems { problems })) =
+            (back, &update)
+        else {
+            panic!("shape changed")
+        };
+        assert_eq!(&back, problems);
+    }
+    let future = json!({"t": "update", "update": "problems", "problems": [{"kind": "disk_on_fire", "how": "badly"}]});
+    for encoding in BOTH {
+        let bytes = encoding.encode(&future).unwrap();
+        let ServerMessage::Update(Update::Problems { problems }) = encoding.decode(&bytes).unwrap() else { panic!() };
+        assert_eq!(problems, vec![DaemonProblem::Unknown]);
+    }
 }
 
 #[test]

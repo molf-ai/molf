@@ -12,7 +12,7 @@ fn ended_and_superseded_agent_runs_cannot_reopen_through_late_hooks() {
         session: session.id.0, incarnation: session.incarnation,
         agent: molf_agents::Agent::Claude, run: run.into(), signal,
     });
-    let agent = || daemon.hub.snapshot().into_iter().find(|s| s.id == session.id).unwrap().agent;
+    let agent = || daemon.hub.sessions().into_iter().find(|s| s.id == session.id).unwrap().agent;
     event("first", Signal::Started);
     event("first", Signal::Ended);
     for signal in [Signal::Done, Signal::Started, Signal::Working, Signal::Prompt { text: "late title".into() }] {
@@ -29,7 +29,7 @@ fn ended_and_superseded_agent_runs_cannot_reopen_through_late_hooks() {
     event("third", Signal::Ended);
     event("second", Signal::Done);
     assert!(agent().is_none());
-    assert_ne!(daemon.hub.snapshot()[0].name, "late title");
+    assert_ne!(daemon.hub.sessions()[0].name, "late title");
     peer.ok(Call::Shutdown);
 }
 
@@ -50,11 +50,11 @@ fn silent_agent_exit_is_observed_without_terminal_output() {
     std::thread::sleep(std::time::Duration::from_millis(4500));
     child.kill().unwrap();
     child.wait().unwrap();
-    assert!(until(|| daemon.hub.snapshot()[0].agent.is_none()));
+    assert!(until(|| daemon.hub.sessions()[0].agent.is_none()));
     daemon.hub.agent_event(HookEvent {
         session: session.id.0, incarnation: session.incarnation,
         agent: molf_agents::Agent::Codex, run, signal: Signal::Done,
     });
-    assert!(daemon.hub.snapshot()[0].agent.is_none());
+    assert!(daemon.hub.sessions()[0].agent.is_none());
     peer.ok(Call::Shutdown);
 }

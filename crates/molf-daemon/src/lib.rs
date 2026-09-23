@@ -5,29 +5,38 @@
 //! or a layout, and nothing here produces a sentence a person reads: what
 //! crosses the wire is codes and data (L3).
 
-pub mod agents;
-pub mod clock;
-pub mod config;
-pub mod convert;
-pub mod entry;
-pub mod hub;
-pub mod launch;
-pub mod lifecycle;
+mod adapters;
+mod agent;
+mod clock;
+mod config;
+mod convert;
+mod cwd;
+mod entry;
+mod hub;
+mod launch;
+mod lifecycle;
 mod names;
-pub mod pump;
 mod process_watch;
-pub mod server;
-pub mod settings;
-pub mod state;
+mod pump;
+mod registry;
+mod seat;
+mod server;
+mod settings;
+mod state;
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{Receiver, channel},
+};
 
 use molf_platform::Dirs;
+use molf_proto::{SessionId, SessionInfo};
 
-use crate::{hub::Hub, launch::Launcher};
+use crate::{hub::Hub, launch::Launcher, settings::DaemonConfigFile};
 
-/// Runs as the daemon: detach, take the lock, bind, serve. Returns only when
-/// another daemon already holds the lock.
+/// Runs as the daemon: detach, take the lock, bind, serve, and leave when
+/// the hub says so. Returns only when another daemon already holds the lock.
 pub fn run(dirs: Dirs) -> std::io::Result<()> {
     lifecycle::daemonise(&dirs)?;
     abort_on_panic();
@@ -39,26 +48,114 @@ pub fn run(dirs: Dirs) -> std::io::Result<()> {
         return Ok(());
     };
     let listener = lifecycle::bind(&dirs, &lock)?;
-    let hub = assemble(dirs);
+    let (daemon, leaving) = Daemon::assemble(dirs);
+    let hub = daemon.hub.clone();
     eprintln!("molf daemon {} run {} listening on {}", env!("CARGO_PKG_VERSION"), hub.run, hub.dirs.socket().display());
-    server::serve(listener, hub);
-    drop(lock);
-    Ok(())
+    std::thread::Builder::new().name("accept".into()).spawn(move || server::serve(listener, hub))?;
+    let _ = leaving.recv();
+    daemon.close();
+    // The lock goes with the process; nothing after this needs it.
+    std::process::exit(0)
 }
 
 /// The same daemon inside the calling process, without detaching and without
 /// the lock, on the socket of `dirs` — for tests, which each get their own
-/// (DM7). `exit` is replaced so that idle-exit and Shutdown end the serving,
-/// not the test runner.
-pub fn run_in_process(dirs: Dirs) -> std::io::Result<Arc<Hub>> {
+/// (DM7). Leaving closes everything the daemon owns but does not end the
+/// process: the test runner is not the daemon's to end.
+pub fn run_in_process(dirs: Dirs) -> std::io::Result<InProcess> {
     dirs.ensure_runtime()?;
     let _ = std::fs::remove_file(dirs.socket());
     let listener = std::os::unix::net::UnixListener::bind(dirs.socket())?;
-    let hub = assemble(dirs);
-    hub.on_exit(|| {});
+    let (daemon, leaving) = Daemon::assemble(dirs);
+    let hub = daemon.hub.clone();
     let serving = hub.clone();
     std::thread::spawn(move || server::serve(listener, serving));
-    Ok(hub)
+    let left = Arc::new(AtomicBool::new(false));
+    let flag = left.clone();
+    std::thread::spawn(move || {
+        if leaving.recv().is_ok() {
+            daemon.close();
+            flag.store(true, Ordering::Release);
+        }
+    });
+    Ok(InProcess { hub, left })
+}
+
+/// A daemon running inside a test, and what the test may look at of it.
+pub struct InProcess {
+    hub: Arc<Hub>,
+    left: Arc<AtomicBool>,
+}
+
+impl InProcess {
+    /// The list, as a window that asked for it would see it.
+    pub fn sessions(&self) -> Vec<SessionInfo> {
+        self.hub.snapshot()
+    }
+
+    pub fn has_session(&self, id: SessionId) -> bool {
+        self.hub.find(id).is_ok()
+    }
+
+    /// Writes `state.json` now rather than after the debounce.
+    pub fn flush(&self) {
+        self.hub.flush();
+    }
+
+    /// A hook event, as if an agent adapter had delivered it.
+    pub fn agent_event(&self, event: molf_agents::HookEvent) {
+        self.hub.agent_event(event);
+    }
+
+    /// Whether the daemon has decided to leave and closed what it owns.
+    pub fn has_left(&self) -> bool {
+        self.left.load(Ordering::Acquire)
+    }
+}
+
+/// Everything that lives as long as the daemon, in one place: the hub, the
+/// watch on `daemon.json` and the listener for agent hooks. Dropped nowhere
+/// by accident, and closed in one order.
+struct Daemon {
+    hub: Arc<Hub>,
+    _config: DaemonConfigFile,
+    hooks: Option<molf_agents::ListenerHandle>,
+}
+
+impl Daemon {
+    /// The daemon's parts, and the channel on which the hub says it is time
+    /// to leave.
+    fn assemble(dirs: Dirs) -> (Self, Receiver<()>) {
+        let config = settings::open(&dirs);
+        // The shim and the hook socket before any session: a pty started without
+        // them would run an agent nobody hears from (DM15).
+        adapters::install(&dirs);
+        let launcher = Launcher::install(&dirs);
+        let (leave, leaving) = channel();
+        let hub = Hub::new(dirs, config.config(), launcher, leave);
+        config.attach(&hub);
+        let hooks = adapters::listen(&hub);
+
+        let pumping = hub.clone();
+        std::thread::Builder::new().name("pump".into()).spawn(move || pump::run(pumping)).expect("pump thread");
+        // A daemon started by a command that then never connects must not stay
+        // for ever; one started by a window is kept alive by its connection.
+        hub.consider_idle_exit();
+        (Self { hub, _config: config, hooks }, leaving)
+    }
+
+    /// The socket first, so that nobody new arrives; then the hooks, whose
+    /// listener is taken out of the hub's reach before it is stopped; then
+    /// what is still to be written, to disk and to the clients.
+    fn close(self) {
+        let _ = std::fs::remove_file(self.hub.dirs.socket());
+        if let Some(hooks) = self.hooks {
+            hooks.shutdown();
+        }
+        self.hub.flush();
+        self.hub.drain_outboxes();
+        eprintln!("molf daemon leaving");
+    }
 }
 
 /// A panic anywhere ends the daemon. Unwinding would leave a poisoned lock
@@ -76,22 +173,4 @@ fn abort_on_panic() {
         report(info);
         std::process::abort();
     }));
-}
-
-fn assemble(dirs: Dirs) -> Arc<Hub> {
-    let config_file = settings::open(&dirs);
-    // The shim and the hook socket before any session: a pty started without
-    // them would run an agent nobody hears from (DM15).
-    agents::install(&dirs);
-    let launcher = Launcher::install(&dirs);
-    let hub = Hub::new(dirs, config_file.config(), launcher);
-    config_file.attach(&hub);
-    agents::listen(&hub);
-
-    let pumping = hub.clone();
-    std::thread::Builder::new().name("pump".into()).spawn(move || pump::run(pumping)).expect("pump thread");
-    // A daemon started by a command that then never connects must not stay
-    // for ever; one started by a window is kept alive by its connection.
-    hub.consider_idle_exit();
-    hub
 }

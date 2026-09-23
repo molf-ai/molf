@@ -15,13 +15,15 @@ use std::{
     },
     sync::{
         Arc,
+        atomic::Ordering,
         mpsc::{Receiver, channel},
     },
     time::{Duration, Instant},
 };
 
+use molf_platform::wake::{self, Ready, WakeReader};
 use molf_proto::{
-    Call, CallError, CallResult, ClientMessage, Encoding, ErrorCode, Framed, Input, InputEvent, ProtocolError,
+    Call, CallError, CallResult, ClientMessage, Encoding, ErrorCode, Framed, Input, InputEvent, ProtocolError, Recv,
     RefusedReason, ScreenDelta, ScreenTracker, SearchMatch, ServerHello, ServerMessage, SessionId, Update,
 };
 use molf_session::InputError;
@@ -29,16 +31,16 @@ use molf_session::InputError;
 use crate::{
     convert,
     entry::{Entry, Watcher},
-    hub::{Hub, Outbox},
+    hub::Hub,
+    registry::Outbox,
 };
-use molf_platform::wake::{self, Ready, WakeReader};
-
-/// What this build actually serves (PR5). A client uses the intersection.
-pub const SERVED: &[&str] = molf_proto::CAPABILITIES;
 
 /// While draining what the socket has buffered, a read waits at most this
 /// long for the rest of a frame before the loop goes back to `poll`.
 const READ_SLICE: Duration = Duration::from_millis(1);
+
+/// How long `serve` waits after a failed `accept` before the next one.
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
 /// One session watched by one client, at the pace that client asked for.
 struct Attachment {
@@ -49,17 +51,6 @@ struct Attachment {
     seen_generation: Option<u64>,
     incarnation: u32,
     observer: bool,
-}
-
-struct Connection {
-    hub: Arc<Hub>,
-    client: u64,
-    outbox: Outbox,
-    attachments: HashMap<SessionId, Attachment>,
-    /// Until the client says what it understands, assume the least.
-    scroll_allowed: bool,
-    links_allowed: bool,
-    cells_allowed: bool,
 }
 
 impl Attachment {
@@ -81,6 +72,22 @@ impl Attachment {
         self.last_sent = now;
         Some(delta)
     }
+}
+
+/// What the client said it understands (PR5). Until it says, the least.
+#[derive(Default)]
+struct Understands {
+    scroll: bool,
+    links: bool,
+    cells: bool,
+}
+
+struct Connection {
+    hub: Arc<Hub>,
+    client: u64,
+    outbox: Outbox,
+    attachments: HashMap<SessionId, Attachment>,
+    understands: Understands,
 }
 
 pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
@@ -119,9 +126,7 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
                     client,
                     outbox,
                     attachments: HashMap::new(),
-                    scroll_allowed: false,
-                    links_allowed: false,
-                    cells_allowed: false,
+                    understands: Understands::default(),
                 };
                 let result = connection.run(stream, receiver, wake_reader);
                 for (_, attachment) in connection.attachments.drain() {
@@ -139,22 +144,16 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
     }
 }
 
-/// How long `serve` waits after a failed `accept` before the next one.
-const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
-
 /// Picks the encoding out of the WebSocket handshake (PR2). A peer speaking a
 /// protocol this build cannot read is refused by the handshake itself, before
 /// it has sent a message anybody might half-understand.
-struct Negotiate {
-    chosen: Arc<std::sync::Mutex<Option<Encoding>>>,
-}
+fn handshake(stream: UnixStream) -> Result<Framed<UnixStream>, ProtocolError> {
+    use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
-impl tungstenite::handshake::server::Callback for Negotiate {
-    fn on_request(
-        self,
-        request: &tungstenite::handshake::server::Request,
-        mut response: tungstenite::handshake::server::Response,
-    ) -> Result<tungstenite::handshake::server::Response, tungstenite::handshake::server::ErrorResponse> {
+    let mut chosen = None;
+    // The shape is tungstenite's handshake callback, not ours to shrink.
+    #[allow(clippy::result_large_err)]
+    let negotiate =|request: &Request, mut response: Response| -> Result<Response, ErrorResponse> {
         let offered = request
             .headers()
             .get_all("sec-websocket-protocol")
@@ -162,44 +161,34 @@ impl tungstenite::handshake::server::Callback for Negotiate {
             .filter_map(|v| v.to_str().ok())
             .flat_map(|v| v.split(','))
             .map(str::trim)
-            .filter_map(molf_proto::parse_subprotocol)
-            .next();
+            .find_map(molf_proto::parse_subprotocol);
         let Some((_, encoding)) = offered else {
-            let mut error = tungstenite::handshake::server::ErrorResponse::new(Some(format!(
+            let mut error = ErrorResponse::new(Some(format!(
                 "molf daemon speaks protocol {} (json or msgpack)",
                 molf_proto::PROTOCOL
             )));
             *error.status_mut() = tungstenite::http::StatusCode::BAD_REQUEST;
             return Err(error);
         };
-        *self.chosen.lock().unwrap() = Some(encoding);
-        response
-            .headers_mut()
-            .insert("sec-websocket-protocol", molf_proto::subprotocol(encoding).parse().expect("ascii"));
+        chosen = Some(encoding);
+        response.headers_mut().insert("sec-websocket-protocol", molf_proto::subprotocol(encoding).parse().expect("ascii"));
         Ok(response)
-    }
+    };
+    let socket = tungstenite::accept_hdr(stream, negotiate).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
+    let encoding: Encoding = chosen.expect("set by the handshake callback");
+    Ok(Framed::new(socket, encoding))
 }
 
 impl Connection {
-    fn run(
-        &mut self,
-        stream: UnixStream,
-        receiver: Receiver<ServerMessage>,
-        mut wake_reader: WakeReader,
-    ) -> Result<(), ProtocolError> {
-        let chosen = Arc::new(std::sync::Mutex::new(None));
-        let socket = tungstenite::accept_hdr(stream, Negotiate { chosen: chosen.clone() })
-            .map_err(|e| ProtocolError::Handshake(e.to_string()))?;
-        let encoding = chosen.lock().unwrap().expect("set by the handshake callback");
-        let mut framed = Framed::new(socket, encoding);
-        framed.get_mut().set_read_timeout(Some(READ_SLICE)).map_err(|e| ProtocolError::Io(e.to_string()))?;
+    fn run(&mut self, stream: UnixStream, receiver: Receiver<ServerMessage>, mut wake_reader: WakeReader) -> Result<(), ProtocolError> {
+        let mut framed = handshake(stream)?;
+        framed.get_mut().set_read_timeout(Some(READ_SLICE))?;
         let fd = framed.get_mut().as_raw_fd();
         let waker = self.outbox.waker();
 
         framed.send(&ServerMessage::Hello(ServerHello {
-            protocol: molf_proto::PROTOCOL,
             daemon_version: env!("CARGO_PKG_VERSION").to_string(),
-            capabilities: SERVED.iter().map(|s| s.to_string()).collect(),
+            capabilities: molf_proto::CAPABILITIES.iter().map(|s| s.to_string()).collect(),
             run: self.hub.run.clone(),
             uptime_secs: self.hub.started.elapsed().as_secs(),
         }))?;
@@ -207,13 +196,12 @@ impl Connection {
             // Everything the socket has for us.
             loop {
                 match framed.recv::<ClientMessage>() {
-                    Ok(Some(message)) => self.handle(message),
-                    Ok(None) => {}
-                    Err(ProtocolError::WouldBlock) => break,
+                    Ok(Recv::Message(message)) => self.handle(message),
+                    Ok(Recv::Idle) => break,
                     // A frame that does not decode is refused, and the
                     // connection with it (PR6): nothing after it can be
                     // trusted to mean what it says.
-                    Err(other) => return Err(other),
+                    Err(error) => return Err(error),
                 }
             }
             // Replies and updates queued by anybody, in the order queued.
@@ -222,7 +210,7 @@ impl Connection {
                 self.outbox.delivered();
             }
             let next_due = self.push_screens(&mut framed)?;
-            match wake_reader.wait(fd, &waker, next_due).map_err(|e| ProtocolError::Io(e.to_string()))? {
+            match wake_reader.wait(fd, &waker, next_due)? {
                 Ready::Socket | Ready::Woken | Ready::Timeout => {}
             }
         }
@@ -257,9 +245,9 @@ impl Connection {
             // flag day.
             ClientMessage::Unknown => {}
             ClientMessage::Hello(hello) => {
-                self.scroll_allowed = hello.capabilities.iter().any(|c| c == "screen.scroll");
-                self.links_allowed = hello.capabilities.iter().any(|c| c == "screen.links");
-                self.cells_allowed = hello.capabilities.iter().any(|c| c == "screen.cells");
+                let named = |capability: &str| hello.capabilities.iter().any(|c| c == capability);
+                self.understands =
+                    Understands { scroll: named("screen.scroll"), links: named("screen.links"), cells: named("screen.cells") };
             }
             ClientMessage::Input { input } => self.input(input),
             ClientMessage::Request(request) => {
@@ -270,20 +258,31 @@ impl Connection {
         }
     }
 
+    /// The session, from this connection's own attachments when it has one:
+    /// input comes at typing speed, and every keystroke need not wait for
+    /// the list's lock.
+    fn entry(&self, session: SessionId) -> Result<Arc<Entry>, CallError> {
+        match self.attachments.get(&session) {
+            Some(attachment) => Ok(attachment.entry.clone()),
+            None => self.hub.find(session),
+        }
+    }
+
     /// Input has no reply; its failures still have a voice (PR12).
     fn input(&mut self, input: Input) {
         let (input_id, session_id, incarnation) = (input.input_id(), input.session(), input.incarnation());
         let reject = move |error: CallError| Update::InputRejected { input_id, session: session_id, incarnation, error };
-        let Some(entry) = self.hub.get(input.session()) else {
-            return self.outbox.update(reject(CallError::new(ErrorCode::NoSuchSession)));
+        let entry = match self.entry(session_id) {
+            Ok(entry) => entry,
+            Err(error) => return self.outbox.update(reject(error)),
         };
         let current = entry.incarnation();
-        if current != input.incarnation() {
+        if current != incarnation {
             // Typed at a shell that is no longer there. It must not land in
             // the one that replaced it.
-            return self.outbox.update(reject(CallError::mismatch(ErrorCode::StaleIncarnation, input.incarnation(), current)));
+            return self.outbox.update(reject(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current)));
         }
-        if self.attachments.get(&input.session()).is_some_and(|a| a.observer) {
+        if self.attachments.get(&session_id).is_some_and(|a| a.observer) {
             return self.outbox.update(reject(CallError::refused(RefusedReason::Observer)));
         }
         let Some(session) = entry.live().filter(|s| s.is_alive()) else {
@@ -313,8 +312,14 @@ impl Connection {
             Ok(()) => {
                 // A key press takes the view back to the bottom (DM12); the
                 // picture changed although the program printed nothing.
-                entry.dirty.store(true, std::sync::atomic::Ordering::Release);
-                self.hub.request_pump();
+                entry.dirty.store(true, Ordering::Release);
+                // Only then is it worth a frame of its own. A pass started
+                // now would find the echo not yet printed, and the pump's
+                // frame pause after it would hold the echo back: measured,
+                // 18 ms from keystroke to screen instead of 2.
+                if !entry.published().screen.scrollback.at_bottom() {
+                    self.hub.request_pump();
+                }
             }
             Err(InputError::QueueFull) => self.outbox.update(reject(CallError::refused(RefusedReason::QueueFull))),
             Err(InputError::TooLarge) => self.outbox.update(reject(CallError::new(ErrorCode::TooLarge))),
@@ -339,17 +344,18 @@ impl Connection {
                 CallResult::ConnectionStats { pending_messages, high_water_messages }
             }
             Call::ListSessions => CallResult::Sessions { sessions: hub.snapshot() },
-            Call::SubscribeSessions => CallResult::Sessions { sessions: hub.subscribe(self.client) },
+            Call::SubscribeSessions => {
+                hub.subscribe(self.client, id);
+                return None;
+            }
             Call::Spawn(spawn) => match hub.spawn(spawn) {
                 Ok(session) => CallResult::Spawned { session },
                 Err(error) => CallResult::Error(error),
             },
-            Call::RestartSession { session, expected_incarnation, cwd } => {
-                match hub.restart(session, expected_incarnation, cwd) {
-                    Ok(session) => CallResult::Spawned { session },
-                    Err(error) => CallResult::Error(error),
-                }
-            }
+            Call::RestartSession { session, incarnation, cwd } => match hub.restart(session, incarnation, cwd) {
+                Ok(session) => CallResult::Spawned { session },
+                Err(error) => CallResult::Error(error),
+            },
             Call::Attach { session, cols, rows, interval_ms, observer } => {
                 match self.attach(session, cols, rows, interval_ms, observer) {
                     Ok(result) => result,
@@ -363,47 +369,24 @@ impl Connection {
                 CallResult::Ok
             }
             Call::Resize { session, cols, rows } => ok(self.interactive(session).map(|attachment| {
-                if let Some(live) = attachment.entry.live() {
-                    live.resize(cols, rows);
-                }
-                {
-                    let mut meta = attachment.entry.meta.lock().unwrap();
-                    meta.cols = cols;
-                    meta.rows = rows;
-                }
+                hub.resize(&attachment.entry, cols, rows);
                 // The geometry moved, so whatever the client holds cannot be
                 // patched. Forgetting it turns the next update into a full one.
                 attachment.tracker.reset();
                 attachment.seen_generation = None;
-                attachment.entry.dirty.store(true, std::sync::atomic::Ordering::Release);
-                hub.request_pump();
             })),
             Call::Rename { session, name } => ok(hub.rename(session, name)),
             Call::ReorderSession { session, index } => ok(hub.reorder(session, index)),
-            Call::Kill { session, expected_incarnation } => {
+            Call::Kill { session, incarnation } => {
                 if let Some(attachment) = self.attachments.remove(&session) {
                     attachment.entry.remove_watcher(self.client);
                 }
-                ok(hub.kill(session, expected_incarnation))
+                ok(hub.kill(session, incarnation))
             }
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
-            Call::SetColors { session, fg, bg, palette } => ok(hub.find(session).map(|entry| {
-                {
-                    let mut meta = entry.meta.lock().unwrap();
-                    meta.colors = Some((fg, bg));
-                    if palette.is_some() {
-                        meta.palette = palette;
-                    }
-                }
-                if let Some(live) = entry.live() {
-                    live.set_colors(convert::to_rgb(fg), convert::to_rgb(bg));
-                    if let Some(colors) = palette {
-                        live.set_palette(colors.map(convert::to_rgb));
-                    }
-                }
-                entry.dirty.store(true, std::sync::atomic::Ordering::Release);
-                hub.request_pump();
-            })),
+            Call::SetColors { session, fg, bg, palette } => {
+                ok(hub.find(session).map(|entry| hub.set_colors(&entry, fg, bg, palette)))
+            }
             // A place in the history a newer client invented: said, not
             // silently taken as done.
             Call::Scroll { session, to } => match convert::scroll(to) {
@@ -412,7 +395,7 @@ impl Connection {
                     if let Some(live) = attachment.entry.live() {
                         live.scroll(scroll);
                     }
-                    attachment.entry.dirty.store(true, std::sync::atomic::Ordering::Release);
+                    attachment.entry.dirty.store(true, Ordering::Release);
                     // Rendered right here rather than on the next frame: this
                     // is the one call a person makes with their hand on a wheel.
                     attachment.entry.render();
@@ -431,7 +414,7 @@ impl Connection {
                         // it goes into the queue ahead of the answer, or the
                         // window would mark the match on the rows it had
                         // before the scroll.
-                        entry.dirty.store(true, std::sync::atomic::Ordering::Release);
+                        entry.dirty.store(true, Ordering::Release);
                         entry.render();
                         self.flush_screen(session);
                         CallResult::Match { query_revision, found }
@@ -442,7 +425,7 @@ impl Connection {
                 if let Some(live) = entry.live() {
                     live.search_close();
                 }
-                entry.dirty.store(true, std::sync::atomic::Ordering::Release);
+                entry.dirty.store(true, Ordering::Release);
                 hub.request_pump();
             })),
             Call::ReadSelection { session, incarnation, history_revision, start, end } => {
@@ -492,19 +475,14 @@ impl Connection {
     ) -> Result<CallResult, CallError> {
         let entry = self.hub.find(session)?;
         // One interactive showing per session, and it belongs to the GUI
-        // (DM10). Anyone else looking while a GUI is there looks and does not
+        // (DM8). Anyone else looking while a GUI is there looks and does not
         // touch: no resize, no scroll, no typing.
-        let observer = observer || (self.hub.gui_registered() && !self.hub.is_gui(self.client));
+        let observer = observer || self.hub.is_observer(self.client);
         if !observer {
-            if let Some(live) = entry.live() {
-                live.resize(cols, rows);
-            }
-            let mut meta = entry.meta.lock().unwrap();
-            meta.cols = cols;
-            meta.rows = rows;
+            self.hub.resize(&entry, cols, rows);
         }
-        entry.add_watcher(Watcher { client: self.client, interactive: !observer, waker: Arc::downgrade(&self.outbox.waker()) });
-        entry.dirty.store(true, std::sync::atomic::Ordering::Release);
+        entry.add_watcher(Watcher { client: self.client, waker: Arc::downgrade(&self.outbox.waker()) });
+        entry.dirty.store(true, Ordering::Release);
         entry.render();
 
         // A fresh tracker means the reply is a full screen, which is what
@@ -512,9 +490,9 @@ impl Connection {
         // The screen, its generation and its incarnation are one reading: a
         // publish between separate reads would mark as seen a screen the
         // client never got.
-        let mut tracker = ScreenTracker::new(self.scroll_allowed)
-            .with_links(self.links_allowed)
-            .with_cells(self.cells_allowed);
+        let mut tracker = ScreenTracker::new(self.understands.scroll)
+            .with_links(self.understands.links)
+            .with_cells(self.understands.cells);
         let published = entry.published();
         let delta = tracker
             .delta(session, published.incarnation, &published.screen)
@@ -522,7 +500,7 @@ impl Connection {
         self.attachments.insert(
             session,
             Attachment {
-                entry: entry.clone(),
+                entry,
                 tracker,
                 interval: Duration::from_millis(interval_ms.unwrap_or(0) as u64),
                 last_sent: Instant::now(),
@@ -531,10 +509,6 @@ impl Connection {
                 observer,
             },
         );
-        if !observer {
-            // Somebody shows it now: the list's "not open" mark may change.
-            self.hub.changed(&entry);
-        }
         Ok(CallResult::Screen { screen: delta })
     }
 

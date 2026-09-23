@@ -27,17 +27,15 @@ pub fn install(dirs: &Dirs) {
     }
 }
 
-/// Listens for hooks until the daemon leaves; the hub keeps the listener and
-/// shuts it down on its way out, which also removes the socket.
-pub fn listen(hub: &Arc<Hub>) {
+/// Listens for hooks until the returned listener is shut down, which also
+/// removes the socket. `None`: sessions run on, and their agents are known
+/// only by their processes.
+pub fn listen(hub: &Arc<Hub>) -> Option<molf_agents::ListenerHandle> {
     let weak = Arc::downgrade(hub);
     let listening = molf_agents::listen(&hub.dirs.hooks_socket(), move |event| {
         if let Some(hub) = weak.upgrade() {
             hub.agent_event(event);
         }
     });
-    match listening {
-        Ok(handle) => *hub.hooks.lock().unwrap() = Some(handle),
-        Err(error) => eprintln!("agent hooks not listening: {error}"),
-    }
+    listening.map_err(|error| eprintln!("agent hooks not listening: {error}")).ok()
 }

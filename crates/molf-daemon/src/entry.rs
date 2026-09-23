@@ -2,60 +2,33 @@
 //! there is one — a pty with its engine (DM6).
 
 use std::{
-    path::PathBuf,
+    path::Path,
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
 };
 
-use molf_proto::{AgentInfo, Lifecycle, Screen, SessionId, SessionInfo, WirePath};
+use molf_platform::wake::Waker;
+use molf_proto::{Lifecycle, Screen, SessionId, SessionInfo, WirePath};
 use molf_session::Session;
 
-use molf_platform::wake::Waker;
+use crate::{agent::AgentTrack, cwd::CwdTrack, state::SessionState};
 
-/// Where the session's folder was last learned from (T14). A shell that has
-/// reported its folder itself is never second-guessed by polling `/proc` —
-/// until a restart, when the new shell may have no integration at all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CwdSource {
-    #[default]
-    Launch,
-    Shell,
-    Proc,
-}
-
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct Meta {
-    pub incarnation: u32,
     pub user_name: Option<String>,
     pub prompt_name: Option<String>,
-    pub cwd: PathBuf,
+    pub cwd: CwdTrack,
     pub title: String,
     pub lifecycle: Lifecycle,
     pub cols: u16,
     pub rows: u16,
-    pub agent: Option<AgentInfo>,
+    pub agent: AgentTrack,
+    /// Brought back from the state file: see `SessionInfo::history_lost`.
     pub history_lost: bool,
     pub colors: Option<(u32, u32)>,
     pub palette: Option<[u32; 16]>,
-    pub cwd_source: CwdSource,
-    /// A folder the shell reported that has not yet stayed put for the
-    /// settle time, and the number of the report: a later report makes an
-    /// earlier timer a no-op (T14).
-    pub pending_cwd: Option<PathBuf>,
-    pub cwd_generation: u64,
-    /// What `/proc` said last time; two equal readings in a row are accepted.
-    pub proc_candidate: Option<PathBuf>,
-    /// The first prompt of an agent run names the session once (S4).
-    pub named_this_run: bool,
-    /// Which launch of the agent the hooks we listen to belong to. `None`
-    /// while an agent is known only by its process name.
-    pub agent_run: Option<String>,
-    pub(crate) agent_watch: Option<Arc<crate::process_watch::Watch>>,
-    /// Ended or superseded runs cannot reopen through a delayed hook.
-    /// In-memory only, cleared with the PTY incarnation.
-    pub closed_agent_runs: std::collections::HashSet<String>,
     pub mouse: bool,
 }
 
@@ -63,13 +36,16 @@ impl Meta {
     /// The ladder (S4): person > first prompt > folder. The folder is the
     /// live one: it follows `cd`.
     pub fn name(&self) -> String {
-        self.user_name.clone().or_else(|| self.prompt_name.clone()).unwrap_or_else(|| crate::hub::folder_name(&self.cwd))
+        self.user_name.clone().or_else(|| self.prompt_name.clone()).unwrap_or_else(|| folder_name(self.cwd.cwd()))
     }
+}
+
+pub fn folder_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
 pub struct Watcher {
     pub client: u64,
-    pub interactive: bool,
     pub waker: Weak<Waker>,
 }
 
@@ -93,7 +69,11 @@ struct Live {
 
 pub struct Entry {
     pub id: SessionId,
-    pub ordinal: u32,
+    /// Which process is here now. Outside `meta` so that the pty reader can
+    /// tell its own output from a replaced process's without a lock per
+    /// chunk; written only with `meta` held, so a reader holding `meta` sees
+    /// it settled.
+    incarnation: AtomicU32,
     pub meta: Mutex<Meta>,
     /// The pty and the engine. `None` for a session whose folder was gone
     /// when the daemon brought it back (DM13).
@@ -115,10 +95,10 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub fn new(id: SessionId, ordinal: u32, meta: Meta) -> Arc<Self> {
+    pub fn new(id: SessionId, meta: Meta) -> Arc<Self> {
         Arc::new(Self {
             id,
-            ordinal,
+            incarnation: AtomicU32::new(0),
             meta: Mutex::new(meta),
             live: Mutex::new(None),
             dirty: AtomicBool::new(false),
@@ -133,16 +113,21 @@ impl Entry {
         self.live.lock().unwrap().as_ref().map(|live| live.session.clone())
     }
 
+    pub fn incarnation(&self) -> u32 {
+        self.incarnation.load(Ordering::Acquire)
+    }
+
+    /// The next incarnation, counted with `meta` held (see `incarnation`).
+    pub fn next_incarnation(&self, _meta: &mut Meta) -> u32 {
+        self.incarnation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
     /// The process of `incarnation` draws here from now on. Its incarnation
     /// travels with it: the pump stamps pictures with the process that drew
     /// them, not with whatever `meta` says by the time they are published.
     pub fn set_live(&self, session: Arc<Session>, incarnation: u32) {
         *self.live.lock().unwrap() = Some(Live { session, incarnation });
         self.dirty.store(true, Ordering::Release);
-    }
-
-    pub fn incarnation(&self) -> u32 {
-        self.meta.lock().unwrap().incarnation
     }
 
     pub fn has_process(&self) -> bool {
@@ -206,33 +191,32 @@ impl Entry {
         self.watchers.lock().unwrap().retain(|w| w.client != client);
     }
 
-    pub fn is_attached(&self) -> bool {
-        self.watchers.lock().unwrap().iter().any(|w| w.interactive && w.waker.strong_count() > 0)
-    }
-
     pub fn info(&self) -> SessionInfo {
         let meta = self.meta.lock().unwrap();
-        let live = self.live();
         SessionInfo {
             id: self.id,
-            ordinal: self.ordinal,
-            incarnation: meta.incarnation,
+            incarnation: self.incarnation(),
             name: meta.name(),
             user_name: meta.user_name.clone(),
-            cwd: WirePath::new(meta.cwd.clone()),
+            cwd: WirePath::new(meta.cwd.cwd()),
             title: meta.title.clone(),
             cols: meta.cols,
             rows: meta.rows,
             lifecycle: meta.lifecycle.clone(),
-            foreground: live
-                .as_ref()
-                .filter(|s| s.is_alive())
-                .and_then(|s| s.foreground())
-                .map(|f| f.comm),
-            agent: meta.agent.clone(),
+            agent: meta.agent.info().cloned(),
             history_lost: meta.history_lost,
-            attached: self.is_attached(),
-            bytes: live.map(|s| s.meta().bytes).unwrap_or(0),
+        }
+    }
+
+    /// What of this session is written down (DM12): who it is, where, and
+    /// what it is called. Its place in the list is the order of the file.
+    pub fn saved(&self) -> SessionState {
+        let meta = self.meta.lock().unwrap();
+        SessionState {
+            id: self.id.0,
+            cwd: WirePath::new(meta.cwd.cwd()),
+            user_name: meta.user_name.clone(),
+            prompt_name: meta.prompt_name.clone(),
         }
     }
 }

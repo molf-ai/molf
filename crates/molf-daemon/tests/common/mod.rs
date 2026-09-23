@@ -13,14 +13,14 @@ use std::{
 };
 
 use molf_client::{Client, Event};
-use molf_daemon::hub::Hub;
+use molf_daemon::InProcess;
 use molf_proto::*;
 use molf_platform::Dirs;
 
 pub const WAIT: Duration = Duration::from_secs(10);
 
 pub struct Daemon {
-    pub hub: Arc<Hub>,
+    pub hub: InProcess,
     pub dirs: Dirs,
     _temp: tempfile::TempDir,
 }

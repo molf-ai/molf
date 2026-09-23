@@ -93,7 +93,7 @@ debounce 200 мс, `tmp → fsync → rename → fsync dir`, битый файл
 | `ListSessions` / `SubscribeSessions` | снимок списка с курсором редакции и события после него |
 | `Spawn { cwd, program?, args?, size }` | новая сессия; отвечает id и incarnation |
 | `Attach` / `Detach` / `Resize` | показ сессии |
-| `Kill { session, expected_incarnation }` | Stop из списка |
+| `Kill { session, incarnation }` | Stop из списка |
 | `Rename { session, name? }` | ручное имя; `None` возвращает автоматическое |
 | `ReorderSession { session, index }` | ручной порядок списка — **новый** |
 | `MarkSeen { session }` | «пользователь увидел» для статуса агента |
@@ -108,7 +108,8 @@ debounce 200 мс, `tmp → fsync → rename → fsync dir`, битый файл
 
 **PR6. Обновления:** экран и `Meta` (заголовок, звонок, режимы мыши), сессия
 добавлена / изменилась / удалена, статус агента, `InputRejected`,
-`OpenWindow`, `ShuttingDown`.
+`OpenWindow`, `ShuttingDown`, `Problems` — что не так с файлом состояния
+(отложен как улика, не читается, не пишется), целиком, кодами и данными.
 
 **PR7. Разрыв** (спека PR16). Окно помечает вкладки disconnected, отключает
 ввод и переподключается раз в секунду (допущение). Новый run демона —

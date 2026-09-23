@@ -133,14 +133,14 @@ fn a_restored_session_whose_folder_is_gone_waits_for_another() {
     assert_eq!(restored[0].id, session.id);
     assert_eq!(restored[0].lifecycle, Lifecycle::MissingCwd);
     assert_eq!(
-        peer.error(Call::RestartSession { session: session.id, expected_incarnation: restored[0].incarnation, cwd: None }).code,
+        peer.error(Call::RestartSession { session: session.id, incarnation: restored[0].incarnation, cwd: None }).code,
         ErrorCode::Missing,
         "Retry into a folder that is still gone"
     );
     let chosen = folder(temp.path(), "chosen");
     let CallResult::Spawned { session: running } = peer.call(Call::RestartSession {
         session: session.id,
-        expected_incarnation: restored[0].incarnation,
+        incarnation: restored[0].incarnation,
         cwd: Some(WirePath::new(&chosen)),
     }) else {
         panic!("Choose folder did not start the session")
@@ -148,7 +148,7 @@ fn a_restored_session_whose_folder_is_gone_waits_for_another() {
     assert!(running.lifecycle.is_running());
     assert_eq!(running.name, "chosen");
     assert_eq!(
-        peer.error(Call::RestartSession { session: session.id, expected_incarnation: running.incarnation, cwd: None }).reason(),
+        peer.error(Call::RestartSession { session: session.id, incarnation: running.incarnation, cwd: None }).reason(),
         Some(RefusedReason::SessionRunning)
     );
 }
@@ -178,6 +178,63 @@ fn a_folder_that_is_not_utf8_survives_a_new_daemon() {
     assert_eq!(restored.iter().map(|s| s.id).collect::<Vec<_>>(), vec![first.id, second.id]);
     assert_eq!(restored[0].cwd, WirePath::new(&odd));
     assert!(restored[0].lifecycle.is_running(), "{:?}", restored[0].lifecycle);
+}
+
+/// ST8: a state file that cannot be read is kept as evidence, and the window
+/// hears of it — at subscribing, as data it puts into words itself.
+#[test]
+fn an_unreadable_state_file_is_told_to_the_window() {
+    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").unwrap();
+    let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    let path = dirs.daemon_state_file();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "not json").unwrap();
+
+    let daemon = start_in(temp);
+    let peer = connect(&daemon);
+    peer.call(Call::SubscribeSessions);
+    let problems = peer.wait_for(|u| match u {
+        Update::Problems { problems } => Some(problems.clone()),
+        _ => None,
+    });
+    let Some([DaemonProblem::StateSetAside { kept_as, detail }]) = problems.as_deref() else { panic!("{problems:?}") };
+    assert_eq!(std::fs::read_to_string(kept_as.as_path()).unwrap(), "not json");
+    assert!(!detail.is_empty());
+}
+
+/// A state file that stops being written is told to the window, and so is
+/// the end of it.
+#[test]
+fn a_failing_write_and_its_recovery_are_told_to_the_window() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.call(Call::SubscribeSessions);
+    let problems = |peer: &Peer| {
+        peer.wait_for(|u| match u {
+            Update::Problems { problems } => Some(problems.clone()),
+            _ => None,
+        })
+    };
+    assert_eq!(problems(&peer), Some(vec![]), "nothing wrong at first");
+    let first = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    daemon.hub.flush();
+
+    let dir = daemon.dirs.daemon_state_file().parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::File::create(dir.join("probe")).is_ok() {
+        return; // root: the directory is writable whatever its mode
+    }
+    peer.ok(Call::Rename { session: first.id, name: Some("unsaved".into()) });
+    daemon.hub.flush();
+    let failed = problems(&peer);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(matches!(failed.as_deref(), Some([DaemonProblem::StateNotWritten { .. }])), "{failed:?}");
+
+    peer.ok(Call::Rename { session: first.id, name: Some("saved".into()) });
+    daemon.hub.flush();
+    assert_eq!(problems(&peer), Some(vec![]), "a write that works again clears it");
 }
 
 fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

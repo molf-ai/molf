@@ -63,9 +63,10 @@ impl Link {
                 let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
                 let connection = if start {
                     molf_client::connect_or_start(&dirs.socket(), encoding, &name, CAPABILITIES, || spawn_daemon(&dirs), &cancel)
-                        .map(|(f, h, _)| (f, h))
                         // A daemon that cannot start says why in its log.
-                        .map_err(|error| ProtocolError::Io(format!("{error}; see {}", dirs.daemon_log().display())))
+                        .map_err(|error| {
+                            ProtocolError::Io(std::io::Error::other(format!("{error}; see {}", dirs.daemon_log().display())))
+                        })
                 } else {
                     molf_client::connect(&dirs.socket(), encoding, &name, CAPABILITIES)
                 };

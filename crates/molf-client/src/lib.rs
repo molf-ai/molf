@@ -6,9 +6,11 @@
 //! (PR14) — and hands replies and updates to whoever registered for them.
 //! Nothing here waits for the daemon on the caller's thread unless the caller
 //! asks for exactly that, which only the command line and tests do (PR15).
+//!
+//! This crate has no tests of its own: every path through it is a path to a
+//! daemon, and `molf-daemon`'s tests drive it against a real one.
 
 pub mod connect;
-pub mod metered;
 
 use std::{
     collections::HashMap,
@@ -24,11 +26,11 @@ use std::{
 use futures::channel::oneshot;
 use molf_platform::wake::{self, Ready, Waker};
 use molf_proto::{
-    Call, CallError, CallResult, ClientMessage, ErrorCode, Framed, Input, InputEvent, ProtocolError, Request,
+    Call, CallError, CallResult, ClientMessage, ErrorCode, Framed, Input, InputEvent, ProtocolError, Recv, Request,
     ServerHello, ServerMessage, SessionId, Update,
 };
 
-pub use connect::{Started, connect, connect_or_start};
+pub use connect::{connect, connect_or_start};
 
 /// What reaches the owner of the connection without having been asked for.
 #[derive(Debug)]
@@ -42,19 +44,9 @@ pub enum Event {
 pub type Sink = Box<dyn Fn(Event) + Send>;
 type ReplySlot = Box<dyn FnOnce(CallResult) + Send>;
 
-#[derive(Default)]
-pub struct Traffic {
-    pub sent: AtomicU64,
-    pub received: AtomicU64,
-    /// Actual socket bytes, including HTTP upgrade and WebSocket framing.
-    pub wire_sent: AtomicU64,
-    pub wire_received: AtomicU64,
-}
-
 pub struct Client {
     pub hello: ServerHello,
-    pub traffic: Arc<Traffic>,
-    outgoing: Mutex<Sender<ClientMessage>>,
+    outgoing: Sender<ClientMessage>,
     waker: Arc<Waker>,
     pending: Arc<Mutex<HashMap<u32, ReplySlot>>>,
     next_request: AtomicU32,
@@ -74,48 +66,34 @@ impl Drop for Client {
 
 impl Client {
     /// Takes over a connection whose handshake is done, and starts its thread.
-    pub fn start(mut framed: Framed<metered::Metered<UnixStream>>, hello: ServerHello, sink: Sink) -> Result<Arc<Self>, ProtocolError> {
+    pub fn start(mut framed: Framed<UnixStream>, hello: ServerHello, sink: Sink) -> Result<Arc<Self>, ProtocolError> {
         // Short, so that draining what the socket has buffered ends with a
         // quick "nothing more" rather than a block; the waiting is `poll`'s.
-        framed
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(1)))
-            .map_err(|e| ProtocolError::Io(e.to_string()))?;
+        framed.get_mut().set_read_timeout(Some(Duration::from_millis(1)))?;
         let fd = framed.get_mut().as_raw_fd();
-        let (waker, mut wake_reader) = wake::pair().map_err(|e| ProtocolError::Io(e.to_string()))?;
+        let (waker, mut wake_reader) = wake::pair()?;
         let waker = Arc::new(waker);
         let (out_tx, out_rx) = channel::<ClientMessage>();
         let pending: Arc<Mutex<HashMap<u32, ReplySlot>>> = Default::default();
         let alive = Arc::new(AtomicBool::new(true));
         let closing = Arc::new(AtomicBool::new(false));
-        let traffic = Arc::new(Traffic::default());
 
-        let thread = Thread {
-            pending: pending.clone(),
-            alive: alive.clone(),
-            closing: closing.clone(),
-            traffic: traffic.clone(),
-            waker: waker.clone(),
-        };
-        std::thread::Builder::new()
-            .name("daemon-connection".into())
-            .spawn(move || {
-                let intended = thread.run(&mut framed, fd, &out_rx, &mut wake_reader, &sink);
-                thread.alive.store(false, Ordering::Release);
-                // Whoever is still waiting for an answer gets one: the outcome
-                // of their call is unknown, and that is what they are told —
-                // never silence, and never an invitation to retry (PR16).
-                for (_, slot) in thread.pending.lock().unwrap().drain() {
-                    slot(CallResult::Error(CallError::new(ErrorCode::Unknown).with_message("connection closed")));
-                }
-                sink(Event::Closed { intended });
-            })
-            .map_err(|e| ProtocolError::Io(e.to_string()))?;
+        let thread = Thread { pending: pending.clone(), alive: alive.clone(), closing: closing.clone(), waker: waker.clone() };
+        std::thread::Builder::new().name("daemon-connection".into()).spawn(move || {
+            let intended = thread.run(&mut framed, fd, &out_rx, &mut wake_reader, &sink);
+            thread.alive.store(false, Ordering::Release);
+            // Whoever is still waiting for an answer gets one: the outcome
+            // of their call is unknown, and that is what they are told —
+            // never silence, and never an invitation to retry (PR16).
+            for (_, slot) in thread.pending.lock().unwrap().drain() {
+                slot(CallResult::Error(CallError::new(ErrorCode::Unknown).with_message("connection closed")));
+            }
+            sink(Event::Closed { intended });
+        })?;
 
         Ok(Arc::new(Self {
             hello,
-            traffic,
-            outgoing: Mutex::new(out_tx),
+            outgoing: out_tx,
             waker,
             pending,
             next_request: AtomicU32::new(1),
@@ -135,7 +113,7 @@ impl Client {
     }
 
     fn enqueue(&self, message: ClientMessage) -> bool {
-        let sent = self.is_connected() && self.outgoing.lock().unwrap().send(message).is_ok();
+        let sent = self.is_connected() && self.outgoing.send(message).is_ok();
         if sent {
             self.waker.wake();
         }
@@ -143,7 +121,7 @@ impl Client {
     }
 
     /// A call whose answer is handed to `on_reply`, on the connection's
-    /// thread. The building block for the two below.
+    /// thread. The building block for the ones below.
     pub fn request_with(&self, call: Call, on_reply: impl FnOnce(CallResult) + Send + 'static) {
         let id = self.next_request.fetch_add(1, Ordering::Relaxed);
         self.pending.lock().unwrap().insert(id, Box::new(on_reply));
@@ -162,6 +140,12 @@ impl Client {
             let _ = tx.send(result);
         });
         rx
+    }
+
+    /// A call whose answer nobody reads: the daemon still answers, and the
+    /// answer is dropped here.
+    pub fn send(&self, call: Call) {
+        self.request_with(call, drop);
     }
 
     /// Blocks the calling thread. For the command line, tests and background
@@ -189,7 +173,6 @@ struct Thread {
     pending: Arc<Mutex<HashMap<u32, ReplySlot>>>,
     alive: Arc<AtomicBool>,
     closing: Arc<AtomicBool>,
-    traffic: Arc<Traffic>,
     waker: Arc<Waker>,
 }
 
@@ -197,7 +180,7 @@ impl Thread {
     /// Returns whether the daemon announced that it was stopping on purpose.
     fn run(
         &self,
-        framed: &mut Framed<metered::Metered<UnixStream>>,
+        framed: &mut Framed<UnixStream>,
         fd: i32,
         outgoing: &Receiver<ClientMessage>,
         wake_reader: &mut wake::WakeReader,
@@ -224,7 +207,7 @@ impl Thread {
             }
             loop {
                 match framed.recv::<ServerMessage>() {
-                    Ok(Some(ServerMessage::Reply(reply))) => {
+                    Ok(Recv::Message(ServerMessage::Reply(reply))) => {
                         // A caller that gave up is normal, so a missing slot
                         // is not an error.
                         let slot = self.pending.lock().unwrap().remove(&reply.id);
@@ -232,14 +215,14 @@ impl Thread {
                             slot(reply.result);
                         }
                     }
-                    Ok(Some(ServerMessage::Update(update))) => {
+                    Ok(Recv::Message(ServerMessage::Update(update))) => {
                         if matches!(update, Update::ShuttingDown) {
                             intended = true;
                         }
                         sink(Event::Update(update));
                     }
-                    Ok(Some(_)) | Ok(None) => {}
-                    Err(ProtocolError::WouldBlock) => break,
+                    Ok(Recv::Message(_)) => {}
+                    Ok(Recv::Idle) => break,
                     Err(_) => return intended,
                 }
                 // A keystroke typed while a burst of screens is being read
@@ -250,10 +233,6 @@ impl Thread {
                     return intended;
                 }
             }
-            self.traffic.sent.store(framed.sent, Ordering::Relaxed);
-            self.traffic.received.store(framed.received, Ordering::Relaxed);
-            self.traffic.wire_sent.store(framed.get_mut().sent(), Ordering::Relaxed);
-            self.traffic.wire_received.store(framed.get_mut().received(), Ordering::Relaxed);
             match wake_reader.wait(fd, &self.waker, None) {
                 Ok(Ready::Socket | Ready::Woken | Ready::Timeout) => {}
                 Err(_) => return intended,

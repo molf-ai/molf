@@ -73,13 +73,10 @@ impl DaemonConfigFile {
     /// From now on every change goes to `hub`. Under the store's lock, so a
     /// change that arrived after `config` was taken is handed over here
     /// rather than dropped.
-    pub fn attach(self, hub: &Arc<Hub>) {
-        {
-            let store = self.store.lock().unwrap();
-            let _ = self.hub.set(Arc::downgrade(hub));
-            hub.set_config(to_config(store.settings()));
-        }
-        let _ = hub.config_file.set(Arc::new(self));
+    pub fn attach(&self, hub: &Arc<Hub>) {
+        let store = self.store.lock().unwrap();
+        let _ = self.hub.set(Arc::downgrade(hub));
+        hub.set_config(to_config(store.settings()));
     }
 }
 

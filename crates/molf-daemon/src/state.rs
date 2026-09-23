@@ -30,15 +30,6 @@ pub struct SessionState {
     /// A display name derived from a prompt, not the prompt.
     #[serde(default)]
     pub prompt_name: Option<String>,
-    #[serde(default = "default_cols")]
-    pub cols: u16,
-    #[serde(default = "default_rows")]
-    pub rows: u16,
-}
-
-fn default_cols() -> u16 {
-    80
-}
-fn default_rows() -> u16 {
-    24
+    // No size: the window that shows a restored session sets it on attach,
+    // and a size written down would only be a second opinion (DM12).
 }

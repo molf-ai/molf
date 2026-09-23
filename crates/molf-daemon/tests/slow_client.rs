@@ -36,17 +36,17 @@ fn a_client_that_stops_reading_does_not_block_other_clients() {
         assert!(matches!(response, CallResult::Sessions { .. }), "other client stalled: {response:?}");
         assert!(started.elapsed() < Duration::from_secs(2));
         let other = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
-        control.ok(Call::Kill { session: other.id, expected_incarnation: Some(other.incarnation) });
+        control.ok(Call::Kill { session: other.id, incarnation: other.incarnation });
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut replies = Vec::new();
         while replies.len() < 16 && Instant::now() < deadline {
             match slow.recv::<ServerMessage>() {
-                Ok(Some(ServerMessage::Reply(reply))) => {
+                Ok(Recv::Message(ServerMessage::Reply(reply))) => {
                     let CallResult::Sessions { sessions, .. } = reply.result else { panic!("unexpected reply") };
                     assert!(sessions.iter().any(|s| s.id == session.id && s.name == large_name));
                     replies.push(reply.id);
                 }
-                Ok(_) | Err(ProtocolError::WouldBlock) => {}
+                Ok(_) => {}
                 Err(error) => panic!("slow connection did not recover: {error}"),
             }
         }
@@ -55,8 +55,8 @@ fn a_client_that_stops_reading_does_not_block_other_clients() {
         let deadline = Instant::now() + Duration::from_secs(3);
         let stats = loop {
             match slow.recv::<ServerMessage>() {
-                Ok(Some(ServerMessage::Reply(Reply { id: 17, result }))) => break result,
-                Ok(_) | Err(ProtocolError::WouldBlock) if Instant::now() < deadline => {}
+                Ok(Recv::Message(ServerMessage::Reply(Reply { id: 17, result }))) => break result,
+                Ok(_) if Instant::now() < deadline => {}
                 other => panic!("no queue diagnostics after recovery: {other:?}"),
             }
         };
@@ -64,7 +64,7 @@ fn a_client_that_stops_reading_does_not_block_other_clients() {
         assert_eq!(pending_messages, 0);
         assert!(high_water_messages >= 2, "the fixture must exercise a queued backlog");
     }
-    control.ok(Call::Kill { session: session.id, expected_incarnation: Some(session.incarnation) });
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation });
 }
 
 #[test]
@@ -85,11 +85,11 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
         let deadline = Instant::now() + WAIT;
         loop {
             match slow.recv::<ServerMessage>() {
-                Ok(Some(ServerMessage::Reply(Reply { id: 1, result: CallResult::Screen { screen } }))) => {
+                Ok(Recv::Message(ServerMessage::Reply(Reply { id: 1, result: CallResult::Screen { screen } }))) => {
                     slow_screen.apply(&screen).expect("a full screen");
                     break;
                 }
-                Ok(_) | Err(ProtocolError::WouldBlock) if Instant::now() < deadline => {}
+                Ok(_) if Instant::now() < deadline => {}
                 other => panic!("initial attach failed: {other:?}"),
             }
         }
@@ -110,18 +110,18 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
         let mut updates = 0;
         while Instant::now() < deadline && (replies.len() < 16 || slow_screen.screen.rows != expected) {
             match slow.recv::<ServerMessage>() {
-                Ok(Some(ServerMessage::Reply(Reply { id, result: CallResult::Sessions { .. } }))) => replies.push(id),
-                Ok(Some(ServerMessage::Update(Update::Screen { delta }))) => {
+                Ok(Recv::Message(ServerMessage::Reply(Reply { id, result: CallResult::Sessions { .. } }))) => replies.push(id),
+                Ok(Recv::Message(ServerMessage::Update(Update::Screen { delta }))) => {
                     slow_screen.apply(&delta).expect("the server skipped a delivered generation");
                     updates += 1;
                 }
-                Ok(_) | Err(ProtocolError::WouldBlock) => {}
+                Ok(_) => {}
                 Err(error) => panic!("screen stream failed after resuming: {error}"),
             }
         }
         assert_eq!(replies, (2..=17).collect::<Vec<_>>());
         assert!(updates > 0);
         assert_eq!(slow_screen.screen.rows, expected, "slow and fast replicas diverged");
-        fast.ok(Call::Kill { session: session.id, expected_incarnation: Some(session.incarnation) });
+        fast.ok(Call::Kill { session: session.id, incarnation: session.incarnation });
     }
 }

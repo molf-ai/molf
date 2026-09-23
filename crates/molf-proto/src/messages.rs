@@ -35,9 +35,10 @@ pub enum ClientMessage {
     Unknown,
 }
 
+/// The version is not here: it rides in the WebSocket subprotocol, where a
+/// peer that cannot speak it is refused before either side sends a message.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientHello {
-    pub protocol: u32,
     /// Free-form, for logs: `molf-gui/0.1.0`, `molf-cli/0.1.0`.
     #[serde(default)]
     pub client: String,
@@ -70,7 +71,8 @@ pub enum Call {
     /// Retry and Choose folder). Not a rerun of whatever agent was there.
     RestartSession {
         session: SessionId,
-        expected_incarnation: u32,
+        /// The process the caller saw there, as in every call that names one.
+        incarnation: u32,
         /// A new working directory, for a session whose folder is gone (ST10).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<WirePath>,
@@ -114,9 +116,9 @@ pub enum Call {
     Kill {
         session: SessionId,
         /// Guards against killing a shell that replaced the one the person
-        /// was looking at. Absent means "whatever is there".
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        expected_incarnation: Option<u32>,
+        /// was looking at. Required: a Stop always comes from a row that
+        /// shows a particular process.
+        incarnation: u32,
     },
     /// The person looked at this session (P36). Sent by the window, because
     /// only the window knows what is under focus.
@@ -250,7 +252,6 @@ pub enum ServerMessage {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerHello {
-    pub protocol: u32,
     pub daemon_version: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
@@ -348,6 +349,32 @@ pub enum Update {
     /// The daemon is stopping because it was told to. A client that sees this
     /// does not start a new one (PR16).
     ShuttingDown,
+    /// What is wrong with the daemon now that no call caused and the person
+    /// should know about, whole: it replaces every earlier set, and an empty
+    /// one means nothing is wrong. Sent to a subscriber right after the
+    /// answer to `SubscribeSessions`, and again whenever the set changes.
+    Problems {
+        problems: Vec<DaemonProblem>,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// A code and its data; the words are the window's (L5). `detail` is what
+/// the operating system or the parser said, verbatim and untranslated: for
+/// an explicitly opened "details", never the label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DaemonProblem {
+    /// The state file could not be read. It was moved aside to `kept_as` as
+    /// evidence, and the daemon started without the sessions it named (ST8).
+    StateSetAside { kept_as: WirePath, detail: String },
+    /// The state file could not be read and could not be moved aside. It is
+    /// left where it is, and nothing is saved in this run of the daemon.
+    StateUnreadable { path: WirePath, detail: String },
+    /// The last write of the state file failed; the file still holds what
+    /// was written before it. Gone once a later write succeeds.
+    StateNotWritten { path: WirePath, detail: String },
     #[serde(other)]
     Unknown,
 }

@@ -54,7 +54,7 @@ pub enum Source {
 
 impl Source {
     /// Position in the order of application; higher is stronger.
-    pub fn rank(self) -> u32 {
+    pub(crate) fn rank(self) -> u32 {
         match self {
             Source::Default => 0,
             Source::Platform => 1,
@@ -134,7 +134,7 @@ impl Loaded {
     /// A problem that makes the person's file unusable as a whole, rather
     /// than a row of it. While there is one, the last text that had none
     /// stays bound (S7).
-    pub fn unreadable(&self) -> Option<&Problem> {
+    pub(crate) fn unreadable(&self) -> Option<&Problem> {
         self.problems.iter().find(|problem| {
             problem.file == USER_FILE
                 && matches!(problem.kind, ProblemKind::Syntax { .. } | ProblemKind::NotAnObject)

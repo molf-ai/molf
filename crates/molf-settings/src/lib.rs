@@ -18,7 +18,7 @@
 //! config means one missing comma resets the font, the theme and the keys at
 //! once. Here the last valid configuration stays until the file parses again.
 
-pub mod atomic;
+mod atomic;
 pub mod daemon;
 pub mod document;
 mod edit;

@@ -59,18 +59,21 @@
 //! interrupted turn. `PermissionRequest` and `Interrupt` are in its schema and
 //! sources but were not seen firing: `codex exec` never asks.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
 
 use crate::{
     Signal,
-    adapter::{Adapter, Launch, prompt, text},
+    adapter::{Injection, prompt, text, utf8},
     quote::{sh, toml_basic},
     version::Version,
 };
 
-pub(crate) struct Codex;
+/// The release line the mechanism was established on. Older builds have hooks
+/// too, but when flags-layer hooks and the review dialog arrived was not
+/// traced, and an untested claim of support is what DM15 forbids.
+pub(crate) const MINIMUM: Version = Version([0, 155, 0]);
 
 /// Seconds before Codex gives up on a hook. Generous next to `molf-hook`'s own
 /// second, because a login shell with a heavy profile starts inside it.
@@ -92,55 +95,37 @@ const EVENTS: &[(&str, bool)] = &[
     ("SessionEnd", false),
 ];
 
-impl Adapter for Codex {
-    fn name(&self) -> &'static str {
-        "codex"
-    }
+pub(crate) fn prepare(hook: &Path) -> std::io::Result<Injection> {
+    Ok(Injection {
+        words: overrides(utf8(hook)?),
+        stand_aside: &[],
+    })
+}
 
-    /// The release line the mechanism was established on. Older builds have
-    /// hooks too, but when flags-layer hooks and the review dialog arrived was
-    /// not traced, and an untested claim of support is what DM15 forbids.
-    fn minimum(&self) -> Version {
-        Version([0, 155, 0])
-    }
-
-    fn prepare(&self, _runtime_dir: &Path, hook: &Path) -> std::io::Result<Launch> {
-        Ok(Launch {
-            inject: overrides(hook),
-            needs_file: None,
-            stand_aside: &[],
-        })
-    }
-
-    fn translate(&self, event: &str, payload: &Value) -> Vec<Signal> {
-        match event {
-            "SessionStart" if text(payload, "source") == "compact" => vec![],
-            "SessionStart" => vec![Signal::Started],
-            "UserPromptSubmit" => prompt(payload).into_iter().chain([Signal::Working]).collect(),
-            "PreToolUse" | "PostToolUse" => vec![Signal::Working],
-            "PermissionRequest" => vec![Signal::Waiting {
-                what: text(payload, "tool_name").to_string(),
-            }],
-            // Root turns only: a spawned sub-agent ends with `SubagentStop`,
-            // which is not subscribed to.
-            "Stop" => vec![Signal::Done],
-            "Interrupt" => vec![Signal::Idle],
-            "SessionEnd" => vec![Signal::Ended],
-            _ => vec![],
-        }
-    }
-
-    fn files(&self, _runtime_dir: &Path) -> Vec<PathBuf> {
-        vec![]
+pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
+    match event {
+        "SessionStart" if text(payload, "source") == "compact" => vec![],
+        "SessionStart" => vec![Signal::Started],
+        "UserPromptSubmit" => prompt(payload).into_iter().chain([Signal::Working]).collect(),
+        "PreToolUse" | "PostToolUse" => vec![Signal::Working],
+        "PermissionRequest" => vec![Signal::Waiting {
+            what: text(payload, "tool_name").to_string(),
+        }],
+        // Root turns only: a spawned sub-agent ends with `SubagentStop`,
+        // which is not subscribed to.
+        "Stop" => vec![Signal::Done],
+        "Interrupt" => vec![Signal::Idle],
+        "SessionEnd" => vec![Signal::Ended],
+        _ => vec![],
     }
 }
 
 /// The `-c` pairs, one per event.
-fn overrides(hook: &Path) -> Vec<String> {
+fn overrides(hook: &str) -> Vec<String> {
     EVENTS
         .iter()
         .flat_map(|&(event, wants_payload)| {
-            let mut command = format!("{} codex {event}", sh(&hook.to_string_lossy()));
+            let mut command = format!("{} codex {event}", sh(hook));
             if !wants_payload {
                 command.push_str(" -");
             }
@@ -164,7 +149,7 @@ mod tests {
 
     #[test]
     fn a_plain_path_reads_plainly() {
-        let words = overrides(Path::new("/run/user/1000/molf/molf-hook"));
+        let words = overrides("/run/user/1000/molf/molf-hook");
         assert_eq!(words[0], "-c");
         assert_eq!(
             words[1],
@@ -177,7 +162,7 @@ mod tests {
 
     #[test]
     fn a_hard_path_is_quoted_for_the_shell_and_then_for_toml() {
-        let words = overrides(Path::new("/opt/my apps/it's \"molf\"/molf-hook"));
+        let words = overrides("/opt/my apps/it's \"molf\"/molf-hook");
         let stop = words.iter().find(|word| word.starts_with("hooks.Stop=")).unwrap();
         // Shell: '/opt/my apps/it'\''s "molf"/molf-hook' — then TOML escapes
         // the backslash and the double quotes of that.
@@ -189,7 +174,7 @@ mod tests {
 
     #[test]
     fn exit_events_stay_under_the_clamp() {
-        let words = overrides(Path::new("/x/molf-hook"));
+        let words = overrides("/x/molf-hook");
         for event in ["SessionEnd", "Interrupt"] {
             let word = words
                 .iter()
@@ -201,7 +186,6 @@ mod tests {
 
     #[test]
     fn states_that_have_no_event_are_not_invented() {
-        let codex = Codex;
         for event in [
             "SubagentStop",
             "PreCompact",
@@ -210,10 +194,10 @@ mod tests {
             "Notification",
             "",
         ] {
-            assert_eq!(codex.translate(event, &Value::Null), vec![], "{event}");
+            assert_eq!(translate(event, &Value::Null), vec![], "{event}");
         }
         assert_eq!(
-            codex.translate("SessionStart", &serde_json::json!({ "source": "compact" })),
+            translate("SessionStart", &serde_json::json!({ "source": "compact" })),
             vec![]
         );
     }

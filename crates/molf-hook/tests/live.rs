@@ -137,7 +137,7 @@ impl Live {
             };
             println!(
                 "session {} incarnation {} agent {} run {} -> {shown}",
-                event.session, event.incarnation, event.agent, event.run
+                event.session, event.incarnation, event.agent.name(), event.run
             );
         }
         println!("--- listener: {:?}", self.handle.stats());
@@ -152,7 +152,7 @@ impl Live {
         assert!(
             events
                 .iter()
-                .all(|event| (event.session, event.incarnation, event.agent.as_str()) == (7, 2, agent))
+                .all(|event| (event.session, event.incarnation, event.agent.name()) == (7, 2, agent))
         );
         let run = &events.first().expect("no hook fired at all").run;
         assert!(events.iter().all(|event| &event.run == run), "one launch, one run id");

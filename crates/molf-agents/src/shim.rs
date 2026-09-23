@@ -8,8 +8,6 @@
 //! can read it. The same template serves every adapter; an adapter only says
 //! which words to add and when to stand aside.
 
-use std::path::Path;
-
 use crate::quote::sh;
 
 pub struct Shim<'a> {
@@ -19,7 +17,7 @@ pub struct Shim<'a> {
     pub inject: &'a [String],
     /// A file the injected words point at. If it is gone — a wiped runtime
     /// directory — the CLI would fail on it, so the shim runs it bare instead.
-    pub needs_file: Option<&'a Path>,
+    pub needs_file: Option<&'a str>,
     /// Flags of the user's that the injected words would fight with, each
     /// matched as `flag` and `flag=…`. The user's wish wins: the shim adds
     /// nothing and the session falls back to presence.
@@ -30,7 +28,7 @@ pub fn script(shim: &Shim) -> String {
     let name = sh(shim.name);
     let inject = shim.inject.iter().map(|word| sh(word)).collect::<Vec<_>>().join(" ");
     let needs_file = match shim.needs_file {
-        Some(path) => format!("[ -r {} ] || attach=0\n", sh(&path.to_string_lossy())),
+        Some(path) => format!("[ -r {} ] || attach=0\n", sh(path)),
         None => String::new(),
     };
     let stand_aside = if shim.stand_aside.is_empty() {
@@ -162,7 +160,7 @@ mod tests {
         let text = script(&Shim {
             name: "claude",
             inject: &inject,
-            needs_file: Some(Path::new("/run/my dir/it's.json")),
+            needs_file: Some("/run/my dir/it's.json"),
             stand_aside: &["--settings"],
         });
         assert!(

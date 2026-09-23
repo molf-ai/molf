@@ -42,7 +42,7 @@ use std::{
 
 use serde_json::Value;
 
-use crate::{HookEvent, adapter};
+use crate::{Agent, HookEvent};
 
 /// `molf-hook` is done within a second. A connection older than this is not a
 /// hook that is slow, it is something that will never finish.
@@ -297,16 +297,16 @@ fn parse(line: &[u8]) -> Option<Vec<HookEvent>> {
     let run = value.get("run")?.as_str()?;
     let payload = value.get("payload").unwrap_or(&Value::Null);
 
-    let Some(adapter) = adapter::by_name(agent) else {
+    let Some(agent) = Agent::from_name(agent) else {
         return Some(Vec::new());
     };
-    let events = adapter.translate(event, payload).into_iter();
+    let events = agent.translate(event, payload).into_iter();
     Some(
         events
             .map(|signal| HookEvent {
                 session,
                 incarnation,
-                agent: agent.to_string(),
+                agent,
                 run: run.to_string(),
                 signal,
             })
@@ -328,7 +328,7 @@ mod tests {
             Some(vec![HookEvent {
                 session: 7,
                 incarnation: 2,
-                agent: "claude".into(),
+                agent: Agent::Claude,
                 run: "41-9".into(),
                 signal: Signal::Done
             }])

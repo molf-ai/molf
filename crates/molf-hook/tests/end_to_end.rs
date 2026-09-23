@@ -33,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use molf_agents::{HookEvent, ListenerHandle, Signal};
+use molf_agents::{Agent, HookEvent, ListenerHandle, Signal};
 use serde_json::Value;
 
 const HOOK: &str = env!("CARGO_BIN_EXE_molf-hook");
@@ -262,11 +262,11 @@ fn fixture(name: &str) -> Vec<(String, Value)> {
         .collect()
 }
 
-fn addressed(agent: &str, run: &str, signal: Signal) -> HookEvent {
+fn addressed(agent: Agent, run: &str, signal: Signal) -> HookEvent {
     HookEvent {
         session: 7,
         incarnation: 2,
-        agent: agent.into(),
+        agent,
         run: run.into(),
         signal,
     }
@@ -292,7 +292,7 @@ fn a_claude_code_turn_arrives_as_signals_in_order() {
     ];
     let expected: Vec<HookEvent> = expected
         .into_iter()
-        .map(|signal| addressed("claude", &launch.run, signal))
+        .map(|signal| addressed(Agent::Claude, &launch.run, signal))
         .collect();
     assert_eq!(bench.signals(expected.len()), expected);
     // `SubagentStop` was in the turn and is not subscribed to: no hook ran, so
@@ -320,7 +320,7 @@ fn a_codex_turn_arrives_as_signals_in_order() {
     ];
     let expected: Vec<HookEvent> = expected
         .into_iter()
-        .map(|signal| addressed("codex", &launch.run, signal))
+        .map(|signal| addressed(Agent::Codex, &launch.run, signal))
         .collect();
     assert_eq!(bench.signals(expected.len()), expected);
     assert_eq!((bench.handle.stats().ignored, bench.handle.stats().malformed), (0, 0));
@@ -342,8 +342,8 @@ fn a_late_hook_of_an_old_run_still_says_which_run_it_was() {
     assert_eq!(
         seen,
         [
-            addressed("claude", &new.run, Signal::Started),
-            addressed("claude", &old.run, Signal::Done)
+            addressed(Agent::Claude, &new.run, Signal::Started),
+            addressed(Agent::Claude, &old.run, Signal::Done)
         ]
     );
     assert_eq!(molf_agents::run_pid(&old.run).map(|pid| pid > 1), Some(true));
@@ -480,7 +480,7 @@ fn an_agent_that_never_closes_stdin_still_gets_its_event_through() {
         started.elapsed()
     );
     // That the turn ended is known from the event's name alone.
-    assert_eq!(bench.signals(1), [addressed("codex", &launch.run, Signal::Done)]);
+    assert_eq!(bench.signals(1), [addressed(Agent::Codex, &launch.run, Signal::Done)]);
     drop(stdin);
 }
 

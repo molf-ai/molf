@@ -32,6 +32,13 @@ impl Version {
     }
 }
 
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let [major, minor, patch] = self.0;
+        write!(f, "{major}.{minor}.{patch}")
+    }
+}
+
 /// A CLI that hangs on `--version` must not hang the daemon's start with it.
 const VERSION_DEADLINE: Duration = Duration::from_secs(3);
 

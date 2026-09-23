@@ -44,9 +44,6 @@ const CWD_SETTLE: Duration = Duration::from_millis(500);
 /// fallback.
 const PROC_POLL: Duration = Duration::from_secs(2);
 
-/// Process names that mean "an agent is here" when no hook has said so yet.
-const AGENT_PROCESSES: &[&str] = &["claude", "codex"];
-
 /// Names of shells, for "a shell is in the foreground" (T14): only then does
 /// the kernel's idea of the folder mean the person's `cd` and not a build
 /// tool's.
@@ -782,12 +779,13 @@ impl Hub {
     /// never say "waiting" or "done": without a hook the state is `unknown`,
     /// and that is what is shown (S8).
     fn presence(&self, entry: &Arc<Entry>, comm: &str) {
-        let known = AGENT_PROCESSES.iter().find(|name| **name == comm);
+        // An adapter's CLI name is also its process name: the shim `exec`s it.
+        let known = molf_agents::Agent::from_name(comm);
         let changed = {
             let mut meta = entry.meta.lock().unwrap();
             match (known, meta.agent.as_ref()) {
-                (Some(name), None) => {
-                    meta.agent = Some(AgentInfo { name: name.to_string(), state: AgentState::Unknown, what: None, seen: true });
+                (Some(agent), None) => {
+                    meta.agent = Some(AgentInfo { name: agent.name().to_string(), state: AgentState::Unknown, what: None, seen: true });
                     true
                 }
                 // Known only by its process, and the process is gone.
@@ -848,8 +846,8 @@ impl Hub {
             let before_run = meta.agent_run.clone();
             let before = meta.agent.clone();
             let before_name = meta.prompt_name.clone();
-            let mut agent = before.clone().filter(|a| a.name == event.agent).unwrap_or(AgentInfo {
-                name: event.agent.clone(),
+            let mut agent = before.clone().filter(|a| a.name == event.agent.name()).unwrap_or(AgentInfo {
+                name: event.agent.name().to_string(),
                 state: AgentState::Present,
                 what: None,
                 seen: true,
@@ -930,7 +928,7 @@ impl Hub {
                     let hub = Arc::downgrade(self);
                     let ended = molf_agents::HookEvent {
                         session: event.session, incarnation: event.incarnation,
-                        agent: event.agent.clone(), run: event.run.clone(), signal: Signal::Ended,
+                        agent: event.agent, run: event.run.clone(), signal: Signal::Ended,
                     };
                     match crate::process_watch::watch(pid, move || {
                         if let Some(hub) = hub.upgrade() { hub.agent_event(ended); }

@@ -44,7 +44,7 @@ use std::{
 
 pub use listen::{ListenerHandle, ListenerStats, listen};
 
-use adapter::Adapter;
+pub use adapter::Agent;
 use version::Version;
 
 /// What an agent's hook said, in molf's terms.
@@ -79,8 +79,7 @@ pub enum Signal {
 pub struct HookEvent {
     pub session: u64,
     pub incarnation: u32,
-    /// `"claude"` or `"codex"`.
-    pub agent: String,
+    pub agent: Agent,
     /// The launch this event belongs to, as made up by the shim. Opaque except
     /// for [`run_pid`].
     pub run: String,
@@ -92,14 +91,6 @@ pub struct HookEvent {
 /// that died without saying `Ended`.
 pub fn run_pid(run: &str) -> Option<u32> {
     run.split('-').next()?.parse().ok()
-}
-
-/// One CLI event into signals, by the named adapter's rules. [`listen`] does
-/// this for every line; it is public for the daemon's own tests.
-pub fn translate(agent: &str, event: &str, payload: &serde_json::Value) -> Vec<Signal> {
-    adapter::by_name(agent)
-        .map(|adapter| adapter.translate(event, payload))
-        .unwrap_or_default()
 }
 
 pub struct Installed {
@@ -169,9 +160,9 @@ pub fn install_with_path(shim_dir: &Path, runtime_dir: &Path, hook_bin: &Path, p
     // `--version` of a node-based CLI is not instant, and the daemon is
     // starting: ask both at once.
     let detected: Vec<Detected> = std::thread::scope(|scope| {
-        let asking: Vec<_> = adapter::ALL
+        let asking: Vec<_> = Agent::ALL
             .iter()
-            .map(|adapter| scope.spawn(|| detect(*adapter, shim_dir, path)))
+            .map(|agent| scope.spawn(|| detect(*agent, shim_dir, path)))
             .collect();
         asking
             .into_iter()
@@ -180,41 +171,39 @@ pub fn install_with_path(shim_dir: &Path, runtime_dir: &Path, hook_bin: &Path, p
     });
 
     let mut adapters = Vec::new();
-    for (adapter, detected) in adapter::ALL.iter().zip(detected) {
+    for (agent, detected) in Agent::ALL.into_iter().zip(detected) {
         let (version, note) = match detected {
             Detected::NotFound => (None, Some(AdapterNote::NotFound)),
             Detected::Unreadable => (None, Some(AdapterNote::VersionUnreadable)),
-            Detected::Version(version, shown) if version < adapter.minimum() => {
-                let [major, minor, patch] = adapter.minimum().0;
-                (
-                    Some(shown),
-                    Some(AdapterNote::TooOld {
-                        minimum: format!("{major}.{minor}.{patch}"),
-                    }),
-                )
-            }
+            Detected::Version(version, shown) if version < agent.minimum() => (
+                Some(shown),
+                Some(AdapterNote::TooOld {
+                    minimum: agent.minimum().to_string(),
+                }),
+            ),
             Detected::Version(_, shown) => (Some(shown), None),
         };
         let supported = matches!(note, None | Some(AdapterNote::NotFound));
-        let shim_path = shim_dir.join(adapter.name());
+        let shim_path = shim_dir.join(agent.name());
         if supported {
-            let launch = adapter.prepare(runtime_dir, &hook)?;
+            let injection = agent.prepare(runtime_dir, &hook)?;
+            let needs_file = agent.file(runtime_dir);
             let script = shim::script(&shim::Shim {
-                name: adapter.name(),
-                inject: &launch.inject,
-                needs_file: launch.needs_file.as_deref(),
-                stand_aside: launch.stand_aside,
+                name: agent.name(),
+                inject: &injection.words,
+                needs_file: needs_file.as_deref().map(adapter::utf8).transpose()?,
+                stand_aside: injection.stand_aside,
             });
             files::write_if_changed(&shim_path, script.as_bytes(), 0o755)?;
         } else {
-            remove(*adapter, &shim_path, runtime_dir)?;
+            remove(agent, &shim_path, runtime_dir)?;
         }
         let note = match note {
-            None if adapter.name() == "codex" => Some(AdapterNote::NeedsReviewInCli),
+            None if agent == Agent::Codex => Some(AdapterNote::NeedsReviewInCli),
             note => note,
         };
         adapters.push(AdapterInfo {
-            name: adapter.name(),
+            name: agent.name(),
             version,
             supported,
             note,
@@ -230,18 +219,15 @@ pub fn install_with_path(shim_dir: &Path, runtime_dir: &Path, hook_bin: &Path, p
 /// they hold their hooks in argv and keep reporting to the socket while it
 /// lives.
 pub fn uninstall(shim_dir: &Path, runtime_dir: &Path) -> io::Result<()> {
-    for adapter in adapter::ALL {
-        remove(adapter, &shim_dir.join(adapter.name()), runtime_dir)?;
+    for agent in Agent::ALL {
+        remove(agent, &shim_dir.join(agent.name()), runtime_dir)?;
     }
     files::remove_if_present(&runtime_dir.join(HOOK_LINK))
 }
 
-fn remove(adapter: &dyn Adapter, shim_path: &Path, runtime_dir: &Path) -> io::Result<()> {
+fn remove(agent: Agent, shim_path: &Path, runtime_dir: &Path) -> io::Result<()> {
     files::remove_if_present(shim_path)?;
-    adapter
-        .files(runtime_dir)
-        .iter()
-        .try_for_each(|file| files::remove_if_present(file))
+    agent.file(runtime_dir).map_or(Ok(()), |file| files::remove_if_present(&file))
 }
 
 enum Detected {
@@ -250,8 +236,8 @@ enum Detected {
     Version(Version, String),
 }
 
-fn detect(adapter: &dyn Adapter, shim_dir: &Path, path: &OsStr) -> Detected {
-    let Some(real) = find_real(adapter.name(), shim_dir, path) else {
+fn detect(agent: Agent, shim_dir: &Path, path: &OsStr) -> Detected {
+    let Some(real) = find_real(agent.name(), shim_dir, path) else {
         return Detected::NotFound;
     };
     match version::ask(&real).as_deref().and_then(Version::find) {
@@ -285,10 +271,5 @@ mod tests {
         assert_eq!(run_pid("4711-"), Some(4711));
         assert_eq!(run_pid(""), None);
         assert_eq!(run_pid("x-1"), None);
-    }
-
-    #[test]
-    fn an_unknown_agent_says_nothing() {
-        assert_eq!(translate("aider", "Stop", &serde_json::Value::Null), vec![]);
     }
 }

@@ -8,12 +8,12 @@
 //! the real path — shim, `molf-hook`, the daemon's hook socket. The test
 //! opens each beat of its turn with a gate file.
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use live::{
     SOON,
     app::{App, Options},
-    holds, wait_until,
+    centre, holds, poll, role, wait_until,
 };
 use molf_proto::{AgentState, SessionId, SessionInfo};
 
@@ -33,6 +33,27 @@ fn agent() {
         with_agent(&app, session).filter(|s| s.name == "fix the tests" && state(s) == Some(AgentState::Working))
     });
     assert!(app.notifications().is_empty(), "nothing to tell yet: {:?}", app.notifications());
+
+    // Stopping a session with a living agent asks first, and "no" leaves it
+    // be (S2). The question's buttons are named as they read.
+    // With the mouse, as a hand does it: the cross shows only while the
+    // pointer is over the row, and the first click may land before the frame
+    // that shows it — so the click is repeated until the question is up.
+    let stop = format!("{} {}", live::named(role::LIST_ITEM, &working.name), live::named(role::BUTTON, "Stop"));
+    let (x, y) = centre(app.locate(1, &stop));
+    let cancel = live::named(role::BUTTON, "Cancel");
+    wait_until("the question after a click on the row's Stop", SOON, || {
+        app.x.move_to(x, y);
+        app.x.click(1, 1);
+        poll(Duration::from_millis(500), || (!app.all(&cancel).is_empty()).then_some(()))
+    });
+    let stops = app.all(&live::named(role::BUTTON, "Stop"));
+    assert_eq!(stops.len(), 2, "the row's Stop and the question's. The tree:\n{}", app.dump());
+    let (x, y) = centre(app.locate(1, &cancel));
+    app.x.move_to(x, y);
+    app.x.click(1, 1);
+    wait_until("the question gone", SOON, || app.all(&cancel).is_empty().then_some(()));
+    holds("the session kept", Duration::from_millis(300), || with_agent(&app, session).is_some());
 
     // Out of sight: another tab in front. The agent then asks for something.
     app.key("ctrl+shift+t");

@@ -96,6 +96,8 @@ pub mod role {
     pub const BUTTON: &str = "button";
     /// `Role::ListItem`: a row of the session list.
     pub const LIST_ITEM: &str = "list_item";
+    /// `Role::Label`: AT-SPI's label, xa11y's static text.
+    pub const LABEL: &str = "static_text";
 }
 
 /// `button[name='Split right']`: a role and the label `control(role, label)`

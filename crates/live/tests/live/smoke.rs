@@ -24,19 +24,12 @@ fn smoke() {
     assert_ne!(procs::parent_of(daemon), Some(app.pid()), "the daemon is not the window's child");
     assert!(app.dirs.socket().exists(), "the socket is in the test's runtime directory");
 
-    // Input to output, through the daemon.
-    //
-    // TODO(lead): the window's own copy of the screen is not readable here.
-    // The terminal publishes it as `aria_value`, and AccessKit's AT-SPI
-    // adapter exposes a string value only as the name of a `Label`; a
-    // `Terminal` shows text only through text-run children (GPUI's
-    // `a11y_synthetic_children`). So a screen reader on Linux cannot read the
-    // terminal either — a product bug, reported, not fixed in this slice.
-    // Once the terminal has text runs, assert here that
-    // `app.all(role::TERMINAL)[0].data().value` contains `line`.
+    // Input to output, through the daemon, and into the window's own copy of
+    // the screen as a screen reader reads it.
     let line = format!("s-{}", nonce());
     app.command(&format!("echo {line}"));
     let first = app.wait_output(&line, SOON);
+    app.wait_terminal_line(&line);
 
     // What the accessibility tree names: the window, a tab per session named
     // as the session is, the terminal.
@@ -44,9 +37,10 @@ fn smoke() {
     app.one(&live::named(role::TERMINAL, "Terminal"));
     let name = app.sessions().unwrap().into_iter().find(|s| s.id == first).unwrap().name;
     app.one(&live::named(role::TAB, &name));
-    // TODO(lead, after the GUI merge): assert the accessible names of the
-    // list's `+`, Stop and Bring here, and of the dialog buttons. On this
-    // base they are unnamed `button` nodes — see the tree in any evidence.
+    // The list's buttons are named as they read; the question's buttons are
+    // the agent test's, where a question is asked.
+    app.one(&live::named(role::BUTTON, "New terminal"));
+    app.one(&format!("{} {}", live::named(role::LIST_ITEM, &name), live::named(role::BUTTON, "Stop")));
 
     // Split right, then a new tab in the new group: three terminals in two
     // groups beside the list.
@@ -93,6 +87,9 @@ fn smoke() {
     let session = app.observer().session(molf_proto::SessionId(in_tmp.0)).unwrap();
     assert_eq!(session.cwd.as_path(), std::path::Path::new("/tmp"));
     assert_eq!(app.windows_processes(), vec![app.pid()], "one window process");
+    // Window 1's list offers to bring the session of window 2 here.
+    let there = app.sessions().unwrap().into_iter().find(|s| s.id.0 == in_tmp.0).unwrap().name;
+    app.wait_for(&format!("{} {}", live::named(role::LIST_ITEM, &there), live::named(role::BUTTON, "Bring here")), SOON);
 
     // Quit closes the windows and leaves the daemon with every session.
     app.key("ctrl+shift+q");

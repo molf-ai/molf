@@ -437,6 +437,19 @@ impl App {
         self.x.button_up(1);
     }
 
+    /// Waits for a line that is exactly `line` in the text some terminal
+    /// shows the accessibility bus: the window's own copy of a screen, read
+    /// the way a screen reader reads it.
+    pub fn wait_terminal_line(&self, line: &str) {
+        wait_until(&format!("the line {line:?} in a terminal's accessible text"), SOON, || {
+            self.all(role::TERMINAL)
+                .iter()
+                .filter_map(|terminal| terminal.data().value.clone())
+                .any(|text| text.lines().any(|l| l.trim() == line))
+                .then_some(())
+        });
+    }
+
     /// The names of the elements a selector matches now.
     pub fn names(&self, selector: &str) -> Vec<String> {
         self.all(selector).iter().filter_map(|e| e.data().name.clone()).collect()

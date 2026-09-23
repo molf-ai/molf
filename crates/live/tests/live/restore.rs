@@ -49,8 +49,7 @@ fn restore() {
     assert_eq!(app.layout_since(written), layout);
     assert!(procs::alive(sleeper), "the sleep outlives the new window");
     app.wait_screen(marked, "the mark still on the screen", |s| s.contains(&mark));
-    // TODO(lead): also read the mark in the window's own copy, once the
-    // terminal's text reaches AT-SPI (see the note in `smoke`).
+    app.wait_terminal_line(&mark);
 
     // The daemon crashes with the window. A new window starts a new daemon,
     // which brings the sessions back as clean shells in the same folders,
@@ -78,8 +77,8 @@ fn restore() {
         assert!(session.history_lost, "{} says its history is gone", session.name);
     }
     assert_eq!(app.layout_since(written), layout);
-    // TODO(lead): the "history lost" line is a plain text element, not in
-    // the accessibility tree; `history_lost` above is what the window reads.
+    // And the window says so, where a person — or a screen reader — reads it.
+    app.wait_for(&live::named(live::role::LABEL, "Earlier output was lost when the daemon restarted."), SOON);
     let restored = app.x.geometry(app.main_window()).unwrap();
     assert_eq!(restored, geometry, "the window where it was");
 

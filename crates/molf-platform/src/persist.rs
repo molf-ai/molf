@@ -122,8 +122,11 @@ fn set_aside(path: &Path) -> io::Result<PathBuf> {
     Ok(kept)
 }
 
+/// A document on its way to the disk: its bytes, or what makes them.
+type Document = Box<dyn FnOnce() -> Result<Vec<u8>, String> + Send>;
+
 enum Job {
-    Save(Vec<u8>),
+    Save(Document),
     Flush(Sender<()>),
 }
 
@@ -148,7 +151,10 @@ impl Errors {
     }
 }
 
-/// What the owner pays per change: a serialisation and a channel send.
+/// What the owner pays per change: a serialisation and a channel send — or,
+/// with [`Writer::save_owned`], only the send: the document is serialised on
+/// the writer's thread, and a document replaced before it is written is never
+/// serialised at all.
 pub struct Writer {
     sender: Sender<Job>,
     errors: Arc<Errors>,
@@ -173,11 +179,18 @@ impl Writer {
         thread::Builder::new()
             .name("state-writer".into())
             .spawn(move || {
-                let mut pending: Option<Vec<u8>> = None;
+                let mut pending: Option<Document> = None;
                 let mut first_deferred: Option<Instant> = None;
                 let mut written_once = false;
                 let mut last_written: Option<Vec<u8>> = None;
-                let mut write = |bytes: Vec<u8>| {
+                let mut write = |document: Document| {
+                    let bytes = match document() {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            written.set(Some(error));
+                            return;
+                        }
+                    };
                     if last_written.as_deref() == Some(&bytes[..]) {
                         return;
                     }
@@ -202,14 +215,14 @@ impl Writer {
                         _ => Duration::from_secs(3600),
                     };
                     match receiver.recv_timeout(timeout) {
-                        Ok(Job::Save(bytes)) => {
+                        Ok(Job::Save(document)) => {
                             if !written_once {
                                 written_once = true;
-                                write(bytes);
+                                write(document);
                                 continue;
                             }
                             first_deferred.get_or_insert_with(Instant::now);
-                            pending = Some(bytes);
+                            pending = Some(document);
                         }
                         Ok(Job::Flush(done)) => {
                             if let Some(bytes) = pending.take() {
@@ -240,10 +253,17 @@ impl Writer {
     pub fn save<T: Serialize>(&self, document: &T) {
         match serde_json::to_vec_pretty(document) {
             Ok(bytes) => {
-                let _ = self.sender.send(Job::Save(bytes));
+                let _ = self.sender.send(Job::Save(Box::new(move || Ok(bytes))));
             }
             Err(error) => self.errors.set(Some(error.to_string())),
         }
+    }
+
+    /// The same, for an owner whose thread must not serialise (the window's,
+    /// A5): the document moves to the writer's thread and is turned into
+    /// bytes there, when it is written.
+    pub fn save_owned<T: Serialize + Send + 'static>(&self, document: T) {
+        let _ = self.sender.send(Job::Save(Box::new(move || serde_json::to_vec_pretty(&document).map_err(|e| e.to_string()))));
     }
 
     /// Write whatever is pending, now. For the orderly exit.
@@ -442,6 +462,17 @@ mod tests {
         writer.flush();
         assert_eq!(read(&path).n, 10);
         assert_eq!(*heard.lock().unwrap(), vec![true, false], "one failure, one recovery");
+    }
+
+    #[test]
+    fn an_owned_document_is_written_like_a_borrowed_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let writer = writer(&path);
+        writer.save_owned(Doc { version: 2, n: 1 });
+        writer.save_owned(Doc { version: 2, n: 2 });
+        writer.flush();
+        assert!(holds(&path, 2));
     }
 
     #[test]

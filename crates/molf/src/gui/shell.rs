@@ -100,6 +100,18 @@ enum ConfigFile {
     Keymap,
 }
 
+/// The writer of `windows.json`. A failure is said in the window by `save`,
+/// the next time the layout changes; the log hears of it as it happens, which
+/// is the only place the last write at quit can be heard of at all — no
+/// window is left to say it in.
+fn layout_writer(clearance: persist::Clearance) -> Writer {
+    Writer::reporting(clearance, |error| {
+        if let Some(error) = error {
+            eprintln!("windows.json not written: {error}");
+        }
+    })
+}
+
 /// How often news from the daemon's thread is taken in, at most: forty deltas
 /// of a build scrolling by are one repaint, not forty.
 const BATCH: Duration = Duration::from_millis(4);
@@ -141,7 +153,11 @@ struct Layout {
     model: Workspace,
     /// Made when `windows.json` is first read, not before: an empty layout
     /// written ahead of the saved one would replace it. Stays `None` when the
-    /// file could be neither read nor set aside (ST8).
+    /// file could be neither read nor set aside (ST8) — and for a whole run
+    /// without the daemon's list (`LinkState::NoSessionList`): the file is
+    /// read only against that list, and a run that could not restore it has
+    /// nothing to write but a layout without terminals over the saved one,
+    /// which then waits for a run where the list comes.
     writer: Option<Writer>,
     /// The last write failed and that was said; said again only after one
     /// succeeds and another fails.
@@ -1003,17 +1019,17 @@ impl Shell {
         let path = self.dirs.windows_state_file();
         let saved = match persist::load::<WindowsState>(&path) {
             Loaded::Ok(state, clearance) => {
-                self.layout.writer = Some(Writer::start(clearance));
+                self.layout.writer = Some(layout_writer(clearance));
                 Some(state.layout)
             }
             Loaded::Absent(clearance) => {
-                self.layout.writer = Some(Writer::start(clearance));
+                self.layout.writer = Some(layout_writer(clearance));
                 None
             }
             // Kept aside as evidence and said, and the start is a fresh one:
             // never a silent overwrite.
             Loaded::SetAside { kept_as, reason, clearance } => {
-                self.layout.writer = Some(Writer::start(clearance));
+                self.layout.writer = Some(layout_writer(clearance));
                 self.notice(t!("state-unusable", path = kept_as.display().to_string(), reason = reason), cx);
                 None
             }

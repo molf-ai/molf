@@ -146,7 +146,7 @@ impl Peer {
                     if let Some(found) = pick(&update) {
                         return Some(found);
                     }
-                    self.seen.lock().unwrap().push(update);
+                    self.seen.lock().unwrap().push(*update);
                 }
                 Ok(Event::Closed { .. }) => return None,
                 Err(_) => {}

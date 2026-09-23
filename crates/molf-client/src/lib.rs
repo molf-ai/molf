@@ -35,7 +35,7 @@ pub use connect::{connect, connect_or_start};
 /// What reaches the owner of the connection without having been asked for.
 #[derive(Debug)]
 pub enum Event {
-    Update(Update),
+    Update(Box<Update>),
     /// The connection is over. `intended` means the daemon said it was
     /// stopping on purpose — and then a new one must not be started (PR16).
     Closed { intended: bool },
@@ -219,7 +219,7 @@ impl Thread {
                         if matches!(update, Update::ShuttingDown) {
                             intended = true;
                         }
-                        sink(Event::Update(update));
+                        sink(Event::Update(Box::new(update)));
                     }
                     Ok(Recv::Message(_)) => {}
                     Ok(Recv::Idle) => break,

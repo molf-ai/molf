@@ -130,7 +130,7 @@ impl Backend for Daemon {
                         Box::new(move |event| {
                             let _order = reader_gate.lock().unwrap();
                             let _ = events.unbounded_send(match event {
-                                Event::Update(update) => LinkEvent::Update(update),
+                                Event::Update(update) => LinkEvent::Update(*update),
                                 Event::Closed { intended } => LinkEvent::Closed { intended },
                             });
                         }),

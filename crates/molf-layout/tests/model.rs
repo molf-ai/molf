@@ -297,12 +297,12 @@ fn moving_to_a_pane_that_is_not_there_splits() {
     let w = first_window(&ws);
     ws.move_to_pane(w, Side::Right).unwrap();
     ws.check().unwrap();
-    assert_eq!(ws.windows()[0].groups().len(), 2);
+    assert_eq!(ws.windows()[0].groups().count(), 2);
     assert_eq!(ws.selected_tab(w), Some(tabs[1]));
     // Now there is a neighbour to the left: the tab goes back into it.
     ws.move_to_pane(w, Side::Left).unwrap();
     ws.check().unwrap();
-    assert_eq!(ws.windows()[0].groups().len(), 1);
+    assert_eq!(ws.windows()[0].groups().count(), 1);
 }
 
 /// `DetachTab` in a window of one tab takes it back where it came from (W11).
@@ -479,7 +479,7 @@ impl Rng {
 }
 
 fn random_place(ws: &Workspace, rng: &mut Rng) -> Place {
-    let groups: Vec<_> = ws.windows().iter().flat_map(|w| w.groups().into_iter().map(|g| g.id)).collect();
+    let groups: Vec<_> = ws.windows().iter().flat_map(|w| w.groups().map(|g| g.id)).collect();
     let windows: Vec<_> = ws.windows().iter().map(|w| w.id).collect();
     let group = rng.pick(&groups).expect("a window has a group");
     match rng.below(4) {

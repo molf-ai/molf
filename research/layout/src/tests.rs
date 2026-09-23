@@ -112,7 +112,7 @@ fn the_keyboard_splits_walks_and_moves(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "ctrl-shift-d");
     cx.simulate_keystrokes(window, "ctrl-shift-e");
     let ws = model(cx);
-    assert_eq!(ws.windows()[0].groups().len(), 3);
+    assert_eq!(ws.windows()[0].groups().count(), 3);
     let bottom_right = ws.windows()[0].active_group();
 
     cx.simulate_keystrokes(window, "ctrl-shift-left");
@@ -170,7 +170,7 @@ fn escape_cancels_a_drag(cx: &mut TestAppContext) {
     vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
     let after = model(cx);
-    assert_eq!(after.windows()[0].groups().len(), 1, "nothing moved");
+    assert_eq!(after.windows()[0].groups().count(), 1, "nothing moved");
     assert!(cx.update(|cx| shell::shell(cx).read(cx).drag.is_none()));
 }
 

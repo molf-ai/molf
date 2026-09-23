@@ -64,7 +64,7 @@ fn body_selector(ws: &molf_layout::Workspace, window: usize) -> &'static str {
 
 /// Groups that show terminals: the session list's own group is not counted.
 fn terminal_groups(ws: &molf_layout::Workspace, window: usize) -> usize {
-    ws.windows()[window].groups().iter().filter(|g| !g.only_list()).count()
+    ws.windows()[window].groups().filter(|g| !g.only_list()).count()
 }
 
 fn terminal_tabs(ws: &molf_layout::Workspace, window: usize) -> usize {
@@ -256,7 +256,7 @@ fn a_border_follows_the_pointer(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "ctrl-shift-alt-right");
     let ws = model(cx);
     let mut vcx = VisualTestContext::from_window(window, cx);
-    let groups: Vec<_> = ws.windows()[0].groups().iter().map(|g| g.id).collect();
+    let groups: Vec<_> = ws.windows()[0].groups().map(|g| g.id).collect();
     let left = vcx.debug_bounds(leak(format!("body-{}", groups[0].0))).unwrap();
     let right = vcx.debug_bounds(leak(format!("body-{}", groups[1].0))).unwrap();
     let edge = point((left.right() + right.left()) / 2.0, left.center().y);

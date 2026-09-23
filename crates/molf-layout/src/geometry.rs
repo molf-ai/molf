@@ -74,8 +74,8 @@ impl Rect {
         }
     }
 
-    pub fn center(self) -> (f32, f32) {
-        (self.x + self.w / 2.0, self.y + self.h / 2.0)
+    pub fn center(self) -> Point {
+        Point { x: self.x + self.w / 2.0, y: self.y + self.h / 2.0 }
     }
 
     pub fn right(self) -> f32 {
@@ -87,13 +87,16 @@ impl Rect {
     }
 }
 
-pub(crate) trait Distance {
-    fn distance(self, other: Self) -> f32;
+/// A point in the unit square of a window.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
 }
 
-impl Distance for (f32, f32) {
-    fn distance(self, other: Self) -> f32 {
-        ((self.0 - other.0).powi(2) + (self.1 - other.1).powi(2)).sqrt()
+impl Point {
+    pub fn distance(self, other: Point) -> f32 {
+        (self.x - other.x).hypot(self.y - other.y)
     }
 }
 
@@ -134,16 +137,16 @@ const TOUCH: f32 = 1e-4;
 /// pane you see to the right.
 pub(crate) fn neighbour(rects: &[(GroupId, Rect)], from: GroupId, side: Side) -> Option<GroupId> {
     let (_, cur) = *rects.iter().find(|(g, _)| *g == from)?;
-    let (cx, cy) = cur.center();
+    let c = cur.center();
     rects
         .iter()
         .filter(|(g, _)| *g != from)
         .filter_map(|&(g, r)| {
             let (gap, overlap, cross) = match side {
-                Side::Right => (r.x - cur.right(), span(cur.y, cur.bottom(), r.y, r.bottom()), (r.center().1 - cy).abs()),
-                Side::Left => (cur.x - r.right(), span(cur.y, cur.bottom(), r.y, r.bottom()), (r.center().1 - cy).abs()),
-                Side::Down => (r.y - cur.bottom(), span(cur.x, cur.right(), r.x, r.right()), (r.center().0 - cx).abs()),
-                Side::Up => (cur.y - r.bottom(), span(cur.x, cur.right(), r.x, r.right()), (r.center().0 - cx).abs()),
+                Side::Right => (r.x - cur.right(), span(cur.y, cur.bottom(), r.y, r.bottom()), (r.center().y - c.y).abs()),
+                Side::Left => (cur.x - r.right(), span(cur.y, cur.bottom(), r.y, r.bottom()), (r.center().y - c.y).abs()),
+                Side::Down => (r.y - cur.bottom(), span(cur.x, cur.right(), r.x, r.right()), (r.center().x - c.x).abs()),
+                Side::Up => (cur.y - r.bottom(), span(cur.x, cur.right(), r.x, r.right()), (r.center().x - c.x).abs()),
             };
             (gap > -TOUCH).then_some((g, overlap > TOUCH, gap.max(0.0), cross))
         })

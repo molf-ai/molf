@@ -191,11 +191,19 @@ impl Node {
         }
     }
 
-    pub(crate) fn collect_groups<'a>(&'a self, out: &mut Vec<&'a Group>) {
-        match self {
-            Node::Group(g) => out.push(g),
-            Node::Split(s) => s.children.iter().for_each(|c| c.node.collect_groups(out)),
-        }
+    /// Every group of the tree, left to right and top to bottom as drawn.
+    pub(crate) fn groups(&self) -> impl Iterator<Item = &Group> {
+        let mut stack = vec![self];
+        std::iter::from_fn(move || {
+            while let Some(node) = stack.pop() {
+                match node {
+                    Node::Group(g) => return Some(g),
+                    // Reversed onto the stack, so the first child comes off first.
+                    Node::Split(s) => stack.extend(s.children.iter().rev().map(|c| &c.node)),
+                }
+            }
+            None
+        })
     }
 
     pub(crate) fn visit_ids(&self, f: &mut impl FnMut(u64)) {

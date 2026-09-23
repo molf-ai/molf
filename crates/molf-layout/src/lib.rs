@@ -26,9 +26,7 @@ mod tree;
 
 use serde::{Deserialize, Serialize};
 
-use geometry::Distance as _;
-
-pub use geometry::{Axis, Bounds, Rect, Side, Zone, drop_zone};
+pub use geometry::{Axis, Bounds, Point, Rect, Side, Zone, drop_zone};
 pub use tree::{Child, Content, Group, Node, Split, Tab};
 
 macro_rules! id {
@@ -131,14 +129,13 @@ impl Window {
         self.root.group(self.active_group).expect("the active group is in the tree (W2)")
     }
 
-    pub fn groups(&self) -> Vec<&Group> {
-        let mut out = Vec::new();
-        self.root.collect_groups(&mut out);
-        out
+    /// Every group, in the order they are drawn.
+    pub fn groups(&self) -> impl Iterator<Item = &Group> {
+        self.root.groups()
     }
 
     pub fn tabs(&self) -> impl Iterator<Item = &Tab> {
-        self.groups().into_iter().flat_map(|g| g.tabs().iter())
+        self.groups().flat_map(|g| g.tabs().iter())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -420,7 +417,7 @@ impl Workspace {
     fn list_side(&self, window: WindowId) -> Side {
         let w = self.window(window).expect("validated");
         let group = w.list_tab().and_then(|t| w.root.group_of_tab(t));
-        let right = w.rects().into_iter().find(|(g, _)| Some(*g) == group).is_some_and(|(_, r)| r.center().0 > 0.5);
+        let right = w.rects().into_iter().find(|(g, _)| Some(*g) == group).is_some_and(|(_, r)| r.center().x > 0.5);
         if right { Side::Right } else { Side::Left }
     }
 
@@ -811,7 +808,6 @@ impl Workspace {
     /// Take a tab out of the layout. A group left empty leaves the tree.
     fn take(&mut self, tab: TabId) -> Option<Taken> {
         let (window, group) = self.find_tab(tab)?;
-        let rects = self.window(window)?.rects();
         let w = self.window_mut(window).ok()?;
         let g = w.root.group_mut(group)?;
         let taken = g.remove(tab)?;
@@ -826,16 +822,17 @@ impl Workspace {
             // decided by `tidy` once the tab has arrived where it is going.
             return Some(taken);
         }
+        // Where the groups stood before the tree changed: the focus goes by that.
+        let rects = (w.active_group == group).then(|| w.rects());
         w.root.remove_group(group);
         w.root.normalize();
-        if w.active_group == group {
+        if let Some(rects) = rects {
             // The group nearest to the one that went takes the focus: that is
             // the one that grew into its place.
             let gone = rects.iter().find(|(g, _)| *g == group).map(|(_, r)| r.center()).expect("it was there");
-            let groups = w.groups().iter().map(|g| g.id).collect::<Vec<_>>();
             w.active_group = rects
                 .iter()
-                .filter(|(g, _)| groups.contains(g))
+                .filter(|(g, _)| w.root.group(*g).is_some())
                 .min_by(|(_, a), (_, b)| a.center().distance(gone).total_cmp(&b.center().distance(gone)))
                 .map(|(g, _)| *g)
                 .expect("a split has another group");

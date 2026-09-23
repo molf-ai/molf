@@ -195,6 +195,18 @@ mod events {
         assert!(started.elapsed() < Duration::from_secs(5), "waited for the sleep: {:?}", started.elapsed());
     }
 
+    /// Nor does one that left the pty's session and kept the terminal open
+    /// (`setsid`, a daemonising server): the hangup reaches every open file
+    /// of the terminal, not only the processes of its session.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_child_that_left_the_session_does_not_hold_the_exit_back() {
+        let mut probe = Probe::start("setsid sleep 30 & sleep 0.2; exit 7");
+        let started = Instant::now();
+        assert_eq!(probe.wait_exit(), Exit::Code(7));
+        assert!(started.elapsed() < Duration::from_secs(5), "waited for the sleep: {:?}", started.elapsed());
+    }
+
     #[test]
     fn the_foreground_process_is_visible_from_the_kernel() {
         let probe = Probe::start("exec sleep 5");

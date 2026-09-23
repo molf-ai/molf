@@ -10,8 +10,9 @@
 //!
 //! Three threads per session. One reads the pty and feeds the engine; one
 //! writes to the pty from a queue, so that nobody else ever waits for a
-//! program to read (`input`); callers come in on their own threads and meet
-//! the first two at the engine's mutex, held for one operation at a time.
+//! program to read (`input`); one waits for the program to exit and tells the
+//! reader. Callers come in on their own threads and meet the reader at the
+//! engine's mutex, held for one operation at a time.
 
 use std::{
     ffi::OsString,
@@ -36,6 +37,7 @@ pub use ghostty_vt::{Cells, CursorShape, Direction, Frame, Pos, Rgb, Scroll, Scr
 use ghostty_vt::{Hooks, KeyEvent, NOMINAL_CELL_PIXELS, Renderer, SearchAnchor, Term};
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
 use input::{InputQueue, write_queued};
+use molf_platform::wake::{self, Ready, WakeReader, Waker};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(pub u64);
@@ -261,35 +263,64 @@ impl Shared {
     /// free for the system to hand to a stranger.
     fn reap(&self, child: libc::pid_t) -> Exit {
         loop {
-            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-            let rc = unsafe { libc::waitid(libc::P_PID, child as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
-            if rc == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                break;
+            wait_for_exit(child);
+            let mut exit = self.exit.lock().unwrap();
+            if let Some(code) = try_reap(child) {
+                *exit = Some(code);
+                return code;
             }
+            // Still running: the wait above failed rather than saw an exit.
+            // Recording an exit now would call a living program dead, so it
+            // is waited for again, without the lock and not in a tight loop.
+            drop(exit);
+            std::thread::sleep(REAP_RETRY);
         }
-        let mut exit = self.exit.lock().unwrap();
-        // WNOHANG: after the wait above the child is a zombie and this
-        // returns at once; if the wait failed — the child is not ours to
-        // wait for — this must not block with the lock held either.
-        let code = loop {
-            let mut status: libc::c_int = 0;
-            let rc = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
-            if rc == child {
-                break if libc::WIFEXITED(status) {
-                    Exit::Code(libc::WEXITSTATUS(status))
-                } else if libc::WIFSIGNALED(status) {
-                    Exit::Signal(libc::WTERMSIG(status))
-                } else {
-                    Exit::Unknown
-                };
-            }
-            if rc < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            break Exit::Unknown;
-        };
-        *exit = Some(code);
-        code
+    }
+}
+
+/// How long `reap` pauses before waiting again for a child it found running.
+/// Only reached when `waitid` fails without the child having exited.
+const REAP_RETRY: Duration = Duration::from_millis(50);
+
+/// Blocks until the child has exited, leaving it a zombie (`WNOWAIT`) so
+/// that the pid stays the child's until it is reaped. Returns whether that
+/// was seen; a failure other than an interruption is not an exit.
+fn wait_for_exit(child: libc::pid_t) -> bool {
+    loop {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::waitid(libc::P_PID, child as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
+        if rc == 0 {
+            return true;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
+/// The child's exit, if it has exited. WNOHANG: after `wait_for_exit` the
+/// child is a zombie and this returns at once; if that wait failed — the
+/// child is not ours to wait for — this must not block with the lock held
+/// either. `None` is a child still running.
+fn try_reap(child: libc::pid_t) -> Option<Exit> {
+    loop {
+        let mut status: libc::c_int = 0;
+        let rc = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
+        if rc == child {
+            return Some(if libc::WIFEXITED(status) {
+                Exit::Code(libc::WEXITSTATUS(status))
+            } else if libc::WIFSIGNALED(status) {
+                Exit::Signal(libc::WTERMSIG(status))
+            } else {
+                Exit::Unknown
+            });
+        }
+        if rc == 0 {
+            return None;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return Some(Exit::Unknown);
+        }
     }
 }
 
@@ -425,6 +456,7 @@ impl Session {
         // an early return would leave it running with nobody to wait for it.
         let for_writer = master.try_clone()?;
         let for_reader = master.try_clone()?;
+        let exit_heard = wake::pair()?;
         let child = start(id, &launch, slave)?;
         let shared = Arc::new_cyclic(|weak| {
             term.set_hooks(Box::new(EngineHooks(weak.clone())));
@@ -442,7 +474,7 @@ impl Session {
                 silenced: AtomicBool::new(false),
             }
         });
-        spawn_threads(&shared, for_writer, for_reader, child);
+        spawn_threads(&shared, for_writer, for_reader, exit_heard, child);
 
         Ok(Self {
             id,
@@ -909,32 +941,74 @@ fn open_slave(master: &File) -> io::Result<File> {
 
 /// The reader and the writer. Both hold the session's shared part; neither
 /// holds the `Session`, whose drop is what kills the program.
-fn spawn_threads(shared: &Arc<Shared>, writer_master: File, reader_master: File, child: libc::pid_t) {
+fn spawn_threads(
+    shared: &Arc<Shared>,
+    writer_master: File,
+    reader_master: File,
+    (waker, wake_reader): (Waker, WakeReader),
+    child: libc::pid_t,
+) {
     let id = shared.id;
+    let waker = Arc::new(waker);
     let writer = shared.clone();
     std::thread::Builder::new()
         .name(format!("pty-in-{}", id.0))
         .spawn(move || write_queued(&writer.input, writer_master))
         .expect("pty writer thread");
 
+    // The program's exit is heard from the process, not only from the pty:
+    // whatever it left behind holding the terminal — a server that called
+    // `setsid`, a `nohup` job — keeps the pty open for as long as it lives,
+    // and the session ends when its program does (DM10).
+    let exited = waker.clone();
+    std::thread::Builder::new()
+        .name(format!("pty-wait-{}", id.0))
+        .spawn(move || {
+            if wait_for_exit(child) {
+                exited.wake();
+            }
+        })
+        .expect("pty wait thread");
+
     let reader = shared.clone();
     std::thread::Builder::new()
         .name(format!("pty-{}", id.0))
-        .spawn(move || read_until_exit(&reader, reader_master, child))
+        .spawn(move || read_until_exit(&reader, reader_master, child, &waker, wake_reader))
         .expect("pty reader thread");
 }
 
-fn read_until_exit(shared: &Shared, mut master: File, child: libc::pid_t) {
+/// How long the reader goes on after the program's exit, for what it wrote
+/// just before: the kernel moves a pty's output to the master side on a work
+/// queue of its own, so the last bytes may be readable only a moment after
+/// the exit. Without anything else holding the terminal the end of the pty
+/// comes much sooner; this bounds the wait when something does.
+const AFTER_EXIT: Duration = Duration::from_millis(200);
+
+fn read_until_exit(shared: &Shared, mut master: File, child: libc::pid_t, waker: &Waker, mut exited: WakeReader) {
     let mut buf = vec![0u8; 65536];
     let mut mouse = false;
+    let mut deadline: Option<Instant> = None;
     loop {
+        let timeout = deadline.map(|at| at.saturating_duration_since(Instant::now()));
+        match exited.wait(master.as_raw_fd(), waker, timeout) {
+            Ok(Ready::Socket) => {}
+            Ok(Ready::Woken) => {
+                deadline.get_or_insert_with(|| Instant::now() + AFTER_EXIT);
+                continue;
+            }
+            // An interrupted wait reads as a timeout too: only a deadline
+            // that has passed ends the loop.
+            Ok(Ready::Timeout) if deadline.is_some_and(|at| Instant::now() >= at) => break,
+            Ok(Ready::Timeout) => continue,
+            Err(_) => break,
+        }
         let n = match master.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => n,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             // EIO on the master means the slave side is closed: the program
             // exited, and with it — it leads the session — the kernel hung
-            // the terminal up under anything it left behind holding it.
+            // the terminal up under what it left behind in its session.
             Err(_) => break,
         };
         if *TRACE_PTY {

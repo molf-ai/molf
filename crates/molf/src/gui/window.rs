@@ -693,7 +693,8 @@ impl WindowView {
     }
 
     /// The window's own strip above the layout: what is wrong with the
-    /// configuration, and the appearance menu (C3, C12).
+    /// configuration and with the daemon's files, and the appearance menu
+    /// (C3, C12, ST8).
     fn top_bar(&self, shell: &Shell, cx: &App) -> AnyElement {
         use gpui_component::{
             Sizable as _,
@@ -705,6 +706,9 @@ impl WindowView {
             .config_problems()
             .iter()
             .map(|problem| (super::problems::place(problem).into(), super::problems::message(&problem.kind).into()))
+            .chain(shell.daemon_problems().iter().map(|problem| {
+                (super::problems::daemon_place(problem).into(), super::problems::daemon_message(problem).into())
+            }))
             .collect();
         let count = problems.len();
         let muted = theme.muted_foreground;

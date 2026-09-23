@@ -28,7 +28,7 @@ use molf_platform::{
     Dirs,
     persist::{self, Loaded, Versioned, Writer},
 };
-use molf_proto::{Call, CallResult, Encoding, SessionId, SessionInfo, Spawn, Update, WirePath};
+use molf_proto::{Call, CallResult, DaemonProblem, Encoding, SessionId, SessionInfo, Spawn, Update, WirePath};
 use molf_settings::{
     ApplyError, Edit, GuiSettings, Problem, Store,
     gui::{Bell, Mode},
@@ -128,6 +128,9 @@ struct Line {
     /// Calls answered in order with the updates (`Link::request`).
     replies: HashMap<u64, Reply>,
     next_token: u64,
+    /// What is wrong with the daemon's own files, as it last said: the
+    /// whole set each time.
+    problems: Vec<DaemonProblem>,
 }
 
 /// The model of every window and the GPUI windows that draw it.
@@ -252,7 +255,7 @@ impl Shell {
             Shell {
                 dirs,
                 config: Config { settings, keymap, problems: Vec::new(), _watch: None, writing: None, queued: Vec::new() },
-                line: Line { link, state: LinkState::Connecting, replies: HashMap::new(), next_token: 1 },
+                line: Line { link, state: LinkState::Connecting, replies: HashMap::new(), next_token: 1, problems: Vec::new() },
                 layout: Layout { model: Workspace::new(), writer: None, write_failed: false, windows: HashMap::new(), drag: None },
                 table: SessionTable::default(),
                 views: HashMap::new(),
@@ -291,6 +294,10 @@ impl Shell {
 
     pub fn config_problems(&self) -> &[Problem] {
         &self.config.problems
+    }
+
+    pub fn daemon_problems(&self) -> &[DaemonProblem] {
+        &self.line.problems
     }
 
     pub fn model(&self) -> &Workspace {
@@ -1025,6 +1032,8 @@ impl Shell {
 
     fn on_closed(&mut self, intended: bool, cx: &mut Context<Self>) {
         cx.global_mut::<Connection>().set(None);
+        // Said by a daemon that is gone; the next one says its own.
+        self.line.problems.clear();
         for (view, _) in self.views.values() {
             view.update(cx, |view, cx| view.connection_changed(false, cx));
         }
@@ -1120,9 +1129,11 @@ impl Shell {
                 self.line.state = LinkState::Stopped;
                 cx.notify();
             }
-            // Shown by the window's own problems display, which is not built
-            // yet; until then the daemon's log says the same.
-            Update::Problems { .. } => {}
+            // Beside the configuration's problems, with the same badge.
+            Update::Problems { problems } => {
+                self.line.problems = problems;
+                cx.notify();
+            }
             Update::Unknown => {}
         }
     }

@@ -14,6 +14,10 @@ daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
 daemon-stopped = The daemon was stopped. Sessions come back when molf is started again.
 daemon-failed = The daemon could not be started. See { $log }
 daemon-seat-taken = Another molf window is connected to the daemon now. This one no longer follows it; close it and use the other.
+daemon-state-set-aside = The daemon could not read its saved sessions and started without them. The file was set aside, not deleted. { $detail }
+daemon-state-unreadable = The daemon could not read its saved sessions and left the file where it is; nothing is saved until the daemon starts again. { $detail }
+daemon-state-not-written = The daemon could not save its sessions; the file still holds what was saved before. { $detail }
+daemon-problem-unknown = The daemon reports a problem this version of molf does not know.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
 
 error-failed = That did not work.
@@ -157,7 +161,7 @@ config-problems = { $count ->
     [one] { $count } problem
    *[other] { $count } problems
 }
-config-problems-title = Problems in the settings
+config-problems-title = Problems
 config-problem-place = { $file }:{ $line }:{ $column }
 config-problem-file = { $file }
 config-read = The file cannot be read: { $detail }

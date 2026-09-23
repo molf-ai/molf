@@ -356,15 +356,12 @@ impl TerminalView {
     pub fn send_colors(&self, cx: &App) {
         let Some(client) = self.client(cx) else { return };
         let colors = &self.look.colors;
-        client.request_with(
-            Call::SetColors {
+        client.send(Call::SetColors {
             session: self.session,
             fg: colors.foreground,
             bg: colors.background,
             palette: Some(colors.palette),
-            },
-            drop,
-        );
+        });
     }
 
     /// Called by the element with what fits into the panel (T3).
@@ -381,7 +378,7 @@ impl TerminalView {
         let (cols, rows) = self.grid;
         self.info.cols = cols;
         self.info.rows = rows;
-        client.request_with(Call::Resize { session: self.session, cols, rows }, drop);
+        client.send(Call::Resize { session: self.session, cols, rows });
     }
 
     /// Stop taking screens: the tab is hidden (DM8). Its first frame after
@@ -391,7 +388,7 @@ impl TerminalView {
             return;
         }
         if let Some(client) = self.client(cx) {
-            client.request_with(Call::Detach { session: self.session }, drop);
+            client.send(Call::Detach { session: self.session });
         }
         self.attached = false;
     }
@@ -713,7 +710,7 @@ impl TerminalView {
 
     fn scroll_to(&mut self, to: ScrollTo, cx: &mut Context<Self>) {
         if let Some(client) = self.client(cx).filter(|_| self.connected) {
-            client.request_with(Call::Scroll { session: self.session, to }, drop);
+            client.send(Call::Scroll { session: self.session, to });
         }
     }
 
@@ -839,7 +836,7 @@ impl TerminalView {
         if self.search.take().is_some() {
             self.matches = None;
             if let Some(client) = self.client(cx) {
-                client.request_with(Call::SearchClose { session: self.session }, drop);
+                client.send(Call::SearchClose { session: self.session });
             }
             window.focus(&self.focus, cx);
             cx.notify();

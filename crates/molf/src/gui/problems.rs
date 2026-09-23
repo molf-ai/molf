@@ -4,6 +4,7 @@
 //! slots, never a ready-made phrase (L5). The only untranslated text is a
 //! `detail` quoted from a parser or from the system.
 
+use molf_proto::DaemonProblem;
 use molf_settings::{
     ApplyError, Problem, ProblemKind,
     problem::{ArgumentError, ContextError, KeystrokeError},
@@ -100,6 +101,28 @@ fn argument(command: &str, error: &ArgumentError) -> String {
         ArgumentError::NotAChoice { field: Some(field), choices } => {
             t!("keymap-field-not-a-choice", command = command, field = field.as_str(), choices = choices.as_str())
         }
+    }
+}
+
+/// The file a problem of the daemon's is about, as the place column shows
+/// it; nothing for a problem this window does not know.
+pub fn daemon_place(problem: &DaemonProblem) -> String {
+    match problem {
+        DaemonProblem::StateSetAside { kept_as: path, .. }
+        | DaemonProblem::StateUnreadable { path, .. }
+        | DaemonProblem::StateNotWritten { path, .. } => path.display(),
+        DaemonProblem::Unknown => String::new(),
+    }
+}
+
+/// What is wrong with the daemon's state file (ST8), a whole sentence per
+/// kind; `detail` is the system's own words, verbatim.
+pub fn daemon_message(problem: &DaemonProblem) -> String {
+    match problem {
+        DaemonProblem::StateSetAside { detail, .. } => t!("daemon-state-set-aside", detail = detail.as_str()),
+        DaemonProblem::StateUnreadable { detail, .. } => t!("daemon-state-unreadable", detail = detail.as_str()),
+        DaemonProblem::StateNotWritten { detail, .. } => t!("daemon-state-not-written", detail = detail.as_str()),
+        DaemonProblem::Unknown => t!("daemon-problem-unknown"),
     }
 }
 

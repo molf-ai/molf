@@ -738,3 +738,22 @@ fn a_session_stopped_before_its_spawn_is_answered_leaves_no_tab(cx: &mut TestApp
     assert_eq!(terminal_tabs(&model(cx), 0), 1);
     assert_eq!(sessions(cx), vec![1]);
 }
+
+/// The daemon's problems are a whole set each time: a later set replaces the
+/// earlier one, an empty one clears it (ST8).
+#[gpui::test]
+fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
+    let _window = start(cx, 1);
+    let problems = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).daemon_problems().to_vec());
+    let say = |cx: &mut TestAppContext, problems: Vec<molf_proto::DaemonProblem>| {
+        cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(Update::Problems { problems }, cx)));
+    };
+    let path = molf_proto::WirePath::new("/state/daemon/state.json");
+    let not_written = molf_proto::DaemonProblem::StateNotWritten { path, detail: "disk full".into() };
+    say(cx, vec![not_written.clone(), molf_proto::DaemonProblem::Unknown]);
+    assert_eq!(problems(cx).len(), 2);
+    say(cx, vec![not_written.clone()]);
+    assert_eq!(problems(cx), vec![not_written]);
+    say(cx, Vec::new());
+    assert!(problems(cx).is_empty());
+}

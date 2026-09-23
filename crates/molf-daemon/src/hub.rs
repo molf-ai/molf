@@ -394,10 +394,7 @@ impl Hub {
             return Err(CallError::refused(RefusedReason::ShuttingDown));
         }
         let cwd = existing_dir(request.cwd.as_path())?;
-        let colors = request.colors.as_deref().and_then(|c| match c {
-            [fg, bg] => Some((*fg, *bg)),
-            _ => None,
-        });
+        let colors = request.colors;
 
         let entry = {
             let mut state = self.state.lock().unwrap();
@@ -479,10 +476,10 @@ impl Hub {
             meta.named_this_run = false;
             meta.mouse = false;
             meta.title.clear();
-            (meta.incarnation, meta.cols, meta.rows, meta.colors, meta.palette.clone())
+            (meta.incarnation, meta.cols, meta.rows, meta.colors, meta.palette)
         };
 
-        let palette = palette.as_deref().and_then(to_palette);
+        let palette = palette.map(|colors| colors.map(crate::convert::to_rgb));
         let launch = self.launcher.launch(&config, entry.id, incarnation, cwd, program, args, cols, rows, colors, palette);
         let hub = Arc::downgrade(self);
         let id = entry.id;
@@ -493,7 +490,7 @@ impl Hub {
         });
         match Session::spawn(molf_session::SessionId(entry.id.0), launch, listener) {
             Ok(session) => {
-                entry.set_live(Some(Arc::new(session)));
+                entry.set_live(Arc::new(session), incarnation);
                 self.request_pump();
                 self.arm_proc_poll();
                 Ok(())
@@ -1156,11 +1153,6 @@ fn existing_dir(path: &Path) -> Result<PathBuf, CallError> {
 
 pub fn folder_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned())
-}
-
-fn to_palette(colors: &[u32]) -> Option<[molf_session::Rgb; 16]> {
-    let colors: [u32; 16] = colors.try_into().ok()?;
-    Some(colors.map(crate::pump::to_rgb))
 }
 
 // Signal zero checks existence without signalling the process. Never let an

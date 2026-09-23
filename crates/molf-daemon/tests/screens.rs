@@ -1,0 +1,115 @@
+//! What a client sees of a screen, in the order it sees it.
+mod common;
+use common::*;
+use molf_proto::*;
+use std::{
+    os::unix::net::UnixStream,
+    time::{Duration, Instant},
+};
+
+type Raw = Framed<molf_client::metered::Metered<UnixStream>>;
+
+/// A connection read message by message, so the order of replies and
+/// screens is what the test sees — `Client` hands them out on two channels.
+fn raw(daemon: &Daemon) -> Raw {
+    let (mut framed, _) = molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, "raw", CAPABILITIES).unwrap();
+    framed.get_mut().set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+    framed
+}
+
+fn text(replica: &ScreenReplica, row: usize) -> String {
+    replica.screen.rows.get(row).map(|line| grid::text(line)).unwrap_or_default()
+}
+
+/// Reads until `done` says so, folding screens into the replica on the way;
+/// returns the reply `done` picked.
+fn read_until(framed: &mut Raw, replica: &mut ScreenReplica, mut done: impl FnMut(&ScreenReplica, Option<&Reply>) -> bool) -> Option<Reply> {
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        match framed.recv::<ServerMessage>() {
+            Ok(Some(ServerMessage::Update(Update::Screen { delta }))) => {
+                replica.apply(&delta).expect("no gaps on one connection");
+                if done(replica, None) {
+                    return None;
+                }
+            }
+            Ok(Some(ServerMessage::Reply(reply))) => {
+                if let CallResult::Screen { screen } = &reply.result {
+                    *replica = ScreenReplica::default();
+                    replica.apply(screen).expect("a full screen");
+                }
+                if done(replica, Some(&reply)) {
+                    return Some(reply);
+                }
+            }
+            Ok(_) | Err(ProtocolError::WouldBlock) => {}
+            Err(error) => panic!("connection failed: {error}"),
+        }
+    }
+    panic!("nothing came in time");
+}
+
+fn visible(replica: &ScreenReplica) -> String {
+    (0..replica.screen.rows.len()).map(|row| text(replica, row)).collect::<Vec<_>>().join("\n")
+}
+
+/// The answer to a search speaks of the viewport the daemon has just
+/// scrolled to. It used to be queued ahead of the screen of that viewport,
+/// and the window marked the match on the rows it still had.
+#[test]
+fn a_search_answer_arrives_after_the_screen_it_speaks_of() {
+    let daemon = start();
+    let control = connect(&daemon);
+    let script = "i=1; while [ $i -le 200 ]; do printf 'entry-%03d\\n' $i; i=$((i+1)); done; echo READY; sleep 60";
+    let session = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", script]);
+
+    let mut framed = raw(&daemon);
+    let mut replica = ScreenReplica::default();
+    let attach = Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false };
+    framed.send(&ClientMessage::Request(Request { id: 1, call: attach })).unwrap();
+    read_until(&mut framed, &mut replica, |replica, _| visible(replica).contains("READY"));
+
+    let search = Call::Search {
+        session: session.id,
+        incarnation: session.incarnation,
+        query: "entry-017".into(),
+        query_revision: 1,
+        direction: SearchDirection::Backward,
+    };
+    framed.send(&ClientMessage::Request(Request { id: 2, call: search })).unwrap();
+    let reply = read_until(&mut framed, &mut replica, |_, reply| reply.is_some_and(|r| r.id == 2)).unwrap();
+    let CallResult::Match { found: Some(found), .. } = reply.result else { panic!("no match: {:?}", reply.result) };
+    let row = text(&replica, found.row as usize);
+    assert!(row.contains("entry-017"), "the match is not where the answer says, on the screen before it: {row:?}");
+    control.ok(Call::Kill { session: session.id, expected_incarnation: Some(session.incarnation) });
+}
+
+/// The window marks matches on its copy, the daemon's engine finds them in
+/// history; both must fold case the same way, or the window marks words the
+/// daemon never stops at. `İ` lowers to two characters.
+#[test]
+fn the_window_and_the_engine_find_the_same_matches() {
+    let daemon = start();
+    let control = connect(&daemon);
+    let session = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "printf 'x aİb ΣΑΣ\\n'; sleep 60"]);
+    let mut replica = control.attach(session.id);
+    assert!(control.wait_for_text(session.id, &mut replica, "ΣΑΣ"));
+    for query in ["İb", "iİB", "σας"] {
+        let found = match control.call(Call::Search {
+            session: session.id,
+            incarnation: session.incarnation,
+            query: query.into(),
+            query_revision: 1,
+            direction: SearchDirection::Backward,
+        }) {
+            CallResult::Match { found, .. } => found,
+            other => panic!("search: {other:?}"),
+        };
+        let window = search::visible_matches(&replica.screen.rows, 0, query);
+        let engine: Vec<(u16, u16, u16)> = found.map(|m| (m.row, m.col, m.len)).into_iter().collect();
+        let window: Vec<(u16, u16, u16)> = window.iter().map(|m| (m.row as u16, m.col, m.len)).collect();
+        assert_eq!(engine, window, "{query}");
+        control.ok(Call::SearchClose { session: session.id });
+    }
+    control.ok(Call::Kill { session: session.id, expected_incarnation: Some(session.incarnation) });
+}

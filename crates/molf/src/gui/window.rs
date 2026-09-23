@@ -509,7 +509,7 @@ impl WindowView {
                 };
                 // The agent's dot on the tab as in the list (W4, S8).
                 let dot = session.and_then(|s| super::sessions::agent_dot(s, &theme));
-                let bell = tab.session().and_then(|s| shell.read(cx).view(s)).is_some_and(|v| v.read(cx).bell);
+                let bell = tab.session().and_then(|s| shell.read(cx).view(s)).is_some_and(|v| v.read(cx).bell());
                 let ghost = label.clone();
                 control_with_id(("tab", tab_id.0), Role::Tab, label.clone())
                     .debug_selector(move || format!("tab-{}", tab_id.0))

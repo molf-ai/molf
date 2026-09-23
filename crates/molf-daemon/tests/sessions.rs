@@ -270,7 +270,7 @@ fn colours_set_later_reach_the_screen() {
             Update::Screen { delta } if delta.session == session.id => Some(delta.clone()),
             _ => None,
         }) {
-            replica.apply(&delta);
+            let _ = replica.apply(&delta);
         }
     }
     assert_eq!((replica.screen.fg, replica.screen.bg), (0x102030, 0xf0f1f2));

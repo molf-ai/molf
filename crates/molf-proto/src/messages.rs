@@ -127,9 +127,10 @@ pub enum Call {
         session: SessionId,
         fg: u32,
         bg: u32,
-        /// Sixteen ANSI colours, `0xRRGGBB` (T12). Absent keeps the engine's.
+        /// Sixteen ANSI colours, `0xRRGGBB` (T12). Absent keeps the engine's;
+        /// any other count is a malformed call, not a palette to ignore.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        palette: Option<Vec<u32>>,
+        palette: Option<[u32; 16]>,
     },
     Scroll {
         session: SessionId,
@@ -218,9 +219,10 @@ pub struct Spawn {
     /// `[fg, bg]` from the client's theme: the theme belongs to the person
     /// watching, not to the machine running the shell (T12).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub colors: Option<Vec<u32>>,
+    pub colors: Option<(u32, u32)>,
+    /// As in `SetColors`: sixteen, or a malformed call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub palette: Option<Vec<u32>>,
+    pub palette: Option<[u32; 16]>,
 }
 
 fn default_cols() -> u16 {

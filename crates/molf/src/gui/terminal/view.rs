@@ -3,9 +3,17 @@
 //!
 //! The copy is the only truth here (T2). There is no engine and no history in
 //! this process: keys go out as events, scrolling and searching are calls, and
-//! what comes back is always a screen.
+//! what comes back is always a screen. What the copy means — its columns,
+//! words, links and matches — is answered by `molf_proto::screen`, the same
+//! for every client; this file turns events into those questions and the
+//! answers into a frame.
 
-use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell as SharedCell, RefCell},
+    ops::Range,
+    rc::Rc,
+    sync::{Arc, LazyLock},
+};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent,
@@ -21,15 +29,17 @@ use gpui_component::{
 };
 use molf_client::Client;
 use molf_proto::{
-    Call, CallResult, InputEvent, KeyAction, Lifecycle, MouseButton as WireButton, MouseInput, MouseKind,
-    ScreenDelta, ScreenReplica, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta,
+    Call, CallResult, Cell, Cursor, InputEvent, KeyAction, Lifecycle, Line, MouseButton as WireButton, MouseInput,
+    MouseKind, Pos, ScreenDelta, ScreenReplica, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta,
+    grid,
+    links::{self, Link},
+    search::{self, Match},
+    selection::{self, Granularity, Selection},
 };
 
 use super::{
-    element::{CursorShape, Geometry, Snapshot, TerminalElement},
-    grid, keys,
-    links::{self, Link},
-    selection::{self, Granularity, Pos, Selection},
+    element::{Geometry, RowCache, Snapshot, TerminalElement},
+    keys,
 };
 use molf_keymap::actions::terminal::*;
 
@@ -41,16 +51,34 @@ use crate::{
 /// Rows a notch of the wheel moves, the way terminals do.
 const WHEEL_ROWS: f32 = 3.0;
 
-/// How often the daemon may send this terminal a screen (PR10): one frame.
-const FRAME_MS: u32 = 16;
+/// This machine's name, which a `file://` link must carry to be opened
+/// (T8, `links::may_open`). Asked once: it does not change under a window.
+static LOCAL_HOST: LazyLock<String> = LazyLock::new(|| {
+    let mut buffer = [0u8; 256];
+    let rc = unsafe { libc::gethostname(buffer.as_mut_ptr() as *mut libc::c_char, buffer.len()) };
+    if rc != 0 {
+        return String::new();
+    }
+    let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+    String::from_utf8_lossy(&buffer[..end]).into_owned()
+});
 
 struct Search {
     field: gpui::Entity<InputState>,
     revision: u64,
     /// `None` until the daemon has answered for the current query.
     found: Option<bool>,
-    current: Option<(u16, u16, u16)>,
+    /// By absolute row, so it stays on its text while the view scrolls.
+    current: Option<Match>,
     _subscription: Subscription,
+}
+
+/// The visible matches of one query on one screen: found once per delta,
+/// not once per frame.
+struct Matches {
+    query: String,
+    screen: u64,
+    found: Rc<[Match]>,
 }
 
 pub enum TerminalEvent {
@@ -67,28 +95,41 @@ pub enum TerminalEvent {
 }
 
 pub struct TerminalView {
-    pub session: SessionId,
-    pub info: SessionInfo,
+    session: SessionId,
+    info: SessionInfo,
     replica: ScreenReplica,
+    /// Moves with every screen the copy takes in; what is derived from the
+    /// screen is kept against it. The replica's generation cannot serve: it
+    /// starts again at every attach.
+    screen: u64,
     attached: bool,
     attaching: bool,
     /// What the panel asked for; the replica may lag a frame behind (T3).
     grid: (u16, u16),
-    geometry: Rc<Cell<Geometry>>,
+    geometry: Rc<SharedCell<Geometry>>,
+    rows: Rc<RefCell<RowCache>>,
     focus: FocusHandle,
-    pub look: TerminalLook,
+    look: TerminalLook,
     selection: Option<Selection>,
     selecting: bool,
     /// Changes when absolute rows stop meaning what they meant (T6).
     history_revision: u64,
     mouse_mode: bool,
-    hovered_link: Option<(u16, Link)>,
-    link_modifier: bool,
+    /// By absolute row.
+    hovered_link: Option<(u64, Link)>,
+    /// Wheel travel not yet worth a row, and for a program not yet worth a
+    /// notch: a trackpad reports fractions, and rounding each one away loses
+    /// slow scrolls entirely.
     scroll_debt: f32,
+    wheel_debt: f32,
     thumb_grab: Option<f32>,
     search: Option<Search>,
+    matches: Option<Matches>,
+    /// The rows as text, for the accessibility tree (TS5): rebuilt per screen,
+    /// not per frame.
+    spoken: SharedString,
     /// A bell since this tab was last looked at: the dot on the tab (T10).
-    pub bell: bool,
+    bell: bool,
     /// The pane's frame flashes for a moment on a bell (T10).
     flash: bool,
     /// Whether this terminal has the keyboard, as its focus events said.
@@ -110,6 +151,17 @@ impl Focusable for TerminalView {
     }
 }
 
+/// The wire's name for a button a person can press on a terminal. The wheel
+/// is not here: it arrives as scroll events, not as a button.
+fn wire_button(button: MouseButton) -> Option<WireButton> {
+    match button {
+        MouseButton::Left => Some(WireButton::Left),
+        MouseButton::Middle => Some(WireButton::Middle),
+        MouseButton::Right => Some(WireButton::Right),
+        _ => None,
+    }
+}
+
 impl TerminalView {
     pub fn new(info: SessionInfo, look: TerminalLook, cx: &mut Context<Self>) -> Self {
         Self {
@@ -117,9 +169,11 @@ impl TerminalView {
             grid: (info.cols, info.rows),
             info,
             replica: ScreenReplica::default(),
+            screen: 0,
             attached: false,
             attaching: false,
-            geometry: Rc::new(Cell::new(Geometry::default())),
+            geometry: Rc::new(SharedCell::new(Geometry::default())),
+            rows: Rc::default(),
             focus: cx.focus_handle(),
             look,
             selection: None,
@@ -127,10 +181,12 @@ impl TerminalView {
             history_revision: 0,
             mouse_mode: false,
             hovered_link: None,
-            link_modifier: false,
             scroll_debt: 0.0,
+            wheel_debt: 0.0,
             thumb_grab: None,
             search: None,
+            matches: None,
+            spoken: SharedString::default(),
             bell: false,
             flash: false,
             has_focus: false,
@@ -146,6 +202,19 @@ impl TerminalView {
 
     fn running(&self) -> bool {
         self.connected && self.info.lifecycle.is_running()
+    }
+
+    /// A bell rang since the tab was last looked at (T10).
+    pub fn bell(&self) -> bool {
+        self.bell
+    }
+
+    /// The tab is being looked at: its dot goes.
+    pub fn clear_bell(&mut self, cx: &mut Context<Self>) {
+        if self.bell {
+            self.bell = false;
+            cx.notify();
+        }
     }
 
     // ------------------------------------------------------------ from the daemon
@@ -169,19 +238,18 @@ impl TerminalView {
         cx.notify();
     }
 
-    pub fn apply_meta(&mut self, meta: &SessionMeta, cx: &mut Context<Self>) {
+    /// `behind`: nobody is looking at this tab, so a bell leaves a dot on it
+    /// until somebody does. That is the shell's to know (S10); the frame
+    /// flashes either way.
+    pub fn apply_meta(&mut self, meta: &SessionMeta, behind: bool, cx: &mut Context<Self>) {
         if meta.incarnation != 0 && meta.incarnation != self.info.incarnation {
             return;
         }
         if let Some(mouse) = meta.mouse {
             self.mouse_mode = mouse;
         }
-        if let Some(revision) = meta.history_revision {
-            self.history_changed(revision);
-        }
         if meta.bell && self.look.visual_bell {
-            // The dot on the tab is the shell's to set: it knows whether the
-            // tab is being looked at (S10). The frame flashes either way.
+            self.bell |= behind;
             self.flash = true;
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
@@ -210,29 +278,34 @@ impl TerminalView {
         if delta.incarnation != self.info.incarnation && delta.incarnation != 0 && !delta.full {
             return;
         }
-        let before = self.replica.screen.rows.clone();
-        if !self.replica.apply(delta) {
+        let offset = self.replica.screen.scrollback.offset;
+        let Ok(changes) = self.replica.apply(delta) else {
             self.attached = false;
             self.attach(cx);
             return;
-        }
+        };
         self.history_changed(self.replica.screen.history_revision);
-        self.drop_selection_if_touched(&before);
+        // The selection survives deltas until a row it covers changes (T6):
+        // rows that only moved keep their absolute number and their text.
+        if let Some(selection) = &self.selection {
+            let (first, last) = selection.rows();
+            if changes.touches(first, last) {
+                self.selection = None;
+            }
+        }
+        // The pointer is over another row now.
+        if self.replica.screen.scrollback.offset != offset {
+            self.hovered_link = None;
+        }
+        self.screen_changed();
         cx.notify();
     }
 
-    /// The selection survives deltas until a row it covers changes (T6).
-    fn drop_selection_if_touched(&mut self, before: &[Vec<molf_proto::Span>]) {
-        let Some(selection) = &self.selection else { return };
-        let offset = self.replica.screen.scrollback.offset;
-        let (first, last) = selection.rows();
-        let touched = self.replica.screen.rows.iter().enumerate().any(|(index, row)| {
-            let absolute = offset + index as u64;
-            absolute >= first && absolute <= last && before.get(index) != Some(row)
-        });
-        if touched {
-            self.selection = None;
-        }
+    fn screen_changed(&mut self) {
+        self.screen += 1;
+        let spoken: Vec<String> =
+            self.replica.screen.rows.iter().map(|row| grid::text(row).trim_end().to_string()).collect();
+        self.spoken = SharedString::from(spoken.join("\n"));
     }
 
     pub fn connection_changed(&mut self, connected: bool, cx: &mut Context<Self>) {
@@ -249,6 +322,10 @@ impl TerminalView {
     /// comes back from `Attach` is drawn as it is, not waited upon (T2). The
     /// answer comes in order with the screens (`Shell::request`): a screen
     /// sent after it must not be overwritten by it.
+    ///
+    /// No interval is asked for: the daemon's pump already paces screens at
+    /// one frame, and a second throttle here would only add up to a frame of
+    /// latency behind it.
     fn attach(&mut self, cx: &mut Context<Self>) {
         if self.attaching || !self.connected || self.client(cx).is_none() {
             return;
@@ -261,7 +338,7 @@ impl TerminalView {
         self.send_colors(cx);
         let view = cx.entity().downgrade();
         crate::gui::shell::later(cx, move |shell, cx| {
-            let call = Call::Attach { session, cols, rows, interval_ms: Some(FRAME_MS), observer: false };
+            let call = Call::Attach { session, cols, rows, interval_ms: None, observer: false };
             shell.request(
                 call,
                 move |_, result, cx| {
@@ -277,8 +354,10 @@ impl TerminalView {
         self.attaching = false;
         if let CallResult::Screen { screen } = result {
             self.replica = ScreenReplica::default();
-            self.replica.apply(&screen);
+            // A full screen always applies to an empty copy.
+            let _ = self.replica.apply(&screen);
             self.history_changed(self.replica.screen.history_revision);
+            self.screen_changed();
             self.attached = true;
             // The panel may have been resized while the call was out.
             if (self.info.cols, self.info.rows) != self.grid {
@@ -292,12 +371,15 @@ impl TerminalView {
     pub fn send_colors(&self, cx: &App) {
         let Some(client) = self.client(cx) else { return };
         let colors = &self.look.colors;
-        let _ = client.request(Call::SetColors {
+        client.request_with(
+            Call::SetColors {
             session: self.session,
             fg: colors.foreground,
             bg: colors.background,
-            palette: Some(colors.palette.to_vec()),
-        });
+            palette: Some(colors.palette),
+            },
+            drop,
+        );
     }
 
     /// Called by the element with what fits into the panel (T3).
@@ -314,7 +396,7 @@ impl TerminalView {
         let (cols, rows) = self.grid;
         self.info.cols = cols;
         self.info.rows = rows;
-        let _ = client.request(Call::Resize { session: self.session, cols, rows });
+        client.request_with(Call::Resize { session: self.session, cols, rows }, drop);
     }
 
     /// Stop taking screens: the tab is hidden (DM8). Its first frame after
@@ -324,7 +406,7 @@ impl TerminalView {
             return;
         }
         if let Some(client) = self.client(cx) {
-            let _ = client.request(Call::Detach { session: self.session });
+            client.request_with(Call::Detach { session: self.session }, drop);
         }
         self.attached = false;
     }
@@ -390,13 +472,16 @@ impl TerminalView {
 
     // ------------------------------------------------------------ clipboard
 
+    fn selected_on_screen(&self, selection: &Selection) -> String {
+        let screen = &self.replica.screen;
+        selection::text_from_screen(selection, &screen.rows, screen.scrollback.offset, screen.cols)
+    }
+
     fn on_copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         let Some(selection) = self.selection.clone().filter(|s| !s.is_empty()) else { return };
-        let screen = &self.replica.screen;
-        let local = selection::text_from_screen(&selection, &screen.rows, screen.scrollback.offset, self.replica.cols);
         let client = self.client(cx).filter(|c| c.can("session.selection"));
         let Some(client) = client else {
-            cx.write_to_clipboard(ClipboardItem::new_string(local));
+            cx.write_to_clipboard(ClipboardItem::new_string(self.selected_on_screen(&selection)));
             return;
         };
         // The daemon reads the rows themselves, so a soft-wrapped line comes
@@ -467,9 +552,7 @@ impl TerminalView {
         if self.look.primary_selection
             && let Some(selection) = self.selection.as_ref().filter(|s| !s.is_empty())
         {
-            let screen = &self.replica.screen;
-            let text = selection::text_from_screen(selection, &screen.rows, screen.scrollback.offset, self.replica.cols);
-            cx.write_to_primary(ClipboardItem::new_string(text));
+            cx.write_to_primary(ClipboardItem::new_string(self.selected_on_screen(selection)));
         }
         #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
         let _ = cx;
@@ -477,19 +560,29 @@ impl TerminalView {
 
     // ------------------------------------------------------------ the mouse
 
-    fn cell(&self, position: gpui::Point<Pixels>) -> (u16, u16) {
+    fn cols(&self) -> u16 {
+        self.replica.screen.cols.max(self.grid.0)
+    }
+
+    fn cell(&self, position: gpui::Point<Pixels>) -> Cell {
         let rows = self.replica.screen.rows.len() as u16;
-        self.geometry.get().cell_at(position, self.replica.cols.max(self.grid.0), rows.max(1))
+        self.geometry.get().cell_at(position, self.cols(), rows.max(1))
     }
 
     fn position(&self, position: gpui::Point<Pixels>) -> Pos {
-        let (col, row) = self.cell(position);
-        Pos { row: self.replica.screen.scrollback.offset + row as u64, col }
+        let cell = self.cell(position);
+        Pos { row: self.replica.screen.scrollback.offset + cell.row as u64, col: cell.col }
     }
 
-    fn row_at(&self, pos: Pos) -> Option<&[molf_proto::Span]> {
+    fn row_at(&self, pos: Pos) -> Option<&Line> {
         let offset = self.replica.screen.scrollback.offset;
-        pos.row.checked_sub(offset).and_then(|index| self.replica.screen.rows.get(index as usize)).map(Vec::as_slice)
+        pos.row.checked_sub(offset).and_then(|index| self.replica.screen.rows.get(index as usize))
+    }
+
+    fn link_at(&self, position: gpui::Point<Pixels>) -> Option<(u64, Link)> {
+        let at = self.position(position);
+        let link = links::link_at(self.row_at(at)?, at.col, &LOCAL_HOST)?;
+        Some((at.row, link))
     }
 
     /// Whether this click belongs to the program: it asked for the mouse, and
@@ -517,32 +610,27 @@ impl TerminalView {
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        let button = match event.button {
-            MouseButton::Left => WireButton::Left,
-            MouseButton::Middle => WireButton::Middle,
-            MouseButton::Right => WireButton::Right,
-            _ => return,
-        };
+        let Some(button) = wire_button(event.button) else { return };
         if self.for_program(event.modifiers.shift) {
             return self.report_mouse(MouseKind::Press, button, &event.modifiers, event.position, cx);
         }
         match event.button {
             MouseButton::Left => {
-                let (col, row) = self.cell(event.position);
                 // With the modifier, a click on a link opens it; without, a
-                // click is a selection (T9).
+                // click is a selection (T8). Only what `links` allows is a
+                // link at all.
                 if event.modifiers.secondary()
-                    && let Some(link) = self.replica.screen.rows.get(row as usize).and_then(|r| links::link_at(r, col))
+                    && let Some((_, link)) = self.link_at(event.position)
                 {
                     cx.open_url(&link.url);
                     return;
                 }
                 let at = self.position(event.position);
-                let cols = self.replica.cols.max(self.grid.0);
+                let cols = self.cols();
+                let row = self.row_at(at).cloned();
                 if event.modifiers.shift
                     && let Some(selection) = self.selection.as_mut()
                 {
-                    let row = pos_row(&self.replica, at);
                     selection.extend(at, row.as_deref(), cols);
                 } else {
                     let granularity = match event.click_count {
@@ -550,7 +638,7 @@ impl TerminalView {
                         n if n >= 3 => Granularity::Line,
                         _ => Granularity::Cell,
                     };
-                    self.selection = Some(Selection::start(at, granularity, self.row_at(at), cols));
+                    self.selection = Some(Selection::start(at, granularity, row.as_deref(), cols));
                 }
                 self.selecting = true;
                 cx.notify();
@@ -569,18 +657,13 @@ impl TerminalView {
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.for_program(event.modifiers.shift) {
-            let button = match event.pressed_button {
-                Some(MouseButton::Left) => WireButton::Left,
-                Some(MouseButton::Middle) => WireButton::Middle,
-                Some(MouseButton::Right) => WireButton::Right,
-                _ => WireButton::None,
-            };
+            let button = event.pressed_button.and_then(wire_button).unwrap_or(WireButton::None);
             return self.report_mouse(MouseKind::Motion, button, &event.modifiers, event.position, cx);
         }
         if self.selecting && event.pressed_button == Some(MouseButton::Left) {
             let at = self.position(event.position);
-            let cols = self.replica.cols.max(self.grid.0);
-            let row = pos_row(&self.replica, at);
+            let cols = self.cols();
+            let row = self.row_at(at).cloned();
             if let Some(selection) = self.selection.as_mut() {
                 selection.extend(at, row.as_deref(), cols);
             }
@@ -591,12 +674,7 @@ impl TerminalView {
     }
 
     fn hover(&mut self, position: gpui::Point<Pixels>, modifier: bool, cx: &mut Context<Self>) {
-        self.link_modifier = modifier;
-        let (col, row) = self.cell(position);
-        let link = modifier
-            .then(|| self.replica.screen.rows.get(row as usize).and_then(|r| links::link_at(r, col)))
-            .flatten()
-            .map(|link| (row, link));
+        let link = modifier.then(|| self.link_at(position)).flatten();
         if link != self.hovered_link {
             self.hovered_link = link;
             cx.notify();
@@ -610,12 +688,7 @@ impl TerminalView {
 
     fn on_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.for_program(event.modifiers.shift) {
-            let button = match event.button {
-                MouseButton::Left => WireButton::Left,
-                MouseButton::Middle => WireButton::Middle,
-                MouseButton::Right => WireButton::Right,
-                _ => return,
-            };
+            let Some(button) = wire_button(event.button) else { return };
             return self.report_mouse(MouseKind::Release, button, &event.modifiers, event.position, cx);
         }
         if self.selecting {
@@ -628,17 +701,28 @@ impl TerminalView {
         }
     }
 
-    /// The wheel moves the daemon's viewport (T7). A trackpad's fractions are
-    /// kept until they add up to a row rather than rounded away.
+    /// The wheel moves the daemon's viewport (T7), or, while a program has
+    /// the mouse, goes to it as wheel buttons. Either way a trackpad's
+    /// fractions are kept until they add up to a whole row rather than
+    /// rounded away, and a sideways swipe moves nothing.
     fn on_scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
         let line_height = f32::from(self.geometry.get().line_height).max(1.0);
-        let rows = match event.delta {
-            ScrollDelta::Lines(delta) => delta.y * WHEEL_ROWS,
-            ScrollDelta::Pixels(delta) => f32::from(delta.y) / line_height,
+        // A notch of a wheel is a line; a trackpad's pixels are worth a notch
+        // per row they cover.
+        let (notches, rows) = match event.delta {
+            ScrollDelta::Lines(delta) => (delta.y, delta.y * WHEEL_ROWS),
+            ScrollDelta::Pixels(delta) => (f32::from(delta.y) / line_height, f32::from(delta.y) / line_height),
         };
         if self.for_program(event.modifiers.shift) {
-            let button = if rows > 0.0 { WireButton::WheelUp } else { WireButton::WheelDown };
-            return self.report_mouse(MouseKind::Press, button, &event.modifiers, event.position, cx);
+            self.wheel_debt += notches;
+            let whole = self.wheel_debt.trunc();
+            self.wheel_debt -= whole;
+            // Up is positive here, and WheelUp for the program.
+            let button = if whole > 0.0 { WireButton::WheelUp } else { WireButton::WheelDown };
+            for _ in 0..whole.abs() as u32 {
+                self.report_mouse(MouseKind::Press, button, &event.modifiers, event.position, cx);
+            }
+            return;
         }
         self.scroll_debt += rows;
         let whole = self.scroll_debt.trunc();
@@ -652,7 +736,7 @@ impl TerminalView {
 
     pub fn scroll_to(&mut self, to: ScrollTo, cx: &mut Context<Self>) {
         if let Some(client) = self.client(cx).filter(|_| self.connected) {
-            let _ = client.request(Call::Scroll { session: self.session, to });
+            client.request_with(Call::Scroll { session: self.session, to }, drop);
         }
     }
 
@@ -695,14 +779,15 @@ impl TerminalView {
         self.scroll_to(ScrollTo::Row { row }, cx);
     }
 
-    // ------------------------------------------------------------ search (T8)
+    // ------------------------------------------------------------ search (T7)
 
     fn on_find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.is_none() {
             let field = cx.new(|cx| InputState::new(window, cx).placeholder(t!("search-placeholder")));
-            let subscription = cx.subscribe_in(&field, window, |this, _, event: &FieldEvent, _, cx| match event {
-                FieldEvent::Change => this.search_changed(cx),
-                _ => {}
+            let subscription = cx.subscribe_in(&field, window, |this, _, event: &FieldEvent, _, cx| {
+                if let FieldEvent::Change = event {
+                    this.search_changed(cx);
+                }
             });
             self.search = Some(Search { field, revision: 0, found: None, current: None, _subscription: subscription });
         }
@@ -721,6 +806,10 @@ impl TerminalView {
         self.search_step(SearchDirection::Backward, cx);
     }
 
+    /// The answer is taken in its place among the screens (`Shell::request`),
+    /// and the daemon queues the screen it scrolled to ahead of it: by the
+    /// time the match arrives, the copy shows the rows it speaks of, and its
+    /// viewport row becomes an absolute one against the right offset.
     fn search_step(&mut self, direction: SearchDirection, cx: &mut Context<Self>) {
         let query = self.query(cx);
         let Some(search) = self.search.as_mut() else { return };
@@ -732,30 +821,38 @@ impl TerminalView {
             return;
         }
         let revision = search.revision;
-        let Some(client) = self.client(cx) else { return };
-        let reply = client.request(Call::Search {
+        let call = Call::Search {
             session: self.session,
             incarnation: self.info.incarnation,
             query,
             query_revision: revision,
             direction,
+        };
+        let view = cx.entity().downgrade();
+        crate::gui::shell::later(cx, move |shell, cx| {
+            shell.request(
+                call,
+                move |_, result, cx| {
+                    let Some(view) = view.upgrade() else { return };
+                    view.update(cx, |view, cx| view.found(result, cx));
+                },
+                cx,
+            );
         });
-        cx.spawn(async move |this, cx| {
-            let result = reply.await;
-            let _ = this.update(cx, |view, cx| {
-                let Some(search) = view.search.as_mut() else { return };
-                // An answer to a query that has been replaced since scrolls
-                // nothing and highlights nothing (T8).
-                let Ok(CallResult::Match { query_revision, found }) = result else { return };
-                if query_revision != search.revision {
-                    return;
-                }
-                search.found = Some(found.is_some());
-                search.current = found.map(|m| (m.row, m.col, m.len));
-                cx.notify();
-            });
-        })
-        .detach();
+    }
+
+    fn found(&mut self, result: CallResult, cx: &mut Context<Self>) {
+        let offset = self.replica.screen.scrollback.offset;
+        let Some(search) = self.search.as_mut() else { return };
+        // An answer to a query that has been replaced since scrolls nothing
+        // and highlights nothing (T7).
+        let CallResult::Match { query_revision, found } = result else { return };
+        if query_revision != search.revision {
+            return;
+        }
+        search.found = Some(found.is_some());
+        search.current = found.map(|m| Match { row: offset + m.row as u64, col: m.col, len: m.len });
+        cx.notify();
     }
 
     fn on_find_next(&mut self, _: &FindNext, _: &mut Window, cx: &mut Context<Self>) {
@@ -767,60 +864,56 @@ impl TerminalView {
 
     fn on_close_search(&mut self, _: &CloseSearch, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.take().is_some() {
+            self.matches = None;
             if let Some(client) = self.client(cx) {
-                let _ = client.request(Call::SearchClose { session: self.session });
+                client.request_with(Call::SearchClose { session: self.session }, drop);
             }
             window.focus(&self.focus, cx);
             cx.notify();
         }
     }
 
-    /// Every occurrence of the query in the visible rows, found on the copy.
-    fn visible_matches(&self, cx: &App) -> Vec<(u16, u16, u16)> {
-        let query = self.query(cx).to_lowercase();
+    /// Every occurrence of the query on the visible rows, found once per
+    /// query and screen.
+    fn visible_matches(&mut self, cx: &App) -> Rc<[Match]> {
+        let query = self.query(cx);
         if query.is_empty() {
-            return Vec::new();
+            return Rc::from([]);
         }
-        let needle: Vec<char> = query.chars().collect();
-        let mut out = Vec::new();
-        for (row_index, row) in self.replica.screen.rows.iter().enumerate() {
-            let cells = grid::cells(row);
-            let lowered: Vec<char> = cells.iter().map(|c| c.ch.to_lowercase().next().unwrap_or(c.ch)).collect();
-            let mut at = 0;
-            while at + needle.len() <= lowered.len() {
-                if lowered[at..at + needle.len()] == needle[..] {
-                    let (first, last) = (&cells[at], &cells[at + needle.len() - 1]);
-                    out.push((row_index as u16, first.col, last.col + last.width as u16 - first.col));
-                    at += needle.len();
-                } else {
-                    at += 1;
-                }
-            }
+        if let Some(cached) = self.matches.as_ref().filter(|m| m.query == query && m.screen == self.screen) {
+            return cached.found.clone();
         }
-        out
+        let screen = &self.replica.screen;
+        let found: Rc<[Match]> = search::visible_matches(&screen.rows, screen.scrollback.offset, &query).into();
+        self.matches = Some(Matches { query, screen: self.screen, found: found.clone() });
+        found
     }
 
-    fn snapshot(&self, window: &Window, cx: &App) -> Snapshot {
+    fn snapshot(&mut self, window: &Window, cx: &App) -> Snapshot {
+        let matches = self.visible_matches(cx);
         let screen = &self.replica.screen;
         let theme = cx.theme();
-        let setting = match self.look.cursor.as_str() {
-            "bar" => CursorShape::Bar,
-            "underline" => CursorShape::Underline,
-            _ => CursorShape::Block,
+        let cursor = match screen.cursor {
+            Cursor::Shown { at, shape, .. } if self.running() && screen.scrollback.at_bottom() => {
+                // The program's DECSCUSR wins; without one, the setting (T13).
+                Some((at, shape.unwrap_or(self.look.cursor)))
+            }
+            _ => None,
         };
         Snapshot {
             rows: screen.rows.clone(),
-            cursor: screen.cursor.filter(|_| self.running() && screen.scrollback.at_bottom()),
-            cursor_shape: CursorShape::resolve(screen.cursor_shape, setting),
+            cursor,
             fg: screen.fg,
             bg: screen.bg,
             offset: screen.scrollback.offset,
-            cols: self.replica.cols,
+            cols: screen.cols,
+            grid: self.grid,
+            fitted: self.attached || self.attaching,
             selection: self.selection.clone(),
-            matches: self.visible_matches(cx),
+            matches,
             current_match: self.search.as_ref().and_then(|s| s.current),
             hovered_link: self.hovered_link.clone(),
-            font_family: SharedString::from(self.look.font_family.clone()),
+            font_family: self.look.font_family.clone(),
             font_size: self.look.font_size,
             focused: self.focus.is_focused(window) && window.is_window_active(),
             selection_color: theme.selection,
@@ -828,10 +921,6 @@ impl TerminalView {
             current_match_color: theme.warning.opacity(0.7),
         }
     }
-}
-
-fn pos_row(replica: &ScreenReplica, at: Pos) -> Option<Vec<molf_proto::Span>> {
-    at.row.checked_sub(replica.screen.scrollback.offset).and_then(|i| replica.screen.rows.get(i as usize)).cloned()
 }
 
 /// IME (T4): composition lives here and nowhere else; committed text goes out
@@ -871,11 +960,11 @@ impl EntityInputHandler for TerminalView {
     fn bounds_for_range(&mut self, _: Range<usize>, element_bounds: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
         // Where the IME's candidate window goes: at the cursor.
         let geometry = self.geometry.get();
-        let (x, y) = self.replica.screen.cursor.unwrap_or((0, 0));
+        let at = self.replica.screen.cursor.at().unwrap_or_default();
         Some(Bounds::new(
             gpui::point(
-                element_bounds.origin.x + geometry.cell_width * x as f32,
-                element_bounds.origin.y + geometry.line_height * y as f32,
+                element_bounds.origin.x + geometry.cell_width * at.col as f32,
+                element_bounds.origin.y + geometry.line_height * at.row as f32,
             ),
             gpui::size(geometry.cell_width, geometry.line_height),
         ))
@@ -899,22 +988,21 @@ impl Render for TerminalView {
         // read here as well, not only heard about.
         self.note_focus(self.focus.is_focused(window), cx);
         let theme = cx.theme();
-        let (muted, border, bar_color, warning) = (theme.muted_foreground, theme.border, theme.scrollbar_thumb, theme.warning);
+        let (muted, border, bar_color, warning, popover, popover_text) = (
+            theme.muted_foreground,
+            theme.border,
+            theme.scrollbar_thumb,
+            theme.warning,
+            theme.popover,
+            theme.popover_foreground,
+        );
         let snapshot = self.snapshot(window, cx);
         let thumb = self.thumb();
-        let geometry = self.geometry.clone();
-        let element = TerminalElement::new(cx.entity(), self.focus.clone(), snapshot, geometry);
-
-        // The rows as text, for the accessibility tree: a screen reader and a
-        // live test see what is on screen, not an empty pane (TS5).
-        let spoken: String = self
-            .replica
-            .screen
-            .rows
-            .iter()
-            .map(|row| grid::text(row).trim_end().to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let element =
+            TerminalElement::new(cx.entity(), self.focus.clone(), snapshot, self.geometry.clone(), self.rows.clone());
+        // Where a link really goes, shown while it is hovered: the text over
+        // an OSC 8 link is the program's to choose and may say anything.
+        let target = self.hovered_link.as_ref().map(|(_, link)| SharedString::from(link.url.clone()));
 
         let search_bar = self.search.as_ref().map(|search| {
             let status = match search.found {
@@ -970,7 +1058,7 @@ impl Render for TerminalView {
                 control(gpui::Role::Terminal, t!("terminal-screen"))
                     .key_context("Terminal")
                     .track_focus(&self.focus)
-                    .aria_value(spoken)
+                    .aria_value(self.spoken.clone())
                     .relative()
                     .flex_1()
                     .min_h_0()
@@ -999,6 +1087,25 @@ impl Render for TerminalView {
                     .on_action(cx.listener(Self::on_scroll_to_top))
                     .on_action(cx.listener(Self::on_scroll_to_bottom))
                     .child(element)
+                    .when_some(target, |el, url| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(4.))
+                                .bottom(px(4.))
+                                .max_w(gpui::relative(0.9))
+                                .px(px(6.))
+                                .py(px(2.))
+                                .rounded(px(3.))
+                                .bg(popover)
+                                .border_1()
+                                .border_color(border)
+                                .text_xs()
+                                .text_color(popover_text)
+                                .truncate()
+                                .child(url),
+                        )
+                    })
                     .when_some(thumb, |el, (start, length)| {
                         // The bar's position and length come from the delta;
                         // dragging it is a call, like every other scroll (T7).

@@ -86,7 +86,7 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
         loop {
             match slow.recv::<ServerMessage>() {
                 Ok(Some(ServerMessage::Reply(Reply { id: 1, result: CallResult::Screen { screen } }))) => {
-                    assert!(slow_screen.apply(&screen));
+                    slow_screen.apply(&screen).expect("a full screen");
                     break;
                 }
                 Ok(_) | Err(ProtocolError::WouldBlock) if Instant::now() < deadline => {}
@@ -112,7 +112,7 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
             match slow.recv::<ServerMessage>() {
                 Ok(Some(ServerMessage::Reply(Reply { id, result: CallResult::Sessions { .. } }))) => replies.push(id),
                 Ok(Some(ServerMessage::Update(Update::Screen { delta }))) => {
-                    assert!(slow_screen.apply(&delta), "the server skipped a delivered generation");
+                    slow_screen.apply(&delta).expect("the server skipped a delivered generation");
                     updates += 1;
                 }
                 Ok(_) | Err(ProtocolError::WouldBlock) => {}

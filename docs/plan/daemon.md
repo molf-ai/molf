@@ -80,7 +80,9 @@ debounce 200 мс, `tmp → fsync → rename → fsync dir`, битый файл
 `stale_incarnation`, `missing`, `unsupported`, `refused`, `failed`.
 
 **PR3. Дельта экрана** (спека PR9 с отхождением X2). Строки пробегами
-`Span(text, fg, bg, attrs, link)`, курсор с формой, `generation` +1 на экран;
+`Span(text, fg, bg, attrs, link, cells)`, где `cells` — как текст лежит на
+сетке по мнению движка (узкие, широкие, один кластер), только клиенту,
+назвавшему `screen.cells`; курсор с формой, `generation` +1 на экран;
 не сошлось — окно выбрасывает копию и просит `Attach`. `full` — путь
 восстановления, не оптимизация.
 

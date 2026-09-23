@@ -185,11 +185,20 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
         rows_total: Some(24),
         full: true,
         scroll: 0,
-        rows: vec![Row(0, vec![
+        rows: vec![Row(0, std::sync::Arc::from(vec![
             Span::plain("plain "),
-            Span("link".into(), Some(0xff0000), None, attrs::BOLD | attrs::UNDERLINE, Some("https://example.com".into())),
-        ])],
-        cursor: Some(vec![3, 0]),
+            Span {
+                text: "link".into(),
+                fg: Some(0xff0000),
+                bg: None,
+                attrs: attrs::BOLD | attrs::UNDERLINE,
+                link: Some("https://example.com".into()),
+                cells: Cells::Narrow,
+            },
+            Span { text: "日本".into(), cells: Cells::Wide, ..Span::default() },
+            Span { text: "❤\u{fe0f}".into(), cells: Cells::Cluster { wide: true }, ..Span::default() },
+        ]))],
+        cursor: Some(Cursor::Shown { at: Cell { col: 3, row: 0 }, shape: Some(CursorShape::Bar), blink: true }),
         fg: Some(0xc0c0c0),
         bg: Some(0),
         scrollback: Some(Scrollbar { total: 100, offset: 76, len: 24 }),
@@ -200,16 +209,50 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
     }
 }
 
+/// The span and the cursor had these shapes before they had names; a daemon
+/// that is older than its window still sends them so.
+#[test]
+fn the_screen_as_an_older_daemon_sends_it_still_reads() {
+    let old = json!({
+        "session": 1, "generation": 1, "full": true, "rows_total": 1,
+        "rows": [[0, [["ab", null, 255, 1, null], ["日", null, null, 0, "https://x.org"]]]],
+        "cursor": [2, 0],
+    });
+    for encoding in BOTH {
+        let delta: ScreenDelta = encoding.decode(&encoding.encode(&old).unwrap()).unwrap();
+        let spans = &delta.rows[0].1;
+        assert_eq!(spans[0], Span { text: "ab".into(), bg: Some(255), attrs: 1, ..Span::default() });
+        assert_eq!(spans[1].cells, Cells::Narrow, "no geometry from a daemon that had none");
+        assert_eq!(spans[1].link.as_deref(), Some("https://x.org"));
+        assert_eq!(delta.cursor, Some(Cursor::Shown { at: Cell { col: 2, row: 0 }, shape: None, blink: false }));
+    }
+    let hidden = json!({"session": 1, "generation": 2, "cursor": []});
+    let delta: ScreenDelta = serde_json::from_value(hidden).unwrap();
+    assert_eq!(delta.cursor, Some(Cursor::Hidden));
+}
+
+/// A narrow span goes out in the old five elements, so the common case costs
+/// nothing and an older window reads it; geometry is a sixth only when there
+/// is something to say.
+#[test]
+fn a_span_has_a_sixth_element_only_for_geometry() {
+    assert_eq!(serde_json::to_value(Span::plain("ls")).unwrap(), json!(["ls", null, null, 0, null]));
+    let wide = Span { text: "日".into(), cells: Cells::Wide, ..Span::default() };
+    assert_eq!(serde_json::to_value(&wide).unwrap(), json!(["日", null, null, 0, null, 1]));
+    let unknown = json!(["x", null, null, 0, null, 9]);
+    assert!(serde_json::from_value::<Span>(unknown).is_err(), "a geometry nobody defined is an error, not a guess");
+}
+
 #[test]
 fn links_reach_only_a_client_that_asked_for_them() {
-    let screen = Screen {
-        rows: vec![vec![Span("x".into(), None, None, 0, Some("https://example.com".into()))]],
+    let screen = std::sync::Arc::new(Screen {
+        rows: vec![std::sync::Arc::from(vec![Span { text: "x".into(), link: Some("https://example.com".into()), ..Span::default() }])],
         ..Default::default()
-    };
+    });
     let without = ScreenTracker::new(true).delta(SessionId(1), 1, &screen).unwrap();
-    assert_eq!(without.rows[0].1[0].link(), None);
+    assert_eq!(without.rows[0].1[0].link, None);
     let with = ScreenTracker::new(true).with_links(true).delta(SessionId(1), 1, &screen).unwrap();
-    assert_eq!(with.rows[0].1[0].link(), Some("https://example.com"));
+    assert_eq!(with.rows[0].1[0].link.as_deref(), Some("https://example.com"));
 }
 
 #[test]

@@ -19,14 +19,14 @@ use std::{
 
 use molf_proto::{
     Call, CallError, CallResult, ClientMessage, Encoding, ErrorCode, Framed, Input, InputEvent, ProtocolError,
-    RefusedReason, ScreenTracker, ScrollTo, SearchMatch, ServerHello, ServerMessage, SessionId, Update,
+    RefusedReason, ScreenDelta, ScreenTracker, SearchMatch, ServerHello, ServerMessage, SessionId, Update,
 };
 use molf_session::InputError;
 
 use crate::{
+    convert,
     entry::{Entry, Watcher},
     hub::{Hub, Outbox},
-    pump,
 };
 use molf_platform::wake::{self, Ready};
 
@@ -56,6 +56,28 @@ struct Connection {
     /// Until the client says what it understands, assume the least.
     scroll_allowed: bool,
     links_allowed: bool,
+    cells_allowed: bool,
+}
+
+impl Attachment {
+    /// What this client has not seen of the published picture, as a delta,
+    /// marked as sent. `None` when it has seen it all, or nothing differs.
+    fn catch_up(&mut self, session: SessionId, now: Instant) -> Option<ScreenDelta> {
+        let published = self.entry.published();
+        if self.seen_generation == Some(published.generation) {
+            return None;
+        }
+        if published.incarnation != self.incarnation {
+            // Another process draws here now: what the client holds is a
+            // picture of the old one and cannot be patched.
+            self.tracker.reset();
+            self.incarnation = published.incarnation;
+        }
+        self.seen_generation = Some(published.generation);
+        let delta = self.tracker.delta(session, published.incarnation, &published.screen)?;
+        self.last_sent = now;
+        Some(delta)
+    }
 }
 
 pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
@@ -136,6 +158,7 @@ fn connection(stream: UnixStream, hub: &Arc<Hub>) -> Result<(), ProtocolError> {
         attachments: HashMap::new(),
         scroll_allowed: false,
         links_allowed: false,
+        cells_allowed: false,
     };
 
     let result = (|| {
@@ -185,8 +208,7 @@ impl Connection {
         let now = Instant::now();
         let mut next_due: Option<Duration> = None;
         for (id, attachment) in self.attachments.iter_mut() {
-            let generation = attachment.entry.generation();
-            if attachment.seen_generation == Some(generation) {
+            if attachment.seen_generation == Some(attachment.entry.generation()) {
                 continue;
             }
             let since = now.duration_since(attachment.last_sent);
@@ -195,16 +217,7 @@ impl Connection {
                 next_due = Some(next_due.map_or(wait, |d| d.min(wait)));
                 continue;
             }
-            let incarnation = attachment.entry.incarnation();
-            if incarnation != attachment.incarnation {
-                // Another process draws here now: what the client holds is a
-                // picture of the old one and cannot be patched.
-                attachment.tracker.reset();
-                attachment.incarnation = incarnation;
-            }
-            attachment.seen_generation = Some(generation);
-            if let Some(delta) = attachment.tracker.delta(*id, incarnation, &attachment.entry.screen()) {
-                attachment.last_sent = now;
+            if let Some(delta) = attachment.catch_up(*id, now) {
                 framed.send(&ServerMessage::Update(Update::Screen { delta }))?;
             }
         }
@@ -220,6 +233,7 @@ impl Connection {
             ClientMessage::Hello(hello) => {
                 self.scroll_allowed = hello.capabilities.iter().any(|c| c == "screen.scroll");
                 self.links_allowed = hello.capabilities.iter().any(|c| c == "screen.links");
+                self.cells_allowed = hello.capabilities.iter().any(|c| c == "screen.cells");
             }
             ClientMessage::Input { input } => self.input(input),
             ClientMessage::Request(request) => {
@@ -261,15 +275,11 @@ impl Connection {
                 key: key.key,
                 mods: key.mods,
                 text: key.text,
-                action: match key.action {
-                    molf_proto::KeyAction::Press => molf_session::KeyAction::Press,
-                    molf_proto::KeyAction::Repeat => molf_session::KeyAction::Repeat,
-                    molf_proto::KeyAction::Release => molf_session::KeyAction::Release,
-                },
+                action: convert::key_action(key.action),
             }),
             InputEvent::Text { text } => session.input_text(&text),
             InputEvent::Paste { data } => session.paste(&data),
-            InputEvent::Mouse(mouse) => session.input_mouse(&crate::convert::mouse(mouse)),
+            InputEvent::Mouse(mouse) => session.input_mouse(&convert::mouse(mouse)),
             InputEvent::Focus { focused } => session.input_focus(focused),
             InputEvent::Unknown => Ok(()),
         };
@@ -356,49 +366,44 @@ impl Connection {
                     let mut meta = entry.meta.lock().unwrap();
                     meta.colors = Some((fg, bg));
                     if palette.is_some() {
-                        meta.palette = palette.clone();
+                        meta.palette = palette;
                     }
                 }
                 if let Some(live) = entry.live() {
-                    live.set_colors(pump::to_rgb(fg), pump::to_rgb(bg));
-                    if let Some(colors) = palette.and_then(|p| <[u32; 16]>::try_from(p).ok()) {
-                        live.set_palette(colors.map(pump::to_rgb));
+                    live.set_colors(convert::to_rgb(fg), convert::to_rgb(bg));
+                    if let Some(colors) = palette {
+                        live.set_palette(colors.map(convert::to_rgb));
                     }
                 }
                 entry.dirty.store(true, std::sync::atomic::Ordering::Release);
                 hub.request_pump();
             })),
             Call::Scroll { session, to } => ok(self.interactive(session).map(|attachment| {
-                let scroll = match to {
-                    ScrollTo::Top => molf_session::Scroll::Top,
-                    ScrollTo::Bottom => molf_session::Scroll::Bottom,
-                    ScrollTo::By { rows } => molf_session::Scroll::By(rows),
-                    ScrollTo::Row { row } => molf_session::Scroll::Row(row),
-                    ScrollTo::Unknown => return,
-                };
+                let Some(scroll) = convert::scroll(to) else { return };
                 if let Some(live) = attachment.entry.live() {
                     live.scroll(scroll);
                 }
                 attachment.entry.dirty.store(true, std::sync::atomic::Ordering::Release);
-                // Pumped right here rather than on the next frame: this is the
-                // one call a person makes with their hand on a wheel.
-                pump::pump_once(&hub);
+                // Rendered right here rather than on the next frame: this is
+                // the one call a person makes with their hand on a wheel.
+                attachment.entry.render();
             })),
             Call::Search { session, incarnation, query, query_revision, direction } => {
                 match self.checked(session, incarnation) {
                     Err(error) => CallResult::Error(error),
                     Ok(entry) => {
-                        let direction = match direction {
-                            molf_proto::SearchDirection::Backward => molf_session::Direction::Backward,
-                            molf_proto::SearchDirection::Forward => molf_session::Direction::Forward,
-                        };
-                        let found = entry.live().and_then(|live| live.search(&query, direction)).map(|m| {
-                            SearchMatch { row: m.row, col: m.col, len: m.len }
-                        });
-                        // The engine has moved the viewport to the match; the
-                        // picture of it goes out before the answer is used.
+                        let found = entry
+                            .live()
+                            .and_then(|live| live.search(&query, convert::direction(direction)))
+                            .map(|m| SearchMatch { row: m.row, col: m.col, len: m.len });
+                        // The engine has moved the viewport to the match, and
+                        // the match is in that viewport's rows: the picture of
+                        // it goes into the queue ahead of the answer, or the
+                        // window would mark the match on the rows it had
+                        // before the scroll.
                         entry.dirty.store(true, std::sync::atomic::Ordering::Release);
-                        pump::pump_once(&hub);
+                        entry.render();
+                        self.flush_screen(session);
                         CallResult::Match { query_revision, found }
                     }
                 }
@@ -470,16 +475,20 @@ impl Connection {
         }
         entry.add_watcher(Watcher { client: self.client, interactive: !observer, waker: Arc::downgrade(&self.outbox.waker()) });
         entry.dirty.store(true, std::sync::atomic::Ordering::Release);
-        pump::pump_once(&self.hub);
+        entry.render();
 
         // A fresh tracker means the reply is a full screen, which is what
         // attaching is: the client has nothing, so patching is not on offer.
-        let mut tracker = ScreenTracker::new(self.scroll_allowed).with_links(self.links_allowed);
-        let incarnation = entry.incarnation();
+        // The screen, its generation and its incarnation are one reading: a
+        // publish between separate reads would mark as seen a screen the
+        // client never got.
+        let mut tracker = ScreenTracker::new(self.scroll_allowed)
+            .with_links(self.links_allowed)
+            .with_cells(self.cells_allowed);
+        let published = entry.published();
         let delta = tracker
-            .delta(session, incarnation, &entry.screen())
+            .delta(session, published.incarnation, &published.screen)
             .expect("a fresh tracker always yields a full screen");
-        let generation = entry.generation();
         self.attachments.insert(
             session,
             Attachment {
@@ -487,8 +496,8 @@ impl Connection {
                 tracker,
                 interval: Duration::from_millis(interval_ms.unwrap_or(0) as u64),
                 last_sent: Instant::now(),
-                seen_generation: Some(generation),
-                incarnation,
+                seen_generation: Some(published.generation),
+                incarnation: published.incarnation,
                 observer,
             },
         );
@@ -497,6 +506,19 @@ impl Connection {
             self.hub.changed(&entry);
         }
         Ok(CallResult::Screen { screen: delta })
+    }
+
+    /// The newest picture of one attached session, queued now — so that a
+    /// reply queued after it reaches the client after the screen it speaks
+    /// about. Only this attachment, and only through the queue: moving every
+    /// screen ahead of replies would overtake the answer to `Attach`, which
+    /// must arrive before the deltas that patch it.
+    fn flush_screen(&mut self, session: SessionId) {
+        if let Some(attachment) = self.attachments.get_mut(&session)
+            && let Some(delta) = attachment.catch_up(session, Instant::now())
+        {
+            self.outbox.update(Update::Screen { delta });
+        }
     }
 
     fn interactive(&mut self, session: SessionId) -> Result<&mut Attachment, CallError> {

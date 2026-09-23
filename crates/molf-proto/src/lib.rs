@@ -84,6 +84,12 @@ pub const CAPABILITIES: &[&str] = &[
     "screen.scroll",
     // OSC 8 addresses inside spans (T8). Sent only to a client that named it.
     "screen.links",
+    // How a span's text lies on the grid, as the engine measured it (the
+    // sixth element of a span). Without it a window can only count one
+    // column per character, and draws every emoji sequence and every run of
+    // CJK misplaced — but an older window refuses a sixth element outright,
+    // which is worse, so it is sent only to a client that named it.
+    "screen.cells",
     "sessions.list",
     "agent.events",
     "window.open",

@@ -448,7 +448,7 @@ fn reset_name_gives_the_folder_back(cx: &mut TestAppContext) {
 fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     let bell = |session: u64, cx: &mut TestAppContext| {
-        cx.update(|cx| shell::shell(cx).read(cx).view(SessionId(session)).unwrap().read(cx).bell)
+        cx.update(|cx| shell::shell(cx).read(cx).view(SessionId(session)).unwrap().read(cx).bell())
     };
     let ring = |session: u64, cx: &mut TestAppContext| {
         cx.update(|cx| {

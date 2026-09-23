@@ -133,11 +133,6 @@ pub struct SessionMeta {
     /// The program turned mouse reporting on or off (T5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mouse: Option<bool>,
-    /// Changes when absolute rows stop meaning what they meant: a resize, a
-    /// clear, history pushed out at the top (T6). Legacy metadata form; new
-    /// producers carry this with the cells in ScreenDelta.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub history_revision: Option<u64>,
 }
 
 fn is_false(value: &bool) -> bool {

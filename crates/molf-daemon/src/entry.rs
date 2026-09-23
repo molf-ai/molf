@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -38,7 +38,7 @@ pub struct Meta {
     pub agent: Option<AgentInfo>,
     pub history_lost: bool,
     pub colors: Option<(u32, u32)>,
-    pub palette: Option<Vec<u32>>,
+    pub palette: Option<[u32; 16]>,
     pub cwd_source: CwdSource,
     /// A folder the shell reported that has not yet stayed put for the
     /// settle time, and the number of the report: a later report makes an
@@ -73,20 +73,44 @@ pub struct Watcher {
     pub waker: Weak<Waker>,
 }
 
+/// The picture a session last published, and what it is: which screen of the
+/// session it is (`generation`) and which process drew it (`incarnation`).
+/// Kept and handed out as one value: read apart, a publish between the reads
+/// pairs one screen with another's number, and a restart sends the old
+/// shell's picture out under the new shell's name.
+#[derive(Clone, Default)]
+pub struct Published {
+    pub generation: u64,
+    pub incarnation: u32,
+    pub screen: Arc<Screen>,
+}
+
+/// The pty and the engine of one incarnation.
+struct Live {
+    session: Arc<Session>,
+    incarnation: u32,
+}
+
 pub struct Entry {
     pub id: SessionId,
     pub ordinal: u32,
     pub meta: Mutex<Meta>,
     /// The pty and the engine. `None` for a session whose folder was gone
     /// when the daemon brought it back (DM13).
-    live: Mutex<Option<Arc<Session>>>,
-    /// Set by the pty reader thread, cleared by the pump. The engine already
-    /// knows what is dirty; this only says "worth asking".
+    live: Mutex<Option<Live>>,
+    /// Set by the pty reader thread, cleared by whoever renders. The engine
+    /// already knows what is dirty; this only says "worth asking".
     pub dirty: AtomicBool,
     /// Output since the daemon last looked at the foreground process.
     pub activity: AtomicBool,
-    screen: Mutex<Arc<Screen>>,
-    generation: AtomicU64,
+    /// Held from clearing `dirty` to publishing. The pump thread renders, and
+    /// so does a connection that must answer with the newest picture (a
+    /// scroll, a search, an attach); without a turn each, the one that took
+    /// the older snapshot could publish last and leave it current with
+    /// `dirty` already cleared — a screen that stays stale until the next
+    /// byte of output.
+    render: Mutex<()>,
+    published: Mutex<Published>,
     watchers: Mutex<Vec<Watcher>>,
 }
 
@@ -99,18 +123,21 @@ impl Entry {
             live: Mutex::new(None),
             dirty: AtomicBool::new(false),
             activity: AtomicBool::new(false),
-            screen: Mutex::new(Arc::new(Screen::default())),
-            generation: AtomicU64::new(0),
+            render: Mutex::new(()),
+            published: Mutex::new(Published::default()),
             watchers: Mutex::new(Vec::new()),
         })
     }
 
     pub fn live(&self) -> Option<Arc<Session>> {
-        self.live.lock().unwrap().clone()
+        self.live.lock().unwrap().as_ref().map(|live| live.session.clone())
     }
 
-    pub fn set_live(&self, session: Option<Arc<Session>>) {
-        *self.live.lock().unwrap() = session;
+    /// The process of `incarnation` draws here from now on. Its incarnation
+    /// travels with it: the pump stamps pictures with the process that drew
+    /// them, not with whatever `meta` says by the time they are published.
+    pub fn set_live(&self, session: Arc<Session>, incarnation: u32) {
+        *self.live.lock().unwrap() = Some(Live { session, incarnation });
         self.dirty.store(true, Ordering::Release);
     }
 
@@ -123,17 +150,39 @@ impl Entry {
     }
 
     pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Acquire)
+        self.published.lock().unwrap().generation
     }
 
-    pub fn screen(&self) -> Arc<Screen> {
-        self.screen.lock().unwrap().clone()
+    pub fn published(&self) -> Published {
+        self.published.lock().unwrap().clone()
     }
 
-    pub fn publish(&self, screen: Screen) {
-        *self.screen.lock().unwrap() = Arc::new(screen);
-        self.generation.fetch_add(1, Ordering::AcqRel);
+    /// A new picture, if the engine has something new and somebody watches.
+    ///
+    /// A session nobody watches is not rendered at all: `dirty` stays set,
+    /// and whoever attaches renders it then. Nobody else reads the picture.
+    pub fn render(&self) {
+        let _turn = self.render.lock().unwrap();
+        if !self.has_watchers() || !self.dirty.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let Some((session, incarnation)) =
+            self.live.lock().unwrap().as_ref().map(|live| (live.session.clone(), live.incarnation))
+        else {
+            return;
+        };
+        let (frame, bar, revision) = session.frame_snapshot();
+        let mut screen = crate::convert::to_screen(frame, bar, revision);
+        {
+            let mut published = self.published.lock().unwrap();
+            screen.share_rows_with(&published.screen);
+            *published = Published { generation: published.generation + 1, incarnation, screen: Arc::new(screen) };
+        }
         self.wake_watchers();
+    }
+
+    fn has_watchers(&self) -> bool {
+        !self.watchers.lock().unwrap().is_empty()
     }
 
     pub fn wake_watchers(&self) {

@@ -548,12 +548,7 @@ impl Shell {
         let seen: Vec<Entity<TerminalView>> =
             self.views.iter().filter(|(id, _)| self.in_front(**id)).map(|(_, view)| view.clone()).collect();
         for view in seen {
-            view.update(cx, |view, cx| {
-                if view.bell {
-                    view.bell = false;
-                    cx.notify();
-                }
-            });
+            view.update(cx, |view, cx| view.clear_bell(cx));
         }
         self.save();
         cx.notify();
@@ -640,8 +635,8 @@ impl Shell {
             cols: 80,
             rows: 24,
             name: None,
-            colors: Some(vec![look.colors.foreground, look.colors.background]),
-            palette: Some(look.colors.palette.to_vec()),
+            colors: Some((look.colors.foreground, look.colors.background)),
+            palette: Some(look.colors.palette),
         };
         let reply = client.request(Call::Spawn(request));
         self.pending_spawns += 1;
@@ -1059,13 +1054,8 @@ impl Shell {
                 }
                 let behind = meta.bell && !self.in_front(meta.session);
                 if let Some(view) = self.views.get(&meta.session) {
-                    view.update(cx, |view, cx| {
-                        view.apply_meta(&meta, cx);
-                        // A dot on a tab nobody is looking at, until it is (T10).
-                        if behind && view.look.visual_bell {
-                            view.bell = true;
-                        }
-                    });
+                    // A dot on a tab nobody is looking at, until it is (T10).
+                    view.update(cx, |view, cx| view.apply_meta(&meta, behind, cx));
                 }
                 if meta.bell {
                     cx.notify();

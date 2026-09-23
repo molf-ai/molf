@@ -1,8 +1,9 @@
 //! How a terminal looks, as one value handed to every terminal view: the font
 //! and behaviour from `settings.json`, the colours from the active theme (T12).
 
-use gpui::{App, Hsla, Rgba};
+use gpui::{App, Hsla, Rgba, SharedString};
 use gpui_component::ActiveTheme as _;
+use molf_proto::CursorShape;
 use molf_settings::gui::{Bell, Cursor, TerminalLook as Settings};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -15,12 +16,14 @@ pub struct TerminalColors {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TerminalLook {
-    pub font_family: String,
+    /// Shared: every frame of every terminal names it.
+    pub font_family: SharedString,
     pub font_size: f32,
     pub confirm_multiline_paste: bool,
     pub primary_selection: bool,
     pub visual_bell: bool,
-    pub cursor: String,
+    /// The shape when the program asks for none (T13).
+    pub cursor: CursorShape,
     pub colors: TerminalColors,
 }
 
@@ -64,17 +67,16 @@ pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
 
 pub fn terminal_look(settings: &Settings, cx: &App) -> TerminalLook {
     TerminalLook {
-        font_family: settings.font_family.clone(),
+        font_family: SharedString::from(settings.font_family.clone()),
         font_size: settings.font_size.get(),
         confirm_multiline_paste: settings.confirm_multiline_paste,
         primary_selection: settings.primary_selection,
         visual_bell: settings.bell == Bell::Visual,
         cursor: match settings.cursor {
-            Cursor::Block => "block",
-            Cursor::Bar => "bar",
-            Cursor::Underline => "underline",
-        }
-        .to_string(),
+            Cursor::Block => CursorShape::Block,
+            Cursor::Bar => CursorShape::Bar,
+            Cursor::Underline => CursorShape::Underline,
+        },
         colors: colors(settings, cx),
     }
 }

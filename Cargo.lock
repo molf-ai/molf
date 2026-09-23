@@ -3997,6 +3997,7 @@ dependencies = [
  "gpui_platform",
  "i18n-embed",
  "i18n-embed-fl",
+ "libc",
  "molf-client",
  "molf-daemon",
  "molf-keymap",
@@ -4010,7 +4011,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "unic-langid",
- "unicode-width",
 ]
 
 [[package]]

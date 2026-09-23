@@ -1,12 +1,10 @@
 //! The window's half of a terminal (T1–T11): a copy of the screen, its own
 //! `Element`, and what a person does to it by hand. The pty, the engine and the
-//! history are in the daemon.
+//! history are in the daemon; what the copy means — columns, words, links,
+//! matches — is `molf_proto::screen`'s, shared with every other client.
 
-pub mod element;
-pub mod grid;
-pub mod keys;
-pub mod links;
-pub mod selection;
-pub mod view;
+mod element;
+mod keys;
+mod view;
 
 pub use view::{TerminalEvent, TerminalView};

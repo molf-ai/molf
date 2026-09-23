@@ -66,7 +66,7 @@ impl Launcher {
         launch.cols = cols;
         launch.rows = rows;
         launch.scrollback = config.scrollback as usize;
-        launch.colors = colors.map(|(fg, bg)| (crate::pump::to_rgb(fg), crate::pump::to_rgb(bg)));
+        launch.colors = colors.map(|(fg, bg)| (crate::convert::to_rgb(fg), crate::convert::to_rgb(bg)));
         launch.palette = palette;
 
         // The environment is the daemon's own plus what identifies this

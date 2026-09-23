@@ -127,18 +127,46 @@ enum Job {
     Flush(Sender<()>),
 }
 
+/// Why the last write failed, and whom to tell when that changes.
+struct Errors {
+    last: Mutex<Option<String>>,
+    report: Box<dyn Fn(Option<&str>) + Send + Sync>,
+}
+
+impl Errors {
+    /// Reported only when it changes: a disk that stays full is one problem,
+    /// not one per debounced change.
+    fn set(&self, error: Option<String>) {
+        let mut last = self.last.lock().unwrap();
+        if *last != error {
+            (self.report)(error.as_deref());
+            *last = error;
+        }
+    }
+}
+
 /// What the owner pays per change: a serialisation and a channel send.
 pub struct Writer {
     sender: Sender<Job>,
-    last_error: Arc<Mutex<Option<String>>>,
+    errors: Arc<Errors>,
 }
 
 impl Writer {
     pub fn start(clearance: Clearance) -> Self {
+        Self::reporting(clearance, |_| {})
+    }
+
+    /// As `start`, and `report` hears every change of [`last_error`]: the
+    /// reason when writing starts to fail, `None` once it works again. Called
+    /// on the writer's thread, and must not wait for anything that waits for
+    /// the writer.
+    ///
+    /// [`last_error`]: Writer::last_error
+    pub fn reporting(clearance: Clearance, report: impl Fn(Option<&str>) + Send + Sync + 'static) -> Self {
         let Clearance { path } = clearance;
         let (sender, receiver) = channel::<Job>();
-        let last_error = Arc::new(Mutex::new(None));
-        let errors = last_error.clone();
+        let errors = Arc::new(Errors { last: Mutex::new(None), report: Box::new(report) });
+        let written = errors.clone();
         thread::Builder::new()
             .name("state-writer".into())
             .spawn(move || {
@@ -152,13 +180,13 @@ impl Writer {
                     }
                     match atomic::write(&path, &bytes) {
                         Ok(()) => {
-                            *errors.lock().unwrap() = None;
+                            written.set(None);
                             last_written = Some(bytes);
                         }
                         // The previous valid file is still there: the rename
                         // never happened. The error is kept for the owner to
                         // show; it is not retried in a loop.
-                        Err(error) => *errors.lock().unwrap() = Some(error.to_string()),
+                        Err(error) => written.set(Some(error.to_string())),
                     }
                 };
                 loop {
@@ -203,7 +231,7 @@ impl Writer {
                 }
             })
             .expect("state writer thread");
-        Self { sender, last_error }
+        Self { sender, errors }
     }
 
     pub fn save<T: Serialize>(&self, document: &T) {
@@ -211,7 +239,7 @@ impl Writer {
             Ok(bytes) => {
                 let _ = self.sender.send(Job::Save(bytes));
             }
-            Err(error) => *self.last_error.lock().unwrap() = Some(error.to_string()),
+            Err(error) => self.errors.set(Some(error.to_string())),
         }
     }
 
@@ -225,7 +253,7 @@ impl Writer {
 
     /// The last write failed, and this is why. `None` once a write succeeds.
     pub fn last_error(&self) -> Option<String> {
-        self.last_error.lock().unwrap().clone()
+        self.errors.last.lock().unwrap().clone()
     }
 }
 
@@ -384,6 +412,33 @@ mod tests {
         }
         assert!(error.is_some());
         assert_eq!(read(&path).n, 7, "the previous valid version is untouched");
+    }
+
+    #[test]
+    fn a_failure_is_reported_once_and_so_is_the_recovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("state");
+        let path = dir.join("state.json");
+        atomic::write(&path, b"{\"version\":2,\"n\":7}").unwrap();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let writer = {
+            let heard = heard.clone();
+            let Loaded::Ok(_, clearance) = load::<Doc>(&path) else { panic!() };
+            Writer::reporting(clearance, move |error| heard.lock().unwrap().push(error.is_some()))
+        };
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        for n in [8, 9] {
+            writer.save(&Doc { version: 2, n });
+            writer.flush();
+        }
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if read(&path).n == 9 {
+            return; // root: the directory was writable after all
+        }
+        writer.save(&Doc { version: 2, n: 10 });
+        writer.flush();
+        assert_eq!(read(&path).n, 10);
+        assert_eq!(*heard.lock().unwrap(), vec![true, false], "one failure, one recovery");
     }
 
     #[test]

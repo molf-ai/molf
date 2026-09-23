@@ -4,11 +4,12 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# A connection to the daemon and nothing else: no GPUI, no pty, no engine. The
+# A connection to the daemon and nothing else: no GPUI, no pty, no engine, and
+# no knowledge of how the daemon is started — the caller hands that in. The
 # window, the command line and the tests all talk through this.
 [dependencies]
 molf-proto.workspace = true
+# Only for `wake`: the connection thread sleeps on its socket and a pipe.
 molf-platform.workspace = true
 tungstenite.workspace = true
 futures.workspace = true
-libc.workspace = true

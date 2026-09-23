@@ -275,3 +275,37 @@ fn colours_set_later_reach_the_screen() {
     }
     assert_eq!((replica.screen.fg, replica.screen.bg), (0x102030, 0xf0f1f2));
 }
+
+/// DM1: nothing answers, so the client calls the launcher it was handed —
+/// once, while the daemon it started comes up — and connects to what the
+/// launcher started. The client itself knows no executable.
+#[test]
+fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+
+    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    let started: Arc<Mutex<Vec<Arc<molf_daemon::hub::Hub>>>> = Arc::default();
+    let launcher = {
+        let (dirs, started) = (dirs.clone(), started.clone());
+        move || {
+            started.lock().unwrap().push(molf_daemon::run_in_process(dirs.clone())?);
+            Ok(())
+        }
+    };
+    let (_framed, _hello, how) =
+        molf_client::connect_or_start(&dirs.socket(), Encoding::Json, "test", ALL, launcher, &AtomicBool::new(false))
+            .expect("connected");
+    assert!(matches!(how, molf_client::Started::Spawned));
+    assert_eq!(started.lock().unwrap().len(), 1);
+
+    let again = molf_client::connect_or_start(
+        &dirs.socket(),
+        Encoding::Json,
+        "test",
+        ALL,
+        || panic!("a running daemon is not started again"),
+        &AtomicBool::new(false),
+    );
+    assert!(matches!(again, Ok((_, _, molf_client::Started::Existing))));
+}

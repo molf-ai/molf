@@ -15,7 +15,7 @@ use std::{
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use molf_client::{Client, Event};
-use molf_proto::{Encoding, Update};
+use molf_proto::{Encoding, ProtocolError, Update};
 use molf_platform::Dirs;
 
 /// What this window can do with what the daemon sends (PR5).
@@ -62,7 +62,10 @@ impl Link {
             .spawn(move || {
                 let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
                 let connection = if start {
-                    molf_client::connect_or_start(&dirs, encoding, &name, CAPABILITIES, &cancel).map(|(f, h, _)| (f, h))
+                    molf_client::connect_or_start(&dirs.socket(), encoding, &name, CAPABILITIES, || spawn_daemon(&dirs), &cancel)
+                        .map(|(f, h, _)| (f, h))
+                        // A daemon that cannot start says why in its log.
+                        .map_err(|error| ProtocolError::Io(format!("{error}; see {}", dirs.daemon_log().display())))
                 } else {
                     molf_client::connect(&dirs.socket(), encoding, &name, CAPABILITIES)
                 };
@@ -97,4 +100,20 @@ impl Link {
             let _ = sender.unbounded_send(LinkEvent::Reply { token, result });
         });
     }
+}
+
+/// The daemon is this executable with `--daemon` and the directories this
+/// process was given, so both look at the same files (A1). Started
+/// unconditionally; the lock sorts out on the daemon's side which of several
+/// started at once gets to serve (DM2).
+fn spawn_daemon(dirs: &Dirs) -> std::io::Result<()> {
+    std::process::Command::new(std::env::current_exe()?)
+        .arg("--daemon")
+        .args(dirs.as_args())
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        // The child forks and its parent half exits at once; waiting for it
+        // leaves no zombie behind.
+        .and_then(|mut child| child.wait())
+        .map(drop)
 }

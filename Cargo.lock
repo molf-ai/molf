@@ -4038,7 +4038,6 @@ name = "molf-client"
 version = "0.1.0"
 dependencies = [
  "futures",
- "libc",
  "molf-platform",
  "molf-proto",
  "tungstenite",

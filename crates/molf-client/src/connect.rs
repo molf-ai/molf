@@ -4,6 +4,7 @@
 //! a socket can outlive its owner, and only an answer on it means a daemon.
 
 use std::{
+    io,
     os::unix::net::UnixStream,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
@@ -11,7 +12,6 @@ use std::{
 };
 
 use molf_proto::{ClientHello, ClientMessage, Encoding, Framed, ProtocolError, ServerHello, ServerMessage};
-use molf_platform::Dirs;
 
 pub enum Started {
     /// One was already running.
@@ -50,56 +50,44 @@ pub fn connect(
     }
 }
 
-/// Connects, starting a daemon out of this executable if nothing answers.
+/// Connects to `socket`, calling `start` when nothing answers.
+///
+/// How a daemon is started is the caller's business — which executable, with
+/// which arguments — so the client knows a socket and nothing of the binary.
+/// `start` is called again when the daemon it started does not answer in
+/// time; it must return once the daemon is on its way, not once it serves.
 ///
 /// Blocks, so it is called from a background thread; `cancel` ends the wait.
 /// There is no deadline of its own (D66): a machine under load takes what it
-/// takes, and the person can give up. A daemon that cannot start at all says
-/// why in its log, and the error names that log.
+/// takes, and the person can give up.
 pub fn connect_or_start(
-    dirs: &Dirs,
+    socket: &Path,
     encoding: Encoding,
     client: &str,
     capabilities: &[&str],
+    mut start: impl FnMut() -> io::Result<()>,
     cancel: &AtomicBool,
 ) -> Result<(Framed<crate::metered::Metered<UnixStream>>, ServerHello, Started), ProtocolError> {
-    let socket = dirs.socket();
-    if let Ok((framed, hello)) = connect(&socket, encoding, client, capabilities) {
+    if let Ok((framed, hello)) = connect(socket, encoding, client, capabilities) {
         return Ok((framed, hello, Started::Existing));
     }
-    let mut spawned_at = spawn_daemon(dirs)?;
+    let mut start = || {
+        start().map_err(|e| ProtocolError::Io(format!("cannot start the daemon: {e}")))?;
+        Ok::<_, ProtocolError>(Instant::now())
+    };
+    let mut started_at = start()?;
     loop {
-        if let Ok((framed, hello)) = connect(&socket, encoding, client, capabilities) {
+        if let Ok((framed, hello)) = connect(socket, encoding, client, capabilities) {
             return Ok((framed, hello, Started::Spawned));
         }
         if cancel.load(Ordering::Acquire) {
-            return Err(ProtocolError::Io(format!(
-                "cancelled; no daemon on {} yet, see {}",
-                socket.display(),
-                dirs.daemon_log().display()
-            )));
+            return Err(ProtocolError::Io(format!("cancelled; no daemon on {} yet", socket.display())));
         }
-        if spawned_at.elapsed() > RESPAWN_AFTER {
-            spawned_at = spawn_daemon(dirs)?;
+        if started_at.elapsed() > RESPAWN_AFTER {
+            started_at = start()?;
         }
         std::thread::sleep(POLL);
     }
-}
-
-/// Spawned unconditionally; the lock sorts out on the daemon's side which of
-/// several started at once gets to serve (DM2).
-fn spawn_daemon(dirs: &Dirs) -> Result<Instant, ProtocolError> {
-    let exe = std::env::current_exe().map_err(|e| ProtocolError::Io(e.to_string()))?;
-    std::process::Command::new(exe)
-        .arg("--daemon")
-        .args(dirs.as_args())
-        .stdin(std::process::Stdio::null())
-        .spawn()
-        // The child forks and its parent half exits at once; waiting for it
-        // leaves no zombie behind.
-        .and_then(|mut child| child.wait())
-        .map_err(|e| ProtocolError::Io(format!("cannot start the daemon: {e}")))?;
-    Ok(Instant::now())
 }
 
 /// The WebSocket handshake, carrying our version and encoding in the

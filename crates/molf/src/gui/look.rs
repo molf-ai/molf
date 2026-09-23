@@ -30,10 +30,6 @@ fn rgb(color: Hsla) -> u32 {
     (channel(r) << 16) | (channel(g) << 8) | channel(b)
 }
 
-fn parse_hex(text: &str) -> Option<u32> {
-    u32::from_str_radix(text.strip_prefix('#')?, 16).ok().filter(|_| text.len() == 7)
-}
-
 /// The palette comes out of the theme's own fields: background and foreground
 /// are black and white, the six base hues are the six colours, and the bright
 /// variants are the theme's `*_light` (T12). `terminal.palette` overrides it
@@ -62,19 +58,14 @@ pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
         rgb(theme.cyan_light),
         if theme.is_dark() { rgb(gpui::white()) } else { background },
     ];
-    let palette = settings
-        .palette
-        .as_ref()
-        .and_then(|colors| colors.iter().map(|c| parse_hex(c)).collect::<Option<Vec<u32>>>())
-        .and_then(|colors| <[u32; 16]>::try_from(colors).ok())
-        .unwrap_or(derived);
+    let palette = settings.palette.map_or(derived, |colors| colors.map(|color| color.rgb()));
     TerminalColors { foreground, background, palette }
 }
 
 pub fn terminal_look(settings: &Settings, cx: &App) -> TerminalLook {
     TerminalLook {
         font_family: settings.font_family.clone(),
-        font_size: settings.font_size,
+        font_size: settings.font_size.get(),
         confirm_multiline_paste: settings.confirm_multiline_paste,
         primary_selection: settings.primary_selection,
         visual_bell: settings.bell == Bell::Visual,

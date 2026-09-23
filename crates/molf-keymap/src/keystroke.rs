@@ -10,7 +10,7 @@
 
 use std::fmt;
 
-use molf_settings::Platform;
+use molf_settings::{Platform, problem::KeystrokeError};
 
 /// Names GPUI's platform layers produce for keys that are not a character
 /// (`gpui_linux/src/linux/platform.rs`, `gpui_macos/src/events.rs`).
@@ -62,7 +62,7 @@ impl Keystroke {
     /// Parse one keystroke. `secondary` means `cmd` on macOS and `ctrl`
     /// elsewhere; which one is decided by the platform the keymap is loaded
     /// *for*, so the macOS defaults resolve correctly on a Linux test machine.
-    pub fn parse(source: &str, platform: Platform) -> Result<Self, String> {
+    pub fn parse(source: &str, platform: Platform) -> Result<Self, KeystrokeError> {
         let mut keystroke = Keystroke {
             ctrl: false,
             alt: false,
@@ -92,13 +92,17 @@ impl Keystroke {
                     Platform::MacOs => keystroke.platform = true,
                     Platform::Linux => keystroke.ctrl = true,
                 },
-                other => return Err(format!("`{other}` is not a modifier")),
+                other => {
+                    return Err(KeystrokeError::NotAModifier {
+                        modifier: other.to_string(),
+                    });
+                }
             }
         }
 
         let mut characters = key.chars();
         match (characters.next(), characters.next()) {
-            (None, _) => return Err("there is no key after the modifiers".to_string()),
+            (None, _) => return Err(KeystrokeError::NoKey),
             // GPUI reads a lone capital as shift plus the letter.
             (Some(only), None) if only.is_ascii_uppercase() => {
                 keystroke.shift = true;
@@ -112,7 +116,9 @@ impl Keystroke {
                     .and_then(|number| number.parse::<u8>().ok())
                     .is_some_and(|number| (1..=35).contains(&number));
                 if !function_key && !NAMED_KEYS.contains(&name.as_str()) {
-                    return Err(format!("`{key}` is not a key"));
+                    return Err(KeystrokeError::NotAKey {
+                        key: key.to_string(),
+                    });
                 }
                 keystroke.key = name;
             }
@@ -142,13 +148,13 @@ impl fmt::Display for Keystroke {
 
 /// A binding's key: one keystroke, or several separated by spaces (a chord).
 /// Returns the canonical spelling.
-pub fn canonical(source: &str, platform: Platform) -> Result<String, String> {
+pub fn canonical(source: &str, platform: Platform) -> Result<String, KeystrokeError> {
     let keystrokes = source
         .split_whitespace()
         .map(|part| Keystroke::parse(part, platform).map(|keystroke| keystroke.to_string()))
         .collect::<Result<Vec<_>, _>>()?;
     if keystrokes.is_empty() {
-        return Err("a binding needs a key".to_string());
+        return Err(KeystrokeError::Empty);
     }
     Ok(keystrokes.join(" "))
 }
@@ -157,7 +163,7 @@ pub fn canonical(source: &str, platform: Platform) -> Result<String, String> {
 mod tests {
     use super::*;
 
-    fn linux(source: &str) -> Result<String, String> {
+    fn linux(source: &str) -> Result<String, KeystrokeError> {
         canonical(source, Platform::Linux)
     }
 
@@ -195,19 +201,19 @@ mod tests {
 
     #[test]
     fn what_is_not_a_key() {
-        assert!(
-            linux("not-a-key")
-                .unwrap_err()
-                .contains("`not` is not a modifier")
-        );
-        assert!(linux("ctrl-shfit-t").unwrap_err().contains("shfit"));
-        assert!(
-            linux("ctrl-pgup")
-                .unwrap_err()
-                .contains("`pgup` is not a key")
+        let not_a_modifier = |modifier: &str| KeystrokeError::NotAModifier {
+            modifier: modifier.to_string(),
+        };
+        assert_eq!(linux("not-a-key"), Err(not_a_modifier("not")));
+        assert_eq!(linux("ctrl-shfit-t"), Err(not_a_modifier("shfit")));
+        assert_eq!(
+            linux("ctrl-pgup"),
+            Err(KeystrokeError::NotAKey {
+                key: "pgup".to_string()
+            })
         );
         assert!(linux("f99").is_err());
-        assert!(linux("ctrl-").is_err());
-        assert!(linux("").is_err());
+        assert_eq!(linux("ctrl-"), Err(KeystrokeError::NoKey));
+        assert_eq!(linux(""), Err(KeystrokeError::Empty));
     }
 }

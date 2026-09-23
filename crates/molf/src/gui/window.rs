@@ -9,7 +9,7 @@ use gpui::{
     SharedString, Subscription, Window, div, prelude::*, px, relative,
 };
 use gpui_component::{ActiveTheme as _, IconName, Root, Sizable as _, h_flex, menu::ContextMenuExt as _};
-use molf_settings::gui::Side as SidebarSide;
+use molf_settings::gui::{Mode, Side as SidebarSide};
 use molf_keymap::actions::{appearance, daemon as daemon_actions, keymap as keymap_actions, settings as settings_actions, workspace as ws_actions};
 use molf_layout::{Axis, Content, GroupId, Node, Place, Side, SplitId, TabId, WindowId, Zone, drop_zone};
 
@@ -283,9 +283,9 @@ impl WindowView {
             let name = action.name.clone();
             this.act(cx, move |shell, _, cx| shell.select_theme(&name, cx))
         }))
-        .on_action(cx.listener(|this, _: &appearance::SelectModeSystem, _, cx| this.act(cx, |shell, _, cx| shell.select_mode("system", cx))))
-        .on_action(cx.listener(|this, _: &appearance::SelectModeLight, _, cx| this.act(cx, |shell, _, cx| shell.select_mode("light", cx))))
-        .on_action(cx.listener(|this, _: &appearance::SelectModeDark, _, cx| this.act(cx, |shell, _, cx| shell.select_mode("dark", cx))))
+        .on_action(cx.listener(|this, _: &appearance::SelectModeSystem, _, cx| this.act(cx, |shell, _, cx| shell.select_mode(Mode::System, cx))))
+        .on_action(cx.listener(|this, _: &appearance::SelectModeLight, _, cx| this.act(cx, |shell, _, cx| shell.select_mode(Mode::Light, cx))))
+        .on_action(cx.listener(|this, _: &appearance::SelectModeDark, _, cx| this.act(cx, |shell, _, cx| shell.select_mode(Mode::Dark, cx))))
         .on_action(cx.listener(|this, _: &settings_actions::OpenFile, _, cx| {
             this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs.settings_file(), id, cx))
         }))
@@ -632,8 +632,13 @@ impl WindowView {
             menu::DropdownMenu as _,
         };
         let theme = cx.theme();
-        let problems = shell.config_problems.clone();
+        let problems: Vec<(SharedString, SharedString)> = shell
+            .config_problems
+            .iter()
+            .map(|problem| (super::problems::place(problem).into(), super::problems::message(&problem.kind).into()))
+            .collect();
         let count = problems.len();
+        let muted = theme.muted_foreground;
         let shown = theme.theme_name().clone();
         let mode = shell.settings.settings().appearance.mode;
         let themes = crate::themes::available(cx);
@@ -649,7 +654,14 @@ impl WindowView {
                         dialog.title(SharedString::from(t!("config-problems-title"))).w(px(720.)).child(
                             gpui_component::v_flex()
                                 .gap_1()
-                                .children(problems.iter().map(|p| div().text_sm().font_family("Lilex").child(SharedString::from(p.clone())))),
+                                .children(problems.iter().map(|(place, message)| {
+                                    gpui_component::h_flex()
+                                        .gap_2()
+                                        .items_start()
+                                        .text_sm()
+                                        .child(div().flex_none().font_family("Lilex").text_color(muted).child(place.clone()))
+                                        .child(div().child(message.clone()))
+                                })),
                         )
                     });
                 })
@@ -660,7 +672,6 @@ impl WindowView {
             .xsmall()
             .tooltip(t!("appearance-menu"))
             .dropdown_menu(move |menu, window, cx| {
-                use molf_settings::gui::Mode;
                 let mut menu = menu.submenu(t!("appearance-mode"), window, cx, move |sub, _, _| {
                     sub.menu_with_check(t!("cmd-appearance-select-mode-system"), mode == Mode::System, Box::new(appearance::SelectModeSystem))
                         .menu_with_check(t!("cmd-appearance-select-mode-light"), mode == Mode::Light, Box::new(appearance::SelectModeLight))

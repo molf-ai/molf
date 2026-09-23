@@ -4,14 +4,16 @@
 
 use std::path::{Path, PathBuf};
 
-use molf_settings::{Content, Platform, file};
+use molf_settings::{
+    Content, Platform, Revision,
+    problem::{Problem, ProblemKind},
+};
 
-use crate::load::{self, Loaded, Problem, ProblemKind, USER_FILE};
+use crate::load::{self, Loaded, USER_FILE};
 
 pub struct Keymap {
     path: PathBuf,
-    platform: Platform,
-    revision: String,
+    revision: Revision,
     /// The last text that was a keymap file. While the file on disk is broken
     /// — a person is half way through a line — this is what stays bound (S7).
     last_valid: Option<String>,
@@ -23,8 +25,7 @@ impl Keymap {
     pub fn open(path: impl Into<PathBuf>, platform: Platform) -> Self {
         let mut keymap = Self {
             path: path.into(),
-            platform,
-            revision: file::ABSENT.to_string(),
+            revision: Revision::Absent,
             last_valid: None,
             loaded: load::load(platform, None),
         };
@@ -41,8 +42,8 @@ impl Keymap {
     }
 
     /// Names the content of the file.
-    pub fn revision(&self) -> &str {
-        &self.revision
+    pub fn revision(&self) -> Revision {
+        self.revision
     }
 
     pub fn reload(&mut self) -> bool {
@@ -50,39 +51,41 @@ impl Keymap {
     }
 
     /// Take what the watch saw (the settings' `Watch`, one for the directory).
-    /// Returns whether anything changed; our own write coming back does not.
+    /// Returns whether anything changed; the same content twice does not.
     pub fn ingest(&mut self, content: Content) -> bool {
         let revision = content.revision();
         if revision == self.revision {
             return false;
         }
         self.revision = revision;
+        let platform = self.loaded.platform;
 
         match content {
             Content::Absent => {
                 self.last_valid = None;
-                self.loaded = load::load(self.platform, None);
+                self.loaded = load::load(platform, None);
             }
-            Content::Text(text) => match load::syntax_problem(&text) {
-                None => {
-                    self.loaded = load::load(self.platform, Some(&text));
-                    self.last_valid = Some(text);
+            Content::Text(text) => {
+                let loaded = load::load(platform, Some(&text));
+                match loaded.unreadable().cloned() {
+                    None => {
+                        self.loaded = loaded;
+                        self.last_valid = Some(text);
+                    }
+                    Some(problem) => self.keep_last_valid(problem),
                 }
-                Some(problem) => self.keep_last_valid(problem),
-            },
-            Content::Unreadable(reason) => self.keep_last_valid(Problem {
-                kind: ProblemKind::Syntax,
-                file: USER_FILE.to_string(),
-                line: 0,
-                column: 0,
-                message: format!("{USER_FILE} cannot be read: {reason}"),
+            }
+            Content::Unreadable(detail) => self.keep_last_valid(Problem {
+                file: USER_FILE,
+                place: None,
+                kind: ProblemKind::Read { detail },
             }),
         }
         true
     }
 
     fn keep_last_valid(&mut self, problem: Problem) {
-        self.loaded = load::load(self.platform, self.last_valid.as_deref());
+        self.loaded = load::load(self.loaded.platform, self.last_valid.as_deref());
         // Places in the last valid text would point into a file that no longer
         // looks like that; the one problem worth showing is the new one.
         self.loaded

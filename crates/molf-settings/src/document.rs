@@ -1,6 +1,7 @@
 //! What a settings file has to declare about itself to be loaded, validated,
-//! edited and described by a schema: its name, its embedded defaults, its type
-//! and the rules the type cannot express.
+//! edited and described by a schema: its name, its embedded defaults and its
+//! type. Rules a plain type cannot state are stated by the types of its
+//! fields (`values`), so the type is the whole of the validation.
 
 use jsonc_parser::ParseOptions;
 use schemars::JsonSchema;
@@ -9,20 +10,8 @@ use serde_json::Value;
 
 use crate::Platform;
 
-/// A check the type system cannot make: a range, or an invariant across keys.
-///
-/// `keys` is the unit of rejection (S7): when the check fails, *all* of them
-/// fall back together to their last valid values, because a half-applied
-/// dependent set is a third state nobody chose. A plain range names one key.
-pub struct Rule<T> {
-    /// Dotted keys, e.g. `terminal.font_size`.
-    pub keys: &'static [&'static str],
-    /// `Err` carries an English diagnostic for the problem list (L5).
-    pub check: fn(&T) -> Result<(), String>,
-}
-
 /// One owner's settings file (S1).
-pub trait Document: DeserializeOwned + JsonSchema + Default + Clone + 'static {
+pub trait Document: DeserializeOwned + JsonSchema + Clone + 'static {
     /// `settings.json`, `daemon.json` — both the file in the config directory
     /// and the schema in `schemas/` carry this name.
     const FILE_NAME: &'static str;
@@ -37,10 +26,6 @@ pub trait Document: DeserializeOwned + JsonSchema + Default + Clone + 'static {
     /// from the defaults, from the schema and from the effective values, so an
     /// interface built from any of the three shows no dead knob.
     fn absent_on(_platform: Platform) -> &'static [&'static str] {
-        &[]
-    }
-
-    fn rules() -> &'static [Rule<Self>] {
         &[]
     }
 }

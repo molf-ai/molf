@@ -1,43 +1,45 @@
-//! Reading the four layers into bindings — and saying precisely what is wrong
+//! Reading the three layers into bindings — and saying precisely what is wrong
 //! with the parts that could not be read (K1, K2, K4, K13).
 //!
 //! Two properties are worth more than the code that buys them:
 //!
 //!   * **a broken row never breaks the file.** Everything that parses is
-//!     bound; everything that does not becomes a problem with a place and a
-//!     sentence. A keymap is the file a person edits while the application is
-//!     running, and "your file is invalid, no shortcuts for you" is the worst
-//!     possible answer to a typo;
+//!     bound; everything that does not becomes a problem with a place. A
+//!     keymap is the file a person edits while the application is running,
+//!     and "your file is invalid, no shortcuts for you" is the worst possible
+//!     answer to a typo;
 //!   * **a problem knows where it is.** Zed gave up line and column here on
 //!     purpose (`crates/settings/src/keymap_file.rs:94`), because serde loses
 //!     them. Reading the file as a syntax tree keeps them for free.
 //!
-//! Nothing here touches GPUI. The result is data: the keymap window and the
-//! palette read it as is, and `install` hands it to GPUI.
-
-use std::collections::BTreeMap;
+//! Nothing here touches GPUI. Which binding wins where is GPUI's to decide
+//! when a key is pressed; the loader only reports what no layer order can
+//! make right — one key twice in one context of one file.
 
 use jsonc_parser::{
     ParseOptions,
     ast::{ObjectProp, Value as Ast},
     common::Range,
 };
-use molf_settings::{Platform, load::line_and_column};
+use molf_settings::{
+    Platform,
+    problem::{Place, Problem, ProblemKind, nearest},
+};
 use serde_json::Value;
 
 use crate::{context, keystroke, registry};
 
-pub const DEFAULT_KEYMAP: &str = include_str!("../keymaps/default.json");
-pub const DEFAULT_KEYMAP_LINUX: &str = include_str!("../keymaps/default-linux.json");
-pub const DEFAULT_KEYMAP_MACOS: &str = include_str!("../keymaps/default-macos.json");
+const DEFAULT_KEYMAP: &str = include_str!("../keymaps/default.json");
+const DEFAULT_KEYMAP_LINUX: &str = include_str!("../keymaps/default-linux.json");
+const DEFAULT_KEYMAP_MACOS: &str = include_str!("../keymaps/default-macos.json");
 
-/// The name of the person's file, as problems and sources call it.
+/// The name of the person's file, as problems call it.
 pub const USER_FILE: &str = "keymap.json";
 
 /// Which layer a binding came from (K2). Later is stronger, and the order is
 /// the whole priority rule — the same choice VSCode and Zed make. No weights,
 /// no numbers in the file, nothing to reason about beyond "mine wins".
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Source {
     /// `default.json`: the same everywhere.
     Default,
@@ -46,47 +48,44 @@ pub enum Source {
     /// modifier alone: macOS expects `cmd-d` to split because iTerm2 taught
     /// that, Linux expects `ctrl-shift` from GNOME Terminal.
     Platform,
-    /// A key a plugin asked for in its manifest, by plugin id. Phase 2 (K11):
-    /// nothing produces this layer yet, but its place in the order is fixed —
-    /// above what ships, below the person.
-    Plugin(String),
     /// The person's `keymap.json`. Nothing outranks it.
     User,
 }
 
 impl Source {
     /// Position in the order of application; higher is stronger.
-    pub fn rank(&self) -> u32 {
+    pub fn rank(self) -> u32 {
         match self {
             Source::Default => 0,
             Source::Platform => 1,
-            Source::Plugin(_) => 2,
-            Source::User => 3,
+            Source::User => 2,
         }
     }
 
-    /// Whether the binding ships in the binary. The keymap window shows both
-    /// shipped layers as one source, "platform default" (K2).
-    pub fn is_shipped(&self) -> bool {
-        matches!(self, Source::Default | Source::Platform)
+    /// The file this layer is read from, as a problem names it.
+    pub fn file(self, platform: Platform) -> &'static str {
+        match (self, platform) {
+            (Source::Default, _) => "default.json",
+            (Source::Platform, Platform::Linux) => "default-linux.json",
+            (Source::Platform, Platform::MacOs) => "default-macos.json",
+            (Source::User, _) => USER_FILE,
+        }
     }
-}
 
-/// What became of a binding once every layer was read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    /// This is what the key does in this context.
-    Active,
-    /// A later binding of the same key took over.
-    Overridden,
-    /// A later `null` took the key away.
-    Unbound,
+    fn text(self, platform: Platform) -> &'static str {
+        match (self, platform) {
+            (Source::Default, _) => DEFAULT_KEYMAP,
+            (Source::Platform, Platform::Linux) => DEFAULT_KEYMAP_LINUX,
+            (Source::Platform, Platform::MacOs) => DEFAULT_KEYMAP_MACOS,
+            (Source::User, _) => unreachable!("the person's file is not embedded"),
+        }
+    }
 }
 
 /// One row of a keymap file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Binding {
-    /// Canonical spelling (`keystroke::canonical`): what is compared and shown.
+    /// Canonical spelling (`keystroke::canonical`): what is compared.
     pub keystrokes: String,
     /// As written in the file; what GPUI is given, so its own reading of
     /// `secondary` applies.
@@ -97,172 +96,57 @@ pub struct Binding {
     /// As written. `None` applies everywhere.
     pub context: Option<String>,
     pub source: Source,
-    pub line: u32,
-    pub column: u32,
-    pub status: Status,
+    pub place: Place,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProblemKind {
-    /// The file is not JSONC, or not the `{ "bindings": [...] }` shape of K1.
-    Syntax,
-    /// A section or a row is not shaped like one.
-    Shape,
-    UnknownCommand,
-    BadArguments,
-    BadKeystroke,
-    BadContext,
-    /// Two rows of one file want one key in one context (K13).
-    Conflict,
-    /// GPUI refused something this crate accepted. Reported by `install`.
-    Rejected,
-}
-
-/// Something in a keymap file that could not be turned into a binding, or
-/// should not have been written. Counted together with the settings' problems.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Problem {
-    pub kind: ProblemKind,
-    /// `keymap.json`, `default.json`, …
-    pub file: String,
-    pub line: u32,
-    pub column: u32,
-    /// English, for a developer and for the log (L5).
-    pub message: String,
-}
-
-impl std::fmt::Display for Problem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}:{}:{}: {}",
-            self.file, self.line, self.column, self.message
-        )
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConflictKind {
-    /// Both rows are in the same file, so neither is an override of the other:
-    /// somebody wrote one key twice. Also a `Problem`.
-    SameSource,
-    /// A stronger layer gave the key to a different command. Legitimate — it
-    /// is what layers are for — so not a problem; but the command that lost
-    /// its key did so without a word, and the keymap window says the word.
-    Override,
-}
-
-/// One key, one context, more than one command.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Conflict {
-    pub kind: ConflictKind,
-    pub keystrokes: String,
-    /// Indices into `Loaded::bindings`.
-    pub winner: usize,
-    pub losers: Vec<usize>,
-}
-
-/// All four layers, read.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// All three layers, read.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Loaded {
+    /// The platform the shipped layer was chosen for.
+    pub platform: Platform,
     /// In the order of application: weakest layer first, file order within.
     pub bindings: Vec<Binding>,
     pub problems: Vec<Problem>,
-    pub conflicts: Vec<Conflict>,
-}
-
-impl Loaded {
-    /// The keys that run this command right now, strongest first — what the
-    /// palette shows next to a name. `args` of `None` matches any arguments.
-    pub fn keys_for<'a>(
-        &'a self,
-        command: &'a str,
-        args: Option<&'a Value>,
-    ) -> impl Iterator<Item = &'a Binding> {
-        self.bindings.iter().rev().filter(move |binding| {
-            binding.status == Status::Active
-                && binding.command.as_deref() == Some(command)
-                && (args.is_none() || binding.args.as_ref() == args)
-        })
-    }
-
-    /// The conflicts a binding takes part in, as winner or loser.
-    pub fn conflicts_of(&self, index: usize) -> impl Iterator<Item = &Conflict> {
-        self.conflicts
-            .iter()
-            .filter(move |conflict| conflict.winner == index || conflict.losers.contains(&index))
-    }
 }
 
 /// Read the shipped layers for `platform` and the person's file over them.
 ///
 /// `user` is the text of `keymap.json`, or `None` if there is no file. This is
-/// all a live reload is (K3): the four layers are re-read from scratch, which
+/// all a live reload is (K3): the layers are re-read from scratch, which
 /// costs well under a millisecond, and the result replaces the old one.
 pub fn load(platform: Platform, user: Option<&str>) -> Loaded {
-    load_layers(platform, &[], user)
-}
-
-/// A plugin's wishes, in the file format, by plugin id. Phase 2.
-pub(crate) struct PluginLayer<'a> {
-    pub id: &'a str,
-    pub text: &'a str,
-}
-
-pub(crate) fn load_layers(
-    platform: Platform,
-    plugins: &[PluginLayer<'_>],
-    user: Option<&str>,
-) -> Loaded {
-    let (platform_file, platform_text) = match platform {
-        Platform::Linux => ("default-linux.json", DEFAULT_KEYMAP_LINUX),
-        Platform::MacOs => ("default-macos.json", DEFAULT_KEYMAP_MACOS),
+    let mut loaded = Loaded {
+        platform,
+        bindings: Vec::new(),
+        problems: Vec::new(),
     };
-
-    let mut loaded = Loaded::default();
-    read_file(
-        DEFAULT_KEYMAP,
-        "default.json",
-        Source::Default,
-        platform,
-        &mut loaded,
-    );
-    read_file(
-        platform_text,
-        platform_file,
-        Source::Platform,
-        platform,
-        &mut loaded,
-    );
-    for plugin in plugins {
-        let source = Source::Plugin(plugin.id.to_string());
-        read_file(plugin.text, plugin.id, source, platform, &mut loaded);
+    for source in [Source::Default, Source::Platform] {
+        read_file(source.text(platform), source, &mut loaded);
     }
     if let Some(user) = user {
-        read_file(user, USER_FILE, Source::User, platform, &mut loaded);
+        read_file(user, Source::User, &mut loaded);
     }
-
-    resolve(&mut loaded, platform_file);
+    bound_twice(&mut loaded);
     loaded
 }
 
-/// Only the syntax: is this text a keymap file at all. What `Keymap` uses to
-/// decide whether to keep the last valid text instead.
-pub(crate) fn syntax_problem(text: &str) -> Option<Problem> {
-    let mut scratch = Loaded::default();
-    read_file(text, USER_FILE, Source::User, Platform::Linux, &mut scratch);
-    scratch
-        .problems
-        .into_iter()
-        .find(|problem| problem.kind == ProblemKind::Syntax)
+impl Loaded {
+    /// A problem that makes the person's file unusable as a whole, rather
+    /// than a row of it. While there is one, the last text that had none
+    /// stays bound (S7).
+    pub fn unreadable(&self) -> Option<&Problem> {
+        self.problems.iter().find(|problem| {
+            problem.file == USER_FILE
+                && matches!(problem.kind, ProblemKind::Syntax { .. } | ProblemKind::NotAnObject)
+        })
+    }
 }
 
-fn read_file(text: &str, file: &str, source: Source, platform: Platform, loaded: &mut Loaded) {
+fn read_file(text: &str, source: Source, loaded: &mut Loaded) {
     let mut reader = Reader {
         text,
-        file,
+        file: source.file(loaded.platform),
         source,
-        platform,
         loaded,
     };
 
@@ -271,11 +155,14 @@ fn read_file(text: &str, file: &str, source: Source, platform: Platform, loaded:
         Ok(parsed) => parsed.value,
         Err(error) => {
             reader.loaded.problems.push(Problem {
-                kind: ProblemKind::Syntax,
-                file: file.to_string(),
-                line: error.line_display() as u32,
-                column: error.column_display() as u32,
-                message: error.kind().to_string(),
+                file: reader.file,
+                place: Some(Place {
+                    line: error.line_display() as u32,
+                    column: error.column_display() as u32,
+                }),
+                kind: ProblemKind::Syntax {
+                    detail: error.kind().to_string(),
+                },
             });
             return;
         }
@@ -291,18 +178,13 @@ fn read_file(text: &str, file: &str, source: Source, platform: Platform, loaded:
                     ("$schema", _) => {}
                     ("bindings", Ast::Array(array)) => sections = Some(array),
                     ("bindings", other) => {
-                        reader.problem(
-                            ProblemKind::Syntax,
-                            range_of(&other),
-                            "`bindings` is an array of sections",
-                        );
+                        reader.problem(range_of(&other), ProblemKind::SectionsNotAnArray)
                     }
                     (unknown, _) => reader.problem(
-                        ProblemKind::Shape,
                         property.range,
-                        &format!(
-                            "unknown field `{unknown}`; a keymap has `$schema` and `bindings`"
-                        ),
+                        ProblemKind::UnknownKeymapField {
+                            field: unknown.to_string(),
+                        },
                     ),
                 }
             }
@@ -311,15 +193,11 @@ fn read_file(text: &str, file: &str, source: Source, platform: Platform, loaded:
                 None => return,
             }
         }
+        // The research spike's format was a root array. It was never
+        // released, so there is nothing to migrate — only the problem that
+        // says the root is an object now.
         Some(other) => {
-            // The research spike's format was a root array. It was never
-            // released, so there is nothing to migrate — only a sentence that
-            // says what the shape is now.
-            reader.problem(
-                ProblemKind::Syntax,
-                range_of(&other),
-                "a keymap is an object: { \"$schema\": …, \"bindings\": [ … ] }",
-            );
+            reader.problem(range_of(&other), ProblemKind::NotAnObject);
             return;
         }
     };
@@ -327,32 +205,24 @@ fn read_file(text: &str, file: &str, source: Source, platform: Platform, loaded:
     for section in sections.elements {
         match section {
             Ast::Object(section) => reader.section(section.properties),
-            other => reader.problem(
-                ProblemKind::Shape,
-                range_of(&other),
-                "a section is an object",
-            ),
+            other => reader.problem(range_of(&other), ProblemKind::SectionNotAnObject),
         }
     }
 }
 
 struct Reader<'a> {
     text: &'a str,
-    file: &'a str,
+    file: &'static str,
     source: Source,
-    platform: Platform,
     loaded: &'a mut Loaded,
 }
 
 impl Reader<'_> {
-    fn problem(&mut self, kind: ProblemKind, range: Range, message: &str) {
-        let (line, column) = line_and_column(self.text, range.start);
+    fn problem(&mut self, range: Range, kind: ProblemKind) {
         self.loaded.problems.push(Problem {
+            file: self.file,
+            place: Some(Place::at(self.text, range.start)),
             kind,
-            file: self.file.to_string(),
-            line,
-            column,
-            message: message.to_string(),
         });
     }
 
@@ -366,14 +236,20 @@ impl Reader<'_> {
                     let written = literal.value.trim().to_string();
                     match context::check(&written) {
                         Ok(names) => {
-                            for name in &names {
-                                if let Some(near) = near_context(name) {
+                            for name in names {
+                                if context::CONTEXTS.contains(&name.as_str()) {
+                                    continue;
+                                }
+                                // A name that is nothing like one of ours
+                                // belongs to the widget library or is a
+                                // predicate key (`os`, `mode`).
+                                if let Some(near) = nearest(&name, context::CONTEXTS.iter().copied()) {
                                     self.problem(
-                                        ProblemKind::BadContext,
                                         literal.range,
-                                        &format!(
-                                            "there is no context `{name}`, did you mean `{near}`?"
-                                        ),
+                                        ProblemKind::UnknownContext {
+                                            name,
+                                            near: near.to_string(),
+                                        },
                                     );
                                 }
                             }
@@ -383,35 +259,24 @@ impl Reader<'_> {
                             // A section whose condition is unreadable is
                             // dropped whole: binding its keys everywhere would
                             // be worse than binding them nowhere.
-                            self.problem(
-                                ProblemKind::BadContext,
-                                literal.range,
-                                &format!("context: {error}"),
-                            );
+                            self.problem(literal.range, ProblemKind::BadContext { error });
                             return;
                         }
                     }
                 }
                 ("context", other) => {
-                    self.problem(
-                        ProblemKind::BadContext,
-                        range_of(&other),
-                        "context is a string",
-                    );
+                    self.problem(range_of(&other), ProblemKind::ContextNotAString);
                     return;
                 }
                 ("bindings", Ast::Object(object)) => rows = Some(object.properties),
                 ("bindings", other) => {
-                    self.problem(
-                        ProblemKind::Shape,
-                        range_of(&other),
-                        "`bindings` of a section is an object",
-                    );
+                    self.problem(range_of(&other), ProblemKind::RowsNotAnObject)
                 }
                 (unknown, _) => self.problem(
-                    ProblemKind::Shape,
                     property.range,
-                    &format!("unknown field `{unknown}`; a section has `context` and `bindings`"),
+                    ProblemKind::UnknownSectionField {
+                        field: unknown.to_string(),
+                    },
                 ),
             }
         }
@@ -423,14 +288,10 @@ impl Reader<'_> {
 
     fn row(&mut self, property: ObjectProp<'_>, section_context: Option<String>) {
         let written = property.name.as_str().to_string();
-        let keystrokes = match keystroke::canonical(&written, self.platform) {
+        let keystrokes = match keystroke::canonical(&written, self.loaded.platform) {
             Ok(keystrokes) => keystrokes,
             Err(error) => {
-                self.problem(
-                    ProblemKind::BadKeystroke,
-                    property.range,
-                    &format!("`{written}`: {error}"),
-                );
+                self.problem(property.range, ProblemKind::BadKeystroke { written, error });
                 return;
             }
         };
@@ -442,15 +303,13 @@ impl Reader<'_> {
             Ast::StringLit(name) => (Some(name.value.to_string()), None),
             Ast::Array(array) => {
                 let mut elements = array.elements.iter();
-                let Some(Ast::StringLit(name)) = elements.next() else {
-                    self.problem(
-                        ProblemKind::Shape,
-                        array.range,
-                        "the first element is the command name",
-                    );
+                let (Some(Ast::StringLit(name)), argument, None) =
+                    (elements.next(), elements.next(), elements.next())
+                else {
+                    self.problem(array.range, ProblemKind::BadBinding);
                     return;
                 };
-                let args = elements.next().map(|value| {
+                let args = argument.map(|value| {
                     let range = range_of(value);
                     jsonc_parser::parse_to_serde_value::<Option<Value>>(
                         &self.text[range.start..range.end],
@@ -460,208 +319,117 @@ impl Reader<'_> {
                     .flatten()
                     .unwrap_or(Value::Null)
                 });
-                if elements.next().is_some() {
-                    self.problem(
-                        ProblemKind::Shape,
-                        array.range,
-                        "a binding is [name] or [name, argument]",
-                    );
-                    return;
-                }
                 (Some(name.value.to_string()), args)
             }
             other => {
-                self.problem(
-                    ProblemKind::Shape,
-                    range_of(other),
-                    "a binding is a command name, [name, argument], or null",
-                );
+                self.problem(range_of(other), ProblemKind::BadBinding);
                 return;
             }
         };
 
         if let Some(name) = &command {
             let Some(spec) = registry::command(name) else {
-                let hint = nearest_command(name)
-                    .map(|near| format!(", did you mean `{near}`?"))
-                    .unwrap_or_default();
+                let near = nearest(name, registry::COMMANDS.iter().map(|spec| spec.id));
                 self.problem(
-                    ProblemKind::UnknownCommand,
                     range_of(&property.value),
-                    &format!("there is no command `{name}`{hint}"),
+                    ProblemKind::UnknownCommand {
+                        name: name.clone(),
+                        near: near.map(str::to_string),
+                    },
                 );
                 return;
             };
             if let Err(error) = registry::check_args(spec, args.as_ref()) {
-                self.problem(ProblemKind::BadArguments, range_of(&property.value), &error);
+                self.problem(
+                    range_of(&property.value),
+                    ProblemKind::BadArgument {
+                        command: name.clone(),
+                        error,
+                    },
+                );
                 return;
             }
             if name == "terminal::SendKeystroke"
                 && let Some(Value::String(sent)) = &args
-                && let Err(error) = keystroke::canonical(sent, self.platform)
+                && let Err(error) = keystroke::canonical(sent, self.loaded.platform)
             {
                 self.problem(
-                    ProblemKind::BadKeystroke,
                     range_of(&property.value),
-                    &format!("`{sent}`: {error}"),
+                    ProblemKind::BadKeystroke {
+                        written: sent.clone(),
+                        error,
+                    },
                 );
                 return;
             }
         }
 
-        let (line, column) = line_and_column(self.text, property.range.start);
         self.loaded.bindings.push(Binding {
             keystrokes,
             written,
             command,
             args,
             context: section_context,
-            source: self.source.clone(),
-            line,
-            column,
-            status: Status::Active,
+            source: self.source,
+            place: Place::at(self.text, property.range.start),
         });
     }
 }
 
-/// Decide what became of every binding, and who collided with whom.
+/// One key written twice in one context of one file (K13): neither row is an
+/// override of the other — somebody wrote a key twice, and only the later row
+/// does anything. That is GPUI's rule for equal contexts (`bindings_for_input`:
+/// at equal depth the one added last), so this only names what already happens.
 ///
-/// The rule is GPUI's (`gpui/src/keymap.rs`, `bindings_for_input`): among the
-/// bindings of a key that match the focus path, the deepest context wins, and
-/// at equal depth the one added last. A binding *without* a context counts as
-/// the deepest there is. So a later binding takes the key from an earlier one
-/// if it has the same context or none — and a binding in another context does
-/// not compete at all: `ctrl-shift-t` for the projects list next to a global
-/// `ctrl-shift-t` is the design working, not a conflict.
-fn resolve(loaded: &mut Loaded, platform_file: &str) {
-    let mut by_key: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (index, binding) in loaded.bindings.iter().enumerate() {
-        by_key
-            .entry(binding.keystrokes.as_str())
-            .or_default()
-            .push(index);
-    }
-
-    let covers = |later: &Binding, earlier: &Binding| match (&later.context, &earlier.context) {
-        (None, _) => true,
-        (Some(later), Some(earlier)) => context::normalise(later) == context::normalise(earlier),
-        (Some(_), None) => false,
-    };
-
-    let mut statuses = Vec::new();
-    let mut conflicts: Vec<Conflict> = Vec::new();
-    for indices in by_key.values() {
-        for (position, &index) in indices.iter().enumerate() {
-            let binding = &loaded.bindings[index];
-            let later: Vec<usize> = indices[position + 1..]
-                .iter()
-                .copied()
-                .filter(|&other| covers(&loaded.bindings[other], binding))
-                .collect();
-            let Some(&last) = later.last() else { continue };
-            let winner = &loaded.bindings[last];
-            statuses.push((
-                index,
-                if winner.command.is_some() {
-                    Status::Overridden
-                } else {
-                    Status::Unbound
-                },
-            ));
-
-            // A `null` anywhere above is the person saying "not this one":
-            // what loses its key after that was told to.
-            let dismissed = later
-                .iter()
-                .any(|&other| loaded.bindings[other].command.is_none());
-            let same_action = winner.command == binding.command && winner.args == binding.args;
-            if binding.command.is_none() || winner.command.is_none() || dismissed || same_action {
-                continue;
-            }
-
-            let kind = if winner.source == binding.source {
-                ConflictKind::SameSource
-            } else {
-                ConflictKind::Override
-            };
-            match conflicts
-                .iter_mut()
-                .find(|conflict| conflict.winner == last && conflict.kind == kind)
-            {
-                Some(conflict) => conflict.losers.push(index),
-                None => conflicts.push(Conflict {
-                    kind,
-                    keystrokes: binding.keystrokes.clone(),
-                    winner: last,
-                    losers: vec![index],
-                }),
-            }
-        }
-    }
-
-    for (index, status) in statuses {
-        loaded.bindings[index].status = status;
-    }
-
-    for conflict in &conflicts {
-        if conflict.kind != ConflictKind::SameSource {
+/// A `null` after a row is the person saying "not this one", so a row with a
+/// `null` below it in its group lost on purpose. Rows in different contexts do
+/// not compete here at all: which one applies depends on the focus, and a
+/// global key next to a `Terminal` one is the design working. Contexts are
+/// compared as written, whitespace aside; `A && B` and `B && A` count as two.
+fn bound_twice(loaded: &mut Loaded) {
+    let mut problems = Vec::new();
+    for (index, winner) in loaded.bindings.iter().enumerate() {
+        let Some(winning) = &winner.command else {
+            continue;
+        };
+        let same_group = |other: &Binding| {
+            other.source == winner.source
+                && other.keystrokes == winner.keystrokes
+                && other.context.as_deref().map(context::normalise)
+                    == winner.context.as_deref().map(context::normalise)
+        };
+        // Only the last row of a group speaks for it.
+        if loaded.bindings[index + 1..].iter().any(same_group) {
             continue;
         }
-        let winner = &loaded.bindings[conflict.winner];
-        let name = |binding: &Binding| binding.command.clone().unwrap_or_default();
-        let losers: Vec<String> = conflict
-            .losers
+        let earlier: Vec<&Binding> = loaded.bindings[..index]
             .iter()
-            .map(|&index| format!("`{}`", name(&loaded.bindings[index])))
+            .filter(|other| same_group(other))
             .collect();
-        loaded.problems.push(Problem {
-            kind: ProblemKind::Conflict,
-            file: match &winner.source {
-                Source::Default => "default.json".to_string(),
-                Source::Platform => platform_file.to_string(),
-                Source::Plugin(id) => id.clone(),
-                Source::User => USER_FILE.to_string(),
-            },
-            line: winner.line,
-            column: winner.column,
-            message: format!(
-                "`{}` is bound more than once in the same context: `{}` wins over {}",
-                winner.written,
-                name(winner),
-                losers.join(", ")
-            ),
-        });
+        // Everything before the last `null` of the group was dismissed.
+        let live = earlier
+            .iter()
+            .rposition(|other| other.command.is_none())
+            .map_or(0, |last_null| last_null + 1);
+        for loser in &earlier[live..] {
+            let Some(losing) = &loser.command else {
+                continue;
+            };
+            if losing == winning && loser.args == winner.args {
+                continue;
+            }
+            problems.push(Problem {
+                file: winner.source.file(loaded.platform),
+                place: Some(winner.place),
+                kind: ProblemKind::BoundTwice {
+                    keystrokes: winner.written.clone(),
+                    winner: winning.clone(),
+                    loser: losing.clone(),
+                },
+            });
+        }
     }
-    loaded.conflicts = conflicts;
-}
-
-/// `workspace::SplitRigth` → `workspace::SplitRight`. A wrong namespace with
-/// the right name is caught too: the distance is over the whole identifier,
-/// and a namespace is short.
-fn nearest_command(name: &str) -> Option<&'static str> {
-    registry::COMMANDS
-        .iter()
-        .map(|spec| {
-            (
-                strsim::damerau_levenshtein(&name.to_lowercase(), &spec.id.to_lowercase()),
-                spec.id,
-            )
-        })
-        .filter(|(distance, id)| *distance <= (id.len() / 4).max(2))
-        .min_by_key(|(distance, _)| *distance)
-        .map(|(_, id)| id)
-}
-
-/// A name that is almost a context of ours is a typo; a name that is nothing
-/// like one belongs to the widget library or to a predicate key (`os`, `mode`).
-fn near_context(name: &str) -> Option<&'static str> {
-    if context::CONTEXTS.contains(&name) {
-        return None;
-    }
-    context::CONTEXTS.iter().copied().find(|known| {
-        let distance = strsim::damerau_levenshtein(&name.to_lowercase(), &known.to_lowercase());
-        distance <= 2 && name.len() > 4
-    })
+    loaded.problems.extend(problems);
 }
 
 fn range_of(value: &Ast<'_>) -> Range {

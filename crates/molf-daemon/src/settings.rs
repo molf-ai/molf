@@ -3,7 +3,7 @@
 //! client connecting never pushes its own idea of the configuration.
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::Duration,
 };
 
@@ -11,34 +11,84 @@ use molf_settings::{DaemonSettings, Platform, Store, Watch, paths::Dirs};
 
 use crate::{config::Config, hub::Hub};
 
-pub struct Loaded {
-    pub config: Config,
-    store: Store<DaemonSettings>,
-}
-
-/// The store and the watch that feeds it; dropping it stops the watch.
+/// The store, the watch that feeds it, and the hub it feeds. Dropping it
+/// stops the watch.
 pub struct DaemonConfigFile {
-    store: Mutex<Store<DaemonSettings>>,
-    _watch: Mutex<Option<Watch>>,
+    store: Arc<Mutex<Store<DaemonSettings>>>,
+    /// Set once the hub exists; before that a change only lands in the store,
+    /// and `attach` hands the hub whatever the store holds by then.
+    hub: Arc<OnceLock<Weak<Hub>>>,
+    _watch: Option<Watch>,
 }
 
-pub fn load(dirs: &Dirs) -> Loaded {
+/// Read `daemon.json` and start watching it — the directory, not the inode,
+/// so an editor that saves through a rename is still seen (C4). The watch
+/// starts from what the store read, so a save in between is not lost.
+pub fn open(dirs: &Dirs) -> DaemonConfigFile {
     let store = Store::<DaemonSettings>::open(dirs.daemon_file(), Platform::current());
-    for problem in &store.snapshot().problems {
-        // A place and a reason; never the content of the file.
-        eprintln!("daemon.json:{}:{}: {}", problem.line, problem.column, problem.message);
-    }
+    log_problems(&store);
     // Written only when it differs: the schema is what makes the file
     // checkable in an editor (C2).
     if let Err(error) = molf_settings::schema::write_all(&dirs.schemas_dir(), Platform::current()) {
         eprintln!("schemas not written: {error}");
     }
-    Loaded { config: to_config(store.settings()), store }
+
+    let files = vec![((), dirs.daemon_file(), store.snapshot().revision)];
+    let store = Arc::new(Mutex::new(store));
+    let hub: Arc<OnceLock<Weak<Hub>>> = Arc::new(OnceLock::new());
+    let (watched_store, watched_hub) = (store.clone(), hub.clone());
+    let watch = Watch::start(files, molf_settings::watch::DEBOUNCE, move |(), content| {
+        let mut store = watched_store.lock().unwrap();
+        // `ingest` dedupes by content.
+        if store.ingest(content) {
+            log_problems(&store);
+            // New values take effect for what starts from now on: a running
+            // shell is never restarted to apply a setting.
+            if let Some(hub) = watched_hub.get().and_then(Weak::upgrade) {
+                hub.set_config(to_config(store.settings()));
+            }
+        }
+    });
+    let watch = match watch {
+        Ok(watch) => Some(watch),
+        Err(error) => {
+            eprintln!("daemon.json is not watched: {error}");
+            None
+        }
+    };
+    DaemonConfigFile {
+        store,
+        hub,
+        _watch: watch,
+    }
 }
 
-pub fn to_config(settings: &DaemonSettings) -> Config {
+impl DaemonConfigFile {
+    /// What the store holds now, to build the hub with.
+    pub fn config(&self) -> Config {
+        to_config(self.store.lock().unwrap().settings())
+    }
+
+    /// From now on every change goes to `hub`. Under the store's lock, so a
+    /// change that arrived after `config` was taken is handed over here
+    /// rather than dropped.
+    pub fn attach(self, hub: &Arc<Hub>) {
+        {
+            let store = self.store.lock().unwrap();
+            let _ = self.hub.set(Arc::downgrade(hub));
+            hub.set_config(to_config(store.settings()));
+        }
+        let _ = hub.config_file.set(Arc::new(self));
+    }
+}
+
+fn to_config(settings: &DaemonSettings) -> Config {
     Config {
-        shell: settings.terminal.shell.clone(),
+        shell: settings
+            .terminal
+            .shell
+            .as_ref()
+            .map(|program| program.as_str().to_string()),
         scrollback: settings.terminal.scrollback,
         shell_integration: settings.terminal.shell_integration,
         names_from_prompt: settings.sessions.names_from_prompt,
@@ -46,28 +96,9 @@ pub fn to_config(settings: &DaemonSettings) -> Config {
     }
 }
 
-/// Starts watching the directory — not the inode, so an editor that saves
-/// through a rename is still seen (C4) — and hangs the store on the hub. New
-/// values take effect for what starts from now on: a running shell is never
-/// restarted to apply a setting.
-pub fn watch(hub: &Arc<Hub>, loaded: Loaded) {
-    let file = Arc::new(DaemonConfigFile { store: Mutex::new(loaded.store), _watch: Mutex::new(None) });
-    let weak_hub = Arc::downgrade(hub);
-    let weak_file = Arc::downgrade(&file);
-    let started = Watch::start(&hub.dirs.config, &["daemon.json"], molf_settings::watch::DEBOUNCE, move |_, content| {
-        let (Some(hub), Some(file)) = (weak_hub.upgrade(), weak_file.upgrade()) else { return };
-        // `ingest` dedupes by content.
-        let mut store = file.store.lock().unwrap();
-        if store.ingest(content) {
-            for problem in &store.snapshot().problems {
-                eprintln!("daemon.json:{}:{}: {}", problem.line, problem.column, problem.message);
-            }
-            hub.set_config(to_config(store.settings()));
-        }
-    });
-    match started {
-        Ok(watch) => *file._watch.lock().unwrap() = Some(watch),
-        Err(error) => eprintln!("daemon.json is not watched: {error}"),
+fn log_problems(store: &Store<DaemonSettings>) {
+    for problem in &store.snapshot().problems {
+        // A place and a reason; never the content of the file.
+        eprintln!("{problem}");
     }
-    let _ = hub.config_file.set(file);
 }

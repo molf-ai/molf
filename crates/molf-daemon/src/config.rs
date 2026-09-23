@@ -1,6 +1,7 @@
 //! The daemon's effective settings, in the shape the rest of the daemon reads
 //! them. Loaded and watched from `daemon.json` by `settings.rs`; this is only
-//! the typed view.
+//! the typed view. It has no `Default`: the defaults are `daemon.json`'s
+//! embedded ones, and a second set here would drift from them.
 
 use std::time::Duration;
 
@@ -13,10 +14,4 @@ pub struct Config {
     pub names_from_prompt: bool,
     /// How long a daemon with nothing to keep alive lingers (DM3).
     pub idle_exit: Duration,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self { shell: None, scrollback: 10_000, shell_integration: true, names_from_prompt: true, idle_exit: Duration::from_secs(1) }
-    }
 }

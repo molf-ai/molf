@@ -21,24 +21,27 @@
 pub mod atomic;
 pub mod daemon;
 pub mod document;
-pub mod edit;
-pub mod file;
+mod edit;
+mod file;
 pub mod gui;
-pub mod load;
+mod load;
 pub mod paths;
+pub mod problem;
 pub mod schema;
-pub mod store;
+mod store;
 mod tree;
+pub mod values;
 #[cfg(feature = "watch")]
 pub mod watch;
 
 pub use daemon::DaemonSettings;
-pub use document::{Document, Rule};
-pub use edit::{Edit, EditError};
-pub use file::{Content, ReplaceError, revision_of};
+pub use document::Document;
+pub use edit::Edit;
+pub use file::{Content, Revision};
 pub use gui::GuiSettings;
-pub use load::{Problem, ProblemKind, Snapshot, Source};
+pub use load::{Snapshot, Source};
 pub use paths::Dirs;
+pub use problem::{Place, Problem, ProblemKind};
 pub use store::{ApplyError, Store};
 #[cfg(feature = "watch")]
 pub use watch::Watch;

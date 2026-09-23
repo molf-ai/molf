@@ -11,6 +11,7 @@
 //! English lives in the window's `.ftl`, and the catalogue gate checks that
 //! every key below has a message (`label_keys`).
 
+use molf_settings::problem::ArgumentError;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -346,51 +347,50 @@ pub fn label_keys() -> Vec<&'static str> {
 }
 
 /// Check the arguments written in a keymap against what the command takes.
-/// `Err` is an English diagnostic (L5).
-pub fn check_args(spec: &CommandSpec, args: Option<&Value>) -> Result<(), String> {
+pub fn check_args(spec: &CommandSpec, args: Option<&Value>) -> Result<(), ArgumentError> {
     match (&spec.args, args) {
         (Args::None, None) => Ok(()),
-        (Args::None, Some(_)) => Err(format!("`{}` takes no argument", spec.id)),
-        (_, None) => Err(format!(
-            "`{id}` needs an argument: [\"{id}\", {example}]",
-            id = spec.id,
-            example = example(&spec.args)
-        )),
-        (Args::Value(_, kind), Some(value)) => check_value(kind, value)
-            .map_err(|problem| format!("the argument of `{}` {problem}", spec.id)),
+        (Args::None, Some(_)) => Err(ArgumentError::Unexpected),
+        (_, None) => Err(ArgumentError::Missing {
+            example: format!("[\"{}\", {}]", spec.id, example(&spec.args)),
+        }),
+        (Args::Value(_, kind), Some(value)) => check_value(None, kind, value),
         (Args::Fields(fields), Some(Value::Object(object))) => {
             for (name, kind) in *fields {
-                let value = object
-                    .get(*name)
-                    .ok_or_else(|| format!("`{}` needs `{name}`", spec.id))?;
-                check_value(kind, value)
-                    .map_err(|problem| format!("`{name}` of `{}` {problem}", spec.id))?;
+                let value = object.get(*name).ok_or_else(|| ArgumentError::MissingField {
+                    field: name.to_string(),
+                })?;
+                check_value(Some(name), kind, value)?;
             }
             match object
                 .keys()
                 .find(|key| !fields.iter().any(|(name, _)| name == key))
             {
-                Some(unknown) => Err(format!("`{}` has no `{unknown}`", spec.id)),
+                Some(unknown) => Err(ArgumentError::UnknownField {
+                    field: unknown.clone(),
+                }),
                 None => Ok(()),
             }
         }
-        (Args::Fields(_), Some(_)) => Err(format!(
-            "the argument of `{}` is an object: {}",
-            spec.id,
-            example(&spec.args)
-        )),
+        (Args::Fields(_), Some(_)) => Err(ArgumentError::NotAnObject {
+            example: example(&spec.args),
+        }),
     }
 }
 
-fn check_value(kind: &ArgType, value: &Value) -> Result<(), String> {
+fn check_value(field: Option<&str>, kind: &ArgType, value: &Value) -> Result<(), ArgumentError> {
+    let field = field.map(str::to_string);
     match kind {
         ArgType::Number if value.as_u64().is_some() => Ok(()),
-        ArgType::Number => Err("is a non-negative whole number".to_string()),
+        ArgType::Number => Err(ArgumentError::NotANumber { field }),
         ArgType::String if value.is_string() => Ok(()),
-        ArgType::String => Err("is a string".to_string()),
+        ArgType::String => Err(ArgumentError::NotAString { field }),
         ArgType::Choice(choices) => match value.as_str() {
             Some(text) if choices.contains(&text) => Ok(()),
-            _ => Err(format!("is one of {}", quoted(choices))),
+            _ => Err(ArgumentError::NotAChoice {
+                field,
+                choices: quoted(choices),
+            }),
         },
     }
 }
@@ -403,6 +403,8 @@ fn quoted(choices: &[&str]) -> String {
         .join(", ")
 }
 
+/// An argument that would fit, as JSON — code, not prose, so it needs no
+/// translation.
 fn example(args: &Args) -> String {
     let one = |kind: &ArgType| match kind {
         ArgType::Number => "1".to_string(),
@@ -504,18 +506,21 @@ mod tests {
         let tab = command("workspace::ActivateTab").unwrap();
         assert!(check_args(tab, Some(&json!(3))).is_ok());
         assert!(check_args(tab, Some(&json!("3"))).is_err());
-        assert!(
-            check_args(tab, None)
-                .unwrap_err()
-                .contains("[\"workspace::ActivateTab\", 1]")
+        assert_eq!(
+            check_args(tab, None),
+            Err(ArgumentError::Missing {
+                example: "[\"workspace::ActivateTab\", 1]".to_string()
+            })
         );
 
         let focus = command("workspace::FocusPane").unwrap();
         assert!(check_args(focus, Some(&json!({ "dir": "up" }))).is_ok());
-        assert!(
-            check_args(focus, Some(&json!({ "dir": "north" })))
-                .unwrap_err()
-                .contains("\"left\"")
+        assert_eq!(
+            check_args(focus, Some(&json!({ "dir": "north" }))),
+            Err(ArgumentError::NotAChoice {
+                field: Some("dir".to_string()),
+                choices: "\"up\", \"down\", \"left\", \"right\"".to_string()
+            })
         );
         assert!(check_args(focus, Some(&json!({ "dir": "up", "far": true }))).is_err());
         assert!(check_args(focus, Some(&json!("up"))).is_err());

@@ -6,6 +6,7 @@ mod control;
 mod daemon;
 mod link;
 mod palette;
+mod problems;
 mod sessions;
 mod look;
 mod shell;

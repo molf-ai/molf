@@ -60,13 +60,13 @@ pub fn run_in_process(dirs: Dirs) -> std::io::Result<Arc<Hub>> {
 }
 
 fn assemble(dirs: Dirs) -> Arc<Hub> {
-    let loaded = settings::load(&dirs);
+    let config_file = settings::open(&dirs);
     // The shim and the hook socket before any session: a pty started without
     // them would run an agent nobody hears from (DM15).
     agents::install(&dirs);
     let launcher = Launcher::install(&dirs);
-    let hub = Hub::new(dirs, loaded.config.clone(), launcher);
-    settings::watch(&hub, loaded);
+    let hub = Hub::new(dirs, config_file.config(), launcher);
+    config_file.attach(&hub);
     agents::listen(&hub);
 
     let pumping = hub.clone();

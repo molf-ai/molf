@@ -51,7 +51,6 @@
 ```jsonc
 {
   "$schema": "./schemas/daemon.json",
-  "log_level": "info",
   "idle_exit_seconds": 1,
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true },
   "sessions": { "names_from_prompt": true }

@@ -25,7 +25,7 @@ use molf_client::Client;
 use molf_layout::{Place, Workspace};
 use molf_model::persist::{Loaded, Versioned, Writer};
 use molf_proto::{Call, CallResult, Encoding, SessionId, SessionInfo, Spawn, Update, WirePath};
-use molf_settings::{GuiSettings, Store, paths::Dirs};
+use molf_settings::{ApplyError, Edit, GuiSettings, Problem, Store, gui::Mode, paths::Dirs};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -73,6 +73,13 @@ impl Versioned for WindowsState {
     }
 }
 
+/// The two files the window watches (C1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConfigFile {
+    Settings,
+    Keymap,
+}
+
 /// How often news from the daemon's thread is taken in, at most: forty deltas
 /// of a build scrolling by are one repaint, not forty.
 const BATCH: Duration = Duration::from_millis(4);
@@ -82,8 +89,9 @@ pub struct Shell {
     pub settings: Store<GuiSettings>,
     pub keymap: molf_keymap::Keymap,
     /// What is wrong in `settings.json` and `keymap.json` right now, with
-    /// its place (C3). Replaced on every read, not accumulated.
-    pub config_problems: Vec<String>,
+    /// its place (C3). Replaced on every read, not accumulated; put into
+    /// words when shown, so a change of language reaches them too.
+    pub config_problems: Vec<Problem>,
     config_watch: Option<molf_settings::Watch>,
     /// Sessions by when they were last looked at, newest first: the order of
     /// the switcher (S6).
@@ -238,34 +246,31 @@ impl Shell {
 
     /// One watch of the directory, not of the inodes: an editor that saves
     /// through a rename is still seen, and a deleted file is the defaults.
+    /// It starts from the revisions the two files were read at, so a save in
+    /// between arrives as a change like any other.
     fn watch_config(&mut self, cx: &mut Context<Self>) {
         let (sender, mut events) = futures::channel::mpsc::unbounded();
-        let started = molf_settings::Watch::start(
-            &self.dirs.config,
-            &["settings.json", "keymap.json"],
-            molf_settings::watch::DEBOUNCE,
-            move |name, content| {
-                let _ = sender.unbounded_send((name.to_owned(), content));
-            },
-        );
+        let files = vec![
+            (ConfigFile::Settings, self.dirs.settings_file(), self.settings.snapshot().revision),
+            (ConfigFile::Keymap, self.dirs.keymap_file(), self.keymap.revision()),
+        ];
+        let started = molf_settings::Watch::start(files, molf_settings::watch::DEBOUNCE, move |file, content| {
+            let _ = sender.unbounded_send((file, content));
+        });
         match started {
             Ok(watch) => self.config_watch = Some(watch),
             Err(error) => eprintln!("settings are not watched: {error}"),
         }
-        // What changed between opening the files and starting the watch.
-        self.settings.reload();
-        self.keymap.reload();
         self.apply_config(true, cx);
         cx.spawn(async move |this, cx| {
-            while let Some((name, content)) = events.next().await {
+            while let Some((file, content)) = events.next().await {
                 let changed = this.update(cx, |shell: &mut Shell, cx| {
-                    let changed = match name.as_str() {
-                        "settings.json" => shell.settings.ingest(content),
-                        "keymap.json" => shell.keymap.ingest(content),
-                        _ => false,
+                    let changed = match file {
+                        ConfigFile::Settings => shell.settings.ingest(content),
+                        ConfigFile::Keymap => shell.keymap.ingest(content),
                     };
                     if changed {
-                        shell.apply_config(name == "settings.json", cx);
+                        shell.apply_config(file == ConfigFile::Settings, cx);
                     }
                 });
                 if changed.is_err() {
@@ -281,12 +286,8 @@ impl Shell {
     /// place.
     pub fn apply_config(&mut self, appearance_changed: bool, cx: &mut Context<Self>) {
         let refused = molf_keymap::install(cx, self.keymap.loaded());
-        let problems = self.settings.snapshot().problems.iter().map(|p| ("settings.json".to_string(), p.line, p.column, p.message.clone()));
-        let keymap = self.keymap.loaded().problems.iter().chain(refused.iter()).map(|p| (p.file.clone(), p.line, p.column, p.message.clone()));
-        self.config_problems = problems
-            .chain(keymap)
-            .map(|(file, line, column, message)| t!("config-problem", file = file, line = line, column = column, message = message))
-            .collect();
+        self.config_problems =
+            self.settings.snapshot().problems.iter().chain(&self.keymap.loaded().problems).cloned().chain(refused).collect();
         if appearance_changed {
             crate::i18n::select(&self.settings.settings().appearance.language);
             self.apply_appearance(cx);
@@ -314,29 +315,28 @@ impl Shell {
     /// mode follows, so the chosen theme is the one shown.
     pub fn select_theme(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some((_, mode)) = crate::themes::available(cx).into_iter().find(|(n, _)| n.as_ref() == name) else { return };
-        let key = if mode.is_dark() { "dark" } else { "light" };
-        self.edit_settings(
-            vec![
-                molf_settings::Edit::Set { path: vec!["appearance".into(), key.into()], value: serde_json::json!(name) },
-                molf_settings::Edit::Set { path: vec!["appearance".into(), "mode".into()], value: serde_json::json!(key) },
-            ],
-            cx,
-        );
+        let (key, mode) = if mode.is_dark() { ("dark", Mode::Dark) } else { ("light", Mode::Light) };
+        self.edit_settings(vec![Edit::set(&["appearance", key], name), Edit::set(&["appearance", "mode"], mode)], cx);
     }
 
-    pub fn select_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
-        self.edit_settings(
-            vec![molf_settings::Edit::Set { path: vec!["appearance".into(), "mode".into()], value: serde_json::json!(mode) }],
-            cx,
-        );
+    pub fn select_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.edit_settings(vec![Edit::set(&["appearance", "mode"], mode)], cx);
     }
 
-    fn edit_settings(&mut self, edits: Vec<molf_settings::Edit>, cx: &mut Context<Self>) {
-        let revision = self.settings.snapshot().revision.clone();
-        match self.settings.apply(&revision, &edits) {
-            Ok(_) => self.apply_config(true, cx),
+    fn edit_settings(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
+        let mut result = self.settings.apply(self.settings.snapshot().revision, &edits).map(|_| ());
+        // Tried once more: a save — ours a moment ago, or an editor's — that
+        // the watch has not delivered yet makes the first attempt a conflict.
+        // The store has taken the new content in by then, and these edits set
+        // values outright, so they mean the same against it.
+        if let Err(ApplyError::Conflict(_)) = result {
+            result = self.settings.apply(self.settings.snapshot().revision, &edits).map(|_| ());
+        }
+        // Even a refused edit may have brought the store up to date.
+        self.apply_config(true, cx);
+        if let Err(error) = result {
             // Not saved is never shown as saved.
-            Err(error) => self.notice(t!("settings-not-saved", reason = error.to_string()), cx),
+            self.notice(super::problems::not_saved(&error), cx);
         }
     }
 

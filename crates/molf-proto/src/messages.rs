@@ -178,6 +178,16 @@ pub enum Call {
     },
     /// Stops the daemon and every session in it (DM5).
     Shutdown,
+    // ---- speech
+    /// Audio into text by the daemon's speech service (V6): a WAV — 16 kHz,
+    /// mono, 16-bit — and the answer is `Text`. The daemon holds the
+    /// provider and its key, so any client can ask; where the text goes is
+    /// the caller's business. Bytes, not a file: the recording is the
+    /// caller's, and the daemon may be on another machine one day.
+    Transcribe {
+        #[serde(with = "serde_bytes")]
+        audio: Vec<u8>,
+    },
     #[serde(other)]
     Unknown,
 }

@@ -2,7 +2,7 @@
 //! through the real service with the key from `GEMINI_API_KEY`. A manual
 //! check, not a test: it spends the key's quota.
 
-use molf_settings::gui::VoiceMode;
+use molf_settings::daemon::VoiceMode;
 use molf_voice::gemini::Request;
 
 fn main() {

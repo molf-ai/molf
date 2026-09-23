@@ -106,6 +106,7 @@ debounce 200 мс, `tmp → fsync → rename → fsync dir`, битый файл
 | `Scroll` / `Search` / `SearchClose` / `ReadSelection` | история на стороне демона |
 | `RegisterGui` / `OpenWindow { request_id, cwd? }` / `WindowOpened` | один процесс окна, A4 |
 | `Shutdown` | DM4 |
+| `Transcribe { audio }` | WAV в текст сервисом демона, ответ `Text` — **новый**, [voice.md](voice.md) V6, D101 |
 
 **PR5. Ввод** (спека PR12). События клавиш, IME-текст, вставка, мышь, фокус;
 кодирует движок. Адрес — session + incarnation. Вставка неделима; отказ —

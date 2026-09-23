@@ -4,7 +4,7 @@
 //! catalogue, chosen here. `CallError::message` is a diagnostic for a log —
 //! it is never parsed and never the label.
 
-use molf_proto::{CallError, ErrorCode, RefusedReason};
+use molf_proto::{CallError, ErrorCode, RefusedReason, VoiceFailure};
 
 use crate::t;
 
@@ -16,7 +16,18 @@ pub fn describe(error: &CallError) -> String {
         ErrorCode::Missing => t!("error-missing"),
         ErrorCode::TooLarge => t!("error-too-large"),
         ErrorCode::Unsupported => t!("error-unsupported"),
-        ErrorCode::Failed => t!("error-failed"),
+        // `Transcribe` says why in its own terms (V6); the details in slots
+        // are the service's words, quoted, not ours to translate.
+        ErrorCode::Failed => match error.voice_failure() {
+            Some(VoiceFailure::NoApiKey) => t!("voice-no-api-key"),
+            Some(VoiceFailure::TooLong) => t!("voice-too-long"),
+            Some(VoiceFailure::Transport { message }) => t!("voice-failed", detail = message.as_str()),
+            Some(VoiceFailure::Refused { status, message }) => {
+                // The status is a code, not a count: shown as it is.
+                t!("voice-refused", status = status.to_string(), detail = message.as_str())
+            }
+            None => t!("error-failed"),
+        },
         ErrorCode::Refused => match error.reason() {
             Some(RefusedReason::Busy) => t!("error-refused-busy"),
             Some(RefusedReason::QueueFull) => t!("error-refused-queue-full"),

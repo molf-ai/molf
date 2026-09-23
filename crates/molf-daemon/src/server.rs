@@ -25,6 +25,7 @@ use molf_platform::wake::{self, Ready, WakeReader};
 use molf_proto::{
     Call, CallError, CallResult, ClientMessage, Encoding, ErrorCode, Framed, Input, InputEvent, ProtocolError, Recv,
     RefusedReason, ScreenDelta, ScreenTracker, SearchMatch, ServerHello, ServerMessage, SessionId, Update,
+    VoiceFailure,
 };
 use molf_session::InputError;
 
@@ -152,6 +153,19 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
                 }
             })
             .expect("connection thread");
+    }
+}
+
+/// What the speech request could not do, as the protocol says it (V6). The
+/// recorder's failures never reach here: the recorder is the window's.
+fn voice_error(error: molf_voice::Error) -> CallError {
+    use molf_voice::Error;
+    match error {
+        Error::NoApiKey => CallError::voice(VoiceFailure::NoApiKey),
+        Error::TooLong => CallError::voice(VoiceFailure::TooLong),
+        Error::Transport(message) => CallError::voice(VoiceFailure::Transport { message }),
+        Error::Service { status, message } => CallError::voice(VoiceFailure::Refused { status, message }),
+        Error::RecorderStart(message) | Error::RecorderExited(message) => CallError::failed(message),
     }
 }
 
@@ -472,6 +486,35 @@ impl Connection {
             Call::WindowOpened { request_id } => {
                 hub.window_opened(&request_id);
                 CallResult::Ok
+            }
+            Call::Transcribe { audio } => {
+                // Refused here rather than by the service: a request this
+                // big is a mistake, and the service's answer to it would be
+                // slower and less clear.
+                if audio.len() > molf_voice::MAX_AUDIO_BYTES {
+                    return Some(CallResult::Error(CallError::voice(VoiceFailure::TooLong)));
+                }
+                // Seconds at the service: on a thread, not on this
+                // connection's, which has keystrokes to carry meanwhile. The
+                // key is read now, so a key added to daemon.json since the
+                // last request counts.
+                let voice = hub.config().voice;
+                let outbox = self.outbox.clone();
+                let spawned = std::thread::Builder::new().name("transcribe".into()).spawn(move || {
+                    let text = molf_voice::gemini::Request::from_settings(&voice)
+                        .and_then(|request| request.transcribe(&audio));
+                    outbox.reply(
+                        id,
+                        match text {
+                            Ok(text) => CallResult::Text { text },
+                            Err(error) => CallResult::Error(voice_error(error)),
+                        },
+                    );
+                });
+                match spawned {
+                    Ok(_) => return None,
+                    Err(error) => CallResult::Error(CallError::failed(format!("no thread for the request: {error}"))),
+                }
             }
             Call::Shutdown => {
                 eprintln!("shutting down on request");

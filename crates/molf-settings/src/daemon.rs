@@ -15,6 +15,7 @@ pub struct DaemonSettings {
     pub idle_exit_seconds: u64,
     pub terminal: TerminalService,
     pub sessions: Sessions,
+    pub voice: Voice,
 }
 
 /// The half of the terminal section that is about running a shell. Fonts and
@@ -32,6 +33,44 @@ pub struct TerminalService {
 pub struct Sessions {
     /// The first prompt of an agent run names the session (S4).
     pub names_from_prompt: bool,
+}
+
+/// The speech service behind `Transcribe` (V6, D101): the daemon's, so that
+/// every client dictates through one configuration and one key. What
+/// records the microphone is the window's (`gui::Voice`).
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Voice {
+    pub provider: VoiceProvider,
+    pub mode: VoiceMode,
+    /// BCP-47 tags of the languages spoken, as a hint; empty means detect.
+    pub languages: Vec<String>,
+    /// Words the recogniser should expect: names, tools, jargon.
+    pub vocabulary: Vec<String>,
+    pub gemini: Gemini,
+}
+
+/// Which speech service turns the recording into text. One so far; the knob
+/// exists so that the second one is a value, not a file format change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceProvider {
+    Gemini,
+}
+
+/// `Smart` drops fillers and self-corrections and formats numbers; `Verbatim`
+/// keeps every word as said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceMode {
+    Smart,
+    Verbatim,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Gemini {
+    /// `null` reads `GEMINI_API_KEY` from the daemon's environment.
+    pub api_key: Option<String>,
+    pub model: String,
 }
 
 impl Document for DaemonSettings {

@@ -43,8 +43,7 @@
   },
   "sidebar": { "side": "left" },
   "agent": { "notify": "done" },
-  "voice": { "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
-             "record": ["pw-record", "…"], "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } }
+  "voice": { "record": ["pw-record", "…"] }
 }
 ```
 
@@ -55,7 +54,9 @@
   "$schema": "./schemas/daemon.json",
   "idle_exit_seconds": 1,
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true },
-  "sessions": { "names_from_prompt": true }
+  "sessions": { "names_from_prompt": true },
+  "voice": { "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
+             "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } }
 }
 ```
 

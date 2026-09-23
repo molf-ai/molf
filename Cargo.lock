@@ -4096,6 +4096,7 @@ dependencies = [
  "molf-proto",
  "molf-session",
  "molf-settings",
+ "molf-voice",
  "serde",
  "serde_json",
  "tempfile",

@@ -1,11 +1,12 @@
 //! Dictation: what turns a press of the key into text in the terminal, apart
 //! from the window itself (V1–V5 in `docs/plan/voice.md`).
 //!
-//! Three parts, each testable on its own: the recorder — an external command
-//! that writes raw PCM until it is told to stop (`record`); the WAV that the
-//! recording becomes (`wav`); and the one request to the speech service
-//! (`gemini`). The window strings them together on a thread of its own and
-//! puts the text where the recording was started.
+//! Three parts, each testable on its own, split between the two processes
+//! (D101): the recorder — an external command that writes raw PCM until it
+//! is told to stop (`record`) — and the WAV the recording becomes (`wav`)
+//! are the window's, where the microphone is; the one request to the speech
+//! service (`gemini`) is the daemon's, which holds the provider and its key
+//! and answers `Transcribe` for any client.
 
 pub mod gemini;
 pub mod record;
@@ -26,7 +27,8 @@ pub const MAX_AUDIO_BYTES: usize = 14 * 1024 * 1024;
 /// are the window's: it owns the catalogue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// Neither `voice.gemini.api_key` nor `GEMINI_API_KEY` is set.
+    /// Neither `voice.gemini.api_key` in daemon.json nor `GEMINI_API_KEY` in
+    /// the daemon's environment is set.
     NoApiKey,
     /// The recorder command is empty or could not be started.
     RecorderStart(String),

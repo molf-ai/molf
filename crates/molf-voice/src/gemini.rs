@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use base64::Engine as _;
-use molf_settings::gui::{Voice, VoiceMode};
+use molf_settings::daemon::{Voice, VoiceMode};
 use serde_json::{Value, json};
 
 use crate::Error;
@@ -17,7 +17,8 @@ use crate::Error;
 const URL: &str = "https://generativelanguage.googleapis.com/v1beta/interactions";
 
 /// The environment variable read when `voice.gemini.api_key` is null: what
-/// Google's own tools read.
+/// Google's own tools read. The daemon's environment: it is the daemon that
+/// asks.
 pub const API_KEY_VARIABLE: &str = "GEMINI_API_KEY";
 
 /// A recording is a minute of speech; the service answers in seconds. Longer
@@ -38,8 +39,8 @@ pub struct Request {
 }
 
 impl Request {
-    /// From the `voice` section, with the key from the environment when the
-    /// section leaves it null.
+    /// From the daemon's `voice` section, with the key from the environment
+    /// when the section leaves it null.
     pub fn from_settings(voice: &Voice) -> Result<Request, Error> {
         let api_key = voice
             .gemini
@@ -219,7 +220,7 @@ mod tests {
     #[test]
     fn the_key_comes_from_the_settings_before_the_environment() {
         let voice: Voice = serde_json::from_value(json!({
-            "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [], "record": ["true"],
+            "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
             "gemini": { "api_key": null, "model": "m" }
         }))
         .unwrap();

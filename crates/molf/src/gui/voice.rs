@@ -6,13 +6,17 @@
 //! whichever terminal — stops the one recording there is. The text goes to
 //! the terminal the first press was in, by the address taken then (V2),
 //! the way a paste that waits for an answer keeps its address (T5).
+//!
+//! The window records; the daemon recognises (D101). What leaves here is a
+//! WAV in a `Transcribe` call, and what comes back is text or a typed
+//! refusal — the provider, its key and the request are the daemon's.
 
 use std::thread;
 
 use futures::channel::oneshot;
 use gpui::{ClipboardItem, Context, WeakEntity};
-use molf_proto::SessionId;
-use molf_voice::{Error, Recorder, gemini::Request, wav};
+use molf_proto::{Call, CallResult, SessionId};
+use molf_voice::{Error, Recorder, wav};
 
 use super::{shell::Shell, terminal::TerminalView};
 use crate::t;
@@ -35,9 +39,6 @@ pub struct Dictation {
     pub phase: Phase,
     /// The terminal the text goes to (V2).
     pub target: Target,
-    /// Everything the request needs, read at the start: a missing key is
-    /// said before a minute is spoken into nothing.
-    request: Request,
     /// Held while recording; taken by the thread that stops it.
     recorder: Option<Recorder>,
     /// Which dictation a result is for: one cancelled and one started after
@@ -70,51 +71,59 @@ impl Shell {
     }
 
     fn start_dictation(&mut self, target: Target, cx: &mut Context<Self>) {
-        let voice = &self.settings().voice;
-        let request = match Request::from_settings(voice) {
-            Ok(request) => request,
-            Err(error) => return self.notice(describe(&error), cx),
-        };
-        let recorder = match Recorder::start(&voice.record) {
+        // Not without the daemon: it is the daemon that recognises, and a
+        // minute spoken into a recording nobody can send is a minute lost.
+        if !self.connected() {
+            return self.notice(t!("palette-disconnected"), cx);
+        }
+        let recorder = match Recorder::start(&self.settings().voice.record) {
             Ok(recorder) => recorder,
             Err(error) => return self.notice(describe(&error), cx),
         };
         self.voice.generations += 1;
         let generation = self.voice.generations;
-        self.voice.active =
-            Some(Dictation { phase: Phase::Recording, target, request, recorder: Some(recorder), generation });
+        self.voice.active = Some(Dictation { phase: Phase::Recording, target, recorder: Some(recorder), generation });
         cx.notify();
     }
 
-    /// Stop the recorder and send what it heard. The stop waits for the
-    /// process to close its stream and the request waits for the service,
-    /// so both happen on a thread of their own; the text comes back through
-    /// the foreground executor.
+    /// Stop the recorder and send what it heard to the daemon. The stop
+    /// waits for the process to close its stream, so it happens on a thread
+    /// of its own; the WAV comes back through the foreground executor and
+    /// goes out as a `Transcribe` call, whose answer is the text.
     pub fn stop_dictation(&mut self, cx: &mut Context<Self>) {
         let Some(dictation) = self.voice.active.as_mut().filter(|dictation| dictation.phase == Phase::Recording) else {
             return;
         };
         let Some(recorder) = dictation.recorder.take() else { return };
         dictation.phase = Phase::Transcribing;
-        let (request, generation) = (dictation.request.clone(), dictation.generation);
+        let generation = dictation.generation;
         cx.notify();
 
         let (sender, receiver) = oneshot::channel();
         let spawned = thread::Builder::new().name("molf-voice".into()).spawn(move || {
-            let result = recorder.stop().and_then(|pcm| {
-                eprintln!("dictation: {:.1} s of audio to {}", wav::seconds(&pcm), request.model);
-                request.transcribe(&wav::wrap(&pcm))
-            });
-            let _ = sender.send(result);
+            let _ = sender.send(recorder.stop().map(|pcm| {
+                eprintln!("dictation: {:.1} s of audio", wav::seconds(&pcm));
+                wav::wrap(&pcm)
+            }));
         });
         if let Err(error) = spawned {
-            self.voice.active = None;
-            return self.notice(describe(&Error::Transport(error.to_string())), cx);
+            return self.dictated(generation, Err(describe(&Error::Transport(error.to_string()))), cx);
         }
         cx.spawn(async move |this, cx| {
-            let result =
-                receiver.await.unwrap_or_else(|_| Err(Error::Transport("the transcription thread ended".into())));
-            let _ = this.update(cx, |shell, cx| shell.dictated(generation, result, cx));
+            let recorded =
+                receiver.await.unwrap_or_else(|_| Err(Error::Transport("the recording thread ended".into())));
+            let _ = this.update(cx, |shell, cx| match recorded {
+                Err(error) => shell.dictated(generation, Err(describe(&error)), cx),
+                Ok(_) if !shell.connected() => shell.dictated(generation, Err(t!("palette-disconnected")), cx),
+                Ok(audio) => shell.request(Call::Transcribe { audio }, move |shell, result, cx| {
+                    let outcome = match result {
+                        CallResult::Text { text } => Ok(text),
+                        CallResult::Error(error) => Err(crate::errors::describe(&error)),
+                        _ => Err(t!("error-unknown")),
+                    };
+                    shell.dictated(generation, outcome, cx);
+                }),
+            });
         })
         .detach();
     }
@@ -130,15 +139,16 @@ impl Shell {
         cx.notify();
     }
 
-    fn dictated(&mut self, generation: u64, result: Result<String, Error>, cx: &mut Context<Self>) {
+    /// The text, or the words for why there is none.
+    fn dictated(&mut self, generation: u64, outcome: Result<String, String>, cx: &mut Context<Self>) {
         // Cancelled, or cancelled and started again: this text is nobody's.
         if self.voice.active.as_ref().map(|dictation| dictation.generation) != Some(generation) {
             return;
         }
         let Some(dictation) = self.voice.active.take() else { return };
         cx.notify();
-        match result {
-            Err(error) => self.notice(describe(&error), cx),
+        match outcome {
+            Err(words) => self.notice(words, cx),
             Ok(text) if text.is_empty() => self.inform(t!("voice-nothing-heard"), cx),
             Ok(text) => self.insert_dictated(dictation.target, text, cx),
         }
@@ -165,18 +175,17 @@ impl Shell {
     }
 }
 
-/// What to say for each way it can go wrong. The details in slots are the
-/// recorder's stderr and the service's message: not ours to translate.
+/// What to say for the window's half of it — the recorder and the WAV. The
+/// detail in the slot is the recorder's stderr: not ours to translate. The
+/// service's failures come back from the daemon as a `CallError` and are
+/// worded in `errors::describe`.
 fn describe(error: &Error) -> String {
     match error {
-        Error::NoApiKey => t!("voice-no-api-key"),
         Error::RecorderStart(detail) => t!("voice-recorder-failed", detail = detail.as_str()),
         Error::RecorderExited(detail) => t!("voice-recorder-exited", detail = detail.as_str()),
         Error::TooLong => t!("voice-too-long"),
         Error::Transport(detail) => t!("voice-failed", detail = detail.as_str()),
-        // The status is a code, not a count: shown as it is.
-        Error::Service { status, message } => {
-            t!("voice-refused", status = status.to_string(), detail = message.as_str())
-        }
+        // The daemon's half, which the window never produces.
+        Error::NoApiKey | Error::Service { .. } => t!("error-failed"),
     }
 }

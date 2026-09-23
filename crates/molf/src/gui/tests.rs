@@ -985,9 +985,7 @@ fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
 /// scheduler cannot follow (TS2); the live layer does that end to end.
 #[gpui::test]
 fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &mut TestAppContext) {
-    let settings = r#"{
-        "voice": { "record": ["sh", "-c", "exec sleep 100"], "gemini": { "api_key": "not-used-here" } }
-    }"#;
+    let settings = r#"{ "voice": { "record": ["sh", "-c", "exec sleep 100"] } }"#;
     launch_with_settings(cx, Daemon::default(), Some(settings));
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {

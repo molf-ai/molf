@@ -158,7 +158,7 @@ impl Hub {
 
     // ------------------------------------------------------------ clients
 
-    pub fn add_client(&self, outbox: Outbox) -> u64 {
+    pub fn add_client(&self, outbox: Outbox) -> Option<u64> {
         self.registry.lock().unwrap().add_client(outbox)
     }
 
@@ -342,6 +342,9 @@ impl Hub {
                 Ok(())
             }
             Err(error) => {
+                // The incarnation was counted for a process that never came:
+                // a process of an earlier one must not stay as if it were it.
+                entry.clear_live();
                 entry.meta.lock().unwrap().lifecycle = Lifecycle::Failed { reason: error.to_string() };
                 Err(CallError::failed(error.to_string()))
             }
@@ -358,6 +361,9 @@ impl Hub {
         }
         if entry.has_process() {
             return Err(CallError::refused(RefusedReason::SessionRunning));
+        }
+        if self.registry.lock().unwrap().shutting_down {
+            return Err(CallError::refused(RefusedReason::ShuttingDown));
         }
         let cwd = match cwd {
             Some(chosen) => existing_dir(chosen.as_path())?,
@@ -709,10 +715,14 @@ impl Hub {
             let Some(hub) = hub.upgrade() else { return };
             // Checked under the same lock a new client is counted under, so a
             // connection accepted a moment ago is never talking to a corpse.
-            let registry = hub.registry.lock().unwrap();
-            if registry.has_clients() || registry.all().any(|e| e.has_process()) {
+            let mut registry = hub.registry.lock().unwrap();
+            if registry.shutting_down || registry.has_clients() || registry.all().any(|e| e.has_process()) {
                 return;
             }
+            // Decided under the lock that counts clients and starts sessions:
+            // a connection accepted after this is refused, not served by a
+            // daemon on its way out.
+            registry.shutting_down = true;
             hub.persist.save(registry);
             hub.leave();
         });

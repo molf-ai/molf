@@ -124,7 +124,11 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
         // check counts clients under the same lock, and a connection it did
         // not count could be talking to a daemon that has decided to leave
         // (DM3).
-        let client = hub.add_client(outbox.clone());
+        let Some(client) = hub.add_client(outbox.clone()) else {
+            // Leaving: the connection closes unanswered, and its client
+            // starts the next daemon as after any other lost connection.
+            continue;
+        };
         let hub = hub.clone();
         std::thread::Builder::new()
             .name("connection".into())

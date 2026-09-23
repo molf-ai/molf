@@ -338,6 +338,11 @@ fn a_connection_that_never_says_hello_is_dropped() {
     let daemon = start();
     let mut stray = std::os::unix::net::UnixStream::connect(daemon.dirs.socket()).unwrap();
     stray.set_read_timeout(Some(WAIT)).unwrap();
-    let read = stray.read(&mut [0u8; 64]).expect("closed by the daemon, not timed out here");
-    assert_eq!(read, 0, "the daemon closed the connection");
+    // Closed by the daemon — at the end of the wait, or at once by a daemon
+    // already leaving — and not timed out here.
+    match stray.read(&mut [0u8; 64]) {
+        Ok(0) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+        other => panic!("the connection was kept: {other:?}"),
+    }
 }

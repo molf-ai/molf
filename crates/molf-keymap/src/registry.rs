@@ -160,8 +160,6 @@ impl Argument for Direction {
     const TYPE: ArgType = ArgType::Choice(&["up", "down", "left", "right"]);
 }
 
-/// `appearance.mode` as a command argument.
-
 macro_rules! args {
     (()) => { Args::None };
     (($slot:ident : $kind:ty)) => { Args::Value(stringify!($slot), <$kind as Argument>::TYPE) };

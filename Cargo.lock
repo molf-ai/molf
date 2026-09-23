@@ -4011,7 +4011,7 @@ dependencies = [
  "molf-daemon",
  "molf-keymap",
  "molf-layout",
- "molf-model",
+ "molf-platform",
  "molf-proto",
  "molf-settings",
  "once_cell",
@@ -4052,7 +4052,7 @@ dependencies = [
  "libc",
  "molf-agents",
  "molf-client",
- "molf-model",
+ "molf-platform",
  "molf-proto",
  "molf-session",
  "molf-settings",
@@ -4094,7 +4094,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "molf-model"
+name = "molf-platform"
 version = "0.1.0"
 dependencies = [
  "serde",

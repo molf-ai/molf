@@ -23,7 +23,7 @@ use gpui::{
 use gpui_component::Root;
 use molf_client::Client;
 use molf_layout::{Place, Workspace};
-use molf_model::persist::{Loaded, Versioned, Writer};
+use molf_platform::persist::{Loaded, Versioned, Writer};
 use molf_proto::{Call, CallResult, Encoding, SessionId, SessionInfo, Spawn, Update, WirePath};
 use molf_settings::{ApplyError, Edit, GuiSettings, Problem, Store, gui::Mode, paths::Dirs};
 use serde::{Deserialize, Serialize};
@@ -935,7 +935,7 @@ impl Shell {
     fn restore(&mut self, cx: &mut Context<Self>) {
         self.restored = true;
         let alive: HashSet<SessionId> = self.sessions.iter().map(|s| s.id).collect();
-        let saved = match molf_model::persist::load::<WindowsState>(&self.dirs.windows_state_file()) {
+        let saved = match molf_platform::persist::load::<WindowsState>(&self.dirs.windows_state_file()) {
             Loaded::Ok(state) => Some(state.layout),
             Loaded::Absent => None,
             // Kept aside as evidence and said, and the start is a fresh one:

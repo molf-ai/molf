@@ -27,7 +27,7 @@ ghostty-vt = { path = "crates/ghostty-vt" }
 molf-layout = { path = "crates/molf-layout" }
 molf-session = { path = "crates/molf-session" }
 molf-proto = { path = "crates/molf-proto" }
-molf-model = { path = "crates/molf-model" }
+molf-platform = { path = "crates/molf-platform" }
 molf-settings = { path = "crates/molf-settings" }
 molf-client = { path = "crates/molf-client" }
 molf-daemon = { path = "crates/molf-daemon" }

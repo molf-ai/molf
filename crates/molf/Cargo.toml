@@ -22,7 +22,7 @@ molf-layout.workspace = true
 molf-proto.workspace = true
 molf-client.workspace = true
 molf-daemon.workspace = true
-molf-model.workspace = true
+molf-platform.workspace = true
 molf-settings.workspace = true
 molf-keymap.workspace = true
 # Localisation as decided in D11/D12 (archive): catalogues inside the binary,

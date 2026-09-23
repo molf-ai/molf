@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use molf_model::persist::Versioned;
+use molf_platform::persist::Versioned;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

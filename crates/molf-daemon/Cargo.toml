@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 molf-proto.workspace = true
 molf-session.workspace = true
-molf-model.workspace = true
+molf-platform.workspace = true
 molf-settings.workspace = true
 molf-agents.workspace = true
 serde.workspace = true

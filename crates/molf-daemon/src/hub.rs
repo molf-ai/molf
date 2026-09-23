@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use molf_model::persist::{Loaded, Versioned, Writer};
+use molf_platform::persist::{Loaded, Versioned, Writer};
 use molf_proto::{
     AgentInfo, AgentState, CallError, CallResult, ErrorCode, Lifecycle, RefusedReason, Reply, ServerMessage, SessionId,
     SessionInfo, SessionMeta, Spawn, Update, WirePath,
@@ -306,7 +306,7 @@ impl Hub {
     /// without the agent that were there (D62). A folder that is gone gets no
     /// shell anywhere else: the session waits as `MissingCwd`.
     fn restore(self: &Arc<Self>) {
-        let document = match molf_model::persist::load::<DaemonState>(&self.dirs.daemon_state_file()) {
+        let document = match molf_platform::persist::load::<DaemonState>(&self.dirs.daemon_state_file()) {
             Loaded::Ok(document) => document,
             Loaded::Absent => return,
             Loaded::Unusable { kept_as, reason } => {
@@ -872,7 +872,7 @@ impl Hub {
                     // only the cleaned first words are kept (S4).
                     if names_from_prompt && !meta.named_this_run {
                         meta.named_this_run = true;
-                        if let Some(name) = molf_model::names::from_prompt(&text) {
+                        if let Some(name) = molf_platform::names::from_prompt(&text) {
                             meta.prompt_name = Some(name);
                         }
                     }

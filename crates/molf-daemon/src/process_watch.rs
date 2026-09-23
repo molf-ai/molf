@@ -1,7 +1,7 @@
 //! Exit observation independent of PTY traffic. A pidfd stays attached to the
 //! opened process even if its numeric PID is later reused (Linux 5.3+).
 use std::sync::Arc;
-use molf_proto::wake::Waker;
+use molf_platform::wake::Waker;
 
 pub struct Watch {
     cancel: Arc<Waker>,
@@ -20,7 +20,7 @@ impl Drop for Watch {
 #[cfg(target_os = "linux")]
 pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Result<Arc<Watch>> {
     use std::{fs::File, os::fd::{AsRawFd, FromRawFd}};
-    use molf_proto::wake::{self, Ready};
+    use molf_platform::wake::{self, Ready};
     let pid = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0)
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid agent PID"))?;
     // The kernel supplies CLOEXEC atomically. No /proc descriptor can replace

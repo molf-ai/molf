@@ -12,7 +12,7 @@ use std::{
 use molf_proto::{AgentInfo, Lifecycle, Screen, SessionId, SessionInfo, WirePath};
 use molf_session::Session;
 
-use molf_proto::wake::Waker;
+use molf_platform::wake::Waker;
 
 /// Where the session's folder was last learned from (T14). A shell that has
 /// reported its folder itself is never second-guessed by polling `/proc` —

@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-# getuid(2) for the per-user runtime directory and its ownership check.
+# getuid(2) for the runtime directory; pipe2(2) and poll(2) for `wake`.
 libc.workspace = true
 
 [dev-dependencies]

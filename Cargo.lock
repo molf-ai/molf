@@ -4108,7 +4108,6 @@ dependencies = [
 name = "molf-proto"
 version = "0.1.0"
 dependencies = [
- "libc",
  "rmp-serde",
  "serde",
  "serde_bytes",

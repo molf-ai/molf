@@ -13,9 +13,6 @@ serde_json.workspace = true
 rmp-serde.workspace = true
 serde_bytes.workspace = true
 tungstenite.workspace = true
-# For `wake`: a pipe and `poll`, so a connection thread can sleep on its socket
-# and still be woken by another thread.
-libc.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -22,10 +22,10 @@ use std::{
 };
 
 use futures::channel::oneshot;
+use molf_platform::wake::{self, Ready, Waker};
 use molf_proto::{
     Call, CallError, CallResult, ClientMessage, ErrorCode, Framed, Input, InputEvent, ProtocolError, Request,
     ServerHello, ServerMessage, SessionId, Update,
-    wake::{self, Ready, Waker},
 };
 
 pub use connect::{Started, connect, connect_or_start};

@@ -7,6 +7,7 @@
 pub mod atomic;
 pub mod paths;
 pub mod persist;
+pub mod wake;
 
 pub use paths::Dirs;
 

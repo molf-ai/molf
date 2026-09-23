@@ -28,7 +28,7 @@ use crate::{
     hub::{Hub, Outbox},
     pump,
 };
-use molf_proto::wake::{self, Ready};
+use molf_platform::wake::{self, Ready};
 
 /// What this build actually serves (PR5). A client uses the intersection.
 pub const SERVED: &[&str] = molf_proto::CAPABILITIES;

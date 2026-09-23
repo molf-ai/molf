@@ -40,8 +40,6 @@ pub mod messages;
 pub mod path;
 pub mod screen;
 pub mod session;
-/// Transport plumbing both ends of a local connection share.
-pub mod wake;
 pub mod wire;
 
 pub use error::*;

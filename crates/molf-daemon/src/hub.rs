@@ -22,7 +22,7 @@ use molf_proto::{
     AgentInfo, AgentState, CallError, CallResult, ErrorCode, Lifecycle, RefusedReason, Reply, ServerMessage, SessionId,
     SessionInfo, SessionMeta, Spawn, Update, WirePath,
 };
-use molf_proto::wake::Waker;
+use molf_platform::wake::Waker;
 use molf_session::{Event, Session};
 use molf_platform::Dirs;
 
@@ -1196,7 +1196,7 @@ mod outbox_tests {
     #[test]
     fn concurrent_producers_share_the_peak_and_delivery_drains_the_count() {
         let (sender, receiver) = std::sync::mpsc::channel();
-        let (waker, _reader) = molf_proto::wake::pair().unwrap();
+        let (waker, _reader) = molf_platform::wake::pair().unwrap();
         let outbox = Outbox::new(sender, Arc::new(waker));
         std::thread::scope(|scope| {
             for _ in 0..4 {

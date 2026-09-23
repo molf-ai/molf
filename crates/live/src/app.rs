@@ -36,6 +36,10 @@ pub struct Options {
     pub path_prepend: Option<PathBuf>,
     /// More environment for the window and what it starts.
     pub env: Vec<(String, String)>,
+    /// Environment naming a directory the fixture creates under the test's
+    /// root, such as the stand-in agent's gates: the root does not exist
+    /// before the launch, and a directory elsewhere would outlive the test.
+    pub dirs_in_root: Vec<(String, String)>,
 }
 
 /// `windows.json` as the window writes it: the layout's own type, so a change
@@ -137,6 +141,11 @@ impl App {
             command.env("PATH", joined);
         }
         command.envs(self.options.env.iter().map(|(k, v)| (k, v)));
+        for (name, dir) in &self.options.dirs_in_root {
+            let dir = self.root.join(dir);
+            std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("could not create {}: {err}", dir.display()));
+            command.env(name, dir);
+        }
     }
 
     /// The window is up when the display has it and the accessibility bus

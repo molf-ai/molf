@@ -872,8 +872,11 @@ fn foreground_process(pid: libc::pid_t) -> Option<Foreground> {
     Some(Foreground { pid, comm, cwd })
 }
 
+// The slave end is opened in a way of each system's own (`open_slave`), and
+// only these two are written: another system is a port to make, not a build
+// that happens to compile and then misbehaves.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn foreground_process(_: libc::pid_t) -> Option<Foreground> { None }
+compile_error!("molf-session opens ptys on Linux and macOS only");
 
 /// A new pty pair, both ends close-on-exec. Nothing but the child may hold
 /// the slave: a copy inherited by any other process — a concurrent launch in
@@ -926,7 +929,7 @@ fn open_slave(master: &File) -> io::Result<File> {
 
 /// By name, which Darwin hands out through TIOCPTYGNAME into a buffer of our
 /// own rather than through `ptsname`'s static one.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn open_slave(master: &File) -> io::Result<File> {
     let mut name = [0 as libc::c_char; 128];
     if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCPTYGNAME as _, name.as_mut_ptr()) } < 0 {

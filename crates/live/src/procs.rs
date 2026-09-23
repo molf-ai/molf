@@ -215,6 +215,21 @@ pub fn with_cmdline(wanted: impl Fn(&[String]) -> bool) -> Vec<u32> {
         .collect()
 }
 
+/// Processes started out of `root` (by their environment: a session's `PATH`
+/// begins with the root's shim directory) whose command line is exactly
+/// `args` — to find the `sleep` a test left running in a session.
+pub fn started_in(root: &Path, args: &[&str]) -> Vec<u32> {
+    processes(|parts| parts.iter().any(|part| part.starts_with("PATH=") && mentions(part, root)))
+        .into_iter()
+        .filter(|pid| {
+            let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            let own: Vec<String> =
+                raw.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+            alive(*pid) && own.iter().map(String::as_str).eq(args.iter().copied())
+        })
+        .collect()
+}
+
 /// `kill -9` of a process that is not our child.
 pub fn kill(pid: u32) {
     // SAFETY: plain syscall on a pid read from /proc.

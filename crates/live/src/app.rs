@@ -171,6 +171,11 @@ impl App {
         assert!(procs::alive(pid), "the window process {pid} ended during the start. Its stderr:\n{stderr}");
     }
 
+    /// The directory everything of this test lives under.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     // ── The window process ──────────────────────────────────────────────
 
     pub fn pid(&self) -> u32 {
@@ -314,6 +319,19 @@ impl App {
     /// within 300 ms of a change (ST6), so this is where a test sees one.
     pub fn wait_layout(&self, what: &str, test: impl Fn(&Workspace) -> bool) -> Workspace {
         wait_until(what, SOON, || self.layout().filter(|layout| test(layout)))
+    }
+
+    /// When `windows.json` was last written.
+    pub fn layout_written(&self) -> Option<SystemTime> {
+        std::fs::metadata(self.dirs.windows_state_file()).and_then(|m| m.modified()).ok()
+    }
+
+    /// The layout as written after `since`: what a restarted window put back,
+    /// not what the one before it left.
+    pub fn layout_since(&self, since: Option<SystemTime>) -> Workspace {
+        wait_until("windows.json written again", SOON, || {
+            (self.layout_written() > since).then(|| self.layout()).flatten()
+        })
     }
 
     /// The session whose tab has the keyboard, as the written layout says.

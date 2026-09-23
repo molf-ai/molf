@@ -46,6 +46,12 @@ impl Observer {
         self.sessions().is_some()
     }
 
+    /// Which start of the daemon answers (PR16): incarnations count within
+    /// one run, so a new run is told apart by this, not by them.
+    pub fn run(&mut self) -> Option<String> {
+        Some(self.client()?.hello.run.clone())
+    }
+
     pub fn call(&mut self, call: Call) -> Option<CallResult> {
         let client = self.client()?;
         let result = client.call_blocking(call, ANSWER);

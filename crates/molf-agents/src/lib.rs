@@ -8,9 +8,9 @@
 //!    the real `claude`, adds molf's hooks *for that run only* and `exec`s it.
 //!    Nothing of the user's is edited (D17, P22, P23).
 //! 2. The CLI runs **`molf-hook <agent> <event>`** on its events. The hook is
-//!    dumb: it wraps the CLI's JSON with the address it finds in its
-//!    environment and writes one line to the socket.
-//! 3. [`listen`] reads those lines and hands the daemon [`HookEvent`]s. The
+//!    dumb: it sends the address it finds in its environment and then the
+//!    CLI's JSON, one connection per event.
+//! 3. [`listen`] reads those events and hands the daemon [`HookEvent`]s. The
 //!    translation from a CLI's event to a [`Signal`] happens here, in the
 //!    adapter, so everything that knows about a particular CLI is in one crate
 //!    on one side of the socket.
@@ -42,7 +42,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use listen::{ListenerHandle, ListenerStats, listen};
+pub use listen::{ListenerHandle, listen};
 
 pub use adapter::Agent;
 use version::Version;
@@ -258,6 +258,8 @@ fn find_real(name: &str, shim_dir: &Path, path: &OsStr) -> Option<PathBuf> {
     })
 }
 
+#[cfg(test)]
+mod busy;
 #[cfg(test)]
 mod shim_tests;
 

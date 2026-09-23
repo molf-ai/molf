@@ -11,7 +11,7 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::{AdapterNote, install_with_path, run_pid, uninstall};
+use crate::{AdapterNote, busy::output_once_the_file_is_free, install_with_path, run_pid, uninstall};
 
 struct World {
     _root: tempfile::TempDir,
@@ -48,23 +48,6 @@ fn stand_in(dir: &Path, name: &str, version_line: &str) {
          exit \"${{EXIT_WITH-0}}\"\n"
     );
     executable(&dir.join(name), &script);
-}
-
-/// See `files::write_if_changed`: these tests exec a script microseconds after
-/// writing it while their neighbours fork, which is the one way to meet
-/// `ETXTBSY`. It says nothing about the shim, so it is waited out.
-fn output_once_the_file_is_free(command: &mut Command) -> Output {
-    loop {
-        match command.output() {
-            // Busy for a shell that was asked to run it…
-            Ok(output) if String::from_utf8_lossy(&output.stderr).contains("Text file busy") => {}
-            Ok(output) => return output,
-            // …and busy for us.
-            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
-            Err(error) => panic!("{error}"),
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
 }
 
 fn executable(path: &Path, script: &str) {

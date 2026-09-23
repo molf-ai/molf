@@ -45,14 +45,11 @@ pub fn install(dirs: &Dirs) -> Adapters {
 
 pub fn listen(hub: &Arc<Hub>, adapters: Adapters) {
     let weak = Arc::downgrade(hub);
-    let result = molf_agents::listen(
-        &adapters.socket,
-        Arc::new(move |event| {
-            if let Some(hub) = weak.upgrade() {
-                hub.agent_event(event);
-            }
-        }),
-    );
+    let result = molf_agents::listen(&adapters.socket, move |event| {
+        if let Some(hub) = weak.upgrade() {
+            hub.agent_event(event);
+        }
+    });
     match result {
         // Lives as long as the daemon does.
         Ok(handle) => std::mem::forget(handle),

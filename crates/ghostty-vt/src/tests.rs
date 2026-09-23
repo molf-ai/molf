@@ -457,6 +457,17 @@ mod frames {
         assert_eq!(hid.fg, hid.bg, "invisible text is its own background");
     }
 
+    /// A cell's text has no fixed limit: forty-odd bytes of combining marks
+    /// on one letter used to come out as a blank.
+    #[test]
+    fn a_grapheme_longer_than_the_first_buffer_is_drawn_whole() {
+        let mut term = term();
+        let cluster = format!("a{}", "\u{301}".repeat(20));
+        assert!(cluster.len() > 32);
+        term.feed(format!("[{cluster}]").as_bytes());
+        assert_eq!(text_of(&frame_of(&term))[0], format!("[{cluster}]"));
+    }
+
     #[test]
     fn a_wide_character_is_one_piece_of_text_and_no_space_follows_it() {
         let mut term = Term::new(10, 4, 100);

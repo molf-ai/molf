@@ -736,7 +736,9 @@ impl Renderer {
             );
             assert_eq!(rc, SUCCESS, "row iterator");
 
-            let mut utf8 = [0u8; 32];
+            // Enough for any cell but a long cluster of combining marks or
+            // joined emoji; those grow it once, and it stays grown.
+            let mut utf8 = vec![0u8; 32];
             let mut y: u16 = 0;
             while ghostty_render_state_row_iterator_next(self.iterator) {
                 let rc = ghostty_render_state_row_get(
@@ -823,11 +825,22 @@ impl Renderer {
                     }
 
                     let mut buffer = Buffer { ptr: utf8.as_mut_ptr(), cap: utf8.len(), len: 0 };
-                    let rc = ghostty_render_state_row_cells_get(
+                    let mut rc = ghostty_render_state_row_cells_get(
                         self.cells,
                         CELLS_DATA_GRAPHEMES_UTF8,
                         &mut buffer as *mut Buffer as *mut c_void,
                     );
+                    // On OUT_OF_SPACE the engine wrote nothing and put the
+                    // size it needs in `len`.
+                    if rc == OUT_OF_SPACE {
+                        utf8.resize(buffer.len, 0);
+                        buffer = Buffer { ptr: utf8.as_mut_ptr(), cap: utf8.len(), len: 0 };
+                        rc = ghostty_render_state_row_cells_get(
+                            self.cells,
+                            CELLS_DATA_GRAPHEMES_UTF8,
+                            &mut buffer as *mut Buffer as *mut c_void,
+                        );
+                    }
                     // An empty cell is not an error: it is a space.
                     let text = if rc == SUCCESS && buffer.len > 0 {
                         String::from_utf8_lossy(&utf8[..buffer.len]).into_owned()

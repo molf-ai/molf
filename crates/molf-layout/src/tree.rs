@@ -17,7 +17,7 @@ pub enum Content {
     SessionList,
 }
 
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tab {
     pub id: TabId,
     #[serde(flatten)]
@@ -26,6 +26,15 @@ pub struct Tab {
     /// "taken from" that still means anything.
     #[serde(skip)]
     pub(crate) origin: Option<Origin>,
+}
+
+/// Where a tab was taken from is a hint for `DetachTab` that the file does
+/// not keep, not part of what the layout is: a layout read back from disk is
+/// the layout that was written.
+impl PartialEq for Tab {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.content == other.content
+    }
 }
 
 impl Tab {

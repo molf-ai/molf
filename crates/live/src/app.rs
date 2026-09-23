@@ -60,6 +60,8 @@ pub struct App {
     window: Option<Proc>,
     /// Which start of the window this is: each has its own stderr file.
     starts: u32,
+    /// How many more `molf` were spawned: each has its own stderr file too.
+    spawned: std::cell::Cell<u32>,
     a11y: Option<xa11y::App>,
     provider: Arc<dyn xa11y::Provider>,
     observer: RefCell<Observer>,
@@ -112,6 +114,7 @@ impl App {
             options,
             window: None,
             starts: 0,
+            spawned: std::cell::Cell::new(0),
             a11y: None,
             provider,
             env,
@@ -232,7 +235,12 @@ impl App {
         let mut command = Command::new(&self.binary);
         command.args(self.dirs.as_args()).args(args);
         self.apply(&mut command);
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        // Kept: a process that neither leaves nor shows a window says why
+        // only here.
+        let number = self.spawned.get() + 1;
+        self.spawned.set(number);
+        let stderr = std::fs::File::create(self.root.join(format!("more-{number}.stderr"))).expect("the root is writable");
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr);
         Proc::spawn("molf (more)", &mut command)
     }
 
@@ -456,8 +464,11 @@ impl App {
         let _ = std::fs::write(out.join("tree.txt"), self.dump());
         let _ = std::fs::copy(self.dirs.windows_state_file(), out.join("windows.json"));
         let _ = std::fs::copy(self.dirs.daemon_log(), out.join("daemon.log"));
-        for start in 1..=self.starts {
-            let _ = std::fs::copy(self.stderr_file(start), out.join(format!("window-{start}.stderr")));
+        for entry in std::fs::read_dir(&self.root).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "stderr") {
+                let _ = std::fs::copy(&path, out.join(entry.file_name()));
+            }
         }
         let mut screens = String::new();
         for session in self.sessions().unwrap_or_default() {

@@ -1,0 +1,23 @@
+[package]
+name = "molf-voice"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Dictation (V1–V5): the recorder process, the WAV it becomes and the request
+# that turns it into text. No GPUI: the window drives it and shows the result,
+# this crate is what runs off the window's thread and is tested without one.
+[dependencies]
+# Only for the `voice` section's types, so the window and this crate read one
+# declaration of the knobs; the watch is the window's business.
+molf-settings = { path = "../molf-settings", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+# The inline form of the request carries the audio as base64 (D100).
+base64 = "0.22"
+# One blocking POST from a thread of its own. Default features: rustls with
+# the webpki roots — the same on every platform, no system TLS to find.
+ureq = "3"
+# SIGTERM to the recorder: `Child::kill` is SIGKILL, and a recorder that gets
+# no chance to close its stream may leave the device claimed.
+libc.workspace = true

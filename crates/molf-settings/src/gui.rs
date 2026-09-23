@@ -19,6 +19,7 @@ pub struct GuiSettings {
     pub terminal: TerminalLook,
     pub sidebar: Sidebar,
     pub agent: Agent,
+    pub voice: Voice,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -104,6 +105,47 @@ pub enum Notify {
     Waiting,
     Done,
     Never,
+}
+
+/// Dictation (V1–V5): the microphone into the terminal by way of a speech
+/// service. The knobs a person turns; how the recording is made and sent is
+/// `molf-voice`.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Voice {
+    pub provider: VoiceProvider,
+    pub mode: VoiceMode,
+    /// BCP-47 tags of the languages spoken, as a hint; empty means detect.
+    pub languages: Vec<String>,
+    /// Words the recogniser should expect: names, tools, jargon.
+    pub vocabulary: Vec<String>,
+    /// The program and its arguments that record the microphone to stdout as
+    /// raw signed 16-bit little-endian mono PCM at 16 kHz until terminated.
+    pub record: Vec<String>,
+    pub gemini: Gemini,
+}
+
+/// Which speech service turns the recording into text. One so far; the knob
+/// exists so that the second one is a value, not a file format change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceProvider {
+    Gemini,
+}
+
+/// `Smart` drops fillers and self-corrections and formats numbers; `Verbatim`
+/// keeps every word as said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceMode {
+    Smart,
+    Verbatim,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Gemini {
+    /// `null` reads `GEMINI_API_KEY` from the environment.
+    pub api_key: Option<String>,
+    pub model: String,
 }
 
 impl Document for GuiSettings {

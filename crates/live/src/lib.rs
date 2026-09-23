@@ -1,0 +1,114 @@
+//! Layer 3 (TS3): the built application, driven and observed from outside.
+//!
+//! Each test starts **its own world**: a display, a session bus with an
+//! accessibility stack and a stand-in notification server ([`env`]), its own
+//! directories, and the `molf` binary in them ([`app::App`]). Nothing is
+//! shared between tests, so they run side by side and none has to reset
+//! anything. Everything a test started dies with it: in `Drop`, and — when
+//! no `Drop` runs — by the kernel's death signal ([`procs`]).
+//!
+//! What a test asserts on is read the way the product exposes it: the
+//! accessibility tree (names, roles, the terminal's text), `windows.json`
+//! through the layout's own types, and the daemon over its protocol
+//! ([`observer`]). A screenshot is evidence, never an assertion.
+//!
+//! Run with `cargo xtask live`, which builds the application first. The tests
+//! are not `#[ignore]`: the crate stays out of `default-members`, so the quick
+//! loop never builds them, and `#[ignore]` keeps its meaning — a test that is
+//! temporarily broken.
+
+pub mod app;
+pub mod env;
+pub mod observer;
+pub mod procs;
+pub mod x;
+
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+pub use xa11y::{Element, Rect};
+
+/// How often a wait looks again.
+pub const POLL: Duration = Duration::from_millis(25);
+
+/// The window's first frame on a loaded machine with a debug build and a
+/// daemon to start.
+pub const STARTUP: Duration = Duration::from_secs(20);
+
+/// Everything after the start: a keystroke's echo, a layout write, a hook.
+pub const SOON: Duration = Duration::from_secs(8);
+
+/// Polls `probe` until it has an answer, or panics with `what` after
+/// `within`. The only way a test waits: no sleeps, and every wait has a
+/// deadline and says what it waited for.
+pub fn wait_until<T>(what: &str, within: Duration, mut probe: impl FnMut() -> Option<T>) -> T {
+    let started = Instant::now();
+    loop {
+        if let Some(found) = probe() {
+            return found;
+        }
+        assert!(started.elapsed() < within, "waited {within:?} for {what}");
+        thread::sleep(POLL);
+    }
+}
+
+/// Holds `condition` for `during` and panics as soon as it fails: for "must
+/// not come back" rather than "must arrive".
+pub fn holds(what: &str, during: Duration, mut condition: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while started.elapsed() < during {
+        assert!(condition(), "{what} stopped holding after {:?}", started.elapsed());
+        thread::sleep(POLL);
+    }
+}
+
+/// A token no earlier output can contain by accident.
+pub fn nonce() -> String {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static SERIAL: AtomicU32 = AtomicU32::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+    format!("{:x}{:x}", nanos, SERIAL.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Roles as xa11y reports them, which is **not** how the window declares
+/// them. xa11y folds the vocabularies of AT-SPI, AXUIElement and UI
+/// Automation into one, and a selector written in AccessKit's words matches
+/// nothing, silently. Every entry here was read off a tree dump of this GPUI
+/// pin under Xvfb (see `App::dump`); check a new one the same way.
+pub mod role {
+    /// GPUI's root node of a window; its name is the window's title.
+    pub const WINDOW: &str = "window";
+    /// `Role::Terminal`. AT-SPI reads it as a text area and narrows one
+    /// without the multi-line state to a text field.
+    pub const TERMINAL: &str = "text_field";
+    pub const TAB: &str = "tab";
+    pub const BUTTON: &str = "button";
+    /// `Role::ListItem`: a row of the session list.
+    pub const LIST_ITEM: &str = "list_item";
+}
+
+/// `button[name='Split right']`: a role and the label `control(role, label)`
+/// gave the element (TS7).
+pub fn named(role: &str, label: &str) -> String {
+    // The selector grammar takes either quote and has no escape.
+    let quote = if label.contains('\'') { '"' } else { '\'' };
+    format!("{role}[name={quote}{label}{quote}]")
+}
+
+/// The middle of an element on the screen, where a click lands.
+pub fn centre(bounds: Rect) -> (i32, i32) {
+    (bounds.x + bounds.width as i32 / 2, bounds.y + bounds.height as i32 / 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_label_with_an_apostrophe_still_makes_a_selector() {
+        assert_eq!(named(role::BUTTON, "Split right"), "button[name='Split right']");
+        assert_eq!(named(role::TAB, "ada's shell"), "tab[name=\"ada's shell\"]");
+    }
+}

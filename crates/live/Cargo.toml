@@ -1,0 +1,38 @@
+[package]
+name = "live"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Layer 3 (TS3): the built application under a display, a session bus and an
+# accessibility bus of each test's own. Not `molf-*` on purpose: the root
+# manifest's `default-members` takes every `crates/molf-*`, and the quick loop
+# must not build zbus and atspi for tests nobody asked to run (TS6). Run with
+# `cargo xtask live`.
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[[test]]
+name = "live"
+path = "tests/live/main.rs"
+
+[dependencies]
+# One API over AT-SPI with selectors and a tree dump; research/ui-automation in
+# the archive says why this and not atspi by hand. `testing` opens
+# `create_provider`: a provider per test, each on its own bus, instead of the
+# process-wide singleton that would tie every test to the first bus it saw.
+xa11y = { version = "0.13", features = ["testing"] }
+# The accessibility flags and the stand-in notification server, on the test's
+# own bus. The same major as xa11y's, so one copy is built.
+zbus = "5"
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+# State is read the way the product writes it: a change of format is a compile
+# error or a failed parse here, not a test that quietly asserts on nothing.
+molf-client.workspace = true
+molf-proto.workspace = true
+molf-layout.workspace = true
+molf-platform.workspace = true

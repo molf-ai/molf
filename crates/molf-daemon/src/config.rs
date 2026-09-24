@@ -14,6 +14,8 @@ pub struct Config {
     pub names_from_prompt: bool,
     /// How long a daemon with nothing to keep alive lingers (DM3).
     pub idle_exit: Duration,
+    /// Whether the tray's process runs (TR2).
+    pub tray: bool,
     /// The speech service behind `Transcribe` (D101). Read when a request
     /// is made, so a key added to daemon.json works from the next one.
     pub voice: molf_settings::daemon::Voice,

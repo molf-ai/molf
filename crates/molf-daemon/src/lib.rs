@@ -23,6 +23,7 @@ mod seat;
 mod server;
 mod settings;
 mod state;
+mod tray;
 
 use std::sync::{
     Arc,
@@ -33,11 +34,13 @@ use std::sync::{
 use molf_platform::Dirs;
 use molf_proto::{SessionId, SessionInfo};
 
+pub use crate::tray::StartTray;
 use crate::{hub::Hub, launch::Launcher, settings::DaemonConfigFile};
 
 /// Runs as the daemon: detach, take the lock, bind, serve, and leave when
 /// the hub says so. Returns only when another daemon already holds the lock.
-pub fn run(dirs: Dirs) -> std::io::Result<()> {
+/// `tray` starts the tray's process (TR2); `None` runs without one.
+pub fn run(dirs: Dirs, tray: Option<StartTray>) -> std::io::Result<()> {
     lifecycle::daemonise(&dirs)?;
     abort_on_panic();
     // The lock decides which of several daemons started at the same moment
@@ -48,7 +51,8 @@ pub fn run(dirs: Dirs) -> std::io::Result<()> {
         return Ok(());
     };
     let listener = lifecycle::bind(&dirs, &lock)?;
-    let (daemon, leaving) = Daemon::assemble(dirs);
+    // After `bind`: the helper's first act is to connect.
+    let (daemon, leaving) = Daemon::assemble(dirs, tray);
     let hub = daemon.hub.clone();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
     std::thread::Builder::new().name("accept".into()).spawn(move || server::serve(listener, hub))?;
@@ -66,7 +70,7 @@ pub fn run_in_process(dirs: Dirs) -> std::io::Result<InProcess> {
     dirs.ensure_runtime()?;
     let _ = std::fs::remove_file(dirs.socket());
     let listener = std::os::unix::net::UnixListener::bind(dirs.socket())?;
-    let (daemon, leaving) = Daemon::assemble(dirs);
+    let (daemon, leaving) = Daemon::assemble(dirs, None);
     let hub = daemon.hub.clone();
     let serving = hub.clone();
     std::thread::spawn(move || server::serve(listener, serving));
@@ -125,14 +129,14 @@ struct Daemon {
 impl Daemon {
     /// The daemon's parts, and the channel on which the hub says it is time
     /// to leave.
-    fn assemble(dirs: Dirs) -> (Self, Receiver<()>) {
+    fn assemble(dirs: Dirs, tray: Option<StartTray>) -> (Self, Receiver<()>) {
         let config = settings::open(&dirs);
         // The shim and the hook socket before any session: a pty started without
         // them would run an agent nobody hears from (DM15).
         adapters::install(&dirs);
         let launcher = Launcher::install(&dirs);
         let (leave, leaving) = channel();
-        let hub = Hub::new(dirs, config.config(), launcher, leave);
+        let hub = Hub::new(dirs, config.config(), launcher, tray::Tray::new(tray), leave);
         config.attach(&hub);
         let hooks = adapters::listen(&hub);
 

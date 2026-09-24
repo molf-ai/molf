@@ -356,3 +356,19 @@ fn a_connection_that_never_says_hello_is_dropped() {
         other => panic!("the connection was kept: {other:?}"),
     }
 }
+
+/// TR3: the tray looks and does not keep the daemon. With only a watcher
+/// connected and no pty the daemon leaves. That the watcher then hears it go
+/// is the process's exit, which a daemon inside a test does not do.
+#[test]
+fn a_watcher_does_not_keep_the_daemon() {
+    let daemon = start();
+    let window = connect(&daemon);
+    let watcher = connect_watcher(&daemon);
+    let CallResult::Sessions { sessions } = watcher.call(Call::SubscribeSessions) else { panic!() };
+    assert!(sessions.is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(!daemon.hub.has_left(), "a window keeps it");
+    drop(window);
+    assert!(until(|| daemon.hub.has_left()), "the watcher alone did not keep it");
+}

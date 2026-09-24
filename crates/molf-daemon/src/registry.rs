@@ -82,6 +82,8 @@ struct Client {
     outbox: Outbox,
     /// Asked for the list and what happens to it (`SubscribeSessions`).
     subscribed: bool,
+    /// Said so in its hello: it looks, and does not keep the daemon (TR3).
+    watcher: bool,
 }
 
 /// What became of a session taken out of the registry.
@@ -129,7 +131,7 @@ impl Registry {
         }
         let id = self.next_client;
         self.next_client += 1;
-        self.clients.insert(id, Client { outbox, subscribed: false });
+        self.clients.insert(id, Client { outbox, subscribed: false, watcher: false });
         Some(id)
     }
 
@@ -140,8 +142,16 @@ impl Registry {
         }
     }
 
+    /// A client counts until its hello says it only watches: a connection
+    /// whose hello has not arrived yet may be a window.
     pub fn has_clients(&self) -> bool {
-        !self.clients.is_empty()
+        self.clients.values().any(|client| !client.watcher)
+    }
+
+    pub fn set_watcher(&mut self, client: u64) {
+        if let Some(slot) = self.clients.get_mut(&client) {
+            slot.watcher = true;
+        }
     }
 
     /// The snapshot and the switch to "send me what follows", as one step:

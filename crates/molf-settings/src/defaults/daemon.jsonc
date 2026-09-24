@@ -3,6 +3,10 @@
 {
   // How long the daemon stays up with no living terminal and no window.
   "idle_exit_seconds": 1,
+  // An icon in the system tray while the daemon runs: open a window, stop the
+  // daemon, see which agents wait. Takes effect without a restart. On Linux the
+  // icon needs a tray host (KDE, waybar, quickshell; GNOME with AppIndicator).
+  "tray": true,
   "terminal": {
     // null: the login shell from the password database. New sessions only.
     "shell": null,

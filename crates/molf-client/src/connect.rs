@@ -30,11 +30,32 @@ pub fn connect(
     client: &str,
     capabilities: &[&str],
 ) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
+    connect_with(socket, encoding, client, capabilities, false)
+}
+
+/// Connects as a watcher: never starts a daemon and never keeps one alive
+/// (TR3). For the tray and for `molf --status` / `--stop`.
+pub fn connect_watcher(
+    socket: &Path,
+    encoding: Encoding,
+    client: &str,
+) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
+    connect_with(socket, encoding, client, &[], true)
+}
+
+fn connect_with(
+    socket: &Path,
+    encoding: Encoding,
+    client: &str,
+    capabilities: &[&str],
+    watcher: bool,
+) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
     let stream = UnixStream::connect(socket)?;
     let mut framed = handshake(stream, encoding)?;
     framed.send(&ClientMessage::Hello(ClientHello {
         client: client.to_string(),
         capabilities: capabilities.iter().map(|s| s.to_string()).collect(),
+        watcher,
     }))?;
     match framed.recv_message::<ServerMessage>()? {
         ServerMessage::Hello(hello) => Ok((framed, hello)),

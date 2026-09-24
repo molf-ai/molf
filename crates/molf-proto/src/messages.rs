@@ -45,6 +45,12 @@ pub struct ClientHello {
     /// Free-form, for logs: `molf-gui/0.1.0`, `molf-cli/0.1.0`.
     pub client: String,
     pub capabilities: Vec<String>,
+    /// Looks without keeping the daemon alive: the tray and the command
+    /// line. A daemon with no pty and only watchers leaves as if nobody were
+    /// there (DM3, TR3) — otherwise the icon that says "the daemon runs"
+    /// would be the reason it runs.
+    #[serde(default)]
+    pub watcher: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

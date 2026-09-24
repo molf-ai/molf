@@ -1,0 +1,216 @@
+//! `molf --tray`: the icon that says the daemon runs (TR1–TR5).
+//!
+//! The daemon starts this process and it leaves the moment the daemon's socket
+//! closes, so there is no "stopped" state to draw: no daemon, no icon. It
+//! connects as a watcher and never starts a daemon (TR3). What the platform
+//! draws is in `linux.rs`; everything a person can do from the menu is here.
+
+#[cfg(target_os = "linux")]
+mod linux;
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, mpsc::channel},
+};
+
+use molf_client::{Client, Event};
+use molf_platform::Dirs;
+use molf_proto::{AgentState, Call, CallResult, Encoding, SessionId, SessionInfo, Update};
+
+/// What the icon and its menu show. Recomputed from the list on every change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub sessions: usize,
+    pub waiting: usize,
+    /// Something wants a look (TR5): the same states that draw a strong dot
+    /// in the list — an agent waiting, or a finished turn nobody has seen.
+    pub attention: bool,
+}
+
+impl Summary {
+    fn of<'a>(sessions: impl IntoIterator<Item = &'a SessionInfo>) -> Self {
+        let mut summary = Summary::default();
+        for session in sessions {
+            summary.sessions += 1;
+            let Some(agent) = &session.agent else { continue };
+            match (agent.state, agent.seen) {
+                (AgentState::Waiting, _) => {
+                    summary.waiting += 1;
+                    summary.attention = true;
+                }
+                (AgentState::Done, false) => summary.attention = true,
+                _ => {}
+            }
+        }
+        summary
+    }
+}
+
+/// What the menu does, shared with the platform's icon.
+pub struct Actions {
+    client: Arc<Client>,
+    dirs: Dirs,
+}
+
+impl Actions {
+    /// Starts `molf`: a window process that is already there gets the request
+    /// and opens one more window (A4); none — this one restores the layout.
+    pub fn open_window(&self) {
+        let started = std::env::current_exe().and_then(|exe| {
+            std::process::Command::new(exe).args(self.dirs.as_args()).stdin(std::process::Stdio::null()).spawn()
+        });
+        match started {
+            // Reaped on a thread of its own: the window may outlive the menu
+            // click by hours, and must not stay a zombie after it leaves.
+            Ok(mut child) => {
+                std::thread::spawn(move || child.wait());
+            }
+            Err(error) => tracing::warn!("window not started: {error}"),
+        }
+    }
+
+    /// DM4 without a question (TR4): the menu item is the intention. The
+    /// icon goes when the socket closes, like after any other end.
+    pub fn stop_daemon(&self) {
+        self.client.send(Call::Shutdown);
+    }
+}
+
+/// The tray's own list: the answer to `SubscribeSessions`, then every change.
+/// Replies and updates come down one channel so that the answer is never
+/// taken in over a newer update (D93).
+enum Message {
+    Snapshot(Vec<SessionInfo>),
+    Update(Update),
+    Closed,
+}
+
+pub fn run(dirs: Dirs) -> i32 {
+    let name = format!("molf-tray/{}", env!("CARGO_PKG_VERSION"));
+    let (framed, hello) = match molf_client::connect_watcher(&dirs.socket(), Encoding::MessagePack, &name) {
+        Ok(connected) => connected,
+        // Started by a daemon that has already left: nothing to show.
+        Err(error) => {
+            tracing::info!("tray: no daemon ({error})");
+            return 0;
+        }
+    };
+    let (sender, messages) = channel();
+    let events = sender.clone();
+    let client = match Client::start(
+        framed,
+        hello,
+        Box::new(move |event| {
+            let _ = events.send(match event {
+                Event::Update(update) => Message::Update(*update),
+                Event::Closed { .. } => Message::Closed,
+            });
+        }),
+    ) {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::warn!("tray: connection failed: {error}");
+            return 0;
+        }
+    };
+    client.request_with(Call::SubscribeSessions, move |result| {
+        if let CallResult::Sessions { sessions } = result {
+            let _ = sender.send(Message::Snapshot(sessions));
+        }
+    });
+
+    let actions = Arc::new(Actions { client: client.clone(), dirs });
+    let Some(icon) = platform::show(actions) else { return 0 };
+
+    let mut order: Vec<SessionId> = Vec::new();
+    let mut sessions: HashMap<SessionId, SessionInfo> = HashMap::new();
+    let mut shown = None;
+    for message in messages {
+        match message {
+            Message::Snapshot(list) => {
+                order = list.iter().map(|s| s.id).collect();
+                sessions = list.into_iter().map(|s| (s.id, s)).collect();
+            }
+            Message::Update(Update::SessionAdded { session } | Update::SessionChanged { session }) => {
+                if !sessions.contains_key(&session.id) {
+                    order.push(session.id);
+                }
+                sessions.insert(session.id, session);
+            }
+            Message::Update(Update::SessionRemoved { session }) => {
+                sessions.remove(&session);
+                order.retain(|id| *id != session);
+            }
+            Message::Update(_) => continue,
+            Message::Closed => break,
+        }
+        let summary = Summary::of(order.iter().filter_map(|id| sessions.get(id)));
+        if shown != Some(summary) {
+            icon.show(summary);
+            shown = Some(summary);
+        }
+    }
+    icon.close();
+    0
+}
+
+/// The platform's icon, as the loop above sees it.
+pub trait Icon {
+    fn show(&self, summary: Summary);
+    fn close(self: Box<Self>);
+}
+
+#[cfg(target_os = "linux")]
+use linux as platform;
+
+#[cfg(not(target_os = "linux"))]
+mod platform {
+    use super::*;
+
+    /// macOS waits for its spike (TR7); until then the daemon does not start
+    /// this process there at all.
+    pub fn show(_: Arc<Actions>) -> Option<Box<dyn Icon>> {
+        tracing::warn!("no tray on this platform yet");
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use molf_proto::{AgentInfo, WirePath};
+
+    use super::*;
+
+    fn session(id: u64, agent: Option<(AgentState, bool)>) -> SessionInfo {
+        SessionInfo {
+            id: SessionId(id),
+            incarnation: 1,
+            name: String::new(),
+            user_name: None,
+            cwd: WirePath::new("/tmp"),
+            title: String::new(),
+            cols: 80,
+            rows: 24,
+            lifecycle: Default::default(),
+            agent: agent.map(|(state, seen)| AgentInfo { name: "claude".into(), state, what: None, seen }),
+            history_lost: false,
+        }
+    }
+
+    #[test]
+    fn attention_follows_the_strong_dots_of_the_list() {
+        let quiet = [
+            session(1, None),
+            session(2, Some((AgentState::Working, false))),
+            session(3, Some((AgentState::Done, true))),
+        ];
+        assert_eq!(Summary::of(&quiet), Summary { sessions: 3, waiting: 0, attention: false });
+
+        let unseen = [session(1, Some((AgentState::Done, false)))];
+        assert_eq!(Summary::of(&unseen), Summary { sessions: 1, waiting: 0, attention: true });
+
+        // Waiting wants a look even after it was seen: it waits for the person.
+        let waiting = [session(1, Some((AgentState::Waiting, true))), session(2, Some((AgentState::Waiting, false)))];
+        assert_eq!(Summary::of(&waiting), Summary { sessions: 2, waiting: 2, attention: true });
+    }
+}

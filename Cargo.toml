@@ -45,7 +45,6 @@ schemars = "1"
 jsonc-parser = { version = "0.33", features = ["serde", "serde_json", "cst"] }
 serde_path_to_error = "0.1"
 notify = "8.2"
-notify-debouncer-full = "0.7"
 futures = "0.3"
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 libc = "0.2"

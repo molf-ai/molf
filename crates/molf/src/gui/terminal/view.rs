@@ -935,6 +935,7 @@ impl TerminalView {
             font_family: self.look.font_family.clone(),
             font_size: self.look.font_size,
             focused: self.focus.is_focused(window) && window.is_window_active(),
+            cursor_color: None,
             selection_color: theme.selection,
             match_color: theme.warning.opacity(0.35),
             current_match_color: theme.warning.opacity(0.7),
@@ -1039,7 +1040,19 @@ impl Render for TerminalView {
             theme.popover,
             theme.popover_foreground,
         );
-        let snapshot = self.snapshot(window, cx);
+        let mut snapshot = self.snapshot(window, cx);
+        // Where dictated text will go, while there is some (V5): the pill,
+        // and the cursor in the recording colour.
+        let (recording, pill) = {
+            let me = cx.entity_id();
+            let dictation = shell::shell(cx).read(cx).dictation();
+            let here = dictation.filter(|dictation| dictation.is_for(me));
+            snapshot.cursor_color = here.and_then(|dictation| voice::cursor_color(dictation, cx));
+            (
+                dictation.is_some_and(|dictation| dictation.is_recording()),
+                here.map(|dictation| voice::pill(dictation, cx)),
+            )
+        };
         let thumb = self.thumb();
         let element =
             TerminalElement::new(cx.entity(), self.focus.clone(), snapshot, self.geometry.clone(), self.rows.clone());
@@ -1117,7 +1130,10 @@ impl Render for TerminalView {
             })
             .child(
                 control(gpui::Role::Terminal, t!("terminal-screen"))
-                    .key_context("Terminal")
+                    // `dictating` while the microphone is open, in every
+                    // terminal as `voice::Dictate` stops it from every one:
+                    // Escape discards then, and only then (V5).
+                    .key_context(if recording { "Terminal dictating" } else { "Terminal" })
                     .track_focus(&self.focus)
                     // Text runs, not a value: AccessKit's AT-SPI adapter
                     // gives a string value only to a label, and reads the
@@ -1162,6 +1178,7 @@ impl Render for TerminalView {
                     .on_action(cx.listener(Self::on_dictate))
                     .on_action(cx.listener(Self::on_cancel_dictation))
                     .child(element)
+                    .children(pill)
                     .when_some(target, |el, url| {
                         el.child(
                             div()

@@ -249,6 +249,12 @@ impl SessionList {
             (!info.title.is_empty() && info.title != cwd).then(|| info.title.clone().into());
 
         let dot = agent_dot(info, theme);
+        // Where dictated text will go (V5), as on its tab: in the agent's
+        // place for the few seconds it lasts.
+        let dictating = shell
+            .dictation()
+            .filter(|dictation| dictation.target.session == id)
+            .map(|dictation| super::voice::target_dot(dictation, cx));
 
         let name: AnyElement = match self.editing.as_ref().filter(|e| e.session == id) {
             Some(editing) => Input::new(&editing.input).xsmall().appearance(false).into_any_element(),
@@ -330,7 +336,10 @@ impl SessionList {
             .when_some(tooltip, |row, tooltip| {
                 row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             })
-            .child(div().w(px(10.)).flex_none().flex().justify_center().children(dot))
+            .child(div().w(px(10.)).flex_none().flex().justify_center().map(|slot| match dictating {
+                Some(dictating) => slot.child(dictating),
+                None => slot.children(dot),
+            }))
             .child(text)
             .children(
                 where_label.map(|label| div().flex_none().text_xs().text_color(theme.muted_foreground).child(label)),

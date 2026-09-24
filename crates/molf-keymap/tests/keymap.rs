@@ -84,6 +84,7 @@ fn the_common_layer_is_this_table() {
         (Some("Terminal"), "shift-home", "terminal::ScrollToTop", None),
         (Some("Terminal"), "shift-end", "terminal::ScrollToBottom", None),
         (Some("Terminal"), "ctrl-q", "voice::Dictate", None),
+        (Some("Terminal && dictating"), "escape", "voice::Cancel", None),
         (Some("SearchBar"), "enter", "terminal::FindNext", None),
         (Some("SearchBar"), "shift-enter", "terminal::FindPrevious", None),
         (Some("SearchBar"), "escape", "terminal::CloseSearch", None),

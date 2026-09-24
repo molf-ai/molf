@@ -170,9 +170,12 @@ settings-not-saved-conflict = settings.json changed on disk at the same moment, 
 settings-not-saved-broken = settings.json was not changed: it has an error of its own. Fix that first; it is listed under the problems.
 settings-not-saved-not-an-object = settings.json was not changed: “{ $key }” holds something other than a section.
 settings-not-saved-io = settings.json was not changed: { $detail }
-voice-recording = Recording…
 voice-transcribing = Transcribing…
 voice-stop = Stop recording and put the text into the terminal
+voice-stop-here = Stop and paste here
+voice-discard = Discard the recording
+# How long the microphone has been open, as a clock: 0:07, 1:42.
+voice-elapsed = { $minutes }:{ $seconds }
 voice-no-api-key = Dictation needs an API key: set “voice.gemini.api_key” in daemon.json, or GEMINI_API_KEY in the daemon’s environment.
 voice-recorder-failed = The recorder could not be started: { $detail }
 voice-recorder-exited = The recorder stopped on its own: { $detail }

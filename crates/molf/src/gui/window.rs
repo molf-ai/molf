@@ -24,7 +24,7 @@ use super::{
     control::control_with_id,
     sessions::SessionList,
     shell::{self, Dragged, LinkState, Shell, ShellEvent},
-    voice::Phase,
+    voice,
 };
 use crate::t;
 
@@ -600,6 +600,12 @@ impl WindowView {
         };
         // The agent's dot on the tab as in the list (W4, S8).
         let dot = session.and_then(|s| super::sessions::agent_dot(s, theme));
+        // Where dictated text will go (V5): in the agent's place for the
+        // few seconds it lasts.
+        let dictating = shell
+            .dictation()
+            .filter(|dictation| session.is_some_and(|s| s.id == dictation.target.session))
+            .map(|dictation| voice::target_dot(dictation, cx));
         let bell = session.is_some_and(|s| shell.bell(s.id));
         let ghost = label.clone();
         let targets = targets.clone();
@@ -620,7 +626,10 @@ impl WindowView {
             // group carries the accent.
             .border_t_2()
             .border_color(if selected && active { theme.primary } else { gpui::transparent_black() })
-            .children(dot)
+            .map(|tab| match dictating {
+                Some(dictating) => tab.child(dictating),
+                None => tab.children(dot),
+            })
             .when(bell, |d| d.child(div().size(px(7.)).rounded_full().bg(theme.warning)))
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             .child(
@@ -880,24 +889,13 @@ impl WindowView {
                 .text_color(theme.muted_foreground)
                 .child(SharedString::from(t!("window-badge", n = n)))
         });
-        // Dictation is shown in every window: the recording follows nobody's
-        // focus, and the person must see that the microphone is open (V5).
-        let dictation = shell.dictation().map(|dictation| match dictation.phase {
-            Phase::Recording => Button::new("dictation")
-                .label(SharedString::from(t!("voice-recording")))
-                .danger()
-                .xsmall()
-                .tooltip(t!("voice-stop"))
-                .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.stop_dictation(cx)))
-                .into_any_element(),
-            Phase::Transcribing => div()
-                .flex_none()
-                .px(px(6.))
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(SharedString::from(t!("voice-transcribing")))
-                .into_any_element(),
-        });
+        // The microphone is open, and every window says so (V5). Where the
+        // target terminal is on screen, the pill in it says it; elsewhere a
+        // small copy of the pill goes here.
+        let dictation = shell
+            .dictation()
+            .filter(|dictation| !shows(model, self.id, dictation.target.session))
+            .map(|dictation| voice::badge(dictation, cx));
         // A window with one terminal puts it back where it came from (W22).
         let reattach = model.reattach_target(self.id).map(|_| {
             Button::new("reattach")
@@ -952,6 +950,15 @@ impl WindowView {
                 .into_any_element(),
         )
     }
+}
+
+/// Whether `window` has `session` on screen: the selected tab of one of its
+/// groups, not merely one of its tabs.
+fn shows(model: &molf_layout::Workspace, window: WindowId, session: molf_proto::SessionId) -> bool {
+    let session = shell::layout_id(session);
+    model
+        .window(window)
+        .is_some_and(|w| w.groups().any(|group| group.selected().and_then(|tab| tab.session()) == Some(session)))
 }
 
 /// How long a drop outside the window waits to hear which of our windows

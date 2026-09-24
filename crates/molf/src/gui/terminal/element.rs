@@ -100,6 +100,8 @@ pub struct Snapshot {
     pub font_size: f32,
     /// This tab has the keyboard: a filled cursor. Otherwise a hollow one.
     pub focused: bool,
+    /// The cursor in a colour of its own, rather than the text's.
+    pub cursor_color: Option<Hsla>,
     pub selection_color: Hsla,
     pub match_color: Hsla,
     pub current_match_color: Hsla,
@@ -524,12 +526,13 @@ impl Element for TerminalElement {
                 window.paint_quad(fill(underline, fg));
             }
             let Some(cursor) = &layout.cursor else { return };
+            let paint = self.snapshot.cursor_color.unwrap_or(fg);
             if !self.snapshot.focused {
                 // Without the keyboard the cursor is hollow (T13).
-                window.paint_quad(outline(cursor.bounds, fg, gpui::BorderStyle::Solid));
+                window.paint_quad(outline(cursor.bounds, paint, gpui::BorderStyle::Solid));
                 return;
             }
-            window.paint_quad(fill(cursor.bounds, fg));
+            window.paint_quad(fill(cursor.bounds, paint));
             if let Some(glyph) = &cursor.glyph {
                 let _ = glyph.paint(cursor.bounds.origin, metrics.line_height, TextAlign::Left, None, window, cx);
             }

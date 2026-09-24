@@ -76,6 +76,19 @@ impl Agent {
     }
 }
 
+impl Agent {
+    /// The conversation's name in a terminal title this CLI set, as it wrote
+    /// it — uncleaned. `None` for a title that is not this CLI's form, or
+    /// that is the CLI's placeholder for "no name yet" (D106). Only asked
+    /// while a run of this CLI is the session's current one.
+    pub fn name_from_title(self, title: &str) -> Option<&str> {
+        match self {
+            Agent::Claude => claude::name_from_title(title),
+            Agent::Codex => None,
+        }
+    }
+}
+
 /// What the shim puts into a launch of the CLI.
 pub(crate) struct Injection {
     /// Words put in front of the user's own arguments.

@@ -26,6 +26,15 @@
 //! "working" until something else happens (`idle_prompt`, a minute later, is
 //! the first thing that does). And between approving a permission request and
 //! the tool finishing there is no event either.
+//!
+//! **Where a conversation's name comes from.** Claude Code puts it into the
+//! terminal title as `<glyph> <name>`: `✳` at rest, `◐`/`◑` in turn while it
+//! works. The name is the person's `/rename` if there is one, else the one
+//! Claude made up, else a placeholder, `Claude Code`. None of this is
+//! documented; it was read out of the 2.1.281 bundle and seen in a molf
+//! terminal. The hooks do not carry the made-up name — their
+//! `session_title` is the person's alone — so the title is the one place it
+//! reaches us without reading Claude's files (D106).
 
 use std::path::{Path, PathBuf};
 
@@ -119,6 +128,21 @@ pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
     }
 }
 
+/// The glyphs Claude Code leads its title with. A title without one is not
+/// Claude's: the shell's title can arrive while the run is still current,
+/// before its `SessionEnd` has been heard. The price is that a Claude Code
+/// set to show its state elsewhere (the terminal-tab status setting drops the
+/// glyph) names nothing, and the prompt's name stays.
+const TITLE_GLYPHS: [char; 3] = ['✳', '◐', '◑'];
+
+/// What Claude Code shows before the conversation has a name.
+const PLACEHOLDER: &str = "Claude Code";
+
+pub(crate) fn name_from_title(title: &str) -> Option<&str> {
+    let name = title.strip_prefix(TITLE_GLYPHS)?.strip_prefix(' ')?.trim();
+    (!name.is_empty() && name != PLACEHOLDER).then_some(name)
+}
+
 fn settings(hook: &str) -> Value {
     let hooks: serde_json::Map<String, Value> = EVENTS
         .iter()
@@ -178,5 +202,23 @@ mod tests {
         }
         assert_eq!(translate("SessionStart", &json!({ "source": "compact" })), vec![]);
         assert_eq!(translate("SessionEnd", &json!({ "reason": "clear" })), vec![]);
+    }
+
+    #[test]
+    fn a_name_is_what_follows_claudes_glyph() {
+        assert_eq!(
+            name_from_title("✳ Работа с molf через собственный демон"),
+            Some("Работа с molf через собственный демон")
+        );
+        assert_eq!(name_from_title("◐ Shim loop fix"), Some("Shim loop fix"));
+        assert_eq!(name_from_title("◑ Shim loop fix"), Some("Shim loop fix"));
+    }
+
+    #[test]
+    fn a_placeholder_or_someone_elses_title_is_no_name() {
+        for title in ["✳ Claude Code", "◐ Claude Code", "✳ ", "✳", "", "zsh: ~/src", "Claude Code", "✳Name", "nvim ✳ x"]
+        {
+            assert_eq!(name_from_title(title), None, "{title:?}");
+        }
     }
 }

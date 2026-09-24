@@ -82,6 +82,7 @@ fn to_config(settings: &DaemonSettings) -> Config {
         scrollback: settings.terminal.scrollback,
         shell_integration: settings.terminal.shell_integration,
         names_from_prompt: settings.sessions.names_from_prompt,
+        names_from_agent: settings.sessions.names_from_agent,
         idle_exit: Duration::from_secs(settings.idle_exit_seconds),
         tray: settings.tray,
         voice: settings.voice.clone(),

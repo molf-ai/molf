@@ -1,14 +1,14 @@
 //! A session's name, and where it comes from.
 //!
-//! The ladder is `user > prompt > default` (D21): a name the person typed is
-//! never overwritten; the first prompt of an agent run may name a session
-//! that has no better name; the folder the session was opened in is what is
-//! left. The terminal's live title is deliberately not on the ladder — it
+//! The ladder is `user > agent > default` (D21, D106): a name the person
+//! typed is never overwritten; an agent run names a session that has no
+//! better name — by its first prompt at once, then by the name the agent gave
+//! the conversation, as often as that changes; the folder is what is left. The terminal's live title is deliberately not on the ladder — it
 //! changes twice per shell command, which is exactly the flicker the list
 //! must not show.
 //!
 //! Prompt text is untrusted: it arrives from the agent's hook payload with
-//! whatever the person pasted — newlines, control characters, bidi marks,
+//! whatever the person pasted (and a title is a model's output, no better) — newlines, control characters, bidi marks,
 //! the status glyphs some agents put in front of their titles. Everything
 //! that is not a word is dropped before the text is cut to size.
 
@@ -16,23 +16,33 @@
 /// few enough that a column of them still scans.
 const PROMPT_WORDS: usize = 6;
 
-/// A character ceiling for those words, since six identifiers can be long.
-const PROMPT_CHARS: usize = 48;
+/// A character ceiling for a name, since six identifiers can be long.
+const NAME_CHARS: usize = 48;
 
 /// A name from the first words of a prompt, or `None` when nothing readable
 /// is left — the caller keeps the name it has rather than blanking it.
 pub fn from_prompt(prompt: &str) -> Option<String> {
-    let mut words = prompt.split(|c: char| c.is_whitespace() || c.is_control()).filter_map(clean_word);
+    shorten(prompt, PROMPT_WORDS)
+}
+
+/// A name from the agent's own name for the conversation. It is already a
+/// name, so no word is dropped for being late — only for not fitting.
+pub fn from_title(title: &str) -> Option<String> {
+    shorten(title, usize::MAX)
+}
+
+fn shorten(text: &str, max_words: usize) -> Option<String> {
+    let mut words = text.split(|c: char| c.is_whitespace() || c.is_control()).filter_map(clean_word);
     let mut name = words.next()?;
-    for word in words.take(PROMPT_WORDS - 1) {
-        if name.chars().count() + 1 + word.chars().count() > PROMPT_CHARS {
+    for word in words.take(max_words - 1) {
+        if name.chars().count() + 1 + word.chars().count() > NAME_CHARS {
             break;
         }
         name.push(' ');
         name.push_str(&word);
     }
-    if name.chars().count() > PROMPT_CHARS {
-        name = name.chars().take(PROMPT_CHARS).collect();
+    if name.chars().count() > NAME_CHARS {
+        name = name.chars().take(NAME_CHARS).collect();
         name.push('…');
     }
     Some(name)
@@ -86,10 +96,20 @@ mod tests {
         let name = from_prompt("first line\nsecond line\n\nthird").unwrap();
         assert_eq!(name, "first line second line third");
         let long = from_prompt("supercalifragilisticexpialidocious_identifier_that_goes_on another word").unwrap();
-        assert!(long.chars().count() <= PROMPT_CHARS + 1, "{long}");
+        assert!(long.chars().count() <= NAME_CHARS + 1, "{long}");
         assert!(long.ends_with('…'), "{long}");
         let six = from_prompt("one two three four five six seven eight").unwrap();
         assert_eq!(six, "one two three four five six");
+    }
+
+    #[test]
+    fn a_title_keeps_all_its_words_that_fit() {
+        assert_eq!(
+            from_title("Работа с molf через собственный демон и трей").as_deref(),
+            Some("Работа с molf через собственный демон и трей")
+        );
+        assert_eq!(from_title("✳ Fix\nthe\u{200B} build").as_deref(), Some("Fix the build"));
+        assert_eq!(from_title("  "), None);
     }
 
     #[test]

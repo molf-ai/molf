@@ -27,9 +27,10 @@ pub struct SessionState {
     pub cwd: WirePath,
     #[serde(default)]
     pub user_name: Option<String>,
-    /// A display name derived from a prompt, not the prompt.
+    /// A display name from an agent run — its first prompt's words or the
+    /// agent's own name for the conversation — not the prompt itself.
     #[serde(default)]
-    pub prompt_name: Option<String>,
+    pub agent_name: Option<String>,
     // No size: the window that shows a restored session sets it on attach,
     // and a size written down would only be a second opinion (DM12).
 }

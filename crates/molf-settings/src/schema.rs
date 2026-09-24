@@ -133,6 +133,7 @@ mod tests {
         assert_eq!(daemon["properties"]["idle_exit_seconds"]["default"], 1);
         assert_eq!(daemon["properties"]["tray"]["default"], true);
         assert_eq!(daemon["$defs"]["Sessions"]["properties"]["names_from_prompt"]["default"], true);
+        assert_eq!(daemon["$defs"]["Sessions"]["properties"]["names_from_agent"]["default"], true);
     }
 
     #[test]

@@ -18,7 +18,7 @@ use crate::{agent::AgentTrack, cwd::CwdTrack, state::SessionState};
 #[derive(Debug, Default)]
 pub struct Meta {
     pub user_name: Option<String>,
-    pub prompt_name: Option<String>,
+    pub agent_name: Option<String>,
     pub cwd: CwdTrack,
     pub title: String,
     pub lifecycle: Lifecycle,
@@ -32,10 +32,10 @@ pub struct Meta {
 }
 
 impl Meta {
-    /// The ladder (S4): person > first prompt > folder. The folder is the
+    /// The ladder (S4): person > agent > folder. The folder is the
     /// live one: it follows `cd`.
     pub fn name(&self) -> String {
-        self.user_name.clone().or_else(|| self.prompt_name.clone()).unwrap_or_else(|| folder_name(self.cwd.cwd()))
+        self.user_name.clone().or_else(|| self.agent_name.clone()).unwrap_or_else(|| folder_name(self.cwd.cwd()))
     }
 }
 
@@ -223,7 +223,7 @@ impl Entry {
             id: self.id.0,
             cwd: WirePath::new(meta.cwd.cwd()),
             user_name: meta.user_name.clone(),
-            prompt_name: meta.prompt_name.clone(),
+            agent_name: meta.agent_name.clone(),
         }
     }
 }

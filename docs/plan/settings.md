@@ -54,7 +54,7 @@
   "$schema": "./schemas/daemon.json",
   "idle_exit_seconds": 1,
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true },
-  "sessions": { "names_from_prompt": true },
+  "sessions": { "names_from_prompt": true, "names_from_agent": true },
   "voice": { "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
              "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } }
 }

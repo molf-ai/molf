@@ -48,7 +48,13 @@ gate() {
   while [ ! -e "$FAKE_AGENT_GATE/$1" ]; do sleep 0.05; done
 }
 
+# title TEXT: the terminal title, the way Claude Code sets it (D106).
+title() {
+  printf '\033]0;%s\007' "$1"
+}
+
 echo "fake claude, hooks from $settings"
+title "✳ Claude Code"
 hook SessionStart '{"session_id":"fake","source":"startup"}'
 hook UserPromptSubmit '{"session_id":"fake","prompt":"fix the tests"}'
 echo "thinking..."
@@ -60,5 +66,8 @@ hook PostToolUse '{"session_id":"fake","tool_name":"Bash"}'
 hook Stop '{"session_id":"fake"}'
 echo "turn done"
 gate 3
+title "◐ Flaky tests in session.rs"
+echo "named"
+gate 4
 hook SessionEnd '{"session_id":"fake","reason":"exit"}'
 echo "bye"

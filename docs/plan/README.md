@@ -65,6 +65,7 @@
 | [sessions.md](sessions.md) | список сессий, имена, агенты, уведомления |
 | [settings.md](settings.md) | файлы настроек, клавиши, палитра, переключатель, темы |
 | [voice.md](voice.md) | голосовой ввод: клавиша, запись, Gemini, куда идёт текст |
+| [tray.md](tray.md) | иконка в трее, `molf --status` и `--stop` |
 | [testing.md](testing.md) | три слоя проверок, раннер, гейт каталога |
 
 Журнал решений — [`docs/decisions.md`](../decisions.md).

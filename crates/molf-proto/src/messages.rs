@@ -1,12 +1,18 @@
 //! What travels in each direction.
 //!
-//! Every enum here is internally tagged and carries an `Unknown` arm marked
-//! `#[serde(other)]`. That arm is the whole forward-compatibility story for
-//! message *kinds* (PR6): a client one version ahead can send something this
-//! daemon has never heard of, and the daemon answers `unsupported` instead of
-//! dropping the connection. A field this side does not know is ignored; a
-//! field it requires and does not get is a decode error, as is a *known*
-//! kind with a malformed body — never `Unknown`.
+//! What the window sends is internally tagged and every enum of it carries an
+//! `Unknown` arm marked `#[serde(other)]`: a call the daemon has never heard
+//! of is answered `unsupported` rather than dropping the connection (PR1,
+//! PR6). A field this side does not know is ignored; a field it requires and
+//! does not get is a decode error, as is a *known* kind with a malformed body
+//! — never `Unknown`.
+//!
+//! The envelopes of what the daemon sends — `ServerMessage`, `CallResult`,
+//! `Update` — are adjacently tagged, the kind under its tag and the body
+//! under `body`, and have no `Unknown` arm (window and daemon are one build,
+//! D99). Internally tagged, every screen was decoded twice: serde
+//! cannot know the tag comes first and buffers the whole message before it
+//! reads it, which made decoding a 120×40 screen three times slower (D113).
 
 use serde::{Deserialize, Serialize};
 
@@ -252,14 +258,12 @@ fn is_false(value: &bool) -> bool {
 // ---------------------------------------------------------------- daemon → client
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
+#[serde(tag = "t", content = "body", rename_all = "snake_case")]
 pub enum ServerMessage {
     Hello(ServerHello),
     Reply(Reply),
     /// Not asked for: screens, sessions, agents.
     Update(Update),
-    #[serde(other)]
-    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -280,7 +284,7 @@ pub struct Reply {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "result", rename_all = "snake_case")]
+#[serde(tag = "result", content = "body", rename_all = "snake_case")]
 pub enum CallResult {
     /// Unsent outbox messages, including one currently being written. Screens
     /// bypass this queue and coalesce in their attachment instead.
@@ -314,8 +318,6 @@ pub enum CallResult {
         text: String,
     },
     Error(CallError),
-    #[serde(other)]
-    Unknown,
 }
 
 /// Where the match sits in the viewport the daemon has just scrolled to.
@@ -327,7 +329,7 @@ pub struct SearchMatch {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "update", rename_all = "snake_case")]
+#[serde(tag = "update", content = "body", rename_all = "snake_case")]
 pub enum Update {
     Screen {
         delta: ScreenDelta,
@@ -372,8 +374,6 @@ pub enum Update {
     Problems {
         problems: Vec<DaemonProblem>,
     },
-    #[serde(other)]
-    Unknown,
 }
 
 /// A code and its data; the words are the window's (L5). `detail` is what

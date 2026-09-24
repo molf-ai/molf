@@ -1278,7 +1278,6 @@ impl Shell {
                 self.line.problems = problems;
                 cx.notify();
             }
-            Update::Unknown => {}
         }
     }
 

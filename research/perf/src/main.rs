@@ -318,7 +318,11 @@ fn flood_file(path: &Path, megabytes: usize) {
 
 /// Memory and threads: bare, then with N idle shells, then with each shell's
 /// scrollback full, then attached.
-fn memory(n: usize, lines: usize) {
+fn memory(n: usize, lines: usize, realistic: bool) {
+    let flood = PathBuf::from("/tmp/molf-perf-flood-64.txt");
+    if realistic {
+        flood_file(&flood, 64);
+    }
     let daemon = Daemon::start();
     let pid = daemon.pid();
     let peer = daemon.connect();
@@ -330,10 +334,15 @@ fn memory(n: usize, lines: usize) {
     for i in 0..n {
         let done = root.join(format!("done-{i}"));
         // Waits for Enter, then prints `lines` lines of 118 columns, then idles.
-        let script = format!(
-            "read x; awk 'BEGIN{{for(i=0;i<{lines};i++){{printf \"%08d \", i; for(j=0;j<11;j++) printf \"abcdefghi \"; print \"\"}}}}'; touch {}; exec sleep 100000",
-            done.display()
-        );
+        // Realistic: coloured build output, a different slice per session.
+        let print = if realistic {
+            format!("tail -n +{} {} | head -n {lines}", 1 + i * lines, flood.display())
+        } else {
+            format!(
+                "awk 'BEGIN{{for(i=0;i<{lines};i++){{printf \"%08d \", i; for(j=0;j<11;j++) printf \"abcdefghi \"; print \"\"}}}}'"
+            )
+        };
+        let script = format!("read x; {print}; touch {}; exec sleep 100000", done.display());
         sessions.push((peer.spawn("/bin/sh", &["-c", &script], 120, 40), done));
     }
     std::thread::sleep(Duration::from_millis(500));
@@ -351,7 +360,8 @@ fn memory(n: usize, lines: usize) {
     for (_, done) in &sessions {
         wait_file(done);
     }
-    std::thread::sleep(Duration::from_millis(500));
+    // Long enough for the daemon to compress what went quiet (DM11).
+    std::thread::sleep(Duration::from_millis(2000));
     let full = sample(pid);
     print_sample(&format!("{n} sessions, {lines} lines each"), full);
     println!(
@@ -648,7 +658,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize, default: usize| args.get(i).and_then(|v| v.parse().ok()).unwrap_or(default);
     match args.first().map(String::as_str) {
-        Some("memory") => memory(arg(1, 10), arg(2, 10_000)),
+        Some("memory") => memory(arg(1, 10), arg(2, 10_000), false),
+        Some("memory-real") => memory(arg(1, 10), arg(2, 10_000), true),
         Some("flood") => flood(arg(1, 64), arg(2, 1), arg(3, 120) as u16, arg(4, 40) as u16),
         Some("watch") => watch(arg(1, 0) as u32, arg(2, 10) as f64, true),
         Some("type") => type_into(&args[1], &args[2]),

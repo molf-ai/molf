@@ -256,10 +256,18 @@ impl App {
         })
     }
 
-    /// Window processes of this test (daemons excluded).
+    /// The tray's processes (TR2): the daemon's children, found the same way.
+    pub fn trays(&self) -> Vec<u32> {
+        procs::with_cmdline(|args| {
+            args.iter().any(|a| a == "--tray") && args.iter().any(|a| procs::mentions(a, &self.root))
+        })
+    }
+
+    /// Window processes of this test (daemons and the tray excluded).
     pub fn windows_processes(&self) -> Vec<u32> {
         procs::with_cmdline(|args| {
-            !args.iter().any(|a| a == "--daemon") && args.iter().any(|a| procs::mentions(a, &self.root))
+            !args.iter().any(|a| a == "--daemon" || a == "--tray")
+                && args.iter().any(|a| procs::mentions(a, &self.root))
         })
     }
 

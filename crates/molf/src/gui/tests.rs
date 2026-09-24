@@ -499,6 +499,16 @@ fn closing_a_window_twice_does_not_quit(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
 }
 
+/// D105: a daemon stopped on purpose — from the tray or `molf --stop` — takes
+/// every window with it.
+#[gpui::test]
+fn a_daemon_stopped_on_purpose_closes_the_windows(cx: &mut TestAppContext) {
+    let _window = start(cx, 1);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(Update::ShuttingDown, cx)));
+    cx.run_until_parked();
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
+}
+
 /// Acceptance 8: the last tab of the only window hidden — the window stays,
 /// empty, and keyboard focus is not left on a hidden terminal.
 #[gpui::test]

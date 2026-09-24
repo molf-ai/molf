@@ -13,6 +13,8 @@ use crate::{Document, values::Program};
 pub struct DaemonSettings {
     /// How long the daemon outlives its last session, client and job.
     pub idle_exit_seconds: u64,
+    /// An icon in the system tray for as long as the daemon runs (TR1).
+    pub tray: bool,
     pub terminal: TerminalService,
     pub sessions: Sessions,
     pub voice: Voice,

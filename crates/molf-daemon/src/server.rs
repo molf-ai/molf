@@ -280,6 +280,9 @@ impl Connection {
             ClientMessage::Hello(hello) => {
                 let named = |capability: &str| hello.capabilities.iter().any(|c| c == capability);
                 self.understands = Understands { scroll: named("screen.scroll"), links: named("screen.links") };
+                if hello.watcher {
+                    self.hub.client_watches(self.client);
+                }
             }
             ClientMessage::Input { input } => self.input(input),
             ClientMessage::Request(request) => {

@@ -1,21 +1,26 @@
-//! molf: one executable, two roles (A1).
+//! molf: one executable, several roles (A1).
 //!
 //!   molf [DIR]      the window: connect to the daemon (start one if none
 //!                   answers), restore the windows, and with DIR open one more
 //!                   with a terminal in that folder
 //!   molf --daemon   the service that owns the sessions
+//!   molf --tray     the icon in the system tray; the daemon starts it (TR2)
+//!   molf --status   whether the daemon runs, and with how many sessions
+//!   molf --stop     stop the daemon and every session in it (DM4)
 //!
 //! Every role takes `--config-dir`, `--state-dir` and `--runtime-dir`, so a
 //! test never touches the person's own files. The window also takes `--json`:
 //! it speaks JSON to the daemon instead of MessagePack (PR1), so a captured
 //! conversation can be read by eye.
 
+mod cli;
 mod errors;
 mod fonts;
 mod gui;
 mod i18n;
 mod logging;
 mod themes;
+mod tray;
 
 use molf_platform::Dirs;
 
@@ -26,18 +31,34 @@ const DIR_FLAGS: &[&str] = &["--config-dir", "--state-dir", "--runtime-dir"];
 /// never as the value of another one.
 #[derive(Debug, Default, PartialEq)]
 struct Cli {
-    daemon: bool,
+    role: Role,
     json: bool,
     /// The directory flags, each as `--flag VALUE`, for [`Dirs::resolve`].
     dir_flags: Vec<String>,
     folder: Option<String>,
 }
 
+/// What this process is. The flags that choose one exclude each other.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+enum Role {
+    #[default]
+    Window,
+    Daemon,
+    Tray,
+    Status,
+    Stop,
+}
+
+const ROLE_FLAGS: &[(&str, Role)] =
+    &[("--daemon", Role::Daemon), ("--tray", Role::Tray), ("--status", Role::Status), ("--stop", Role::Stop)];
+
 #[derive(Debug, PartialEq)]
 enum CliError {
     UnknownOption(String),
     MissingValue(String),
     ExtraArgument(String),
+    Conflict(String, String),
+    NoFolderWith(String),
 }
 
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, CliError> {
@@ -48,8 +69,11 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, CliError> {
             for rest in args.by_ref() {
                 positional(&mut cli, rest)?;
             }
-        } else if arg == "--daemon" {
-            cli.daemon = true;
+        } else if let Some((flag, role)) = ROLE_FLAGS.iter().find(|(flag, _)| arg == *flag) {
+            if let Some((taken, _)) = ROLE_FLAGS.iter().find(|(_, taken)| *taken == cli.role) {
+                return Err(CliError::Conflict(taken.to_string(), flag.to_string()));
+            }
+            cli.role = *role;
         } else if arg == "--json" {
             cli.json = true;
         } else if let Some(flag) = DIR_FLAGS.iter().find(|flag| arg == **flag) {
@@ -62,6 +86,12 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, CliError> {
         } else {
             positional(&mut cli, arg)?;
         }
+    }
+    // A folder is the window's: every other role would drop it silently.
+    if cli.folder.is_some()
+        && let Some((flag, _)) = ROLE_FLAGS.iter().find(|(_, role)| *role == cli.role)
+    {
+        return Err(CliError::NoFolderWith(flag.to_string()));
     }
     Ok(cli)
 }
@@ -85,20 +115,42 @@ fn main() {
                 CliError::UnknownOption(option) => t!("cli-unknown-option", option = option),
                 CliError::MissingValue(option) => t!("cli-missing-value", option = option),
                 CliError::ExtraArgument(argument) => t!("cli-extra-argument", argument = argument),
+                CliError::Conflict(first, second) => t!("cli-conflicting-options", first = first, second = second),
+                CliError::NoFolderWith(option) => t!("cli-no-folder-with", option = option),
             };
             eprintln!("{text}");
             std::process::exit(2);
         }
     };
-    logging::init(if cli.daemon { logging::Role::Daemon } else { logging::Role::Window });
+    // The tray writes where the daemon that started it does: its stderr is
+    // the daemon's log.
+    logging::init(match cli.role {
+        Role::Daemon | Role::Tray => logging::Role::Daemon,
+        Role::Window | Role::Status | Role::Stop => logging::Role::Window,
+    });
     let dirs = Dirs::resolve(&cli.dir_flags);
 
-    if cli.daemon {
-        if let Err(error) = molf_daemon::run(dirs) {
-            tracing::error!("daemon did not start: {error}");
-            std::process::exit(1);
+    match cli.role {
+        Role::Daemon => {
+            if let Err(error) = molf_daemon::run(dirs.clone(), start_tray(&dirs)) {
+                tracing::error!("daemon did not start: {error}");
+                std::process::exit(1);
+            }
+            return;
         }
-        return;
+        Role::Tray => {
+            i18n::follow_system_language();
+            std::process::exit(tray::run(dirs));
+        }
+        Role::Status => {
+            i18n::follow_system_language();
+            std::process::exit(cli::status(&dirs));
+        }
+        Role::Stop => {
+            i18n::follow_system_language();
+            std::process::exit(cli::stop(&dirs));
+        }
+        Role::Window => {}
     }
 
     i18n::follow_system_language();
@@ -118,6 +170,22 @@ fn main() {
     std::process::exit(gui::run(dirs, cwd, cli.json));
 }
 
+/// The tray is this executable with `--tray` and the daemon's directories
+/// (TR2). Linux only for now: macOS waits for its spike (TR7).
+fn start_tray(dirs: &Dirs) -> Option<molf_daemon::StartTray> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let args = dirs.as_args();
+    Some(Box::new(move || {
+        std::process::Command::new(std::env::current_exe()?)
+            .arg("--tray")
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .spawn()
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,13 +200,13 @@ mod tests {
         assert!(!cli.json, "--json was the value of --state-dir");
         assert_eq!(cli.dir_flags, args("--state-dir --json --config-dir /c"));
         assert_eq!(cli.folder.as_deref(), Some("src"));
-        assert!(parse(args("--runtime-dir --daemon")).is_ok_and(|cli| !cli.daemon));
+        assert!(parse(args("--runtime-dir --daemon")).is_ok_and(|cli| cli.role == Role::Window));
     }
 
     #[test]
     fn a_folder_that_looks_like_a_flag_follows_the_double_dash() {
         assert_eq!(parse(args("-- --daemon")).unwrap().folder.as_deref(), Some("--daemon"));
-        assert_eq!(parse(args("--daemon --")).unwrap(), Cli { daemon: true, ..Cli::default() });
+        assert_eq!(parse(args("--daemon --")).unwrap(), Cli { role: Role::Daemon, ..Cli::default() });
     }
 
     #[test]
@@ -146,5 +214,8 @@ mod tests {
         assert_eq!(parse(args("--verbose")), Err(CliError::UnknownOption("--verbose".into())));
         assert_eq!(parse(args("a b")), Err(CliError::ExtraArgument("b".into())));
         assert_eq!(parse(args("--state-dir")), Err(CliError::MissingValue("--state-dir".into())));
+        assert_eq!(parse(args("--stop --tray")), Err(CliError::Conflict("--stop".into(), "--tray".into())));
+        assert_eq!(parse(args("--status src")), Err(CliError::NoFolderWith("--status".into())));
+        assert_eq!(parse(args("--status")).unwrap().role, Role::Status);
     }
 }

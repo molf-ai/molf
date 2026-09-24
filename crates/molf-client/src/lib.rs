@@ -30,7 +30,7 @@ use molf_proto::{
     ServerHello, ServerMessage, SessionId, Update,
 };
 
-pub use connect::{connect, connect_or_start};
+pub use connect::{connect, connect_or_start, connect_watcher};
 
 /// What reaches the owner of the connection without having been asked for.
 #[derive(Debug)]

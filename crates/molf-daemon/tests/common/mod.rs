@@ -58,7 +58,16 @@ pub fn connect(daemon: &Daemon) -> Peer {
 }
 
 pub fn connect_as(daemon: &Daemon, encoding: Encoding, capabilities: &[&str]) -> Peer {
-    let (framed, hello) = molf_client::connect(&daemon.dirs.socket(), encoding, "test", capabilities).expect("connect");
+    let connected = molf_client::connect(&daemon.dirs.socket(), encoding, "test", capabilities).expect("connect");
+    peer(connected)
+}
+
+/// The tray's kind of client (TR3).
+pub fn connect_watcher(daemon: &Daemon) -> Peer {
+    peer(molf_client::connect_watcher(&daemon.dirs.socket(), Encoding::MessagePack, "test-watcher").expect("connect"))
+}
+
+fn peer((framed, hello): (Framed<std::os::unix::net::UnixStream>, ServerHello)) -> Peer {
     let (tx, rx) = channel();
     let client = Client::start(
         framed,

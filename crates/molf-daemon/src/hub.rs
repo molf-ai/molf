@@ -39,6 +39,7 @@ use crate::{
     registry::{Outbox, Persist, Registry, Removed},
     seat::{Open, Pending},
     state::DaemonState,
+    tray::Tray,
 };
 
 /// A reported folder is believed once it has stayed put this long: a script
@@ -78,10 +79,11 @@ pub struct Hub {
     proc_poll_armed: AtomicBool,
     /// Tells whoever owns the daemon that it is time to go.
     leaving: Sender<()>,
+    tray: Arc<Tray>,
 }
 
 impl Hub {
-    pub fn new(dirs: Dirs, config: Config, launcher: Launcher, leaving: Sender<()>) -> Arc<Self> {
+    pub fn new(dirs: Dirs, config: Config, launcher: Launcher, tray: Arc<Tray>, leaving: Sender<()>) -> Arc<Self> {
         let path = dirs.daemon_state_file();
         let clock = Clock::start();
         let mut restored = None;
@@ -129,6 +131,7 @@ impl Hub {
                 pump_signal: Condvar::new(),
                 proc_poll_armed: AtomicBool::new(false),
                 leaving,
+                tray,
                 dirs,
             }
         });
@@ -143,6 +146,7 @@ impl Hub {
     }
 
     pub fn set_config(&self, config: Config) {
+        self.tray.want(config.tray);
         *self.config.write().unwrap() = config;
     }
 
@@ -176,6 +180,13 @@ impl Hub {
         for entry in entries {
             entry.remove_watcher(client);
         }
+        self.consider_idle_exit();
+    }
+
+    /// The client said it only watches (TR3). It may have been the last thing
+    /// keeping the daemon, so the idle check runs again.
+    pub fn client_watches(self: &Arc<Self>, client: u64) {
+        self.registry.lock().unwrap().set_watcher(client);
         self.consider_idle_exit();
     }
 

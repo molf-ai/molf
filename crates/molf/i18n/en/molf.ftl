@@ -8,10 +8,32 @@ cli-no-such-folder = No such folder: { $path }
 cli-unknown-option = Unknown option: { $option }
 cli-missing-value = { $option } needs a value.
 cli-extra-argument = Only one folder can be given; “{ $argument }” is one too many.
+cli-conflicting-options = { $first } and { $second } cannot be used together.
+cli-no-folder-with = { $option } takes no folder.
+cli-daemon-not-running = The daemon is not running.
+cli-daemon-running = { $count ->
+    [one] The daemon is running with { $count } session.
+   *[other] The daemon is running with { $count } sessions.
+}
+cli-daemon-stopped = The daemon has stopped.
+cli-daemon-no-answer = The daemon did not answer: { $error }
+
+## The tray icon (TR4)
+
+tray-title = molf
+tray-sessions = { $count ->
+    [one] { $count } session
+   *[other] { $count } sessions
+}
+tray-agents-waiting = { $count ->
+    [one] { $count } agent waiting
+   *[other] { $count } agents waiting
+}
+tray-open-window = Open window
+tray-stop-daemon = Stop daemon
 
 daemon-connecting = Connecting to the daemon…
 daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
-daemon-stopped = The daemon was stopped. Sessions come back when molf is started again.
 daemon-failed = The daemon could not be started. See { $log }
 daemon-seat-taken = Another molf window is connected to the daemon now. This one no longer follows it; close it and use the other.
 daemon-state-set-aside = The daemon could not read its saved sessions and started without them. The file was set aside, not deleted. { $detail }

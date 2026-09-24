@@ -5,4 +5,5 @@ mod clipboard;
 mod restore;
 mod smoke;
 mod tearoff;
+mod tray;
 mod voice;

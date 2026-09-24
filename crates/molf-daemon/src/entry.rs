@@ -29,7 +29,6 @@ pub struct Meta {
     pub history_lost: bool,
     pub colors: Option<(u32, u32)>,
     pub palette: Option<[u32; 16]>,
-    pub mouse: bool,
 }
 
 impl Meta {

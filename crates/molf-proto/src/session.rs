@@ -109,9 +109,6 @@ pub struct SessionMeta {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub bell: bool,
-    /// The program turned mouse reporting on or off (T5).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mouse: Option<bool>,
 }
 
 fn is_false(value: &bool) -> bool {

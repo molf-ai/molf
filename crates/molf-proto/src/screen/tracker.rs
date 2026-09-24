@@ -67,7 +67,15 @@ impl ScreenTracker {
         let colours_moved = known.is_none_or(|k| (k.fg, k.bg) != (screen.fg, screen.bg));
         let scrollback_moved = known.is_none_or(|k| k.scrollback != screen.scrollback);
         let history_moved = known.is_none_or(|k| k.history_revision != screen.history_revision);
-        if indices.is_empty() && scroll == 0 && !cursor_moved && !colours_moved && !scrollback_moved && !history_moved {
+        let mouse_moved = known.is_none_or(|k| k.mouse != screen.mouse);
+        if indices.is_empty()
+            && scroll == 0
+            && !cursor_moved
+            && !colours_moved
+            && !scrollback_moved
+            && !history_moved
+            && !mouse_moved
+        {
             return None;
         }
 
@@ -87,6 +95,7 @@ impl ScreenTracker {
             bg: (colours_moved || full).then_some(screen.bg),
             scrollback: (scrollback_moved || full).then_some(screen.scrollback),
             history_revision: (history_moved || full).then_some(screen.history_revision),
+            mouse: (mouse_moved || full).then_some(screen.mouse),
         };
         self.known = Some(screen.clone());
         Some(delta)
@@ -205,6 +214,23 @@ mod tests {
         let picture = Arc::new(screen(&["prompt$ "]));
         tracker.delta(SessionId(1), 1, &picture).unwrap();
         assert!(tracker.delta(SessionId(1), 1, &picture).is_none());
+    }
+
+    /// A program turning the mouse on changes no cell — Claude Code does it
+    /// on a screen it has already drawn — and is still news.
+    #[test]
+    fn a_mouse_mode_alone_is_a_delta_and_a_replica_keeps_it() {
+        let mut tracker = ScreenTracker::new(true);
+        let mut replica = super::super::ScreenReplica::default();
+        let mut picture = screen(&["prompt$ "]);
+        replica.apply(&tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).unwrap()).unwrap();
+        assert!(!replica.screen.mouse);
+
+        picture.mouse = true;
+        let on = tracker.delta(SessionId(1), 1, &Arc::new(picture)).unwrap();
+        assert!(on.rows.is_empty() && !on.full);
+        replica.apply(&on).unwrap();
+        assert!(replica.screen.mouse);
     }
 
     /// The measurement that forced `scroll` into the protocol: a terminal that

@@ -91,6 +91,9 @@ impl ScreenReplica {
         if let Some(revision) = delta.history_revision {
             self.screen.history_revision = revision;
         }
+        if let Some(mouse) = delta.mouse {
+            self.screen.mouse = mouse;
+        }
         self.generation = delta.generation;
 
         // Every row on screen is looked at, not only the ones the delta

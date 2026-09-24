@@ -332,7 +332,6 @@ impl Hub {
             // polled again until it speaks for itself (T14).
             meta.cwd.restart(cwd.clone());
             meta.agent.reset();
-            meta.mouse = false;
             meta.title.clear();
             (incarnation, meta.cols, meta.rows, meta.colors, meta.palette)
         };
@@ -511,15 +510,6 @@ impl Hub {
                     ..Default::default()
                 }));
             }
-            Event::Modes { mouse } => {
-                entry.meta.lock().unwrap().mouse = mouse;
-                self.registry.lock().unwrap().broadcast(Update::Meta(SessionMeta {
-                    session: id,
-                    incarnation,
-                    mouse: Some(mouse),
-                    ..Default::default()
-                }));
-            }
             Event::Pwd(Some(path)) => self.cwd_reported(entry, path),
             Event::Pwd(None) | Event::Notification { .. } => {}
             // The leading process ended on its own: the session goes, with
@@ -531,11 +521,7 @@ impl Hub {
                 if registry.shutting_down {
                     return;
                 }
-                {
-                    let mut meta = entry.meta.lock().unwrap();
-                    meta.agent.exited();
-                    meta.mouse = false;
-                }
+                entry.meta.lock().unwrap().agent.exited();
                 if registry.remove(id) == Removed::Listed {
                     registry.broadcast(Update::SessionRemoved { session: id });
                     self.persist.save(registry);

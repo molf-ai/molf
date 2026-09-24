@@ -167,6 +167,11 @@ pub struct Screen {
     pub bg: u32,
     pub scrollback: crate::Scrollbar,
     pub history_revision: u64,
+    /// The program has a mouse mode on, and the wheel and clicks are its
+    /// (T5). Part of the picture, not an event beside it: a window that
+    /// attached after the switch once never heard of it and scrolled a
+    /// history the alternate screen does not have.
+    pub mouse: bool,
 }
 
 impl Screen {
@@ -234,6 +239,8 @@ pub struct ScreenDelta {
     /// Address-space revision captured with the cells, for selection reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mouse: Option<bool>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -261,6 +268,7 @@ pub(crate) mod testing {
             bg: 0x000000,
             scrollback: Default::default(),
             history_revision: 0,
+            mouse: false,
         }
     }
 }

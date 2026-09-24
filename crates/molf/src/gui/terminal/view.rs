@@ -111,7 +111,6 @@ pub struct TerminalView {
     selecting: bool,
     /// Changes when absolute rows stop meaning what they meant (T6).
     history_revision: u64,
-    mouse_mode: bool,
     /// By absolute row.
     hovered_link: Option<(u64, Link)>,
     /// Wheel travel not yet worth a row, and for a program not yet worth a
@@ -200,7 +199,6 @@ impl TerminalView {
             selection: None,
             selecting: false,
             history_revision: 0,
-            mouse_mode: false,
             hovered_link: None,
             scroll_debt: 0.0,
             wheel_debt: 0.0,
@@ -239,7 +237,6 @@ impl TerminalView {
             // Another process: what was selected and searched belonged to the
             // old one's rows.
             self.selection = None;
-            self.mouse_mode = false;
             self.attached = false;
             self.attach(cx);
         }
@@ -256,9 +253,6 @@ impl TerminalView {
     pub fn apply_meta(&mut self, meta: &SessionMeta, cx: &mut Context<Self>) {
         if meta.incarnation != 0 && meta.incarnation != self.info.incarnation {
             return;
-        }
-        if let Some(mouse) = meta.mouse {
-            self.mouse_mode = mouse;
         }
         if meta.bell && self.look.visual_bell {
             self.flash = true;
@@ -615,7 +609,7 @@ impl TerminalView {
     /// Whether this click belongs to the program: it asked for the mouse, and
     /// the person is not holding shift to keep it (T5).
     fn for_program(&self, shift: bool) -> bool {
-        self.mouse_mode && !shift && self.running()
+        self.replica.screen.mouse && !shift && self.running()
     }
 
     fn report_mouse(

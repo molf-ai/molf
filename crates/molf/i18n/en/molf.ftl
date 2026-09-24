@@ -110,6 +110,7 @@ cmd-workspace-quit-and-stop-sessions = Quit and stop all sessions
 cmd-sessions-select-next = Next session
 cmd-sessions-select-previous = Previous session
 cmd-sessions-show = Show session
+cmd-sessions-show-nth = Go to session { $n }
 cmd-sessions-rename = Rename session
 cmd-sessions-reset-name = Reset name
 cmd-sessions-open-in-new-window = Open in new window

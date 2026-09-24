@@ -1,7 +1,8 @@
 //! Everything assembled: one daemon, detached; typing reaches a shell and its
 //! output reaches both the daemon's screen and the window's copy; the
-//! default keys split and open tabs; the pty follows the window's size;
-//! `molf DIR` opens a window in the running process; Quit leaves the daemon.
+//! default keys split, open tabs and go to a session by its number; the pty
+//! follows the window's size; `molf DIR` opens a window in the running
+//! process; Quit leaves the daemon.
 
 use std::time::Duration;
 
@@ -54,6 +55,14 @@ fn smoke() {
     let tabs = app.names(role::TAB);
     for name in &names {
         assert!(tabs.contains(name), "no tab named {name:?} among {tabs:?}");
+    }
+
+    // ctrl-digit brings the list's row of that number to the front, wherever
+    // the keyboard was.
+    let order: Vec<_> = app.sessions().unwrap().into_iter().map(|s| s.id).collect();
+    for (chord, row) in [("ctrl+1", 0), ("ctrl+3", 2), ("ctrl+2", 1)] {
+        app.key(chord);
+        app.wait_layout(chord, |l| l.front_session().map(|s| s.0) == Some(order[row].0));
     }
 
     // The pty follows the window: a larger window, a larger terminal, and

@@ -137,6 +137,9 @@ fn the_linux_layer_is_table_w11() {
     {
         table.push((None, key, "workspace::ActivateTab", Some(json!(index + 1))));
     }
+    for (index, key) in ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5"].into_iter().enumerate() {
+        table.push((None, key, "sessions::ShowNth", Some(json!(index + 1))));
+    }
     assert_eq!(rows(&load(Platform::Linux, None), Source::Platform), expect(table));
 }
 

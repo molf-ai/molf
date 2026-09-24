@@ -32,6 +32,15 @@
         // Nine is the last tab, however many there are — as in a browser.
         "alt-9": ["workspace::ActivateTab", 9],
 
+        // The first rows of the session list. Nearly free in a terminal: the
+        // legacy encoding has no ctrl-digit, and the few that turn into
+        // control bytes (ctrl-2 NUL, ctrl-3 ESC) are reached otherwise.
+        "ctrl-1": ["sessions::ShowNth", 1],
+        "ctrl-2": ["sessions::ShowNth", 2],
+        "ctrl-3": ["sessions::ShowNth", 3],
+        "ctrl-4": ["sessions::ShowNth", 4],
+        "ctrl-5": ["sessions::ShowNth", 5],
+
         "ctrl-shift-up": ["workspace::FocusPane", { "dir": "up" }],
         "ctrl-shift-down": ["workspace::FocusPane", { "dir": "down" }],
         "ctrl-shift-left": ["workspace::FocusPane", { "dir": "left" }],

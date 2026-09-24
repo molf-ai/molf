@@ -78,7 +78,8 @@
 **C8. molf-first, скупые умолчания** (спека K5). Объявленное в keymap
 принадлежит приложению и в терминале; необъявленное доходит до pty.
 Умолчания — в зоне `ctrl-shift-*` на Linux и `cmd-*` на macOS; исключения ради
-привычки GNOME Terminal и kitty — `ctrl-pageup/pagedown` и `alt-1..9`.
+привычки GNOME Terminal и kitty — `ctrl-pageup/pagedown` и `alt-1..9`;
+по просьбе владельца — `ctrl-1..5` на строки списка сессий (D109).
 Аккордов на префиксах оболочки нет. Клавишу возвращают терминалу строкой
 `["terminal::SendKeystroke", "ctrl-shift-c"]` в контексте `Terminal`.
 Библиотечные биндинги gpui-component не очищаются — иначе мертвы поля ввода.
@@ -92,7 +93,7 @@
 | пространство | команды |
 |---|---|
 | `workspace` | из [windowing.md](windowing.md#клавиатура), плюс `CommandPalette`, `SwitchSession`, `NewWindow` |
-| `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `LeaveList` |
+| `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `ShowNth { n }`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `LeaveList` |
 | `terminal` | `SendKeystroke`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom` |
 | `voice` | `Dictate`, `Cancel` ([voice.md](voice.md)) |
 | `appearance` | `SelectTheme { name }`, `SelectModeSystem`, `SelectModeLight`, `SelectModeDark` |

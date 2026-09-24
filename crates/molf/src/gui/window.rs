@@ -14,8 +14,8 @@ use gpui_component::{
     ActiveTheme as _, IconName, Root, Sizable as _, Theme, WindowExt as _, h_flex, menu::ContextMenuExt as _,
 };
 use molf_keymap::actions::{
-    appearance, daemon as daemon_actions, keymap as keymap_actions, settings as settings_actions,
-    workspace as ws_actions,
+    appearance, daemon as daemon_actions, keymap as keymap_actions, sessions as sessions_actions,
+    settings as settings_actions, workspace as ws_actions,
 };
 use molf_layout::{Axis, Content, GroupId, Node, Place, Side, SplitId, TabId, WindowId, Zone, drop_zone};
 use molf_settings::gui::{Mode, Side as SidebarSide};
@@ -313,6 +313,19 @@ impl WindowView {
         .on_action(cx.listener(|this, action: &ws_actions::ActivateTab, _, cx| {
             let n = action.0 as usize;
             this.with_model(cx, move |ws, id| drop(ws.activate_nth(id, n)))
+        }))
+        .on_action(cx.listener(|this, action: &sessions_actions::ShowNth, _, cx| {
+            let n = action.0 as usize;
+            this.act(cx, move |shell, id, cx| {
+                let Some(session) = n.checked_sub(1).and_then(|i| shell.sessions().get(i)).map(|s| s.id) else {
+                    return;
+                };
+                shell.reveal(session, id, cx);
+                // The keyboard goes where the session landed, which is another
+                // window when it was open there.
+                let there = shell.window_of_session(session).unwrap_or(id);
+                shell.focus_terminal(there, cx);
+            })
         }))
         .on_action(cx.listener(|this, action: &ws_actions::FocusPane, _, cx| {
             let dir = side(action.dir);

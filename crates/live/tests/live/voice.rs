@@ -1,5 +1,5 @@
-//! Dictation (V1–V4), end to end: the key opens the microphone, the badge
-//! says so, the key again sends the recording to the real service and the
+//! Dictation (V1–V5), end to end: the key opens the microphone, the
+//! pill says so, the key again sends the recording to the real service and the
 //! text lands in the terminal it was started in. The recorder is a stand-in
 //! that plays a fixed recording — three seconds of the Harvard sentences,
 //! 16 kHz s16 mono — and the service is Gemini itself, with the key from
@@ -32,7 +32,7 @@ fn voice() {
     app.command("clear; cat");
 
     app.key("ctrl+q");
-    app.wait_for(&named(role::BUTTON, "Recording…"), SOON);
+    app.wait_for(&named(role::BUTTON, "Stop and paste here"), SOON);
     app.key("ctrl+q");
     app.wait_screen(session, "the dictated sentence", |s| s.contains("The birch canoe slid on the smooth planks."));
     wait_until("the badge gone", SOON, || app.all(&named(role::LABEL, "Transcribing…")).is_empty().then_some(()));

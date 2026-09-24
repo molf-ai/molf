@@ -19,7 +19,10 @@
   "sessions": {
     // The first prompt of an agent run names a session that has no name of
     // yours.
-    "names_from_prompt": true
+    "names_from_prompt": true,
+    // The name the agent gives the conversation replaces the prompt's words
+    // once there is one, and follows it when it changes. Claude Code only.
+    "names_from_agent": true
   },
   "voice": {
     // Which speech service turns a dictated recording into text. Only

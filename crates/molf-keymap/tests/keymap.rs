@@ -84,6 +84,7 @@ fn the_common_layer_is_this_table() {
         (Some("Terminal"), "shift-home", "terminal::ScrollToTop", None),
         (Some("Terminal"), "shift-end", "terminal::ScrollToBottom", None),
         (Some("Terminal"), "ctrl-q", "voice::Dictate", None),
+        (Some("Terminal && dictating"), "escape", "voice::Cancel", None),
         (Some("SearchBar"), "enter", "terminal::FindNext", None),
         (Some("SearchBar"), "shift-enter", "terminal::FindPrevious", None),
         (Some("SearchBar"), "escape", "terminal::CloseSearch", None),
@@ -135,6 +136,9 @@ fn the_linux_layer_is_table_w11() {
         ["alt-1", "alt-2", "alt-3", "alt-4", "alt-5", "alt-6", "alt-7", "alt-8", "alt-9"].into_iter().enumerate()
     {
         table.push((None, key, "workspace::ActivateTab", Some(json!(index + 1))));
+    }
+    for (index, key) in ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5"].into_iter().enumerate() {
+        table.push((None, key, "sessions::ShowNth", Some(json!(index + 1))));
     }
     assert_eq!(rows(&load(Platform::Linux, None), Source::Platform), expect(table));
 }

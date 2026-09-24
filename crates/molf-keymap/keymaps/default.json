@@ -35,6 +35,15 @@
       }
     },
     {
+      // While the microphone is open, and only then, Escape throws the
+      // recording away. Any other time it belongs to the program: Claude
+      // Code and Codex interrupt a turn with it, vim leaves insert mode.
+      "context": "Terminal && dictating",
+      "bindings": {
+        "escape": "voice::Cancel"
+      }
+    },
+    {
       // The search field above a terminal.
       "context": "SearchBar",
       "bindings": {

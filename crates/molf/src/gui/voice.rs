@@ -11,14 +11,29 @@
 //! WAV in a `Transcribe` call, and what comes back is text or a typed
 //! refusal — the provider, its key and the request are the daemon's.
 
-use std::thread;
+use std::{
+    cell::Cell,
+    f32::consts::TAU,
+    rc::Rc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use futures::channel::oneshot;
-use gpui::{ClipboardItem, Context, WeakEntity};
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, App, ClipboardItem, Context, Div, Hsla, MouseButton, Role, SharedString,
+    Stateful, WeakEntity, div, prelude::*, px,
+};
+use gpui_component::{ActiveTheme as _, Colorize as _, IconName, Sizable as _, spinner::Spinner, tooltip::Tooltip};
+use molf_keymap::actions::voice as actions;
 use molf_proto::{Call, CallResult, SessionId};
-use molf_voice::{Error, Recorder, wav};
+use molf_voice::{Error, Recorder, record::Level, wav};
 
-use super::{shell::Shell, terminal::TerminalView};
+use super::{
+    control::control,
+    shell::{self, Shell},
+    terminal::TerminalView,
+};
 use crate::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +56,12 @@ pub struct Dictation {
     pub target: Target,
     /// Held while recording; taken by the thread that stops it.
     recorder: Option<Recorder>,
+    /// When the microphone opened: the pill counts from here.
+    started: Instant,
+    /// The microphone's loudness as the recorder's reader last saw it, and
+    /// what the meter shows of it, eased from frame to frame.
+    level: Level,
+    shown_level: Rc<Cell<f32>>,
     /// Which dictation a result is for: one cancelled and one started after
     /// it must not receive the first one's text.
     generation: u64,
@@ -82,7 +103,16 @@ impl Shell {
         };
         self.voice.generations += 1;
         let generation = self.voice.generations;
-        self.voice.active = Some(Dictation { phase: Phase::Recording, target, recorder: Some(recorder), generation });
+        let level = recorder.level();
+        self.voice.active = Some(Dictation {
+            phase: Phase::Recording,
+            target,
+            recorder: Some(recorder),
+            started: Instant::now(),
+            level,
+            shown_level: Rc::default(),
+            generation,
+        });
         cx.notify();
     }
 
@@ -172,6 +202,260 @@ impl Shell {
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| view.update(cx, |view, cx| view.paste_text(text, window, cx)));
         });
+    }
+}
+
+// ---------------------------------------------------------------- on screen
+//
+// Where the text will go is shown where it will go (V5): a pill in the
+// bottom right corner of the target terminal, a dot on its tab and its row
+// in the list, and the cursor in the recording colour. Bottom right because
+// the input line of a shell and of every agent we run is at the bottom, and
+// the pill must not sit on the text being dictated to; not at the cursor,
+// because Claude Code hides the real one and draws its own. A window that
+// does not show the target has a small copy of the pill in its top bar —
+// the microphone is open, and every window has to say so.
+
+impl Dictation {
+    pub fn is_recording(&self) -> bool {
+        self.phase == Phase::Recording
+    }
+
+    /// Whether `view` is where the text goes.
+    pub fn is_for(&self, view: gpui::EntityId) -> bool {
+        self.target.view.entity_id() == view
+    }
+}
+
+/// How often the pill's animations redraw the terminal under them: smooth
+/// enough for a pulse, and a terminal frame is not free.
+const FPS: f32 = 30.0;
+
+/// The colour of a recording: the theme's `danger`, and for text on it the
+/// same pulled towards the foreground, so it reads on light themes too.
+fn recording_colors(cx: &App) -> (Hsla, Hsla) {
+    let theme = cx.theme();
+    (theme.danger, theme.danger.mix_oklab(theme.foreground, 0.72))
+}
+
+/// The cursor of the target terminal while the microphone is open.
+pub fn cursor_color(dictation: &Dictation, cx: &App) -> Option<Hsla> {
+    dictation.is_recording().then(|| recording_colors(cx).0)
+}
+
+/// `m:ss` since the microphone opened. The seconds go in as text: Fluent's
+/// NUMBER does not pad an integer, and a clock that jumps from 0:9 to 0:10
+/// is not a clock. The order and the separator stay the catalogue's.
+fn elapsed(started: Instant) -> SharedString {
+    let total = started.elapsed().as_secs();
+    let (minutes, seconds) = (total / 60, format!("{:02}", total % 60));
+    t!("voice-elapsed", minutes = minutes, seconds = seconds).into()
+}
+
+/// The dot that says "recording": a pulse, and a ring that leaves it.
+fn beacon(id: &'static str, color: Hsla) -> Div {
+    let ring = div().absolute().rounded_full().border_1().border_color(color).with_animation(
+        (id, 0u32),
+        Animation::new(Duration::from_millis(1600)).repeat().with_max_fps(FPS),
+        move |ring, delta| {
+            let grown = 7.0 + 10.0 * gpui::ease_out_quint()(delta);
+            let offset = (7.0 - grown) / 2.0;
+            ring.size(px(grown)).left(px(offset)).top(px(offset)).opacity(0.7 * (1.0 - delta))
+        },
+    );
+    let dot = div().size_full().rounded_full().bg(color).with_animation(
+        (id, 1u32),
+        Animation::new(Duration::from_millis(1600))
+            .repeat()
+            .with_easing(gpui::pulsating_between(0.45, 1.0))
+            .with_max_fps(FPS),
+        |dot, delta| dot.opacity(delta),
+    );
+    div().relative().flex_none().size(px(7.)).child(ring).child(dot)
+}
+
+/// The loudness as four bars. Flat when nothing is heard — a muted
+/// microphone shows at once, not after the recognition comes back empty —
+/// and moving with the voice when it is heard; the wobble only keeps four
+/// bars of one number from moving as one.
+fn meter(dictation: &Dictation, color: Hsla) -> impl IntoElement {
+    const WOBBLE: [(f32, f32); 4] = [(1.7, 0.0), (2.3, 0.35), (1.3, 0.6), (2.9, 0.15)];
+    let (level, shown, started) = (dictation.level.clone(), dictation.shown_level.clone(), dictation.started);
+    div().h(px(12.)).flex().items_center().gap(px(2.)).with_animation(
+        "dictation-meter",
+        Animation::new(Duration::from_secs(1)).repeat().with_max_fps(FPS),
+        move |bars, _| {
+            // Speech sits between -55 and -15 dBFS; that range is the meter.
+            let db = 20.0 * level.get().max(1e-5).log10();
+            let target = ((db + 55.0) / 40.0).clamp(0.0, 1.0);
+            // Up at once, down slowly: a meter that drops between syllables
+            // flickers.
+            let previous = shown.get();
+            let now = previous + (target - previous) * if target > previous { 0.6 } else { 0.18 };
+            shown.set(now);
+            let t = started.elapsed().as_secs_f32();
+            bars.children(WOBBLE.map(|(speed, phase)| {
+                let wobble = 0.65 + 0.35 * (TAU * (t * speed + phase)).sin();
+                div().w(px(2.)).h(px(3.0 + 9.0 * now * wobble)).rounded(px(1.)).bg(color)
+            }))
+        },
+    )
+}
+/// Comes in from below, the way it leaves nothing behind when it goes.
+fn arrive<E: Styled + IntoElement + 'static>(id: &'static str, element: E) -> impl IntoElement {
+    element.with_animation(
+        id,
+        Animation::new(Duration::from_millis(180)).with_easing(gpui::ease_out_quint()),
+        |el, delta| el.opacity(delta).mb(px(6.0 * (1.0 - delta))),
+    )
+}
+
+/// The pill in the target terminal, bottom right. Recording: the beacon,
+/// the time, the meter — pressing it stops and pastes — and a cross that
+/// throws the recording away. Transcribing: the same place, quiet, with a
+/// spinner. Each button's tooltip names its key, as the keymap has it.
+pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let place = |el: Stateful<Div>| {
+        el.absolute()
+            .right(px(12.))
+            .bottom(px(12.))
+            .h(px(26.))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .border_1()
+            .shadow_md()
+            .text_xs()
+            .occlude()
+            // The terminal under it must not start a selection.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    };
+    match dictation.phase {
+        Phase::Recording => {
+            let (rec, text) = recording_colors(cx);
+            let hover = rec.opacity(0.14);
+            let started = dictation.started;
+            let stop = control(Role::Button, t!("voice-stop-here"))
+                .h_full()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .pl(px(10.))
+                .pr(px(6.))
+                .rounded_l_full()
+                .hover(move |s| s.bg(hover))
+                .child(beacon("dictation-beacon", rec))
+                .child(div().min_w(px(26.)).font_weight(gpui::FontWeight::MEDIUM).with_animation(
+                    "dictation-elapsed",
+                    Animation::new(Duration::from_secs(1)).repeat().with_max_fps(4.0),
+                    move |time, _| time.child(elapsed(started)),
+                ))
+                .child(meter(dictation, text))
+                .tooltip(|window, cx| {
+                    Tooltip::new(t!("voice-stop-here")).action(&actions::Dictate, Some("Terminal")).build(window, cx)
+                })
+                .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.stop_dictation(cx)));
+            let discard = control(Role::Button, t!("voice-discard"))
+                .size(px(24.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_r_full()
+                .hover(move |s| s.bg(hover))
+                .child(gpui_component::Icon::new(IconName::Close).xsmall())
+                .tooltip(|window, cx| {
+                    Tooltip::new(t!("voice-discard"))
+                        .action(&actions::Cancel, Some("Terminal dictating"))
+                        .build(window, cx)
+                })
+                .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.cancel_dictation(cx)));
+            arrive(
+                "dictation-recording",
+                place(div().id("dictation-pill"))
+                    .text_color(text)
+                    .bg(rec.mix_oklab(theme.popover, 0.14))
+                    .border_color(rec.opacity(0.4))
+                    .child(stop)
+                    .child(div().w(px(1.)).h(px(14.)).flex_none().bg(rec.opacity(0.35)))
+                    .child(discard),
+            )
+            .into_any_element()
+        }
+        Phase::Transcribing => {
+            let said = SharedString::from(t!("voice-transcribing"));
+            arrive(
+                "dictation-transcribing",
+                place(div().id("dictation-pill"))
+                    .role(Role::Status)
+                    .aria_label(said.clone())
+                    .gap(px(7.))
+                    .pl(px(10.))
+                    .pr(px(12.))
+                    .text_color(theme.popover_foreground)
+                    .bg(theme.popover)
+                    .border_color(theme.border)
+                    .child(Spinner::new().xsmall().color(theme.muted_foreground))
+                    .child(said),
+            )
+            .into_any_element()
+        }
+    }
+}
+
+/// The same in a window's top bar, for a window that does not show the
+/// target: the microphone is open here too.
+pub fn badge(dictation: &Dictation, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    match dictation.phase {
+        Phase::Recording => {
+            let (rec, text) = recording_colors(cx);
+            let started = dictation.started;
+            control(Role::Button, t!("voice-stop"))
+                .flex_none()
+                .h(px(20.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded_full()
+                .text_xs()
+                .text_color(text)
+                .bg(rec.opacity(0.14))
+                .hover(move |s| s.bg(rec.opacity(0.24)))
+                .child(beacon("dictation-badge-beacon", rec))
+                .child(div().with_animation(
+                    "dictation-badge-elapsed",
+                    Animation::new(Duration::from_secs(1)).repeat().with_max_fps(4.0),
+                    move |time, _| time.child(elapsed(started)),
+                ))
+                .tooltip(|window, cx| {
+                    Tooltip::new(t!("voice-stop")).action(&actions::Dictate, Some("Terminal")).build(window, cx)
+                })
+                .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.stop_dictation(cx)))
+                .into_any_element()
+        }
+        Phase::Transcribing => div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(6.))
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .child(Spinner::new().xsmall().color(theme.muted_foreground))
+            .child(SharedString::from(t!("voice-transcribing")))
+            .into_any_element(),
+    }
+}
+
+/// On the target's tab and row: where the text will go.
+pub fn target_dot(dictation: &Dictation, cx: &App) -> AnyElement {
+    match dictation.phase {
+        Phase::Recording => beacon("dictation-target", recording_colors(cx).0).into_any_element(),
+        Phase::Transcribing => {
+            div().flex_none().size(px(7.)).rounded_full().bg(cx.theme().muted_foreground).into_any_element()
+        }
     }
 }
 

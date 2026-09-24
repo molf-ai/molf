@@ -614,6 +614,10 @@ pub struct Frame {
     /// block that does not blink (T13).
     pub cursor_shape: CursorShape,
     pub cursor_blink: bool,
+    /// The program has a mouse mode on: the wheel and clicks are its (T5).
+    /// Read with the cells, so a window never holds a picture and a mode
+    /// from different moments.
+    pub mouse: bool,
 }
 
 pub struct Renderer {
@@ -626,6 +630,7 @@ pub struct Renderer {
     /// order, which is how the walk over cells consumes them.
     links: Vec<grid::LinkRun>,
     cols: u16,
+    mouse: bool,
 }
 
 impl Renderer {
@@ -639,7 +644,7 @@ impl Renderer {
         let mut cells: RowCells = std::ptr::null_mut();
         let rc = unsafe { ghostty_render_state_row_cells_new(std::ptr::null(), &mut cells) };
         assert_eq!(rc, SUCCESS, "row_cells_new");
-        Self { state, iterator, cells, links: Vec::new(), cols: 0 }
+        Self { state, iterator, cells, links: Vec::new(), cols: 0, mouse: false }
     }
 
     /// Consumes the terminal's dirty state. Everything after this call reads
@@ -650,10 +655,12 @@ impl Renderer {
         assert_eq!(rc, SUCCESS, "render_state_update");
         self.links = term.viewport_links();
         self.cols = term.size().0;
+        // The render state carries no modes; the terminal is still borrowed.
+        self.mouse = term.mouse_reporting();
     }
 
     pub fn frame(&mut self) -> Frame {
-        let mut frame = Frame { cols: self.cols, ..Frame::default() };
+        let mut frame = Frame { cols: self.cols, mouse: self.mouse, ..Frame::default() };
         unsafe {
             ghostty_render_state_get(self.state, RS_DATA_COLOR_FOREGROUND, &mut frame.fg as *mut Rgb as *mut c_void);
             ghostty_render_state_get(self.state, RS_DATA_COLOR_BACKGROUND, &mut frame.bg as *mut Rgb as *mut c_void);

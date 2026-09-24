@@ -35,6 +35,9 @@ pub struct TerminalService {
 pub struct Sessions {
     /// The first prompt of an agent run names the session (S4).
     pub names_from_prompt: bool,
+    /// The agent's own name for the conversation renames the session as it
+    /// changes, over the prompt's (D106).
+    pub names_from_agent: bool,
 }
 
 /// The speech service behind `Transcribe` (V6, D101): the daemon's, so that

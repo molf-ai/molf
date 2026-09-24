@@ -96,6 +96,7 @@ pub fn to_screen(frame: molf_session::Frame, bar: molf_session::Scrollbar, histo
         bg: rgb(frame.bg),
         scrollback: scrollbar(bar),
         history_revision,
+        mouse: frame.mouse,
     }
 }
 

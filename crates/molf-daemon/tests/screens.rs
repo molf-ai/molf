@@ -122,3 +122,26 @@ fn the_window_and_the_engine_find_the_same_matches() {
     }
     control.ok(Call::Kill { session: session.id, incarnation: session.incarnation });
 }
+
+/// The mouse mode is part of the picture. It used to be an event beside
+/// it, and a window that attached after the program turned the mouse on —
+/// reopened, or started after the daemon — heard nothing, took the wheel for
+/// its own and scrolled a history the alternate screen does not have
+/// (Claude Code's fullscreen interface).
+#[test]
+fn a_window_that_attaches_late_learns_the_mouse_mode() {
+    let daemon = start();
+    let control = connect(&daemon);
+    let session = control.spawn_program(
+        std::path::Path::new("/tmp"),
+        Some("/bin/sh"),
+        &["-c", "printf '\\033[?1049h\\033[?1000h\\033[?1006hREADY'; sleep 60"],
+    );
+    let mut replica = control.attach(session.id);
+    assert!(control.wait_for_text(session.id, &mut replica, "READY"));
+    assert!(replica.screen.mouse, "the window watching hears the switch");
+
+    let late = connect(&daemon);
+    assert!(late.attach(session.id).screen.mouse, "a window attaching now is told the mode");
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation });
+}

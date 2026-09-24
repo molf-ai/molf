@@ -83,7 +83,11 @@ fn fill(template: &str, values: &[(&str, &str)]) -> String {
 //   itself finds *us* first and execs us again, forever. An exec chain keeps
 //   one pid, so meeting our own mark under our own pid means "you have been
 //   here": the search resumes after the candidate chosen last time. A genuine
-//   nested launch has another pid and searches from the top.
+//   nested launch has another pid and searches from the top. The mark is
+//   looked for before the shim skips itself: when the candidate chosen last
+//   time is another molf's shim (a molf run inside a molf terminal), that
+//   shim is the one reading the mark, and skipping itself first would pass
+//   its own name without ever clearing it.
 // - `MOLF_AGENT_RUN` already set means this CLI is being started by an agent
 //   that is itself running in this session (or by the loop above). Its events
 //   would be indistinguishable from the outer agent's, so it gets no hooks.
@@ -115,11 +119,11 @@ for dir in $PATH; do
   [ -n "$dir" ] || continue
   candidate=$dir/$name
   [ -f "$candidate" ] && [ -x "$candidate" ] || continue
-  [ "$candidate" -ef "$0" ] && continue
   if [ -n "$resume_after" ]; then
     [ "$candidate" -ef "$resume_after" ] && resume_after=
     continue
   fi
+  [ "$candidate" -ef "$0" ] && continue
   real=$candidate
   break
 done

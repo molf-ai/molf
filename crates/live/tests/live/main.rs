@@ -7,3 +7,4 @@ mod smoke;
 mod tearoff;
 mod tray;
 mod voice;
+mod wheel;

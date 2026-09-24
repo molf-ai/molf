@@ -1023,3 +1023,45 @@ fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &
     cx.run_until_parked();
     assert_eq!(dictation(cx), None);
 }
+
+/// V5: the pill sits in the terminal the text will go to, and a window that
+/// does not show that terminal says so in its top bar instead. Escape
+/// discards while the microphone is open, and so does the pill's cross.
+#[gpui::test]
+fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppContext) {
+    let settings = r#"{ "voice": { "record": ["sh", "-c", "exec sleep 100"] } }"#;
+    launch_with_settings(cx, Daemon::default(), Some(settings));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let window = shell.model().windows()[0].id;
+            shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
+        })
+    });
+    cx.run_until_parked();
+    let window = cx.windows()[0];
+    let recording = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).dictation().is_some());
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let shown = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        vcx.debug_bounds(selector).is_some()
+    };
+
+    vcx.simulate_keystrokes("alt-1 ctrl-q");
+    assert!(shown(&mut vcx, "Stop and paste here"), "the pill is in the target");
+    assert!(!shown(&mut vcx, "Stop recording and put the text into the terminal"), "and nowhere else");
+
+    vcx.simulate_keystrokes("alt-2");
+    assert!(!shown(&mut vcx, "Stop and paste here"));
+    assert!(shown(&mut vcx, "Stop recording and put the text into the terminal"), "the top bar says it instead");
+
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!recording(cx), "escape discards from any terminal");
+
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_keystrokes("alt-1 ctrl-q");
+    let cross = center(&mut vcx, "Discard the recording");
+    vcx.simulate_click(cross, Modifiers::default());
+    vcx.run_until_parked();
+    assert!(!recording(cx), "the cross discards");
+}

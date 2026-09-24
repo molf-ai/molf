@@ -1,5 +1,6 @@
 //! An agent's turn as the person sees it (sessions.md, "Агенты"; S8–S11):
-//! the first prompt names the session, the state follows the hooks, a
+//! the first prompt names the session, the name the agent then gives the
+//! conversation in the terminal title replaces it, the state follows the hooks, a
 //! request made out of sight reaches the desktop as one notification, and
 //! looking at the session marks it seen.
 //!
@@ -80,6 +81,14 @@ fn agent() {
         with_agent(&app, session).filter(|s| s.agent.as_ref().is_some_and(|a| a.seen))
     });
     assert_eq!(app.notifications().len(), 2, "looking notifies nobody");
+
+    // Claude Code names the conversation in the terminal title; before, its
+    // placeholder there named nothing (D106).
+    open(&gates, 3);
+    let named = live::named(role::LIST_ITEM, "Flaky tests in session.rs");
+    wait_until("the agent's name for the conversation in the list", SOON, || {
+        (!app.all(&named).is_empty()).then_some(())
+    });
 }
 
 fn with_agent(app: &App, session: SessionId) -> Option<SessionInfo> {

@@ -24,7 +24,8 @@ pub struct AgentTrack {
     watch: Option<Arc<Watch>>,
     /// Ended or superseded runs cannot reopen through a delayed hook.
     closed_runs: HashSet<String>,
-    /// The first prompt of a run names the session once (S4).
+    /// The first prompt of a run names the session once (S4), unless the
+    /// agent's own name for the conversation got there first (D106).
     named_this_run: bool,
 }
 
@@ -147,6 +148,21 @@ impl AgentTrack {
         Changed { shown: self.agent != before, name, watch }
     }
 
+    /// The CLI whose run is current: its hooks are what we listen to, so the
+    /// terminal title is its to set. `None` for an agent known only by its
+    /// process name.
+    pub fn running(&self) -> Option<Agent> {
+        self.run.as_ref()?;
+        Agent::from_name(&self.agent.as_ref()?.name)
+    }
+
+    /// The current run's agent named the conversation (D106). From here on
+    /// its first prompt names nothing: a resumed conversation keeps the name
+    /// it has.
+    pub fn titled(&mut self) {
+        self.named_this_run = true;
+    }
+
     /// The watch asked for by [`Changed::watch`], started. Kept only while
     /// its run is still the current one; otherwise dropping it stops it.
     pub fn adopt_watch(&mut self, run: &str, watch: Arc<Watch>) {
@@ -252,6 +268,27 @@ mod tests {
         assert!(track.apply(&event("7-a", Signal::Prompt { text: "second".into() }), true).name.is_none());
         track.apply(&event("8-b", Signal::Started), true);
         assert!(track.apply(&event("8-b", Signal::Prompt { text: "third".into() }), false).name.is_none());
+    }
+
+    #[test]
+    fn only_a_run_heard_through_its_hooks_is_running() {
+        let mut track = AgentTrack::default();
+        track.presence(Some(Agent::Claude));
+        assert_eq!(track.running(), None, "a process name is not a run");
+        track.apply(&event("7-a", Signal::Started), true);
+        assert_eq!(track.running(), Some(Agent::Claude));
+        track.apply(&event("7-a", Signal::Ended), true);
+        assert_eq!(track.running(), None);
+    }
+
+    #[test]
+    fn a_name_from_the_agent_keeps_the_prompt_from_naming_until_the_next_run() {
+        let mut track = AgentTrack::default();
+        track.apply(&event("7-a", Signal::Started), true);
+        track.titled();
+        assert!(track.apply(&event("7-a", Signal::Prompt { text: "first".into() }), true).name.is_none());
+        track.apply(&event("8-b", Signal::Started), true);
+        assert!(track.apply(&event("8-b", Signal::Prompt { text: "next".into() }), true).name.is_some());
     }
 
     #[test]

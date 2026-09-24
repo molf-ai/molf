@@ -294,6 +294,9 @@ commands! {
         SelectNext () in "SessionList", hidden => "cmd-sessions-select-next";
         SelectPrevious () in "SessionList", hidden => "cmd-sessions-select-previous";
         Show () in "SessionList", hidden => "cmd-sessions-show";
+        /// The `n`-th row of the list, counted from 1 in the list's own order
+        /// (S3), shown as a click on it would.
+        ShowNth (n: u64), hidden => "cmd-sessions-show-nth";
         Rename () in "SessionList", hidden => "cmd-sessions-rename";
         ResetName () in "SessionList", hidden => "cmd-sessions-reset-name";
         OpenInNewWindow () in "SessionList", hidden => "cmd-sessions-open-in-new-window";

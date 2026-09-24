@@ -455,12 +455,12 @@ mod paste_mouse_focus {
         deaf.press("x", 0);
         let screen = deaf.wait_text("x");
         assert!(screen.contains("ready>x"), "{screen}");
-        assert!(!deaf.seen.iter().any(|event| matches!(event, Event::Modes { .. })), "{:?}", deaf.seen);
+        assert!(!deaf.session.frame().mouse);
         deaf.session.kill();
 
         let mut listening = echo_back("\\033[?1000h\\033[?1006h");
         assert!(listening.session.mouse_reporting());
-        listening.wait_event(|event| *event == Event::Modes { mouse: true });
+        assert!(listening.session.frame().mouse, "the frame carries the mode the window acts on");
         listening.session.input_mouse(&click).unwrap();
         listening.session.input_mouse(&Mouse { kind: MouseKind::Release, ..click }).unwrap();
         let screen = listening.wait_text("3;2m");
@@ -469,12 +469,12 @@ mod paste_mouse_focus {
     }
 
     #[test]
-    fn leaving_the_mouse_mode_is_an_event_too() {
+    fn leaving_the_mouse_mode_shows_in_the_frame() {
         let mut probe = Probe::start("printf '\\033[?1002hon>'; sleep 0.3; printf '\\033[?1002loff>'; exec sleep 30");
+        probe.wait_text("on>");
+        assert!(probe.session.frame().mouse);
         probe.wait_text("off>");
-        probe.wait_event(|event| *event == Event::Modes { mouse: false });
-        let modes: Vec<&Event> = probe.seen.iter().filter(|event| matches!(event, Event::Modes { .. })).collect();
-        assert_eq!(modes, [&Event::Modes { mouse: true }, &Event::Modes { mouse: false }]);
+        assert!(!probe.session.frame().mouse);
         assert!(!probe.session.mouse_reporting());
         probe.session.kill();
     }

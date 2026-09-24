@@ -55,11 +55,6 @@ pub enum Event {
         title: String,
         body: String,
     },
-    /// The program turned mouse reporting on or off: from here on the mouse
-    /// belongs to it, or to the window again (T5, T19).
-    Modes {
-        mouse: bool,
-    },
     Exited(Exit),
 }
 
@@ -569,8 +564,8 @@ impl Session {
         self.shared.input.queued_bytes()
     }
 
-    /// True while the program has a mouse mode on. Changes arrive as
-    /// [`Event::Modes`].
+    /// True while the program has a mouse mode on. A window learns it from
+    /// the frame, [`Frame::mouse`].
     pub fn mouse_reporting(&self) -> bool {
         self.shared.term.lock().unwrap().mouse_reporting()
     }
@@ -1005,7 +1000,6 @@ const AFTER_EXIT: Duration = Duration::from_millis(200);
 
 fn read_until_exit(shared: &Shared, mut master: File, child: libc::pid_t, waker: &Waker, mut exited: WakeReader) {
     let mut buf = vec![0u8; 65536];
-    let mut mouse = false;
     let mut deadline: Option<Instant> = None;
     loop {
         let timeout = deadline.map(|at| at.saturating_duration_since(Instant::now()));
@@ -1032,20 +1026,10 @@ fn read_until_exit(shared: &Shared, mut master: File, child: libc::pid_t, waker:
         };
         // `MOLF_LOG=molf_session::pty=trace`; the head is built only then.
         tracing::trace!(target: "molf_session::pty", session = shared.id.0, bytes = n, head = ?String::from_utf8_lossy(&buf[..n.min(80)]), "read");
-        let mouse_now = {
-            let mut term = shared.term.lock().unwrap();
-            term.feed(&buf[..n]);
-            term.mouse_reporting()
-        };
+        shared.term.lock().unwrap().feed(&buf[..n]);
         shared.bytes.fetch_add(n as u64, Ordering::Relaxed);
         shared.last_output_ms.store(shared.started.elapsed().as_millis() as u64, Ordering::Relaxed);
         shared.deliver_reported();
-        // The engine has no callback for a mode change, so the one mode the
-        // window acts on is compared after every read.
-        if mouse_now != mouse {
-            shared.emit(Event::Modes { mouse: mouse_now });
-            mouse = mouse_now;
-        }
         shared.emit(Event::Output);
     }
     shared.input.close();

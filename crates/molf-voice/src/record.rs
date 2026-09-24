@@ -11,6 +11,10 @@
 use std::{
     io::Read,
     process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -26,6 +30,39 @@ pub struct Recorder {
     /// Taken at `stop`; `Option` only because `Drop` forbids moving out.
     audio: Option<JoinHandle<Vec<u8>>>,
     stderr: Option<JoinHandle<String>>,
+    level: Level,
+}
+
+/// How loud the microphone is right now, for a meter (V5): the RMS of the
+/// last stretch the recorder wrote, 0.0–1.0 of full scale.
+///
+/// Taken from the bytes already read rather than asked of the recorder: the
+/// contract is a pipe of PCM (V3), and any recorder that honours it gets a
+/// meter for nothing. An `f32` in an atomic, because the reader thread writes
+/// it on every read and the window reads it on every frame; a lock would make
+/// either wait for the other.
+#[derive(Clone, Default)]
+pub struct Level(Arc<AtomicU32>);
+
+impl Level {
+    pub fn get(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+
+    fn set(&self, value: f32) {
+        self.0.store(value.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// How much is read at a time, and so how often the level moves: 50 ms of
+/// audio. A bigger read would make the meter lag behind the voice.
+const CHUNK: usize = (crate::SAMPLE_RATE as usize / 20) * 2;
+
+/// The RMS of whole samples in `bytes`, 0.0–1.0.
+fn rms(bytes: &[u8]) -> f32 {
+    let samples = bytes.chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0);
+    let (sum, count) = samples.fold((0.0, 0usize), |(sum, count), sample| (sum + sample * sample, count + 1));
+    if count == 0 { 0.0 } else { (sum / count as f32).sqrt() }
 }
 
 /// How long a recorder gets to close its stream after SIGTERM before it is
@@ -47,6 +84,8 @@ impl Recorder {
             .map_err(|error| Error::RecorderStart(format!("{program}: {error}")))?;
         let mut stdout = child.stdout.take().expect("piped above");
         let mut stderr = child.stderr.take().expect("piped above");
+        let level = Level::default();
+        let meter = level.clone();
         let audio = thread::Builder::new()
             .name("molf-voice-audio".into())
             .spawn(move || {
@@ -54,7 +93,22 @@ impl Recorder {
                 // stops leaves the pipe full and the recorder blocked, and the
                 // length is refused at `stop` with a message, not by silence.
                 let mut bytes = Vec::new();
-                let _ = stdout.read_to_end(&mut bytes);
+                let mut chunk = [0u8; CHUNK];
+                loop {
+                    match stdout.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(read) => {
+                            // From the start of the sample the new bytes
+                            // complete: a read may split one in two.
+                            let from = bytes.len() & !1;
+                            bytes.extend_from_slice(&chunk[..read]);
+                            meter.set(rms(&bytes[from..]));
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
+                    }
+                }
+                meter.set(0.0);
                 bytes
             })
             .map_err(|error| Error::RecorderStart(error.to_string()))?;
@@ -66,7 +120,12 @@ impl Recorder {
                 text
             })
             .map_err(|error| Error::RecorderStart(error.to_string()))?;
-        Ok(Recorder { child, audio: Some(audio), stderr: Some(stderr) })
+        Ok(Recorder { child, audio: Some(audio), stderr: Some(stderr), level })
+    }
+
+    /// The meter, to be read while the recording goes on.
+    pub fn level(&self) -> Level {
+        self.level.clone()
     }
 
     /// Stop the recorder and take what it wrote. Blocks until the process has
@@ -92,6 +151,11 @@ impl Recorder {
     /// Stop and discard.
     pub fn abort(mut self) {
         self.terminate();
+        // The reader ends with the pipe; waiting for it leaves the meter at
+        // silence rather than at the last word.
+        if let Some(audio) = self.audio.take() {
+            let _ = audio.join();
+        }
     }
 
     /// SIGTERM, a grace period, then SIGKILL; always reaps the process.
@@ -178,6 +242,27 @@ mod tests {
     fn a_missing_program_and_an_empty_command_fail_at_start() {
         assert!(matches!(Recorder::start(&["/nonexistent/recorder".to_string()]), Err(Error::RecorderStart(_))));
         assert_eq!(Recorder::start(&[]).err(), Some(Error::RecorderStart("the command is empty".into())));
+    }
+
+    #[test]
+    fn the_level_follows_what_the_recorder_writes() {
+        assert_eq!(rms(&[]), 0.0);
+        // Full scale either way is 1.0; a square wave's RMS is its amplitude.
+        let loud: Vec<u8> = [i16::MAX, i16::MIN].iter().cycle().take(800).flat_map(|s| s.to_le_bytes()).collect();
+        assert!((rms(&loud) - 1.0).abs() < 1e-3);
+        // Half a sample at the end is not a sample.
+        assert_eq!(rms(&[0, 0, 0xff]), 0.0);
+
+        // Loud bytes, then the pipe held open: the meter shows them.
+        let recorder = Recorder::start(&sh("printf '\\377\\177\\000\\200%.0s' $(seq 400); exec sleep 100")).unwrap();
+        let level = recorder.level();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while level.get() < 0.5 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(level.get() > 0.9, "level {}", level.get());
+        recorder.abort();
+        assert_eq!(level.get(), 0.0, "a closed pipe reads as silence");
     }
 
     #[test]

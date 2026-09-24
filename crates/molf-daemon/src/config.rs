@@ -12,6 +12,7 @@ pub struct Config {
     pub scrollback: u32,
     pub shell_integration: bool,
     pub names_from_prompt: bool,
+    pub names_from_agent: bool,
     /// How long a daemon with nothing to keep alive lingers (DM3).
     pub idle_exit: Duration,
     /// Whether the tray's process runs (TR2).

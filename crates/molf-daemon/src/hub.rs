@@ -36,6 +36,7 @@ use crate::{
     cwd::ProcReading,
     entry::{Entry, Meta},
     launch::Launcher,
+    names,
     registry::{Outbox, Persist, Registry, Removed},
     seat::{Open, Pending},
     state::DaemonState,
@@ -238,7 +239,7 @@ impl Hub {
                     id,
                     Meta {
                         user_name: saved.user_name,
-                        prompt_name: saved.prompt_name,
+                        agent_name: saved.agent_name,
                         cwd: crate::cwd::CwdTrack::new(saved.cwd.into()),
                         cols: 80,
                         rows: 24,
@@ -332,7 +333,6 @@ impl Hub {
             // polled again until it speaks for itself (T14).
             meta.cwd.restart(cwd.clone());
             meta.agent.reset();
-            meta.mouse = false;
             meta.title.clear();
             (incarnation, meta.cols, meta.rows, meta.colors, meta.palette)
         };
@@ -493,30 +493,30 @@ impl Hub {
                 self.arm_proc_poll();
             }
             Event::Title(title) => {
-                entry.meta.lock().unwrap().title = title.clone();
-                // The title is never a name (S4): it goes out as Meta, and the
-                // list is not repainted for it.
+                let names_from_agent = self.config.read().unwrap().names_from_agent;
+                let renamed = {
+                    let mut meta = entry.meta.lock().unwrap();
+                    meta.title = title.clone();
+                    name_from_agent(&mut meta, names_from_agent)
+                };
+                // The title itself is never a name (S4): it goes out as Meta,
+                // and the list is not repainted for it. Only the name the
+                // current agent put into it is (D106).
                 self.registry.lock().unwrap().broadcast(Update::Meta(SessionMeta {
                     session: id,
                     incarnation,
                     title: Some(title),
                     ..Default::default()
                 }));
+                if renamed {
+                    self.changed(entry);
+                }
             }
             Event::Bell => {
                 self.registry.lock().unwrap().broadcast(Update::Meta(SessionMeta {
                     session: id,
                     incarnation,
                     bell: true,
-                    ..Default::default()
-                }));
-            }
-            Event::Modes { mouse } => {
-                entry.meta.lock().unwrap().mouse = mouse;
-                self.registry.lock().unwrap().broadcast(Update::Meta(SessionMeta {
-                    session: id,
-                    incarnation,
-                    mouse: Some(mouse),
                     ..Default::default()
                 }));
             }
@@ -531,11 +531,7 @@ impl Hub {
                 if registry.shutting_down {
                     return;
                 }
-                {
-                    let mut meta = entry.meta.lock().unwrap();
-                    meta.agent.exited();
-                    meta.mouse = false;
-                }
+                entry.meta.lock().unwrap().agent.exited();
                 if registry.remove(id) == Removed::Listed {
                     registry.broadcast(Update::SessionRemoved { session: id });
                     self.persist.save(registry);
@@ -644,7 +640,7 @@ impl Hub {
     /// One hook of an agent adapter, already translated into our terms.
     pub fn agent_event(self: &Arc<Self>, event: molf_agents::HookEvent) {
         let Ok(entry) = self.find(SessionId(event.session)) else { return };
-        let names_from_prompt = self.config().names_from_prompt;
+        let config = self.config();
         let changed = {
             let mut meta = entry.meta.lock().unwrap();
             // A hook of the process that was here before a restart must not
@@ -652,11 +648,16 @@ impl Hub {
             if entry.incarnation() != event.incarnation || !meta.lifecycle.is_running() {
                 return;
             }
-            let changed = meta.agent.apply(&event, names_from_prompt);
-            let renamed = changed.name.is_some() && changed.name != meta.prompt_name;
+            let changed = meta.agent.apply(&event, config.names_from_prompt);
+            let mut renamed = changed.name.is_some() && changed.name != meta.agent_name;
             if renamed {
-                meta.prompt_name = changed.name.clone();
+                meta.agent_name = changed.name.clone();
             }
+            // A title set before the run was heard of — a resumed
+            // conversation shows its name at once, before `SessionStart` is
+            // delivered — is looked at again now that there is a run it can
+            // belong to.
+            renamed |= name_from_agent(&mut meta, config.names_from_agent);
             (changed.shown || renamed, changed.watch)
         };
         let (shown, watch) = changed;
@@ -861,6 +862,24 @@ fn process_is_gone(pid: u32) -> bool {
         return false;
     }
     (unsafe { libc::kill(pid, 0) }) == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// The name the session's current agent put into the terminal title, taken
+/// onto the ladder (S4, D106). Returns whether the name changed. Called for
+/// every title, and Claude Code redraws its glyph about once a second while
+/// it works: the same name again is no news.
+fn name_from_agent(meta: &mut Meta, enabled: bool) -> bool {
+    if !enabled {
+        return false;
+    }
+    let Some(agent) = meta.agent.running() else { return false };
+    let Some(name) = agent.name_from_title(&meta.title).and_then(names::from_title) else { return false };
+    meta.agent.titled();
+    if meta.agent_name.as_ref() == Some(&name) {
+        return false;
+    }
+    meta.agent_name = Some(name);
+    true
 }
 
 #[cfg(test)]

@@ -84,6 +84,13 @@ pub struct Entry {
     pub dirty: AtomicBool,
     /// Output since the daemon last looked at the foreground process.
     pub activity: AtomicBool,
+    /// Output since the compressor last looked: the history may have grown
+    /// (DM11). Whether it did, the engine's activity token says.
+    pub history_touched: AtomicBool,
+    /// The history was read back — scrolled, searched, copied, reflowed —
+    /// since the compressor last looked. The token does not always say so:
+    /// a read that moves no viewport restores pages without moving it.
+    pub history_read: AtomicBool,
     /// Held from clearing `dirty` to publishing. The pump thread renders, and
     /// so does a connection that must answer with the newest picture (a
     /// scroll, a search, an attach); without a turn each, the one that took
@@ -105,6 +112,8 @@ impl Entry {
             live: Mutex::new(None),
             dirty: AtomicBool::new(false),
             activity: AtomicBool::new(false),
+            history_touched: AtomicBool::new(false),
+            history_read: AtomicBool::new(false),
             render: Mutex::new(None),
             published: Mutex::new(Published::default()),
             watchers: Mutex::new(Vec::new()),

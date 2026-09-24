@@ -406,6 +406,8 @@ impl Connection {
             }
             Call::Resize { session, cols, rows } => ok(self.interactive(session).map(|attachment| {
                 hub.resize(&attachment.entry, cols, rows);
+                // A reflow reads every page back.
+                hub.read_history(&attachment.entry);
                 // The geometry moved, so whatever the client holds cannot be
                 // patched. Forgetting it turns the next update into a full one.
                 attachment.tracker.reset();
@@ -431,6 +433,7 @@ impl Connection {
                     if let Some(live) = attachment.entry.live() {
                         live.scroll(scroll);
                     }
+                    hub.read_history(&attachment.entry);
                     attachment.entry.dirty.store(true, Ordering::Release);
                     // Rendered right here rather than on the next frame: this
                     // is the one call a person makes with their hand on a wheel.
@@ -445,6 +448,7 @@ impl Connection {
                             .live()
                             .and_then(|live| live.search(&query, convert::direction(direction)))
                             .map(|m| SearchMatch { row: m.row, col: m.col, len: m.len });
+                        hub.read_history(&entry);
                         // The engine has moved the viewport to the match, and
                         // the match is in that viewport's rows: the picture of
                         // it goes into the queue ahead of the answer, or the
@@ -474,7 +478,10 @@ impl Connection {
                         // the person selected, copying would copy other text,
                         // and an eviction cannot slip in between (T6).
                         Some(live) => match live.read_text_at(history_revision, start, end) {
-                            Ok(text) => CallResult::Text { text },
+                            Ok(text) => {
+                                hub.read_history(&entry);
+                                CallResult::Text { text }
+                            }
                             Err(_) => CallResult::Error(CallError::mismatch(
                                 ErrorCode::Stale,
                                 history_revision,

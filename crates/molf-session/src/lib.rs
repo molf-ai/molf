@@ -33,7 +33,9 @@ use std::{
 
 mod input;
 
-pub use ghostty_vt::{Cells, CursorShape, Direction, Frame, Pos, Rgb, Scroll, Scrollbar, SearchMatch, Span, attrs};
+pub use ghostty_vt::{
+    Cells, Compression, CursorShape, Direction, Frame, Pos, Rgb, Scroll, Scrollbar, SearchMatch, Span, attrs,
+};
 use ghostty_vt::{Hooks, KeyEvent, NOMINAL_CELL_PIXELS, Renderer, SearchAnchor, Term};
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
 use input::{InputQueue, write_queued};
@@ -679,6 +681,19 @@ impl Session {
     /// knows who is watching.
     pub fn scroll(&self, scroll: Scroll) {
         self.shared.term.lock().unwrap().scroll(scroll);
+    }
+
+    /// Changes when the history grew or a compressed page was read back:
+    /// what restarts the wait before compressing (DM11).
+    pub fn compression_activity(&self) -> u64 {
+        self.shared.term.lock().unwrap().compression_activity()
+    }
+
+    /// One bounded step of compressing the history off screen. Holds the
+    /// terminal for one page — about 130 µs — so output and input wait at
+    /// most that long behind it.
+    pub fn compress_step(&self) -> Compression {
+        self.shared.term.lock().unwrap().compress_step()
     }
 
     pub fn scrollbar(&self) -> Scrollbar {

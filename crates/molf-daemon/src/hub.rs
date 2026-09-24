@@ -721,15 +721,29 @@ impl Hub {
     // ------------------------------------------------------------ the pump
 
     pub fn request_pump(&self) {
-        *self.pump_flag.lock().unwrap() = true;
-        self.pump_signal.notify_one();
+        // Every chunk of output lands here; a pump already asked needs no
+        // second wake-up call.
+        let mut flag = self.pump_flag.lock().unwrap();
+        if !*flag {
+            *flag = true;
+            self.pump_signal.notify_one();
+        }
     }
 
-    /// Blocks until some session has something new to show.
-    pub fn wait_for_pump(&self) {
+    /// Blocks until some session has something new to show, or until
+    /// `due`, when a picture held back by its pace is.
+    pub fn wait_for_pump(&self, due: Option<Instant>) {
         let mut flag = self.pump_flag.lock().unwrap();
         while !*flag {
-            flag = self.pump_signal.wait(flag).unwrap();
+            match due {
+                None => flag = self.pump_signal.wait(flag).unwrap(),
+                Some(due) => {
+                    let Some(left) = due.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else {
+                        break;
+                    };
+                    flag = self.pump_signal.wait_timeout(flag, left).unwrap().0;
+                }
+            }
         }
         *flag = false;
     }

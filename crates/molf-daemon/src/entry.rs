@@ -7,6 +7,7 @@ use std::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
+    time::Instant,
 };
 
 use molf_platform::wake::Waker;
@@ -88,8 +89,9 @@ pub struct Entry {
     /// scroll, a search, an attach); without a turn each, the one that took
     /// the older snapshot could publish last and leave it current with
     /// `dirty` already cleared — a screen that stays stale until the next
-    /// byte of output.
-    render: Mutex<()>,
+    /// byte of output. Holds when the last picture was published, which is
+    /// what paces this session (see `pump::FRAME`).
+    render: Mutex<Option<Instant>>,
     published: Mutex<Published>,
     watchers: Mutex<Vec<Watcher>>,
 }
@@ -103,7 +105,7 @@ impl Entry {
             live: Mutex::new(None),
             dirty: AtomicBool::new(false),
             activity: AtomicBool::new(false),
-            render: Mutex::new(()),
+            render: Mutex::new(None),
             published: Mutex::new(Published::default()),
             watchers: Mutex::new(Vec::new()),
         })
@@ -154,7 +156,26 @@ impl Entry {
     /// A session nobody watches is not rendered at all: `dirty` stays set,
     /// and whoever attaches renders it then. Nobody else reads the picture.
     pub fn render(&self) {
-        let _turn = self.render.lock().unwrap();
+        let mut turn = self.render.lock().unwrap();
+        self.render_in_turn(&mut turn);
+    }
+
+    /// As `render`, but no sooner than one frame after this session's last
+    /// picture: the pump's pace. Returns when to come back for a picture
+    /// held back.
+    pub fn render_paced(&self, now: Instant) -> Option<Instant> {
+        let mut turn = self.render.lock().unwrap();
+        if let Some(due) = turn.map(|last| last + crate::pump::FRAME).filter(|&due| due > now)
+            && self.dirty.load(Ordering::Acquire)
+            && self.has_watchers()
+        {
+            return Some(due);
+        }
+        self.render_in_turn(&mut turn);
+        None
+    }
+
+    fn render_in_turn(&self, last: &mut Option<Instant>) {
         if !self.has_watchers() || !self.dirty.swap(false, Ordering::AcqRel) {
             return;
         }
@@ -170,6 +191,7 @@ impl Entry {
             screen.share_rows_with(&published.screen);
             *published = Published { generation: published.generation + 1, incarnation, screen: Arc::new(screen) };
         }
+        *last = Some(Instant::now());
         self.wake_watchers();
     }
 

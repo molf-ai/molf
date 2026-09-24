@@ -108,9 +108,10 @@ impl From<std::io::Error> for ProtocolError {
 #[derive(Debug)]
 pub enum Recv<T> {
     Message(T),
-    /// Nothing complete arrived before the read timed out. Not an error: it
-    /// is how a single-threaded connection loop gets its tick without a
-    /// second thread and without a lock over the socket.
+    /// Nothing complete is there yet (`try_recv`), or nothing arrived before
+    /// the read timed out. Not an error: it is how a single-threaded
+    /// connection loop hands the waiting back to `poll` without a second
+    /// thread and without a lock over the socket.
     Idle,
 }
 
@@ -178,6 +179,23 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
 
     pub fn get_mut(&mut self) -> &mut S {
         self.socket.get_mut()
+    }
+}
+
+impl Framed<std::os::unix::net::UnixStream> {
+    /// The next message the socket already holds, or `Idle` at once.
+    ///
+    /// What a connection loop drains with after `poll` said "readable". Not
+    /// a short read timeout: the kernel counts `SO_RCVTIMEO` in jiffies, so
+    /// a timeout of 1 ms — or of 1 µs — blocks for one to three, and a
+    /// screen or a keystroke that is ready meanwhile waits for it (measured
+    /// in research/perf: a third of every echo went there). The socket is
+    /// non-blocking only for the read; writes block as before.
+    pub fn try_recv<T: DeserializeOwned>(&mut self) -> Result<Recv<T>, ProtocolError> {
+        self.socket.get_ref().set_nonblocking(true)?;
+        let received = self.recv();
+        self.socket.get_ref().set_nonblocking(false)?;
+        received
     }
 }
 

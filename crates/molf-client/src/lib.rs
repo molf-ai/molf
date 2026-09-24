@@ -69,9 +69,8 @@ impl Drop for Client {
 impl Client {
     /// Takes over a connection whose handshake is done, and starts its thread.
     pub fn start(mut framed: Framed<UnixStream>, hello: ServerHello, sink: Sink) -> Result<Arc<Self>, ProtocolError> {
-        // Short, so that draining what the socket has buffered ends with a
-        // quick "nothing more" rather than a block; the waiting is `poll`'s.
-        framed.get_mut().set_read_timeout(Some(Duration::from_millis(1)))?;
+        // The waiting is `poll`'s; reads only take what is there (try_recv).
+        framed.get_mut().set_read_timeout(None)?;
         let fd = framed.get_mut().as_raw_fd();
         let (waker, mut wake_reader) = wake::pair()?;
         let waker = Arc::new(waker);
@@ -209,7 +208,7 @@ impl Thread {
                 }
             }
             loop {
-                match framed.recv::<ServerMessage>() {
+                match framed.try_recv::<ServerMessage>() {
                     Ok(Recv::Message(ServerMessage::Reply(reply))) => {
                         // A caller that gave up is normal, so a missing slot
                         // is not an error.

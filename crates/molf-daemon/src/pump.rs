@@ -7,28 +7,34 @@
 //! nothing and wakes nobody (A8). A session nobody watches is not computed
 //! either ([`Entry::render`](crate::entry::Entry::render)).
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use crate::hub::Hub;
 
-/// One frame at sixty hertz. Producing pictures faster than a client can draw
-/// them is paying for pictures nobody sees. This is the only pace a screen
-/// has on its way to a window: the window asks for no interval of its own,
-/// since a second throttle behind this one adds up to a frame of latency and
-/// saves nothing (PR10).
+/// One frame at sixty hertz, per session. Producing pictures faster than a
+/// client can draw them is paying for pictures nobody sees. This is the only
+/// pace a screen has on its way to a window: the window asks for no interval
+/// of its own, since a second throttle behind this one adds up to a frame of
+/// latency and saves nothing (PR10).
+///
+/// Per session, not one beat for the daemon: with a single beat, an agent
+/// printing in one tab held the echo of typing in another for up to a frame
+/// — p50 8 ms, p95 16 ms against 0.4 and 0.6 ms without it (research/perf).
 pub const FRAME: Duration = Duration::from_millis(16);
 
 pub fn run(hub: Arc<Hub>) {
+    let mut due = None;
     loop {
-        hub.wait_for_pump();
-        pump_once(&hub);
-        std::thread::sleep(FRAME);
+        hub.wait_for_pump(due);
+        due = pump_once(&hub, Instant::now());
     }
 }
 
-/// One pass over the sessions that changed.
-pub fn pump_once(hub: &Hub) {
-    for entry in hub.entries() {
-        entry.render();
-    }
+/// One pass over the sessions that changed. Returns when the earliest one
+/// held back by its pace is due.
+pub fn pump_once(hub: &Hub, now: Instant) -> Option<Instant> {
+    hub.entries().iter().filter_map(|entry| entry.render_paced(now)).min()
 }

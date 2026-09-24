@@ -15,16 +15,24 @@
 //! repository's directory, which the config directory's watch never hears
 //! about. So every directory a file's links lead through is watched too, and
 //! looked for again on every event: the link may be made after the start.
+//!
+//! The quiet period is kept by a thread of our own that blocks until an event
+//! comes. `notify-debouncer-full` was here before and ticked every quarter of
+//! its timeout whether anything happened or not: forty wake-ups a second in
+//! an idle daemon and an idle window (research/perf). Its merging of events
+//! per path bought nothing, since an event here means only "look".
 
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{
+        Arc, Mutex,
+        mpsc::{RecvTimeoutError, channel},
+    },
+    time::{Duration, Instant},
 };
 
-use notify::RecursiveMode;
-use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
+use notify::{RecursiveMode, Watcher};
 
 use molf_platform::atomic::link_chain;
 
@@ -34,11 +42,15 @@ use crate::file::{Content, Revision};
 /// this is how long the directory has to stay quiet before the files are read.
 pub const DEBOUNCE: Duration = Duration::from_millis(100);
 
-type Debounced = Debouncer<notify::RecommendedWatcher, RecommendedCache>;
+/// A directory that never stays quiet — a busy dotfiles checkout the files
+/// link into — is still looked at this often.
+const LONGEST_WAIT: Duration = Duration::from_secs(1);
+
+type Watched = notify::RecommendedWatcher;
 
 /// Keeps the watch alive; dropping it stops the watch.
 pub struct Watch {
-    _debouncer: Arc<Mutex<Option<Debounced>>>,
+    _watcher: Arc<Mutex<Option<Watched>>>,
 }
 
 impl Watch {
@@ -71,33 +83,52 @@ impl Watch {
             }
         }
 
-        let slot: Arc<Mutex<Option<Debounced>>> = Arc::new(Mutex::new(None));
+        let slot: Arc<Mutex<Option<Watched>>> = Arc::new(Mutex::new(None));
         let state = Arc::new(Mutex::new(Files { files, watched: directories.clone(), on_change }));
         // Held until the first comparison is done: an event that arrives
         // meanwhile waits for it rather than racing it.
         let mut first = state.lock().unwrap();
 
-        let weak_slot = Arc::downgrade(&slot);
-        let watched_state = state.clone();
+        let (events, heard) = channel::<()>();
         // An error from the backend (a queue overflow, say) means events were
         // lost, which is one more reason to look — so the result is ignored
         // and the files are compared either way.
-        let mut debouncer = new_debouncer(debounce, None, move |_: DebounceEventResult| {
-            // Weak: the debouncer owns this closure, and a strong reference
-            // back to it would keep it alive after the `Watch` is dropped.
-            let Some(slot) = weak_slot.upgrade() else {
-                return;
-            };
-            watched_state.lock().unwrap().look(&slot);
+        let mut watcher = notify::recommended_watcher(move |_: notify::Result<notify::Event>| {
+            let _ = events.send(());
         })?;
+        let weak_slot = Arc::downgrade(&slot);
+        let watched_state = state.clone();
+        // Ends when the watcher is dropped with the `Watch`: its handler holds
+        // the only sender. Weak: a strong reference back to the slot would
+        // keep the watcher alive after the `Watch` is dropped.
+        std::thread::Builder::new()
+            .name("settings-watch".into())
+            .spawn(move || {
+                while heard.recv().is_ok() {
+                    let since = Instant::now();
+                    loop {
+                        let left = LONGEST_WAIT.saturating_sub(since.elapsed()).min(debounce);
+                        match heard.recv_timeout(left) {
+                            Ok(()) if !left.is_zero() => continue,
+                            Ok(()) | Err(RecvTimeoutError::Timeout) => break,
+                            Err(RecvTimeoutError::Disconnected) => return,
+                        }
+                    }
+                    let Some(slot) = weak_slot.upgrade() else {
+                        return;
+                    };
+                    watched_state.lock().unwrap().look(&slot);
+                }
+            })
+            .map_err(notify::Error::io)?;
         for directory in &directories {
-            debouncer.watch(directory, RecursiveMode::NonRecursive)?;
+            watcher.watch(directory, RecursiveMode::NonRecursive)?;
         }
-        *slot.lock().unwrap() = Some(debouncer);
+        *slot.lock().unwrap() = Some(watcher);
 
         first.look(&slot);
         drop(first);
-        Ok(Watch { _debouncer: slot })
+        Ok(Watch { _watcher: slot })
     }
 }
 
@@ -109,7 +140,7 @@ struct Files<K, F> {
 }
 
 impl<K: Copy, F: FnMut(K, Content)> Files<K, F> {
-    fn look(&mut self, debouncer: &Mutex<Option<Debounced>>) {
+    fn look(&mut self, watcher: &Mutex<Option<Watched>>) {
         let Files { files, watched, on_change } = self;
 
         for (_, path, _) in files.iter() {
@@ -118,15 +149,15 @@ impl<K: Copy, F: FnMut(K, Content)> Files<K, F> {
                 if watched.contains(&directory) {
                     continue;
                 }
-                let mut debouncer = debouncer.lock().unwrap();
-                let Some(debouncer) = debouncer.as_mut() else {
+                let mut watcher = watcher.lock().unwrap();
+                let Some(watcher) = watcher.as_mut() else {
                     return;
                 };
                 // A link into a directory that does not exist yet is tried
                 // again on the next event. A link that is moved elsewhere
                 // leaves its old directory watched: one more directory to
                 // hear from costs a re-read that finds nothing new.
-                if debouncer.watch(&directory, RecursiveMode::NonRecursive).is_ok() {
+                if watcher.watch(&directory, RecursiveMode::NonRecursive).is_ok() {
                     watched.push(directory);
                 }
             }

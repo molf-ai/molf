@@ -13,7 +13,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex, RwLock, Weak,
+        Arc, Mutex, RwLock, Weak,
         atomic::{AtomicBool, Ordering},
         mpsc::Sender,
     },
@@ -39,6 +39,7 @@ use crate::{
     names,
     registry::{Outbox, Persist, Registry, Removed},
     seat::{Open, Pending},
+    signal::Signal,
     state::DaemonState,
     tray::Tray,
 };
@@ -74,8 +75,8 @@ pub struct Hub {
     registry: Mutex<Registry>,
     persist: Persist,
     config: RwLock<Config>,
-    pump_flag: Mutex<bool>,
-    pump_signal: Condvar,
+    pump: Signal,
+    compress: Signal,
     /// Whether a look at the foreground processes is already scheduled.
     proc_poll_armed: AtomicBool,
     /// Tells whoever owns the daemon that it is time to go.
@@ -128,8 +129,8 @@ impl Hub {
                 registry: Mutex::new(Registry::new(problem)),
                 persist: Persist::new(writer),
                 config: RwLock::new(config),
-                pump_flag: Mutex::new(false),
-                pump_signal: Condvar::new(),
+                pump: Signal::default(),
+                compress: Signal::default(),
                 proc_poll_armed: AtomicBool::new(false),
                 leaving,
                 tray,
@@ -490,6 +491,7 @@ impl Hub {
                 entry.dirty.store(true, Ordering::Release);
                 entry.activity.store(true, Ordering::Release);
                 self.request_pump();
+                self.touch_history(entry);
                 self.arm_proc_poll();
             }
             Event::Title(title) => {
@@ -721,17 +723,33 @@ impl Hub {
     // ------------------------------------------------------------ the pump
 
     pub fn request_pump(&self) {
-        *self.pump_flag.lock().unwrap() = true;
-        self.pump_signal.notify_one();
+        self.pump.raise();
     }
 
-    /// Blocks until some session has something new to show.
-    pub fn wait_for_pump(&self) {
-        let mut flag = self.pump_flag.lock().unwrap();
-        while !*flag {
-            flag = self.pump_signal.wait(flag).unwrap();
+    /// Blocks until some session has something new to show, or until
+    /// `due`, when a picture held back by its pace is.
+    pub fn wait_for_pump(&self, due: Option<Instant>) {
+        self.pump.wait(due);
+    }
+
+    /// The session printed: its history may have grown, worth compressing
+    /// once it holds still (DM11). Cheap on the output path: one atomic, and
+    /// the compressor is woken only if it did not already know.
+    pub fn touch_history(&self, entry: &Entry) {
+        if !entry.history_touched.swap(true, Ordering::AcqRel) {
+            self.compress.raise();
         }
-        *flag = false;
+    }
+
+    /// Pages of this session's history were read back: compress them again
+    /// once it holds still, whatever the engine's token says.
+    pub fn read_history(&self, entry: &Entry) {
+        entry.history_read.store(true, Ordering::Release);
+        self.compress.raise();
+    }
+
+    pub fn wait_for_compress(&self, due: Option<Instant>) {
+        self.compress.wait(due);
     }
 
     // ------------------------------------------------------------ the end

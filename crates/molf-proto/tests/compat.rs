@@ -58,18 +58,37 @@ fn a_call_from_a_newer_peer_decodes_as_unknown_and_keeps_its_id() {
 }
 
 #[test]
-fn a_message_kind_from_a_newer_peer_is_ignored_rather_than_fatal() {
+fn a_message_kind_from_a_newer_client_is_ignored_rather_than_fatal() {
     let text = json!({"t": "telepathy", "thought": "hello"});
     for encoding in BOTH {
         let bytes = encoding.encode(&text).unwrap();
         assert!(matches!(encoding.decode::<ClientMessage>(&bytes).unwrap(), ClientMessage::Unknown));
-        assert!(matches!(encoding.decode::<ServerMessage>(&bytes).unwrap(), ServerMessage::Unknown));
     }
-    let update = json!({"t": "update", "update": "weather", "rain": true});
+}
+
+/// The daemon's envelopes have no `Unknown` (D99, D113): the window is the
+/// same build, and a kind it does not know is a broken peer, not a newer one.
+#[test]
+fn a_server_message_of_an_unknown_kind_is_an_error() {
+    let update = json!({"t": "update", "body": {"update": "weather", "body": {"rain": true}}});
+    let telepathy = json!({"t": "telepathy", "body": {"thought": "hello"}});
     for encoding in BOTH {
-        let bytes = encoding.encode(&update).unwrap();
-        assert!(matches!(encoding.decode::<ServerMessage>(&bytes).unwrap(), ServerMessage::Update(Update::Unknown)));
+        for text in [&update, &telepathy] {
+            let bytes = encoding.encode(text).unwrap();
+            assert!(encoding.decode::<ServerMessage>(&bytes).is_err());
+        }
     }
+}
+
+/// The body of a server message is read in place, not buffered first:
+/// the kind comes before the body (D113).
+#[test]
+fn a_server_message_puts_its_kind_before_its_body() {
+    let message = ServerMessage::Update(Update::SessionRemoved { session: SessionId(3) });
+    assert_eq!(
+        serde_json::to_string(&message).unwrap(),
+        r#"{"t":"update","body":{"update":"session_removed","body":{"session":3}}}"#
+    );
 }
 
 /// PR6: `Unknown` is for kinds nobody has heard of. A known call with a body
@@ -85,10 +104,10 @@ fn a_known_call_with_a_malformed_body_is_an_error_not_unknown() {
 
 #[test]
 fn an_unknown_field_is_ignored_and_a_missing_one_is_an_error() {
-    let hello = json!({
-        "t": "hello", "daemon_version": "0.1.0", "run": "r1", "uptime_secs": 3,
+    let hello = json!({"t": "hello", "body": {
+        "daemon_version": "0.1.0", "run": "r1", "uptime_secs": 3,
         "capabilities": ["screen.scroll"], "from_the_future": {"x": 1}
-    });
+    }});
     for encoding in BOTH {
         let bytes = encoding.encode(&hello).unwrap();
         let ServerMessage::Hello(hello) = encoding.decode::<ServerMessage>(&bytes).unwrap() else { panic!() };
@@ -97,7 +116,7 @@ fn an_unknown_field_is_ignored_and_a_missing_one_is_an_error() {
     // No defaults stand in for what the other side always sends: window and
     // daemon are one build, and a field that is absent means a peer of some
     // other build, which must fail loudly rather than read as zero.
-    let without_run = json!({"t": "hello", "daemon_version": "0.1.0", "uptime_secs": 3, "capabilities": []});
+    let without_run = json!({"t": "hello", "body": {"daemon_version": "0.1.0", "uptime_secs": 3, "capabilities": []}});
     for encoding in BOTH {
         let bytes = encoding.encode(&without_run).unwrap();
         assert!(encoding.decode::<ServerMessage>(&bytes).is_err());
@@ -154,7 +173,7 @@ fn daemon_problems_round_trip_and_a_future_kind_reads_as_unknown() {
         };
         assert_eq!(&back, problems);
     }
-    let future = json!({"t": "update", "update": "problems", "problems": [{"kind": "disk_on_fire", "how": "badly"}]});
+    let future = json!({"t": "update", "body": {"update": "problems", "body": {"problems": [{"kind": "disk_on_fire", "how": "badly"}]}}});
     for encoding in BOTH {
         let bytes = encoding.encode(&future).unwrap();
         let ServerMessage::Update(Update::Problems { problems }) = encoding.decode(&bytes).unwrap() else { panic!() };

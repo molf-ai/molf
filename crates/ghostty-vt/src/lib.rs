@@ -90,6 +90,8 @@ unsafe extern "C" {
         cell_height_px: u32,
     ) -> Result_;
     fn ghostty_free(allocator: *const c_void, ptr: *mut u8, len: usize);
+    fn ghostty_terminal_compression_activity(terminal: Terminal, out: *mut u64) -> Result_;
+    fn ghostty_terminal_compress(terminal: Terminal, mode: c_int, out: *mut c_int) -> Result_;
 }
 
 /// The size of a cell in pixels, as far as a program can ask (XTWINOPS,
@@ -149,6 +151,22 @@ union ScrollValue {
 struct ScrollViewport {
     tag: c_int,
     value: ScrollValue,
+}
+
+const COMPRESS_INCREMENTAL: c_int = 0;
+const COMPRESSION_UNSUPPORTED: c_int = 0;
+const COMPRESSION_PENDING: c_int = 1;
+const COMPRESSION_COMPLETE: c_int = 2;
+
+/// Where compressing the history stands after a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compression {
+    /// More pages are waiting: another step, while the terminal stays idle.
+    Pending,
+    /// Nothing more to do until the activity token changes.
+    Complete,
+    /// This platform has no compressed pages (only 64-bit Linux and macOS).
+    Unsupported,
 }
 
 const SCROLL_TOP: c_int = 0;
@@ -331,6 +349,32 @@ impl Term {
         let rc = unsafe { ghostty_terminal_resize(self.raw, cols, rows, width, height) };
         assert_eq!(rc, SUCCESS, "ghostty_terminal_resize");
         self.history.invalidate(self.raw);
+    }
+
+    /// Changes whenever something that compression cares about changes:
+    /// history grew, or a compressed page was read back. Opaque; only
+    /// equality means anything.
+    pub fn compression_activity(&self) -> u64 {
+        let mut activity = 0u64;
+        let rc = unsafe { ghostty_terminal_compression_activity(self.raw, &mut activity) };
+        assert_eq!(rc, SUCCESS, "ghostty_terminal_compression_activity");
+        activity
+    }
+
+    /// One bounded step of compressing history that is off screen: LZ4 per
+    /// page, the physical memory handed back to the kernel. The engine keeps
+    /// no timer of its own; whoever holds the terminal calls this when it has
+    /// been idle. Reading a compressed page — scrolling to it, a search, a
+    /// resize — brings it back transparently (DM11).
+    pub fn compress_step(&mut self) -> Compression {
+        let mut result = COMPRESSION_UNSUPPORTED;
+        let rc = unsafe { ghostty_terminal_compress(self.raw, COMPRESS_INCREMENTAL, &mut result) };
+        assert_eq!(rc, SUCCESS, "ghostty_terminal_compress");
+        match result {
+            COMPRESSION_PENDING => Compression::Pending,
+            COMPRESSION_COMPLETE => Compression::Complete,
+            _ => Compression::Unsupported,
+        }
     }
 
     /// Moves the viewport. Cheap: it is an offset, not a copy.

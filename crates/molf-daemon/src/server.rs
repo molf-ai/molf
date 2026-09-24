@@ -36,10 +36,6 @@ use crate::{
     registry::Outbox,
 };
 
-/// While draining what the socket has buffered, a read waits at most this
-/// long for the rest of a frame before the loop goes back to `poll`.
-const READ_SLICE: Duration = Duration::from_millis(1);
-
 /// How long a new connection may take to finish its handshake. It is counted
 /// as a client from the moment it is accepted (see `serve`), and a client
 /// keeps the daemon from leaving when idle: a stray connection that never
@@ -215,7 +211,8 @@ impl Connection {
     ) -> Result<(), ProtocolError> {
         stream.set_read_timeout(Some(HANDSHAKE_WAIT))?;
         let mut framed = handshake(stream)?;
-        framed.get_mut().set_read_timeout(Some(READ_SLICE))?;
+        // The waiting is `poll`'s; reads only take what is there (try_recv).
+        framed.get_mut().set_read_timeout(None)?;
         let fd = framed.get_mut().as_raw_fd();
         let waker = self.outbox.waker();
 
@@ -228,7 +225,7 @@ impl Connection {
         loop {
             // Everything the socket has for us.
             loop {
-                match framed.recv::<ClientMessage>() {
+                match framed.try_recv::<ClientMessage>() {
                     Ok(Recv::Message(message)) => self.handle(message),
                     Ok(Recv::Idle) => break,
                     // A frame that does not decode is refused, and the
@@ -346,14 +343,17 @@ impl Connection {
         };
         match outcome {
             Ok(()) => {
-                // A key press takes the view back to the bottom (DM12); the
-                // picture changed although the program printed nothing.
-                entry.dirty.store(true, Ordering::Release);
-                // Only then is it worth a frame of its own. A pass started
-                // now would find the echo not yet printed, and the pump's
-                // frame pause after it would hold the echo back: measured,
-                // 18 ms from keystroke to screen instead of 2.
+                // A key press takes a scrolled view back to the bottom
+                // (DM12): the picture changed although the program printed
+                // nothing, and only then is it worth a frame of its own. At
+                // the bottom the echo marks the session itself. Marked here
+                // regardless, a pass another session's output starts now
+                // would draw it with the echo not yet printed, and the pace
+                // after that picture would hold the echo back a frame:
+                // measured, 18 ms from keystroke to screen instead of 2 (D94),
+                // and a p99 of 16 ms beside a busy session (research/perf).
                 if !entry.published().screen.scrollback.at_bottom() {
+                    entry.dirty.store(true, Ordering::Release);
                     self.hub.request_pump();
                 }
             }
@@ -406,6 +406,8 @@ impl Connection {
             }
             Call::Resize { session, cols, rows } => ok(self.interactive(session).map(|attachment| {
                 hub.resize(&attachment.entry, cols, rows);
+                // A reflow reads every page back.
+                hub.read_history(&attachment.entry);
                 // The geometry moved, so whatever the client holds cannot be
                 // patched. Forgetting it turns the next update into a full one.
                 attachment.tracker.reset();
@@ -431,6 +433,7 @@ impl Connection {
                     if let Some(live) = attachment.entry.live() {
                         live.scroll(scroll);
                     }
+                    hub.read_history(&attachment.entry);
                     attachment.entry.dirty.store(true, Ordering::Release);
                     // Rendered right here rather than on the next frame: this
                     // is the one call a person makes with their hand on a wheel.
@@ -445,6 +448,7 @@ impl Connection {
                             .live()
                             .and_then(|live| live.search(&query, convert::direction(direction)))
                             .map(|m| SearchMatch { row: m.row, col: m.col, len: m.len });
+                        hub.read_history(&entry);
                         // The engine has moved the viewport to the match, and
                         // the match is in that viewport's rows: the picture of
                         // it goes into the queue ahead of the answer, or the
@@ -474,7 +478,10 @@ impl Connection {
                         // the person selected, copying would copy other text,
                         // and an eviction cannot slip in between (T6).
                         Some(live) => match live.read_text_at(history_revision, start, end) {
-                            Ok(text) => CallResult::Text { text },
+                            Ok(text) => {
+                                hub.read_history(&entry);
+                                CallResult::Text { text }
+                            }
                             Err(_) => CallResult::Error(CallError::mismatch(
                                 ErrorCode::Stale,
                                 history_revision,

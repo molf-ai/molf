@@ -111,6 +111,10 @@ mod layout {
             ("GhosttyTerminalData", "COLOR_PALETTE_DEFAULT", DATA_COLOR_PALETTE_DEFAULT),
             ("GhosttyTerminalData", "MODE", DATA_MODE),
             ("GhosttyTerminalData", "CURSOR_AT_PROMPT", DATA_CURSOR_AT_PROMPT),
+            ("GhosttyTerminalCompressionMode", "INCREMENTAL", COMPRESS_INCREMENTAL),
+            ("GhosttyTerminalCompressionResult", "UNSUPPORTED", COMPRESSION_UNSUPPORTED),
+            ("GhosttyTerminalCompressionResult", "PENDING", COMPRESSION_PENDING),
+            ("GhosttyTerminalCompressionResult", "COMPLETE", COMPRESSION_COMPLETE),
             ("GhosttyTerminalScrollViewportTag", "TOP", SCROLL_TOP),
             ("GhosttyTerminalScrollViewportTag", "BOTTOM", SCROLL_BOTTOM),
             ("GhosttyTerminalScrollViewportTag", "DELTA", SCROLL_DELTA),
@@ -652,6 +656,38 @@ mod grid_access {
         assert_eq!(term.search("", SearchAnchor::Viewport, Direction::Backward), None);
     }
 
+    /// DM11: compressed pages come back on their own. What was readable,
+    /// searchable and reflowable before is exactly that after.
+    #[test]
+    fn compressed_history_reads_searches_and_reflows_as_before() {
+        let mut term = Term::new(40, 10, 10_000);
+        numbered(&mut term, 5000);
+        term.feed(b"\x1b[31mNeedle\x1b[0m in the middle\r\n");
+        numbered(&mut term, 3000);
+        let everything = |term: &Term| term.read_text(Pos { row: 0, col: 0 }, Pos { row: 8000, col: 39 }).unwrap();
+        let before = everything(&term);
+
+        let mut result = term.compress_step();
+        for _ in 0..10_000 {
+            if result != Compression::Pending {
+                break;
+            }
+            result = term.compress_step();
+        }
+        if cfg!(all(target_pointer_width = "64", any(target_os = "linux", target_os = "macos"))) {
+            assert_eq!(result, Compression::Complete);
+        }
+        // Reading pages back leaves the token alone: whoever reads history
+        // restarts the wait before compressing again (molf-daemon's compress).
+        let compressed = term.compression_activity();
+        assert_eq!(everything(&term), before);
+        assert_eq!(term.compression_activity(), compressed);
+        let found = term.search("needle", SearchAnchor::Viewport, Direction::Backward).expect("a match");
+        assert_eq!((found.pos.row, found.col, found.len), (5000, 0, 6));
+        term.resize(30, 10);
+        assert!(everything(&term).contains("Needle in the middle\nline 1\n"));
+    }
+
     #[test]
     fn search_sees_through_case_wraps_and_wide_characters() {
         let mut term = Term::new(10, 10, 1000);
@@ -830,4 +866,68 @@ mod bench {
         assert!(found.is_some());
         eprintln!("search 10k x 120: miss {miss:?}, hit near the top {far:?}");
     }
+}
+
+/// Timing and memory, not a check (DM11): a full history of coloured build
+/// output, before and after the engine compresses it.
+/// `cargo test -p ghostty-vt --release -- --ignored --nocapture bench_compression`.
+#[test]
+#[ignore]
+fn bench_compression_of_a_full_history() {
+    fn rss_kib() -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|l| l.starts_with("VmRSS:")).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+    let words = ["fn", "let", "Compiling", "src/lib.rs:42:7", "warning:", "=>", "{", "}", "ok", "passed", "日本語"];
+    let mut seed: u64 = 0x9e3779b97f4a7c15;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut text = String::new();
+    for _ in 0..10_000 {
+        for _ in 0..(3 + next() % 14) {
+            let word = words[(next() % words.len() as u64) as usize];
+            match next() % 4 {
+                0 => text.push_str(&format!("\x1b[1;3{}m{word}\x1b[0m ", 1 + next() % 6)),
+                _ => text.push_str(&format!("{word} ")),
+            }
+        }
+        text.push_str("\r\n");
+    }
+    let before = rss_kib();
+    let mut term = Term::new(120, 40, 10_000);
+    term.feed(text.as_bytes());
+    let full = rss_kib();
+    let started = std::time::Instant::now();
+    let mut steps = 0;
+    let mut slowest = std::time::Duration::ZERO;
+    loop {
+        let step = std::time::Instant::now();
+        let result = term.compress_step();
+        slowest = slowest.max(step.elapsed());
+        steps += 1;
+        if result != Compression::Pending {
+            eprintln!("compression: {result:?}");
+            break;
+        }
+    }
+    let took = started.elapsed();
+    let compressed = rss_kib();
+    eprintln!(
+        "10 000 lines at 120 columns: {:.1} MiB in the engine, {:.1} MiB compressed; {steps} steps in {took:?}, slowest {slowest:?}",
+        (full - before) as f64 / 1024.0,
+        (compressed - before) as f64 / 1024.0,
+    );
+    let started = std::time::Instant::now();
+    term.scroll(Scroll::Top);
+    let _ = term.scrollbar();
+    eprintln!(
+        "scrolling to the top after it: {:?}, rss {:.1} MiB",
+        started.elapsed(),
+        (rss_kib() - before) as f64 / 1024.0
+    );
 }

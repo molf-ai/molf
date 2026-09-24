@@ -354,7 +354,7 @@ mod tests {
                 let outbox = outbox.clone();
                 scope.spawn(move || {
                     for _ in 0..100 {
-                        outbox.update(Update::Unknown);
+                        outbox.update(Update::ShuttingDown);
                     }
                 });
             }
@@ -366,7 +366,7 @@ mod tests {
             assert_eq!(outbox.stats(), (remaining, 400));
         }
         drop(receiver);
-        outbox.update(Update::Unknown);
+        outbox.update(Update::ShuttingDown);
         assert_eq!(outbox.stats(), (0, 400));
     }
 }

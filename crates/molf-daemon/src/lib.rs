@@ -8,6 +8,7 @@
 mod adapters;
 mod agent;
 mod clock;
+mod compress;
 mod config;
 mod convert;
 mod cwd;
@@ -22,6 +23,7 @@ mod registry;
 mod seat;
 mod server;
 mod settings;
+mod signal;
 mod state;
 mod tray;
 
@@ -142,6 +144,11 @@ impl Daemon {
 
         let pumping = hub.clone();
         std::thread::Builder::new().name("pump".into()).spawn(move || pump::run(pumping)).expect("pump thread");
+        let compressing = hub.clone();
+        std::thread::Builder::new()
+            .name("compress".into())
+            .spawn(move || compress::run(compressing))
+            .expect("compress thread");
         // A daemon started by a command that then never connects must not stay
         // for ever; one started by a window is kept alive by its connection.
         hub.consider_idle_exit();

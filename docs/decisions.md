@@ -1021,7 +1021,9 @@ haikuTitle ?? "Claude Code"`, значки `✳ ◐ ◑`) и виден в по�
 запустить `claude` в molf, после первого ответа имя строки меняется на то же,
 что в подсказке. Claude Code без значка — `CLAUDE_CODE_DISABLE_TERMINAL_TITLE`
 или статус во вкладке терминала (`showStatusInTerminalTab`) — имени не даст.
-У Codex такого имени не найдено, у него остаётся промпт.
+У Codex имени в заголовке по умолчанию нет — только спиннер и папка
+проекта; имя разговора там лишь по желанию пользователя и в произвольной
+раскладке (спайк `research/codex-terminal-title/`). У Codex остаётся промпт.
 
 **Что тянет за собой.** S4, S7, приёмка 7 в `plan/sessions.md`,
 `plan/settings.md`; `Agent::name_from_title`, `AgentTrack::running`,

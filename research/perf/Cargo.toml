@@ -1,0 +1,19 @@
+[package]
+name = "perf-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Load and measurement driver for the daemon (research/perf). Binds nothing.
+# A workspace of its own, like every spike: the product's `--workspace` never
+# builds it.
+[workspace]
+
+[dependencies]
+molf-client = { path = "../../crates/molf-client" }
+molf-proto = { path = "../../crates/molf-proto" }
+molf-platform = { path = "../../crates/molf-platform" }
+libc = "0.2"
+
+[profile.release]
+debug = 1

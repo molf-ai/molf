@@ -1,0 +1,16 @@
+[package]
+name = "gpui-idle"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The smallest GPUI window, to tell GPUI's and the driver's idle wake-ups from
+# molf's (research/perf). The lock is the product's: the same GPUI commit.
+[workspace]
+
+[dependencies]
+gpui = { version = "0.2.2", git = "https://github.com/zed-industries/zed" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+
+[profile.release]
+debug = 1

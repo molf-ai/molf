@@ -257,6 +257,24 @@ fn somebody_elses_path_walking_wrapper_does_not_make_a_loop() {
 }
 
 #[test]
+fn a_molf_started_inside_a_molf_terminal_still_finds_the_cli() {
+    // The shims of the outer molf stay on the inner one's PATH, behind its
+    // own: its shim chooses theirs, and theirs must go on to the real CLI
+    // instead of skipping itself past the mark that says where to resume.
+    let world = world();
+    stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
+    world.install();
+    let base = world.real.parent().unwrap();
+    let (outer, outer_runtime) = (base.join("outer shims"), base.join("outer runtime"));
+    install_and_wait(&outer, &outer_runtime, Path::new("/opt/molf/bin/molf-hook"), &world.real);
+    let out = world.run("claude", &world.path(&[&world.shims, &outer, &world.real]), true, &["-p"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let report = world.reported("claude");
+    assert_eq!(report.iter().filter(|line| *line == "[--settings]").count(), 1, "{report:?}");
+    assert_eq!(report.last().unwrap(), "[-p]");
+}
+
+#[test]
 fn the_exit_status_is_the_clis_and_a_missing_cli_is_127() {
     let world = world();
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");

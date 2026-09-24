@@ -934,7 +934,6 @@ impl WindowView {
         let text = match shell.link_state() {
             LinkState::Connecting => t!("daemon-connecting"),
             LinkState::Reconnecting => t!("daemon-reconnecting"),
-            LinkState::Stopped => t!("daemon-stopped"),
             LinkState::Failed(_) => t!("daemon-failed", log = shell.dirs().daemon_log().display().to_string()),
             LinkState::SeatTaken => t!("daemon-seat-taken"),
             LinkState::NoSessionList(reason) => t!("daemon-no-session-list", reason = reason.as_str()),

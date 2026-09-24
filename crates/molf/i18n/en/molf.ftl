@@ -34,7 +34,6 @@ tray-stop-daemon = Stop daemon
 
 daemon-connecting = Connecting to the daemon…
 daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
-daemon-stopped = The daemon was stopped. Sessions come back when molf is started again.
 daemon-failed = The daemon could not be started. See { $log }
 daemon-seat-taken = Another molf window is connected to the daemon now. This one no longer follows it; close it and use the other.
 daemon-state-set-aside = The daemon could not read its saved sessions and started without them. The file was set aside, not deleted. { $detail }

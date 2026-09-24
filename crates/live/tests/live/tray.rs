@@ -1,13 +1,14 @@
 //! The tray's process lives exactly as long as the daemon (TR2), and a bus
 //! with no tray host is not an error (TR6): the test's own session bus has no
 //! StatusNotifierWatcher, which is acceptance 7 of tray.md. `--status` and
-//! `--stop` answer from the command line (TR8).
+//! `--stop` answer from the command line (TR8), and a stop closes the windows
+//! (D105).
 
 use live::{SOON, app::App, procs, wait_until};
 
 #[test]
 fn the_tray_comes_and_goes_with_the_daemon() {
-    let app = App::launch();
+    let mut app = App::launch();
     let daemons = app.daemons();
     assert_eq!(daemons.len(), 1, "daemons: {daemons:?}");
     let tray = wait_until("the tray's process", SOON, || app.trays().first().copied());
@@ -25,9 +26,12 @@ fn the_tray_comes_and_goes_with_the_daemon() {
     let stop = app.run_molf(&["--stop"]);
     assert!(stop.success(), "--stop: {:?}\n{}", stop.status, stop.stderr);
     assert!(stop.stdout.contains("The daemon has stopped."), "{}", stop.stdout);
-    // `--stop` returns once the daemon is gone; the tray follows its socket.
+    // `--stop` returns once the daemon is gone; the tray follows its socket,
+    // and the window closes with the daemon it showed (D105).
     assert!(app.daemons().is_empty(), "no daemon after --stop returned");
     wait_until("the tray to leave with the daemon", SOON, || app.trays().is_empty().then_some(()));
+    let window = app.wait_window_exit(SOON);
+    assert!(window.success(), "the window process leaves with {window:?}");
 
     let status = app.run_molf(&["--status"]);
     assert_eq!(status.status.and_then(|s| s.code()), Some(1), "not running is 1");

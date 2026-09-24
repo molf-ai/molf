@@ -66,8 +66,6 @@ pub enum LinkState {
     Connected,
     /// Lost; the next attempt is on its way.
     Reconnecting,
-    /// The daemon was stopped on purpose: nothing starts it again by itself.
-    Stopped,
     Failed(String),
     /// After a reconnect another window process holds the daemon's seat
     /// (A4): this one no longer hears of changes.
@@ -977,6 +975,9 @@ impl Shell {
     /// The window process ends: the layout is written down, the daemon and
     /// its sessions live on (W9).
     pub fn quit(&mut self, cx: &mut Context<Self>) {
+        if self.quitting {
+            return;
+        }
         self.quitting = true;
         self.save(cx);
         self.flush();
@@ -1169,9 +1170,9 @@ impl Shell {
             return;
         }
         if intended {
-            // Stopped on purpose. A window that merely stayed open does not
-            // undo that by starting the service again (DM4).
-            self.line.state = LinkState::Stopped;
+            // Normally `ShuttingDown` has already closed everything; this is
+            // the same end for a daemon whose last words were lost.
+            self.quit(cx);
         } else {
             self.line.state = LinkState::Reconnecting;
             cx.spawn(async move |this, cx| {
@@ -1267,10 +1268,11 @@ impl Shell {
                     self.on_open_window(request_id, cwd, cx);
                 }
             }
-            Update::ShuttingDown => {
-                self.line.state = LinkState::Stopped;
-                cx.notify();
-            }
+            // Stopped on purpose — from a window, the tray or `molf --stop` —
+            // is molf switched off: every window closes with the daemon, the
+            // layout written down for the next start (D105). Left open, a
+            // window would only show terminals that are gone.
+            Update::ShuttingDown => self.quit(cx),
             // Beside the configuration's problems, with the same badge.
             Update::Problems { problems } => {
                 self.line.problems = problems;

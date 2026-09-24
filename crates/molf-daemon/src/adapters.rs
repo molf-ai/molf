@@ -20,10 +20,15 @@ pub fn install(dirs: &Dirs) {
         .and_then(|exe| exe.parent().map(|dir| dir.join("molf-hook")))
         .unwrap_or_else(|| "molf-hook".into());
     let installed = molf_agents::install(&dirs.shim_dir(), &dirs.runtime, &hook_bin, |reports| {
-        reports.iter().for_each(|report| eprintln!("{report}"));
+        for report in &reports {
+            match report.outcome {
+                molf_agents::Outcome::Attached { .. } => tracing::info!("{report}"),
+                _ => tracing::warn!("{report}"),
+            }
+        }
     });
     if let Err(error) = installed {
-        eprintln!("agent adapters not installed: {error}");
+        tracing::warn!("agent adapters not installed: {error}");
     }
 }
 
@@ -37,5 +42,5 @@ pub fn listen(hub: &Arc<Hub>) -> Option<molf_agents::ListenerHandle> {
             hub.agent_event(event);
         }
     });
-    listening.map_err(|error| eprintln!("agent hooks not listening: {error}")).ok()
+    listening.map_err(|error| tracing::warn!("agent hooks not listening: {error}")).ok()
 }

@@ -25,7 +25,7 @@ use std::{
     path::PathBuf,
     process::Command,
     sync::{
-        Arc, LazyLock, Mutex, Weak,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -444,9 +444,6 @@ fn percent_decode(text: &[u8]) -> Vec<u8> {
     }
     out
 }
-
-/// Read once: the reader would otherwise look the variable up on every read.
-static TRACE_PTY: LazyLock<bool> = LazyLock::new(|| std::env::var_os("MOLF_TRACE_PTY").is_some());
 
 impl Session {
     /// Start the program on a new pty. An error means there is no program:
@@ -1033,9 +1030,8 @@ fn read_until_exit(shared: &Shared, mut master: File, child: libc::pid_t, waker:
             // the terminal up under what it left behind in its session.
             Err(_) => break,
         };
-        if *TRACE_PTY {
-            eprintln!("pty-{}: {} bytes: {:?}", shared.id.0, n, String::from_utf8_lossy(&buf[..n.min(80)]));
-        }
+        // `MOLF_LOG=molf_session::pty=trace`; the head is built only then.
+        tracing::trace!(target: "molf_session::pty", session = shared.id.0, bytes = n, head = ?String::from_utf8_lossy(&buf[..n.min(80)]), "read");
         let mouse_now = {
             let mut term = shared.term.lock().unwrap();
             term.feed(&buf[..n]);

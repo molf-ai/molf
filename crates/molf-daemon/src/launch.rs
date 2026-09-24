@@ -37,7 +37,7 @@ impl Launcher {
     pub fn install(dirs: &Dirs) -> Self {
         let shell_dir = dirs.shell_dir();
         let installed =
-            write_scripts(&shell_dir).map_err(|e| eprintln!("shell integration not installed: {e}")).is_ok();
+            write_scripts(&shell_dir).map_err(|e| tracing::warn!("shell integration not installed: {e}")).is_ok();
         Self { shell_dir, shim_dir: dirs.shim_dir(), hooks_socket: dirs.hooks_socket(), installed }
     }
 

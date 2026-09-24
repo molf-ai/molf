@@ -12,6 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 # getuid(2) for the runtime directory; pipe2(2) and poll(2) for `wake`.
 libc.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

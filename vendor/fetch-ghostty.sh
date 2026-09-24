@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Clones the Ghostty tree that libghostty-vt is built from into vendor/ghostty,
 # at the pinned commit (A9). The tree is not committed to molf (D82): the pin
-# lives here, and changing it means editing PIN and running this again.
+# lives here, and changing it means editing PIN and running this again — and
+# moving the `ghostty` input in flake.nix to the same commit, since the Nix
+# package builds libghostty-vt from that copy of the tree (D103).
 set -euo pipefail
 PIN=76e568b475fe88f5506be33ad1a684f3c1eae85e
 dest="$(cd "$(dirname "$0")" && pwd)/ghostty"

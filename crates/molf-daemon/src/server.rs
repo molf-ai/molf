@@ -106,7 +106,7 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
                 // Out of descriptors, `accept` fails at once and keeps
                 // failing; retried without a pause it is a core spinning at
                 // full speed until some connection ends.
-                eprintln!("accept failed: {error}");
+                tracing::error!("accept failed: {error}");
                 std::thread::sleep(ACCEPT_BACKOFF);
                 continue;
             }
@@ -114,7 +114,7 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
         let (waker, wake_reader) = match wake::pair() {
             Ok(pair) => pair,
             Err(error) => {
-                eprintln!("connection refused: {error}");
+                tracing::error!("connection refused: {error}");
                 continue;
             }
         };
@@ -149,7 +149,7 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
                     && !matches!(error, ProtocolError::Closed)
                 {
                     // The kind of failure, never what was in the frames (DM3).
-                    eprintln!("connection ended: {error}");
+                    tracing::warn!("connection ended: {error}");
                 }
             })
             .expect("connection thread");
@@ -501,8 +501,18 @@ impl Connection {
                 let voice = hub.config().voice;
                 let outbox = self.outbox.clone();
                 let spawned = std::thread::Builder::new().name("transcribe".into()).spawn(move || {
-                    let text = molf_voice::gemini::Request::from_settings(&voice)
-                        .and_then(|request| request.transcribe(&audio));
+                    let text = molf_voice::gemini::Request::from_settings(&voice).and_then(|request| {
+                        let started = std::time::Instant::now();
+                        let text = request.transcribe(&audio);
+                        tracing::info!(
+                            model = %request.model,
+                            audio_bytes = audio.len(),
+                            elapsed = ?started.elapsed(),
+                            ok = text.is_ok(),
+                            "transcribed"
+                        );
+                        text
+                    });
                     outbox.reply(
                         id,
                         match text {
@@ -517,7 +527,7 @@ impl Connection {
                 }
             }
             Call::Shutdown => {
-                eprintln!("shutting down on request");
+                tracing::info!("shutting down on request");
                 // The answer means "heard"; the end itself is announced to
                 // everyone and happens once the ptys are gone (DM4).
                 let hub = hub.clone();

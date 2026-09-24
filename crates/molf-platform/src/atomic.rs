@@ -74,7 +74,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 
     if let Err(error) = File::open(&directory).and_then(|directory| directory.sync_all()) {
-        eprintln!("{} is written, but its directory could not be synced: {error}", target.display());
+        tracing::warn!("{} is written, but its directory could not be synced: {error}", target.display());
     }
     Ok(())
 }

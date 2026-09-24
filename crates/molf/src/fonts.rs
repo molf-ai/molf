@@ -26,6 +26,6 @@ pub fn register(cx: &App) {
         std::borrow::Cow::Borrowed(MONO_BOLD_ITALIC),
     ];
     if let Err(err) = cx.text_system().add_fonts(fonts) {
-        eprintln!("embedded fonts failed to register: {err}");
+        tracing::warn!("embedded fonts failed to register: {err}");
     }
 }

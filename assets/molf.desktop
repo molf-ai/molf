@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=molf
+GenericName=Terminal Workspace
+Comment=Native terminal workspace for coding agents
+Exec=molf %f
+Icon=molf
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;agent;claude;codex;
+StartupNotify=false

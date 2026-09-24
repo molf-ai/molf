@@ -1,38 +1,155 @@
 {
-  # The one supported way to build molf (A14): Rust comes from rustup by the
-  # pin in rust-toolchain.toml, everything else — Zig for libghostty-vt, the
-  # GPUI system libraries, the virtual display and the accessibility bus the
-  # live tests run under (TS3) — comes from here.
+  # Two ways to build molf, one toolchain (A14): `cargo build` in the dev
+  # shell — Rust comes from rustup by the pin in rust-toolchain.toml, Zig
+  # builds libghostty-vt from vendor/ghostty (A11), the GPUI system libraries,
+  # the virtual display and the accessibility bus the live tests run under
+  # (TS3) come from here — and `nix build`, the package (D103): crane with the
+  # same rust-toolchain.toml through rust-overlay, libghostty-vt from Ghostty's
+  # own nix expression at the same commit, so the tarball and the daemon are
+  # one build with one compiler.
   description = "molf — native terminal workspace for coding agents";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    crane.url = "github:ipetkov/crane";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    # The Ghostty tree libghostty-vt is built from. The same commit as PIN in
+    # vendor/fetch-ghostty.sh (D82): the script serves the dev shell, this
+    # input serves the package, and the two move together. Not a flake — only
+    # nix/libghostty-vt.nix and the zig cache next to it are used.
+    ghostty = {
+      url = "github:ghostty-org/ghostty/76e568b475fe88f5506be33ad1a684f3c1eae85e";
+      flake = false;
+    };
   };
 
-  outputs = { nixpkgs, flake-utils, ... }:
+  outputs = { nixpkgs, flake-utils, crane, rust-overlay, ghostty, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
-        pkgs = import nixpkgs { inherit system; };
+        pkgs = import nixpkgs {
+          inherit system;
+          overlays = [ rust-overlay.overlays.default ];
+        };
+        inherit (pkgs) lib;
+
+        # What GPUI needs at link time and at run time. Vulkan and Wayland are
+        # dlopened, so they must also be on the binary's rpath: the linker
+        # never sees them and would not record them (Zed's package does the
+        # same).
         gpuiLibs = with pkgs; [
           wayland libxkbcommon libxcb libx11 libxcursor
-          vulkan-loader vulkan-headers fontconfig freetype openssl
+          vulkan-loader fontconfig freetype
         ];
         tools = with pkgs; [
           pkg-config cmake gcc jq git
           zig_0_16                       # libghostty-vt is built by build.rs (A11)
+          vulkan-headers
           at-spi2-core dbus xvfb         # live tests: bus, registry, display
           xdotool xmodmap imagemagick xclip      # synthetic input, screenshots, the clipboard
           hyperfine
         ];
+
+        # rust-toolchain.toml is the one pin: rustup reads it in the dev
+        # shell, rust-overlay reads it here.
+        craneLib = (crane.mkLib pkgs).overrideToolchain
+          (p: p.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml);
+
+        # Ghostty ships the nix expression for its own library, zig cache
+        # included (build.zig.zon.nix), so the sandbox needs no network. The
+        # same flags build.rs passes to `zig build`.
+        libghostty-vt = pkgs.callPackage "${ghostty}/nix/libghostty-vt.nix" {
+          optimize = "ReleaseFast";
+          revision = ghostty.shortRev;
+        };
+
+        # Only what cargo reads: the manifests, the Rust sources, and the
+        # files the crates embed with `include_str!`, `include_bytes!` and
+        # rust-embed (fonts, catalogues, themes, keymaps, shell rc files, the
+        # default settings). Tests, docs and research stay out, so editing
+        # them does not rebuild the package. A new embedded file that is not
+        # listed here fails the build with "couldn't read", which is the
+        # reminder to add it.
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./Cargo.toml
+            ./Cargo.lock
+            (craneLib.fileset.commonCargoSources ./crates)
+            ./crates/molf/assets
+            ./crates/molf/i18n
+            ./crates/molf/themes
+            ./crates/molf-daemon/shell
+            ./crates/molf-keymap/keymaps
+            ./crates/molf-settings/src/defaults
+          ];
+        };
+
+        version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
+
+        commonArgs = {
+          pname = "molf";
+          inherit version src;
+          strictDeps = true;
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = gpuiLibs;
+          # The window and the hook; `live` and `xtask` are development tools.
+          cargoExtraArgs = "--locked -p molf -p molf-hook";
+          # The tests need a display and a bus (TS3); the plan's test command
+          # runs them, not the package.
+          doCheck = false;
+          # build.rs links the prebuilt library instead of running Zig.
+          env.GHOSTTY_VT_LIB_DIR = "${libghostty-vt.dev}/lib";
+        };
+
+        # The dependencies alone, built once and kept until Cargo.lock moves.
+        # A change in our crates rebuilds only our crates.
+        cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+
+        molf = craneLib.buildPackage (commonArgs // {
+          inherit cargoArtifacts;
+          nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ pkgs.imagemagick ];
+
+          # The icon is kept once, at 1024px; the sizes a desktop looks for
+          # are derived here rather than committed eight times.
+          postInstall = ''
+            for size in 16 24 32 48 64 128 256 512; do
+              dir="$out/share/icons/hicolor/''${size}x''${size}/apps"
+              mkdir -p "$dir"
+              magick ${./assets/icon/molf.png} -resize "''${size}x''${size}" "$dir/molf.png"
+            done
+            install -Dm644 ${./assets/molf.desktop} "$out/share/applications/molf.desktop"
+          '';
+
+          # After the fixup hooks: the shrink step would otherwise drop the
+          # rpath of a library the binary does not link, which is exactly the
+          # dlopened ones.
+          postFixup = ''
+            patchelf --add-rpath "${lib.makeLibraryPath gpuiLibs}" "$out/bin/molf"
+          '';
+
+          meta = {
+            description = "Native terminal workspace for coding agents";
+            mainProgram = "molf";
+            platforms = lib.platforms.linux;
+          };
+        });
       in {
+        packages = {
+          default = molf;
+          inherit molf libghostty-vt;
+        };
+
         devShells.default = pkgs.mkShell {
-          packages = tools ++ gpuiLibs ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.gdb ];
+          packages = tools ++ gpuiLibs ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.gdb ];
           env = {
             # No RUST_BACKTRACE here on purpose (A16): it multiplies the cost
             # of every error on a hot path by sixteen.
             # GPUI dlopens vulkan and wayland; pkg-config cannot help with that.
-            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath gpuiLibs;
+            LD_LIBRARY_PATH = lib.makeLibraryPath gpuiLibs;
             MOLF_ATSPI_LIBEXEC = "${pkgs.at-spi2-core}/libexec";
           };
           shellHook = ''

@@ -60,6 +60,7 @@
 | [D100](#d100--голосовой-ввод-внешний-рекордер-один-запрос-к-gemini) | Голосовой ввод: внешний рекордер, один запрос к Gemini | принято; «запрос из окна» пересмотрено (D101) |
 | [D101](#d101--распознавание-речи--в-демоне-окно-только-пишет) | Распознавание речи — в демоне, окно только пишет | принято владельцем |
 | [D102](#d102--диагностика--tracing-фильтр-в-molf_log) | Диагностика — `tracing`, фильтр в `MOLF_LOG` | принято владельцем |
+| [D103](#d103--пакет-для-nix--crane-libghostty-vt-из-дерева-ghostty) | Пакет для Nix — crane, libghostty-vt из дерева Ghostty | принято владельцем |
 
 ## D79 — Раскладка — своя модель без GPUI
 
@@ -835,3 +836,59 @@ SIGTERM (проверено на PipeWire владельца). Лимит 20 М�
 Уровень в `daemon.json` или флагом не задаётся: переменной среды хватает,
 а поднимать её — вместе с воспроизводимой нуждой. Живые тесты (TS4) читают
 тот же `daemon.log`, теперь с меткой времени и потоком.
+
+## D103 — Пакет для Nix — crane, libghostty-vt из дерева Ghostty
+
+2026-09-24 · Статус: принято владельцем
+
+**Решение.** `nix build` собирает molf через crane (`ipetkov/crane`) с
+тулчейном из `rust-toolchain.toml` через rust-overlay
+(`rust-bin.fromRustupToolchainFile`) — тем же 1.95.0, что и rustup в
+dev-shell. Зависимости собираются отдельно (`buildDepsOnly`) и живут в кеше,
+пока не сдвинется `Cargo.lock`; git-зависимости (GPUI из Zed,
+gpui-component) crane берёт из lock без ручных хешей. libghostty-vt
+собирается не build.rs, а nix-выражением самого Ghostty
+(`nix/libghostty-vt.nix` с оффлайн-кешем zig-зависимостей) из input
+`ghostty` на том же коммите, что PIN в `vendor/fetch-ghostty.sh`;
+build.rs получает `GHOSTTY_VT_LIB_DIR` и Zig не запускает. В пакет входят
+`molf` и `molf-hook`, иконка в hicolor (размеры режутся из одного
+`assets/icon/molf.png` при сборке) и `assets/molf.desktop`. Vulkan и Wayland
+GPUI открывает через dlopen, поэтому они добавляются в rpath после fixup.
+Тесты пакет не гоняет (TS3 требует дисплей и шину).
+
+**Почему.** GPUI и его дерево — десять с лишним минут release-сборки. Цикл
+владельца — «закоммитил, обновил input в `~/nixos`, переключился», — и
+`buildRustPackage` пересобирал бы всё это на каждую правку наших крейтов;
+crane пересобирает только их. Ghostty уже решил сборку своей библиотеки в
+песочнице (zon2nix-кеш, `--system`), повторять это в build.rs незачем. Так
+же собирают Zed (crane + rust-overlay из `rust-toolchain.toml`) и проекты
+владельца (pastedev, punktfunk).
+
+**Альтернативы.** `rustPlatform.buildRustPackage` с `cargoLock.lockFile` и
+`allowBuiltinFetchGit` (helix, gpui-component) — вдвое короче и без новых
+inputs, но каждая сборка с нуля и rustc из nixpkgs вместо пина; отложено, не
+отвергнуто: если crane начнёт мешать, переход стоит полчаса.
+`cargoHash` + `fetchCargoVendor` (zed-editor в nixpkgs) — один хеш на всё,
+который надо обновлять при каждом движении lock. crate2nix/cargo2nix —
+derivation на крейт, лучший кеш, но кодогенерация `Cargo.nix` и своя
+реализация cargo, которая спотыкается на нетривиальных build.rs; для дерева
+GPUI это сотни derivation ради выигрыша, которого crane даёт достаточно.
+naersk — тот же класс, что crane, менее живой. Zig в build.rs внутри
+песочницы — потребовал бы повторить zon2nix-кеш Ghostty у себя.
+
+**На чём держится.** У Ghostty на пине есть `nix/libghostty-vt.nix` и
+`build.zig.zon.nix` — при смене пина проверить, что они на месте и что
+`nix build .#libghostty-vt` проходит. `zig_0_16` в nixpkgs совпадает с
+`minimum_zig_version` Ghostty. rust-overlay умеет 1.95.0 с компонентами из
+`rust-toolchain.toml`. crane тянет git-зависимости через `builtins.fetchGit`
+на этапе eval — первый eval выкачивает дерево Zed целиком, дальше из
+`~/.cache/nix`. Список dlopen-библиотек GPUI — `wayland`, `vulkan-loader` —
+как в пакете Zed; новая жалоба «library not found» при запуске из пакета —
+сюда.
+
+**Что тянет за собой.** `flake.nix` (inputs `crane`, `rust-overlay`,
+`ghostty`; `packages.{default,molf,libghostty-vt}`), `assets/`, комментарий
+в `vendor/fetch-ghostty.sh`: пин Ghostty теперь в двух местах, и двигаются
+они вместе. В `~/nixos` molf — input `git+file` на рабочую ветку, значит
+обновление пакета — коммит здесь и `nix flake update molf` там. Dev-shell не
+изменился: rustup и Zig в build.rs как были (A14, A11).

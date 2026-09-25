@@ -379,6 +379,23 @@ fn detach_counts_terminals_not_the_list() {
     assert_eq!(ws, before);
 }
 
+/// The arrow of a window with one terminal brings the terminal back even
+/// with the list selected — where `DetachTab` takes the list out.
+#[test]
+fn reattach_brings_the_terminal_back_whatever_is_selected() {
+    let (mut ws, tabs) = with_tabs(2);
+    let w = first_window(&ws);
+    let home = ws.windows()[0].active_group();
+    ws.detach(w, None).unwrap();
+    let torn = ws.find_tab(tabs[1]).unwrap().0;
+    ws.show_list(torn, ListEdge::Left).unwrap();
+    let list = ws.window(torn).unwrap().list_tab().unwrap();
+    ws.select(list).unwrap();
+    ws.reattach(torn).unwrap();
+    ws.check().unwrap();
+    assert_eq!(ws.find_tab(tabs[1]), Some((w, home)));
+}
+
 #[test]
 fn moving_to_another_window_lands_in_its_active_group() {
     let (mut ws, tabs) = with_tabs(3);

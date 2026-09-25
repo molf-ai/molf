@@ -826,8 +826,8 @@ impl Workspace {
             let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
             let Some(tab) = w.active().selected().map(|t| t.id) else { return Ok(()) };
             let terminal = ws.tab(tab).is_some_and(|t| t.session().is_some());
-            if terminal && let Some(target) = ws.reattach_target(window) {
-                return ws.move_tab(tab, target);
+            if terminal && ws.reattach_target(window).is_some() {
+                return ws.reattach(window);
             }
             // A terminal stays behind, or the window would only move.
             let stays = w.tabs().any(|t| t.id != tab && t.session().is_some());
@@ -835,6 +835,20 @@ impl Workspace {
                 return ws.move_tab(tab, Place::NewWindow { bounds });
             }
             Ok(())
+        })
+    }
+
+    /// The window's only terminal back to where it came from
+    /// ([`reattach_target`](Self::reattach_target)), whatever tab is selected:
+    /// the arrow in the window's strip means the terminal, and with the list
+    /// selected `DetachTab` would take the list out instead. Nothing to do
+    /// without a target.
+    pub fn reattach(&mut self, window: WindowId) -> Result<(), Error> {
+        self.change(|ws| {
+            let Some(target) = ws.reattach_target(window) else { return Ok(()) };
+            let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
+            let Some(tab) = w.tabs().find(|t| t.session().is_some()).map(|t| t.id) else { return Ok(()) };
+            ws.move_tab(tab, target)
         })
     }
 

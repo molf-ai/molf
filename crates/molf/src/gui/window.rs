@@ -998,14 +998,19 @@ impl WindowView {
             .filter(|dictation| !shows(model, self.id, dictation.target.session))
             .map(|dictation| voice::badge(dictation, cx));
         // A window with one terminal puts it back where it came from (W22).
-        let reattach = model.reattach_target(self.id).map(|_| {
+        // Not `DetachTab`: that acts on the selected tab, and with the list
+        // selected it would take the list out rather than the terminal back.
+        let id = self.id;
+        let reattach = model.reattach_target(id).map(|_| {
             Button::new("reattach")
                 .icon(IconName::ArrowLeft)
                 .ghost()
                 .xsmall()
                 .accessibility_label(t!("window-reattach"))
-                .tooltip_with_action(t!("window-reattach"), &ws_actions::DetachTab, None)
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::DetachTab), cx))
+                .tooltip(t!("window-reattach"))
+                .on_click(move |_, _, cx| {
+                    shell::later(cx, move |shell, cx| shell.apply(cx, |ws| drop(ws.reattach(id))))
+                })
         });
         h_flex()
             .w_full()

@@ -33,7 +33,7 @@ use molf_proto::{
     MouseKind, Pos, ScreenDelta, ScreenReplica, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta, grid,
     links::{self, Link},
     search::{self, Match},
-    selection::{self, Granularity, Selection},
+    selection::{self, Granularity, Selection, Side},
 };
 
 use super::{
@@ -595,6 +595,14 @@ impl TerminalView {
         Pos { row: self.replica.screen.scrollback.offset + cell.row as u64, col: cell.col }
     }
 
+    /// The cell under a window position and the half of it the pointer is
+    /// over: what a selection needs to end at the nearest edge.
+    fn pointer(&self, position: gpui::Point<Pixels>) -> (Pos, Side) {
+        let cell = self.cell(position);
+        let at = Pos { row: self.replica.screen.scrollback.offset + cell.row as u64, col: cell.col };
+        (at, self.geometry.get().side_at(position, cell))
+    }
+
     fn row_at(&self, pos: Pos) -> Option<&Line> {
         let offset = self.replica.screen.scrollback.offset;
         pos.row.checked_sub(offset).and_then(|index| self.replica.screen.rows.get(index as usize))
@@ -653,20 +661,20 @@ impl TerminalView {
                     cx.open_url(&link.url);
                     return;
                 }
-                let at = self.position(event.position);
+                let (at, side) = self.pointer(event.position);
                 let cols = self.cols();
                 let row = self.row_at(at).cloned();
                 if event.modifiers.shift
                     && let Some(selection) = self.selection.as_mut()
                 {
-                    selection.extend(at, row.as_deref(), cols);
+                    selection.extend(at, side, row.as_deref(), cols);
                 } else {
                     let granularity = match event.click_count {
                         2 => Granularity::Word,
                         n if n >= 3 => Granularity::Line,
                         _ => Granularity::Cell,
                     };
-                    self.selection = Some(Selection::start(at, granularity, row.as_deref(), cols));
+                    self.selection = Some(Selection::start(at, side, granularity, row.as_deref(), cols));
                 }
                 self.selecting = true;
                 cx.notify();
@@ -689,11 +697,11 @@ impl TerminalView {
             return self.report_mouse(MouseKind::Motion, button, &event.modifiers, event.position, cx);
         }
         if self.selecting && event.pressed_button == Some(MouseButton::Left) {
-            let at = self.position(event.position);
+            let (at, side) = self.pointer(event.position);
             let cols = self.cols();
             let row = self.row_at(at).cloned();
             if let Some(selection) = self.selection.as_mut() {
-                selection.extend(at, row.as_deref(), cols);
+                selection.extend(at, side, row.as_deref(), cols);
             }
             cx.notify();
             return;

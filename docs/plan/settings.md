@@ -85,13 +85,18 @@
 принадлежит приложению и в терминале; необъявленное доходит до pty.
 Умолчания — в зоне `ctrl-shift-*` на Linux и `cmd-*` на macOS; исключения ради
 привычки GNOME Terminal и kitty — `ctrl-pageup/pagedown` и `alt-1..9`;
-по просьбе владельца — `ctrl-1..5` на строки списка сессий (D109).
+по просьбе владельца — `ctrl-1..5` на строки списка сессий (D109, только
+Linux). В контексте `Terminal` у программы забраны ещё `ctrl-q` (диктовка,
+V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на время
+записи (V5); простые клавиши есть только в контекстах, у которых фокус свой
+(`SessionList`, `SearchBar`, `Dragging`, `SessionSwitcher`).
 Аккордов на префиксах оболочки нет. Клавишу возвращают терминалу строкой
 `["terminal::SendKeystroke", "ctrl-shift-c"]` в контексте `Terminal`.
 Библиотечные биндинги gpui-component не очищаются — иначе мертвы поля ввода.
 
-**C9. Контексты:** `Terminal`, `SearchBar`, `SessionList`, `SessionSwitcher`,
-`CommandPalette`, `Dragging`; флаг `dictating` у `Terminal`, пока идёт запись
+**C9. Контексты:** `Workspace` (корень окна), `Terminal`, `SearchBar`,
+`SessionList`, `SessionSwitcher`, `CommandPalette`, `Dragging` (флаг корня во
+время жеста); флаг `dictating` у `Terminal`, пока идёт запись
 (`Terminal && dictating`, V5).
 
 **C10. Команды** — у каждой человеческое имя ключом каталога, объявленное
@@ -100,7 +105,7 @@
 | пространство | команды |
 |---|---|
 | `workspace` | из [windowing.md](windowing.md#клавиатура), плюс `CommandPalette`, `SwitchSession`, `NewWindow` |
-| `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `ShowNth { n }`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `TogglePin`, `LeaveList` |
+| `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `ShowNth(n)`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `TogglePin`, `LeaveList` |
 | `switcher` | `ShowHere` (S6) |
 | `terminal` | `SendKeystroke`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom` |
 | `voice` | `Dictate`, `Cancel` ([voice.md](voice.md)) |
@@ -122,8 +127,8 @@ gpui-component. Строка — имя команды и её клавиша; �
 GPUI нет) и команды палитры. Режим System / Light / Dark отдельным
 подменю, галочка — только у действительно показанной темы. Выбор именованной
 темы сохраняет её и включает соответствующий режим одной правкой
-`settings.json` — это единственная запись окна в файл настроек, через правку
-CST с сохранением комментариев.
+`settings.json`, выбор режима пишет `appearance.mode`. Это единственные записи
+окна в файл настроек — правкой CST с сохранением комментариев.
 
 ## Приёмка
 
@@ -152,4 +157,4 @@ CST с сохранением комментариев.
 | `crates/molf-keymap` | `load.rs`, `registry.rs`, `context.rs`, `install.rs`, `keystroke.rs`, `schema.rs`, `file.rs`, тесты; умолчания `keymaps/*.json` урезать до команд C10 |
 | `crates/molf/src/gui/palette.rs`, `config.rs`, `appearance.rs`, `look.rs` | палитру, перечитку файлов, меню тем |
 | `docs/implementation/subsystems/settings-keymap.md` | принятые там решения и найденные ловушки |
-| `research/keymap/tools/` | `occupied.sh`, `clash.py` — если набор умолчаний пересматривается |
+| `research/keymap/spike/tools/` | `occupied.sh`, `clash.py` — если набор умолчаний пересматривается |

@@ -699,6 +699,19 @@ impl Workspace {
         }
     }
 
+    /// Pinned sessions' tabs before the others in every strip (D115). The
+    /// list's tab stands with them: closing it only hides it, too. The model
+    /// does not know what is pinned — the daemon does — so whoever does asks
+    /// for this after every change of either.
+    pub fn pinned_first(&mut self, pinned: impl Fn(SessionId) -> bool) {
+        let first = |tab: &Tab| tab.session().is_none_or(&pinned);
+        self.change(|ws| {
+            for window in &mut ws.windows {
+                window.root.visit_groups_mut(&mut |group| group.partition(&first));
+            }
+        })
+    }
+
     /// The session is gone at the daemon (DM10): its tab, if any, goes too.
     pub fn remove_session(&mut self, session: SessionId) -> Option<TabId> {
         self.change(|ws| {
@@ -813,8 +826,8 @@ impl Workspace {
             let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
             let Some(tab) = w.active().selected().map(|t| t.id) else { return Ok(()) };
             let terminal = ws.tab(tab).is_some_and(|t| t.session().is_some());
-            if terminal && let Some(target) = ws.reattach_target(window) {
-                return ws.move_tab(tab, target);
+            if terminal && ws.reattach_target(window).is_some() {
+                return ws.reattach(window);
             }
             // A terminal stays behind, or the window would only move.
             let stays = w.tabs().any(|t| t.id != tab && t.session().is_some());
@@ -822,6 +835,20 @@ impl Workspace {
                 return ws.move_tab(tab, Place::NewWindow { bounds });
             }
             Ok(())
+        })
+    }
+
+    /// The window's only terminal back to where it came from
+    /// ([`reattach_target`](Self::reattach_target)), whatever tab is selected:
+    /// the arrow in the window's strip means the terminal, and with the list
+    /// selected `DetachTab` would take the list out instead. Nothing to do
+    /// without a target.
+    pub fn reattach(&mut self, window: WindowId) -> Result<(), Error> {
+        self.change(|ws| {
+            let Some(target) = ws.reattach_target(window) else { return Ok(()) };
+            let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
+            let Some(tab) = w.tabs().find(|t| t.session().is_some()).map(|t| t.id) else { return Ok(()) };
+            ws.move_tab(tab, target)
         })
     }
 

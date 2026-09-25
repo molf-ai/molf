@@ -4076,6 +4076,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unic-langid",
+ "zbus",
 ]
 
 [[package]]

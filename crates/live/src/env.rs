@@ -34,9 +34,17 @@ pub const SCREEN: (u32, u32) = (1600, 1000);
 /// A system notification the application sent, as the server received it.
 #[derive(Clone, Debug)]
 pub struct Notification {
+    /// The server's id: a new one, or the one it replaces.
+    pub id: u32,
+    pub replaces_id: u32,
     pub app_name: String,
+    pub app_icon: String,
+    /// The `desktop-entry` hint.
+    pub desktop_entry: Option<String>,
     pub summary: String,
     pub body: String,
+    /// Taken back by the application (`CloseNotification`).
+    pub closed: bool,
 }
 
 pub struct Env {
@@ -250,9 +258,10 @@ fn wait_for_name(connection: &Connection, name: &str) {
 }
 
 /// The desktop's notification server, as far as the application can tell:
-/// it records what it is sent and shows nothing. GPUI sends system
-/// notifications over this interface (`notify-rust`); without a server on
-/// the private bus they would vanish and nothing could be asserted.
+/// it records what it is sent and shows nothing. The window sends its
+/// notifications over this interface; without a server on the private bus
+/// they would vanish and nothing could be asserted. Every call is kept, a
+/// replacement too, so a test sees the history rather than the screen.
 struct NotificationServer {
     received: Arc<Mutex<Vec<Notification>>>,
 }
@@ -263,17 +272,20 @@ impl NotificationServer {
     fn notify(
         &mut self,
         app_name: String,
-        _replaces_id: u32,
-        _app_icon: String,
+        replaces_id: u32,
+        app_icon: String,
         summary: String,
         body: String,
         _actions: Vec<String>,
-        _hints: HashMap<String, OwnedValue>,
+        hints: HashMap<String, OwnedValue>,
         _expire_timeout: i32,
     ) -> u32 {
         let mut received = self.received.lock().unwrap_or_else(PoisonError::into_inner);
-        received.push(Notification { app_name, summary, body });
-        received.len() as u32
+        let replaced = received.iter().any(|n| n.id == replaces_id && !n.closed);
+        let id = if replaced { replaces_id } else { received.iter().map(|n| n.id).max().unwrap_or(0) + 1 };
+        let desktop_entry = hints.get("desktop-entry").and_then(|v| String::try_from(v.clone()).ok());
+        received.push(Notification { id, replaces_id, app_name, app_icon, desktop_entry, summary, body, closed: false });
+        id
     }
 
     fn get_capabilities(&self) -> Vec<String> {
@@ -284,7 +296,12 @@ impl NotificationServer {
         ("molf-live".into(), "molf".into(), "0".into(), "1.2".into())
     }
 
-    fn close_notification(&self, _id: u32) {}
+    fn close_notification(&self, id: u32) {
+        let mut received = self.received.lock().unwrap_or_else(PoisonError::into_inner);
+        for note in received.iter_mut().filter(|n| n.id == id) {
+            note.closed = true;
+        }
+    }
 }
 
 fn notification_server(bus: &str, received: Arc<Mutex<Vec<Notification>>>) -> Connection {

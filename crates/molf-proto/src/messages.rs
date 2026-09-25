@@ -119,19 +119,28 @@ pub enum Call {
         name: Option<String>,
     },
     /// The person moved the row: the list order is theirs, not activity's
-    /// (S3). `index` is the position in the list after the move.
+    /// (S3). `index` is the position in the list after the move; `pinned`
+    /// is the section the row lands in (D115). Pinned sessions always come
+    /// first, so an index on the wrong side of the boundary lands on it.
     ReorderSession {
         session: SessionId,
         index: u32,
+        pinned: bool,
     },
-    /// Ends the process and removes the session from the map. Closing a tab
-    /// never reaches the daemon; this is the other thing (D23).
+    /// Ends the process and removes the session from the map.
     Kill {
         session: SessionId,
         /// Guards against killing a shell that replaced the one the person
         /// was looking at. Required: a Stop always comes from a row that
         /// shows a particular process.
         incarnation: u32,
+        /// Closing the tab of an unpinned session (D115): only a shell
+        /// waiting at its prompt ends without a question. Anything else in
+        /// the foreground is refused with `program_running` and named in
+        /// `details.program`. Asked here and not beforehand, so that what
+        /// was checked is what gets killed.
+        #[serde(default, skip_serializing_if = "is_false")]
+        if_idle: bool,
     },
     /// The person looked at this session (P36). Sent by the window, because
     /// only the window knows what is under focus.

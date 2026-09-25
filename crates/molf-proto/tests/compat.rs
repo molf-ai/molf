@@ -23,6 +23,7 @@ fn session() -> SessionInfo {
             seen: false,
         }),
         history_lost: false,
+        pinned: false,
     }
 }
 
@@ -317,12 +318,14 @@ fn a_reorder_names_the_whole_order() {
         let ServerMessage::Update(Update::SessionsReordered { order }) = back else { panic!() };
         assert_eq!(order, vec![SessionId(3), SessionId(1), SessionId(2)]);
     }
-    let call =
-        ClientMessage::Request(Request { id: 2, call: Call::ReorderSession { session: SessionId(3), index: 0 } });
+    let call = ClientMessage::Request(Request {
+        id: 2,
+        call: Call::ReorderSession { session: SessionId(3), index: 0, pinned: true },
+    });
     for back in round_trip(&call) {
-        let ClientMessage::Request(Request { call: Call::ReorderSession { session, index }, .. }) = back else {
+        let ClientMessage::Request(Request { call: Call::ReorderSession { session, index, pinned }, .. }) = back else {
             panic!()
         };
-        assert_eq!((session, index), (SessionId(3), 0));
+        assert_eq!((session, index, pinned), (SessionId(3), 0, true));
     }
 }

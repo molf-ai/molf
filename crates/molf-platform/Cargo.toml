@@ -10,7 +10,8 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-# getuid(2) for the runtime directory; pipe2(2) and poll(2) for `wake`.
+# getuid(2) for the runtime directory; pipe2(2) and poll(2) for `wake`;
+# gethostname(2) for `host`.
 libc.workspace = true
 tracing.workspace = true
 

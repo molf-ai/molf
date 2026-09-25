@@ -52,6 +52,9 @@ pub enum RefusedReason {
     /// An observer tried to resize, scroll or type (DM10).
     Observer,
     SessionRunning,
+    /// `Kill` with `if_idle`: a program other than a shell at its prompt is
+    /// in the foreground; `details.program` names it.
+    ProgramRunning,
     ShuttingDown,
     #[serde(other)]
     Other,
@@ -87,6 +90,10 @@ pub struct ErrorDetails {
     pub expected: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actual: Option<u64>,
+    /// For `program_running`: its command line, or its name when the command
+    /// line cannot be read. Data, shown quoted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<Box<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -50,7 +50,8 @@ pub struct SessionId(pub u64);
 pub enum Event {
     Output,
     Title(String),
-    /// Decoded from OSC 7 / OSC 9;9 / OSC 1337; `None` when the shell cleared it.
+    /// Decoded from OSC 7 / OSC 9;9 / OSC 1337; `None` when the shell cleared
+    /// it or reported a folder on another machine (T13).
     Pwd(Option<PathBuf>),
     Bell,
     Notification {
@@ -152,6 +153,31 @@ pub struct Foreground {
     pub pid: i32,
     pub comm: String,
     pub cwd: Option<PathBuf>,
+    /// The group is the session's own leader's: the program the session was
+    /// started with, not something it started.
+    pub leader: bool,
+}
+
+impl Foreground {
+    /// The command line as the person typed it, near enough: `npm run dev`
+    /// says more in a question than `node`. The name where the system does
+    /// not tell.
+    pub fn command(&self) -> String {
+        command_line(self.pid).filter(|line| !line.is_empty()).unwrap_or_else(|| self.comm.clone())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn command_line(pid: i32) -> Option<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let words: Vec<String> =
+        raw.split(|b| *b == 0).filter(|w| !w.is_empty()).map(|w| String::from_utf8_lossy(w).into_owned()).collect();
+    Some(words.join(" "))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn command_line(_: i32) -> Option<String> {
+    None
 }
 
 /// Columns and rows of a terminal. Never smaller than two by one: the engine
@@ -255,7 +281,11 @@ impl Shared {
                     Event::Title(title)
                 }
                 Reported::Pwd(raw) => {
-                    let path = decode_pwd(&raw);
+                    // A shell over ssh reports the remote folder. It is not a
+                    // folder here, and not knowing is better than a wrong one:
+                    // `cwd` then asks the kernel, which names the folder the
+                    // ssh client runs in.
+                    let path = decode_pwd(&raw).and_then(Location::here);
                     self.meta.lock().unwrap().pwd = path.clone();
                     Event::Pwd(path)
                 }
@@ -389,28 +419,45 @@ impl Hooks for EngineHooks {
     }
 }
 
+/// A folder a program reported, and the machine it is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    /// As written in the address; `None` for a bare path, which names no
+    /// machine and is taken as this one.
+    pub host: Option<String>,
+    pub path: PathBuf,
+}
+
+impl Location {
+    /// The path, if it is a path on this machine.
+    pub fn here(self) -> Option<PathBuf> {
+        self.host.as_deref().is_none_or(molf_platform::host::is_this_machine).then_some(self.path)
+    }
+}
+
 /// OSC 7 carries a URI, OSC 9;9 and OSC 1337 a bare path. The URI is
 /// `file://host/path` from most shell integrations and
 /// `kitty-shell-cwd://host/path` from kitty's, which chose its own scheme so
 /// that terminals mishandling `file://` hosts would ignore it. Any
-/// `scheme://host/path` is read the same way; the host is dropped: a
-/// directory on another machine is not one we can open, and every
-/// integration in the wild sends the local hostname.
+/// `scheme://host/path` is read the same way. Which machine the host is, is
+/// [`Location::here`]'s question, not the decoder's.
 ///
 /// Bytes throughout: a directory name need not be UTF-8, and neither is
 /// what a program sends obliged to be well formed.
-pub fn decode_pwd(raw: &[u8]) -> Option<PathBuf> {
+pub fn decode_pwd(raw: &[u8]) -> Option<Location> {
     if raw.is_empty() {
         return None;
     }
-    let path = match uri_rest(raw) {
+    let (host, path) = match uri_rest(raw) {
         Some(rest) => {
             let slash = rest.iter().position(|&b| b == b'/')?;
-            percent_decode(&rest[slash..])
+            // A host that is not UTF-8 matches no name and stays foreign.
+            let host = String::from_utf8_lossy(&percent_decode(&rest[..slash])).into_owned();
+            (Some(host), percent_decode(&rest[slash..]))
         }
-        None => raw.to_vec(),
+        None => (None, raw.to_vec()),
     };
-    Some(PathBuf::from(OsString::from_vec(path)))
+    Some(Location { host, path: PathBuf::from(OsString::from_vec(path)) })
 }
 
 /// What follows `scheme://`, if `raw` starts with one.
@@ -742,7 +789,7 @@ impl Session {
         if pgid <= 0 {
             return None;
         }
-        foreground_process(pgid)
+        foreground_process(pgid).map(|foreground| Foreground { leader: pgid == self.child, ..foreground })
     }
 
     /// The working directory as best we know it: what the shell reported, or
@@ -864,7 +911,7 @@ fn start(id: SessionId, launch: &Launch, slave: File) -> io::Result<libc::pid_t>
 fn foreground_process(pid: libc::pid_t) -> Option<Foreground> {
     let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
     let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
-    Some(Foreground { pid, comm: comm.trim().to_string(), cwd })
+    Some(Foreground { pid, comm: comm.trim().to_string(), cwd, leader: false })
 }
 
 #[cfg(target_os = "macos")]
@@ -895,7 +942,7 @@ fn foreground_process(pid: libc::pid_t) -> Option<Foreground> {
     } else {
         None
     };
-    Some(Foreground { pid, comm, cwd })
+    Some(Foreground { pid, comm, cwd, leader: false })
 }
 
 // The slave end is opened in a way of each system's own (`open_slave`), and

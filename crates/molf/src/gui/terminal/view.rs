@@ -12,7 +12,7 @@ use std::{
     cell::{Cell as SharedCell, RefCell},
     ops::Range,
     rc::Rc,
-    sync::{Arc, LazyLock},
+    sync::Arc,
 };
 
 use gpui::{
@@ -33,7 +33,7 @@ use molf_proto::{
     MouseKind, Pos, ScreenDelta, ScreenReplica, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta, grid,
     links::{self, Link},
     search::{self, Match},
-    selection::{self, Granularity, Selection},
+    selection::{self, Granularity, Selection, Side},
 };
 
 use super::{
@@ -49,18 +49,6 @@ use crate::{
 
 /// Rows a notch of the wheel moves, the way terminals do.
 const WHEEL_ROWS: f32 = 3.0;
-
-/// This machine's name, which a `file://` link must carry to be opened
-/// (T8, `links::may_open`). Asked once: it does not change under a window.
-static LOCAL_HOST: LazyLock<String> = LazyLock::new(|| {
-    let mut buffer = [0u8; 256];
-    let rc = unsafe { libc::gethostname(buffer.as_mut_ptr() as *mut libc::c_char, buffer.len()) };
-    if rc != 0 {
-        return String::new();
-    }
-    let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
-    String::from_utf8_lossy(&buffer[..end]).into_owned()
-});
 
 struct Search {
     field: gpui::Entity<InputState>,
@@ -595,6 +583,14 @@ impl TerminalView {
         Pos { row: self.replica.screen.scrollback.offset + cell.row as u64, col: cell.col }
     }
 
+    /// The cell under a window position and the half of it the pointer is
+    /// over: what a selection needs to end at the nearest edge.
+    fn pointer(&self, position: gpui::Point<Pixels>) -> (Pos, Side) {
+        let cell = self.cell(position);
+        let at = Pos { row: self.replica.screen.scrollback.offset + cell.row as u64, col: cell.col };
+        (at, self.geometry.get().side_at(position, cell))
+    }
+
     fn row_at(&self, pos: Pos) -> Option<&Line> {
         let offset = self.replica.screen.scrollback.offset;
         pos.row.checked_sub(offset).and_then(|index| self.replica.screen.rows.get(index as usize))
@@ -602,7 +598,7 @@ impl TerminalView {
 
     fn link_at(&self, position: gpui::Point<Pixels>) -> Option<(u64, Link)> {
         let at = self.position(position);
-        let link = links::link_at(self.row_at(at)?, at.col, &LOCAL_HOST)?;
+        let link = links::link_at(self.row_at(at)?, at.col, molf_platform::host::name())?;
         Some((at.row, link))
     }
 
@@ -653,20 +649,20 @@ impl TerminalView {
                     cx.open_url(&link.url);
                     return;
                 }
-                let at = self.position(event.position);
+                let (at, side) = self.pointer(event.position);
                 let cols = self.cols();
                 let row = self.row_at(at).cloned();
                 if event.modifiers.shift
                     && let Some(selection) = self.selection.as_mut()
                 {
-                    selection.extend(at, row.as_deref(), cols);
+                    selection.extend(at, side, row.as_deref(), cols);
                 } else {
                     let granularity = match event.click_count {
                         2 => Granularity::Word,
                         n if n >= 3 => Granularity::Line,
                         _ => Granularity::Cell,
                     };
-                    self.selection = Some(Selection::start(at, granularity, row.as_deref(), cols));
+                    self.selection = Some(Selection::start(at, side, granularity, row.as_deref(), cols));
                 }
                 self.selecting = true;
                 cx.notify();
@@ -689,11 +685,11 @@ impl TerminalView {
             return self.report_mouse(MouseKind::Motion, button, &event.modifiers, event.position, cx);
         }
         if self.selecting && event.pressed_button == Some(MouseButton::Left) {
-            let at = self.position(event.position);
+            let (at, side) = self.pointer(event.position);
             let cols = self.cols();
             let row = self.row_at(at).cloned();
             if let Some(selection) = self.selection.as_mut() {
-                selection.extend(at, row.as_deref(), cols);
+                selection.extend(at, side, row.as_deref(), cols);
             }
             cx.notify();
             return;

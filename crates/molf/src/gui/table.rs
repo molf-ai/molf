@@ -113,14 +113,24 @@ impl SessionTable {
         }
     }
 
-    /// The row moved to `index` by the person: shown at once, before the
-    /// daemon confirms it. `false` when there is no such session.
-    pub fn move_to(&mut self, id: SessionId, index: usize) -> bool {
+    /// The row moved to `index` by the person, into the section `pinned`
+    /// names: shown at once, before the daemon confirms it. Pinned rows come
+    /// first whatever the index says, as at the daemon (D115). `false` when
+    /// there is no such session.
+    pub fn move_to(&mut self, id: SessionId, index: usize, pinned: bool) -> bool {
         let Some(from) = self.position(id) else { return false };
-        let row = self.sessions.remove(from);
+        let mut row = self.sessions.remove(from);
+        row.pinned = pinned;
         self.sessions.insert(index.min(self.sessions.len()), row);
+        // Stable: within each section the order stays the person's.
+        self.sessions.sort_by_key(|s| !s.pinned);
         self.reindex();
         true
+    }
+
+    /// How many rows the pinned section holds: they are the first ones.
+    pub fn pinned_count(&self) -> usize {
+        self.sessions.iter().take_while(|s| s.pinned).count()
     }
 
     /// The daemon's order (S3). A session it does not name keeps its place
@@ -215,6 +225,7 @@ mod tests {
             lifecycle: molf_proto::Lifecycle::Running,
             agent: None,
             history_lost: false,
+            pinned: false,
         }
     }
 
@@ -242,14 +253,29 @@ mod tests {
     #[test]
     fn a_row_moves_at_once_and_a_vanished_one_does_not() {
         let mut table = table(&[1, 2, 3]);
-        assert!(table.move_to(SessionId(3), 0));
+        assert!(table.move_to(SessionId(3), 0, false));
         assert_eq!(ids(table.all()), vec![3, 1, 2]);
-        assert!(table.move_to(SessionId(3), 99), "past the end is the end");
+        assert!(table.move_to(SessionId(3), 99, false), "past the end is the end");
         assert_eq!(ids(table.all()), vec![1, 2, 3]);
-        assert!(!table.move_to(SessionId(7), 0));
+        assert!(!table.move_to(SessionId(7), 0, false));
         assert_eq!(table.get(SessionId(3)).map(|s| s.id), Some(SessionId(3)), "found where it went");
         assert!(table.remove(SessionId(1)));
         assert_eq!(table.position(SessionId(3)), Some(1));
+    }
+
+    /// D115: a pinned row stays above the others wherever it is dropped, and
+    /// an unpinned one below them.
+    #[test]
+    fn pinned_rows_lead_the_table() {
+        let mut table = table(&[1, 2, 3]);
+        assert!(table.move_to(SessionId(3), 2, true));
+        assert_eq!(ids(table.all()), vec![3, 1, 2]);
+        assert_eq!(table.pinned_count(), 1);
+        assert!(table.move_to(SessionId(2), 0, false), "asked above the pinned row");
+        assert_eq!(ids(table.all()), vec![3, 2, 1]);
+        assert!(table.move_to(SessionId(1), 99, true), "asked below the others");
+        assert_eq!(ids(table.all()), vec![3, 1, 2]);
+        assert_eq!(table.pinned_count(), 2);
     }
 
     #[test]

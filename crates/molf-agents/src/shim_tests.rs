@@ -217,11 +217,44 @@ fn an_agent_started_by_an_agent_gets_no_hooks_of_its_own() {
             ("MOLF_SESSION", "7"),
             ("MOLF_INCARNATION", "2"),
             ("MOLF_AGENT_RUN", "41-9"),
+            ("MOLF_AGENT_OF", "/nowhere.sock 7 2"),
         ]);
     let out = output_once_the_file_is_free(&mut command);
     assert!(out.status.success());
     // The outer run's id passes through untouched; nothing was injected.
     assert_eq!(world.reported("claude")[1..], ["run=41-9", "[-p]"]);
+}
+
+/// D120: the mark of an agent run elsewhere — a molf further out, the pty
+/// before this one — does not stop this session's agent from being watched.
+#[test]
+fn an_agent_run_of_another_session_does_not_hold_hooks_back() {
+    for (outer, why) in [
+        ("/outer/hooks.sock 5025837915474644 1", "a daemon started in another molf's terminal"),
+        ("/nowhere.sock 7 1", "the same session's earlier pty"),
+    ] {
+        let world = world();
+        stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
+        world.install();
+        let mut command = Command::new(world.shims.join("claude"));
+        command
+            .arg("-p")
+            .env_clear()
+            .env("PATH", world.path(&[&world.shims, &world.real]))
+            .env("REPORT", &world.report)
+            .envs([
+                ("MOLF_SOCKET", "/nowhere.sock"),
+                ("MOLF_SESSION", "7"),
+                ("MOLF_INCARNATION", "2"),
+                ("MOLF_AGENT_RUN", "41-9"),
+                ("MOLF_AGENT_OF", outer),
+            ]);
+        let out = output_once_the_file_is_free(&mut command);
+        assert!(out.status.success(), "{why}");
+        let report = world.reported("claude");
+        assert_ne!(report[1], "run=41-9", "{why}: a run of its own: {report:?}");
+        assert!(report.contains(&"[--settings]".to_string()), "{why}: hooks attached: {report:?}");
+    }
 }
 
 #[test]

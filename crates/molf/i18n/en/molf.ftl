@@ -50,6 +50,7 @@ error-refused-busy = Another operation is still running here.
 error-refused-observer = This client can only watch that session.
 error-refused-queue-full = The program is not reading its input. Nothing was sent.
 error-refused-session-running = The session still has a running process.
+error-refused-program-running = A program is running in the session.
 error-refused-shutting-down = The daemon is shutting down.
 error-stale = The history moved in the meantime. Nothing was copied; select again.
 error-stale-incarnation = That process has already been replaced. Nothing was sent.
@@ -73,6 +74,7 @@ state-not-saved = The layout could not be saved ({ $reason }). It is tried again
 state-untouchable = The saved layout could not be read ({ $reason }). It was left in { $path }, and the layout is not saved until molf starts again.
 
 tab-close = Close tab
+tab-hide = Hide tab
 terminal-screen = Terminal
 
 window-title = molf
@@ -115,6 +117,7 @@ cmd-sessions-rename = Rename session
 cmd-sessions-reset-name = Reset name
 cmd-sessions-open-in-new-window = Open in new window
 cmd-sessions-stop = Stop session
+cmd-sessions-toggle-pin = Pin or unpin session
 cmd-sessions-leave-list = Back to the terminal
 
 cmd-switcher-show-here = Show the session in this window
@@ -155,6 +158,15 @@ session-rename = Rename
 session-reset-name = Reset name
 session-open-in-new-window = Open in new window
 session-stop = Stop
+session-pin = Pin
+session-unpin = Unpin
+sessions-section-pinned = Pinned
+sessions-section-others = Sessions
+sessions-pinned-empty = Drag a session here to pin it
+close-confirm-title = Close “{ $name }”?
+close-confirm-body = “{ $program }” is running in this session. Closing the tab ends it. Pin the session to hide the tab and keep it running.
+close-confirm-stop = Stop
+close-confirm-pin = Pin & hide
 stop-confirm-title = Stop the session?
 stop-confirm-body = An agent is running in “{ $name }”. Stopping the session ends it too.
 stop-confirm-ok = Stop
@@ -165,8 +177,11 @@ paste-confirm-body = { $lines ->
    *[other] The text has { $lines } lines; each line runs as a command.
 }
 paste-confirm-ok = Paste
-notify-waiting = { $name } is waiting for you
-notify-done = { $name } finished its turn
+# A system notification's body, under the session's name.
+notify-waiting = Waiting for you
+notify-done = Finished its turn
+# The click on a notification, where the desktop shows it as a button.
+notify-show = Show
 settings-not-saved-conflict = settings.json changed on disk at the same moment, so it was not changed. Try again.
 settings-not-saved-broken = settings.json was not changed: it has an error of its own. Fix that first; it is listed under the problems.
 settings-not-saved-not-an-object = settings.json was not changed: “{ $key }” holds something other than a section.
@@ -180,7 +195,7 @@ voice-elapsed = { $minutes }:{ $seconds }
 voice-no-api-key = Dictation needs an API key: set “voice.gemini.api_key” in daemon.json, or GEMINI_API_KEY in the daemon’s environment.
 voice-recorder-failed = The recorder could not be started: { $detail }
 voice-recorder-exited = The recorder stopped on its own: { $detail }
-voice-too-long = The recording is too long to send. Ten minutes is the most.
+voice-too-long = The recording is too long to send. Seven minutes is the most.
 voice-failed = The speech could not be sent for recognition: { $detail }
 voice-refused = The speech service refused ({ $status }): { $detail }
 voice-nothing-heard = Nothing was recognised.

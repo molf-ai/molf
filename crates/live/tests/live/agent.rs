@@ -65,13 +65,21 @@ fn agent() {
     });
     let notes = wait_until("a notification", SOON, || Some(app.notifications()).filter(|n| !n.is_empty()));
     assert_eq!(notes.len(), 1, "exactly one: {notes:?}");
-    assert!(notes[0].summary.contains(&working.name), "it names the session: {notes:?}");
+    let note = &notes[0];
+    assert_eq!(note.summary, working.name, "the session's name is the title: {note:?}");
+    assert_eq!(note.body.lines().next(), Some("Waiting for you"), "{note:?}");
+    assert_eq!((note.app_icon.as_str(), note.desktop_entry.as_deref()), ("molf", Some("molf")), "{note:?}");
 
     // The turn ends out of sight: one more notification, and no more.
     open(&gates, 2);
     wait_until("the agent done", SOON, || with_agent(&app, session).filter(|s| state(s) == Some(AgentState::Done)));
     wait_until("the second notification", SOON, || (app.notifications().len() == 2).then_some(()));
-    assert!(app.notifications()[1].summary.contains(&working.name), "{:?}", app.notifications());
+    let notes = app.notifications();
+    assert_eq!(notes[1].summary, working.name, "{notes:?}");
+    assert_eq!(notes[1].body.lines().next(), Some("Finished its turn"), "{notes:?}");
+    // One note per session on screen: the request went when the agent went
+    // back to work, or the newer note took its place.
+    assert!(notes[0].closed || notes[1].replaces_id == notes[0].id, "two notes for one session: {notes:?}");
     holds("no third notification", std::time::Duration::from_millis(500), || app.notifications().len() == 2);
     assert!(!with_agent(&app, session).unwrap().agent.unwrap().seen, "nobody has looked yet");
 
@@ -81,6 +89,7 @@ fn agent() {
         with_agent(&app, session).filter(|s| s.agent.as_ref().is_some_and(|a| a.seen))
     });
     assert_eq!(app.notifications().len(), 2, "looking notifies nobody");
+    wait_until("the note taken back once seen", SOON, || app.notifications()[1].closed.then_some(()));
 
     // Claude Code names the conversation in the terminal title; before, its
     // placeholder there named nothing (D106).

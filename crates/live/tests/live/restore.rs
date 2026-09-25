@@ -105,6 +105,6 @@ fn rename(app: &App, session: SessionId, name: &str) {
 }
 
 fn reorder(app: &App, session: SessionId, index: u32) {
-    let result = app.observer().call(Call::ReorderSession { session, index });
+    let result = app.observer().call(Call::ReorderSession { session, index, pinned: false });
     assert!(matches!(result, Some(CallResult::Ok)), "reorder: {result:?}");
 }

@@ -43,6 +43,9 @@ png = "0.18"
 # already brings, driven by async-io rather than a tokio runtime of its own.
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+# Agent notifications with an icon, replaced and taken back per session (S11):
+# GPUI's own carry neither.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 [dev-dependencies]
 fluent-syntax = "0.12"

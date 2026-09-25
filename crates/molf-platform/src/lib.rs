@@ -5,6 +5,7 @@
 //! are about the platform rather than about molf's model.
 
 pub mod atomic;
+pub mod host;
 pub mod paths;
 pub mod persist;
 pub mod wake;

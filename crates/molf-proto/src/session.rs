@@ -84,6 +84,10 @@ pub struct SessionInfo {
     /// for the whole run of this daemon — nothing the new shell prints brings
     /// the old output back — so nothing clears it.
     pub history_lost: bool,
+    /// Pinned by the person (D115): at the top of the list, and closing its
+    /// tab hides it instead of ending it.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 /// Total rows of scrollable area, where the viewport starts, and how tall it

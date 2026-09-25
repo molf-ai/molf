@@ -147,7 +147,10 @@ impl WindowView {
             hover: None,
             focus_before_drag: None,
             root_focus: cx.focus_handle(),
-            list: cx.new(|cx| SessionList::new(id, cx)),
+            list: {
+                let view = cx.weak_entity();
+                cx.new(|cx| SessionList::new(id, view, cx))
+            },
             to_terminal: false,
             title: String::new(),
             _subscriptions: vec![observe, events, activation, bounds],
@@ -262,9 +265,17 @@ impl WindowView {
             this.new_terminal(|_| Place::NewWindow { bounds: None }, cx)
         }))
         .on_action(cx.listener(|this, _: &ws_actions::CloseTab, _, cx| {
-            this.with_model(cx, |ws, id| {
-                if let Some(tab) = ws.selected_tab(id) {
-                    let _ = ws.close_tab(tab);
+            this.act(cx, |shell, id, cx| {
+                if let Some(tab) = shell.model().selected_tab(id) {
+                    shell.close_tab(tab, cx);
+                }
+            })
+        }))
+        .on_action(cx.listener(|this, _: &molf_keymap::actions::sessions::TogglePin, _, cx| {
+            this.act(cx, |shell, id, cx| {
+                let model = shell.model();
+                if let Some(session) = model.selected_tab(id).and_then(|t| model.tab(t)).and_then(|t| t.session()) {
+                    shell.toggle_pin(shell::wire_id(session), cx);
                 }
             })
         }))
@@ -467,7 +478,34 @@ impl WindowView {
         .detach();
     }
 
-    fn drop_on_group(&mut self, group: GroupId, drag: &Dragged, window: &mut Window, cx: &mut Context<Self>) {
+    /// A tab let go over the list: the list takes every drop there (see
+    /// `SessionList`), and hands a tab on to the group it stands in, with the
+    /// zone the group already worked out.
+    pub(super) fn drop_on_list(&mut self, drag: &Dragged, window: &mut Window, cx: &mut Context<Self>) {
+        let group = shell::shell(cx).read(cx).model().window(self.id).and_then(|w| {
+            let tab = w.list_tab()?;
+            w.groups().find(|g| g.tabs().iter().any(|t| t.id == tab)).map(|g| g.id)
+        });
+        match group {
+            Some(group) => self.drop_on_group(group, false, drag, window, cx),
+            None => drop(self.end_drag(window, cx)),
+        }
+    }
+
+    fn drop_on_group(
+        &mut self,
+        group: GroupId,
+        shows_list: bool,
+        drag: &Dragged,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A row let go over the list is the list's (D115); the list takes it
+        // before the group does, and this is only the fallback.
+        if shows_list && matches!(drag, Dragged::Session(_)) {
+            self.end_drag(window, cx);
+            return;
+        }
         let zone = match self.hover {
             Some((g, zone)) if g == group => zone,
             _ => Zone::Center,
@@ -494,10 +532,20 @@ impl WindowView {
         shell::later(cx, move |shell, cx| shell.drop_at(dragged, Place::Group { group, index }, cx));
     }
 
-    fn hover_group(&mut self, group: GroupId, event: &DragMoveEvent<Dragged>, cx: &mut Context<Self>) {
+    fn hover_group(
+        &mut self,
+        group: GroupId,
+        shows_list: bool,
+        event: &DragMoveEvent<Dragged>,
+        cx: &mut Context<Self>,
+    ) {
         let b = event.bounds;
         let p = event.event.position;
-        let next = if b.contains(&p) {
+        // Over the list a row shows where it lands in the list, not a zone
+        // of the layout: the top quarter of the list's group — its pinned
+        // section — read as "split above" (D115).
+        let own_row = shows_list && matches!(event.drag(cx), Dragged::Session(_));
+        let next = if b.contains(&p) && !own_row {
             let local: Point<Pixels> = p - b.origin;
             Some((
                 group,
@@ -620,6 +668,12 @@ impl WindowView {
             .filter(|dictation| session.is_some_and(|s| s.id == dictation.target.session))
             .map(|dictation| voice::target_dot(dictation, cx));
         let bell = session.is_some_and(|s| shell.bell(s.id));
+        // A pinned session's tab only hides (D115), and says so: a dash, not
+        // a cross.
+        let pinned = session.map(|s| (s.id, s.pinned));
+        let hides = pinned.is_some_and(|(_, pinned)| pinned);
+        let (close_icon, close_label) =
+            if hides { (IconName::Minus, t!("tab-hide")) } else { (IconName::Close, t!("tab-close")) };
         let ghost = label.clone();
         let targets = targets.clone();
         let hover = theme.secondary_hover;
@@ -646,16 +700,16 @@ impl WindowView {
             .when(bell, |d| d.child(div().size(px(7.)).rounded_full().bg(theme.warning)))
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             .child(
-                control_with_id(("close", tab_id.0), Role::Button, t!("tab-close"))
+                control_with_id(("close", tab_id.0), Role::Button, close_label.clone())
                     .debug_selector(move || format!("close-{}", tab_id.0))
                     .p(px(2.))
                     .rounded(px(3.))
                     .text_color(theme.muted_foreground)
                     .hover(move |s| s.bg(hover))
-                    .child(gpui_component::Icon::new(IconName::Close).xsmall())
+                    .child(gpui_component::Icon::new(close_icon).xsmall())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.with_model(cx, move |ws, _| drop(ws.close_tab(tab_id)));
+                        this.act(cx, move |shell, _, cx| shell.close_tab(tab_id, cx));
                     })),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.with_model(cx, move |ws, _| drop(ws.select(tab_id)))))
@@ -676,6 +730,14 @@ impl WindowView {
             .context_menu(move |menu, _, _| {
                 use gpui_component::menu::PopupMenuItem;
                 let mut menu = menu;
+                if let Some((session, pinned)) = pinned {
+                    let label = if pinned { t!("session-unpin") } else { t!("session-pin") };
+                    menu =
+                        menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                            shell::later(cx, move |shell, cx| shell.toggle_pin(session, cx))
+                        }))
+                        .separator();
+                }
                 for (number, target) in targets.iter().copied() {
                     menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(move |_, _, cx| {
                         shell::later(cx, move |shell, cx| {
@@ -683,9 +745,10 @@ impl WindowView {
                         })
                     }));
                 }
-                menu.item(PopupMenuItem::new(t!("tab-close")).on_click(move |_, _, cx| {
-                    shell::later(cx, move |shell, cx| drop(shell.apply(cx, |ws| ws.close_tab(tab_id))))
-                }))
+                menu.item(
+                    PopupMenuItem::new(close_label.clone())
+                        .on_click(move |_, _, cx| shell::later(cx, move |shell, cx| shell.close_tab(tab_id, cx))),
+                )
             })
             .into_any_element()
     }
@@ -715,13 +778,35 @@ impl WindowView {
             .on_drop(
                 cx.listener(move |this, drag: &Dragged, window, cx| this.drop_on_strip(gid, None, drag, window, cx)),
             )
-            .children(
-                group
-                    .tabs()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, tab)| self.tab(gid, i, tab, group.selected_index() == i, active, shell, targets, cx)),
-            )
+            .children(group.tabs().iter().enumerate().flat_map(|(i, tab)| {
+                // A line where the pinned sessions' tabs end and the others
+                // begin (D115); the list's tab stands with the pinned ones
+                // but draws no line of its own.
+                let pinned = |tab: &molf_layout::Tab| {
+                    tab.session().and_then(|s| shell.session(shell::wire_id(s))).is_some_and(|s| s.pinned)
+                };
+                let boundary = i > 0 && !pinned(tab) && tab.session().is_some() && pinned(&group.tabs()[i - 1]);
+                let line = boundary.then(|| {
+                    div()
+                        .flex_none()
+                        .h_full()
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .child(div().w(px(1.)).h(px(STRIP / 2.)).bg(theme.border))
+                        .into_any_element()
+                });
+                line.into_iter().chain(std::iter::once(self.tab(
+                    gid,
+                    i,
+                    tab,
+                    group.selected_index() == i,
+                    active,
+                    shell,
+                    targets,
+                    cx,
+                )))
+            }))
             // `+` above the list is a new terminal, as `NewTerminal` from
             // here (S2): it goes beside the list, not into its group.
             .when(group.tabs().iter().any(|t| t.is_list()), |strip| {
@@ -752,6 +837,7 @@ impl WindowView {
         };
         let zone = self.hover.filter(|(g, _)| *g == gid).map(|(_, z)| z);
         let overlay = theme.drop_target;
+        let shows_list = group.selected().is_some_and(|tab| tab.is_list());
         let body = div()
             .id(("body", gid.0))
             .debug_selector(move || format!("body-{}", gid.0))
@@ -760,10 +846,12 @@ impl WindowView {
             .min_h_0()
             .flex()
             .child(content)
-            .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.hover_group(gid, event, cx)),
-            )
-            .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| this.drop_on_group(gid, drag, window, cx)))
+            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
+                this.hover_group(gid, shows_list, event, cx)
+            }))
+            .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
+                this.drop_on_group(gid, shows_list, drag, window, cx)
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| this.with_model(cx, move |ws, _| drop(ws.focus_group(gid)))),
@@ -910,14 +998,19 @@ impl WindowView {
             .filter(|dictation| !shows(model, self.id, dictation.target.session))
             .map(|dictation| voice::badge(dictation, cx));
         // A window with one terminal puts it back where it came from (W22).
-        let reattach = model.reattach_target(self.id).map(|_| {
+        // Not `DetachTab`: that acts on the selected tab, and with the list
+        // selected it would take the list out rather than the terminal back.
+        let id = self.id;
+        let reattach = model.reattach_target(id).map(|_| {
             Button::new("reattach")
                 .icon(IconName::ArrowLeft)
                 .ghost()
                 .xsmall()
                 .accessibility_label(t!("window-reattach"))
-                .tooltip_with_action(t!("window-reattach"), &ws_actions::DetachTab, None)
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::DetachTab), cx))
+                .tooltip(t!("window-reattach"))
+                .on_click(move |_, _, cx| {
+                    shell::later(cx, move |shell, cx| shell.apply(cx, |ws| drop(ws.reattach(id))))
+                })
         });
         h_flex()
             .w_full()

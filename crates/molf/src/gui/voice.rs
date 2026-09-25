@@ -22,7 +22,7 @@ use std::{
 use futures::channel::oneshot;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, ClipboardItem, Context, Div, Hsla, MouseButton, Role, SharedString,
-    Stateful, WeakEntity, div, prelude::*, px,
+    Stateful, Task, WeakEntity, div, prelude::*, px,
 };
 use gpui_component::{ActiveTheme as _, Colorize as _, IconName, Sizable as _, spinner::Spinner, tooltip::Tooltip};
 use molf_keymap::actions::voice as actions;
@@ -65,6 +65,10 @@ pub struct Dictation {
     /// Which dictation a result is for: one cancelled and one started after
     /// it must not receive the first one's text.
     generation: u64,
+    /// Waits for the recorder to leave on its own (V3). Dropped before this
+    /// side stops the recorder: the reader thread then drops its end of the
+    /// channel, and with nobody waiting on the other end that wakes nothing.
+    watch: Option<Task<()>>,
 }
 
 /// The shell's part: what is going on, if anything, and a counter that
@@ -97,12 +101,22 @@ impl Shell {
         if !self.connected() {
             return self.notice(t!("palette-disconnected"), cx);
         }
-        let recorder = match Recorder::start(&self.settings().voice.record) {
+        let generation = self.voice.generations + 1;
+        // The recorder may leave before anyone says "stop" (V3): its end
+        // comes back from the reader thread through a channel (A5).
+        let (ended, recorder_gone) = oneshot::channel();
+        let recorder = match Recorder::start(&self.settings().voice.record, move || {
+            let _ = ended.send(());
+        }) {
             Ok(recorder) => recorder,
             Err(error) => return self.notice(describe(&error), cx),
         };
-        self.voice.generations += 1;
-        let generation = self.voice.generations;
+        self.voice.generations = generation;
+        let watch = cx.spawn(async move |this, cx| {
+            if recorder_gone.await.is_ok() {
+                let _ = this.update(cx, |shell, cx| shell.recorder_ended(generation, cx));
+            }
+        });
         let level = recorder.level();
         self.voice.active = Some(Dictation {
             phase: Phase::Recording,
@@ -112,6 +126,7 @@ impl Shell {
             level,
             shown_level: Rc::default(),
             generation,
+            watch: Some(watch),
         });
         cx.notify();
     }
@@ -125,6 +140,7 @@ impl Shell {
             return;
         };
         let Some(recorder) = dictation.recorder.take() else { return };
+        dictation.watch = None;
         dictation.phase = Phase::Transcribing;
         let generation = dictation.generation;
         cx.notify();
@@ -158,10 +174,26 @@ impl Shell {
         .detach();
     }
 
+    /// The recorder closed its output on its own. The recording ends as a
+    /// stop would end it — with the recorder's own words if it failed, with
+    /// the text if it wrote audio. One stopped or cancelled meanwhile is
+    /// already on its way or gone.
+    fn recorder_ended(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let recording = self
+            .voice
+            .active
+            .as_ref()
+            .is_some_and(|dictation| dictation.generation == generation && dictation.phase == Phase::Recording);
+        if recording {
+            self.stop_dictation(cx);
+        }
+    }
+
     /// `voice::Cancel`: the recording is thrown away; text already on its
     /// way is dropped when it arrives.
     pub fn cancel_dictation(&mut self, cx: &mut Context<Self>) {
         let Some(mut dictation) = self.voice.active.take() else { return };
+        dictation.watch = None;
         if let Some(recorder) = dictation.recorder.take() {
             // Waits for the process to leave: not on this thread.
             let _ = thread::Builder::new().name("molf-voice-abort".into()).spawn(move || recorder.abort());

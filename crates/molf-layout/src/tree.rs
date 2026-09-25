@@ -121,6 +121,19 @@ impl Group {
         self.selected = to;
     }
 
+    /// Tabs for which `first` holds before the others, each side in the
+    /// order it had; the selected tab stays selected.
+    pub(crate) fn partition(&mut self, first: &impl Fn(&Tab) -> bool) {
+        if self.tabs.is_sorted_by_key(|t| !first(t)) {
+            return;
+        }
+        let selected = self.selected().map(|t| t.id);
+        self.tabs.sort_by_key(|t| !first(t));
+        if let Some(selected) = selected {
+            self.select(selected);
+        }
+    }
+
     /// Remove a tab. When it was the selected one, the tab that slides into
     /// its place is selected — the right neighbour, or the left at the end.
     pub(crate) fn remove(&mut self, tab: TabId) -> Option<Tab> {
@@ -213,6 +226,13 @@ impl Node {
             }
             None
         })
+    }
+
+    pub(crate) fn visit_groups_mut(&mut self, f: &mut impl FnMut(&mut Group)) {
+        match self {
+            Node::Group(g) => f(g),
+            Node::Split(s) => s.children.iter_mut().for_each(|c| c.node.visit_groups_mut(f)),
+        }
     }
 
     pub(crate) fn visit_ids(&self, f: &mut impl FnMut(u64)) {

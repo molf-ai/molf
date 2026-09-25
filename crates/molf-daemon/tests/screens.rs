@@ -86,7 +86,7 @@ fn a_search_answer_arrives_after_the_screen_it_speaks_of() {
     let CallResult::Match { found: Some(found), .. } = reply.result else { panic!("no match: {:?}", reply.result) };
     let row = text(&replica, found.row as usize);
     assert!(row.contains("entry-017"), "the match is not where the answer says, on the screen before it: {row:?}");
-    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation });
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 
 /// The window marks matches on its copy, the daemon's engine finds them in
@@ -120,7 +120,7 @@ fn the_window_and_the_engine_find_the_same_matches() {
         assert_eq!(engine, window, "{query}");
         control.ok(Call::SearchClose { session: session.id });
     }
-    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation });
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 
 /// The mouse mode is part of the picture. It used to be an event beside
@@ -143,5 +143,5 @@ fn a_window_that_attaches_late_learns_the_mouse_mode() {
 
     let late = connect(&daemon);
     assert!(late.attach(session.id).screen.mouse, "a window attaching now is told the mode");
-    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation });
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }

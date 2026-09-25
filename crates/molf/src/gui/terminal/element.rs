@@ -29,7 +29,11 @@ use gpui::{
     point, px, relative, rgb, size,
 };
 use molf_proto::{
-    Cell, Cells, CursorShape, Line, Span, attrs, grid::RowText, links::Link, search::Match, selection::Selection,
+    Cell, Cells, CursorShape, Line, Span, attrs,
+    grid::RowText,
+    links::Link,
+    search::Match,
+    selection::{Selection, Side},
 };
 
 use super::view::TerminalView;
@@ -65,6 +69,17 @@ impl Geometry {
         let col = (x.max(0.0) as u32).min(cols.saturating_sub(1) as u32) as u16;
         let row = (y.max(0.0) as u32).min(rows.saturating_sub(1) as u32) as u16;
         Cell { col, row }
+    }
+
+    /// Which half of its cell a window position is over, for a selection
+    /// by cells: left of the grid is the left half of the first column,
+    /// right of it the right half of the last.
+    pub fn side_at(&self, position: Point<Pixels>, cell: Cell) -> Side {
+        if self.cell_width <= px(0.) {
+            return Side::Left;
+        }
+        let x = f32::from(position.x - self.origin.x) / f32::from(self.cell_width);
+        if x - cell.col as f32 >= 0.5 { Side::Right } else { Side::Left }
     }
 
     /// Pixels inside the grid, for mouse reporting (T5).

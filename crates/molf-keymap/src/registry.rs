@@ -250,7 +250,9 @@ commands! {
         /// A new terminal in the active group, in the active tab's folder
         /// (S5).
         NewTerminal () needs [Daemon] => "cmd-workspace-new-terminal";
-        /// Hide the active tab: its session lives on in the list (W3).
+        /// Close the active tab: a pinned session's is hidden and lives on in
+        /// the list; any other session ends, with a question when a program
+        /// is running in it (D115).
         CloseTab () needs [Tab] => "cmd-workspace-close-tab";
         CancelDrag () in "Dragging", hidden => "cmd-workspace-cancel-drag";
         SplitRight () needs [Daemon] => "cmd-workspace-split-right";
@@ -301,6 +303,9 @@ commands! {
         ResetName () in "SessionList", hidden => "cmd-sessions-reset-name";
         OpenInNewWindow () in "SessionList", hidden => "cmd-sessions-open-in-new-window";
         Stop () in "SessionList", hidden => "cmd-sessions-stop";
+        /// The row under the list's cursor, or else the active tab's session
+        /// (D115). No key by default: the menu and the palette.
+        TogglePin () needs [Terminal] => "cmd-sessions-toggle-pin";
         LeaveList () in "SessionList", hidden => "cmd-sessions-leave-list";
     }
 

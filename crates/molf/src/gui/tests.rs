@@ -290,6 +290,8 @@ fn a_tab_dragged_to_the_right_edge_makes_a_split(cx: &mut TestAppContext) {
     assert_eq!(ws.windows()[0].active().tabs()[0].session().unwrap(), SessionId(3));
 }
 
+/// D123: a tab dropped before another takes that row's place in the list,
+/// and the strip follows the list.
 #[gpui::test]
 fn a_tab_dropped_on_another_tab_reorders(cx: &mut TestAppContext) {
     let window = start(cx, 3);
@@ -299,6 +301,76 @@ fn a_tab_dropped_on_another_tab_reorders(cx: &mut TestAppContext) {
     let (from, to) = (center(&mut vcx, third), center(&mut vcx, first));
     drag(&mut vcx, from, to);
     assert_eq!(order(&model(cx)), vec![3, 1, 2]);
+    assert_eq!(sessions(cx), vec![3, 1, 2], "the row moved with the tab");
+}
+
+/// D123: the strip is the list laid on its side. Across the line a tab
+/// changes section — by a drop before a pinned tab, by a keyboard step past
+/// a neighbour of the other section, by a drop on the line itself — and a
+/// row dropped on a tab lands where the tab is, in the list and the strip.
+#[gpui::test]
+fn a_tab_crossing_the_line_changes_section(cx: &mut TestAppContext) {
+    let window = start(cx, 3);
+    pin(cx, 1);
+    assert_eq!((pinned(cx), order(&model(cx))), (vec![1], vec![1, 2, 3]));
+
+    // Dropped before the pinned tab: pinned, first.
+    let ws = model(cx);
+    let (first, third) = (tab_selector(&ws, 1), tab_selector(&ws, 3));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let (from, to) = (center(&mut vcx, third), center(&mut vcx, first));
+    drag(&mut vcx, from, to);
+    assert_eq!((pinned(cx), sessions(cx)), (vec![3, 1], vec![3, 1, 2]));
+    assert_eq!(order(&model(cx)), vec![3, 1, 2]);
+
+    // The moved tab is the selected one. A step right passes its pinned
+    // neighbour; the next only crosses the line, first of the others; then
+    // past the last of them, and the end holds. Back the same way: the
+    // line is a step, last of the pinned, then past the pinned neighbour.
+    cx.simulate_keystrokes(window, "ctrl-shift-pagedown");
+    assert_eq!((pinned(cx), sessions(cx)), (vec![1, 3], vec![1, 3, 2]));
+    cx.simulate_keystrokes(window, "ctrl-shift-pagedown");
+    assert_eq!((pinned(cx), sessions(cx)), (vec![1], vec![1, 3, 2]));
+    cx.simulate_keystrokes(window, "ctrl-shift-pagedown");
+    assert_eq!(sessions(cx), vec![1, 2, 3], "past the last unpinned tab");
+    cx.simulate_keystrokes(window, "ctrl-shift-pagedown");
+    assert_eq!(sessions(cx), vec![1, 2, 3], "and stops at the end");
+    cx.simulate_keystrokes(window, "ctrl-shift-pageup");
+    assert_eq!((pinned(cx), sessions(cx)), (vec![1], vec![1, 3, 2]));
+    cx.simulate_keystrokes(window, "ctrl-shift-pageup");
+    assert_eq!((pinned(cx), sessions(cx)), (vec![1, 3], vec![1, 3, 2]));
+    cx.simulate_keystrokes(window, "ctrl-shift-pageup");
+    assert_eq!((pinned(cx), sessions(cx)), (vec![3, 1], vec![3, 1, 2]));
+    assert_eq!(order(&model(cx)), vec![3, 1, 2]);
+
+    // Dropped on the line: pinned, last among the pinned.
+    let ws = model(cx);
+    let second = tab_selector(&ws, 2);
+    let line = leak(format!("line-{}", ws.windows()[0].active_group().0));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let (from, to) = (center(&mut vcx, second), center(&mut vcx, line));
+    drag(&mut vcx, from, to);
+    assert_eq!((pinned(cx), sessions(cx)), (vec![3, 1, 2], vec![3, 1, 2]));
+
+    // A row dropped on a tab: where the tab is, in both.
+    let ws = model(cx);
+    let third = tab_selector(&ws, 3);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let (from, to) = (center(&mut vcx, "session-2"), center(&mut vcx, third));
+    drag(&mut vcx, from, to);
+    assert_eq!(sessions(cx), vec![2, 3, 1]);
+    assert_eq!(order(&model(cx)), vec![2, 3, 1]);
+    assert_eq!(terminal_groups(&model(cx), 0), 1, "no split on the way");
+
+    // Reordered elsewhere — another window, the daemon — the strip follows.
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let order = [1, 3, 2].map(molf_proto::SessionId).to_vec();
+            shell.on_update(Update::SessionsReordered { order }, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(order(&model(cx)), vec![1, 3, 2]);
 }
 
 /// Acceptance 6: next round the strip, `alt-3`, moving the tab, the cross
@@ -319,12 +391,14 @@ fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
     assert_eq!(selected(cx), 3);
     cx.simulate_keystrokes(window, "ctrl-shift-pagedown");
     assert_eq!(order(&model(cx)), vec![1, 2, 4, 3]);
+    assert_eq!(sessions(cx), vec![1, 2, 4, 3], "the list moved with the tab (D123)");
     cx.simulate_keystrokes(window, "alt-9");
     assert_eq!(selected(cx), 3, "nine is the last tab");
 
     // Pinned, its tab leads the strip and its button only hides it.
     pin(cx, 2);
     assert_eq!(order(&model(cx)), vec![2, 1, 4, 3]);
+    assert_eq!(sessions(cx), vec![2, 1, 4, 3]);
     let ws = model(cx);
     let close = leak(format!("close-{}", ws.tab_of(SessionId(2)).unwrap().0));
     let mut vcx = VisualTestContext::from_window(window, cx);

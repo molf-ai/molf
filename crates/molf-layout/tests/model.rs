@@ -56,19 +56,30 @@ fn a_tab_dropped_on_the_edge_makes_a_second_group() {
     assert_ne!(w.active_group(), group);
 }
 
-/// D115: pinned sessions' tabs lead their strip, each side in its own order,
-/// and the selected tab stays selected; nothing to move is no change.
+/// D123: a strip follows the order it is given — the list's tab first, the
+/// ranked sessions by rank, the unranked ones after them as they were — and
+/// the selected tab stays selected; a strip already in order is no change.
 #[test]
-fn pinned_tabs_come_first_in_their_strip() {
+fn a_strip_follows_the_order_it_is_given() {
     let (mut ws, tabs) = with_tabs(4);
+    let w = first_window(&ws);
+    let list = ws.show_list(w, ListEdge::Left).unwrap();
+    let group = ws.windows()[0].active_group();
+    ws.move_tab(list, Place::Group { group, index: Some(2) }).unwrap();
     let strip = |ws: &Workspace| ws.windows()[0].active().tabs().iter().map(|t| t.id).collect::<Vec<_>>();
     ws.select(tabs[1]).unwrap();
-    ws.pinned_first(|session| session == s(3) || session == s(4));
+    let rank = |session: SessionId| match session.0 {
+        3 => Some(0),
+        1 => Some(1),
+        2 => Some(2),
+        _ => None,
+    };
+    ws.follow_order(rank);
     ws.check().unwrap();
-    assert_eq!(strip(&ws), vec![tabs[2], tabs[3], tabs[0], tabs[1]]);
-    assert_eq!(ws.selected_tab(first_window(&ws)), Some(tabs[1]));
+    assert_eq!(strip(&ws), vec![list, tabs[2], tabs[0], tabs[1], tabs[3]]);
+    assert_eq!(ws.selected_tab(w), Some(tabs[1]));
     let revision = ws.revision();
-    ws.pinned_first(|session| session == s(3) || session == s(4));
+    ws.follow_order(rank);
     assert_eq!(ws.revision(), revision);
 }
 
@@ -207,7 +218,8 @@ fn closing_a_window_hides_its_tabs() {
     assert_eq!(ws.active_window(), first_window(&ws));
 }
 
-/// Acceptance 6: next/previous round the group, `alt-3`, moving the tab.
+/// Acceptance 6: next/previous round the group, `alt-3`; moving the tab is the
+/// list's business (D123), tested with the window.
 #[test]
 fn keyboard_walks_and_moves_tabs() {
     let (mut ws, tabs) = with_tabs(4);
@@ -225,14 +237,6 @@ fn keyboard_walks_and_moves_tabs() {
     assert_eq!(ws.selected_tab(w), Some(tabs[2]), "nor does zero");
     ws.activate_nth(w, 9).unwrap();
     assert_eq!(ws.selected_tab(w), Some(tabs[3]), "nine is the last tab");
-    ws.select(tabs[2]).unwrap();
-    ws.shift(w, 1).unwrap();
-    let order: Vec<TabId> = ws.windows()[0].active().tabs().iter().map(|t| t.id).collect();
-    assert_eq!(order, vec![tabs[0], tabs[1], tabs[3], tabs[2]]);
-    ws.shift(w, 1).unwrap();
-    let again: Vec<TabId> = ws.windows()[0].active().tabs().iter().map(|t| t.id).collect();
-    assert_eq!(again, order, "stops at the end");
-    assert_eq!(ws.selected_tab(w), Some(tabs[2]));
     ws.check().unwrap();
 }
 
@@ -699,7 +703,6 @@ enum Op {
     Close(TabId),
     Exit(SessionId),
     Cycle(WindowId, isize),
-    Shift(WindowId, isize),
     Focus(WindowId, Side),
     ToPane(WindowId, Side),
     Detach(WindowId),
@@ -731,8 +734,7 @@ fn random_op(ws: &Workspace, rng: &mut Rng, next_session: &mut u64) -> Op {
         4..=6 => rng.pick(&tabs).map_or(Op::Nothing, |tab| Op::Move(tab, random_place(ws, rng))),
         7 => rng.pick(&tabs).map_or(Op::Nothing, Op::Close),
         8 => Op::Exit(SessionId(rng.below(*next_session as usize + 1) as u64)),
-        9 => Op::Cycle(window, delta),
-        10 => Op::Shift(window, delta),
+        9 | 10 => Op::Cycle(window, delta),
         11 => Op::Focus(window, side),
         12 => Op::ToPane(window, side),
         13 => Op::Detach(window),
@@ -785,7 +787,6 @@ fn run(ws: &mut Workspace, op: Op) -> String {
         Op::Close(tab) => format!("{:?}", ws.close_tab(tab)),
         Op::Exit(session) => format!("{:?}", ws.remove_session(session)),
         Op::Cycle(window, delta) => format!("{:?}", ws.cycle(window, delta)),
-        Op::Shift(window, delta) => format!("{:?}", ws.shift(window, delta)),
         Op::Focus(window, side) => format!("{:?}", ws.focus(window, side)),
         Op::ToPane(window, side) => format!("{:?}", ws.move_to_pane(window, side)),
         Op::Detach(window) => format!("{:?}", ws.detach(window, None)),

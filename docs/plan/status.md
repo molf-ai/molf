@@ -30,7 +30,8 @@
 | режим мыши в экране | T9, PR6, D107 | готов | слой 1: окно, подключившееся позже, знает режим; дельта из одного режима. Живой `wheel`: колесо в перезапущенном окне над `cat -v` на альтернативном экране — на прежнем коде падает ровно здесь |
 | `ctrl-1..5` на строки списка | S2, C8, D109 | готов на Linux; macOS не привязан | `the_linux_layer_is_table_w11`, живой `smoke` |
 | отклик и память демона | A5, A6, DM7, DM11, D110–D114 | готов | [`research/perf`](../../research/perf/README.md): нажатие → эхо p99 16–19 → 0,4–0,7 мс; демон в покое 40 → 0,1 пробуждения/с; разбор экрана msgpack 89,5 → 26,9 мкс; история 50 сессий ~500 → 116 МиБ. Слой 1: `slow_client`, `compressed_history_reads_searches_and_reflows_as_before` |
-| закрепление, закрытие вкладки | S3a, W3, W4, D115 | готов | слой 1: `kill_if_idle_spares_a_running_program_and_names_it`, `pinned_sessions_come_first_and_stay_pinned`, `pinned_tabs_come_first_in_their_strip`; слой 2: секции, вопрос при занятой сессии, бросок строки в «Pinned» и обратно; вживую под Xvfb с zsh: `sleep 300` — вопрос, Cancel — сессия жива, простаивающая закрылась сразу. `cargo xtask live` зелёный, кроме `agent` (ниже) |
+| закрепление, закрытие вкладки | S3a, W3, W4, D115 | готов | слой 1: `kill_if_idle_spares_a_running_program_and_names_it`, `pinned_sessions_come_first_and_stay_pinned`; слой 2: секции, вопрос при занятой сессии, бросок строки в «Pinned» и обратно; вживую под Xvfb с zsh: `sleep 300` — вопрос, Cancel — сессия жива, простаивающая закрылась сразу. `cargo xtask live` зелёный, кроме `agent` (ниже) |
+| один порядок списка и полос | S3, W4, D123 | готов | слой 1: `a_strip_follows_the_order_it_is_given`; слой 2: `a_tab_dropped_on_another_tab_reorders`, `a_tab_crossing_the_line_changes_section`, `the_keyboard_walks_moves_and_hides_tabs`. Вживую — ждёт владельца |
 
 ## Где остановились
 
@@ -50,6 +51,12 @@
   `cargo xtask live` — 8 из 9 (падает `agent`, см. ниже), в одном из трёх
   полных прогонов упал и `tearoff`; `voice` без `GEMINI_API_KEY` сервис не
   проверял.
+- **2026-09-26** — один порядок для списка и полос вкладок (D123): владелец
+  увидел две закреплённые сессии в полосе в обратном порядке относительно
+  списка, и `ctrl-N` с `alt-N` разошлись. Полоса стала проекцией списка,
+  перетаскивание вкладки и `ctrl-shift-pageup/pagedown` — `ReorderSession`,
+  у черты между секциями зона сброса. Проверено: `cargo test --workspace
+  --exclude live`, `cargo clippy`. Вживую не проверено.
 - **2026-09-25** — по макету владельца закрытие вкладки и закрепление
   (D115): секции «Pinned» и «Sessions», «–» у закреплённой вкладки,
   закрытие незакреплённой завершает её, с вопросом при запущенной программе;

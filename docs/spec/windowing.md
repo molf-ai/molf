@@ -124,7 +124,7 @@ Xvfb; на niri — ждёт владельца.
 | `workspace::DetachTab` | `ctrl-shift-n` | `cmd-shift-n` |
 | `workspace::PreviousTab` / `NextTab` | `ctrl-pageup` / `ctrl-pagedown` | `cmd-shift-[` / `cmd-shift-]` |
 | `workspace::MoveTabLeft` / `MoveTabRight` | `ctrl-shift-pageup` / `ctrl-shift-pagedown` | `cmd-shift-left` / `cmd-shift-right` |
-| `workspace::ActivateTab(n)` | `alt-1` … `alt-9` | `cmd-1` … `cmd-9` |
+| `workspace::ActivateTab(n)` | `alt-1` … `alt-9`; `9` — последняя вкладка, как в браузере | `cmd-1` … `cmd-9` |
 | `workspace::FocusPane { dir }` | `ctrl-shift-<стрелка>` | `cmd-alt-<стрелка>` |
 | `workspace::MoveTabToPane { dir }` | `ctrl-shift-alt-<стрелка>` | `cmd-alt-shift-<стрелка>` |
 | `workspace::MoveTabToWindow { window }` | палитра | палитра |
@@ -231,7 +231,7 @@ gpui-component со своей полосой сверху (D14/D19), по тр�
 палитры шага 8, после него не прогонялась); единый порядок полосы и списка
 (D123) вживую; перенос вкладки в другое окно на niri (D83; на headless sway
 и Xvfb работает); `tearoff` нестабилен под параллельной нагрузкой
-([открытые вопросы](../plan/open.md)).
+([testing.md](testing.md#слои)).
 
 ## Из архива
 

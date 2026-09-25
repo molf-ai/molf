@@ -12,12 +12,12 @@ It says how molf works today — terminals in a daemon, tabs, splits and
 windows, a session list, agent status, settings, dictation, tray — and, per
 file, how each behaviour was verified. The spec describes the code: a change
 in behaviour changes the spec in the same commit. Where code and text
-disagree on purpose, the spot is marked «Расхождение» and listed in
-[`docs/plan/open.md`](docs/plan/open.md).
+disagree on purpose, the spot is marked «Расхождение» — and the question is
+settled soon, not kept: the owner does not want a backlog of open questions.
 
 **What does not exist yet is in [`docs/plan/`](docs/plan/README.md):** the
-mobile client, the macOS tray, and the debts of the first version
-(`open.md`). Each step ends in a verified vertical slice; the next step does
+mobile client and the macOS tray; its «Ждут владельца» section lists the
+live checks only the owner can make. Each step ends in a verified vertical slice; the next step does
 not start before the previous one is verified; a finished step moves from the
 plan into the spec. Every statement in spec and plan is either settled
 («решено») or an assumption («допущение»). An assumption that turns out wrong
@@ -88,7 +88,7 @@ the alternative that was rejected, or the trap that was hit.
 | Document | About |
 |---|---|
 | [`docs/spec/`](docs/spec/README.md) | How molf works today, per subsystem — architecture, daemon and protocol, terminal, windowing, sessions and agents, settings, voice, tray, testing — each with its acceptance list and what was verified. Start with its `README.md` |
-| [`docs/plan/`](docs/plan/README.md) | What does not exist yet: the mobile client, the macOS tray; `open.md` — open questions, discrepancies, unverified items, known defects |
+| [`docs/plan/`](docs/plan/README.md) | What does not exist yet: the mobile client, the macOS tray; and the live checks only the owner can make |
 | [`docs/log.md`](docs/log.md) | Dated journal: how the first version was built, what was added after |
 | [`docs/decisions.md`](docs/decisions.md) | Decision journal from D79 on; D1–D78 are on `archive/v1-full` |
 | [`docs/references.md`](docs/references.md) | A survey of the projects in `references/`: what is solved where, and where to look |

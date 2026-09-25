@@ -177,8 +177,11 @@ paste-confirm-body = { $lines ->
    *[other] The text has { $lines } lines; each line runs as a command.
 }
 paste-confirm-ok = Paste
-notify-waiting = { $name } is waiting for you
-notify-done = { $name } finished its turn
+# A system notification's body, under the session's name.
+notify-waiting = Waiting for you
+notify-done = Finished its turn
+# The click on a notification, where the desktop shows it as a button.
+notify-show = Show
 settings-not-saved-conflict = settings.json changed on disk at the same moment, so it was not changed. Try again.
 settings-not-saved-broken = settings.json was not changed: it has an error of its own. Fix that first; it is listed under the problems.
 settings-not-saved-not-an-object = settings.json was not changed: “{ $key }” holds something other than a section.

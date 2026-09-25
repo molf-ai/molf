@@ -39,9 +39,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     connection::Connection,
-    folders::home_or_root,
+    folders::{home_or_root, short_path},
     link::{self, Backend, Link, LinkEvent, RECONNECT_AFTER},
     look::{self, TerminalLook},
+    notify::{self, Desktop},
     table::{Attention, SessionTable},
     terminal::{TerminalEvent, TerminalView},
     voice,
@@ -192,6 +193,9 @@ pub struct Shell {
     launch: Launch,
     /// The one dictation there can be (V1); its methods are in `voice`.
     pub(super) voice: voice::Voice,
+    /// The desktop's notification server; without it, GPUI's notifications
+    /// stand in.
+    desktop: Option<Desktop>,
     quitting: bool,
 }
 
@@ -256,7 +260,10 @@ impl Shell {
         let shell = Self::new(dirs, settings, keymap, backend, launch, BATCH, cx);
         // Layer 2 of the tests watches no files: a watcher's thread would
         // wake the test scheduler from outside.
-        shell.update(cx, |shell, cx| shell.watch_config(cx));
+        shell.update(cx, |shell, cx| {
+            shell.watch_config(cx);
+            shell.connect_desktop(cx);
+        });
         shell
     }
 
@@ -319,6 +326,7 @@ impl Shell {
                 notices: Vec::new(),
                 launch,
                 voice: voice::Voice::default(),
+                desktop: None,
                 quitting: false,
             }
         });
@@ -669,31 +677,68 @@ impl Shell {
     /// (S11), unless the person is looking at that very session. The mark in
     /// the list and on the tab stays whether or not the desktop shows it.
     fn notify_attention(&mut self, session: SessionId, attention: Attention, cx: &mut Context<Self>) {
-        let Some(name) = self.session(session).map(|s| s.name.clone()) else { return };
+        let Some(info) = self.session(session) else { return };
         if self.in_front_focused(session, cx) {
             return;
         }
-        let title = match attention {
-            Attention::Waiting => t!("notify-waiting", name = name.as_str()),
-            Attention::Done => t!("notify-done", name = name.as_str()),
+        let note = notify::Note {
+            title: info.name.clone(),
+            status: match attention {
+                Attention::Waiting => t!("notify-waiting"),
+                Attention::Done => t!("notify-done"),
+            },
+            folder: short_path(info.cwd.as_path(), self.dirs.home.as_deref()),
         };
+        if let Some(desktop) = &self.desktop {
+            desktop.show(session, note);
+            return;
+        }
         let Some(handle) = self.handle(self.layout.model.active_window()) else { return };
         let _ = handle.update(cx, |_, window, cx| {
             use gpui_component::WindowExt as _;
-            let note = gpui_component::notification::Notification::info(title).in_app_and_system().on_click(
-                move |_, _, cx| {
-                    // The click shows the session by its id; one that ended
-                    // meanwhile opens nothing.
-                    later(cx, move |shell, cx| {
-                        if shell.session(session).is_some() {
-                            let window = shell.window_of_session(session).unwrap_or(shell.layout.model.active_window());
-                            shell.reveal(session, window, cx);
-                        }
-                    });
-                },
-            );
+            let note = gpui_component::notification::Notification::info(note.body())
+                .title(note.title)
+                .in_app_and_system()
+                .on_click(move |_, _, cx| later(cx, move |shell, cx| shell.open_from_note(session, cx)));
             window.push_notification(note, cx);
         });
+    }
+
+    /// The notification's session shown, by its id: one that ended meanwhile
+    /// opens nothing.
+    fn open_from_note(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        if self.session(session).is_some() {
+            let window = self.window_of_session(session).unwrap_or(self.layout.model.active_window());
+            self.reveal(session, window, cx);
+        }
+    }
+
+    /// A session's notification stays while it still says something: its
+    /// agent waits or has finished, and the person has not looked.
+    fn retract_stale_note(&self, session: SessionId) {
+        let Some(desktop) = &self.desktop else { return };
+        let current = self.session(session).and_then(|s| s.agent.as_ref()).is_some_and(|agent| {
+            !agent.seen && matches!(agent.state, molf_proto::AgentState::Waiting | molf_proto::AgentState::Done)
+        });
+        if !current {
+            desktop.retract(session);
+        }
+    }
+
+    /// The desktop's clicks come from its own thread; they enter GPUI here.
+    fn connect_desktop(&mut self, cx: &mut Context<Self>) {
+        let (sender, mut clicks) = futures::channel::mpsc::unbounded();
+        self.desktop = Desktop::connect(move |session| {
+            let _ = sender.unbounded_send(session);
+        });
+        cx.spawn(async move |this, cx| {
+            while let Some(session) = clicks.next().await {
+                if this.update(cx, |shell: &mut Shell, cx| shell.open_from_note(session, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn after_layout_change(&mut self, layout_changed: bool, cx: &mut Context<Self>) {
@@ -1329,6 +1374,7 @@ impl Shell {
             Update::SessionAdded { session } | Update::SessionChanged { session } => self.upsert(session, cx),
             Update::SessionRemoved { session } => {
                 self.table.remove(session);
+                self.retract_stale_note(session);
                 self.views.remove(&session);
                 // The tab goes with it, in any window (DM10); the list loses
                 // its row whether or not there was a tab.
@@ -1381,6 +1427,7 @@ impl Shell {
         if self.in_front_focused(id, cx) {
             self.mark_seen(id, cx);
         }
+        self.retract_stale_note(id);
         if let Some((view, _)) = self.views.get(&id) {
             view.update(cx, |view, cx| view.set_info(session, cx));
         }

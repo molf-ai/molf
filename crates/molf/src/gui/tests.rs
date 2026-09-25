@@ -1126,6 +1126,12 @@ fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
     agent_changed(cx, &daemon, 1, AgentState::Done);
     assert_eq!(titles(cx).len(), 2);
     assert!(titles(cx)[1].contains("session 1"), "{:?}", titles(cx));
+    // The name is the title as it is, and the body says what happened
+    // and where, one line each.
+    let bodies: Vec<String> = cx.shown_system_notifications().into_iter().map(|n| n.body.to_string()).collect();
+    assert_eq!(bodies[0].lines().next(), Some("Waiting for you"), "{bodies:?}");
+    assert_eq!(bodies[1].lines().next(), Some("Finished its turn"), "{bodies:?}");
+    assert_eq!(bodies[1].lines().count(), 2, "and the folder: {bodies:?}");
 
     // Session 2 is the tab in front of the only, focused window.
     agent_changed(cx, &daemon, 2, AgentState::Waiting);

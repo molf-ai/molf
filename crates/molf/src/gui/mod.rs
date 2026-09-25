@@ -6,6 +6,7 @@ mod control;
 mod folders;
 mod link;
 mod look;
+mod notify;
 mod palette;
 mod problems;
 mod sessions;

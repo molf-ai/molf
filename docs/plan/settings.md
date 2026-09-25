@@ -17,12 +17,17 @@
 целиком — остаётся последняя корректная конфигурация; неверный ключ — только
 он. Проблема показывается с файлом, строкой и колонкой, у незнакомой команды —
 «did you mean». Где именно показывается — значок с числом проблем в углу окна,
-по клику список — допущение.
+по клику список — допущение; сейчас он в верхней полосе окна. Каждый вид
+проблемы — своё целое сообщение каталога, текст разборщика — только
+непереведённой подробностью (D91). Проблемы файла состояния демона
+показываются тем же значком (PR6).
 
 **C4. Перечитка на лету** (спека S11, K3). Вотч каталога, а не inode;
 удаление файла — переход к умолчаниям; сохранение через rename не теряет
-следующие события. Тема, шрифт, клавиши — сразу; `shell` и `shell_integration`
-— для новых сессий; `scrollback` — без сброса живых терминалов.
+следующие события. После события — 100 мс тишины (не дольше секунды подряд)
+и перечитка; без событий поток спит, ничего не тикает (D112). Тема, шрифт,
+клавиши, `tray` — сразу; `shell` и `shell_integration` — для новых сессий;
+`scrollback` — без сброса живых терминалов.
 
 **C5. Открыть файл.** `settings::OpenFile`, `keymap::OpenFile`,
 `daemon::OpenFile` открывают файл в новой вкладке терминала редактором из
@@ -53,6 +58,7 @@
 {
   "$schema": "./schemas/daemon.json",
   "idle_exit_seconds": 1,
+  "tray": true,
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true },
   "sessions": { "names_from_prompt": true, "names_from_agent": true },
   "voice": { "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
@@ -63,7 +69,7 @@
 Форма и числа — допущения; значение каждого ключа описано там, где он
 действует ([terminal.md](terminal.md#настройки-терминала),
 [sessions.md](sessions.md), [windowing.md](windowing.md#окна),
-[voice.md](voice.md#настройки)).
+[voice.md](voice.md#настройки), [tray.md](tray.md#настройки)).
 
 ## Клавиши
 
@@ -85,7 +91,8 @@
 Библиотечные биндинги gpui-component не очищаются — иначе мертвы поля ввода.
 
 **C9. Контексты:** `Terminal`, `SearchBar`, `SessionList`, `SessionSwitcher`,
-`CommandPalette`, `Dragging`.
+`CommandPalette`, `Dragging`; флаг `dictating` у `Terminal`, пока идёт запись
+(`Terminal && dictating`, V5).
 
 **C10. Команды** — у каждой человеческое имя ключом каталога, объявленное
 рядом с действием (спека K10):
@@ -93,7 +100,8 @@
 | пространство | команды |
 |---|---|
 | `workspace` | из [windowing.md](windowing.md#клавиатура), плюс `CommandPalette`, `SwitchSession`, `NewWindow` |
-| `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `ShowNth { n }`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `LeaveList` |
+| `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `ShowNth { n }`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `TogglePin`, `LeaveList` |
+| `switcher` | `ShowHere` (S6) |
 | `terminal` | `SendKeystroke`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom` |
 | `voice` | `Dictate`, `Cancel` ([voice.md](voice.md)) |
 | `appearance` | `SelectTheme { name }`, `SelectModeSystem`, `SelectModeLight`, `SelectModeDark` |
@@ -109,8 +117,9 @@ gpui-component. Строка — имя команды и её клавиша; �
 идентификатору; недоступная команда приглушена с причиной. `Enter` выполняет,
 `Esc` сначала чистит запрос.
 
-**C12. Темы** (спека T12, F7 архива). 21 тема gpui-component в бинарнике;
-меню в заголовке окна и команды палитры. Режим System / Light / Dark отдельным
+**C12. Темы** (спека T12, F7 архива). 36 тем gpui-component в бинарнике;
+меню Appearance в верхней полосе окна (системного заголовка с меню на Linux у
+GPUI нет) и команды палитры. Режим System / Light / Dark отдельным
 подменю, галочка — только у действительно показанной темы. Выбор именованной
 темы сохраняет её и включает соответствующий режим одной правкой
 `settings.json` — это единственная запись окна в файл настроек, через правку

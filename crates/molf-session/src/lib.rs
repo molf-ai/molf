@@ -152,6 +152,31 @@ pub struct Foreground {
     pub pid: i32,
     pub comm: String,
     pub cwd: Option<PathBuf>,
+    /// The group is the session's own leader's: the program the session was
+    /// started with, not something it started.
+    pub leader: bool,
+}
+
+impl Foreground {
+    /// The command line as the person typed it, near enough: `npm run dev`
+    /// says more in a question than `node`. The name where the system does
+    /// not tell.
+    pub fn command(&self) -> String {
+        command_line(self.pid).filter(|line| !line.is_empty()).unwrap_or_else(|| self.comm.clone())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn command_line(pid: i32) -> Option<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let words: Vec<String> =
+        raw.split(|b| *b == 0).filter(|w| !w.is_empty()).map(|w| String::from_utf8_lossy(w).into_owned()).collect();
+    Some(words.join(" "))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn command_line(_: i32) -> Option<String> {
+    None
 }
 
 /// Columns and rows of a terminal. Never smaller than two by one: the engine
@@ -742,7 +767,7 @@ impl Session {
         if pgid <= 0 {
             return None;
         }
-        foreground_process(pgid)
+        foreground_process(pgid).map(|foreground| Foreground { leader: pgid == self.child, ..foreground })
     }
 
     /// The working directory as best we know it: what the shell reported, or
@@ -864,7 +889,7 @@ fn start(id: SessionId, launch: &Launch, slave: File) -> io::Result<libc::pid_t>
 fn foreground_process(pid: libc::pid_t) -> Option<Foreground> {
     let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
     let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
-    Some(Foreground { pid, comm: comm.trim().to_string(), cwd })
+    Some(Foreground { pid, comm: comm.trim().to_string(), cwd, leader: false })
 }
 
 #[cfg(target_os = "macos")]
@@ -895,7 +920,7 @@ fn foreground_process(pid: libc::pid_t) -> Option<Foreground> {
     } else {
         None
     };
-    Some(Foreground { pid, comm, cwd })
+    Some(Foreground { pid, comm, cwd, leader: false })
 }
 
 // The slave end is opened in a way of each system's own (`open_slave`), and

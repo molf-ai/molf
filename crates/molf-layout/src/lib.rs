@@ -699,6 +699,19 @@ impl Workspace {
         }
     }
 
+    /// Pinned sessions' tabs before the others in every strip (D115). The
+    /// list's tab stands with them: closing it only hides it, too. The model
+    /// does not know what is pinned — the daemon does — so whoever does asks
+    /// for this after every change of either.
+    pub fn pinned_first(&mut self, pinned: impl Fn(SessionId) -> bool) {
+        let first = |tab: &Tab| tab.session().is_none_or(&pinned);
+        self.change(|ws| {
+            for window in &mut ws.windows {
+                window.root.visit_groups_mut(&mut |group| group.partition(&first));
+            }
+        })
+    }
+
     /// The session is gone at the daemon (DM10): its tab, if any, goes too.
     pub fn remove_session(&mut self, session: SessionId) -> Option<TabId> {
         self.change(|ws| {

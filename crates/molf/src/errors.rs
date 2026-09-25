@@ -32,6 +32,7 @@ pub fn describe(error: &CallError) -> String {
             Some(RefusedReason::Busy) => t!("error-refused-busy"),
             Some(RefusedReason::QueueFull) => t!("error-refused-queue-full"),
             Some(RefusedReason::SessionRunning) => t!("error-refused-session-running"),
+            Some(RefusedReason::ProgramRunning) => t!("error-refused-program-running"),
             Some(RefusedReason::ShuttingDown) => t!("error-refused-shutting-down"),
             Some(RefusedReason::Observer) => t!("error-refused-observer"),
             _ => t!("error-refused"),

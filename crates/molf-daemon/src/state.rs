@@ -31,6 +31,8 @@ pub struct SessionState {
     /// agent's own name for the conversation — not the prompt itself.
     #[serde(default)]
     pub agent_name: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     // No size: the window that shows a restored session sets it on attach,
     // and a size written down would only be a second opinion (DM12).
 }

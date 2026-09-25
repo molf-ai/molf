@@ -28,6 +28,9 @@ pub struct Meta {
     pub agent: AgentTrack,
     /// Brought back from the state file: see `SessionInfo::history_lost`.
     pub history_lost: bool,
+    /// See `SessionInfo::pinned`. Written only with the registry held: it
+    /// decides the session's side of the list.
+    pub pinned: bool,
     pub colors: Option<(u32, u32)>,
     pub palette: Option<[u32; 16]>,
 }
@@ -243,11 +246,12 @@ impl Entry {
             lifecycle: meta.lifecycle.clone(),
             agent: meta.agent.info().cloned(),
             history_lost: meta.history_lost,
+            pinned: meta.pinned,
         }
     }
 
-    /// What of this session is written down (DM12): who it is, where, and
-    /// what it is called. Its place in the list is the order of the file.
+    /// What of this session is written down (DM12): who it is, where, what
+    /// it is called, and whether it is pinned. Its place in the list is the order of the file.
     pub fn saved(&self) -> SessionState {
         let meta = self.meta.lock().unwrap();
         SessionState {
@@ -255,6 +259,7 @@ impl Entry {
             cwd: WirePath::new(meta.cwd.cwd()),
             user_name: meta.user_name.clone(),
             agent_name: meta.agent_name.clone(),
+            pinned: meta.pinned,
         }
     }
 }

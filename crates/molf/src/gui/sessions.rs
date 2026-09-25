@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::{
     ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    dialog::DialogButtonProps,
+    dialog::{DialogButtonProps, DialogFooter},
     input::{Input, InputEvent, InputState},
     menu::{ContextMenuExt as _, PopupMenuItem},
     tooltip::Tooltip,
@@ -69,6 +69,53 @@ pub fn agent_dot(info: &SessionInfo, theme: &gpui_component::Theme) -> Option<gp
     )
 }
 
+/// Closing the tab of an unpinned session with a program running (D115):
+/// pin it and hide the tab, stop it, or leave everything as it was. The
+/// process asked about is the one stopped: a shell replaced meanwhile is
+/// not.
+pub fn confirm_close(
+    session: SessionId,
+    incarnation: u32,
+    name: String,
+    program: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let button = |id: &'static str, button: Button| div().debug_selector(move || id.into()).child(button);
+        alert
+            .title(SharedString::from(t!("close-confirm-title", name = name.as_str())))
+            .description(SharedString::from(t!("close-confirm-body", program = program.as_str())))
+            .footer(
+                DialogFooter::new()
+                    .child(button(
+                        "close-cancel",
+                        Button::new("close-cancel")
+                            .label(t!("dialog-cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ))
+                    .child(button(
+                        "close-stop",
+                        Button::new("close-stop").label(t!("close-confirm-stop")).danger().on_click(
+                            move |_, window, cx| {
+                                window.close_dialog(cx);
+                                shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
+                            },
+                        ),
+                    ))
+                    .child(button(
+                        "close-pin",
+                        Button::new("close-pin").label(t!("close-confirm-pin")).primary().on_click(
+                            move |_, window, cx| {
+                                window.close_dialog(cx);
+                                shell::later(cx, move |shell, cx| shell.pin_and_hide(session, cx));
+                            },
+                        ),
+                    )),
+            )
+    });
+}
+
 struct Editing {
     session: SessionId,
     input: Entity<InputState>,
@@ -81,8 +128,9 @@ pub struct SessionList {
     /// The keyboard's row (S2).
     cursor: Option<SessionId>,
     editing: Option<Editing>,
-    /// Where a row being moved would land: before this index.
-    drop_index: Option<usize>,
+    /// Where a row being moved would land: before this index, in the
+    /// section `.1` says is pinned or not (D115).
+    drop_index: Option<(usize, bool)>,
     _subscription: Subscription,
 }
 
@@ -213,6 +261,91 @@ impl SessionList {
         });
     }
 
+    /// A row let go over the list: to where the pointer last said, or to
+    /// `fallback` when it said nothing.
+    fn drop_row(&mut self, drag: &Dragged, fallback: (usize, bool), cx: &mut Context<Self>) {
+        let Dragged::Session(session) = *drag else { return };
+        let (to, pinned) = self.drop_index.take().unwrap_or(fallback);
+        shell::shell(cx).update(cx, |shell, _| shell.take_drag());
+        shell::later(cx, move |shell, cx| {
+            // A session that ended while it was dragged has no place
+            // to move from, and nothing to ask the daemon.
+            let Some(from) = shell.position(session) else { return };
+            // `to` counts the row being moved; the daemon's index is
+            // after it is taken out.
+            let index = if to > from { to - 1 } else { to };
+            shell.reorder(session, index, pinned, cx);
+        });
+        cx.notify();
+    }
+
+    /// Where a row goes when dropped on this: `target`, while the pointer
+    /// is over it.
+    fn track_drop(&mut self, event: &DragMoveEvent<Dragged>, target: (usize, bool), cx: &mut Context<Self>) {
+        if matches!(event.drag(cx), Dragged::Session(_))
+            && event.bounds.contains(&event.event.position)
+            && self.drop_index != Some(target)
+        {
+            self.drop_index = Some(target);
+            cx.notify();
+        }
+    }
+
+    /// The head of a section (D115): its name and how many rows it holds. A
+    /// row dropped on it joins the section at the boundary — the end of the
+    /// pinned rows, the start of the others.
+    fn section_head(&self, pinned: bool, count: usize, boundary: usize, cx: &Context<Self>) -> AnyElement {
+        let theme: &Theme = cx.theme();
+        let target = (boundary, pinned);
+        let label = if pinned { t!("sessions-section-pinned") } else { t!("sessions-section-others") };
+        div()
+            .id(if pinned { "head-pinned" } else { "head-others" })
+            .debug_selector(move || if pinned { "head-pinned".into() } else { "head-others".into() })
+            .flex()
+            .items_baseline()
+            .gap_2()
+            .h(px(26.))
+            .px_2()
+            .mt_1()
+            .rounded(theme.radius)
+            .text_xs()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(theme.muted_foreground)
+            .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
+            .child(SharedString::from(label))
+            .child(div().font_weight(gpui::FontWeight::NORMAL).child(SharedString::from(count.to_string())))
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
+            )
+            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, target, cx)))
+            .into_any_element()
+    }
+
+    /// Nothing pinned yet: where to drop a row to pin it.
+    fn pinned_placeholder(&self, cx: &Context<Self>) -> AnyElement {
+        let theme: &Theme = cx.theme();
+        let target = (0, true);
+        div()
+            .id("pinned-empty")
+            .debug_selector(|| "pinned-empty".into())
+            .mx_1()
+            .p_3()
+            .rounded(theme.radius)
+            .border_1()
+            .border_dashed()
+            .border_color(theme.border)
+            .text_xs()
+            .text_center()
+            .text_color(theme.muted_foreground)
+            .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
+            .child(SharedString::from(t!("sessions-pinned-empty")))
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
+            )
+            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, target, cx)))
+            .into_any_element()
+    }
+
     fn with_cursor(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Self, SessionId, &mut Context<Self>)) {
         if let Some(session) = self.cursor {
             f(self, session, cx);
@@ -221,9 +354,11 @@ impl SessionList {
 
     // ── Drawing ─────────────────────────────────────────────────────────
 
+    #[allow(clippy::too_many_arguments)]
     fn row(
         &self,
         index: usize,
+        section_end: usize,
         info: &SessionInfo,
         place: Whereabouts,
         focused: bool,
@@ -332,7 +467,12 @@ impl SessionList {
             // The keyboard's row, the way the library's lists mark it.
             .when(at_cursor && !active, |s| s.bg(theme.list_active))
             .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
-            .when(self.drop_index == Some(index), |s| s.border_t_2().border_color(theme.drop_target))
+            // Where a dragged row would land; after the last row of a section
+            // the line is under it, since the next row is in the other one.
+            .when(self.drop_index == Some((index, info.pinned)), |s| s.border_t_2().border_color(theme.drop_target))
+            .when(index + 1 == section_end && self.drop_index == Some((section_end, info.pinned)), |s| {
+                s.border_b_2().border_color(theme.drop_target)
+            })
             .when_some(tooltip, |row, tooltip| {
                 row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             })
@@ -367,68 +507,60 @@ impl SessionList {
                     cx.new(|_| RowGhost(ghost))
                 }
             })
-            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
-                if !matches!(event.drag(cx), Dragged::Session(_)) {
-                    return;
-                }
-                let b = event.bounds;
-                let p = event.event.position;
-                if b.contains(&p) {
-                    let before = p.y < b.center().y;
-                    let at = if before { index } else { index + 1 };
-                    if this.drop_index != Some(at) {
-                        this.drop_index = Some(at);
-                        cx.notify();
+            // A row dropped on a row joins that row's section (D115).
+            .on_drag_move({
+                let pinned = info.pinned;
+                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
+                    let (b, p) = (event.bounds, event.event.position);
+                    let at = if p.y < b.center().y { index } else { index + 1 };
+                    this.track_drop(event, (at, pinned), cx);
+                })
+            })
+            .on_drop({
+                let pinned = info.pinned;
+                cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, (index, pinned), cx))
+            })
+            .context_menu({
+                let pin_label = if info.pinned { t!("session-unpin") } else { t!("session-pin") };
+                move |menu, _, cx| {
+                    let mut menu = menu
+                        .item(PopupMenuItem::new(pin_label.clone()).action(Box::new(TogglePin)))
+                        .separator()
+                        .item(PopupMenuItem::new(t!("session-rename")).action(Box::new(Rename)))
+                        .item(PopupMenuItem::new(t!("session-reset-name")).action(Box::new(ResetName)))
+                        .separator();
+                    if foreign {
+                        menu = menu.item(PopupMenuItem::new(t!("session-bring-here")).on_click(move |_, _, cx| {
+                            shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(here), cx))
+                        }));
                     }
+                    // Every other window but this one and the one the session is
+                    // in, as they are when the menu opens.
+                    let targets: Vec<(u32, molf_layout::WindowId)> = {
+                        let shell = shell::shell(cx);
+                        let shell = shell.read(cx);
+                        let current = shell.window_of_session(id);
+                        shell
+                            .model()
+                            .windows()
+                            .iter()
+                            .filter(|w| w.id != here && Some(w.id) != current)
+                            .map(|w| (w.number, w.id))
+                            .collect()
+                    };
+                    for (number, target) in targets {
+                        menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(
+                            move |_, _, cx| {
+                                shell::later(cx, move |shell, cx| {
+                                    shell.show_at(id, molf_layout::Place::Window(target), cx)
+                                })
+                            },
+                        ));
+                    }
+                    menu.item(PopupMenuItem::new(t!("session-open-in-new-window")).action(Box::new(OpenInNewWindow)))
+                        .separator()
+                        .item(PopupMenuItem::new(t!("session-stop")).action(Box::new(Stop)))
                 }
-            }))
-            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| {
-                let Dragged::Session(session) = *drag else { return };
-                let to = this.drop_index.take().unwrap_or(index);
-                shell::shell(cx).update(cx, |shell, _| shell.take_drag());
-                shell::later(cx, move |shell, cx| {
-                    // A session that ended while it was dragged has no place
-                    // to move from, and nothing to ask the daemon.
-                    let Some(from) = shell.position(session) else { return };
-                    // `to` counts the row being moved; the daemon's index is
-                    // after it is taken out.
-                    let index = if to > from { to - 1 } else { to };
-                    shell.reorder(session, index, cx);
-                });
-                cx.notify();
-            }))
-            .context_menu(move |menu, _, cx| {
-                let mut menu = menu
-                    .item(PopupMenuItem::new(t!("session-rename")).action(Box::new(Rename)))
-                    .item(PopupMenuItem::new(t!("session-reset-name")).action(Box::new(ResetName)))
-                    .separator();
-                if foreign {
-                    menu = menu.item(PopupMenuItem::new(t!("session-bring-here")).on_click(move |_, _, cx| {
-                        shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(here), cx))
-                    }));
-                }
-                // Every other window but this one and the one the session is
-                // in, as they are when the menu opens.
-                let targets: Vec<(u32, molf_layout::WindowId)> = {
-                    let shell = shell::shell(cx);
-                    let shell = shell.read(cx);
-                    let current = shell.window_of_session(id);
-                    shell
-                        .model()
-                        .windows()
-                        .iter()
-                        .filter(|w| w.id != here && Some(w.id) != current)
-                        .map(|w| (w.number, w.id))
-                        .collect()
-                };
-                for (number, target) in targets {
-                    menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(move |_, _, cx| {
-                        shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(target), cx))
-                    }));
-                }
-                menu.item(PopupMenuItem::new(t!("session-open-in-new-window")).action(Box::new(OpenInNewWindow)))
-                    .separator()
-                    .item(PopupMenuItem::new(t!("session-stop")).action(Box::new(Stop)))
             });
         // The menu's commands act on the cursor: a right click puts it here.
         div()
@@ -456,17 +588,28 @@ impl Render for SessionList {
         let rows: Vec<AnyElement> = {
             let shell = shell::shell(cx);
             let shell = shell.read(cx);
-            // Shown here, in another window, or nowhere: the layout's
-            // knowledge; everything else is the daemon's.
-            shell
-                .sessions()
-                .iter()
-                .enumerate()
-                .map(|(i, info)| {
-                    let place = shell.model().whereabouts(shell::layout_id(info.id), self.window);
-                    self.row(i, info, place, focused, shell, cx)
-                })
-                .collect()
+            let sessions = shell.sessions();
+            // Two sections (D115): the pinned rows first, then the others,
+            // each under its head; the boundary is one index.
+            let pinned = shell.pinned_count();
+            let mut rows = vec![self.section_head(true, pinned, pinned, cx)];
+            if pinned == 0 {
+                rows.push(self.pinned_placeholder(cx));
+            }
+            for (i, info) in sessions.iter().enumerate() {
+                if i == pinned {
+                    rows.push(self.section_head(false, sessions.len() - pinned, pinned, cx));
+                }
+                let section_end = if info.pinned { pinned } else { sessions.len() };
+                // Shown here, in another window, or nowhere: the layout's
+                // knowledge; everything else is the daemon's.
+                let place = shell.model().whereabouts(shell::layout_id(info.id), self.window);
+                rows.push(self.row(i, section_end, info, place, focused, shell, cx));
+            }
+            if sessions.len() == pinned {
+                rows.push(self.section_head(false, 0, pinned, cx));
+            }
+            rows
         };
         // While a name is being typed the list's keys are not the list's:
         // Enter commits the name and must not also show the session, Delete
@@ -500,6 +643,9 @@ impl Render for SessionList {
             }))
             .on_action(cx.listener(|this, _: &OpenInNewWindow, _, cx| {
                 this.with_cursor(cx, |_, s, cx| shell::later(cx, move |shell, cx| shell.open_in_new_window(s, cx)))
+            }))
+            .on_action(cx.listener(|this, _: &TogglePin, _, cx| {
+                this.with_cursor(cx, |_, s, cx| shell::later(cx, move |shell, cx| shell.toggle_pin(s, cx)))
             }))
             .on_action(cx.listener(|this, _: &Stop, window, cx| {
                 if let Some(s) = this.cursor {

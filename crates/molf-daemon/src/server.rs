@@ -414,8 +414,13 @@ impl Connection {
                 attachment.seen_generation = None;
             })),
             Call::Rename { session, name } => ok(hub.rename(session, name)),
-            Call::ReorderSession { session, index } => ok(hub.reorder(session, index)),
-            Call::Kill { session, incarnation } => {
+            Call::ReorderSession { session, index, pinned } => ok(hub.reorder(session, index, pinned)),
+            Call::Kill { session, incarnation, if_idle } => {
+                // Refused before anything is let go: the screen stays
+                // attached for the question the window asks next.
+                if if_idle && let Err(error) = hub.refuse_if_busy(session, incarnation) {
+                    return Some(CallResult::Error(error));
+                }
                 if let Some(attachment) = self.attachments.remove(&session) {
                     attachment.entry.remove_watcher(self.client);
                 }

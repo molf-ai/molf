@@ -262,9 +262,17 @@ impl WindowView {
             this.new_terminal(|_| Place::NewWindow { bounds: None }, cx)
         }))
         .on_action(cx.listener(|this, _: &ws_actions::CloseTab, _, cx| {
-            this.with_model(cx, |ws, id| {
-                if let Some(tab) = ws.selected_tab(id) {
-                    let _ = ws.close_tab(tab);
+            this.act(cx, |shell, id, cx| {
+                if let Some(tab) = shell.model().selected_tab(id) {
+                    shell.close_tab(tab, cx);
+                }
+            })
+        }))
+        .on_action(cx.listener(|this, _: &molf_keymap::actions::sessions::TogglePin, _, cx| {
+            this.act(cx, |shell, id, cx| {
+                let model = shell.model();
+                if let Some(session) = model.selected_tab(id).and_then(|t| model.tab(t)).and_then(|t| t.session()) {
+                    shell.toggle_pin(shell::wire_id(session), cx);
                 }
             })
         }))
@@ -620,6 +628,12 @@ impl WindowView {
             .filter(|dictation| session.is_some_and(|s| s.id == dictation.target.session))
             .map(|dictation| voice::target_dot(dictation, cx));
         let bell = session.is_some_and(|s| shell.bell(s.id));
+        // A pinned session's tab only hides (D115), and says so: a dash, not
+        // a cross.
+        let pinned = session.map(|s| (s.id, s.pinned));
+        let hides = pinned.is_some_and(|(_, pinned)| pinned);
+        let (close_icon, close_label) =
+            if hides { (IconName::Minus, t!("tab-hide")) } else { (IconName::Close, t!("tab-close")) };
         let ghost = label.clone();
         let targets = targets.clone();
         let hover = theme.secondary_hover;
@@ -646,16 +660,16 @@ impl WindowView {
             .when(bell, |d| d.child(div().size(px(7.)).rounded_full().bg(theme.warning)))
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             .child(
-                control_with_id(("close", tab_id.0), Role::Button, t!("tab-close"))
+                control_with_id(("close", tab_id.0), Role::Button, close_label.clone())
                     .debug_selector(move || format!("close-{}", tab_id.0))
                     .p(px(2.))
                     .rounded(px(3.))
                     .text_color(theme.muted_foreground)
                     .hover(move |s| s.bg(hover))
-                    .child(gpui_component::Icon::new(IconName::Close).xsmall())
+                    .child(gpui_component::Icon::new(close_icon).xsmall())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.with_model(cx, move |ws, _| drop(ws.close_tab(tab_id)));
+                        this.act(cx, move |shell, _, cx| shell.close_tab(tab_id, cx));
                     })),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.with_model(cx, move |ws, _| drop(ws.select(tab_id)))))
@@ -676,6 +690,14 @@ impl WindowView {
             .context_menu(move |menu, _, _| {
                 use gpui_component::menu::PopupMenuItem;
                 let mut menu = menu;
+                if let Some((session, pinned)) = pinned {
+                    let label = if pinned { t!("session-unpin") } else { t!("session-pin") };
+                    menu =
+                        menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                            shell::later(cx, move |shell, cx| shell.toggle_pin(session, cx))
+                        }))
+                        .separator();
+                }
                 for (number, target) in targets.iter().copied() {
                     menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(move |_, _, cx| {
                         shell::later(cx, move |shell, cx| {
@@ -683,9 +705,10 @@ impl WindowView {
                         })
                     }));
                 }
-                menu.item(PopupMenuItem::new(t!("tab-close")).on_click(move |_, _, cx| {
-                    shell::later(cx, move |shell, cx| drop(shell.apply(cx, |ws| ws.close_tab(tab_id))))
-                }))
+                menu.item(
+                    PopupMenuItem::new(close_label.clone())
+                        .on_click(move |_, _, cx| shell::later(cx, move |shell, cx| shell.close_tab(tab_id, cx))),
+                )
             })
             .into_any_element()
     }
@@ -715,13 +738,35 @@ impl WindowView {
             .on_drop(
                 cx.listener(move |this, drag: &Dragged, window, cx| this.drop_on_strip(gid, None, drag, window, cx)),
             )
-            .children(
-                group
-                    .tabs()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, tab)| self.tab(gid, i, tab, group.selected_index() == i, active, shell, targets, cx)),
-            )
+            .children(group.tabs().iter().enumerate().flat_map(|(i, tab)| {
+                // A line where the pinned sessions' tabs end and the others
+                // begin (D115); the list's tab stands with the pinned ones
+                // but draws no line of its own.
+                let pinned = |tab: &molf_layout::Tab| {
+                    tab.session().and_then(|s| shell.session(shell::wire_id(s))).is_some_and(|s| s.pinned)
+                };
+                let boundary = i > 0 && !pinned(tab) && tab.session().is_some() && pinned(&group.tabs()[i - 1]);
+                let line = boundary.then(|| {
+                    div()
+                        .flex_none()
+                        .h_full()
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .child(div().w(px(1.)).h(px(STRIP / 2.)).bg(theme.border))
+                        .into_any_element()
+                });
+                line.into_iter().chain(std::iter::once(self.tab(
+                    gid,
+                    i,
+                    tab,
+                    group.selected_index() == i,
+                    active,
+                    shell,
+                    targets,
+                    cx,
+                )))
+            }))
             // `+` above the list is a new terminal, as `NewTerminal` from
             // here (S2): it goes beside the list, not into its group.
             .when(group.tabs().iter().any(|t| t.is_list()), |strip| {

@@ -44,7 +44,7 @@ fn a_client_that_stops_reading_does_not_block_other_clients() {
         assert!(matches!(response, CallResult::Sessions { .. }), "other client stalled: {response:?}");
         assert!(started.elapsed() < Duration::from_secs(2));
         let other = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
-        control.ok(Call::Kill { session: other.id, incarnation: other.incarnation });
+        control.ok(Call::Kill { session: other.id, incarnation: other.incarnation, if_idle: false });
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut replies = Vec::new();
         while replies.len() < 16 && Instant::now() < deadline {
@@ -74,7 +74,7 @@ fn a_client_that_stops_reading_does_not_block_other_clients() {
         assert_eq!(pending_messages, 0);
         assert!(high_water_messages >= 2, "the fixture must exercise a queued backlog");
     }
-    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation });
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 
 #[test]
@@ -137,6 +137,6 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
         assert_eq!(replies, (2..=17).collect::<Vec<_>>());
         assert!(updates > 0);
         assert_eq!(slow_screen.screen.rows, expected, "slow and fast replicas diverged");
-        fast.ok(Call::Kill { session: session.id, incarnation: session.incarnation });
+        fast.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
     }
 }

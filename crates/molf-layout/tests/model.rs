@@ -56,6 +56,22 @@ fn a_tab_dropped_on_the_edge_makes_a_second_group() {
     assert_ne!(w.active_group(), group);
 }
 
+/// D115: pinned sessions' tabs lead their strip, each side in its own order,
+/// and the selected tab stays selected; nothing to move is no change.
+#[test]
+fn pinned_tabs_come_first_in_their_strip() {
+    let (mut ws, tabs) = with_tabs(4);
+    let strip = |ws: &Workspace| ws.windows()[0].active().tabs().iter().map(|t| t.id).collect::<Vec<_>>();
+    ws.select(tabs[1]).unwrap();
+    ws.pinned_first(|session| session == s(3) || session == s(4));
+    ws.check().unwrap();
+    assert_eq!(strip(&ws), vec![tabs[2], tabs[3], tabs[0], tabs[1]]);
+    assert_eq!(ws.selected_tab(first_window(&ws)), Some(tabs[1]));
+    let revision = ws.revision();
+    ws.pinned_first(|session| session == s(3) || session == s(4));
+    assert_eq!(ws.revision(), revision);
+}
+
 #[test]
 fn a_lone_tab_to_the_edge_of_its_own_group_changes_nothing() {
     let (mut ws, tabs) = with_tabs(1);

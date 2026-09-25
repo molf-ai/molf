@@ -241,6 +241,7 @@ impl Hub {
                     Meta {
                         user_name: saved.user_name,
                         agent_name: saved.agent_name,
+                        pinned: saved.pinned,
                         cwd: crate::cwd::CwdTrack::new(saved.cwd.into()),
                         cols: 80,
                         rows: 24,
@@ -397,6 +398,24 @@ impl Hub {
         result.map(|()| entry.info())
     }
 
+    /// `Kill` with `if_idle` (D115): refused while something other than a
+    /// shell at its prompt is in the foreground, naming it.
+    pub fn refuse_if_busy(&self, id: SessionId, incarnation: u32) -> Result<(), CallError> {
+        let entry = self.find(id)?;
+        let current = entry.incarnation();
+        if current != incarnation {
+            return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
+        }
+        match self.running_program(&entry) {
+            Some(program) => {
+                let mut error = CallError::refused(RefusedReason::ProgramRunning);
+                error.details.get_or_insert_default().program = Some(program.into());
+                Err(error)
+            }
+            None => Ok(()),
+        }
+    }
+
     pub fn kill(self: &Arc<Self>, id: SessionId, incarnation: u32) -> Result<(), CallError> {
         let entry = self.find(id)?;
         let current = entry.incarnation();
@@ -427,11 +446,31 @@ impl Hub {
         Ok(())
     }
 
-    /// The person moved a row of the list (S3). The order is written down
-    /// and goes to every window whole.
-    pub fn reorder(&self, id: SessionId, index: u32) -> Result<(), CallError> {
+    /// What closing the tab of this session would end besides a shell at
+    /// its prompt (D115): the foreground group when it is not the session's
+    /// own, or the session's own program when that is not a shell. A pty
+    /// that no longer says who owns it has nothing left to lose.
+    fn running_program(&self, entry: &Entry) -> Option<String> {
+        let foreground = entry.live()?.foreground()?;
+        let shell = SHELLS.contains(&foreground.comm.as_str())
+            || self
+                .config()
+                .shell
+                .as_deref()
+                .is_some_and(|s| Path::new(s).file_name().is_some_and(|n| n == foreground.comm.as_str()));
+        (!(foreground.leader && shell)).then(|| foreground.command())
+    }
+
+    /// The person moved a row of the list (S3), maybe across into the other
+    /// section (D115). The order is written down and goes to every window
+    /// whole; a row that changed sides goes as a change of the session first.
+    pub fn reorder(&self, id: SessionId, index: u32, pinned: bool) -> Result<(), CallError> {
         let mut registry = self.registry.lock().unwrap();
-        let order = registry.reorder(id, index).ok_or_else(|| CallError::new(ErrorCode::NoSuchSession))?;
+        let (order, flipped) =
+            registry.reorder(id, index, pinned).ok_or_else(|| CallError::new(ErrorCode::NoSuchSession))?;
+        if let Some(entry) = flipped.then(|| registry.get(id)).flatten() {
+            registry.broadcast(Update::SessionChanged { session: entry.info() });
+        }
         registry.broadcast(Update::SessionsReordered { order });
         self.persist.save(registry);
         Ok(())

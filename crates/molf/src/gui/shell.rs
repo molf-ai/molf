@@ -586,6 +586,10 @@ impl Shell {
     pub fn apply<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Workspace) -> R) -> R {
         let (revision, active) = (self.layout.model.revision(), self.layout.model.active_window());
         let result = f(&mut self.layout.model);
+        // Wherever a tab went, and whatever was pinned meanwhile, pinned
+        // sessions' tabs lead their strip (D115).
+        let table = &self.table;
+        self.layout.model.pinned_first(|s| table.get(wire_id(s)).is_some_and(|info| info.pinned));
         // A broken invariant is a defect of the model, not of the person;
         // the tests are where it is caught, and a release build does not
         // walk the whole layout on every move of a border.
@@ -891,18 +895,95 @@ impl Shell {
         self.call(Call::Rename { session, name }, cx);
     }
 
-    /// The row moved to `index` (S3): shown at once, confirmed by the
-    /// daemon's `SessionsReordered`.
-    pub fn reorder(&mut self, session: SessionId, index: usize, cx: &mut Context<Self>) {
-        if self.table.move_to(session, index) {
+    /// The row moved to `index`, into the section `pinned` names (S3,
+    /// D115): shown at once, confirmed by the daemon's `SessionsReordered`.
+    /// A row that changed sides takes its tab along in the strip.
+    pub fn reorder(&mut self, session: SessionId, index: usize, pinned: bool, cx: &mut Context<Self>) {
+        if self.table.move_to(session, index, pinned) {
+            self.call(Call::ReorderSession { session, index: index as u32, pinned }, cx);
+            self.apply(cx, |_| ());
             cx.notify();
-            self.call(Call::ReorderSession { session, index: index as u32 }, cx);
         }
+    }
+
+    /// Pinned: to the end of the pinned rows; unpinned: to the head of the
+    /// others (D115). Asked where it stands, the section's boundary is where
+    /// it lands.
+    pub fn set_pinned(&mut self, session: SessionId, pinned: bool, cx: &mut Context<Self>) {
+        if let Some(at) = self.position(session)
+            && self.session(session).is_some_and(|s| s.pinned != pinned)
+        {
+            self.reorder(session, at, pinned, cx);
+        }
+    }
+
+    pub fn toggle_pin(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        if let Some(pinned) = self.session(session).map(|s| s.pinned) {
+            self.set_pinned(session, !pinned, cx);
+        }
+    }
+
+    /// Closing a tab (D115). The list's tab and a pinned session's are
+    /// hidden; any other session ends — at once when only a shell at its
+    /// prompt goes with it, after a question otherwise. The daemon checks,
+    /// not the window: it is the one that knows what runs, at the moment it
+    /// would end it. Without the daemon nothing can end, and the tab is
+    /// only hidden.
+    pub fn close_tab(&mut self, tab: molf_layout::TabId, cx: &mut Context<Self>) {
+        let target = self
+            .layout
+            .model
+            .tab(tab)
+            .and_then(|t| t.session())
+            .and_then(|s| self.session(wire_id(s)))
+            .filter(|info| !info.pinned && self.connected())
+            .map(|info| (info.id, info.incarnation));
+        let Some((session, incarnation)) = target else {
+            self.apply(cx, |ws| drop(ws.close_tab(tab)));
+            return;
+        };
+        self.request(Call::Kill { session, incarnation, if_idle: true }, move |shell, result, cx| {
+            let CallResult::Error(error) = result else { return };
+            let program = error
+                .details
+                .as_ref()
+                .and_then(|d| d.program.as_deref().map(str::to_string))
+                .filter(|_| error.reason() == Some(RefusedReason::ProgramRunning));
+            match program {
+                Some(program) => shell.ask_close(session, incarnation, program, cx),
+                None => shell.notice(crate::errors::describe(&error), cx),
+            }
+        });
+    }
+
+    /// The question of a close that would end a program (D115), in the
+    /// window that shows the session.
+    fn ask_close(&mut self, session: SessionId, incarnation: u32, program: String, cx: &mut Context<Self>) {
+        let Some(name) = self.session(session).map(|s| s.name.clone()) else { return };
+        let window = self.window_of_session(session).unwrap_or(self.layout.model.active_window());
+        let Some(handle) = self.handle(window) else { return };
+        // Outside the shell's update: the dialog reads the shell as it draws.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                super::sessions::confirm_close(session, incarnation, name, program, window, cx)
+            });
+        });
+    }
+
+    /// "Pin & hide" from that question: the session stays, out of sight.
+    pub fn pin_and_hide(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        self.set_pinned(session, true, cx);
+        self.apply(cx, |ws| ws.tab_of(layout_id(session)).map(|tab| ws.close_tab(tab)));
     }
 
     /// Where a row is in the list.
     pub fn position(&self, session: SessionId) -> Option<usize> {
         self.table.position(session)
+    }
+
+    /// The pinned rows are the first this many (D115).
+    pub fn pinned_count(&self) -> usize {
+        self.table.pinned_count()
     }
 
     /// Stop: the process ends and the session leaves the list (S2, DM10).
@@ -911,7 +992,13 @@ impl Shell {
         // A Stop names the process the row showed; a row already gone has
         // none left to name.
         let Some(incarnation) = self.session(session).map(|s| s.incarnation) else { return };
-        self.call(Call::Kill { session, incarnation }, cx);
+        self.stop_incarnation(session, incarnation, cx);
+    }
+
+    /// Stop exactly this process: a question answered after the shell was
+    /// replaced does not end the new one.
+    pub fn stop_incarnation(&mut self, session: SessionId, incarnation: u32, cx: &mut Context<Self>) {
+        self.call(Call::Kill { session, incarnation, if_idle: false }, cx);
     }
 
     /// "Open in new window": the session's tab, wherever it was or wasn't,
@@ -1283,6 +1370,7 @@ impl Shell {
 
     fn upsert(&mut self, session: SessionInfo, cx: &mut Context<Self>) {
         let id = session.id;
+        let flipped = self.session(id).is_some_and(|before| before.pinned != session.pinned);
         let attention = self.table.upsert(session.clone(), self.settings().agent.notify);
         if let Some(attention) = attention {
             self.notify_attention(id, attention, cx);
@@ -1292,6 +1380,10 @@ impl Shell {
         }
         if let Some((view, _)) = self.views.get(&id) {
             view.update(cx, |view, cx| view.set_info(session, cx));
+        }
+        // Pinned or unpinned elsewhere: its tab changes sides here too.
+        if flipped {
+            self.apply(cx, |_| ());
         }
         cx.notify();
     }

@@ -151,14 +151,61 @@ fn kill_removes_the_session_and_says_so() {
     let peer = connect(&daemon);
     peer.call(Call::SubscribeSessions);
     let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
-    assert_eq!(peer.error(Call::Kill { session: session.id, incarnation: 5 }).code, ErrorCode::StaleIncarnation);
-    peer.ok(Call::Kill { session: session.id, incarnation: 1 });
+    assert_eq!(
+        peer.error(Call::Kill { session: session.id, incarnation: 5, if_idle: false }).code,
+        ErrorCode::StaleIncarnation
+    );
+    peer.ok(Call::Kill { session: session.id, incarnation: 1, if_idle: false });
     let removed = peer.wait_for(|u| match u {
         Update::SessionRemoved { session } => Some(*session),
         _ => None,
     });
     assert_eq!(removed, Some(session.id));
-    assert_eq!(peer.error(Call::Kill { session: session.id, incarnation: 1 }).code, ErrorCode::NoSuchSession);
+    assert_eq!(
+        peer.error(Call::Kill { session: session.id, incarnation: 1, if_idle: false }).code,
+        ErrorCode::NoSuchSession
+    );
+}
+
+/// D115: closing the tab of an unpinned session asks the daemon to end it
+/// only if nothing but a shell at its prompt would go.
+#[test]
+fn kill_if_idle_spares_a_running_program_and_names_it() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.call(Call::SubscribeSessions);
+    let busy = |error: CallError| {
+        assert_eq!(error.code, ErrorCode::Refused, "{error:?}");
+        let details = error.details.unwrap_or_default();
+        assert_eq!(details.reason, Some(RefusedReason::ProgramRunning));
+        details.program.unwrap_or_default().into_string()
+    };
+
+    // An interactive shell has job control: what it runs is a group of its own.
+    let shell = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-i"]);
+    peer.type_line(&shell, "sleep 30");
+    // Asked too early the answer is "idle", and the session would go: the
+    // shell is given time to start the program.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(busy(peer.error(Call::Kill { session: shell.id, incarnation: 1, if_idle: true })), "sleep 30");
+    assert!(listed(&peer).contains(&shell.id), "refused, and alive");
+
+    // A session started with a program that is no shell is that program.
+    let program = peer.spawn_program(std::path::Path::new("/tmp"), Some("sleep"), &["30"]);
+    assert_eq!(busy(peer.error(Call::Kill { session: program.id, incarnation: 1, if_idle: true })), "sleep 30");
+
+    // A shell at its prompt goes without a question.
+    let idle = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-i"]);
+    assert!(until(|| matches!(
+        peer.call(Call::Kill { session: idle.id, incarnation: 1, if_idle: true }),
+        CallResult::Ok
+    )));
+    assert!(!listed(&peer).contains(&idle.id));
+}
+
+fn listed(peer: &Peer) -> Vec<SessionId> {
+    let CallResult::Sessions { sessions } = peer.call(Call::ListSessions) else { panic!() };
+    sessions.iter().map(|s| s.id).collect()
 }
 
 #[test]

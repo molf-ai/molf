@@ -239,15 +239,23 @@ impl Registry {
         self.sessions.insert(entry.id, entry);
     }
 
-    /// Into the list, at its end. `false` when the session is already gone.
+    /// Into the list, at the end of its section. `false` when the session
+    /// is already gone.
     pub fn list(&mut self, id: SessionId) -> bool {
-        if !self.sessions.contains_key(&id) {
-            return false;
-        }
+        let Some(entry) = self.sessions.get(&id) else { return false };
         if !self.order.contains(&id) {
-            self.order.push(id);
+            let at = if entry.meta.lock().unwrap().pinned { self.pinned_count() } else { self.order.len() };
+            self.order.insert(at, id);
         }
         true
+    }
+
+    fn pinned(&self, id: SessionId) -> bool {
+        self.sessions.get(&id).is_some_and(|entry| entry.meta.lock().unwrap().pinned)
+    }
+
+    fn pinned_count(&self) -> usize {
+        self.order.iter().take_while(|id| self.pinned(**id)).count()
     }
 
     pub fn remove(&mut self, id: SessionId) -> Removed {
@@ -259,13 +267,25 @@ impl Registry {
         if self.order.len() == before { Removed::Unlisted } else { Removed::Listed }
     }
 
-    /// Moves a session to `index` of the list. Returns the new order.
-    pub fn reorder(&mut self, id: SessionId, index: u32) -> Option<Vec<SessionId>> {
+    /// Moves a session to `index` of the list, into the section `pinned`
+    /// names. Pinned sessions come first whatever the index says (D115): one
+    /// dropped among the others stops at the boundary. Returns the new order
+    /// and whether the session changed sides.
+    pub fn reorder(&mut self, id: SessionId, index: u32, pinned: bool) -> Option<(Vec<SessionId>, bool)> {
         let from = self.order.iter().position(|other| *other == id)?;
+        let flipped = {
+            let mut meta = self.sessions.get(&id)?.meta.lock().unwrap();
+            std::mem::replace(&mut meta.pinned, pinned) != pinned
+        };
         self.order.remove(from);
         let to = (index as usize).min(self.order.len());
         self.order.insert(to, id);
-        Some(self.order.clone())
+        // Stable: within each section the person's order stays.
+        let (mut first, rest): (Vec<SessionId>, Vec<SessionId>) =
+            self.order.iter().partition(|other| self.pinned(**other));
+        first.extend(rest);
+        self.order = first;
+        Some((self.order.clone(), flipped))
     }
 
     /// Every session in the list, in its order.

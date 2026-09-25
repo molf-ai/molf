@@ -28,14 +28,13 @@ pub fn key_action(action: KeyAction) -> molf_session::KeyAction {
     }
 }
 
-pub fn scroll(to: molf_proto::ScrollTo) -> Option<molf_session::Scroll> {
-    Some(match to {
+pub fn scroll(to: molf_proto::ScrollTo) -> molf_session::Scroll {
+    match to {
         molf_proto::ScrollTo::Top => molf_session::Scroll::Top,
         molf_proto::ScrollTo::Bottom => molf_session::Scroll::Bottom,
         molf_proto::ScrollTo::By { rows } => molf_session::Scroll::By(rows),
         molf_proto::ScrollTo::Row { row } => molf_session::Scroll::Row(row),
-        molf_proto::ScrollTo::Unknown => return None,
-    })
+    }
 }
 
 pub fn direction(direction: molf_proto::SearchDirection) -> molf_session::Direction {

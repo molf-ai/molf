@@ -1,18 +1,11 @@
 # molf shell integration for bash — loaded through `--rcfile`.
 #
-# Nothing of yours is edited: this reads the files bash would have read on its
-# own, once, and then hooks the prompt.
-if [ -n "$MOLF_BASH_LOGIN" ]; then
-  unset MOLF_BASH_LOGIN
-  [ -r /etc/profile ] && . /etc/profile
-  for _molf_f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
-    if [ -r "$_molf_f" ]; then . "$_molf_f"; break; fi
-  done
-  unset _molf_f
-else
-  [ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
-  [ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
-fi
+# Nothing of yours is edited: this reads the files an interactive bash would
+# have read on its own, once, and then hooks the prompt. The shell is not a
+# login shell (`-i` without `-l`), as in GNOME Terminal and kitty, so the
+# profile files are not read.
+[ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
+[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
 
 _molf_ran=""
 

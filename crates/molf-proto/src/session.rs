@@ -27,8 +27,6 @@ pub enum Lifecycle {
     MissingCwd,
     /// The process could not be started at all.
     Failed { reason: String },
-    #[serde(other)]
-    Unknown,
 }
 
 impl Lifecycle {
@@ -46,7 +44,6 @@ pub enum AgentState {
     Waiting,
     Done,
     #[default]
-    #[serde(other)]
     Unknown,
 }
 

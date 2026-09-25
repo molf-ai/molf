@@ -1053,8 +1053,9 @@ fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
         cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(Update::Problems { problems }, cx)));
     };
     let path = molf_proto::WirePath::new("/state/daemon/state.json");
-    let not_written = molf_proto::DaemonProblem::StateNotWritten { path, detail: "disk full".into() };
-    say(cx, vec![not_written.clone(), molf_proto::DaemonProblem::Unknown]);
+    let not_written = molf_proto::DaemonProblem::StateNotWritten { path: path.clone(), detail: "disk full".into() };
+    let set_aside = molf_proto::DaemonProblem::StateSetAside { kept_as: path, detail: "EOF".into() };
+    say(cx, vec![not_written.clone(), set_aside]);
     assert_eq!(problems(cx).len(), 2);
     say(cx, vec![not_written.clone()]);
     assert_eq!(problems(cx), vec![not_written]);

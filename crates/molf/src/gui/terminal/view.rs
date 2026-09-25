@@ -464,7 +464,7 @@ impl TerminalView {
 
     fn on_copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         let Some(selection) = self.selection.clone().filter(|s| !s.is_empty()) else { return };
-        let client = self.client(cx).filter(|c| c.can("session.selection"));
+        let client = self.client(cx);
         let Some(client) = client else {
             cx.write_to_clipboard(ClipboardItem::new_string(self.selected_on_screen(&selection)));
             return;

@@ -51,14 +51,12 @@ pub struct Peer {
     seen: Mutex<Vec<Update>>,
 }
 
-pub const ALL: &[&str] = molf_proto::CAPABILITIES;
-
 pub fn connect(daemon: &Daemon) -> Peer {
-    connect_as(daemon, Encoding::MessagePack, ALL)
+    connect_as(daemon, Encoding::MessagePack)
 }
 
-pub fn connect_as(daemon: &Daemon, encoding: Encoding, capabilities: &[&str]) -> Peer {
-    let connected = molf_client::connect(&daemon.dirs.socket(), encoding, "test", capabilities).expect("connect");
+pub fn connect_as(daemon: &Daemon, encoding: Encoding) -> Peer {
+    let connected = molf_client::connect(&daemon.dirs.socket(), encoding, "test").expect("connect");
     peer(connected)
 }
 

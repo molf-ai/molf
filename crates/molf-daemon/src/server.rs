@@ -79,19 +79,11 @@ impl Attachment {
     }
 }
 
-/// What the client said it understands (PR5). Until it says, the least.
-#[derive(Default)]
-struct Understands {
-    scroll: bool,
-    links: bool,
-}
-
 struct Connection {
     hub: Arc<Hub>,
     client: u64,
     outbox: Outbox,
     attachments: HashMap<SessionId, Attachment>,
-    understands: Understands,
 }
 
 pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
@@ -129,13 +121,7 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
         std::thread::Builder::new()
             .name("connection".into())
             .spawn(move || {
-                let mut connection = Connection {
-                    hub: hub.clone(),
-                    client,
-                    outbox,
-                    attachments: HashMap::new(),
-                    understands: Understands::default(),
-                };
+                let mut connection = Connection { hub: hub.clone(), client, outbox, attachments: HashMap::new() };
                 let result = connection.run(stream, receiver, wake_reader);
                 for (_, attachment) in connection.attachments.drain() {
                     attachment.entry.remove_watcher(client);
@@ -218,7 +204,6 @@ impl Connection {
 
         framed.send(&ServerMessage::Hello(ServerHello {
             daemon_version: env!("CARGO_PKG_VERSION").to_string(),
-            capabilities: molf_proto::CAPABILITIES.iter().map(|s| s.to_string()).collect(),
             run: self.hub.run.clone(),
             uptime_secs: self.hub.started.elapsed().as_secs(),
         }))?;
@@ -270,13 +255,7 @@ impl Connection {
 
     fn handle(&mut self, message: ClientMessage) {
         match message {
-            // A client one version ahead of us. Dropping the message is the
-            // contract; dropping the connection would make every upgrade a
-            // flag day.
-            ClientMessage::Unknown => {}
             ClientMessage::Hello(hello) => {
-                let named = |capability: &str| hello.capabilities.iter().any(|c| c == capability);
-                self.understands = Understands { scroll: named("screen.scroll"), links: named("screen.links") };
                 if hello.watcher {
                     self.hub.client_watches(self.client);
                 }
@@ -339,7 +318,6 @@ impl Connection {
             InputEvent::Paste { data } => session.paste(&data),
             InputEvent::Mouse(mouse) => session.input_mouse(&convert::mouse(mouse)),
             InputEvent::Focus { focused } => session.input_focus(focused),
-            InputEvent::Unknown => Ok(()),
         };
         match outcome {
             Ok(()) => {
@@ -371,10 +349,6 @@ impl Connection {
             Err(error) => CallResult::Error(error),
         };
         Some(match call {
-            // Known to a newer client, not to us: said so, with the caller's
-            // id, instead of leaving it to wait for ever (PR6).
-            Call::Unknown => CallResult::Error(CallError::new(ErrorCode::Unsupported)),
-
             Call::ConnectionStats => {
                 let (pending_messages, high_water_messages) = self.outbox.stats();
                 CallResult::ConnectionStats { pending_messages, high_water_messages }
@@ -430,21 +404,16 @@ impl Connection {
             Call::SetColors { session, fg, bg, palette } => {
                 ok(hub.find(session).map(|entry| hub.set_colors(&entry, fg, bg, palette)))
             }
-            // A place in the history a newer client invented: said, not
-            // silently taken as done.
-            Call::Scroll { session, to } => match convert::scroll(to) {
-                None => CallResult::Error(CallError::new(ErrorCode::Unsupported)),
-                Some(scroll) => ok(self.interactive(session).map(|attachment| {
-                    if let Some(live) = attachment.entry.live() {
-                        live.scroll(scroll);
-                    }
-                    hub.read_history(&attachment.entry);
-                    attachment.entry.dirty.store(true, Ordering::Release);
-                    // Rendered right here rather than on the next frame: this
-                    // is the one call a person makes with their hand on a wheel.
-                    attachment.entry.render();
-                })),
-            },
+            Call::Scroll { session, to } => ok(self.interactive(session).map(|attachment| {
+                if let Some(live) = attachment.entry.live() {
+                    live.scroll(convert::scroll(to));
+                }
+                hub.read_history(&attachment.entry);
+                attachment.entry.dirty.store(true, Ordering::Release);
+                // Rendered right here rather than on the next frame: this
+                // is the one call a person makes with their hand on a wheel.
+                attachment.entry.render();
+            })),
             Call::Search { session, incarnation, query, query_revision, direction } => {
                 match self.checked(session, incarnation) {
                     Err(error) => CallResult::Error(error),
@@ -577,7 +546,7 @@ impl Connection {
         // The screen, its generation and its incarnation are one reading: a
         // publish between separate reads would mark as seen a screen the
         // client never got.
-        let mut tracker = ScreenTracker::new(self.understands.scroll).with_links(self.understands.links);
+        let mut tracker = ScreenTracker::new();
         let published = entry.published();
         let delta = tracker
             .delta(session, published.incarnation, &published.screen)

@@ -104,29 +104,21 @@ impl Backend for Daemon {
             .name("daemon-connect".into())
             .spawn(move || {
                 let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
-                let capabilities = molf_proto::CAPABILITIES;
                 let connection = if start {
                     // Nothing in the window gives up on a daemon that is
                     // starting: a machine under load takes what it takes
                     // (DM1, D66), and the window says it is connecting.
                     let never = AtomicBool::new(false);
-                    molf_client::connect_or_start(
-                        &dirs.socket(),
-                        encoding,
-                        &name,
-                        capabilities,
-                        || spawn_daemon(&dirs),
-                        &never,
-                    )
-                    // A daemon that cannot start says why in its log.
-                    .map_err(|error| {
-                        ProtocolError::Io(std::io::Error::other(format!(
-                            "{error}; see {}",
-                            dirs.daemon_log().display()
-                        )))
-                    })
+                    molf_client::connect_or_start(&dirs.socket(), encoding, &name, || spawn_daemon(&dirs), &never)
+                        // A daemon that cannot start says why in its log.
+                        .map_err(|error| {
+                            ProtocolError::Io(std::io::Error::other(format!(
+                                "{error}; see {}",
+                                dirs.daemon_log().display()
+                            )))
+                        })
                 } else {
-                    molf_client::connect(&dirs.socket(), encoding, &name, capabilities)
+                    molf_client::connect(&dirs.socket(), encoding, &name)
                 };
                 let events = sender.clone();
                 // The connection's thread starts inside `Client::start` and

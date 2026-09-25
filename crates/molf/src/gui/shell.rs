@@ -568,8 +568,9 @@ impl Shell {
     /// `settings::OpenFile` and the two others (C5): the file in a new tab,
     /// in the person's editor; without one, in the desktop's handler.
     pub fn open_config_file(&mut self, path: PathBuf, window: WindowId, cx: &mut Context<Self>) {
-        let editor =
-            std::env::var("VISUAL").ok().or_else(|| std::env::var("EDITOR").ok()).filter(|e| !e.trim().is_empty());
+        // An empty variable is as good as none: `VISUAL=` must not hide `EDITOR`.
+        let set = |name: &str| std::env::var(name).ok().filter(|e| !e.trim().is_empty());
+        let editor = set("VISUAL").or_else(|| set("EDITOR"));
         let Some(editor) = editor else {
             cx.open_with_system(&path);
             return;

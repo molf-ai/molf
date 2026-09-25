@@ -45,25 +45,17 @@ fn both_encodings_carry_the_same_values() {
     }
 }
 
+/// Window and daemon are one build (D99): a kind nobody here knows is a
+/// broken peer, and the frame that carries it is an error on either side.
 #[test]
-fn a_call_from_a_newer_peer_decodes_as_unknown_and_keeps_its_id() {
-    let text = json!({"t": "request", "id": 41, "call": {"call": "teleport", "where": "mars"}});
+fn a_kind_nobody_knows_is_an_error_on_either_side() {
+    let call = json!({"t": "request", "id": 41, "call": {"call": "teleport", "where": "mars"}});
+    let message = json!({"t": "telepathy", "thought": "hello"});
     for encoding in BOTH {
-        let bytes = encoding.encode(&text).unwrap();
-        let ClientMessage::Request(request) = encoding.decode::<ClientMessage>(&bytes).unwrap() else {
-            panic!("not a request")
-        };
-        assert_eq!(request.id, 41, "the daemon can still answer unsupported to the right caller");
-        assert!(matches!(request.call, Call::Unknown));
-    }
-}
-
-#[test]
-fn a_message_kind_from_a_newer_client_is_ignored_rather_than_fatal() {
-    let text = json!({"t": "telepathy", "thought": "hello"});
-    for encoding in BOTH {
-        let bytes = encoding.encode(&text).unwrap();
-        assert!(matches!(encoding.decode::<ClientMessage>(&bytes).unwrap(), ClientMessage::Unknown));
+        for text in [&call, &message] {
+            let bytes = encoding.encode(text).unwrap();
+            assert!(encoding.decode::<ClientMessage>(&bytes).is_err());
+        }
     }
 }
 
@@ -92,10 +84,9 @@ fn a_server_message_puts_its_kind_before_its_body() {
     );
 }
 
-/// PR6: `Unknown` is for kinds nobody has heard of. A known call with a body
-/// of the wrong shape is an error, and must not slip through as "unknown".
+/// A known call with a body of the wrong shape is an error too (PR6).
 #[test]
-fn a_known_call_with_a_malformed_body_is_an_error_not_unknown() {
+fn a_known_call_with_a_malformed_body_is_an_error() {
     let text = json!({"t": "request", "id": 1, "call": {"call": "resize", "session": "seven", "cols": 80, "rows": 24}});
     for encoding in BOTH {
         let bytes = encoding.encode(&text).unwrap();
@@ -106,8 +97,7 @@ fn a_known_call_with_a_malformed_body_is_an_error_not_unknown() {
 #[test]
 fn an_unknown_field_is_ignored_and_a_missing_one_is_an_error() {
     let hello = json!({"t": "hello", "body": {
-        "daemon_version": "0.1.0", "run": "r1", "uptime_secs": 3,
-        "capabilities": ["screen.scroll"], "from_the_future": {"x": 1}
+        "daemon_version": "0.1.0", "run": "r1", "uptime_secs": 3, "from_the_future": {"x": 1}
     }});
     for encoding in BOTH {
         let bytes = encoding.encode(&hello).unwrap();
@@ -117,7 +107,7 @@ fn an_unknown_field_is_ignored_and_a_missing_one_is_an_error() {
     // No defaults stand in for what the other side always sends: window and
     // daemon are one build, and a field that is absent means a peer of some
     // other build, which must fail loudly rather than read as zero.
-    let without_run = json!({"t": "hello", "body": {"daemon_version": "0.1.0", "uptime_secs": 3, "capabilities": []}});
+    let without_run = json!({"t": "hello", "body": {"daemon_version": "0.1.0", "uptime_secs": 3}});
     for encoding in BOTH {
         let bytes = encoding.encode(&without_run).unwrap();
         assert!(encoding.decode::<ServerMessage>(&bytes).is_err());
@@ -125,7 +115,7 @@ fn an_unknown_field_is_ignored_and_a_missing_one_is_an_error() {
 }
 
 #[test]
-fn every_error_code_round_trips_and_a_future_one_reads_as_unknown() {
+fn every_error_code_round_trips_and_a_code_nobody_knows_is_an_error() {
     let codes = [
         ErrorCode::NoSuchSession,
         ErrorCode::StaleIncarnation,
@@ -146,8 +136,7 @@ fn every_error_code_round_trips_and_a_future_one_reads_as_unknown() {
     let future = json!({"code": "quantum_decoherence"});
     for encoding in BOTH {
         let bytes = encoding.encode(&future).unwrap();
-        let error: CallError = encoding.decode(&bytes).unwrap();
-        assert_eq!(error.code, ErrorCode::Unknown, "never read as success or as retryable");
+        assert!(encoding.decode::<CallError>(&bytes).is_err(), "not a code, not a guess");
     }
     let refused = CallError::refused(RefusedReason::QueueFull);
     assert_eq!(
@@ -157,7 +146,7 @@ fn every_error_code_round_trips_and_a_future_one_reads_as_unknown() {
 }
 
 #[test]
-fn daemon_problems_round_trip_and_a_future_kind_reads_as_unknown() {
+fn daemon_problems_round_trip_and_a_kind_nobody_knows_is_an_error() {
     let update = ServerMessage::Update(Update::Problems {
         problems: vec![
             DaemonProblem::StateSetAside { kept_as: WirePath::from("/s/state.json.unusable-1"), detail: "EOF".into() },
@@ -177,8 +166,7 @@ fn daemon_problems_round_trip_and_a_future_kind_reads_as_unknown() {
     let future = json!({"t": "update", "body": {"update": "problems", "body": {"problems": [{"kind": "disk_on_fire", "how": "badly"}]}}});
     for encoding in BOTH {
         let bytes = encoding.encode(&future).unwrap();
-        let ServerMessage::Update(Update::Problems { problems }) = encoding.decode(&bytes).unwrap() else { panic!() };
-        assert_eq!(problems, vec![DaemonProblem::Unknown]);
+        assert!(encoding.decode::<ServerMessage>(&bytes).is_err());
     }
 }
 
@@ -206,12 +194,11 @@ fn input_is_positional_and_a_paste_stays_a_byte_string() {
     let value = serde_json::to_value(&key).unwrap();
     assert!(value.is_array(), "the envelope is a tuple: {value}");
 
-    // A kind of input a newer window invented is dropped, not fatal.
+    // A kind of input nobody here knows is an error, like any other kind.
     let future = json!([2, 5, 1, {"k": "gesture", "fingers": 3}]);
     for encoding in BOTH {
         let bytes = encoding.encode(&future).unwrap();
-        let input: Input = encoding.decode(&bytes).unwrap();
-        assert_eq!(input.event(), &InputEvent::Unknown);
+        assert!(encoding.decode::<Input>(&bytes).is_err());
     }
 }
 
@@ -295,7 +282,7 @@ fn a_span_has_a_sixth_element_only_for_geometry() {
 }
 
 #[test]
-fn links_reach_only_a_client_that_asked_for_them() {
+fn links_travel_in_the_delta() {
     let screen = std::sync::Arc::new(Screen {
         rows: vec![std::sync::Arc::from(vec![Span {
             text: "x".into(),
@@ -304,10 +291,8 @@ fn links_reach_only_a_client_that_asked_for_them() {
         }])],
         ..Default::default()
     });
-    let without = ScreenTracker::new(true).delta(SessionId(1), 1, &screen).unwrap();
-    assert_eq!(without.rows[0].1[0].link, None);
-    let with = ScreenTracker::new(true).with_links(true).delta(SessionId(1), 1, &screen).unwrap();
-    assert_eq!(with.rows[0].1[0].link.as_deref(), Some("https://example.com"));
+    let delta = ScreenTracker::new().delta(SessionId(1), 1, &screen).unwrap();
+    assert_eq!(delta.rows[0].1[0].link.as_deref(), Some("https://example.com"));
 }
 
 #[test]

@@ -1,16 +1,15 @@
 //! What travels in each direction.
 //!
-//! What the window sends is internally tagged and every enum of it carries an
-//! `Unknown` arm marked `#[serde(other)]`: a call the daemon has never heard
-//! of is answered `unsupported` rather than dropping the connection (PR1,
-//! PR6). A field this side does not know is ignored; a field it requires and
-//! does not get is a decode error, as is a *known* kind with a malformed body
-//! — never `Unknown`.
+//! What the window sends is internally tagged. A field this side does not
+//! know is ignored; a field it requires and does not get is a decode error,
+//! as is a kind it has never heard of: window and daemon are one build (D99),
+//! so a kind either side does not know is a broken peer, not a newer one,
+//! and the frame that carries it ends the connection (PR1). No enum here has
+//! an `Unknown` arm.
 //!
 //! The envelopes of what the daemon sends — `ServerMessage`, `CallResult`,
 //! `Update` — are adjacently tagged, the kind under its tag and the body
-//! under `body`, and have no `Unknown` arm (window and daemon are one build,
-//! D99). Internally tagged, every screen was decoded twice: serde
+//! under `body`. Internally tagged, every screen was decoded twice: serde
 //! cannot know the tag comes first and buffers the whole message before it
 //! reads it, which made decoding a 120×40 screen three times slower (D113).
 
@@ -40,8 +39,6 @@ pub enum ClientMessage {
     Input {
         input: Input,
     },
-    #[serde(other)]
-    Unknown,
 }
 
 /// The version is not here: it rides in the WebSocket subprotocol, where a
@@ -50,7 +47,6 @@ pub enum ClientMessage {
 pub struct ClientHello {
     /// Free-form, for logs: `molf-gui/0.1.0`, `molf-cli/0.1.0`.
     pub client: String,
-    pub capabilities: Vec<String>,
     /// Looks without keeping the daemon alive: the tray and the command
     /// line. A daemon with no pty and only watchers leaves as if nobody were
     /// there (DM3, TR3) — otherwise the icon that says "the daemon runs"
@@ -209,8 +205,6 @@ pub enum Call {
         #[serde(with = "serde_bytes")]
         audio: Vec<u8>,
     },
-    #[serde(other)]
-    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,8 +220,6 @@ pub enum ScrollTo {
     Row {
         row: u64,
     },
-    #[serde(other)]
-    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,7 +270,6 @@ pub enum ServerMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerHello {
     pub daemon_version: String,
-    pub capabilities: Vec<String>,
     /// Identifies this start of the daemon. A client that reconnects and sees
     /// another value knows every incarnation and subscription it held is void (PR16). Uptime cannot tell two runs apart; this can.
     pub run: String,
@@ -343,7 +334,9 @@ pub enum Update {
     Screen {
         delta: ScreenDelta,
     },
-    /// Title, bell, mouse mode: what the engine noticed (T19).
+    /// Title and bell: what the engine noticed (T19). The mouse mode rides
+    /// in the screen delta instead (D107), so a client that attaches later
+    /// knows it at once.
     Meta(SessionMeta),
     SessionAdded {
         session: SessionInfo,
@@ -400,6 +393,4 @@ pub enum DaemonProblem {
     /// The last write of the state file failed; the file still holds what
     /// was written before it. Gone once a later write succeeds.
     StateNotWritten { path: WirePath, detail: String },
-    #[serde(other)]
-    Unknown,
 }

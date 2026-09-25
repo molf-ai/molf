@@ -28,9 +28,8 @@ pub fn connect(
     socket: &Path,
     encoding: Encoding,
     client: &str,
-    capabilities: &[&str],
 ) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
-    connect_with(socket, encoding, client, capabilities, false)
+    connect_with(socket, encoding, client, false)
 }
 
 /// Connects as a watcher: never starts a daemon and never keeps one alive
@@ -40,23 +39,18 @@ pub fn connect_watcher(
     encoding: Encoding,
     client: &str,
 ) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
-    connect_with(socket, encoding, client, &[], true)
+    connect_with(socket, encoding, client, true)
 }
 
 fn connect_with(
     socket: &Path,
     encoding: Encoding,
     client: &str,
-    capabilities: &[&str],
     watcher: bool,
 ) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
     let stream = UnixStream::connect(socket)?;
     let mut framed = handshake(stream, encoding)?;
-    framed.send(&ClientMessage::Hello(ClientHello {
-        client: client.to_string(),
-        capabilities: capabilities.iter().map(|s| s.to_string()).collect(),
-        watcher,
-    }))?;
+    framed.send(&ClientMessage::Hello(ClientHello { client: client.to_string(), watcher }))?;
     match framed.recv_message::<ServerMessage>()? {
         ServerMessage::Hello(hello) => Ok((framed, hello)),
         _ => Err(ProtocolError::Handshake("first message was not a hello".into())),
@@ -77,11 +71,10 @@ pub fn connect_or_start(
     socket: &Path,
     encoding: Encoding,
     client: &str,
-    capabilities: &[&str],
     mut start: impl FnMut() -> io::Result<()>,
     cancel: &AtomicBool,
 ) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
-    if let Ok(connected) = connect(socket, encoding, client, capabilities) {
+    if let Ok(connected) = connect(socket, encoding, client) {
         return Ok(connected);
     }
     let mut start = || {
@@ -90,7 +83,7 @@ pub fn connect_or_start(
     };
     let mut started_at = start()?;
     loop {
-        if let Ok(connected) = connect(socket, encoding, client, capabilities) {
+        if let Ok(connected) = connect(socket, encoding, client) {
             return Ok(connected);
         }
         if cancel.load(Ordering::Acquire) {

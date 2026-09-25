@@ -30,7 +30,10 @@ pub fn status(dirs: &Dirs) -> i32 {
             0
         }
         other => {
-            eprintln!("{}", t!("cli-daemon-no-answer", error = format!("{other:?}")));
+            // What came instead is for `MOLF_LOG`, not for the person (rule 3
+            // of AGENTS.md: no fragments in a catalogue slot).
+            tracing::debug!(?other, "the daemon answered ListSessions with something else");
+            eprintln!("{}", t!("cli-daemon-no-answer"));
             2
         }
     }
@@ -50,7 +53,7 @@ pub fn stop(dirs: &Dirs) -> i32 {
         println!("{}", t!("cli-daemon-stopped"));
         0
     } else {
-        eprintln!("{}", t!("cli-daemon-no-answer", error = "still running"));
+        eprintln!("{}", t!("cli-daemon-not-stopped"));
         2
     }
 }

@@ -55,8 +55,6 @@ pub enum InputEvent {
     Focus {
         focused: bool,
     },
-    #[serde(other)]
-    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

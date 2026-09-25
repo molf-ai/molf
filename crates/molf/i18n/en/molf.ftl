@@ -16,7 +16,8 @@ cli-daemon-running = { $count ->
    *[other] The daemon is running with { $count } sessions.
 }
 cli-daemon-stopped = The daemon has stopped.
-cli-daemon-no-answer = The daemon did not answer: { $error }
+cli-daemon-no-answer = The daemon is running but did not answer.
+cli-daemon-not-stopped = The daemon did not stop in time.
 
 ## The tray icon (TR4)
 
@@ -39,7 +40,6 @@ daemon-seat-taken = Another molf window is connected to the daemon now. This one
 daemon-state-set-aside = The daemon could not read its saved sessions and started without them. The file was set aside, not deleted. { $detail }
 daemon-state-unreadable = The daemon could not read its saved sessions and left the file where it is; nothing is saved until the daemon starts again. { $detail }
 daemon-state-not-written = The daemon could not save its sessions; the file still holds what was saved before. { $detail }
-daemon-problem-unknown = The daemon reports a problem this version of molf does not know.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
 
 error-failed = That did not work.

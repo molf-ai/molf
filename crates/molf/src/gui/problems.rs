@@ -110,13 +110,12 @@ fn argument(command: &str, error: &ArgumentError) -> String {
 }
 
 /// The file a problem of the daemon's is about, as the place column shows
-/// it; nothing for a problem this window does not know.
+/// it.
 pub fn daemon_place(problem: &DaemonProblem) -> String {
     match problem {
         DaemonProblem::StateSetAside { kept_as: path, .. }
         | DaemonProblem::StateUnreadable { path, .. }
         | DaemonProblem::StateNotWritten { path, .. } => path.display(),
-        DaemonProblem::Unknown => String::new(),
     }
 }
 
@@ -127,7 +126,6 @@ pub fn daemon_message(problem: &DaemonProblem) -> String {
         DaemonProblem::StateSetAside { detail, .. } => t!("daemon-state-set-aside", detail = detail.as_str()),
         DaemonProblem::StateUnreadable { detail, .. } => t!("daemon-state-unreadable", detail = detail.as_str()),
         DaemonProblem::StateNotWritten { detail, .. } => t!("daemon-state-not-written", detail = detail.as_str()),
-        DaemonProblem::Unknown => t!("daemon-problem-unknown"),
     }
 }
 

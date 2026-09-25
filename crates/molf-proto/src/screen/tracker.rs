@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::{Line, Row, Screen, ScreenDelta, Span};
+use super::{Line, Row, Screen, ScreenDelta};
 use crate::session::SessionId;
 
 /// One of these per attachment, not per session: two clients of the same
@@ -15,23 +15,11 @@ pub struct ScreenTracker {
     /// costs a reference, not a copy of the screen per client per delta.
     known: Option<Arc<Screen>>,
     generation: u64,
-    scroll_allowed: bool,
-    links_allowed: bool,
 }
 
 impl ScreenTracker {
-    /// Without `scroll`, deltas never carry a shift. That is not a tuning
-    /// knob: a client that does not understand the field would apply the rows
-    /// to an unshifted screen and draw something subtly wrong, which is worse
-    /// than drawing something expensive. The capability list is what decides.
-    pub fn new(scroll: bool) -> Self {
-        Self { scroll_allowed: scroll, ..Self::default() }
-    }
-
-    /// Link addresses go only to a client that said it understands them.
-    pub fn with_links(mut self, links: bool) -> Self {
-        self.links_allowed = links;
-        self
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Forgets what the peer knows. The next delta will be a full screen.
@@ -57,7 +45,7 @@ impl ScreenTracker {
                 ((0..screen.rows.len()).collect(), true, 0)
             }
             Some(known) => {
-                let scroll = if self.scroll_allowed { best_scroll(&known.rows, &screen.rows) } else { 0 };
+                let scroll = best_scroll(&known.rows, &screen.rows);
                 (changed_rows(&known.rows, &screen.rows, scroll), false, scroll)
             }
         };
@@ -80,7 +68,7 @@ impl ScreenTracker {
         }
 
         self.generation += 1;
-        let rows = indices.into_iter().map(|index| Row(index as u16, self.narrowed(&screen.rows[index]))).collect();
+        let rows = indices.into_iter().map(|index| Row(index as u16, screen.rows[index].clone())).collect();
         let delta = ScreenDelta {
             session,
             incarnation,
@@ -99,16 +87,6 @@ impl ScreenTracker {
         };
         self.known = Some(screen.clone());
         Some(delta)
-    }
-
-    /// A row as this client may see it. Diffing is done on the whole row, so
-    /// the copy is made only for a row that goes out, and only for a client
-    /// that did not name what the row carries.
-    fn narrowed(&self, row: &Line) -> Line {
-        if self.links_allowed || !row.iter().any(|s| s.link.is_some()) {
-            return row.clone();
-        }
-        row.iter().map(|span| Span { link: None, ..span.clone() }).collect()
     }
 }
 
@@ -170,6 +148,7 @@ fn best_scroll(known: &[Line], new: &[Line]) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Span;
     use crate::screen::{Cells, ScreenReplica, testing::screen};
 
     fn delta(tracker: &mut ScreenTracker, lines: &[&str]) -> Option<ScreenDelta> {
@@ -178,7 +157,7 @@ mod tests {
 
     #[test]
     fn a_new_row_address_space_is_sent_even_when_cells_are_identical() {
-        let mut tracker = ScreenTracker::new(true);
+        let mut tracker = ScreenTracker::new();
         let mut picture = screen(&["unchanged"]);
         picture.history_revision = 3;
         let mut replica = ScreenReplica::default();
@@ -196,7 +175,7 @@ mod tests {
 
     #[test]
     fn the_first_delta_is_the_whole_screen_and_the_next_is_only_what_moved() {
-        let mut tracker = ScreenTracker::new(true);
+        let mut tracker = ScreenTracker::new();
         let first = delta(&mut tracker, &["one", "two", "three"]).unwrap();
         assert!(first.full);
         assert_eq!(first.rows.len(), 3);
@@ -210,7 +189,7 @@ mod tests {
 
     #[test]
     fn an_idle_session_produces_nothing() {
-        let mut tracker = ScreenTracker::new(true);
+        let mut tracker = ScreenTracker::new();
         let picture = Arc::new(screen(&["prompt$ "]));
         tracker.delta(SessionId(1), 1, &picture).unwrap();
         assert!(tracker.delta(SessionId(1), 1, &picture).is_none());
@@ -220,7 +199,7 @@ mod tests {
     /// on a screen it has already drawn — and is still news.
     #[test]
     fn a_mouse_mode_alone_is_a_delta_and_a_replica_keeps_it() {
-        let mut tracker = ScreenTracker::new(true);
+        let mut tracker = ScreenTracker::new();
         let mut replica = super::super::ScreenReplica::default();
         let mut picture = screen(&["prompt$ "]);
         replica.apply(&tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).unwrap()).unwrap();
@@ -238,7 +217,7 @@ mod tests {
     /// screen for one line of output.
     #[test]
     fn one_printed_line_costs_one_row_not_a_screen() {
-        let mut tracker = ScreenTracker::new(true);
+        let mut tracker = ScreenTracker::new();
         let before: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = before.iter().map(String::as_str).collect();
         delta(&mut tracker, &refs).unwrap();
@@ -251,21 +230,8 @@ mod tests {
     }
 
     #[test]
-    fn a_client_that_did_not_ask_for_scroll_gets_whole_rows_instead_of_a_wrong_screen() {
-        let mut tracker = ScreenTracker::new(false);
-        let before: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
-        let refs: Vec<&str> = before.iter().map(String::as_str).collect();
-        delta(&mut tracker, &refs).unwrap();
-        let after: Vec<String> = (1..41).map(|i| format!("line {i}")).collect();
-        let refs: Vec<&str> = after.iter().map(String::as_str).collect();
-        let delta = delta(&mut tracker, &refs).unwrap();
-        assert_eq!(delta.scroll, 0);
-        assert_eq!(delta.rows.len(), 40, "expensive, but never wrong");
-    }
-
-    #[test]
     fn a_resize_falls_back_to_a_full_screen() {
-        let mut tracker = ScreenTracker::new(true);
+        let mut tracker = ScreenTracker::new();
         delta(&mut tracker, &["a", "b", "c"]).unwrap();
         let after = delta(&mut tracker, &["a", "b"]).unwrap();
         assert!(after.full);
@@ -276,7 +242,7 @@ mod tests {
         let mut picture = screen(&["x"]);
         picture.rows[0] = Arc::from(vec![Span { text: "日本".into(), cells: Cells::Wide, ..Span::default() }]);
         let picture = Arc::new(picture);
-        let sent = ScreenTracker::new(true).delta(SessionId(1), 1, &picture).unwrap();
+        let sent = ScreenTracker::new().delta(SessionId(1), 1, &picture).unwrap();
         assert_eq!(sent.rows[0].1[0].cells, Cells::Wide);
         assert!(Arc::ptr_eq(&sent.rows[0].1, &picture.rows[0]), "nothing to strip, nothing copied");
     }
@@ -293,7 +259,7 @@ mod tests {
         };
         let mut picture = screen(&[""; 40]);
         picture.rows = (0..rows).map(wide).collect();
-        let mut tracker = ScreenTracker::new(true);
+        let mut tracker = ScreenTracker::new();
         tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).unwrap();
         let runs = 2000;
         let started = std::time::Instant::now();

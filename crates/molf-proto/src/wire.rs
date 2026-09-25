@@ -180,6 +180,14 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
     pub fn get_mut(&mut self) -> &mut S {
         self.socket.get_mut()
     }
+
+    /// Says goodbye before the socket is dropped: the close frame is what
+    /// keeps the other side from logging a reset. Whether it got there is
+    /// of no interest to a side that is leaving anyway.
+    pub fn close(&mut self) {
+        let _ = self.socket.close(None);
+        let _ = self.socket.flush();
+    }
 }
 
 impl Framed<std::os::unix::net::UnixStream> {
@@ -232,7 +240,7 @@ mod tests {
                     .collect()
             })
             .collect();
-        let delta = ScreenTracker::new(true).delta(SessionId(1), 1, &Arc::new(picture)).unwrap();
+        let delta = ScreenTracker::new().delta(SessionId(1), 1, &Arc::new(picture)).unwrap();
         let message = ServerMessage::Update(Update::Screen { delta });
         for encoding in [Encoding::MessagePack, Encoding::Json] {
             let bytes = encoding.encode(&message).unwrap();

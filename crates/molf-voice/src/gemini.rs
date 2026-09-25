@@ -26,9 +26,10 @@ pub const API_KEY_VARIABLE: &str = "GEMINI_API_KEY";
 /// waiting.
 const TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Everything one request needs, taken from the settings when the recording
-/// starts — so a missing key is said before a minute is spoken into nothing,
-/// and a settings change during the recording changes nothing.
+/// Everything one request needs, taken from the daemon's settings when
+/// `Transcribe` arrives (D101). The window never sees the key, so a missing
+/// one is only found out after the recording — the price of keeping the
+/// secret in one place (V7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub api_key: String,

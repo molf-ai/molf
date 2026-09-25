@@ -1,5 +1,5 @@
 //! Dictation: what turns a press of the key into text in the terminal, apart
-//! from the window itself (V1–V5 in `docs/plan/voice.md`).
+//! from the window itself (V1–V5 in `docs/spec/voice.md`).
 //!
 //! Three parts, each testable on its own, split between the two processes
 //! (D101): the recorder — an external command that writes raw PCM until it

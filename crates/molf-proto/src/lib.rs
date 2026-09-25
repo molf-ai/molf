@@ -59,30 +59,6 @@ pub use wire::{Encoding, Framed, ProtocolError, Recv};
 /// sessions") — nothing here recognises it.
 pub const PROTOCOL: u32 = 1;
 
-/// What this build can do, by name.
-///
-/// The version number answers "can we talk"; this list answers "what can we
-/// talk about". orca learned the difference the expensive way: their daemon
-/// protocol reached version 36 and grew a named constant per feature anyway,
-/// because a daemon survives the app that spawned it and a single number
-/// cannot say "this old one still handles everything except one new call".
-/// A peer uses a capability only if the other side named it.
-///
-/// Only names some peer checks are listed. Everything the first version
-/// does, both sides do; a name nobody looks at would only be a promise that
-/// a later build could not take back.
-pub const CAPABILITIES: &[&str] = &[
-    "connection.stats",
-    // Reading a selection that reaches beyond the viewport (T6).
-    "session.selection",
-    // A delta that says "the viewport moved up by n" instead of resending
-    // every row. Optional because a client that ignores the field would draw
-    // a wrong screen rather than a slow one.
-    "screen.scroll",
-    // OSC 8 addresses inside spans (T8). Sent only to a client that named it.
-    "screen.links",
-];
-
 /// The WebSocket subprotocol string carrying version and encoding together.
 ///
 /// The handshake already exists and already negotiates this; inventing an

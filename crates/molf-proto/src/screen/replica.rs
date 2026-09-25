@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn a_replica_that_applies_every_delta_ends_up_with_the_daemons_picture() {
-        let mut tracker = ScreenTracker::new(true);
+        let mut tracker = ScreenTracker::new();
         let mut replica = ScreenReplica::default();
         for step in 0..20 {
             let picture = Arc::new(screen(&["header", &format!("line {step}"), "footer"]));
@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_missed_delta_is_refused_rather_than_applied_out_of_order() {
-        let mut tracker = ScreenTracker::new(true);
+        let mut tracker = ScreenTracker::new();
         let mut replica = ScreenReplica::default();
         replica.apply(&tracker.delta(SessionId(1), 1, &Arc::new(screen(&["a", "b"]))).unwrap()).unwrap();
         let skipped = tracker.delta(SessionId(1), 1, &Arc::new(screen(&["a", "c"]))).unwrap();
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn a_replica_follows_a_scrolling_screen_exactly() {
-        let mut tracker = ScreenTracker::new(true);
+        let mut tracker = ScreenTracker::new();
         let mut replica = ScreenReplica::default();
         let mut lines: Vec<String> = (0..24).map(|i| format!("line {i}")).collect();
         for step in 24..200 {
@@ -183,7 +183,7 @@ mod tests {
     /// index holds another row.
     #[test]
     fn rows_that_only_moved_are_not_changes() {
-        let mut tracker = ScreenTracker::new(true);
+        let mut tracker = ScreenTracker::new();
         let mut replica = ScreenReplica::default();
         let mut lines: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
         replica.apply(&tracker.delta(SessionId(1), 1, &at(&lines, 0)).unwrap()).unwrap();
@@ -212,7 +212,7 @@ mod tests {
     /// absolute number: each of them is different text there now.
     #[test]
     fn rows_scrolled_under_an_unchanged_offset_are_changes() {
-        let mut tracker = ScreenTracker::new(true);
+        let mut tracker = ScreenTracker::new();
         let mut replica = ScreenReplica::default();
         let mut lines: Vec<String> = (0..5).map(|i| format!("line {i}")).collect();
         replica.apply(&tracker.delta(SessionId(1), 1, &at(&lines, 0)).unwrap()).unwrap();

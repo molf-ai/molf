@@ -437,14 +437,32 @@ impl App {
     }
 
     /// The screen rectangle of the one element `selector` matches inside
-    /// window `number`.
+    /// window `number`, once it has stopped moving.
+    ///
+    /// A dialog of gpui-component slides in over 250 ms, and its buttons are
+    /// in the tree from the first frame: a click at where "Cancel" was a
+    /// frame ago lands on the overlay. So the bounds are read until two
+    /// readings agree — the live `agent` scenario failed on exactly this.
     pub fn locate(&self, number: u32, selector: &str) -> xa11y::Rect {
         let windows = self.x_windows();
         let title = if windows.len() == 1 { "molf".to_string() } else { format!("molf — {number}") };
-        let element = self.one(&format!("{} {selector}", crate::named(role::WINDOW, &title)));
-        let bounds =
-            element.data().bounds.unwrap_or_else(|| panic!("{selector:?} has no bounds. The tree:\n{}", self.dump()));
-        self.on_screen(number, bounds)
+        let full = format!("{} {selector}", crate::named(role::WINDOW, &title));
+        let read = || {
+            let element = self.one(&full);
+            element.data().bounds.unwrap_or_else(|| panic!("{selector:?} has no bounds. The tree:\n{}", self.dump()))
+        };
+        let started = std::time::Instant::now();
+        let mut last = read();
+        loop {
+            thread::sleep(crate::POLL);
+            let now = read();
+            if now == last {
+                break;
+            }
+            assert!(started.elapsed() < SOON, "{selector:?} kept moving for {SOON:?}. The tree:\n{}", self.dump());
+            last = now;
+        }
+        self.on_screen(number, last)
     }
 
     /// A left-button drag as a hand makes one: press, eight steps, release.

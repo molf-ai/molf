@@ -23,7 +23,7 @@ use gpui::{
 };
 use gpui_component::Root;
 use molf_client::Client;
-use molf_layout::{Place, WindowId, Workspace};
+use molf_layout::{GroupId, Place, Tab, WindowId, Workspace};
 use molf_platform::{
     Dirs,
     persist::{self, Loaded, Versioned, Writer},
@@ -568,8 +568,9 @@ impl Shell {
     /// `settings::OpenFile` and the two others (C5): the file in a new tab,
     /// in the person's editor; without one, in the desktop's handler.
     pub fn open_config_file(&mut self, path: PathBuf, window: WindowId, cx: &mut Context<Self>) {
-        let editor =
-            std::env::var("VISUAL").ok().or_else(|| std::env::var("EDITOR").ok()).filter(|e| !e.trim().is_empty());
+        // An empty variable is as good as none: `VISUAL=` must not hide `EDITOR`.
+        let set = |name: &str| std::env::var(name).ok().filter(|e| !e.trim().is_empty());
+        let editor = set("VISUAL").or_else(|| set("EDITOR"));
         let Some(editor) = editor else {
             cx.open_with_system(&path);
             return;
@@ -594,10 +595,10 @@ impl Shell {
     pub fn apply<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Workspace) -> R) -> R {
         let (revision, active) = (self.layout.model.revision(), self.layout.model.active_window());
         let result = f(&mut self.layout.model);
-        // Wherever a tab went, and whatever was pinned meanwhile, pinned
-        // sessions' tabs lead their strip (D115).
+        // Wherever a tab went, and however the list moved meanwhile, every
+        // strip shows its sessions in the list's order (D123).
         let table = &self.table;
-        self.layout.model.pinned_first(|s| table.get(wire_id(s)).is_some_and(|info| info.pinned));
+        self.layout.model.follow_order(|s| table.position(wire_id(s)));
         // A broken invariant is a defect of the model, not of the person;
         // the tests are where it is caught, and a release build does not
         // walk the whole layout on every move of a border.
@@ -623,7 +624,8 @@ impl Shell {
         }
     }
 
-    /// Something dropped at `place` (W5, S2).
+    /// Something dropped at `place` (W5, S2): into a group, beside it, or
+    /// into a window. Where it stands in the strip is the list's to say.
     pub fn drop_at(&mut self, dragged: Dragged, place: Place, cx: &mut Context<Self>) {
         match dragged {
             Dragged::Tab(tab) => {
@@ -631,6 +633,88 @@ impl Shell {
             }
             Dragged::Session(session) => self.show_at(session, place, cx),
         }
+    }
+
+    /// Something let go in a gap of a strip: before its `index`-th tab, past
+    /// the end after the last one, or with `on_line` on the line between the
+    /// sections (D123). A strip is the list laid on its side, so the gap is
+    /// a place in the list — that of the tab it was dropped before, in that
+    /// tab's section; after the last tab, in its section; on the line, last
+    /// among the pinned — and the drop is the row's move there. The session
+    /// joins the group at the same time.
+    pub fn drop_in_strip(
+        &mut self,
+        dragged: Dragged,
+        group: GroupId,
+        index: usize,
+        on_line: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let slot = self.slot(dragged, group, index, on_line);
+        self.drop_at(dragged, Place::Group { group, index: Some(index) }, cx);
+        if let Some((session, at, pinned)) = slot {
+            self.reorder(session, at, pinned, cx);
+        }
+    }
+
+    /// The place in the list a gap of a strip stands for, before anything
+    /// moves: the session, its index once it is taken out, and its section.
+    /// `None` when there is nothing to move against — the list's tab, a
+    /// tab dropped on itself, a strip with no other session.
+    fn slot(&self, dragged: Dragged, group: GroupId, index: usize, on_line: bool) -> Option<(SessionId, usize, bool)> {
+        let model = &self.layout.model;
+        let moving = match dragged {
+            Dragged::Tab(tab) => wire_id(model.tab(tab)?.session()?),
+            Dragged::Session(session) => session,
+        };
+        if !self.table.contains(moving) {
+            return None;
+        }
+        let tabs = model.windows().iter().find_map(|w| w.group(group))?.tabs();
+        let index = index.min(tabs.len());
+        if !on_line && tabs.get(index).and_then(Tab::session).map(wire_id) == Some(moving) {
+            return None;
+        }
+        let others = |range: &[Tab]| -> Vec<SessionId> {
+            range.iter().filter_map(Tab::session).map(wire_id).filter(|s| *s != moving).collect()
+        };
+        let (neighbour, after) = match others(&tabs[index..]).first() {
+            Some(right) => (*right, false),
+            None => (*others(&tabs[..index]).last()?, true),
+        };
+        let pinned = on_line || self.table.get(neighbour)?.pinned;
+        let at = self.rank_without(moving, neighbour)?;
+        Some((moving, if after { at + 1 } else { at }, pinned))
+    }
+
+    /// Where `of` stands in the list once `taken` is taken out: the index
+    /// `ReorderSession` counts with.
+    fn rank_without(&self, taken: SessionId, of: SessionId) -> Option<usize> {
+        self.table.all().iter().filter(|s| s.id != taken).position(|s| s.id == of)
+    }
+
+    /// `MoveTabLeft` / `MoveTabRight` (D123): the selected tab steps past
+    /// its neighbour in the strip, which is a step past it in the list. The
+    /// line between the sections is a step of its own: a neighbour on the
+    /// other side of it is not passed, the tab only crosses the line and
+    /// stands at that end of the other section. At the end of the strip it
+    /// stays; the list's tab does not move.
+    pub fn shift_tab(&mut self, window: WindowId, delta: isize, cx: &mut Context<Self>) {
+        let Some(group) = self.layout.model.window(window).map(molf_layout::Window::active) else { return };
+        let tabs = group.tabs();
+        let at = group.selected_index();
+        let Some(moving) = tabs.get(at).and_then(Tab::session).map(wire_id) else { return };
+        let neighbour = if delta > 0 {
+            tabs[at + 1..].iter().find_map(Tab::session)
+        } else {
+            tabs[..at].iter().rev().find_map(Tab::session)
+        };
+        let Some(neighbour) = neighbour.map(wire_id) else { return };
+        let (Some(from), Some(to)) = (self.table.get(moving), self.table.get(neighbour)) else { return };
+        let (pinned, same_side) = (to.pinned, from.pinned == to.pinned);
+        let Some(rank) = self.rank_without(moving, neighbour) else { return };
+        let after = (delta > 0) == same_side;
+        self.reorder(moving, if after { rank + 1 } else { rank }, pinned, cx);
     }
 
     /// The keyboard into the terminal of `window`, even out of the list; with
@@ -1266,6 +1350,8 @@ impl Shell {
             Some(layout) => {
                 let table = &self.table;
                 self.layout.model = layout.restore(|s| table.contains(wire_id(s)));
+                // Written down in an order the list may have left since.
+                self.layout.model.follow_order(|s| table.position(wire_id(s)));
                 false
             }
             None => true,
@@ -1383,6 +1469,9 @@ impl Shell {
             }
             Update::SessionsReordered { order } => {
                 self.table.reorder(&order);
+                // Moved in another window, or by the daemon's own hand:
+                // the strips here follow (D123).
+                self.apply(cx, |_| ());
                 cx.notify();
             }
             Update::InputRejected { error, .. } => {

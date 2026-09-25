@@ -109,11 +109,6 @@ impl Client {
         self.alive.load(Ordering::Acquire)
     }
 
-    /// Whether the daemon named this capability (PR5).
-    pub fn can(&self, capability: &str) -> bool {
-        self.hello.capabilities.iter().any(|c| c == capability)
-    }
-
     fn enqueue(&self, message: ClientMessage) -> bool {
         let sent = self.is_connected() && self.outgoing.send(message).is_ok();
         if sent {
@@ -192,6 +187,7 @@ impl Thread {
         loop {
             // Nobody holds the client any more: nobody wants this connection.
             if self.closing.load(Ordering::Acquire) {
+                framed.close();
                 return intended;
             }
             // Outgoing first (PR14).

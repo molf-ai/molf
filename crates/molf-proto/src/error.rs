@@ -28,14 +28,9 @@ pub enum ErrorCode {
     /// It ran and it failed. The outcome is known.
     Failed,
     /// Whether the mutation took effect cannot be established. The one code
-    /// after which nothing may be retried automatically.
-    ///
-    /// Also what a code from a newer daemon reads as, on purpose: a reader
-    /// that cannot tell what a code means cannot tell whether the call took
-    /// effect either, and this is the one reading that is never wrong in a
-    /// harmful direction. A separate "unrecognised" arm would have to be
-    /// treated exactly like this one by every caller.
-    #[serde(other)]
+    /// after which nothing may be retried automatically: the client gives it
+    /// to a call whose connection closed or whose answer never came, the
+    /// daemon to a request whose answerer left.
     Unknown,
 }
 
@@ -56,8 +51,6 @@ pub enum RefusedReason {
     /// in the foreground; `details.program` names it.
     ProgramRunning,
     ShuttingDown,
-    #[serde(other)]
-    Other,
 }
 
 /// Why `Transcribe` gave no text (V6). Typed, so the window picks its own

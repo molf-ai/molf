@@ -311,16 +311,12 @@ impl WindowView {
                 this.with_model(cx, |ws, id| drop(ws.cycle(id, -1)))
             }),
         )
-        .on_action(
-            cx.listener(|this, _: &ws_actions::MoveTabLeft, _, cx| {
-                this.with_model(cx, |ws, id| drop(ws.shift(id, -1)))
-            }),
-        )
-        .on_action(
-            cx.listener(|this, _: &ws_actions::MoveTabRight, _, cx| {
-                this.with_model(cx, |ws, id| drop(ws.shift(id, 1)))
-            }),
-        )
+        .on_action(cx.listener(|this, _: &ws_actions::MoveTabLeft, _, cx| {
+            this.act(cx, |shell, id, cx| shell.shift_tab(id, -1, cx))
+        }))
+        .on_action(cx.listener(|this, _: &ws_actions::MoveTabRight, _, cx| {
+            this.act(cx, |shell, id, cx| shell.shift_tab(id, 1, cx))
+        }))
         .on_action(cx.listener(|this, action: &ws_actions::ActivateTab, _, cx| {
             let n = action.0 as usize;
             this.with_model(cx, move |ws, id| drop(ws.activate_nth(id, n)))
@@ -519,17 +515,20 @@ impl WindowView {
         shell::later(cx, move |shell, cx| shell.drop_at(dragged, place, cx));
     }
 
+    /// Let go in a gap of a strip: before the `index`-th tab, past the end
+    /// after the last, or on the line between the sections (D123).
     fn drop_on_strip(
         &mut self,
         group: GroupId,
-        index: Option<usize>,
+        index: usize,
+        on_line: bool,
         drag: &Dragged,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let dragged = *drag;
         self.end_drag(window, cx);
-        shell::later(cx, move |shell, cx| shell.drop_at(dragged, Place::Group { group, index }, cx));
+        shell::later(cx, move |shell, cx| shell.drop_in_strip(dragged, group, index, on_line, cx));
     }
 
     fn hover_group(
@@ -725,7 +724,7 @@ impl WindowView {
             .drag_over::<Dragged>(|style, _, _, cx| style.bg(cx.theme().drop_target))
             .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
                 cx.stop_propagation();
-                this.drop_on_strip(group, Some(i), drag, window, cx)
+                this.drop_on_strip(group, i, false, drag, window, cx)
             }))
             .context_menu(move |menu, _, _| {
                 use gpui_component::menu::PopupMenuItem;
@@ -762,6 +761,7 @@ impl WindowView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let gid = group.id;
+        let tab_count = group.tabs().len();
         let theme: &Theme = cx.theme();
         let strip = div()
             .id(("strip", gid.0))
@@ -775,24 +775,31 @@ impl WindowView {
             .border_b_1()
             .border_color(theme.border)
             .drag_over::<Dragged>(move |style, _, _, cx| style.bg(cx.theme().drop_target))
-            .on_drop(
-                cx.listener(move |this, drag: &Dragged, window, cx| this.drop_on_strip(gid, None, drag, window, cx)),
-            )
+            .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
+                this.drop_on_strip(gid, tab_count, false, drag, window, cx)
+            }))
             .children(group.tabs().iter().enumerate().flat_map(|(i, tab)| {
                 // A line where the pinned sessions' tabs end and the others
                 // begin (D115); the list's tab stands with the pinned ones
-                // but draws no line of its own.
+                // but draws no line of its own. Dropped on the line, a tab
+                // is pinned and last among them (D123).
                 let pinned = |tab: &molf_layout::Tab| {
                     tab.session().and_then(|s| shell.session(shell::wire_id(s))).is_some_and(|s| s.pinned)
                 };
                 let boundary = i > 0 && !pinned(tab) && tab.session().is_some() && pinned(&group.tabs()[i - 1]);
                 let line = boundary.then(|| {
                     div()
+                        .debug_selector(move || format!("line-{}", gid.0))
                         .flex_none()
                         .h_full()
                         .px_1()
                         .flex()
                         .items_center()
+                        .drag_over::<Dragged>(|style, _, _, cx| style.bg(cx.theme().drop_target))
+                        .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
+                            cx.stop_propagation();
+                            this.drop_on_strip(gid, i, true, drag, window, cx)
+                        }))
                         .child(div().w(px(1.)).h(px(STRIP / 2.)).bg(theme.border))
                         .into_any_element()
                 });

@@ -17,7 +17,7 @@ fn a_client_that_stops_reading_does_not_block_other_clients() {
     let large_name = "x".repeat(128 * 1024);
     control.ok(Call::Rename { session: session.id, name: Some(large_name.clone()) });
     for encoding in [Encoding::Json, Encoding::MessagePack] {
-        let (mut slow, _) = molf_client::connect(&daemon.dirs.socket(), encoding, "slow-reader", CAPABILITIES).unwrap();
+        let (mut slow, _) = molf_client::connect(&daemon.dirs.socket(), encoding, "slow-reader").unwrap();
         slow.get_mut().set_read_timeout(Some(Duration::from_millis(100))).unwrap();
         slow.get_mut().set_write_timeout(Some(Duration::from_secs(2))).unwrap();
         for id in 1..=16 {
@@ -85,8 +85,7 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
         let session = fast.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
         let mut fast_screen = fast.attach(session.id);
         fast.ok(Call::Rename { session: session.id, name: Some("x".repeat(128 * 1024)) });
-        let (mut slow, _) =
-            molf_client::connect(&daemon.dirs.socket(), encoding, "paused-screen", CAPABILITIES).unwrap();
+        let (mut slow, _) = molf_client::connect(&daemon.dirs.socket(), encoding, "paused-screen").unwrap();
         slow.get_mut().set_read_timeout(Some(Duration::from_millis(100))).unwrap();
         slow.get_mut().set_write_timeout(Some(Duration::from_secs(2))).unwrap();
         slow.send(&ClientMessage::Request(Request {

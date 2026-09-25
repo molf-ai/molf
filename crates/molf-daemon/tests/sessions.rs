@@ -16,15 +16,14 @@ fn typed_text_reaches_the_shell_and_its_output_comes_back_as_a_screen() {
     assert!(peer.wait_for_text(session.id, &mut replica, "marker-42"), "{}", text_of(&replica));
 }
 
+/// D99: a call this daemon has never heard of comes from a broken peer, not a
+/// newer one, and the connection ends with the frame that carried it.
 #[test]
-fn a_call_nobody_has_heard_of_is_answered_unsupported() {
+fn a_call_nobody_has_heard_of_ends_the_connection() {
     let daemon = start();
-    let peer = connect(&daemon);
-    assert_eq!(peer.error(Call::Unknown).code, ErrorCode::Unsupported);
-    // A known call naming a place in the history this daemon has not heard of.
-    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
-    peer.attach(session.id);
-    assert_eq!(peer.error(Call::Scroll { session: session.id, to: ScrollTo::Unknown }).code, ErrorCode::Unsupported);
+    let (mut raw, _) = molf_client::connect(&daemon.dirs.socket(), Encoding::Json, "raw").unwrap();
+    raw.send(&serde_json::json!({"t": "request", "id": 1, "call": {"call": "teleport", "where": "mars"}})).unwrap();
+    assert!(raw.recv_message::<ServerMessage>().is_err(), "no answer, and no connection either");
 }
 
 #[test]
@@ -287,8 +286,8 @@ fn a_window_request_is_answered_when_the_gui_dies_before_opening_it() {
 #[test]
 fn json_and_msgpack_clients_see_the_same_daemon() {
     let daemon = start();
-    let packed = connect_as(&daemon, Encoding::MessagePack, ALL);
-    let plain = connect_as(&daemon, Encoding::Json, ALL);
+    let packed = connect_as(&daemon, Encoding::MessagePack);
+    let plain = connect_as(&daemon, Encoding::Json);
     let session = packed.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
     let CallResult::Sessions { sessions, .. } = plain.call(Call::ListSessions) else { panic!() };
     assert_eq!(sessions[0].id, session.id);
@@ -320,8 +319,7 @@ fn after_shutdown_the_next_daemon_brings_the_sessions_back() {
 fn connection_queue_stats_are_available_in_both_encodings() {
     let daemon = start();
     for encoding in [Encoding::Json, Encoding::MessagePack] {
-        let peer = connect_as(&daemon, encoding, ALL);
-        assert!(peer.client.hello.capabilities.iter().any(|c| c == "connection.stats"));
+        let peer = connect_as(&daemon, encoding);
         assert!(matches!(peer.call(Call::ListSessions), CallResult::Sessions { .. }));
         let CallResult::ConnectionStats { pending_messages, high_water_messages } = peer.call(Call::ConnectionStats)
         else {
@@ -372,7 +370,7 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
         }
     };
     let (_framed, _hello) =
-        molf_client::connect_or_start(&dirs.socket(), Encoding::Json, "test", ALL, launcher, &AtomicBool::new(false))
+        molf_client::connect_or_start(&dirs.socket(), Encoding::Json, "test", launcher, &AtomicBool::new(false))
             .expect("connected");
     assert_eq!(started.lock().unwrap().len(), 1);
 
@@ -380,7 +378,6 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
         &dirs.socket(),
         Encoding::Json,
         "test",
-        ALL,
         || panic!("a running daemon is not started again"),
         &AtomicBool::new(false),
     );

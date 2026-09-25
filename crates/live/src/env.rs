@@ -284,7 +284,16 @@ impl NotificationServer {
         let replaced = received.iter().any(|n| n.id == replaces_id && !n.closed);
         let id = if replaced { replaces_id } else { received.iter().map(|n| n.id).max().unwrap_or(0) + 1 };
         let desktop_entry = hints.get("desktop-entry").and_then(|v| String::try_from(v.clone()).ok());
-        received.push(Notification { id, replaces_id, app_name, app_icon, desktop_entry, summary, body, closed: false });
+        received.push(Notification {
+            id,
+            replaces_id,
+            app_name,
+            app_icon,
+            desktop_entry,
+            summary,
+            body,
+            closed: false,
+        });
         id
     }
 

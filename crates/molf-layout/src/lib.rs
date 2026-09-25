@@ -699,15 +699,16 @@ impl Workspace {
         }
     }
 
-    /// Pinned sessions' tabs before the others in every strip (D115). The
-    /// list's tab stands with them: closing it only hides it, too. The model
-    /// does not know what is pinned — the daemon does — so whoever does asks
-    /// for this after every change of either.
-    pub fn pinned_first(&mut self, pinned: impl Fn(SessionId) -> bool) {
-        let first = |tab: &Tab| tab.session().is_none_or(&pinned);
+    /// Every strip in the order of the session list (D123): a strip is the
+    /// list laid on its side, showing the sessions open in its group. The
+    /// list's tab stands first; a session the list does not rank keeps its
+    /// place after the ranked ones. The model does not know the list — the
+    /// daemon does — so whoever does asks for this after every change of
+    /// either. A strip already in order is no change.
+    pub fn follow_order(&mut self, rank: impl Fn(SessionId) -> Option<usize>) {
         self.change(|ws| {
             for window in &mut ws.windows {
-                window.root.visit_groups_mut(&mut |group| group.partition(&first));
+                window.root.visit_groups_mut(&mut |group| group.sort_by_rank(&rank));
             }
         })
     }
@@ -770,21 +771,6 @@ impl Workspace {
             let next = (group.selected_index() as isize + delta).rem_euclid(len as isize) as usize;
             let tab = group.tabs()[next].id;
             ws.select(tab)
-        })
-    }
-
-    /// `MoveTabLeft` / `MoveTabRight`: the selected tab moves inside its strip
-    /// and stops at the ends.
-    pub fn shift(&mut self, window: WindowId, delta: isize) -> Result<(), Error> {
-        self.change(|ws| {
-            let w = ws.window_mut(window)?;
-            let group = w.active_group;
-            let g = w.root.group_mut(group).expect("active group");
-            if !g.tabs().is_empty() {
-                let to = (g.selected_index() as isize + delta).clamp(0, g.tabs().len() as isize - 1) as usize;
-                g.shift_selected(to);
-            }
-            Ok(())
         })
     }
 

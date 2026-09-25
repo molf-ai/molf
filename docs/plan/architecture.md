@@ -98,7 +98,7 @@ jiffy.
 Сокеты — только в runtime-каталоге: путь unix-сокета ограничен ~108 байтами.
 Флаги `--config-dir`, `--state-dir`, `--runtime-dir` у всех ролей `molf` — для
 тестов; `molf-hook` находит сокет через окружение, которое ставит шим
-(`MOLF_SOCKET`, `MOLF_AGENT_RUN`).
+(`MOLF_SOCKET`, `MOLF_AGENT_RUN`; `MOLF_AGENT_OF` — чей это запуск, D120).
 Вывод терминала на диск не пишется никогда (D62).
 
 Журнал у обоих процессов — события `tracing` в stderr (D102); у демона stderr

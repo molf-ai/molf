@@ -88,9 +88,15 @@ fn fill(template: &str, values: &[(&str, &str)]) -> String {
 //   time is another molf's shim (a molf run inside a molf terminal), that
 //   shim is the one reading the mark, and skipping itself first would pass
 //   its own name without ever clearing it.
-// - `MOLF_AGENT_RUN` already set means this CLI is being started by an agent
-//   that is itself running in this session (or by the loop above). Its events
-//   would be indistinguishable from the outer agent's, so it gets no hooks.
+// - `MOLF_AGENT_OF` naming this very session — socket, session, incarnation
+//   — means this CLI is being started by an agent that is itself running
+//   here (or by the loop above). Its events would be indistinguishable from
+//   the outer agent's, so it gets no hooks. A mark of any other session is
+//   not ours to obey: it came down from a molf further out (a daemon started
+//   in a molf terminal) or from the pty before this one, and a bare "set"
+//   check once left every agent of such a daemon without hooks (D120). It
+//   is the mark tmux gets wrong for nested servers and direnv right for
+//   folders: say whose it is, and compare.
 // - The run id is `<pid>-<seconds>`. The pid is the agent's own, because of
 //   `exec`; the seconds make a recycled pid a different run. A late hook of an
 //   old run carries the old id and the daemon drops it (DM15). The seconds come
@@ -138,13 +144,14 @@ export MOLF_SHIM_PID MOLF_SHIM_CHOSE
 
 attach=1
 [ -n "${MOLF_SOCKET-}" ] && [ -n "${MOLF_SESSION-}" ] && [ -n "${MOLF_INCARNATION-}" ] || attach=0
-[ -z "${MOLF_AGENT_RUN-}" ] || attach=0
+here="${MOLF_SOCKET-} ${MOLF_SESSION-} ${MOLF_INCARNATION-}"
+[ "${MOLF_AGENT_OF-}" != "$here" ] || attach=0
 @{NEEDS_FILE}@{STAND_ASIDE}
 if [ "$attach" = 1 ]; then
   stamp=${EPOCHSECONDS-}
   [ -n "$stamp" ] || stamp=$(date +%s 2>/dev/null)
-  MOLF_AGENT_RUN=$$-$stamp
-  export MOLF_AGENT_RUN
+  MOLF_AGENT_RUN=$$-$stamp MOLF_AGENT_OF=$here
+  export MOLF_AGENT_RUN MOLF_AGENT_OF
   exec "$real" @{INJECT} "$@"
 fi
 exec "$real" "$@"

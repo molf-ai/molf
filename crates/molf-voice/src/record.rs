@@ -13,7 +13,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -31,6 +31,9 @@ pub struct Recorder {
     audio: Option<JoinHandle<Vec<u8>>>,
     stderr: Option<JoinHandle<String>>,
     level: Level,
+    /// Set before this side ends the process, so that the reader tells an
+    /// end it caused from one the recorder chose.
+    stopping: Arc<AtomicBool>,
 }
 
 /// How loud the microphone is right now, for a meter (V5): the RMS of the
@@ -72,7 +75,15 @@ const GRACE: Duration = Duration::from_secs(2);
 impl Recorder {
     /// Start `command` — the program and its arguments as one list, as
     /// `voice.record` gives it.
-    pub fn start(command: &[String]) -> Result<Recorder, Error> {
+    ///
+    /// `ended` is called, from the reader thread, when the recorder closes
+    /// its output on its own — a device unplugged, a sound server
+    /// restarted, `pw-record -n` done — and never after `stop` or `abort`:
+    /// those the owner knows of already. Without it a recorder that left
+    /// mid-way went unnoticed until the person said "stop", having spoken
+    /// into nothing all along; with it the owner ends the recording then,
+    /// the same way a stop would.
+    pub fn start(command: &[String], ended: impl FnOnce() + Send + 'static) -> Result<Recorder, Error> {
         let (program, args) =
             command.split_first().ok_or_else(|| Error::RecorderStart("the command is empty".into()))?;
         let mut child = Command::new(program)
@@ -86,6 +97,8 @@ impl Recorder {
         let mut stderr = child.stderr.take().expect("piped above");
         let level = Level::default();
         let meter = level.clone();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stopped_by_owner = stopping.clone();
         let audio = thread::Builder::new()
             .name("molf-voice-audio".into())
             .spawn(move || {
@@ -109,6 +122,9 @@ impl Recorder {
                     }
                 }
                 meter.set(0.0);
+                if !stopped_by_owner.load(Ordering::SeqCst) {
+                    ended();
+                }
                 bytes
             })
             .map_err(|error| Error::RecorderStart(error.to_string()))?;
@@ -120,7 +136,7 @@ impl Recorder {
                 text
             })
             .map_err(|error| Error::RecorderStart(error.to_string()))?;
-        Ok(Recorder { child, audio: Some(audio), stderr: Some(stderr), level })
+        Ok(Recorder { child, audio: Some(audio), stderr: Some(stderr), level, stopping })
     }
 
     /// The meter, to be read while the recording goes on.
@@ -160,6 +176,7 @@ impl Recorder {
 
     /// SIGTERM, a grace period, then SIGKILL; always reaps the process.
     fn terminate(&mut self) -> std::process::ExitStatus {
+        self.stopping.store(true, Ordering::SeqCst);
         // SAFETY: the pid is of a child this process spawned and has not
         // reaped — `Child` holds it until `wait` — so it names that process.
         unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) };
@@ -181,6 +198,7 @@ impl Drop for Recorder {
         // Already reaped by `terminate` in the normal paths; this is the
         // recording dropped mid-way, which must not leave a microphone open.
         if matches!(self.child.try_wait(), Ok(None)) {
+            self.stopping.store(true, Ordering::SeqCst);
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
@@ -198,7 +216,7 @@ mod tests {
     #[test]
     fn stop_takes_what_was_written_and_ends_the_process() {
         // Writes a header at once, then holds the pipe open until told to go.
-        let recorder = Recorder::start(&sh("printf abc; exec sleep 100")).unwrap();
+        let recorder = Recorder::start(&sh("printf abc; exec sleep 100"), || {}).unwrap();
         thread::sleep(Duration::from_millis(200));
         let started = Instant::now();
         let bytes = recorder.stop().unwrap();
@@ -208,7 +226,7 @@ mod tests {
 
     #[test]
     fn a_recorder_that_ignores_sigterm_is_killed_after_the_grace_period() {
-        let recorder = Recorder::start(&sh("trap '' TERM; printf x; while :; do sleep 1; done")).unwrap();
+        let recorder = Recorder::start(&sh("trap '' TERM; printf x; while :; do sleep 1; done"), || {}).unwrap();
         thread::sleep(Duration::from_millis(200));
         let started = Instant::now();
         let bytes = recorder.stop().unwrap();
@@ -218,14 +236,14 @@ mod tests {
 
     #[test]
     fn a_recorder_that_fails_at_once_says_why() {
-        let recorder = Recorder::start(&sh("echo 'no such device' >&2; exit 3")).unwrap();
+        let recorder = Recorder::start(&sh("echo 'no such device' >&2; exit 3"), || {}).unwrap();
         thread::sleep(Duration::from_millis(200));
         assert_eq!(recorder.stop(), Err(Error::RecorderExited("no such device".into())));
     }
 
     #[test]
     fn a_recorder_that_fails_silently_is_named_by_its_status() {
-        let recorder = Recorder::start(&sh("exit 3")).unwrap();
+        let recorder = Recorder::start(&sh("exit 3"), || {}).unwrap();
         thread::sleep(Duration::from_millis(200));
         assert_eq!(recorder.stop(), Err(Error::RecorderExited("exit status: 3".into())));
     }
@@ -233,15 +251,46 @@ mod tests {
     #[test]
     fn a_recorder_that_finished_by_itself_with_audio_is_fine() {
         // `pw-record -n COUNT` stops after so many samples: still a recording.
-        let recorder = Recorder::start(&sh("printf audio")).unwrap();
+        let recorder = Recorder::start(&sh("printf audio"), || {}).unwrap();
         thread::sleep(Duration::from_millis(200));
         assert_eq!(recorder.stop().unwrap(), b"audio");
     }
 
+    /// A recorder that leaves mid-way says so at once, not at the next "stop".
+    #[test]
+    fn a_recorder_that_leaves_on_its_own_is_heard_of() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let recorder = Recorder::start(&sh("printf x; sleep 0.2; echo 'device gone' >&2; exit 1"), move || {
+            let _ = sender.send(());
+        })
+        .unwrap();
+        receiver.recv_timeout(Duration::from_secs(2)).expect("the end is heard of before any stop");
+        assert_eq!(recorder.stop(), Err(Error::RecorderExited("device gone".into())));
+    }
+
+    /// An end the owner caused is not news to the owner.
+    #[test]
+    fn a_stop_or_an_abort_is_not_reported_as_the_recorder_leaving() {
+        for abort in [false, true] {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let recorder = Recorder::start(&sh("printf x; exec sleep 100"), move || {
+                let _ = sender.send(());
+            })
+            .unwrap();
+            thread::sleep(Duration::from_millis(100));
+            if abort {
+                recorder.abort();
+            } else {
+                recorder.stop().unwrap();
+            }
+            assert!(receiver.recv_timeout(Duration::from_millis(300)).is_err(), "abort: {abort}");
+        }
+    }
+
     #[test]
     fn a_missing_program_and_an_empty_command_fail_at_start() {
-        assert!(matches!(Recorder::start(&["/nonexistent/recorder".to_string()]), Err(Error::RecorderStart(_))));
-        assert_eq!(Recorder::start(&[]).err(), Some(Error::RecorderStart("the command is empty".into())));
+        assert!(matches!(Recorder::start(&["/nonexistent/recorder".to_string()], || {}), Err(Error::RecorderStart(_))));
+        assert_eq!(Recorder::start(&[], || {}).err(), Some(Error::RecorderStart("the command is empty".into())));
     }
 
     #[test]
@@ -254,7 +303,8 @@ mod tests {
         assert_eq!(rms(&[0, 0, 0xff]), 0.0);
 
         // Loud bytes, then the pipe held open: the meter shows them.
-        let recorder = Recorder::start(&sh("printf '\\377\\177\\000\\200%.0s' $(seq 400); exec sleep 100")).unwrap();
+        let recorder =
+            Recorder::start(&sh("printf '\\377\\177\\000\\200%.0s' $(seq 400); exec sleep 100"), || {}).unwrap();
         let level = recorder.level();
         let deadline = Instant::now() + Duration::from_secs(2);
         while level.get() < 0.5 && Instant::now() < deadline {
@@ -267,7 +317,7 @@ mod tests {
 
     #[test]
     fn too_much_audio_is_refused_not_truncated() {
-        let recorder = Recorder::start(&sh("head -c 15000000 /dev/zero")).unwrap();
+        let recorder = Recorder::start(&sh("head -c 15000000 /dev/zero"), || {}).unwrap();
         thread::sleep(Duration::from_millis(500));
         assert_eq!(recorder.stop(), Err(Error::TooLong));
     }

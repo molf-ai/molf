@@ -20,7 +20,8 @@ pub const SAMPLE_RATE: u32 = 16_000;
 
 /// The most audio one inline request carries: the service takes 20 MB of
 /// request, base64 grows it by a third, and a WAV at 16 kHz s16 mono is
-/// 32 KB a second — so ten minutes, with room for the JSON around it.
+/// 32 KB a second — so about seven and a half minutes, with room for the JSON
+/// around it.
 pub const MAX_AUDIO_BYTES: usize = 14 * 1024 * 1024;
 
 /// What went wrong, one variant per thing a person can be told. The words

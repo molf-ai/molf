@@ -1582,7 +1582,7 @@ run id читают `molf-hook` и демон (DM15), трогать его не
 **На чём держится.** Демон задаёт каждой сессии свои `MOLF_SOCKET`,
 `MOLF_SESSION`, `MOLF_INCARNATION` (`molf-daemon/src/launch.rs`); два
 демона различаются сокетом. Совместимости со старыми шимами нет — шимы
-переписываются при каждом старте молфа. Проверки —
+переписываются при каждом старте molf. Проверки —
 `an_agent_started_by_an_agent_gets_no_hooks_of_its_own`,
 `an_agent_run_of_another_session_does_not_hold_hooks_back` и живой `agent`,
 запущенный из терминала molf без чистки окружения.

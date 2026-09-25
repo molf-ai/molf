@@ -50,7 +50,8 @@ pub struct SessionId(pub u64);
 pub enum Event {
     Output,
     Title(String),
-    /// Decoded from OSC 7 / OSC 9;9 / OSC 1337; `None` when the shell cleared it.
+    /// Decoded from OSC 7 / OSC 9;9 / OSC 1337; `None` when the shell cleared
+    /// it or reported a folder on another machine (T13).
     Pwd(Option<PathBuf>),
     Bell,
     Notification {
@@ -280,7 +281,11 @@ impl Shared {
                     Event::Title(title)
                 }
                 Reported::Pwd(raw) => {
-                    let path = decode_pwd(&raw);
+                    // A shell over ssh reports the remote folder. It is not a
+                    // folder here, and not knowing is better than a wrong one:
+                    // `cwd` then asks the kernel, which names the folder the
+                    // ssh client runs in.
+                    let path = decode_pwd(&raw).and_then(Location::here);
                     self.meta.lock().unwrap().pwd = path.clone();
                     Event::Pwd(path)
                 }
@@ -414,28 +419,45 @@ impl Hooks for EngineHooks {
     }
 }
 
+/// A folder a program reported, and the machine it is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    /// As written in the address; `None` for a bare path, which names no
+    /// machine and is taken as this one.
+    pub host: Option<String>,
+    pub path: PathBuf,
+}
+
+impl Location {
+    /// The path, if it is a path on this machine.
+    pub fn here(self) -> Option<PathBuf> {
+        self.host.as_deref().is_none_or(molf_platform::host::is_this_machine).then_some(self.path)
+    }
+}
+
 /// OSC 7 carries a URI, OSC 9;9 and OSC 1337 a bare path. The URI is
 /// `file://host/path` from most shell integrations and
 /// `kitty-shell-cwd://host/path` from kitty's, which chose its own scheme so
 /// that terminals mishandling `file://` hosts would ignore it. Any
-/// `scheme://host/path` is read the same way; the host is dropped: a
-/// directory on another machine is not one we can open, and every
-/// integration in the wild sends the local hostname.
+/// `scheme://host/path` is read the same way. Which machine the host is, is
+/// [`Location::here`]'s question, not the decoder's.
 ///
 /// Bytes throughout: a directory name need not be UTF-8, and neither is
 /// what a program sends obliged to be well formed.
-pub fn decode_pwd(raw: &[u8]) -> Option<PathBuf> {
+pub fn decode_pwd(raw: &[u8]) -> Option<Location> {
     if raw.is_empty() {
         return None;
     }
-    let path = match uri_rest(raw) {
+    let (host, path) = match uri_rest(raw) {
         Some(rest) => {
             let slash = rest.iter().position(|&b| b == b'/')?;
-            percent_decode(&rest[slash..])
+            // A host that is not UTF-8 matches no name and stays foreign.
+            let host = String::from_utf8_lossy(&percent_decode(&rest[..slash])).into_owned();
+            (Some(host), percent_decode(&rest[slash..]))
         }
-        None => raw.to_vec(),
+        None => (None, raw.to_vec()),
     };
-    Some(PathBuf::from(OsString::from_vec(path)))
+    Some(Location { host, path: PathBuf::from(OsString::from_vec(path)) })
 }
 
 /// What follows `scheme://`, if `raw` starts with one.

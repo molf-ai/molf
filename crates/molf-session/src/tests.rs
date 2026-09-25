@@ -225,7 +225,7 @@ mod events {
 
     #[test]
     fn pwd_uris_decode() {
-        let decode = |raw: &str| decode_pwd(raw.as_bytes());
+        let decode = |raw: &str| decode_pwd(raw.as_bytes()).map(|location| location.path);
         assert_eq!(decode(""), None);
         assert_eq!(decode("file://host/a/b"), Some(PathBuf::from("/a/b")));
         assert_eq!(decode("file:///a/b"), Some(PathBuf::from("/a/b")));
@@ -235,16 +235,30 @@ mod events {
         assert_eq!(decode("kitty-shell-cwd://desktop"), None, "no path after the host");
     }
 
+    /// A shell over ssh reports the remote folder (T13). The same path here
+    /// is some other folder, or none.
+    #[test]
+    fn a_folder_on_another_machine_is_not_a_folder_here() {
+        let here = |raw: &str| decode_pwd(raw.as_bytes()).and_then(Location::here);
+        assert_eq!(here("file:///tmp"), Some(PathBuf::from("/tmp")));
+        assert_eq!(here("file://localhost/tmp"), Some(PathBuf::from("/tmp")));
+        assert_eq!(here(&format!("file://{}/tmp", molf_platform::host::name())), Some(PathBuf::from("/tmp")));
+        assert_eq!(here("/tmp"), Some(PathBuf::from("/tmp")), "a bare path names no machine");
+        assert_eq!(here("file://surely-not-this-machine.example/tmp"), None);
+        assert_eq!(here("kitty-shell-cwd://surely-not-this-machine.example/tmp"), None);
+    }
+
     /// A `%` followed by a multi-byte character used to be sliced through the
     /// middle of it — a panic inside the engine's callback, which aborts the
     /// daemon. A `%` that is not an escape stays a `%`.
     #[test]
     fn a_broken_percent_escape_is_kept_as_it_is() {
-        let decode = |raw: &str| decode_pwd(raw.as_bytes());
+        let decode = |raw: &str| decode_pwd(raw.as_bytes()).map(|location| location.path);
         assert_eq!(decode("file://h/%aé"), Some(PathBuf::from("/%aé")));
         assert_eq!(decode("file://h/é%"), Some(PathBuf::from("/é%")));
         assert_eq!(decode("file://h/a%2"), Some(PathBuf::from("/a%2")));
         assert_eq!(decode("file://h/%zz"), Some(PathBuf::from("/%zz")));
+        assert_eq!(decode("file://%zz%c3/a"), Some(PathBuf::from("/a")), "a broken host is still a host");
     }
 
     /// A directory name is bytes, not text: one that is not UTF-8 comes
@@ -253,8 +267,8 @@ mod events {
     fn a_path_that_is_not_utf8_survives() {
         use std::os::unix::ffi::OsStrExt;
         let expected = PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe9"));
-        assert_eq!(decode_pwd(b"file://h/tmp/caf%E9"), Some(expected.clone()));
-        assert_eq!(decode_pwd(b"/tmp/caf\xe9"), Some(expected));
+        assert_eq!(decode_pwd(b"file://h/tmp/caf%E9").map(|l| l.path), Some(expected.clone()));
+        assert_eq!(decode_pwd(b"/tmp/caf\xe9").map(|l| l.path), Some(expected));
     }
 
     /// What the workspace tests rely on: a program that prints nothing sends

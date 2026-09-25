@@ -12,7 +12,7 @@ use std::{
     cell::{Cell as SharedCell, RefCell},
     ops::Range,
     rc::Rc,
-    sync::{Arc, LazyLock},
+    sync::Arc,
 };
 
 use gpui::{
@@ -49,18 +49,6 @@ use crate::{
 
 /// Rows a notch of the wheel moves, the way terminals do.
 const WHEEL_ROWS: f32 = 3.0;
-
-/// This machine's name, which a `file://` link must carry to be opened
-/// (T8, `links::may_open`). Asked once: it does not change under a window.
-static LOCAL_HOST: LazyLock<String> = LazyLock::new(|| {
-    let mut buffer = [0u8; 256];
-    let rc = unsafe { libc::gethostname(buffer.as_mut_ptr() as *mut libc::c_char, buffer.len()) };
-    if rc != 0 {
-        return String::new();
-    }
-    let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
-    String::from_utf8_lossy(&buffer[..end]).into_owned()
-});
 
 struct Search {
     field: gpui::Entity<InputState>,
@@ -610,7 +598,7 @@ impl TerminalView {
 
     fn link_at(&self, position: gpui::Point<Pixels>) -> Option<(u64, Link)> {
         let at = self.position(position);
-        let link = links::link_at(self.row_at(at)?, at.col, &LOCAL_HOST)?;
+        let link = links::link_at(self.row_at(at)?, at.col, molf_platform::host::name())?;
         Some((at.row, link))
     }
 

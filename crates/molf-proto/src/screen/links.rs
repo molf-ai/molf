@@ -36,7 +36,8 @@ fn is_url_char(ch: char) -> bool {
 /// machine's name: `ls --hyperlink` and shell integrations write it into
 /// `file://` addresses, and an address naming another host — a shell over
 /// ssh — points at a file that is not here, whatever lies at the same path
-/// on this machine.
+/// on this machine. The rule is `molf_platform::host::names`, restated here
+/// because this crate stays free of the platform.
 pub fn may_open(url: &str, local_host: &str) -> bool {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     let Some(scheme) = SCHEMES.iter().find(|s| lower.starts_with(**s)) else { return false };

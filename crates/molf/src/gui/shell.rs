@@ -816,20 +816,23 @@ impl Shell {
         .ok();
     }
 
-    /// Bring a session into view (S2): raise the window it is open in and
-    /// select it; a hidden one opens in the active group of `window`.
+    /// Bring a session into view (S2): select it where it is open; a hidden
+    /// one opens in the active group of `window`. Either way the window that
+    /// holds it then comes to the front — a click on a notification comes
+    /// from outside molf, and a session shown behind other windows is not
+    /// shown.
     pub fn reveal(&mut self, session: SessionId, window: WindowId, cx: &mut Context<Self>) {
         let id = layout_id(session);
         match self.layout.model.tab_of(id) {
             Some(tab) => {
                 self.apply(cx, |ws| ws.select(tab)).ok();
-                if let Some((window, _)) = self.layout.model.find_tab(tab)
-                    && let Some(handle) = self.handle(window)
-                {
-                    let _ = handle.update(cx, |_, window, _| window.activate_window());
-                }
             }
             None => self.show_at(session, Place::Window(window), cx),
+        }
+        if let Some((window, _)) = self.layout.model.tab_of(id).and_then(|tab| self.layout.model.find_tab(tab))
+            && let Some(handle) = self.handle(window)
+        {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
         }
     }
 

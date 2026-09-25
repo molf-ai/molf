@@ -15,7 +15,9 @@ Orca — близкий ориентир по назначению; мотива
 
 ## Документы
 
-- [`docs/plan/`](docs/plan/README.md) — план первой версии: объём, порядок
+- [`docs/spec/`](docs/spec/README.md) — как molf устроен: что есть и как
+  проверено.
+- [`docs/plan/`](docs/plan/README.md) — чего ещё нет: объём, порядок
   работы и поведение по подсистемам. По нему ведётся реализация.
 - [`docs/decisions.md`](docs/decisions.md) — журнал решений с D79.
 - [`docs/references.md`](docs/references.md) — проекты, на которые смотрим,

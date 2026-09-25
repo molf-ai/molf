@@ -1,5 +1,6 @@
-//! The acceptance list of `docs/spec/settings.md`, as far as it can be checked
-//! without a window or a daemon.
+//! The acceptance lists of `docs/spec/settings.md` here and of the archive's
+//! spec (`docs/spec/settings.md` on `archive/v1-full`), as far as they can be
+//! checked without a window or a daemon.
 
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 

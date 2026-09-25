@@ -7,25 +7,31 @@ binary, no Electron. The motivation is in [`README.md`](README.md).
 
 ## What stage we are at
 
-**The first version is being built from a plan.** [`docs/plan/`](docs/plan/README.md)
-says what the first version is — terminals in a daemon, tabs, splits and
-windows, a session list, agent status — and in which order it is built. Each
-step ends in a verified vertical slice; the next step does not start before
-the previous one is verified. Every statement in the plan is either settled
+**The first version is built and described in [`docs/spec/`](docs/spec/README.md).**
+It says how molf works today — terminals in a daemon, tabs, splits and
+windows, a session list, agent status, settings, dictation, tray — and, per
+file, how each behaviour was verified. The spec describes the code: a change
+in behaviour changes the spec in the same commit. Where code and text
+disagree on purpose, the spot is marked «Расхождение» and listed in
+[`docs/plan/open.md`](docs/plan/open.md).
+
+**What does not exist yet is in [`docs/plan/`](docs/plan/README.md):** the
+mobile client, the macOS tray, and the debts of the first version
+(`open.md`). Each step ends in a verified vertical slice; the next step does
+not start before the previous one is verified; a finished step moves from the
+plan into the spec. Every statement in spec and plan is either settled
 («решено») or an assumption («допущение»). An assumption that turns out wrong
-is raised with the project owner, not silently replaced in code.
+is raised with the project owner, not silently replaced in code. The dated
+history of the work is [`docs/log.md`](docs/log.md).
 
-**Everything earlier lives on the branch `archive/v1-full`:** the full
-specification (`docs/spec/`), decisions D1–D78, the research (`research/`) and
-the first, unfinished implementation (`crates/`). Keep it at hand as a
-worktree: `git worktree add ../molf-archive archive/v1-full`. **Only what the
-plan names is taken from it** — every plan file ends with a table of what
-comes from the archive. A requirement number such as «T6» or «D62» is a
+**Everything earlier lives on the branch `archive/v1-full`:** its own
+specification (`docs/spec/` there — ours points into it as «архив T6»),
+decisions D1–D78, the research (`research/`) and the first, unfinished
+implementation (`crates/`). Keep it at hand as a worktree:
+`git worktree add ../molf-archive archive/v1-full`. **Only what the spec and
+the plan name is taken from it** — every file ends with a table of what comes
+from the archive. A requirement number such as «архив T6» or «D62» is a
 pointer to details, not an import of the whole chapter.
-
-**A question that cannot be answered by reading gets a spike** in
-`research/<question>/`: README, `log.md`, `measurements.md`, the code. A spike
-binds nothing; what survives moves into `docs/` as a decision.
 
 ## Language rules
 
@@ -81,7 +87,9 @@ the alternative that was rejected, or the trap that was hit.
 
 | Document | About |
 |---|---|
-| [`docs/plan/`](docs/plan/README.md) | The first version: scope, order of work, and per subsystem — architecture, daemon and protocol, terminal, windowing, sessions and agents, settings, testing. Start with its `README.md` |
+| [`docs/spec/`](docs/spec/README.md) | How molf works today, per subsystem — architecture, daemon and protocol, terminal, windowing, sessions and agents, settings, voice, tray, testing — each with its acceptance list and what was verified. Start with its `README.md` |
+| [`docs/plan/`](docs/plan/README.md) | What does not exist yet: the mobile client, the macOS tray; `open.md` — open questions, discrepancies, unverified items, known defects |
+| [`docs/log.md`](docs/log.md) | Dated journal: how the first version was built, what was added after |
 | [`docs/decisions.md`](docs/decisions.md) | Decision journal from D79 on; D1–D78 are on `archive/v1-full` |
 | [`docs/references.md`](docs/references.md) | A survey of the projects in `references/`: what is solved where, and where to look |
 | `archive/v1-full` | Full spec, research, first implementation — material, not a target |
@@ -94,7 +102,7 @@ to a new feature is "no" until proven otherwise; and a feature that passes
 arrives together with the knobs that move, rebind and disable it.
 
 **Code from the archive is carried over, not trusted.** Move it, run its tests
-in the new workspace, then remove what has no consumer in the plan. It is not
+in the new workspace, then remove what has no consumer in the spec or the plan. It is not
 "verified" until its tests pass here.
 
 **References are reading material, not a source to copy from.** While
@@ -111,7 +119,7 @@ read it end to end: it has a "where to go for what" table — use that.
 committed — those are separate git repositories, and `.gitignore` excludes the
 whole folder. The clone commands are in `docs/references.md`.
 
-**Open questions are not settled silently.** If the plan leaves a choice open
+**Open questions are not settled silently.** If the spec or the plan leaves a choice open
 or an assumption fails, take it to the project owner instead of choosing
 yourself.
 

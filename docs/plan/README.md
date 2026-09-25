@@ -41,6 +41,8 @@
   (D115, [sessions.md](sessions.md#список)).
 - **Имя сессии от агента** (D106), **`ctrl-1..5`** на строки списка (D109).
 - **Пакет для Nix** — `nix build` (D103, [architecture.md](architecture.md#версии-и-сборка)).
+- **Мобильный клиент** через Tailscale: Android, потом iOS
+  ([mobile.md](mobile.md), D121).
 
 ## Порядок работы
 
@@ -77,6 +79,7 @@
 | [settings.md](settings.md) | файлы настроек, клавиши, палитра, переключатель, темы |
 | [voice.md](voice.md) | голосовой ввод: клавиша, запись, Gemini, куда идёт текст |
 | [tray.md](tray.md) | иконка в трее, `molf --status` и `--stop` |
+| [mobile.md](mobile.md) | телефон как клиент демона: спаривание, список, терминал, ядро на Rust |
 | [testing.md](testing.md) | три слоя проверок, раннер, гейт каталога |
 | [status.md](status.md) | ход работы: что проверено, чем, что ждёт владельца |
 

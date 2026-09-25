@@ -147,7 +147,10 @@ impl WindowView {
             hover: None,
             focus_before_drag: None,
             root_focus: cx.focus_handle(),
-            list: cx.new(|cx| SessionList::new(id, cx)),
+            list: {
+                let view = cx.weak_entity();
+                cx.new(|cx| SessionList::new(id, view, cx))
+            },
             to_terminal: false,
             title: String::new(),
             _subscriptions: vec![observe, events, activation, bounds],
@@ -475,7 +478,34 @@ impl WindowView {
         .detach();
     }
 
-    fn drop_on_group(&mut self, group: GroupId, drag: &Dragged, window: &mut Window, cx: &mut Context<Self>) {
+    /// A tab let go over the list: the list takes every drop there (see
+    /// `SessionList`), and hands a tab on to the group it stands in, with the
+    /// zone the group already worked out.
+    pub(super) fn drop_on_list(&mut self, drag: &Dragged, window: &mut Window, cx: &mut Context<Self>) {
+        let group = shell::shell(cx).read(cx).model().window(self.id).and_then(|w| {
+            let tab = w.list_tab()?;
+            w.groups().find(|g| g.tabs().iter().any(|t| t.id == tab)).map(|g| g.id)
+        });
+        match group {
+            Some(group) => self.drop_on_group(group, false, drag, window, cx),
+            None => drop(self.end_drag(window, cx)),
+        }
+    }
+
+    fn drop_on_group(
+        &mut self,
+        group: GroupId,
+        shows_list: bool,
+        drag: &Dragged,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A row let go over the list is the list's (D115); the list takes it
+        // before the group does, and this is only the fallback.
+        if shows_list && matches!(drag, Dragged::Session(_)) {
+            self.end_drag(window, cx);
+            return;
+        }
         let zone = match self.hover {
             Some((g, zone)) if g == group => zone,
             _ => Zone::Center,
@@ -502,10 +532,20 @@ impl WindowView {
         shell::later(cx, move |shell, cx| shell.drop_at(dragged, Place::Group { group, index }, cx));
     }
 
-    fn hover_group(&mut self, group: GroupId, event: &DragMoveEvent<Dragged>, cx: &mut Context<Self>) {
+    fn hover_group(
+        &mut self,
+        group: GroupId,
+        shows_list: bool,
+        event: &DragMoveEvent<Dragged>,
+        cx: &mut Context<Self>,
+    ) {
         let b = event.bounds;
         let p = event.event.position;
-        let next = if b.contains(&p) {
+        // Over the list a row shows where it lands in the list, not a zone
+        // of the layout: the top quarter of the list's group — its pinned
+        // section — read as "split above" (D115).
+        let own_row = shows_list && matches!(event.drag(cx), Dragged::Session(_));
+        let next = if b.contains(&p) && !own_row {
             let local: Point<Pixels> = p - b.origin;
             Some((
                 group,
@@ -797,6 +837,7 @@ impl WindowView {
         };
         let zone = self.hover.filter(|(g, _)| *g == gid).map(|(_, z)| z);
         let overlay = theme.drop_target;
+        let shows_list = group.selected().is_some_and(|tab| tab.is_list());
         let body = div()
             .id(("body", gid.0))
             .debug_selector(move || format!("body-{}", gid.0))
@@ -805,10 +846,12 @@ impl WindowView {
             .min_h_0()
             .flex()
             .child(content)
-            .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.hover_group(gid, event, cx)),
-            )
-            .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| this.drop_on_group(gid, drag, window, cx)))
+            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
+                this.hover_group(gid, shows_list, event, cx)
+            }))
+            .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
+                this.drop_on_group(gid, shows_list, drag, window, cx)
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| this.with_model(cx, move |ws, _| drop(ws.focus_group(gid)))),

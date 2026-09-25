@@ -660,6 +660,10 @@ fn a_row_dropped_into_the_pinned_section_is_pinned(cx: &mut TestAppContext) {
     drag(&mut vcx, third, target);
     assert_eq!(pinned(cx), vec![3]);
     assert_eq!(sessions(cx), vec![3, 1, 2]);
+    // The head of the list is the top edge of its group: pinned, not split.
+    let ws = model(cx);
+    assert_eq!(terminal_groups(&ws, 0), 1);
+    assert!(ws.windows()[0].groups().any(|g| g.only_list()));
     // The drag left the list's group active; the tabs are in the other.
     let strip = |ws: &molf_layout::Workspace| -> Vec<u64> {
         let group = ws.windows()[0].groups().find(|g| !g.only_list()).unwrap();
@@ -700,6 +704,22 @@ fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
     let first = vcx.debug_bounds("session-1").unwrap();
     drag(&mut vcx, third, point(first.center().x, first.top() + px(3.)));
     assert_eq!(sessions(cx), vec![3, 1, 2]);
+    // Moved in the list, and nowhere else: the list's group takes no tab.
+    let ws = model(cx);
+    assert_eq!(terminal_groups(&ws, 0), 1);
+    assert!(ws.windows()[0].groups().any(|g| g.only_list()));
+
+    // Let go below the rows, near the bottom edge of the list's group: still
+    // the list's, not a split under it (D115).
+    let list_group = ws.find_tab(ws.windows()[0].list_tab().unwrap()).unwrap().1;
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let second = center(&mut vcx, "session-2");
+    let body = vcx.debug_bounds(leak(format!("body-{}", list_group.0))).unwrap();
+    drag(&mut vcx, second, point(body.center().x, body.bottom() - px(10.)));
+    let ws = model(cx);
+    assert_eq!(terminal_groups(&ws, 0), 1);
+    assert!(ws.windows()[0].groups().any(|g| g.only_list()));
+    assert_eq!(sessions(cx), vec![3, 1, 2], "and nothing moved: no line stood anywhere");
 }
 
 /// S2: a row dropped on the right edge of a group splits with its session;

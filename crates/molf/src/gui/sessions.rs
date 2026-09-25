@@ -128,6 +128,8 @@ pub struct SessionList {
     /// The keyboard's row (S2).
     cursor: Option<SessionId>,
     editing: Option<Editing>,
+    /// The window this list is in: a tab dropped on the list goes to it.
+    view: gpui::WeakEntity<super::window::WindowView>,
     /// Where a row being moved would land: before this index, in the
     /// section `.1` says is pinned or not (D115).
     drop_index: Option<(usize, bool)>,
@@ -135,10 +137,15 @@ pub struct SessionList {
 }
 
 impl SessionList {
-    pub fn new(window: molf_layout::WindowId, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        window: molf_layout::WindowId,
+        view: gpui::WeakEntity<super::window::WindowView>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let shell = shell::shell(cx);
         Self {
             window,
+            view,
             focus: cx.focus_handle(),
             cursor: None,
             editing: None,
@@ -661,6 +668,28 @@ impl Render for SessionList {
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {
                 if !event.bounds.contains(&event.event.position) && this.drop_index.take().is_some() {
                     cx.notify();
+                }
+            }))
+            // A row let go anywhere over the list — a gap between rows, the
+            // space below them — stays the list's: where the line last stood,
+            // or nowhere. Otherwise the layout under the list took it and
+            // split beside the list instead of pinning (D115). GPUI gives a
+            // drop to the innermost taker only, so a row or a head under the
+            // pointer comes first. A tab is handed to the list's group as it
+            // would have reached it: `can_drop` cannot let it through, since
+            // GPUI takes the drag before it asks.
+            .on_drop(cx.listener(|this, drag: &Dragged, window, cx| match (*drag, this.drop_index) {
+                (Dragged::Session(_), Some(target)) => this.drop_row(drag, target, cx),
+                (Dragged::Session(_), None) => {
+                    shell::shell(cx).update(cx, |shell, _| shell.take_drag());
+                }
+                (Dragged::Tab(_), _) => {
+                    // After this update: the window reads the list as it
+                    // takes the drop.
+                    let (drag, view) = (*drag, this.view.clone());
+                    window.defer(cx, move |window, cx| {
+                        let _ = view.update(cx, |view, cx| view.drop_on_list(&drag, window, cx));
+                    });
                 }
             }))
     }

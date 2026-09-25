@@ -679,6 +679,42 @@ fn a_row_dropped_into_the_pinned_section_is_pinned(cx: &mut TestAppContext) {
     assert_eq!(sessions(cx), vec![3, 1, 2], "unpinned, at the head of the others");
 }
 
+/// D115: both ways across the boundary by dragging — up onto the head of a
+/// pinned section that already has rows, down onto a row and onto the head
+/// of the others — and never a split of the layout on the way.
+#[gpui::test]
+fn rows_dragged_across_the_boundary_pin_and_unpin(cx: &mut TestAppContext) {
+    let window = start(cx, 3);
+    pin(cx, 1);
+    let unsplit = |cx: &mut TestAppContext| {
+        let ws = model(cx);
+        assert_eq!(terminal_groups(&ws, 0), 1, "no split");
+        assert!(ws.windows()[0].groups().any(|g| g.only_list()), "no tab in the list's group");
+    };
+    let mut vcx = VisualTestContext::from_window(window, cx);
+
+    // Up onto the head of a section that has a row: pinned, last in it.
+    let third = center(&mut vcx, "session-3");
+    let head = center(&mut vcx, "head-pinned");
+    drag(&mut vcx, third, head);
+    assert_eq!((pinned(cx), sessions(cx)), (vec![1, 3], vec![1, 3, 2]));
+    unsplit(cx);
+
+    // Down onto the upper half of an unpinned row: unpinned, before it.
+    let first = center(&mut vcx, "session-1");
+    let row = vcx.debug_bounds("session-2").unwrap();
+    drag(&mut vcx, first, point(row.center().x, row.top() + px(3.)));
+    assert_eq!((pinned(cx), sessions(cx)), (vec![3], vec![3, 1, 2]));
+    unsplit(cx);
+
+    // Down onto the head of the others: unpinned, first among them.
+    let third = center(&mut vcx, "session-3");
+    let head = center(&mut vcx, "head-others");
+    drag(&mut vcx, third, head);
+    assert_eq!((pinned(cx), sessions(cx)), (vec![], vec![3, 1, 2]));
+    unsplit(cx);
+}
+
 /// Keys typed into the name field are the field's: Delete removes a
 /// character, it does not stop the session under the cursor.
 #[gpui::test]

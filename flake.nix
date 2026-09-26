@@ -33,6 +33,13 @@
         pkgs = import nixpkgs {
           inherit system;
           overlays = [ rust-overlay.overlays.default ];
+          # The Android SDK is Google's and comes under Google's licence; the
+          # phone client (plan/mobile.md, MB-0) is built with it, and this is
+          # the consent nix asks for before it fetches anything of it.
+          config = {
+            allowUnfree = true;
+            android_sdk.accept_license = true;
+          };
         };
         inherit (pkgs) lib;
 
@@ -51,6 +58,31 @@
           at-spi2-core dbus xvfb         # live tests: bus, registry, display
           xdotool xmodmap imagemagick xclip      # synthetic input, screenshots, the clipboard
           hyperfine
+        ];
+
+        # The phone (plan/mobile.md, MB-0): one SDK composition with the NDK
+        # `cargo-ndk` links against, the platform the app targets, and a
+        # headless emulator with a system image of the same platform for
+        # the live layer. Everything Google ships as a binary is patched by
+        # androidenv to run on NixOS, which the plain downloads do not.
+        android = pkgs.androidenv.composeAndroidPackages {
+          platformVersions = [ "36" ];
+          buildToolsVersions = [ "36.0.0" ];
+          includeNDK = true;
+          includeCmake = false;
+          includeEmulator = true;
+          includeSystemImages = true;
+          systemImageTypes = [ "google_apis" ];
+          abiVersions = [ "x86_64" ];
+        };
+        androidSdk = android.androidsdk;
+        androidHome = "${androidSdk}/libexec/android-sdk";
+        androidTools = with pkgs; [
+          androidSdk
+          jdk21
+          gradle                         # AGP wants a Gradle the wrapper would download; nixpkgs' serves instead
+          cargo-ndk                      # the .so for arm64-v8a and x86_64
+          maestro                        # the live layer's scenarios (MB-2 on)
         ];
 
         # rust-toolchain.toml is the one pin: rustup reads it in the dev
@@ -144,8 +176,17 @@
         };
 
         devShells.default = pkgs.mkShell {
-          packages = tools ++ gpuiLibs ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.gdb ];
+          packages = tools ++ gpuiLibs ++ androidTools ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.gdb ];
           env = {
+            # The Android build (MB-0). `ANDROID_NDK_HOME` is what cargo-ndk
+            # reads; the aapt2 override is the NixOS rule for AGP, whose own
+            # aapt2 comes from Maven as a binary that cannot run here.
+            JAVA_HOME = pkgs.jdk21.home;
+            ANDROID_HOME = androidHome;
+            ANDROID_SDK_ROOT = androidHome;
+            ANDROID_NDK_HOME = "${androidHome}/ndk-bundle";
+            ANDROID_NDK_ROOT = "${androidHome}/ndk-bundle";
+            GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidHome}/build-tools/36.0.0/aapt2";
             # No RUST_BACKTRACE here on purpose (A16): it multiplies the cost
             # of every error on a hot path by sixteen.
             # GPUI dlopens vulkan and wayland; pkg-config cannot help with that.

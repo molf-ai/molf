@@ -2,3 +2,5 @@
 # GPUI at our pin needs a recent compiler; the same channel every other spike uses.
 channel = "1.95.0"
 components = ["rust-src", "clippy", "rustfmt"]
+# The phone's core (plan/mobile.md, MB-0): the phone itself and the emulator.
+targets = ["aarch64-linux-android", "x86_64-linux-android"]

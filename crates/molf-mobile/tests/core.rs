@@ -527,11 +527,10 @@ fn the_phone_starts_names_pins_and_stops_sessions() {
     assert!(until(|| core.hosts()[0].state == HostState::Connected));
 
     // A new shell in the daemon's home, at the phone's size: the desk
-    // sees it too.
+    // sees it too. The phone shows it from `~`, the daemon's.
     let id = core.spawn(host.clone(), 40, 12).expect("spawned");
     assert!(until(|| daemon.hub.has_session(SessionId(id))));
-    let home = std::fs::canonicalize(std::env::var("HOME").unwrap()).unwrap();
-    assert!(until(|| core.sessions(host.clone()).iter().any(|s| s.id == id && s.cwd == home.display().to_string())));
+    assert!(until(|| core.sessions(host.clone()).iter().any(|s| s.id == id && s.cwd == "~")));
     assert_eq!(size_of(&daemon, SessionId(id)), (40, 12));
 
     core.rename(host.clone(), id, Some("from the phone".into()));
@@ -542,6 +541,12 @@ fn the_phone_starts_names_pins_and_stops_sessions() {
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
     let other = spawn(&desk, &folder, "other");
     assert!(until(|| core.sessions(host.clone()).len() == 2));
+    // Outside the home, the folder is shown whole.
+    let home = std::fs::canonicalize(std::env::var("HOME").unwrap()).unwrap();
+    if !other.cwd.as_path().starts_with(&home) {
+        let shown = core.sessions(host.clone()).into_iter().find(|s| s.id == other.id.0).unwrap().cwd;
+        assert_eq!(shown, other.cwd.display());
+    }
     core.set_pinned(host.clone(), other.id.0, true);
     assert!(until(|| core.sessions(host.clone()).first().is_some_and(|s| s.id == other.id.0 && s.pinned)));
     core.set_pinned(host.clone(), other.id.0, false);

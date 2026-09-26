@@ -127,8 +127,10 @@ impl Core {
     }
 
     pub fn sessions(&self, host: String) -> Vec<SessionRow> {
-        self.with_link_value(&host, |link| link.sessions(|all| all.iter().map(SessionRow::from).collect()))
-            .unwrap_or_default()
+        self.with_link_value(&host, |link| {
+            link.sessions(|all, home| all.iter().map(|s| SessionRow::new(s, home)).collect())
+        })
+        .unwrap_or_default()
     }
 
     /// A pairing link, scanned or pasted (MB4). A known daemon's link only

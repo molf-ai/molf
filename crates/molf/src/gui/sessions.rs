@@ -22,7 +22,6 @@ use molf_proto::{AgentState, SessionId, SessionInfo};
 
 use super::{
     control::control_with_id,
-    folders,
     shell::{self, Dragged, Shell},
 };
 use crate::t;
@@ -383,7 +382,7 @@ impl SessionList {
         };
         let at_cursor = focused && self.cursor == Some(id);
         let label: SharedString = info.name.clone().into();
-        let cwd = folders::short_path(info.cwd.as_path(), shell.dirs().home.as_deref());
+        let cwd = info.cwd.display_from(shell.dirs().home.as_deref());
         // The folder is on the row itself; the tooltip adds the terminal's
         // title, and only when it says something else — a shell's title is
         // often its folder again.

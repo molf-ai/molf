@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     connection::Connection,
-    folders::{home_or_root, short_path},
+    folders::home_or_root,
     link::{self, Backend, Link, LinkEvent, RECONNECT_AFTER},
     look::{self, TerminalLook},
     notify::{self, Desktop},
@@ -775,7 +775,7 @@ impl Shell {
                 Attention::Waiting => t!("notify-waiting"),
                 Attention::Done => t!("notify-done"),
             },
-            folder: short_path(info.cwd.as_path(), self.dirs.home.as_deref()),
+            folder: info.cwd.display_from(self.dirs.home.as_deref()),
         };
         if let Some(desktop) = &self.desktop {
             desktop.show(session, note);

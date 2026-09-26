@@ -3,12 +3,13 @@
     <string name="app_name">molf</string>
 
     <!-- Home: the current computer in the bar (D149) -->
-    <string name="computers">Computers</string>
     <string name="pair_a_computer">Pair a computer</string>
-    <string name="forget_host">Forget %1$s</string>
+    <string name="computer_actions">Computer actions</string>
+    <string name="forget_on_phone">Forget on this phone</string>
+    <string name="forget_confirm_title">Forget %1$s?</string>
+    <string name="forget_confirm_body">The phone stops showing its sessions. To see them again, pair it anew from the computer.</string>
+    <string name="forget">Forget</string>
     <string name="switch_computer">Switch computer</string>
-    <string name="more">More</string>
-    <string name="current_computer">Current</string>
     <string name="host_connecting">Connecting…</string>
     <string name="host_unreachable">Unreachable, retrying</string>
     <string name="waiting_elsewhere">%1$s is waiting for you</string>
@@ -16,9 +17,9 @@
         <item quantity="one">%1$d computer is waiting for you</item>
         <item quantity="other">%1$d computers are waiting for you</item>
     </plurals>
-    <plurals name="sessions_count">
-        <item quantity="one">%1$d session</item>
-        <item quantity="other">%1$d sessions</item>
+    <plurals name="address_sessions_count">
+        <item quantity="one">%1$s · %2$d session</item>
+        <item quantity="other">%1$s · %2$d sessions</item>
     </plurals>
     <plurals name="waiting_sessions_count">
         <item quantity="one">Waiting for you · %1$d session</item>

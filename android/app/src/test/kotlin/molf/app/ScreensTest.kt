@@ -116,13 +116,15 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/connect.png")
     }
 
-    /// One computer: its name and address in the bar, no ▾, its sessions.
+    /// One computer: its name and address in the bar, its sessions; the
+    /// bar holds the switch and "+", no ⋮ (D150).
     @Test
     fun home() {
         compose.setContent { Home() }
         compose.onNodeWithText("workstation").assertIsDisplayed()
         compose.onNodeWithText("192.168.1.20").assertIsDisplayed()
-        compose.onAllNodesWithTag("switch-computer").assertCountEquals(0)
+        compose.onNodeWithTag("switch-computer").assertIsDisplayed()
+        compose.onAllNodesWithTag("more").assertCountEquals(0)
         compose.onRoot().captureRoboImage("screenshots/home.png")
     }
 
@@ -144,10 +146,13 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/home-several.png")
     }
 
+    /// The list of computers: the current one on top, the others with
+    /// their state in words, Pair last; a pick switches.
     @Test
     fun homeComputers() {
         val chosen = mutableListOf<String>()
         compose.setContent { Home(hosts = listOf(workstation, laptop2, mac), onChoose = { chosen += it }, computers = true) }
+        compose.onNodeWithTag("current-computer").assertIsDisplayed()
         compose.onNodeWithText("Waiting for you · 3 sessions").assertIsDisplayed()
         compose.onNodeWithText("Unreachable, retrying").assertIsDisplayed()
         captureScreenRoboImage("screenshots/home-computers.png")
@@ -157,14 +162,42 @@ class ScreensTest {
         compose.onAllNodesWithTag("computers").assertCountEquals(0)
     }
 
-    /// The bar's ▾ opens the list of computers.
+    /// With one computer the name opens the list too: the computer and
+    /// Pair a computer.
     @Test
-    fun homeSwitchOpensTheComputers() {
-        compose.setContent { Home(hosts = listOf(workstation, laptop2)) }
+    fun homeSwitchOpensTheComputersWithOne() {
+        compose.setContent { Home() }
         compose.onAllNodesWithTag("computers").assertCountEquals(0)
         compose.onNodeWithTag("switch-computer").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("computers").assertIsDisplayed()
+        compose.onNodeWithTag("current-computer").assertIsDisplayed()
+        compose.onNodeWithTag("sheet-pair").assertIsDisplayed()
+        compose.onAllNodesWithTag("host").assertCountEquals(0)
+        captureScreenRoboImage("screenshots/home-computers-one.png")
+    }
+
+    /// Forget waits behind the current one's ⋮, and asks.
+    @Test
+    fun homeForgetAsks() {
+        val forgotten = mutableListOf<String>()
+        compose.setContent {
+            MolfTheme {
+                HomeScreen(
+                    hosts = listOf(workstation, laptop2), current = workstation, sessions = homeRows, onChoose = {}, onPair = {}, onLink = {},
+                    onForget = { forgotten += it }, onNew = {}, onOpen = {}, menu = noMenu, onReorder = { _, _, _ -> }, computers = true,
+                )
+            }
+        }
+        compose.onNodeWithTag("computer-more").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("forget").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Forget workstation?").assertIsDisplayed()
+        captureScreenRoboImage("screenshots/home-forget.png")
+        assertEquals(emptyList<String>(), forgotten)
+        compose.onNodeWithTag("forget-ok").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(workstation.id), forgotten)
     }
 
     private val reorderRows = listOf(

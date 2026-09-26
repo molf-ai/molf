@@ -23,6 +23,8 @@ object Ayu {
     val key = Color(0xFF1A1F29)
     /// A held row, lifted over the list.
     val lifted = Color(0xFF1F2430)
+    /// The circle behind the current computer's picture.
+    val badge = Color(0xFF232B3A)
     val keyBorder = Color(0xFF2C323D)
     val text = Color(0xFFE6E1CF)
     val muted = Color(0xFF9BA0A8)

@@ -3,6 +3,16 @@ package molf.app.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,8 +71,10 @@ import molf.core.SessionRow
 /// Home (D149): the sessions of the current computer, straight away —
 /// there is no screen of computers to pass through. The bar names the
 /// computer and, under it, one line: its link, else another computer's
-/// agent waiting, else its address. With more than one paired the name
-/// drops the list of computers; with none, the first-launch screen.
+/// agent waiting, else its address. The name is always the switch: it
+/// raises the list of computers, which also holds Pair and Forget, so the
+/// bar keeps nothing but "+" (D150). With none paired, the first-launch
+/// screen.
 @Composable
 fun HomeScreen(
     hosts: List<HostInfo>,
@@ -85,23 +96,16 @@ fun HomeScreen(
         return
     }
     var sheet by remember { mutableStateOf(computers) }
-    val several = hosts.size > 1
+    var forgetting by remember { mutableStateOf(false) }
     val connected = current.state == HostState.CONNECTED
     Column(Modifier.fillMaxSize().testTag("sessions")) {
         TopBar {
             Spacer(Modifier.width(4.dp))
-            HostTitle(
-                current,
-                hosts,
-                several,
-                onClick = { sheet = true },
-                modifier = Modifier.weight(1f),
-            )
+            HostTitle(current, hosts, onClick = { sheet = true }, modifier = Modifier.weight(1f))
             // A shell in the computer's home, right away (MB-4).
             IconButton(onClick = onNew, modifier = Modifier.testTag("new-session")) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
             }
-            HomeMenu(current, onPair = onPair, onForget = { onForget(current.id) })
         }
         Spacer(Modifier.height(10.dp))
         // No link: the list stays, as last seen, but dimmed. It takes the
@@ -119,10 +123,10 @@ fun HomeScreen(
             SessionList(sessions, onOpen = onOpen, menu = menu, onReorder = onReorder, modifier = Modifier.fillMaxSize())
         }
     }
-    if (sheet && several) {
+    if (sheet) {
         ComputersSheet(
             hosts,
-            current.id,
+            current,
             onPick = {
                 sheet = false
                 onChoose(it)
@@ -131,15 +135,25 @@ fun HomeScreen(
                 sheet = false
                 onPair()
             },
+            onForget = {
+                sheet = false
+                forgetting = true
+            },
             onDismiss = { sheet = false },
         )
     }
+    if (forgetting) {
+        ForgetDialog(current, onDismiss = { forgetting = false }, onForget = {
+            forgetting = false
+            onForget(current.id)
+        })
+    }
 }
 
-/// The computer's name and the line under it. With several paired it is
-/// a button with ▾ that drops the list of computers.
+/// The computer's name with ▾ and the line under it: the button that
+/// raises the list of computers, one computer or many.
 @Composable
-private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, several: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, onClick: () -> Unit, modifier: Modifier) {
     val others = hosts.filter { it.id != current.id && it.waiting > 0u }
     val (line, color) = when {
         current.state == HostState.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.accent
@@ -151,14 +165,10 @@ private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, several: Boolean
     Column(
         modifier
             .heightIn(min = 48.dp)
-            .then(
-                if (several) {
-                    Modifier.clickable(onClickLabel = stringResource(R.string.switch_computer), onClick = onClick).testTag("switch-computer")
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = 8.dp),
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClickLabel = stringResource(R.string.switch_computer), onClick = onClick)
+            .padding(horizontal = 8.dp)
+            .testTag("switch-computer"),
         verticalArrangement = Arrangement.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -169,57 +179,28 @@ private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, several: Boolean
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (several) Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Ayu.muted, modifier = Modifier.size(18.dp))
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Ayu.muted, modifier = Modifier.size(18.dp))
         }
         Text(line, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("host-line"))
     }
 }
 
-/// The bar's ⋮: pairing another computer and forgetting this one.
-@OptIn(ExperimentalComposeUiApi::class)
-@Composable
-private fun HomeMenu(current: HostInfo, onPair: () -> Unit, onForget: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.testTag("more")) {
-            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more), tint = Ayu.text)
-        }
-        DropdownMenu(
-            expanded = open,
-            onDismissRequest = { open = false },
-            shape = RoundedCornerShape(6.dp),
-            containerColor = Ayu.row,
-            border = BorderStroke(1.dp, Ayu.keyBorder),
-            modifier = Modifier.width(230.dp).semantics { testTagsAsResourceId = true },
-        ) {
-            MenuItem(stringResource(R.string.pair_a_computer), "pair") {
-                open = false
-                onPair()
-            }
-            MenuItem(stringResource(R.string.forget_host, current.name), "forget") {
-                open = false
-                onForget()
-            }
-        }
-    }
-}
-
-@Composable
-private fun MenuItem(label: String, tag: String, onClick: () -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().height(48.dp).clickable(onClick = onClick).padding(horizontal = 16.dp).testTag(tag),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/// The list of computers, a sheet from the bottom as Gmail's accounts
-/// are: each with the line of its state, a check at the current one,
-/// and Pair a computer under them. Statuses are words, not dots.
+/// The list of computers, a sheet from the bottom as Google's account
+/// switcher is: the current one on top, the others under it with the
+/// line of their state in words, and Pair a computer last, as "Add
+/// another account". Forget is rare and cannot be undone but by pairing
+/// anew, so it waits behind the current one's dim ⋮ rather than taking
+/// room of its own.
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
-private fun ComputersSheet(hosts: List<HostInfo>, current: String, onPick: (String) -> Unit, onPair: () -> Unit, onDismiss: () -> Unit) {
+private fun ComputersSheet(
+    hosts: List<HostInfo>,
+    current: HostInfo,
+    onPick: (String) -> Unit,
+    onPair: () -> Unit,
+    onForget: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -233,54 +214,163 @@ private fun ComputersSheet(hosts: List<HostInfo>, current: String, onPick: (Stri
         },
         modifier = Modifier.semantics { testTagsAsResourceId = true },
     ) {
-        Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 16.dp).testTag("computers")) {
-            Box(Modifier.height(32.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
-                Text(stringResource(R.string.computers), style = MaterialTheme.typography.labelMedium)
+        Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 16.dp).testTag("computers")) {
+            CurrentComputer(current, onForget)
+            hosts.filter { it.id != current.id }.forEach { host ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = { onPick(host.id) })
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("host"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ComputerBadge(Ayu.row, Ayu.muted)
+                    ComputerLines(host, big = false)
+                }
             }
-            hosts.forEach { host -> ComputerRow(host, host.id == current, onClick = { onPick(host.id) }) }
-            Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth().height(1.dp).background(Ayu.border))
-            Box(
-                Modifier.fillMaxWidth().height(48.dp).clickable(onClick = onPair).padding(horizontal = 12.dp).testTag("sheet-pair"),
-                contentAlignment = Alignment.CenterStart,
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onPair)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("sheet-pair"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(stringResource(R.string.pair_a_computer), style = MaterialTheme.typography.bodyLarge, color = Ayu.accent)
+                Box(
+                    Modifier.size(40.dp).border(1.dp, Ayu.keyBorder, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = Ayu.accent, modifier = Modifier.size(20.dp))
+                }
+                Text(stringResource(R.string.pair_a_computer), style = MaterialTheme.typography.bodyLarge)
             }
         }
     }
 }
 
+/// The current computer, on a card of its own: which one the list below
+/// switches away from, and the only place its ⋮ lives.
 @Composable
-private fun ComputerRow(host: HostInfo, current: Boolean, onClick: () -> Unit) {
+private fun CurrentComputer(host: HostInfo, onForget: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .padding(start = 4.dp, end = 4.dp, bottom = 8.dp)
+            .fillMaxWidth()
+            .background(Ayu.row, RoundedCornerShape(12.dp))
+            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 0.dp)
+            .testTag("current-computer"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ComputerBadge(Ayu.badge, Ayu.accent)
+        ComputerLines(host, big = true)
+        Box {
+            IconButton(onClick = { menu = true }, modifier = Modifier.testTag("computer-more")) {
+                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.computer_actions), tint = Ayu.dim)
+            }
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                shape = RoundedCornerShape(6.dp),
+                containerColor = Ayu.row,
+                border = BorderStroke(1.dp, Ayu.keyBorder),
+                modifier = Modifier.width(220.dp),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clickable {
+                            menu = false
+                            onForget()
+                        }
+                        .padding(horizontal = 16.dp)
+                        .testTag("forget"),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(stringResource(R.string.forget_on_phone), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/// A computer's picture in a circle: the same shape for every one, so
+/// the names are what tells them apart.
+@Composable
+private fun ComputerBadge(fill: Color, tint: Color) {
+    Box(Modifier.size(40.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(ComputerIcon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun RowScope.ComputerLines(host: HostInfo, big: Boolean) {
     val count = host.sessions.toInt()
     val (line, color) = when {
         host.state == HostState.OFFLINE -> stringResource(R.string.host_unreachable) to Ayu.muted
         host.state == HostState.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.accent
         host.waiting > 0u -> pluralStringResource(R.plurals.waiting_sessions_count, count, count) to Ayu.orange
-        else -> pluralStringResource(R.plurals.sessions_count, count, count) to Ayu.cwd
+        else -> pluralStringResource(R.plurals.address_sessions_count, count, address(host), count) to Ayu.cwd
     }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .background(if (current) Ayu.row else Color.Transparent, RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .testTag("host"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                host.name,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (host.state == HostState.OFFLINE) Ayu.muted else Ayu.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(line, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (current) Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.current_computer), tint = Ayu.accent, modifier = Modifier.size(20.dp))
+    Column(Modifier.weight(1f)) {
+        Text(
+            host.name,
+            style = if (big) MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp) else MaterialTheme.typography.bodyLarge,
+            color = if (host.state == HostState.OFFLINE) Ayu.muted else Ayu.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(line, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
+
+/// Forgetting asks: the computer comes back only by pairing it again.
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun ForgetDialog(host: HostInfo, onDismiss: () -> Unit, onForget: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
+        containerColor = Ayu.bar,
+        title = { Text(stringResource(R.string.forget_confirm_title, host.name), style = MaterialTheme.typography.titleMedium) },
+        text = { Text(stringResource(R.string.forget_confirm_body), style = MaterialTheme.typography.bodyMedium) },
+        confirmButton = {
+            TextButton(onClick = onForget, modifier = Modifier.testTag("forget-ok")) { Text(stringResource(R.string.forget), color = Ayu.red) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = Ayu.muted) }
+        },
+    )
+}
+
+/// A monitor on its stand, drawn here: the core icon set has none.
+private val ComputerIcon: ImageVector = ImageVector.Builder("Computer", 24.dp, 24.dp, 24f, 24f).apply {
+    path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+        moveTo(5f, 4f)
+        lineTo(19f, 4f)
+        arcTo(2f, 2f, 0f, false, true, 21f, 6f)
+        lineTo(21f, 14f)
+        arcTo(2f, 2f, 0f, false, true, 19f, 16f)
+        lineTo(5f, 16f)
+        arcTo(2f, 2f, 0f, false, true, 3f, 14f)
+        lineTo(3f, 6f)
+        arcTo(2f, 2f, 0f, false, true, 5f, 4f)
+        close()
+        moveTo(8f, 20f)
+        lineTo(16f, 20f)
+        moveTo(12f, 16f)
+        lineTo(12f, 20f)
+    }
+}.build()
 
 /// The first launch, nothing paired: what the phone is for, the two
 /// steps, and the camera only when asked for — no permission prompt

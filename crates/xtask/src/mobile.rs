@@ -67,6 +67,7 @@ pub fn run(args: &[String]) -> ExitCode {
         emulator.wait_for_boot()?;
         eprintln!("==> installing {}", apk.display());
         emulator.adb(&["install", "-r", "-t", &apk.to_string_lossy()])?;
+        *emulator.apk.lock().unwrap() = Some(apk.clone());
         for scenario in &scenarios {
             eprintln!("==> scenario {scenario}");
             match *scenario {
@@ -93,6 +94,9 @@ pub fn run(args: &[String]) -> ExitCode {
         if let Ok(list) = emulator.notifications() {
             let _ = std::fs::write(out.join("failure-notifications.txt"), list);
         }
+        if let Ok(package) = emulator.adb_output(&["shell", "dumpsys", "package", "molf.app"]) {
+            let _ = std::fs::write(out.join("failure-package.txt"), package);
+        }
     }
     emulator.stop();
     match result {
@@ -109,7 +113,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
 /// The app opens on the Computers screen with nothing paired yet.
 fn hosts(emulator: &Emulator, out: &Path) -> Result<(), String> {
-    emulator.adb(&["shell", "pm", "clear", "molf.app"])?;
+    emulator.fresh_install()?;
     emulator.adb(&["shell", "am", "start", "-W", "-n", "molf.app/.MainActivity"])?;
     emulator.wait_for_text("No computers yet")?;
     emulator.screenshot(&out.join("hosts.png"))?;
@@ -121,17 +125,8 @@ fn hosts(emulator: &Emulator, out: &Path) -> Result<(), String> {
 /// `cd` that renames a row, and a daemon restarted under the phone.
 fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String> {
     let daemon = Daemon::start(workspace, out)?;
-    let desk = daemon.connect()?;
-    desk.subscribe()?;
-
     // Pairing: the link, with the daemon's loopback seen from the emulator.
-    let link = desk.open_pairing()?;
-    let link = link.replace("127.0.0.1", "10.0.2.2");
-    eprintln!("==> deep link {link}");
-    emulator.adb(&["shell", "pm", "clear", "molf.app"])?;
-    emulator.open_link(&link)?;
-    desk.wait_for_pairing(PairingClosedReason::Paired)?;
-    emulator.wait_for_text("Sessions")?;
+    let desk = pair_fresh(emulator, &daemon)?;
     if desk.devices()? != 1 {
         return Err("one pairing, one device expected".into());
     }
@@ -180,13 +175,12 @@ fn pair_fresh(emulator: &Emulator, daemon: &Daemon) -> Result<daemon::Desk, Stri
     let desk = daemon.connect()?;
     desk.subscribe()?;
     let link = desk.open_pairing()?.replace("127.0.0.1", "10.0.2.2");
-    emulator.adb(&["shell", "pm", "clear", "molf.app"])?;
-    for permission in ["POST_NOTIFICATIONS", "RECORD_AUDIO", "CAMERA"] {
-        emulator.adb(&["shell", "pm", "grant", "molf.app", &format!("android.permission.{permission}")])?;
-    }
+    emulator.fresh_install()?;
+    emulator.grant_permissions()?;
     emulator.open_link(&link)?;
     desk.wait_for_pairing(PairingClosedReason::Paired)?;
-    emulator.wait_for_text("Sessions")?;
+    // Should the system still ask, answer as a person would.
+    emulator.wait_for_text_allowing("Sessions")?;
     Ok(desk)
 }
 
@@ -483,6 +477,8 @@ pub struct Emulator {
     process: Child,
     serial: String,
     home: PathBuf,
+    /// The APK installed, for a fresh install between scenarios.
+    apk: std::sync::Mutex<Option<PathBuf>>,
 }
 
 impl Emulator {
@@ -531,7 +527,7 @@ impl Emulator {
             .stderr(Stdio::from(log))
             .spawn()
             .map_err(|e| format!("emulator: {e}"))?;
-        Ok(Self { process, serial: format!("emulator-{PORT}"), home })
+        Ok(Self { process, serial: format!("emulator-{PORT}"), home, apk: std::sync::Mutex::new(None) })
     }
 
     fn wait_for_boot(&self) -> Result<(), String> {
@@ -639,6 +635,57 @@ impl Emulator {
     pub fn tap_text(&self, text: &str) -> Result<(), String> {
         let (x, y) = self.find(text, false)?;
         self.adb(&["shell", "input", "tap", &x.to_string(), &y.to_string()])
+    }
+
+    /// The app as never run: uninstalled and installed again. `pm clear`
+    /// is not the same — after a first run, a notification permission
+    /// granted over it was asked for all the same.
+    pub fn fresh_install(&self) -> Result<(), String> {
+        let apk = self.apk.lock().unwrap().clone().ok_or("no APK installed yet")?;
+        let _ = self.adb(&["uninstall", "molf.app"]);
+        self.adb(&["install", "-t", &apk.to_string_lossy()])
+    }
+
+    /// The runtime permissions a person would grant at the prompts,
+    /// granted beforehand and checked: the clearing of a running app
+    /// finishes after `pm clear` returns and takes a grant that landed
+    /// too early with it.
+    pub fn grant_permissions(&self) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            for permission in ["POST_NOTIFICATIONS", "RECORD_AUDIO", "CAMERA"] {
+                self.adb(&["shell", "pm", "grant", "molf.app", &format!("android.permission.{permission}")])?;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            let state = self.adb_output(&["shell", "dumpsys", "package", "molf.app"])?;
+            let granted = |name: &str| {
+                state.lines().any(|line| line.contains(name) && line.contains("granted=true"))
+            };
+            if granted("POST_NOTIFICATIONS") && granted("RECORD_AUDIO") && granted("CAMERA") {
+                eprintln!("==> permissions granted");
+                return Ok(());
+            }
+            if Instant::now() > deadline {
+                return Err("the permissions did not stay granted".into());
+            }
+        }
+    }
+
+    /// Waits for `needle`, answering "Allow" to any permission prompt
+    /// that comes up over the app meanwhile.
+    pub fn wait_for_text_allowing(&self, needle: &str) -> Result<(), String> {
+        let deadline = Instant::now() + SCREEN_WAIT;
+        while Instant::now() < deadline {
+            if let Ok(dump) = self.ui_dump() {
+                if dump.contains("com.google.android.permissioncontroller") {
+                    let _ = self.tap_text("Allow");
+                } else if dump.contains(needle) {
+                    return Ok(());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Err(format!("{needle:?} did not appear on screen"))
     }
 
     /// Back, once or twice — the keyboard takes the first one when it is

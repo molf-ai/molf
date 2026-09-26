@@ -1,11 +1,14 @@
 //! `cargo xtask live [filter] [-- test args]`: build `molf` and `molf-hook`,
 //! then run the `live` tests against that build (TS5).
+//! `cargo xtask mobile-live [scenario…]`: the phone's layer 3, in `mobile.rs`.
 //!
 //! Only building and running. Each test starts its own display, buses and
 //! application and removes them itself, so a failed or interrupted run leaves
 //! nothing for this task to clean up, and `cargo test -p live` works the same
 //! way without it: the fixture then builds the application itself. What this
 //! task adds is a test process without the person's display and buses.
+
+mod mobile;
 
 use std::{
     path::PathBuf,
@@ -16,8 +19,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.split_first() {
         Some((task, rest)) if task == "live" => live(rest),
+        Some((task, rest)) if task == "mobile-live" => mobile::run(rest),
         _ => {
-            eprintln!("usage: cargo xtask live [filter] [-- test args]");
+            eprintln!("usage: cargo xtask live [filter] [-- test args] | cargo xtask mobile-live [scenario…]");
             ExitCode::from(2)
         }
     }

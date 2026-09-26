@@ -1,0 +1,26 @@
+[package]
+name = "molf-mobile"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The phone's core (plan/mobile.md): connection, pairing, screen replicas,
+# the session list and reconnection, behind a UniFFI surface Kotlin calls.
+# No UI here and no Android: it compiles and is tested on the host, and the
+# same crate goes under a second interface if one is ever written.
+[lib]
+name = "molf_mobile"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+# The bindings generator, run on the host at build time. Off for the library
+# itself: the phone does not carry a code generator.
+cli = ["uniffi/cli"]
+
+[dependencies]
+uniffi = "0.32"

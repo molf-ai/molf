@@ -396,8 +396,9 @@ fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     let _ = plain;
 
     // Two shells with names of their own — two rows called after the same
-    // home folder are one row to a finder — and the first, pinned, is held
-    // and dragged below the second: it lands last, and loose (S3, D115).
+    // home folder are one row to a finder — and the first, pinned, is
+    // dragged by its handle below the second in the reorder mode: it lands
+    // last, and loose (S3, D115, D145).
     let first = desk.spawn(&daemon.folder(), Some("alpha"))?;
     let second = desk.spawn(&daemon.folder(), Some("beta"))?;
     emulator.wait_for_text("beta")?;
@@ -405,12 +406,18 @@ fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     emulator.tap_tag("action-pin")?;
     desk.wait_for_sessions("alpha pinned", |list| list[0].id == first.id && list[0].pinned)?;
     emulator.wait_for_text("Pinned")?;
-    emulator.drag_text("alpha", "beta")?;
+    emulator.tap_tag("reorder")?;
+    emulator.wait_for_tag("drag-handle")?;
+    emulator.screenshot(&out.join("sessions-reorder-mode.png"))?;
+    emulator.drag_handle("alpha", "beta")?;
     desk.wait_for_sessions("the first dragged last and loose", |list| {
         list.len() == 2 && list[0].id == second.id && list[1].id == first.id && !list[1].pinned
     })?;
     emulator.wait_for_no_text("Pinned")?;
     emulator.screenshot(&out.join("sessions-reordered.png"))?;
+    // Out of the mode, a tap opens a session again.
+    emulator.tap_tag("reorder-done")?;
+    emulator.wait_for_tag("new-session")?;
 
     desk.close();
     daemon.stop()?;
@@ -777,17 +784,17 @@ impl Emulator {
         self.adb(&["shell", "input", "swipe", &x, &y, &x, &y, "900"])
     }
 
-    /// A row held until the long press, then carried past the row `to`
-    /// and let go — one event at a time, with a long hold before the
-    /// first move. `input draganddrop` holds for exactly the long-press
-    /// timeout and moves at once, and on the emulator the row is not held
-    /// yet when the finger starts to move: the list scrolls instead.
-    pub fn drag_text(&self, from: &str, to: &str) -> Result<(), String> {
-        let (x, y1) = self.find(from, false)?;
+    /// In the reorder mode: a finger down on the handle of the row `from`,
+    /// carried past the row `to` and let go, one event at a time — the
+    /// handle takes the row at once, but Compose sees moves only between
+    /// frames.
+    pub fn drag_handle(&self, from: &str, to: &str) -> Result<(), String> {
+        let (_, y1) = self.find(from, false)?;
         let (_, y2) = self.find(to, false)?;
+        let (x, _) = self.find("drag-handle", true)?;
         let x = x.to_string();
         self.adb(&["shell", "input", "motionevent", "DOWN", &x, &y1.to_string()])?;
-        std::thread::sleep(Duration::from_millis(1500));
+        std::thread::sleep(Duration::from_millis(200));
         for step in 1..=8 {
             let y = y1 + (y2 - y1) * step / 8;
             self.adb(&["shell", "input", "motionevent", "MOVE", &x, &y.to_string()])?;

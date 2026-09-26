@@ -65,6 +65,8 @@ fun App(bridge: CoreBridge) {
                         onOpen = { bridge.openTerminal(screen.host, it.id) },
                         onNew = bridge::newSession,
                         onActions = { bridge.showActions(it.id) },
+                        reordering = state.reordering,
+                        onReorderMode = bridge::reorderMode,
                         onReorder = { session, index, pinned -> bridge.reorder(session.id, index, pinned) },
                     )
                 }
@@ -108,6 +110,7 @@ fun App(bridge: CoreBridge) {
                     onRename = { bridge.showRename(row.id) },
                     onPin = { bridge.setPinned(row.id, it) },
                     onResetName = { bridge.rename(row.id, null); bridge.showActions(null) },
+                    onReorder = { bridge.reorderMode(true) },
                     onStop = { bridge.askStop(row.id) },
                 )
             }

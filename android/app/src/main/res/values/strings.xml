@@ -20,6 +20,11 @@
     <string name="back">Back</string>
     <string name="pinned">Pinned</string>
     <string name="sessions">Sessions</string>
+    <string name="reorder">Reorder</string>
+    <string name="reorder_title">Reorder sessions</string>
+    <string name="reorder_hint">Drag a row by its handle. Across the Sessions heading it changes section.</string>
+    <string name="reorder_done">Done</string>
+    <string name="drag_handle">Move</string>
     <string name="no_sessions">No sessions on this computer.</string>
 
     <!-- Session actions (MB-4) -->

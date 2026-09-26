@@ -1,9 +1,11 @@
 package molf.app.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -22,10 +25,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,24 +47,23 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.onLongClick
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import kotlin.math.abs
 import molf.app.R
 import molf.core.HostInfo
 import molf.core.SessionRow
 
 /// The Sessions screen (mockup 2): the host in the bar, then Pinned and
 /// Sessions as the desktop's list has them (D115), each row with the
-/// agent's dot, the name and the folder. A tap opens the session; a long
-/// press held still is its actions; a long press that moves drags the
-/// row to a new place, across the line between the sections too (S3),
-/// and `onReorder` says where it landed: its index in the whole list and
-/// the section.
+/// agent's dot, the name and the folder. A tap opens the session, a long
+/// press shows its actions — and nothing else: one press, one meaning.
+///
+/// Order is changed in a mode of its own (D145), entered from the bar or
+/// from a row's actions: every row gets a handle, a finger on it carries
+/// the row at once, across the line between the sections too (S3), and
+/// `onReorder` says where it landed — its index in the whole list and the
+/// section. Rows neither open nor show actions there; Done or Back leaves.
 @Composable
 fun SessionsScreen(
     host: HostInfo?,
@@ -68,6 +72,8 @@ fun SessionsScreen(
     onOpen: (SessionRow) -> Unit,
     onNew: () -> Unit,
     onActions: (SessionRow) -> Unit,
+    reordering: Boolean = false,
+    onReorderMode: (Boolean) -> Unit = {},
     onReorder: (SessionRow, Int, Boolean) -> Unit = { _, _, _ -> },
 ) {
     val listState = rememberLazyListState()
@@ -83,7 +89,29 @@ fun SessionsScreen(
     val pinned = shown.filter { it.pinned }
     val rest = shown.filter { !it.pinned }
     Column(Modifier.fillMaxSize().testTag("sessions")) {
-        TopBar {
+        if (reordering) {
+            TopBar {
+                IconButton(onClick = { onReorderMode(false) }, modifier = Modifier.testTag("back")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = Ayu.text)
+                }
+                Text(
+                    stringResource(R.string.reorder_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { onReorderMode(false) }, modifier = Modifier.testTag("reorder-done")) {
+                    Text(stringResource(R.string.reorder_done), color = Ayu.accent)
+                }
+            }
+            Text(
+                stringResource(R.string.reorder_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = Ayu.muted,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+        } else TopBar {
             IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = Ayu.text)
             }
@@ -96,6 +124,11 @@ fun SessionsScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (sessions.size > 1) {
+                TextButton(onClick = { onReorderMode(true) }, modifier = Modifier.testTag("reorder")) {
+                    Text(stringResource(R.string.reorder), color = Ayu.text)
+                }
+            }
             // A shell in the host's home, right away (MB-4).
             IconButton(onClick = onNew, modifier = Modifier.testTag("new-session")) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
@@ -106,7 +139,7 @@ fun SessionsScreen(
             if (pinned.isNotEmpty()) {
                 item(key = DragState.PINNED) { Section(stringResource(R.string.pinned), pinned.size) }
                 items(pinned, key = { it.id.toLong() }) { row ->
-                    SessionRowView(row, drag, onOpen = { onOpen(row) }, onActions = { onActions(row) }, onReorder = onReorder)
+                    SessionRowView(row, drag, reordering, onOpen = { onOpen(row) }, onActions = { onActions(row) }, onReorder = onReorder)
                 }
                 item(key = DragState.GAP) { Spacer(Modifier.height(10.dp)) }
             }
@@ -121,7 +154,7 @@ fun SessionsScreen(
                 }
             }
             items(rest, key = { it.id.toLong() }) { row ->
-                SessionRowView(row, drag, onOpen = { onOpen(row) }, onActions = { onActions(row) }, onReorder = onReorder)
+                SessionRowView(row, drag, reordering, onOpen = { onOpen(row) }, onActions = { onActions(row) }, onReorder = onReorder)
             }
         }
     }
@@ -231,6 +264,10 @@ private class DragState(private val listState: LazyListState) {
         id = null
     }
 
+    /// Put back where it was: nothing to tell the daemon.
+    fun unmoved(row: SessionRow, index: Int, pinned: Boolean): Boolean =
+        sessions.indexOfFirst { it.id == row.id } == index && row.pinned == pinned
+
     companion object {
         const val PINNED = "pinned"
         const val GAP = "gap"
@@ -238,10 +275,12 @@ private class DragState(private val listState: LazyListState) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LazyItemScope.SessionRowView(
     session: SessionRow,
     drag: DragState,
+    reordering: Boolean,
     onOpen: () -> Unit,
     onActions: () -> Unit,
     onReorder: (SessionRow, Int, Boolean) -> Unit,
@@ -258,40 +297,52 @@ private fun LazyItemScope.SessionRowView(
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .background(if (dragging) Ayu.key else Ayu.bg, RoundedCornerShape(6.dp))
-            .semantics {
-                onClick { onOpen(); true }
-                onLongClick { onActions(); true }
-            }
+            .then(
+                if (reordering) {
+                    Modifier
+                } else {
+                    Modifier.combinedClickable(
+                        onClick = onOpen,
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onActions()
+                        },
+                    )
+                },
+            )
+            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = if (reordering) 0.dp else 12.dp)
+            .testTag("session"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AgentDotView(session.agent)
+        Spacer(Modifier.width(12.dp))
+        TwoLines(session.name, session.cwd)
+        if (reordering) DragHandle(session, drag, onReorder)
+    }
+}
+
+/// The row's handle in the reorder mode. A finger on it carries the row
+/// at once — no long press to wait for, since in this mode touching the
+/// handle means nothing else — and the rest of the row still scrolls the
+/// list. Every move is taken in the first pass, before the list could
+/// scroll on it: `drag()` of the library looks in the main pass, where a
+/// move had already been consumed under it on the device.
+@Composable
+private fun DragHandle(session: SessionRow, drag: DragState, onReorder: (SessionRow, Int, Boolean) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Box(
+        Modifier
+            .size(48.dp)
             .pointerInput(session.id) {
-                val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
-                    val down = awaitFirstDown()
-                    val held = awaitLongPressOrCancellation(down.id)
-                    if (held == null) {
-                        // Up before the time is a tap; a move meanwhile let
-                        // the list scroll, and that gesture is the list's.
-                        val up = currentEvent.changes.firstOrNull { it.id == down.id }
-                        if (up != null && up.changedToUpIgnoreConsumed() && !up.isConsumed) {
-                            up.consume()
-                            onOpen()
-                        }
-                        return@awaitEachGesture
-                    }
+                    val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                    down.consume()
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     drag.start(session)
-                    // Logged, with the drop below: what the live layer reads
-                    // when a drag on the emulator went nowhere.
-                    android.util.Log.i("molf", "row held: dragging=${drag.id}")
-                    var moved = 0f
-                    // From here the row owns the finger: every move is taken
-                    // in the first pass, before the list could scroll on it.
-                    // `drag()` of the library looks in the main pass, where a
-                    // move had already been consumed under it on the device,
-                    // and it would give the row up after a finger's width.
                     var released = false
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull { it.id == held.id } ?: event.changes.firstOrNull() ?: break
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (change.changedToUpIgnoreConsumed()) {
                             change.consume()
                             released = true
@@ -300,34 +351,23 @@ private fun LazyItemScope.SessionRowView(
                         val dy = change.position.y - change.previousPosition.y
                         if (dy != 0f) {
                             change.consume()
-                            moved += dy
                             drag.move(dy)
                         }
                     }
-                    when {
-                        !released -> {
-                            android.util.Log.i("molf", "row drag cancelled after $moved")
-                            drag.cancel()
-                        }
-                        // Held still: the actions, as before there was a drag.
-                        abs(moved) < slop -> {
-                            drag.cancel()
-                            onActions()
-                        }
-                        else -> {
-                            val landed = drag.drop()
-                            android.util.Log.i("molf", "row dropped after $moved: $landed")
-                            landed?.let { (row, index, pinned) -> onReorder(row, index, pinned) }
-                        }
+                    if (!released) {
+                        drag.cancel()
+                        return@awaitEachGesture
                     }
+                    // Logged: what the live layer reads when a drag on the
+                    // emulator went nowhere.
+                    val landed = drag.drop()
+                    android.util.Log.i("molf", "row dropped: $landed")
+                    landed?.let { (row, index, pinned) -> if (!drag.unmoved(row, index, pinned)) onReorder(row, index, pinned) }
                 }
             }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .testTag("session"),
-        verticalAlignment = Alignment.CenterVertically,
+            .testTag("drag-handle"),
+        contentAlignment = Alignment.Center,
     ) {
-        AgentDotView(session.agent)
-        Spacer(Modifier.width(12.dp))
-        TwoLines(session.name, session.cwd)
+        Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.drag_handle), tint = Ayu.muted)
     }
 }

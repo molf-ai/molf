@@ -51,6 +51,9 @@ data class AppState(
     val actions: ULong? = null,
     val renaming: ULong? = null,
     val stopping: ULong? = null,
+    /// The list of sessions is in its reorder mode: rows are moved by
+    /// their handles and neither open nor show their actions.
+    val reordering: Boolean = false,
     /// The microphone is open, or the daemon is listening to what it heard.
     val dictation: Dictation? = null,
 )
@@ -275,6 +278,10 @@ class CoreBridge(
     }
 
     fun showActions(id: ULong?) = _state.update { it.copy(actions = id, renaming = null, stopping = null) }
+
+    /// Into the reorder mode, from the bar or from a row's actions; out of
+    /// it with Done or Back.
+    fun reorderMode(on: Boolean) = _state.update { it.copy(reordering = on, actions = null) }
     fun showRename(id: ULong) = _state.update { it.copy(actions = null, renaming = id) }
 
     fun rename(id: ULong, name: String?) {
@@ -325,9 +332,13 @@ class CoreBridge(
     fun background() = core.background()
     fun networkChanged() = core.networkChanged()
 
-    fun show(screen: Screen) = _state.update { it.copy(screen = screen, pairError = null) }
+    fun show(screen: Screen) = _state.update { it.copy(screen = screen, pairError = null, reordering = false) }
 
     fun back(): Boolean {
+        if (_state.value.reordering) {
+            reorderMode(false)
+            return true
+        }
         val screen = _state.value.screen
         when (screen) {
             Screen.Hosts -> return false

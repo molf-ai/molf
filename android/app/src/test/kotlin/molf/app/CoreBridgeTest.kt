@@ -255,6 +255,21 @@ class CoreBridgeTest {
         assertFalse(bridge.back())
     }
 
+    /// Back leaves the reorder mode before it leaves the list (D145); so
+    /// does going anywhere else.
+    @Test
+    fun backLeavesTheReorderModeFirst() {
+        bridge.show(Screen.Sessions("a"))
+        bridge.reorderMode(true)
+        assertTrue(state.reordering)
+        assertTrue(bridge.back())
+        assertFalse(state.reordering)
+        assertEquals(Screen.Sessions("a"), state.screen)
+        bridge.reorderMode(true)
+        bridge.show(Screen.Hosts)
+        assertFalse(state.reordering)
+    }
+
     // ------------------------------------------------------------ managing (MB-4)
 
     @Test

@@ -31,6 +31,8 @@ const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// How long `SubscribeSessions` may take to be answered.
 const ANSWER: Duration = Duration::from_secs(10);
+/// How long a ping on return may take before the connection is remade.
+const PING_WAIT: Duration = Duration::from_secs(3);
 /// Rows the phone keeps beyond each edge of its screen (T7): a screen's
 /// worth. A fling runs at up to a couple of hundred rows a second, and the
 /// daemon's answer takes a few tens of milliseconds on a home network and
@@ -140,8 +142,10 @@ pub enum Msg {
     /// Drop this connection and make a new one now: the network changed,
     /// or a ping went unanswered (MB7).
     Reconnect,
-    /// Every showing attached again, whole: back from the background.
-    Reattach,
+    /// Back from the background: a connection still held is proved alive
+    /// by a ping, then every showing is attached again, whole; one that
+    /// does not answer is remade (MB7).
+    Return,
 }
 
 /// A host's connection thread and what it holds.
@@ -212,15 +216,6 @@ impl HostLink {
                 client.send(Call::Detach { session });
             }
         }
-    }
-
-    /// Whether the connection answers, within `wait`. A half-open socket
-    /// on Android says it is open and is not (MB7, orca's issue 5049): the
-    /// answer is what proves it.
-    pub fn ping(&self, wait: Duration) -> bool {
-        let client = self.model.lock().unwrap().client.clone();
-        let Some(client) = client else { return false };
-        !matches!(client.call_blocking(Call::ConnectionStats, wait), CallResult::Error(_))
     }
 
     pub fn order(&self, msg: Msg) {
@@ -427,7 +422,15 @@ impl Worker {
                     self.set_state(HostState::Connecting);
                     return;
                 }
-                Ok(Msg::Reattach) => {
+                // A half-open socket on Android says it is open and is not
+                // (MB7, orca's issue 5049): the answer is what proves it.
+                Ok(Msg::Return) => {
+                    if matches!(client.call_blocking(Call::ConnectionStats, PING_WAIT), CallResult::Error(_)) {
+                        tracing::info!(host = %self.fingerprint.short(), "no answer on return, reconnecting");
+                        self.model.lock().unwrap().client = None;
+                        self.set_state(HostState::Connecting);
+                        return;
+                    }
                     let showings: Vec<(SessionId, u16, u16)> = {
                         let model = self.model.lock().unwrap();
                         model.showings.iter().filter(|(_, s)| s.detached).map(|(id, s)| (*id, s.cols, s.rows)).collect()

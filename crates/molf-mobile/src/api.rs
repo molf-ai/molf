@@ -22,8 +22,6 @@ use crate::{
 
 /// How long connections outlive the app's trip to the background (D126).
 pub const BACKGROUND_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
-/// How long a ping on return may take before the connection is remade.
-const PING_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Told on the core's threads; the interface hops to its own.
 #[uniffi::export(with_foreign)]
@@ -440,21 +438,15 @@ impl Core {
 
     /// The app is in front again: connections still held are proved alive
     /// by a ping and their showings attached again with a full screen;
-    /// closed ones are made anew (MB7).
+    /// closed ones are made anew (MB7). Returns at once — the pings are
+    /// each host's thread's to wait for, and the app calls this from its
+    /// main thread.
     pub fn foreground(&self) {
         self.inner.active.store(true, std::sync::atomic::Ordering::Release);
-        // A connection still held is pinged; one already lost is made anew
-        // by its own thread now that the app is in front.
-        let links: Vec<(Fingerprint, Option<bool>)> = {
-            let links = self.inner.links.lock().unwrap();
-            links.iter().map(|(fp, link)| (*fp, link.connected().then(|| link.ping(PING_WAIT)))).collect()
-        };
         {
-            let held = self.inner.links.lock().unwrap();
-            for (fingerprint, alive) in &links {
-                if let (Some(link), Some(alive)) = (held.get(fingerprint), alive) {
-                    link.order(if *alive { Msg::Reattach } else { Msg::Reconnect });
-                }
+            let links = self.inner.links.lock().unwrap();
+            for link in links.values() {
+                link.order(Msg::Return);
             }
         }
         // Hosts without a link yet.
@@ -939,12 +931,14 @@ impl Core {
         identity
     }
 
+    /// Lock order: `stored` before `links`, and neither is held while
+    /// the other is taken the wrong way round — a host's thread tells the
+    /// interface, and the interface asks `hosts()` back on that thread.
     fn connect_host(&self, fingerprint: Fingerprint) {
         if !self.inner.active.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
-        let mut links = self.inner.links.lock().unwrap();
-        if links.contains_key(&fingerprint) {
+        if self.inner.links.lock().unwrap().contains_key(&fingerprint) {
             return;
         }
         let addrs: Vec<SocketAddr> = {
@@ -953,6 +947,11 @@ impl Core {
             host.addrs.iter().filter_map(|a| a.parse().ok()).collect()
         };
         let identity = self.identity();
+        let mut links = self.inner.links.lock().unwrap();
+        // Made meanwhile by another caller: that one stands.
+        if links.contains_key(&fingerprint) {
+            return;
+        }
         links.insert(
             fingerprint,
             HostLink::start(

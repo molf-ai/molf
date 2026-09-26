@@ -360,6 +360,10 @@ commands! {
 
     daemon {
         OpenFile () => "cmd-daemon-open-file";
+        /// The pairing dialog (MB4): a code for the phone, five minutes.
+        PairPhone () needs [Daemon] => "cmd-daemon-pair-phone";
+        /// The paired phones, each with a Revoke.
+        PairedDevices () needs [Daemon] => "cmd-daemon-paired-devices";
     }
 }
 

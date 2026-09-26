@@ -14,7 +14,6 @@ pub mod connect;
 
 use std::{
     collections::HashMap,
-    os::{fd::AsRawFd, unix::net::UnixStream},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
@@ -27,10 +26,10 @@ use futures::channel::oneshot;
 use molf_platform::wake::{self, Ready, Waker};
 use molf_proto::{
     Call, CallError, CallResult, ClientMessage, ErrorCode, Framed, Input, InputEvent, ProtocolError, Recv, Request,
-    ServerHello, ServerMessage, SessionId, Update,
+    ServerHello, ServerMessage, SessionId, Transport, Update,
 };
 
-pub use connect::{connect, connect_or_start, connect_watcher};
+pub use connect::{connect, connect_or_start, connect_tls, connect_watcher};
 
 /// What reaches the owner of the connection without having been asked for.
 #[derive(Debug)]
@@ -67,11 +66,17 @@ impl Drop for Client {
 }
 
 impl Client {
-    /// Takes over a connection whose handshake is done, and starts its thread.
-    pub fn start(mut framed: Framed<UnixStream>, hello: ServerHello, sink: Sink) -> Result<Arc<Self>, ProtocolError> {
+    /// Takes over a connection whose handshake is done, and starts its
+    /// thread. Over whatever the connection runs on: the unix socket of the
+    /// window, TLS over TCP of the phone (MB5).
+    pub fn start<S: Transport>(
+        mut framed: Framed<S>,
+        hello: ServerHello,
+        sink: Sink,
+    ) -> Result<Arc<Self>, ProtocolError> {
         // The waiting is `poll`'s; reads only take what is there (try_recv).
-        framed.get_mut().set_read_timeout(None)?;
-        let fd = framed.get_mut().as_raw_fd();
+        framed.set_read_timeout(None)?;
+        let fd = framed.raw_fd();
         let (waker, mut wake_reader) = wake::pair()?;
         let waker = Arc::new(waker);
         let (out_tx, out_rx) = channel::<ClientMessage>();
@@ -175,9 +180,9 @@ struct Thread {
 
 impl Thread {
     /// Returns whether the daemon announced that it was stopping on purpose.
-    fn run(
+    fn run<S: Transport>(
         &self,
-        framed: &mut Framed<UnixStream>,
+        framed: &mut Framed<S>,
         fd: i32,
         outgoing: &Receiver<ClientMessage>,
         wake_reader: &mut wake::WakeReader,

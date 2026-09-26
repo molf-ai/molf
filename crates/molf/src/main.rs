@@ -7,6 +7,9 @@
 //!   molf --tray     the icon in the system tray; the daemon starts it (TR2)
 //!   molf --status   whether the daemon runs, and with how many sessions
 //!   molf --stop     stop the daemon and every session in it (DM4)
+//!   molf --pair     show a code for pairing a phone (MB4); starts the
+//!                   daemon when none answers, as the window does
+//!   molf --devices  the paired phones; with --revoke FINGERPRINT, forget one
 //!
 //! Every role takes `--config-dir`, `--state-dir` and `--runtime-dir`, so a
 //! test never touches the person's own files. The window also takes `--json`:
@@ -36,6 +39,8 @@ struct Cli {
     /// The directory flags, each as `--flag VALUE`, for [`Dirs::resolve`].
     dir_flags: Vec<String>,
     folder: Option<String>,
+    /// `--revoke FINGERPRINT`, with `--devices`.
+    revoke: Option<String>,
 }
 
 /// What this process is. The flags that choose one exclude each other.
@@ -47,10 +52,18 @@ enum Role {
     Tray,
     Status,
     Stop,
+    Pair,
+    Devices,
 }
 
-const ROLE_FLAGS: &[(&str, Role)] =
-    &[("--daemon", Role::Daemon), ("--tray", Role::Tray), ("--status", Role::Status), ("--stop", Role::Stop)];
+const ROLE_FLAGS: &[(&str, Role)] = &[
+    ("--daemon", Role::Daemon),
+    ("--tray", Role::Tray),
+    ("--status", Role::Status),
+    ("--stop", Role::Stop),
+    ("--pair", Role::Pair),
+    ("--devices", Role::Devices),
+];
 
 #[derive(Debug, PartialEq)]
 enum CliError {
@@ -59,6 +72,8 @@ enum CliError {
     ExtraArgument(String),
     Conflict(String, String),
     NoFolderWith(String),
+    /// `--revoke` without `--devices`.
+    RevokeAlone,
 }
 
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, CliError> {
@@ -76,6 +91,10 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, CliError> {
             cli.role = *role;
         } else if arg == "--json" {
             cli.json = true;
+        } else if arg == "--revoke" {
+            cli.revoke = Some(args.next().ok_or_else(|| CliError::MissingValue(arg.clone()))?);
+        } else if let Some(value) = arg.strip_prefix("--revoke=") {
+            cli.revoke = Some(value.to_string());
         } else if let Some(flag) = DIR_FLAGS.iter().find(|flag| arg == **flag) {
             let value = args.next().ok_or_else(|| CliError::MissingValue(arg.clone()))?;
             cli.dir_flags.extend([flag.to_string(), value]);
@@ -92,6 +111,9 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, CliError> {
         && let Some((flag, _)) = ROLE_FLAGS.iter().find(|(_, role)| *role == cli.role)
     {
         return Err(CliError::NoFolderWith(flag.to_string()));
+    }
+    if cli.revoke.is_some() && cli.role != Role::Devices {
+        return Err(CliError::RevokeAlone);
     }
     Ok(cli)
 }
@@ -117,6 +139,7 @@ fn main() {
                 CliError::ExtraArgument(argument) => t!("cli-extra-argument", argument = argument),
                 CliError::Conflict(first, second) => t!("cli-conflicting-options", first = first, second = second),
                 CliError::NoFolderWith(option) => t!("cli-no-folder-with", option = option),
+                CliError::RevokeAlone => t!("cli-revoke-alone"),
             };
             eprintln!("{text}");
             std::process::exit(2);
@@ -126,7 +149,7 @@ fn main() {
     // the daemon's log.
     logging::init(match cli.role {
         Role::Daemon | Role::Tray => logging::Role::Daemon,
-        Role::Window | Role::Status | Role::Stop => logging::Role::Window,
+        Role::Window | Role::Status | Role::Stop | Role::Pair | Role::Devices => logging::Role::Window,
     });
     let dirs = Dirs::resolve(&cli.dir_flags);
 
@@ -149,6 +172,14 @@ fn main() {
         Role::Stop => {
             i18n::follow_system_language();
             std::process::exit(cli::stop(&dirs));
+        }
+        Role::Pair => {
+            i18n::follow_system_language();
+            std::process::exit(cli::pair(&dirs));
+        }
+        Role::Devices => {
+            i18n::follow_system_language();
+            std::process::exit(cli::devices(&dirs, cli.revoke.as_deref()));
         }
         Role::Window => {}
     }
@@ -217,5 +248,9 @@ mod tests {
         assert_eq!(parse(args("--stop --tray")), Err(CliError::Conflict("--stop".into(), "--tray".into())));
         assert_eq!(parse(args("--status src")), Err(CliError::NoFolderWith("--status".into())));
         assert_eq!(parse(args("--status")).unwrap().role, Role::Status);
+        assert_eq!(parse(args("--revoke abc")), Err(CliError::RevokeAlone));
+        assert_eq!(parse(args("--devices --revoke")), Err(CliError::MissingValue("--revoke".into())));
+        let cli = parse(args("--devices --revoke=abc")).unwrap();
+        assert_eq!((cli.role, cli.revoke.as_deref()), (Role::Devices, Some("abc")));
     }
 }

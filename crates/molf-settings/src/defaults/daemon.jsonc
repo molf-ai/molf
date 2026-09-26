@@ -42,5 +42,27 @@
       "api_key": null,
       "model": "gemini-3.5-transcribe"
     }
+  },
+  "remote": {
+    // Let a paired phone reach this daemon over the network. Off: no TCP
+    // port at all. On: the daemon also outlives its last window, so the
+    // phone can come at any time. Takes effect without a restart.
+    "enabled": false,
+    // Where to listen: "<interface>:<port>" or "<ip>:<port>". Only these
+    // interfaces, never every one: "tailscale0:7337" is the tailnet alone,
+    // "wlan0:7337" the home network. An interface that has no address yet
+    // is listened on as soon as it gets one. "0.0.0.0", "::" and "*" are
+    // reported as a problem and not listened on.
+    "listen": ["tailscale0:7337"]
+  },
+  "mobile": {
+    // The two rows of extra keys above the phone's keyboard, as in Termux.
+    // A key is a name or { "key": "-", "popup": "|" }: popup is what a
+    // swipe up types. The microphone and the text line at the end of the
+    // rows are the phone's own and not listed here.
+    "extra_keys": [
+      ["ESC", "/", { "key": "-", "popup": "|" }, "HOME", "UP", "END", "PGUP"],
+      ["TAB", "CTRL", "ALT", "LEFT", "DOWN", "RIGHT", "PGDN"]
+    ]
   }
 }

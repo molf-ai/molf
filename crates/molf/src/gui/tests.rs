@@ -42,6 +42,11 @@ struct StandIn {
     /// Sessions with a program in the foreground, and its command line:
     /// `Kill` with `if_idle` is refused for them (D115).
     busy: RefCell<std::collections::HashMap<u64, String>>,
+    /// What `OpenPairing` is answered with (MB4); `None` is a plain Ok
+    /// that the dialog cannot show.
+    pairing: RefCell<Option<CallResult>>,
+    /// The paired phones `ListDevices` lists; `RevokeDevice` takes one out.
+    devices: RefCell<Vec<molf_proto::DeviceInfo>>,
 }
 
 impl StandIn {
@@ -121,6 +126,12 @@ impl StandIn {
                 }
                 None => (CallResult::Ok, Vec::new()),
             },
+            Call::OpenPairing => (self.pairing.borrow().clone().unwrap_or(CallResult::Ok), Vec::new()),
+            Call::ListDevices => (CallResult::Devices { devices: self.devices.borrow().clone() }, Vec::new()),
+            Call::RevokeDevice { fingerprint } => {
+                self.devices.borrow_mut().retain(|d| d.fingerprint != fingerprint);
+                (CallResult::Ok, Vec::new())
+            }
             _ => (CallResult::Ok, Vec::new()),
         }
     }
@@ -1314,4 +1325,118 @@ fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppCo
     vcx.simulate_click(cross, Modifiers::default());
     vcx.run_until_parked();
     assert!(!recording(cx), "the cross discards");
+}
+
+// ── Pairing a phone (MB4) ─────────────────────────────────────────────────
+
+fn pairing_opened() -> CallResult {
+    CallResult::PairingOpened {
+        link: format!("molf://pair?addr=192.168.1.20:7337&fp={}&secret={}&name=laptop", "ab".repeat(32), "cd".repeat(16)),
+        addrs: vec!["192.168.1.20:7337".into()],
+        fingerprint: "ab".repeat(32),
+        name: "laptop".into(),
+        expires_in_secs: 300,
+    }
+}
+
+fn has(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str) -> bool {
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    vcx.debug_bounds(selector).is_some()
+}
+
+fn dialog_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+    VisualTestContext::from_window(window, cx).update(|window, cx| {
+        use gpui_component::WindowExt as _;
+        window.has_active_dialog(cx)
+    })
+}
+
+fn press(cx: &mut TestAppContext, window: AnyWindowHandle, button: &'static str) {
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let at = center(&mut vcx, button);
+    vcx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// The dialog asks for a code as it opens, shows the code and the
+/// addresses, and says "paired" when the daemon closes the window.
+#[gpui::test]
+fn the_pairing_dialog_shows_the_code_and_hears_the_daemon(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.pairing.borrow_mut() = Some(pairing_opened());
+    let window = start_with(cx, 1, daemon.clone());
+
+    cx.dispatch_action(window, molf_keymap::actions::daemon::PairPhone);
+    cx.run_until_parked();
+    assert!(dialog_open(cx, window));
+    assert!(has(cx, window, "pair-qr"), "no code");
+    assert!(has(cx, window, "pair-addr"), "no address");
+    assert!(daemon.0.calls.borrow().iter().any(|c| matches!(c, Call::OpenPairing)));
+
+    let events = daemon.0.events.borrow().clone().unwrap();
+    let _ = events.unbounded_send(LinkEvent::Update(Update::PairingClosed {
+        reason: molf_proto::PairingClosedReason::Paired,
+    }));
+    cx.run_until_parked();
+    assert!(has(cx, window, "pair-paired"), "the dialog did not hear the daemon");
+    press(cx, window, "pair-done");
+    assert!(!dialog_open(cx, window));
+}
+
+/// A wrong secret closes the window: the dialog says so and offers a new
+/// code, which is another `OpenPairing`.
+#[gpui::test]
+fn a_failed_pairing_offers_a_new_code(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.pairing.borrow_mut() = Some(pairing_opened());
+    let window = start_with(cx, 1, daemon.clone());
+    cx.dispatch_action(window, molf_keymap::actions::daemon::PairPhone);
+    cx.run_until_parked();
+    let events = daemon.0.events.borrow().clone().unwrap();
+    let _ = events.unbounded_send(LinkEvent::Update(Update::PairingClosed {
+        reason: molf_proto::PairingClosedReason::Failed,
+    }));
+    cx.run_until_parked();
+    assert!(has(cx, window, "pair-closed"));
+    let before = daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::OpenPairing)).count();
+    press(cx, window, "pair-new-code");
+    let after = daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::OpenPairing)).count();
+    assert_eq!(after, before + 1);
+    assert!(has(cx, window, "pair-qr"), "no new code");
+}
+
+/// With the network off the dialog says so instead of a code.
+#[gpui::test]
+fn the_pairing_dialog_says_when_the_network_is_off(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.pairing.borrow_mut() =
+        Some(CallResult::Error(molf_proto::CallError::refused(molf_proto::RefusedReason::RemoteDisabled)));
+    let window = start_with(cx, 1, daemon);
+    cx.dispatch_action(window, molf_keymap::actions::daemon::PairPhone);
+    cx.run_until_parked();
+    assert!(has(cx, window, "pair-refused"));
+    assert!(!has(cx, window, "pair-qr"));
+}
+
+/// The list names each phone; Revoke sends the fingerprint and the row
+/// goes.
+#[gpui::test]
+fn the_device_list_revokes_a_phone(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    daemon.0.devices.borrow_mut().push(molf_proto::DeviceInfo {
+        fingerprint: "ef".repeat(32),
+        name: "Pixel 8".into(),
+        paired_at: 1_790_380_800,
+        last_seen: None,
+    });
+    let window = start_with(cx, 1, daemon.clone());
+    cx.dispatch_action(window, molf_keymap::actions::daemon::PairedDevices);
+    cx.run_until_parked();
+    assert!(dialog_open(cx, window));
+    assert!(has(cx, window, "device-name"));
+    press(cx, window, "device-revoke");
+    let revoked = daemon.0.calls.borrow().iter().any(|c| matches!(c, Call::RevokeDevice { fingerprint } if *fingerprint == "ef".repeat(32)));
+    assert!(revoked, "no RevokeDevice");
+    assert!(!has(cx, window, "device-name"), "the row stayed");
 }

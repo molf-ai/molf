@@ -39,6 +39,7 @@ pub mod error;
 pub mod input;
 pub mod messages;
 pub mod path;
+pub mod remote;
 pub mod screen;
 pub mod session;
 pub mod wire;
@@ -47,9 +48,10 @@ pub use error::*;
 pub use input::*;
 pub use messages::*;
 pub use path::WirePath;
+pub use remote::*;
 pub use screen::*;
 pub use session::*;
-pub use wire::{Encoding, Framed, ProtocolError, Recv};
+pub use wire::{Encoding, Framed, ProtocolError, Recv, Transport};
 
 /// The first version has no protocol versioning: the window and the daemon
 /// are one build of one binary, and nothing is kept so that a peer of another

@@ -1,0 +1,22 @@
+[package]
+name = "molf-tls"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The channel between a phone and the daemon (plan/mobile.md, MB4, MB5): a
+# device's identity — a key, a self-signed certificate and its fingerprint —
+# the two verifiers that pin fingerprints, the TLS 1.3 configurations
+# without resumption, the stream a connection runs over, and the pairing
+# link. Shared by the daemon, the phone's core and the tests; nothing here
+# knows a session or a screen.
+[dependencies]
+molf-proto.workspace = true
+# `ring` and not `aws-lc-rs`: it builds under cargo-ndk with no cmake and no
+# NDK toolchain file, and the phone is the reason this crate exists.
+rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+ring = "0.17"
+sha2 = "0.11"
+tracing.workspace = true

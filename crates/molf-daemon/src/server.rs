@@ -9,10 +9,8 @@
 
 use std::{
     collections::HashMap,
-    os::{
-        fd::AsRawFd,
-        unix::net::{UnixListener, UnixStream},
-    },
+    net::{SocketAddr, TcpStream},
+    os::unix::net::UnixListener,
     sync::{
         Arc,
         atomic::Ordering,
@@ -24,16 +22,18 @@ use std::{
 use molf_platform::wake::{self, Ready, WakeReader};
 use molf_proto::{
     Call, CallError, CallResult, ClientMessage, Encoding, ErrorCode, Framed, Input, InputEvent, ProtocolError, Recv,
-    RefusedReason, ScreenDelta, ScreenTracker, SearchMatch, ServerHello, ServerMessage, SessionId, Update,
+    RefusedReason, ScreenDelta, ScreenTracker, SearchMatch, ServerHello, ServerMessage, SessionId, Transport, Update,
     VoiceFailure,
 };
 use molf_session::InputError;
+use molf_tls::ServerStream;
 
 use crate::{
     convert,
     entry::{Entry, Watcher},
     hub::Hub,
     registry::Outbox,
+    remote::Peer,
 };
 
 /// How long a new connection may take to finish its handshake. It is counted
@@ -43,6 +43,14 @@ use crate::{
 /// handshake over a local socket takes, which is well under a millisecond
 /// (A7: nothing waits without a bound).
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(2);
+
+/// The same bound for a phone, over TLS and a network: both handshakes
+/// together, known certificate or not (MB4, D126).
+const REMOTE_HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
+
+/// How long an unknown certificate has to send `Pair` once the handshake
+/// is done; anything else, or silence, ends the connection (MB4).
+const GUEST_WAIT: Duration = Duration::from_secs(10);
 
 /// How long `serve` waits after a failed `accept` before the next one.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
@@ -56,6 +64,10 @@ struct Attachment {
     seen_generation: Option<u64>,
     incarnation: u32,
     observer: bool,
+    /// This showing's own size (MB3): the pty takes it when this client
+    /// types, and gives it back when another one does.
+    cols: u16,
+    rows: u16,
 }
 
 impl Attachment {
@@ -84,6 +96,69 @@ struct Connection {
     client: u64,
     outbox: Outbox,
     attachments: HashMap<SessionId, Attachment>,
+    /// Over the network, with a certificate: a paired device, or a guest
+    /// that may only `Pair` (MB4). `None` is the unix socket.
+    remote: Option<Peer>,
+    /// A guest's time to send `Pair`.
+    guest_deadline: Option<Instant>,
+}
+
+/// A phone's connection (MB5): TLS first, with the fingerprint checked in
+/// the handshake, then the same WebSocket and the same loop as the window.
+pub fn serve_remote(stream: TcpStream, peer: SocketAddr, hub: Arc<Hub>) {
+    let spawned = std::thread::Builder::new().name("remote connection".into()).spawn(move || {
+        let result = serve_remote_inner(stream, hub);
+        if let Err(error) = result
+            && !matches!(error, ProtocolError::Closed)
+        {
+            tracing::warn!(%peer, "remote connection ended: {error}");
+        }
+    });
+    if let Err(error) = spawned {
+        tracing::error!(%peer, "no thread for the connection: {error}");
+    }
+}
+
+fn serve_remote_inner(stream: TcpStream, hub: Arc<Hub>) -> Result<(), ProtocolError> {
+    stream.set_read_timeout(Some(REMOTE_HANDSHAKE_WAIT))?;
+    stream.set_write_timeout(Some(REMOTE_HANDSHAKE_WAIT))?;
+    stream.set_nodelay(true)?;
+    let Some(config) = hub.remote().server_config() else {
+        return Err(ProtocolError::Handshake("the daemon has no remote identity".into()));
+    };
+    let connection = rustls::ServerConnection::new(config).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
+    let mut tls = ServerStream::new(connection, stream);
+    tls.complete_handshake().map_err(|e| ProtocolError::Handshake(format!("tls: {e}")))?;
+    let Some(fingerprint) = tls.peer_fingerprint() else {
+        return Err(ProtocolError::Handshake("no client certificate".into()));
+    };
+    let Some(peer) = hub.remote().arrived(fingerprint) else {
+        return Err(ProtocolError::Handshake(format!("{} is not admitted", fingerprint.short())));
+    };
+    let (waker, wake_reader) = wake::pair()?;
+    let (sender, receiver) = channel::<ServerMessage>();
+    let outbox = Outbox::new(sender, Arc::new(waker));
+    let Some(client) = hub.add_client(outbox.clone(), Some(fingerprint)) else {
+        hub.remote().left(peer);
+        return Err(ProtocolError::Closed);
+    };
+    let mut connection = Connection {
+        hub: hub.clone(),
+        client,
+        outbox,
+        attachments: HashMap::new(),
+        remote: Some(peer),
+        guest_deadline: matches!(peer, Peer::Guest(_)).then(|| Instant::now() + GUEST_WAIT),
+    };
+    tracing::info!(fingerprint = %fingerprint.short(), guest = matches!(peer, Peer::Guest(_)), "phone connected");
+    let result = connection.run(tls, receiver, wake_reader);
+    for (_, attachment) in connection.attachments.drain() {
+        attachment.entry.remove_watcher(client);
+    }
+    hub.remove_client(client);
+    hub.remote().left(connection.remote.unwrap_or(peer));
+    // The TLS session is over with the socket; no goodbye of its own.
+    result
 }
 
 pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
@@ -112,7 +187,7 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
         // check counts clients under the same lock, and a connection it did
         // not count could be talking to a daemon that has decided to leave
         // (DM3).
-        let Some(client) = hub.add_client(outbox.clone()) else {
+        let Some(client) = hub.add_client(outbox.clone(), None) else {
             // Leaving: the connection closes unanswered, and its client
             // starts the next daemon as after any other lost connection.
             continue;
@@ -121,8 +196,18 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
         std::thread::Builder::new()
             .name("connection".into())
             .spawn(move || {
-                let mut connection = Connection { hub: hub.clone(), client, outbox, attachments: HashMap::new() };
-                let result = connection.run(stream, receiver, wake_reader);
+                let mut connection = Connection {
+                    hub: hub.clone(),
+                    client,
+                    outbox,
+                    attachments: HashMap::new(),
+                    remote: None,
+                    guest_deadline: None,
+                };
+                let result = stream
+                    .set_read_timeout(Some(HANDSHAKE_WAIT))
+                    .map_err(ProtocolError::from)
+                    .and_then(|()| connection.run(stream, receiver, wake_reader));
                 for (_, attachment) in connection.attachments.drain() {
                     attachment.entry.remove_watcher(client);
                 }
@@ -136,6 +221,30 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
             })
             .expect("connection thread");
     }
+}
+
+/// The phone's list (plan/mobile.md, "Что можно удалённому клиенту"):
+/// sessions and what is done in them, and dictation. Not the GUI seat, not
+/// the daemon's end, not the palette the window puts into the engine, not
+/// pairing and devices — those are the desk's.
+fn allowed_remotely(call: &Call) -> bool {
+    matches!(
+        call,
+        Call::ConnectionStats
+            | Call::ListSessions
+            | Call::SubscribeSessions
+            | Call::Spawn(_)
+            | Call::RestartSession { .. }
+            | Call::Attach { .. }
+            | Call::Detach { .. }
+            | Call::Resize { .. }
+            | Call::Rename { .. }
+            | Call::ReorderSession { .. }
+            | Call::Kill { .. }
+            | Call::MarkSeen { .. }
+            | Call::Scroll { .. }
+            | Call::Transcribe { .. }
+    )
 }
 
 /// What the speech request could not do, as the protocol says it (V6). The
@@ -154,7 +263,7 @@ fn voice_error(error: molf_voice::Error) -> CallError {
 /// Picks the encoding out of the WebSocket handshake (PR2). A peer speaking a
 /// protocol this build cannot read is refused by the handshake itself, before
 /// it has sent a message anybody might half-understand.
-fn handshake(stream: UnixStream) -> Result<Framed<UnixStream>, ProtocolError> {
+fn handshake<S: Transport>(stream: S) -> Result<Framed<S>, ProtocolError> {
     use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
     let mut chosen = None;
@@ -189,17 +298,18 @@ fn handshake(stream: UnixStream) -> Result<Framed<UnixStream>, ProtocolError> {
 }
 
 impl Connection {
-    fn run(
+    /// The loop, over whatever the connection runs on. The caller has set
+    /// the read timeout that bounds the handshake.
+    fn run<S: Transport>(
         &mut self,
-        stream: UnixStream,
+        stream: S,
         receiver: Receiver<ServerMessage>,
         mut wake_reader: WakeReader,
     ) -> Result<(), ProtocolError> {
-        stream.set_read_timeout(Some(HANDSHAKE_WAIT))?;
         let mut framed = handshake(stream)?;
         // The waiting is `poll`'s; reads only take what is there (try_recv).
-        framed.get_mut().set_read_timeout(None)?;
-        let fd = framed.get_mut().as_raw_fd();
+        framed.set_read_timeout(None)?;
+        let fd = framed.raw_fd();
         let waker = self.outbox.waker();
 
         framed.send(&ServerMessage::Hello(ServerHello {
@@ -208,10 +318,28 @@ impl Connection {
             uptime_secs: self.hub.started.elapsed().as_secs(),
         }))?;
         loop {
+            // A revoked phone, or the network switched off (MB4, MB5): the
+            // connection ends here, whatever is queued for it.
+            if self.outbox.is_closing() {
+                framed.close();
+                return Err(ProtocolError::Closed);
+            }
             // Everything the socket has for us.
             loop {
                 match framed.try_recv::<ClientMessage>() {
-                    Ok(Recv::Message(message)) => self.handle(message),
+                    Ok(Recv::Message(message)) => {
+                        if let Err(error) = self.handle(message) {
+                            // The answer that says why goes out before the
+                            // door closes: a guest learns that its secret
+                            // was wrong, not that the network dropped.
+                            while let Ok(message) = receiver.try_recv() {
+                                let _ = framed.send(&message);
+                                self.outbox.delivered();
+                            }
+                            framed.close();
+                            return Err(error);
+                        }
+                    }
                     Ok(Recv::Idle) => break,
                     // A frame that does not decode is refused, and the
                     // connection with it (PR6): nothing after it can be
@@ -224,7 +352,15 @@ impl Connection {
                 framed.send(&message)?;
                 self.outbox.delivered();
             }
-            let next_due = self.push_screens(&mut framed)?;
+            let mut next_due = self.push_screens(&mut framed)?;
+            if let Some(deadline) = self.guest_deadline {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    framed.close();
+                    return Err(ProtocolError::Handshake("no Pair within the guest's time".into()));
+                }
+                next_due = Some(next_due.map_or(left, |d| d.min(left)));
+            }
             match wake_reader.wait(fd, &waker, next_due)? {
                 Ready::Socket | Ready::Woken | Ready::Timeout => {}
             }
@@ -233,7 +369,7 @@ impl Connection {
 
     /// Screens that moved since this connection last sent one, no faster than
     /// the client asked. Returns how long until a held-back screen is due.
-    fn push_screens(&mut self, framed: &mut Framed<UnixStream>) -> Result<Option<Duration>, ProtocolError> {
+    fn push_screens<S: Transport>(&mut self, framed: &mut Framed<S>) -> Result<Option<Duration>, ProtocolError> {
         let now = Instant::now();
         let mut next_due: Option<Duration> = None;
         for (id, attachment) in self.attachments.iter_mut() {
@@ -253,18 +389,61 @@ impl Connection {
         Ok(next_due)
     }
 
-    fn handle(&mut self, message: ClientMessage) {
+    /// An error ends the connection: a guest that does anything but `Pair`
+    /// (MB4), or a frame nobody should have sent.
+    fn handle(&mut self, message: ClientMessage) -> Result<(), ProtocolError> {
         match message {
             ClientMessage::Hello(hello) => {
                 if hello.watcher {
                     self.hub.client_watches(self.client);
                 }
+                // The rows of extra keys are this host's to decide (MB6).
+                if self.remote.is_some() {
+                    let extra_keys = self.hub.config().extra_keys;
+                    self.outbox.update(Update::MobileSettings { extra_keys });
+                }
             }
-            ClientMessage::Input { input } => self.input(input),
+            ClientMessage::Input { input } => {
+                if let Some(Peer::Guest(_)) = self.remote {
+                    return Err(ProtocolError::Handshake("input from an unpaired certificate".into()));
+                }
+                self.input(input)
+            }
             ClientMessage::Request(request) => {
-                if let Some(result) = self.call(request.id, request.call) {
+                let result = match self.remote {
+                    Some(Peer::Guest(fingerprint)) => return self.pair(request.id, fingerprint, request.call),
+                    Some(Peer::Device(_)) if !allowed_remotely(&request.call) => {
+                        Some(CallResult::Error(CallError::refused(RefusedReason::Remote)))
+                    }
+                    _ => self.call(request.id, request.call),
+                };
+                if let Some(result) = result {
                     self.outbox.reply(request.id, result);
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// A guest's one call. Right, it is a device from here on and the
+    /// connection goes on as a paired one; wrong, or anything else, and the
+    /// connection ends.
+    fn pair(&mut self, id: u32, fingerprint: molf_tls::Fingerprint, call: Call) -> Result<(), ProtocolError> {
+        let Call::Pair { secret, name } = call else {
+            self.outbox.reply(id, CallResult::Error(CallError::refused(RefusedReason::PairingClosed)));
+            return Err(ProtocolError::Handshake("a call other than Pair from an unpaired certificate".into()));
+        };
+        match self.hub.remote().pair(fingerprint, &secret, name) {
+            Ok(_) => {
+                self.remote = Some(Peer::Device(fingerprint));
+                self.guest_deadline = None;
+                self.hub.set_remote(self.client, fingerprint);
+                self.outbox.reply(id, CallResult::Ok);
+                Ok(())
+            }
+            Err(error) => {
+                self.outbox.reply(id, CallResult::Error(error));
+                Err(ProtocolError::Handshake("pairing failed".into()))
             }
         }
     }
@@ -300,6 +479,18 @@ impl Connection {
         let Some(session) = entry.live().filter(|s| s.is_alive()) else {
             return self.outbox.update(reject(CallError::failed("the process has ended")));
         };
+        // The size follows whoever typed last (MB3): a showing of another
+        // size takes the pty over with its first key, and gives it back the
+        // same way. The other showings see a full screen of the new size.
+        if let Some(attachment) = self.attachments.get(&session_id).filter(|a| !a.observer) {
+            let (cols, rows) = {
+                let meta = entry.meta.lock().unwrap();
+                (meta.cols, meta.rows)
+            };
+            if (cols, rows) != (attachment.cols, attachment.rows) {
+                self.hub.resize(&entry, attachment.cols, attachment.rows);
+            }
+        }
         let answers = matches!(
             &input.3,
             InputEvent::Key(key) if key.action != molf_proto::KeyAction::Release
@@ -379,6 +570,8 @@ impl Connection {
                 CallResult::Ok
             }
             Call::Resize { session, cols, rows } => ok(self.interactive(session).map(|attachment| {
+                attachment.cols = cols;
+                attachment.rows = rows;
                 hub.resize(&attachment.entry, cols, rows);
                 // A reflow reads every page back.
                 hub.read_history(&attachment.entry);
@@ -510,6 +703,14 @@ impl Connection {
                     Err(error) => CallResult::Error(CallError::failed(format!("no thread for the request: {error}"))),
                 }
             }
+            Call::OpenPairing => match hub.remote().open_pairing(self.client) {
+                Ok(result) => result,
+                Err(error) => CallResult::Error(error),
+            },
+            // From a paired phone or the window: there is nothing to pair.
+            Call::Pair { .. } => CallResult::Error(CallError::refused(RefusedReason::PairingClosed)),
+            Call::ListDevices => CallResult::Devices { devices: hub.remote().devices() },
+            Call::RevokeDevice { fingerprint } => ok(hub.remote().revoke(&fingerprint)),
             Call::Shutdown => {
                 tracing::info!("shutting down on request");
                 // The answer means "heard"; the end itself is announced to
@@ -561,6 +762,8 @@ impl Connection {
                 seen_generation: Some(published.generation),
                 incarnation: published.incarnation,
                 observer,
+                cols,
+                rows,
             },
         );
         Ok(CallResult::Screen { screen: delta })

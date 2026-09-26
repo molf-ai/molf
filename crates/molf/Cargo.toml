@@ -38,6 +38,9 @@ unic-langid = "0.9"
 
 # The tray icon's PNG, decoded once into the pixmap the host wants (TR1).
 png = "0.18"
+# The pairing code for the phone (MB4): the window draws its modules, the
+# terminal prints them as half blocks.
+qrcode = { version = "0.14", default-features = false }
 
 # The tray as a StatusNotifierItem (TR1, D104): D-Bus through the zbus GPUI
 # already brings, driven by async-io rather than a tokio runtime of its own.

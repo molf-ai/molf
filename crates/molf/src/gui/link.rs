@@ -167,7 +167,7 @@ impl Backend for Daemon {
 /// process was given, so both look at the same files (A1). Started
 /// unconditionally; the lock sorts out on the daemon's side which of several
 /// started at once gets to serve (DM2).
-fn spawn_daemon(dirs: &Dirs) -> std::io::Result<()> {
+pub(crate) fn spawn_daemon(dirs: &Dirs) -> std::io::Result<()> {
     std::process::Command::new(std::env::current_exe()?)
         .arg("--daemon")
         .args(dirs.as_args())

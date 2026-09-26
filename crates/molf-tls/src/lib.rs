@@ -1,4 +1,4 @@
-//! Mutual TLS between a phone and the daemon (plan/mobile.md, MB4, MB5;
+//! Mutual TLS between a phone and the daemon (spec/mobile.md, MB4, MB5;
 //! D122, D126).
 //!
 //! Each side has one key and one self-signed certificate, made once and

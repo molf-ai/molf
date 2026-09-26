@@ -37,6 +37,7 @@
 
 pub mod error;
 pub mod input;
+pub mod list;
 pub mod messages;
 pub mod path;
 pub mod remote;
@@ -46,6 +47,7 @@ pub mod wire;
 
 pub use error::*;
 pub use input::*;
+pub use list::{Attention, SessionList};
 pub use messages::*;
 pub use path::WirePath;
 pub use remote::*;

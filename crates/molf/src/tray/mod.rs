@@ -3,7 +3,8 @@
 //! The daemon starts this process and it leaves the moment the daemon's socket
 //! closes, so there is no "stopped" state to draw: no daemon, no icon. It
 //! connects as a watcher and never starts a daemon (TR3). What the platform
-//! draws is in `linux.rs`; everything a person can do from the menu is here.
+//! draws is in `linux.rs` and `macos.rs`; everything a person can do from the
+//! menu is here.
 
 #[cfg(target_os = "linux")]
 mod linux;

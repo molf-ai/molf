@@ -90,7 +90,14 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
         slow.get_mut().set_write_timeout(Some(Duration::from_secs(2))).unwrap();
         slow.send(&ClientMessage::Request(Request {
             id: 1,
-            call: Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: Some(16), observer: true },
+            call: Call::Attach {
+                session: session.id,
+                cols: 80,
+                rows: 24,
+                interval_ms: Some(16),
+                observer: true,
+                overscan: 0,
+            },
         }))
         .unwrap();
         let mut slow_screen = ScreenReplica::default();

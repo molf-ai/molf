@@ -162,17 +162,22 @@ impl Hub {
     pub fn set_config(&self, config: Config) {
         self.tray.want(config.tray);
         self.remote.configure(&config.remote);
-        let extra_keys_changed = {
+        let (extra_keys_changed, voice_changed) = {
             let mut current = self.config.write().unwrap();
-            let changed = current.extra_keys != config.extra_keys;
+            let changed = (current.extra_keys != config.extra_keys, current.voice.enabled != config.voice.enabled);
             *current = config;
             changed
         };
         // The rows are a property of this host, and the phone hears of a
-        // change the moment daemon.json is reread (MB6).
+        // change the moment daemon.json is reread (MB6); so does everyone
+        // of the voice switch (V8).
         if extra_keys_changed {
             let extra_keys = self.config().extra_keys;
-            self.registry.lock().unwrap().tell_remote_clients(Update::MobileSettings { extra_keys });
+            self.registry.lock().unwrap().tell_devices(Update::MobileSettings { extra_keys });
+        }
+        if voice_changed {
+            let enabled = self.config().voice.enabled;
+            self.registry.lock().unwrap().broadcast(Update::Voice { enabled });
         }
     }
 
@@ -208,8 +213,8 @@ impl Hub {
         self.registry.lock().unwrap().close_remote_clients(matches);
     }
 
-    pub fn set_remote(&self, client: u64, fingerprint: molf_tls::Fingerprint) {
-        self.registry.lock().unwrap().set_remote(client, fingerprint);
+    pub fn set_remote(&self, client: u64, peer: crate::remote::Peer) {
+        self.registry.lock().unwrap().set_remote(client, peer);
     }
 
     fn write_failed(&self, error: Option<String>) {
@@ -229,7 +234,7 @@ impl Hub {
 
     // ------------------------------------------------------------ clients
 
-    pub fn add_client(&self, outbox: Outbox, remote: Option<molf_tls::Fingerprint>) -> Option<u64> {
+    pub fn add_client(&self, outbox: Outbox, remote: Option<crate::remote::Peer>) -> Option<u64> {
         self.registry.lock().unwrap().add_client(outbox, remote)
     }
 
@@ -255,7 +260,8 @@ impl Hub {
     /// Answers `reply_id` with the list, and from then on tells `client`
     /// what happens to it.
     pub fn subscribe(&self, client: u64, reply_id: u32) {
-        self.registry.lock().unwrap().subscribe(client, reply_id);
+        let voice = self.config().voice.enabled;
+        self.registry.lock().unwrap().subscribe(client, reply_id, voice);
     }
 
     pub fn snapshot(&self) -> Vec<SessionInfo> {
@@ -796,7 +802,7 @@ impl Hub {
     /// and the size follows whoever typed last (MB3).
     pub fn is_observer(&self, client: u64) -> bool {
         let registry = self.registry.lock().unwrap();
-        registry.remote_of(client).is_none() && registry.gui().is_some_and(|gui| gui != client)
+        !registry.is_remote(client) && registry.gui().is_some_and(|gui| gui != client)
     }
 
     /// `None` means the answer comes later, when the GUI confirms.
@@ -972,7 +978,7 @@ fn canonical(path: &Path) -> Option<PathBuf> {
 }
 
 /// `~` is the daemon's home: a phone cannot know it and asks for it by
-/// name (plan/mobile.md, MB-4). Anything else is taken as written (DM11).
+/// name (spec/mobile.md, MB-4). Anything else is taken as written (DM11).
 fn existing_dir(path: &Path) -> Result<PathBuf, CallError> {
     let home;
     let path = if path == Path::new("~") {

@@ -17,6 +17,7 @@
 //! conversation can be read by eye.
 
 mod cli;
+mod devices;
 mod errors;
 mod fonts;
 mod gui;

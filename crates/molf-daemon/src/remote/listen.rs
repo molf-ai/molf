@@ -131,7 +131,7 @@ impl Listener {
                                 continue;
                             }
                             let Some(hub) = hub.upgrade() else { return };
-                            crate::server::serve_remote(stream, peer, hub);
+                            super::accept::accept(stream, peer, hub);
                         }
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
                         Err(error) => {

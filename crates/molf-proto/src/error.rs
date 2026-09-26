@@ -51,14 +51,14 @@ pub enum RefusedReason {
     /// in the foreground; `details.program` names it.
     ProgramRunning,
     ShuttingDown,
-    /// A call that is not on the phone's list (plan/mobile.md, "Что можно
+    /// A call that is not on the phone's list (spec/mobile.md, "Что можно
     /// удалённому клиенту"), or one a remote client makes that only a local
     /// one may.
     Remote,
     /// `OpenPairing` while `remote.enabled` is `false` in daemon.json.
     RemoteDisabled,
-    /// `Pair` with no window open, or with the wrong secret; `Pair` from
-    /// a client that is already paired.
+    /// `Pair` with no window open, or with the wrong secret. A phone the
+    /// daemon already knows may pair again (D130).
     PairingClosed,
     /// `RevokeDevice` for a fingerprint nobody has.
     NoSuchDevice,
@@ -75,6 +75,9 @@ pub enum VoiceFailure {
     /// Neither `voice.gemini.api_key` in daemon.json nor the daemon's
     /// environment names a key.
     NoApiKey,
+    /// `voice.enabled` in daemon.json is off (V8): a client that heard
+    /// `Update::Voice` never asks, so this is for one that did not.
+    Disabled,
     /// More audio than one request carries.
     TooLong,
     /// The request could not be sent or the reply not read.

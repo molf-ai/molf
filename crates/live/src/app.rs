@@ -101,7 +101,7 @@ impl App {
         }
         // The person's login shell would bring their prompt and rc files into
         // every screen a test reads.
-        std::fs::write(dirs.daemon_file(), r#"{ "terminal": { "shell": "/bin/sh" } }"#)
+        std::fs::write(dirs.daemon_file(), r#"{ "terminal": { "shell": "/bin/sh" }, "voice": { "enabled": true } }"#)
             .expect("the config directory was just created");
         if let Some(settings) = &options.settings {
             std::fs::write(dirs.settings_file(), settings).expect("the config directory was just created");

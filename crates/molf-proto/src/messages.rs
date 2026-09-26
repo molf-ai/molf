@@ -40,6 +40,16 @@ pub enum ClientMessage {
     Input {
         input: Input,
     },
+    /// This screen of the session has arrived (MB8, D144). The daemon sends
+    /// an attachment's next screen only after the last one is acknowledged,
+    /// and then the newest: the pace is whatever the link carries, and
+    /// nothing piles up in a socket buffer to arrive seconds late — VNC's
+    /// request per update, mosh's acknowledged state. Sent on receipt, by
+    /// the client library, before anybody draws.
+    Ack {
+        session: SessionId,
+        generation: u64,
+    },
 }
 
 /// The version is not here: it rides in the WebSocket subprotocol, where a
@@ -100,14 +110,24 @@ pub enum Call {
         /// What the CLI and the tests use.
         #[serde(default, skip_serializing_if = "is_false")]
         observer: bool,
+        /// Rows of history the client wants beyond each edge of the viewport
+        /// (`ScreenDelta::around`, T7): what it draws while its picture runs
+        /// ahead of the daemon's viewport — by less than a row under a
+        /// trackpad, by a fling's worth on a phone a network away.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        overscan: u16,
     },
     Detach {
         session: SessionId,
     },
+    /// A new size for the showing, and the rows it now wants around its
+    /// viewport (`Attach::overscan`): a taller window runs further ahead.
     Resize {
         session: SessionId,
         cols: u16,
         rows: u16,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        overscan: u16,
     },
     /// `None` clears the person's name and lets the ladder pick again (P10).
     Rename {
@@ -196,7 +216,7 @@ pub enum Call {
     },
     /// Stops the daemon and every session in it (DM5).
     Shutdown,
-    // ---- the phone (plan/mobile.md, MB4)
+    // ---- the phone (spec/mobile.md, MB4)
     /// Opens the pairing window for five minutes: the answer is the link
     /// the QR shows. A second one replaces the first, whose secret is then
     /// dead. Local clients only; refused with `remote_disabled` while the
@@ -270,6 +290,10 @@ pub struct Spawn {
     /// As in `SetColors`: sixteen, or a malformed call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette: Option<[u32; 16]>,
+}
+
+fn is_zero(value: &u16) -> bool {
+    *value == 0
 }
 
 fn is_false(value: &bool) -> bool {
@@ -411,8 +435,8 @@ pub enum Update {
     Problems {
         problems: Vec<DaemonProblem>,
     },
-    /// To every subscribed local client: a phone was just paired, for the
-    /// window's notification (MB4).
+    /// To every subscriber: a phone was just paired, for the window's
+    /// notification (MB4). A phone gets it too and has no use for it.
     DevicePaired {
         device: DeviceInfo,
     },
@@ -428,6 +452,13 @@ pub enum Update {
     /// daemon.json is reread: the phone's extra key rows (MB6).
     MobileSettings {
         extra_keys: Vec<Vec<ExtraKey>>,
+    },
+    /// To a subscriber right after `Problems`, and to every subscriber
+    /// whenever `voice.enabled` in daemon.json changes (V8): with it off
+    /// the window's key and the phone's microphone are not there. A client
+    /// that never heard this takes voice as off.
+    Voice {
+        enabled: bool,
     },
 }
 

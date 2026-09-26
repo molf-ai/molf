@@ -9,7 +9,6 @@
 
 use std::{
     collections::HashMap,
-    net::{SocketAddr, TcpStream},
     os::unix::net::UnixListener,
     sync::{
         Arc,
@@ -26,7 +25,6 @@ use molf_proto::{
     VoiceFailure,
 };
 use molf_session::InputError;
-use molf_tls::ServerStream;
 
 use crate::{
     convert,
@@ -44,10 +42,6 @@ use crate::{
 /// (A7: nothing waits without a bound).
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(2);
 
-/// The same bound for a phone, over TLS and a network: both handshakes
-/// together, known certificate or not (MB4, D126).
-const REMOTE_HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
-
 /// How long an unknown certificate has to send `Pair` once the handshake
 /// is done; anything else, or silence, ends the connection (MB4).
 const GUEST_WAIT: Duration = Duration::from_secs(10);
@@ -61,6 +55,9 @@ struct Attachment {
     tracker: ScreenTracker,
     interval: Duration,
     last_sent: Instant,
+    /// The screen sent and not yet acknowledged (D144): until it is, the
+    /// next one waits, and then it is the newest.
+    awaiting: Option<u64>,
     seen_generation: Option<u64>,
     incarnation: u32,
     observer: bool,
@@ -87,6 +84,7 @@ impl Attachment {
         self.seen_generation = Some(published.generation);
         let delta = self.tracker.delta(session, published.incarnation, &published.screen)?;
         self.last_sent = now;
+        self.awaiting = Some(delta.generation);
         Some(delta)
     }
 }
@@ -103,66 +101,73 @@ struct Connection {
     guest_deadline: Option<Instant>,
 }
 
-/// A phone's connection (MB5): TLS first, with the fingerprint checked in
-/// the handshake, then the same WebSocket and the same loop as the window.
-pub fn serve_remote(stream: TcpStream, peer: SocketAddr, hub: Arc<Hub>) {
-    let spawned = std::thread::Builder::new().name("remote connection".into()).spawn(move || {
-        let result = serve_remote_inner(stream, hub);
-        if let Err(error) = result
-            && !matches!(error, ProtocolError::Closed)
-        {
-            tracing::warn!(%peer, "remote connection ended: {error}");
-        }
-    });
-    if let Err(error) = spawned {
-        tracing::error!(%peer, "no thread for the connection: {error}");
-    }
+/// How a connection ended, and as whom: a guest that paired ends as a
+/// device.
+pub struct Served {
+    pub ended: Result<(), ProtocolError>,
+    pub peer: Option<Peer>,
 }
 
-fn serve_remote_inner(stream: TcpStream, hub: Arc<Hub>) -> Result<(), ProtocolError> {
-    stream.set_read_timeout(Some(REMOTE_HANDSHAKE_WAIT))?;
-    stream.set_write_timeout(Some(REMOTE_HANDSHAKE_WAIT))?;
-    stream.set_nodelay(true)?;
-    let Some(config) = hub.remote().server_config() else {
-        return Err(ProtocolError::Handshake("the daemon has no remote identity".into()));
-    };
-    let connection = rustls::ServerConnection::new(config).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
-    let mut tls = ServerStream::new(connection, stream);
-    tls.complete_handshake().map_err(|e| ProtocolError::Handshake(format!("tls: {e}")))?;
-    let Some(fingerprint) = tls.peer_fingerprint() else {
-        return Err(ProtocolError::Handshake("no client certificate".into()));
-    };
-    let Some(peer) = hub.remote().arrived(fingerprint) else {
-        return Err(ProtocolError::Handshake(format!("{} is not admitted", fingerprint.short())));
-    };
+/// What a connection needs before its first byte is read: its number among
+/// the clients, and the outbox anybody may queue for it.
+struct Opened {
+    client: u64,
+    outbox: Outbox,
+    receiver: Receiver<ServerMessage>,
+    wake_reader: WakeReader,
+}
+
+/// Counted as a client from here on. `None` once the daemon is leaving:
+/// the connection closes unanswered, and its client starts the next
+/// daemon as after any other lost connection.
+fn open(hub: &Hub, remote: Option<Peer>) -> std::io::Result<Option<Opened>> {
     let (waker, wake_reader) = wake::pair()?;
     let (sender, receiver) = channel::<ServerMessage>();
     let outbox = Outbox::new(sender, Arc::new(waker));
-    let Some(client) = hub.add_client(outbox.clone(), Some(fingerprint)) else {
-        hub.remote().left(peer);
-        return Err(ProtocolError::Closed);
-    };
+    Ok(hub.add_client(outbox.clone(), remote).map(|client| Opened { client, outbox, receiver, wake_reader }))
+}
+
+/// A connection from its WebSocket handshake to its end, over whatever it
+/// runs on — the unix socket, or TLS that `remote::accept` has admitted.
+/// `shaken` is called once the handshake is done: what bounds it is the
+/// caller's.
+pub fn serve<S: Transport>(stream: S, hub: Arc<Hub>, remote: Option<Peer>, shaken: impl FnOnce()) -> Served {
+    match open(&hub, remote) {
+        Ok(Some(opened)) => serve_opened(stream, hub, opened, remote, shaken),
+        Ok(None) => Served { ended: Err(ProtocolError::Closed), peer: remote },
+        Err(error) => Served { ended: Err(error.into()), peer: remote },
+    }
+}
+
+fn serve_opened<S: Transport>(
+    stream: S,
+    hub: Arc<Hub>,
+    opened: Opened,
+    remote: Option<Peer>,
+    shaken: impl FnOnce(),
+) -> Served {
+    let Opened { client, outbox, receiver, wake_reader } = opened;
     let mut connection = Connection {
         hub: hub.clone(),
         client,
         outbox,
         attachments: HashMap::new(),
-        remote: Some(peer),
-        guest_deadline: matches!(peer, Peer::Guest(_)).then(|| Instant::now() + GUEST_WAIT),
+        remote,
+        guest_deadline: matches!(remote, Some(Peer::Guest(_))).then(|| Instant::now() + GUEST_WAIT),
     };
-    tracing::info!(fingerprint = %fingerprint.short(), guest = matches!(peer, Peer::Guest(_)), "phone connected");
-    let result = connection.run(tls, receiver, wake_reader);
+    let ended = handshake(stream).and_then(|framed| {
+        shaken();
+        connection.run(framed, receiver, wake_reader)
+    });
     for (_, attachment) in connection.attachments.drain() {
         attachment.entry.remove_watcher(client);
     }
     hub.remove_client(client);
-    hub.remote().left(connection.remote.unwrap_or(peer));
-    tracing::info!(fingerprint = %fingerprint.short(), "phone disconnected");
-    // The TLS session is over with the socket; no goodbye of its own.
-    result
+    Served { ended, peer: connection.remote }
 }
 
-pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
+/// The unix socket's clients: the window, the command line, the hooks.
+pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
     for stream in listener.incoming() {
         let stream = match stream {
             Ok(stream) => stream,
@@ -175,45 +180,32 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
                 continue;
             }
         };
-        let (waker, wake_reader) = match wake::pair() {
-            Ok(pair) => pair,
+        // Counted here, before the handshake and before the thread: the idle
+        // check counts clients under the same lock, and a connection it did
+        // not count could be talking to a daemon that has decided to leave
+        // (DM3).
+        let opened = match open(&hub, None) {
+            Ok(Some(opened)) => opened,
+            Ok(None) => continue,
             Err(error) => {
                 tracing::error!("connection refused: {error}");
                 continue;
             }
         };
-        let (sender, receiver) = channel::<ServerMessage>();
-        let outbox = Outbox::new(sender, Arc::new(waker));
-        // Counted here, before the handshake and before the thread: the idle
-        // check counts clients under the same lock, and a connection it did
-        // not count could be talking to a daemon that has decided to leave
-        // (DM3).
-        let Some(client) = hub.add_client(outbox.clone(), None) else {
-            // Leaving: the connection closes unanswered, and its client
-            // starts the next daemon as after any other lost connection.
-            continue;
-        };
         let hub = hub.clone();
         std::thread::Builder::new()
             .name("connection".into())
             .spawn(move || {
-                let mut connection = Connection {
-                    hub: hub.clone(),
-                    client,
-                    outbox,
-                    attachments: HashMap::new(),
-                    remote: None,
-                    guest_deadline: None,
+                let ended = match stream.set_read_timeout(Some(HANDSHAKE_WAIT)) {
+                    Ok(()) => serve_opened(stream, hub, opened, None, || {}).ended,
+                    Err(error) => {
+                        // Counted in `open`: a client left counted keeps an
+                        // idle daemon from leaving (DM3).
+                        hub.remove_client(opened.client);
+                        Err(error.into())
+                    }
                 };
-                let result = stream
-                    .set_read_timeout(Some(HANDSHAKE_WAIT))
-                    .map_err(ProtocolError::from)
-                    .and_then(|()| connection.run(stream, receiver, wake_reader));
-                for (_, attachment) in connection.attachments.drain() {
-                    attachment.entry.remove_watcher(client);
-                }
-                hub.remove_client(client);
-                if let Err(error) = result
+                if let Err(error) = ended
                     && !matches!(error, ProtocolError::Closed)
                 {
                     // The kind of failure, never what was in the frames (DM3).
@@ -224,7 +216,30 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
     }
 }
 
-/// The phone's list (plan/mobile.md, "Что можно удалённому клиенту"):
+/// What a connection may do with one message: the whole of who may do what
+/// (MB4, MB5), so that it is read in one place. The unix socket may do
+/// anything; a paired phone what `allowed_remotely` lists; a guest may say
+/// hello, and its one request is `Pair`.
+enum Gate {
+    Pass,
+    /// The request is refused with `remote`; the connection goes on.
+    Refuse,
+    /// The request is the guest's pairing attempt, whatever it is.
+    Pair(molf_tls::Fingerprint),
+    Close(&'static str),
+}
+
+fn gate(remote: Option<Peer>, message: &ClientMessage) -> Gate {
+    match (remote, message) {
+        (None, _) => Gate::Pass,
+        (Some(Peer::Guest(_)), ClientMessage::Input { .. }) => Gate::Close("input from an unpaired certificate"),
+        (Some(Peer::Guest(fingerprint)), ClientMessage::Request(_)) => Gate::Pair(fingerprint),
+        (Some(Peer::Device(_)), ClientMessage::Request(request)) if !allowed_remotely(&request.call) => Gate::Refuse,
+        (Some(_), _) => Gate::Pass,
+    }
+}
+
+/// The phone's list (spec/mobile.md, "Что можно удалённому клиенту"):
 /// sessions and what is done in them, and dictation. Not the GUI seat, not
 /// the daemon's end, not the palette the window puts into the engine, not
 /// pairing and devices — those are the desk's.
@@ -260,7 +275,9 @@ fn voice_error(error: molf_voice::Error) -> CallError {
         Error::TooLong => CallError::voice(VoiceFailure::TooLong),
         Error::Transport(message) => CallError::voice(VoiceFailure::Transport { message }),
         Error::Service { status, message } => CallError::voice(VoiceFailure::Refused { status, message }),
-        Error::MicrophoneOpen(message) | Error::MicrophoneLost(message) => CallError::failed(message),
+        Error::MicrophoneOpen(message) | Error::MicrophoneLost(message) | Error::Convert(message) => {
+            CallError::failed(message)
+        }
         Error::NoMicrophone | Error::Silence => CallError::failed("the microphone is the window's"),
     }
 }
@@ -303,15 +320,13 @@ fn handshake<S: Transport>(stream: S) -> Result<Framed<S>, ProtocolError> {
 }
 
 impl Connection {
-    /// The loop, over whatever the connection runs on. The caller has set
-    /// the read timeout that bounds the handshake.
+    /// The loop, over whatever the connection runs on.
     fn run<S: Transport>(
         &mut self,
-        stream: S,
+        mut framed: Framed<S>,
         receiver: Receiver<ServerMessage>,
         mut wake_reader: WakeReader,
     ) -> Result<(), ProtocolError> {
-        let mut framed = handshake(stream)?;
         // The waiting is `poll`'s; reads only take what is there (try_recv).
         framed.set_read_timeout(None)?;
         let fd = framed.raw_fd();
@@ -381,6 +396,10 @@ impl Connection {
             if attachment.seen_generation == Some(attachment.entry.generation()) {
                 continue;
             }
+            // The last screen has not arrived yet: the ack wakes this loop.
+            if attachment.awaiting.is_some() {
+                continue;
+            }
             let since = now.duration_since(attachment.last_sent);
             if since < attachment.interval {
                 let wait = attachment.interval - since;
@@ -397,37 +416,50 @@ impl Connection {
     /// An error ends the connection: a guest that does anything but `Pair`
     /// (MB4), or a frame nobody should have sent.
     fn handle(&mut self, message: ClientMessage) -> Result<(), ProtocolError> {
+        match gate(self.remote, &message) {
+            Gate::Pass => {}
+            Gate::Close(why) => return Err(ProtocolError::Handshake(why.into())),
+            Gate::Pair(fingerprint) => {
+                let ClientMessage::Request(request) = message else { unreachable!("gate pairs requests only") };
+                return self.pair(request.id, fingerprint, request.call);
+            }
+            Gate::Refuse => {
+                let ClientMessage::Request(request) = message else { unreachable!("gate refuses requests only") };
+                self.outbox.reply(request.id, CallResult::Error(CallError::refused(RefusedReason::Remote)));
+                return Ok(());
+            }
+        }
         match message {
             ClientMessage::Hello(hello) => {
                 if hello.watcher {
                     self.hub.client_watches(self.client);
                 }
-                // The rows of extra keys are this host's to decide (MB6).
-                if self.remote.is_some() {
-                    let extra_keys = self.hub.config().extra_keys;
-                    self.outbox.update(Update::MobileSettings { extra_keys });
+                if let Some(Peer::Device(_)) = self.remote {
+                    self.tell_mobile_settings();
                 }
             }
-            ClientMessage::Input { input } => {
-                if let Some(Peer::Guest(_)) = self.remote {
-                    return Err(ProtocolError::Handshake("input from an unpaired certificate".into()));
+            ClientMessage::Input { input } => self.input(input),
+            ClientMessage::Ack { session, generation } => {
+                if let Some(attachment) = self.attachments.get_mut(&session)
+                    && attachment.awaiting.is_some_and(|awaiting| awaiting <= generation)
+                {
+                    attachment.awaiting = None;
                 }
-                self.input(input)
             }
             ClientMessage::Request(request) => {
-                let result = match self.remote {
-                    Some(Peer::Guest(fingerprint)) => return self.pair(request.id, fingerprint, request.call),
-                    Some(Peer::Device(_)) if !allowed_remotely(&request.call) => {
-                        Some(CallResult::Error(CallError::refused(RefusedReason::Remote)))
-                    }
-                    _ => self.call(request.id, request.call),
-                };
-                if let Some(result) = result {
+                if let Some(result) = self.call(request.id, request.call) {
                     self.outbox.reply(request.id, result);
                 }
             }
         }
         Ok(())
+    }
+
+    /// The rows of extra keys are this host's to decide (MB6), and a paired
+    /// phone's to know.
+    fn tell_mobile_settings(&self) {
+        let extra_keys = self.hub.config().extra_keys;
+        self.outbox.update(Update::MobileSettings { extra_keys });
     }
 
     /// A guest's one call. Right, it is a device from here on and the
@@ -445,8 +477,9 @@ impl Connection {
                 self.hub.remote().left(Peer::Guest(fingerprint));
                 self.remote = Some(Peer::Device(fingerprint));
                 self.guest_deadline = None;
-                self.hub.set_remote(self.client, fingerprint);
+                self.hub.set_remote(self.client, Peer::Device(fingerprint));
                 self.outbox.reply(id, CallResult::Ok);
+                self.tell_mobile_settings();
                 Ok(())
             }
             Err(error) => {
@@ -543,6 +576,7 @@ impl Connection {
     /// `None` means the reply is sent later by whoever finishes the work.
     fn call(&mut self, id: u32, call: Call) -> Option<CallResult> {
         let hub = self.hub.clone();
+        let client = self.client;
         let ok = |result: Result<(), CallError>| match result {
             Ok(()) => CallResult::Ok,
             Err(error) => CallResult::Error(error),
@@ -565,8 +599,8 @@ impl Connection {
                 Ok(session) => CallResult::Spawned { session },
                 Err(error) => CallResult::Error(error),
             },
-            Call::Attach { session, cols, rows, interval_ms, observer } => {
-                match self.attach(session, cols, rows, interval_ms, observer) {
+            Call::Attach { session, cols, rows, interval_ms, observer, overscan } => {
+                match self.attach(session, cols, rows, interval_ms, observer, overscan) {
                     Ok(result) => result,
                     Err(error) => CallResult::Error(error),
                 }
@@ -582,15 +616,16 @@ impl Connection {
                 }
                 CallResult::Ok
             }
-            Call::Resize { session, cols, rows } => ok(self.interactive(session).map(|attachment| {
+            Call::Resize { session, cols, rows, overscan } => ok(self.interactive(session).map(|attachment| {
                 attachment.cols = cols;
                 attachment.rows = rows;
+                attachment.entry.set_overscan(client, overscan);
                 hub.resize(&attachment.entry, cols, rows);
                 // A reflow reads every page back.
                 hub.read_history(&attachment.entry);
                 // The geometry moved, so whatever the client holds cannot be
-                // patched. Forgetting it turns the next update into a full one.
-                attachment.tracker.reset();
+                // patched. A new tracker turns the next update into a full one.
+                attachment.tracker = ScreenTracker::with_overscan(overscan);
                 attachment.seen_generation = None;
             })),
             Call::Rename { session, name } => ok(hub.rename(session, name)),
@@ -689,6 +724,11 @@ impl Connection {
                 // key is read now, so a key added to daemon.json since the
                 // last request counts.
                 let voice = hub.config().voice;
+                // Off in daemon.json (V8): a client that heard so never asks;
+                // one that did not is told, not served.
+                if !voice.enabled {
+                    return Some(CallResult::Error(CallError::voice(VoiceFailure::Disabled)));
+                }
                 let outbox = self.outbox.clone();
                 let spawned = std::thread::Builder::new().name("transcribe".into()).spawn(move || {
                     let text = molf_voice::gemini::Request::from_settings(&voice).and_then(|request| {
@@ -748,6 +788,7 @@ impl Connection {
         rows: u16,
         interval_ms: Option<u32>,
         observer: bool,
+        overscan: u16,
     ) -> Result<CallResult, CallError> {
         let entry = self.hub.find(session)?;
         // One interactive showing per session, and it belongs to the GUI
@@ -757,7 +798,7 @@ impl Connection {
         if !observer {
             self.hub.resize(&entry, cols, rows);
         }
-        entry.add_watcher(Watcher { client: self.client, waker: Arc::downgrade(&self.outbox.waker()) });
+        entry.add_watcher(Watcher { client: self.client, waker: Arc::downgrade(&self.outbox.waker()), overscan });
         entry.dirty.store(true, Ordering::Release);
         entry.render();
 
@@ -766,7 +807,7 @@ impl Connection {
         // The screen, its generation and its incarnation are one reading: a
         // publish between separate reads would mark as seen a screen the
         // client never got.
-        let mut tracker = ScreenTracker::new();
+        let mut tracker = ScreenTracker::with_overscan(overscan);
         let published = entry.published();
         let delta = tracker
             .delta(session, published.incarnation, &published.screen)
@@ -778,6 +819,7 @@ impl Connection {
                 tracker,
                 interval: Duration::from_millis(interval_ms.unwrap_or(0) as u64),
                 last_sent: Instant::now(),
+                awaiting: None,
                 seen_generation: Some(published.generation),
                 incarnation: published.incarnation,
                 observer,
@@ -793,6 +835,10 @@ impl Connection {
     /// about. Only this attachment, and only through the queue: moving every
     /// screen ahead of replies would overtake the answer to `Attach`, which
     /// must arrive before the deltas that patch it.
+    ///
+    /// It does not wait for the last screen's ack: the answer must not speak
+    /// of a picture the client does not have. One more screen in flight,
+    /// and only on a search.
     fn flush_screen(&mut self, session: SessionId) {
         if let Some(attachment) = self.attachments.get_mut(&session)
             && let Some(delta) = attachment.catch_up(session, Instant::now())

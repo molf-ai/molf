@@ -30,8 +30,10 @@ use gpui_component::{
 use molf_client::Client;
 use molf_proto::{
     Call, CallResult, Cell, Cursor, InputEvent, KeyAction, Lifecycle, Line, MouseButton as WireButton, MouseInput,
-    MouseKind, Pos, ScreenDelta, ScreenReplica, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta, grid,
+    MouseKind, Pos, ScreenDelta, ScreenReplica, ScrollTo, Scroller, SearchDirection, SessionId, SessionInfo,
+    SessionMeta, View as ScrollView, grid,
     links::{self, Link},
+    overscan,
     search::{self, Match},
     selection::{self, Granularity, Selection, Side},
 };
@@ -49,6 +51,11 @@ use crate::{
 
 /// Rows a notch of the wheel moves, the way terminals do.
 const WHEEL_ROWS: f32 = 3.0;
+
+/// How long the wheel is quiet before the picture comes to rest on a whole
+/// row: longer than the gap between two events of one swipe, momentum
+/// included, and short enough not to be seen waiting.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 
 struct Search {
     field: gpui::Entity<InputState>,
@@ -101,10 +108,14 @@ pub struct TerminalView {
     history_revision: u64,
     /// By absolute row.
     hovered_link: Option<(u64, Link)>,
-    /// Wheel travel not yet worth a row, and for a program not yet worth a
-    /// notch: a trackpad reports fractions, and rounding each one away loses
-    /// slow scrolls entirely.
-    scroll_debt: f32,
+    /// The picture under the trackpad, ahead of the daemon's viewport by
+    /// any fraction of a row (T7), and where it was last drawn from.
+    scroller: Scroller,
+    at: ScrollView,
+    /// Brings the picture to rest on a whole row once the wheel is quiet.
+    settle: Option<gpui::Task<()>>,
+    /// Wheel travel not yet worth a notch for a program: a trackpad reports
+    /// fractions, and rounding each one away loses slow scrolls entirely.
     wheel_debt: f32,
     thumb_grab: Option<f32>,
     search: Option<Search>,
@@ -188,7 +199,9 @@ impl TerminalView {
             selecting: false,
             history_revision: 0,
             hovered_link: None,
-            scroll_debt: 0.0,
+            scroller: Scroller::new(),
+            at: ScrollView { top: 0, fraction: 0.0 },
+            settle: None,
             wheel_debt: 0.0,
             thumb_grab: None,
             search: None,
@@ -333,7 +346,8 @@ impl TerminalView {
         self.send_colors(cx);
         let view = cx.entity().downgrade();
         crate::gui::shell::later(cx, move |shell, _| {
-            let call = Call::Attach { session, cols, rows, interval_ms: None, observer: false };
+            let call =
+                Call::Attach { session, cols, rows, interval_ms: None, observer: false, overscan: overscan(rows) };
             shell.request(call, move |_, result, cx| {
                 let Some(view) = view.upgrade() else { return };
                 view.update(cx, |view, cx| view.attached_with(result, cx));
@@ -344,7 +358,8 @@ impl TerminalView {
     fn attached_with(&mut self, result: CallResult, cx: &mut Context<Self>) {
         self.attaching = false;
         if let CallResult::Screen { screen } = result {
-            self.replica = ScreenReplica::default();
+            self.replica = ScreenReplica { overscan: overscan(self.grid.1), ..ScreenReplica::default() };
+            self.scroller.release();
             // A full screen always applies to an empty copy.
             let _ = self.replica.apply(&screen);
             self.history_changed(self.replica.screen.history_revision);
@@ -384,7 +399,9 @@ impl TerminalView {
         let (cols, rows) = self.grid;
         self.info.cols = cols;
         self.info.rows = rows;
-        client.send(Call::Resize { session: self.session, cols, rows });
+        // The full screen that answers comes with the new rows around it.
+        self.replica.overscan = overscan(rows);
+        client.send(Call::Resize { session: self.session, cols, rows, overscan: overscan(rows) });
     }
 
     /// Stop taking screens: the tab is hidden (DM8). Its first frame after
@@ -573,27 +590,30 @@ impl TerminalView {
         self.replica.screen.cols.max(self.grid.0)
     }
 
-    fn cell(&self, position: gpui::Point<Pixels>) -> Cell {
+    /// The cell under a window position, in rows of the picture as it is
+    /// drawn: from `at.top`, shifted up by the part of it scrolled past.
+    fn cell(&self, mut position: gpui::Point<Pixels>) -> Cell {
         let rows = self.replica.screen.rows.len() as u16;
-        self.geometry.get().cell_at(position, self.cols(), rows.max(1))
+        let geometry = self.geometry.get();
+        position.y += geometry.line_height * self.at.fraction;
+        geometry.cell_at(position, self.cols(), rows.max(1))
     }
 
     fn position(&self, position: gpui::Point<Pixels>) -> Pos {
         let cell = self.cell(position);
-        Pos { row: self.replica.screen.scrollback.offset + cell.row as u64, col: cell.col }
+        Pos { row: self.at.top + cell.row as u64, col: cell.col }
     }
 
     /// The cell under a window position and the half of it the pointer is
     /// over: what a selection needs to end at the nearest edge.
     fn pointer(&self, position: gpui::Point<Pixels>) -> (Pos, Side) {
         let cell = self.cell(position);
-        let at = Pos { row: self.replica.screen.scrollback.offset + cell.row as u64, col: cell.col };
+        let at = Pos { row: self.at.top + cell.row as u64, col: cell.col };
         (at, self.geometry.get().side_at(position, cell))
     }
 
     fn row_at(&self, pos: Pos) -> Option<&Line> {
-        let offset = self.replica.screen.scrollback.offset;
-        pos.row.checked_sub(offset).and_then(|index| self.replica.screen.rows.get(index as usize))
+        self.replica.line_at(pos.row)
     }
 
     fn link_at(&self, position: gpui::Point<Pixels>) -> Option<(u64, Link)> {
@@ -725,10 +745,11 @@ impl TerminalView {
         }
     }
 
-    /// The wheel moves the daemon's viewport (T7), or, while a program has
-    /// the mouse, goes to it as wheel buttons. Either way a trackpad's
-    /// fractions are kept until they add up to a whole row rather than
-    /// rounded away, and a sideways swipe moves nothing.
+    /// The wheel moves the picture (T7), or, while a program has the mouse,
+    /// goes to it as wheel buttons. The picture moves by what the trackpad
+    /// reports, fractions of a row included, over the rows held around the
+    /// viewport, and the daemon's viewport follows it a whole row at a
+    /// time; a sideways swipe moves nothing.
     fn on_scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
         let line_height = f32::from(self.geometry.get().line_height).max(1.0);
         // A notch of a wheel is a line; a trackpad's pixels are worth a notch
@@ -746,14 +767,36 @@ impl TerminalView {
             }
             return;
         }
-        let whole = take_whole(&mut self.scroll_debt, rows);
-        if whole != 0 {
-            // Wheel up is positive; up in history is negative rows.
-            self.scroll_to(ScrollTo::By { rows: -whole }, cx);
+        if rows == 0.0 {
+            return;
+        }
+        // Wheel up is positive; up in history is negative rows.
+        let (_, ask) = self.scroller.by(&self.replica, -f64::from(rows));
+        self.ask(ask, cx);
+        cx.notify();
+        // Neither a wheel nor every platform's trackpad says when it has
+        // stopped, momentum included; a pause long enough to be one does.
+        self.settle = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLE).await;
+            let _ = this.update(cx, |view, cx| {
+                let (_, ask) = view.scroller.settle(&view.replica);
+                view.ask(ask, cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    fn ask(&self, ask: Option<ScrollTo>, cx: &App) {
+        if let (Some(to), Some(client)) = (ask, self.client(cx).filter(|_| self.connected)) {
+            client.send(Call::Scroll { session: self.session, to });
         }
     }
 
+    /// A move of the viewport on purpose — a page, the ends, the scrollbar
+    /// — is the daemon's to make, and the picture follows it.
     fn scroll_to(&mut self, to: ScrollTo, cx: &mut Context<Self>) {
+        self.scroller.release();
+        self.settle = None;
         if let Some(client) = self.client(cx).filter(|_| self.connected) {
             client.send(Call::Scroll { session: self.session, to });
         }
@@ -840,6 +883,7 @@ impl TerminalView {
             return;
         }
         let revision = search.revision;
+        self.scroller.release();
         let call = Call::Search {
             session: self.session,
             incarnation: self.info.incarnation,
@@ -906,21 +950,32 @@ impl TerminalView {
 
     fn snapshot(&mut self, window: &Window, cx: &App) -> Snapshot {
         let matches = self.visible_matches(cx);
+        self.at = self.scroller.view(&self.replica);
+        let at = self.at;
         let screen = &self.replica.screen;
         let theme = cx.theme();
         let cursor = match screen.cursor {
-            Cursor::Shown { at, shape, .. } if self.running() && screen.scrollback.at_bottom() => {
+            Cursor::Shown { at: cell, shape, .. } if self.running() && screen.scrollback.at_bottom() => {
+                // In rows of the picture, which starts at `at.top`.
+                let row = (screen.scrollback.offset + cell.row as u64).checked_sub(at.top);
                 // The program's DECSCUSR wins; without one, the setting (T13).
-                Some((at, shape.unwrap_or(self.look.cursor)))
+                row.map(|row| (Cell { col: cell.col, row: row as u16 }, shape.unwrap_or(self.look.cursor)))
             }
             _ => None,
         };
+        // One row more than the screen: the picture shifted by a fraction
+        // shows part of the next one at the bottom.
+        let empty: Line = Arc::from([]);
+        let rows = (0..=screen.rows.len() as u64)
+            .map(|i| self.replica.line_at(at.top + i).cloned().unwrap_or_else(|| empty.clone()))
+            .collect();
         Snapshot {
-            rows: screen.rows.clone(),
+            rows,
+            shift: at.fraction,
             cursor,
             fg: screen.fg,
             bg: screen.bg,
-            offset: screen.scrollback.offset,
+            offset: at.top,
             cols: screen.cols,
             grid: self.grid,
             fitted: self.attached || self.attaching,

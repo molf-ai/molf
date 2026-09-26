@@ -226,7 +226,8 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
         cols: Some(80),
         rows_total: Some(24),
         full: true,
-        scroll: 0,
+        scroll: -2,
+        around: vec![Around(75, std::sync::Arc::from(vec![Span::plain("above")]))],
         rows: vec![Row(
             0,
             std::sync::Arc::from(vec![

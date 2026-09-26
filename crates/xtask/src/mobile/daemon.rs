@@ -79,10 +79,10 @@ impl Daemon {
     }
 
     fn write_config(&self) -> Result<(), String> {
-        self.write_config_with("")
+        self.write_config_with("", false)
     }
 
-    fn write_config_with(&self, extra_keys: &str) -> Result<(), String> {
+    fn write_config_with(&self, extra_keys: &str, voice: bool) -> Result<(), String> {
         std::fs::create_dir_all(&self.dirs.config).map_err(|e| e.to_string())?;
         let mobile = if extra_keys.is_empty() {
             String::new()
@@ -92,7 +92,7 @@ impl Daemon {
         std::fs::write(
             self.dirs.daemon_file(),
             format!(
-                r#"{{ "tray": false, "remote": {{ "enabled": true, "listen": ["127.0.0.1:{}"] }}{mobile} }}"#,
+                r#"{{ "tray": false, "remote": {{ "enabled": true, "listen": ["127.0.0.1:{}"] }}, "voice": {{ "enabled": {voice} }}{mobile} }}"#,
                 self.port
             ),
         )
@@ -102,7 +102,12 @@ impl Daemon {
     /// `mobile.extra_keys` in daemon.json, rewritten live; empty puts the
     /// default back.
     pub fn set_extra_keys(&self, rows: &str) -> Result<(), String> {
-        self.write_config_with(rows)
+        self.write_config_with(rows, false)
+    }
+
+    /// `voice.enabled` in daemon.json, rewritten live (V8).
+    pub fn set_voice(&self, enabled: bool) -> Result<(), String> {
+        self.write_config_with("", enabled)
     }
 
     fn spawn(&self) -> Result<(), String> {
@@ -261,8 +266,15 @@ impl Desk {
 
     /// The window's showing at 80×24 (MB3).
     pub fn attach(&self, session: &SessionInfo) -> Result<(), String> {
-        self.call(Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false })
-            .map(drop)
+        self.call(Call::Attach {
+            session: session.id,
+            cols: 80,
+            rows: 24,
+            interval_ms: None,
+            observer: false,
+            overscan: 0,
+        })
+        .map(drop)
     }
 
     pub fn sessions(&self) -> Result<Vec<SessionInfo>, String> {

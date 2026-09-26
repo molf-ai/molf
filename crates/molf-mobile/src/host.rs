@@ -20,10 +20,16 @@ use std::{
 };
 
 use molf_client::{Client, Event};
-use molf_proto::{Call, CallResult, Encoding, ExtraKey, ScreenReplica, SessionId, SessionInfo, Update};
+use molf_proto::{
+    AgentState, Attention, Call, CallResult, Encoding, ExtraKey, InputEvent, MouseButton, MouseInput, MouseKind,
+    ScreenReplica, Scroller, SessionId, SessionInfo, SessionList, Update, View, overscan,
+};
 use molf_tls::{Fingerprint, Identity};
 
-use crate::api::{HostState, Listener};
+use crate::{
+    api::Listener,
+    types::{AgentDot, HostState},
+};
 
 /// How long one address gets to answer: connect and both handshakes.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -31,90 +37,91 @@ const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// How long `SubscribeSessions` may take to be answered.
 const ANSWER: Duration = Duration::from_secs(10);
-/// The phone's pace: four frames a second (MB8).
-pub const INTERVAL_MS: u32 = 250;
+/// How long a ping on return may take before the connection is remade.
+const PING_WAIT: Duration = Duration::from_secs(3);
 
 /// One session the phone shows: the copy of its screen and the size the
 /// phone asked for.
 pub struct Showing {
     pub replica: ScreenReplica,
-    pub cols: u16,
-    pub rows: u16,
+    /// The picture under the finger, ahead of the daemon's viewport (T7).
+    scroller: Scroller,
+    /// Fractions of a row a swipe moved while the program had the mouse,
+    /// until they make a whole wheel press.
+    wheel_debt: f32,
+    cols: u16,
+    rows: u16,
     /// An `Attach` is out; a delta that arrives meanwhile is for the copy
     /// the answer replaces, and is dropped.
-    pub attaching: bool,
+    attaching: bool,
     /// `Detach` was sent for the background (MB7); the copy is kept for
     /// the return, which attaches again.
-    pub detached: bool,
+    detached: bool,
+}
+
+/// What a swipe comes to (`Showing::swipe`).
+enum Swipe {
+    /// Whole wheel presses for the program, negative for older.
+    Wheel(i32),
+    /// The picture moved; the daemon is asked for the row it reached.
+    Moved(View, Option<molf_proto::ScrollTo>),
+}
+
+impl Showing {
+    fn new(cols: u16, rows: u16) -> Self {
+        Self {
+            replica: ScreenReplica::default(),
+            scroller: Scroller::new(),
+            wheel_debt: 0.0,
+            cols,
+            rows,
+            attaching: false,
+            detached: false,
+        }
+    }
+
+    /// Where the picture is drawn from now.
+    pub fn view(&mut self) -> View {
+        self.scroller.view(&self.replica)
+    }
+
+    /// A swipe of `rows`, any fraction of one. While the program has the
+    /// mouse (D107) the history it is looking at is its own — the
+    /// alternate screen has none to scroll — so the swipe reaches it as
+    /// wheel presses, one a row, as the window's trackpad does. Otherwise
+    /// the picture moves ahead of the daemon's viewport over the rows the
+    /// phone holds around it (T7).
+    fn swipe(&mut self, rows: f32) -> Swipe {
+        if self.replica.screen.mouse {
+            self.wheel_debt += rows;
+            let whole = self.wheel_debt.trunc();
+            self.wheel_debt -= whole;
+            return Swipe::Wheel(whole as i32);
+        }
+        let (view, ask) = self.scroller.by(&self.replica, f64::from(rows));
+        Swipe::Moved(view, ask)
+    }
+
+    /// The finger is off: the picture rests on a whole row.
+    fn settle(&mut self) -> (View, Option<molf_proto::ScrollTo>) {
+        self.wheel_debt = 0.0;
+        self.scroller.settle(&self.replica)
+    }
 }
 
 /// What the interface reads of a host, under one lock.
 #[derive(Default)]
-pub struct HostModel {
-    pub state: HostState,
-    pub sessions: Vec<SessionInfo>,
-    pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+struct HostModel {
+    state: HostState,
+    sessions: SessionList,
+    extra_keys: Option<Vec<Vec<ExtraKey>>>,
+    /// Voice input on at the host (V8): off until the daemon says.
+    voice: bool,
     /// The daemon's `run`, for telling a restart from a hiccup (PR7).
-    pub run: Option<String>,
+    run: Option<String>,
     /// The live connection, while there is one: what input goes through.
-    pub client: Option<Arc<Client>>,
-    pub showings: HashMap<SessionId, Showing>,
-}
-
-impl HostModel {
-    pub fn incarnation(&self, session: SessionId) -> Option<u32> {
-        self.sessions.iter().find(|s| s.id == session).map(|s| s.incarnation)
-    }
-
-    fn apply(&mut self, update: Update) -> bool {
-        match update {
-            Update::SessionAdded { session } => {
-                if let Some(slot) = self.sessions.iter_mut().find(|s| s.id == session.id) {
-                    *slot = session;
-                } else {
-                    // At the end of its section: pinned first (D115).
-                    let at = if session.pinned {
-                        self.sessions.iter().take_while(|s| s.pinned).count()
-                    } else {
-                        self.sessions.len()
-                    };
-                    self.sessions.insert(at, session);
-                }
-                true
-            }
-            Update::SessionChanged { session } => {
-                let flipped = self.sessions.iter().any(|s| s.id == session.id && s.pinned != session.pinned);
-                match self.sessions.iter_mut().find(|s| s.id == session.id) {
-                    Some(slot) => *slot = session,
-                    None => self.sessions.push(session),
-                }
-                if flipped {
-                    let (mut pinned, rest): (Vec<_>, Vec<_>) = self.sessions.drain(..).partition(|s| s.pinned);
-                    pinned.extend(rest);
-                    self.sessions = pinned;
-                }
-                true
-            }
-            Update::SessionRemoved { session } => {
-                let before = self.sessions.len();
-                self.sessions.retain(|s| s.id != session);
-                self.showings.remove(&session);
-                before != self.sessions.len()
-            }
-            Update::SessionsReordered { order } => {
-                let mut ordered: Vec<SessionInfo> = Vec::with_capacity(self.sessions.len());
-                for id in order {
-                    if let Some(index) = self.sessions.iter().position(|s| s.id == id) {
-                        ordered.push(self.sessions.remove(index));
-                    }
-                }
-                ordered.append(&mut self.sessions);
-                self.sessions = ordered;
-                true
-            }
-            _ => false,
-        }
-    }
+    client: Option<Arc<Client>>,
+    showings: HashMap<SessionId, Showing>,
 }
 
 /// What reaches the host's thread: the connection's events, the answers
@@ -127,14 +134,16 @@ pub enum Msg {
     /// Drop this connection and make a new one now: the network changed,
     /// or a ping went unanswered (MB7).
     Reconnect,
-    /// Every showing attached again, whole: back from the background.
-    Reattach,
+    /// Back from the background: a connection still held is proved alive
+    /// by a ping, then every showing is attached again, whole; one that
+    /// does not answer is remade (MB7).
+    Return,
 }
 
 /// A host's connection thread and what it holds.
 pub struct HostLink {
-    pub model: Arc<Mutex<HostModel>>,
-    pub to_worker: Sender<Msg>,
+    model: Arc<Mutex<HostModel>>,
+    to_worker: Sender<Msg>,
     /// Which connection is current; grows with every one made.
     generation: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
@@ -201,15 +210,6 @@ impl HostLink {
         }
     }
 
-    /// Whether the connection answers, within `wait`. A half-open socket
-    /// on Android says it is open and is not (MB7, orca's issue 5049): the
-    /// answer is what proves it.
-    pub fn ping(&self, wait: Duration) -> bool {
-        let client = self.model.lock().unwrap().client.clone();
-        let Some(client) = client else { return false };
-        !matches!(client.call_blocking(Call::ConnectionStats, wait), CallResult::Error(_))
-    }
-
     pub fn order(&self, msg: Msg) {
         let _ = self.to_worker.send(msg);
     }
@@ -233,13 +233,7 @@ impl HostLink {
     pub fn attach(&self, session: SessionId, cols: u16, rows: u16) {
         let client = {
             let mut model = self.model.lock().unwrap();
-            let showing = model.showings.entry(session).or_insert_with(|| Showing {
-                replica: ScreenReplica::default(),
-                cols,
-                rows,
-                attaching: false,
-                detached: false,
-            });
+            let showing = model.showings.entry(session).or_insert_with(|| Showing::new(cols, rows));
             showing.cols = cols;
             showing.rows = rows;
             showing.attaching = true;
@@ -250,11 +244,159 @@ impl HostLink {
         let to_worker = self.to_worker.clone();
         let generation = self.generation.load(Ordering::Acquire);
         client.request_with(
-            Call::Attach { session, cols, rows, interval_ms: Some(INTERVAL_MS), observer: false },
+            Call::Attach {
+                session,
+                cols,
+                rows,
+                // The pace is the link's: each screen waits for the ack of the
+                // last (MB8, D144).
+                interval_ms: None,
+                observer: false,
+                overscan: overscan(rows),
+            },
             move |result| {
                 let _ = to_worker.send(Msg::Attached(generation, session, result));
             },
         );
+    }
+
+    /// The live connection, if there is one right now. Handed out for a call
+    /// that waits (spawn, dictation): the caller waits for the answer after
+    /// letting go of `links`, never under it.
+    pub fn client(&self) -> Option<Arc<Client>> {
+        self.model.lock().unwrap().client.clone()
+    }
+
+    /// A call whose answer nobody waits for; dropped without a connection.
+    pub fn send(&self, call: Call) {
+        if let Some(client) = self.client() {
+            client.send(call);
+        }
+    }
+
+    /// A call answered to `then`, on the connection's thread.
+    pub fn request(&self, call: Call, then: impl FnOnce(CallResult) + Send + 'static) {
+        if let Some(client) = self.client() {
+            client.request_with(call, then);
+        }
+    }
+
+    /// Input to the session's current process; nothing when the phone does
+    /// not know the session or has no connection (PR12).
+    pub fn input(&self, session: SessionId, event: InputEvent) {
+        let (client, incarnation) = {
+            let model = self.model.lock().unwrap();
+            (model.client.clone(), model.sessions.incarnation(session))
+        };
+        if let (Some(client), Some(incarnation)) = (client, incarnation) {
+            client.input(session, incarnation, event);
+        }
+    }
+
+    /// State, sessions, and how many agents wait unseen: a row of Computers.
+    pub fn summary(&self) -> (HostState, usize, usize) {
+        let model = self.model.lock().unwrap();
+        let waiting = model
+            .sessions
+            .all()
+            .iter()
+            .filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Waiting && !a.seen))
+            .count();
+        (model.state, model.sessions.len(), waiting)
+    }
+
+    pub fn sessions<T>(&self, read: impl FnOnce(&[SessionInfo]) -> T) -> T {
+        read(self.model.lock().unwrap().sessions.all())
+    }
+
+    pub fn incarnation(&self, session: SessionId) -> Option<u32> {
+        self.model.lock().unwrap().sessions.incarnation(session)
+    }
+
+    pub fn extra_keys(&self) -> Option<Vec<Vec<ExtraKey>>> {
+        self.model.lock().unwrap().extra_keys.clone()
+    }
+
+    pub fn voice(&self) -> bool {
+        self.model.lock().unwrap().voice
+    }
+
+    /// Reads a showing that has had its first screen; reading moves a
+    /// picture the daemon has since caught up with back to its viewport.
+    pub fn showing<T>(&self, session: SessionId, read: impl FnOnce(&mut Showing) -> T) -> Option<T> {
+        let mut model = self.model.lock().unwrap();
+        model.showings.get_mut(&session).filter(|s| s.replica.generation > 0).map(read)
+    }
+
+    /// Stops showing a session.
+    pub fn detach(&self, session: SessionId) {
+        self.model.lock().unwrap().showings.remove(&session);
+        self.send(Call::Detach { session });
+    }
+
+    /// The showing changed size — rotation, the keyboard, a pinch (MB7):
+    /// the pty takes the phone's size (MB3).
+    pub fn resize(&self, session: SessionId, cols: u16, rows: u16) {
+        {
+            let mut model = self.model.lock().unwrap();
+            let Some(showing) = model.showings.get_mut(&session) else { return };
+            if (showing.cols, showing.rows) == (cols, rows) {
+                return;
+            }
+            showing.cols = cols;
+            showing.rows = rows;
+            // The full screen that answers comes with the new rows around it.
+            showing.replica.overscan = overscan(rows);
+        }
+        self.send(Call::Resize { session, cols, rows, overscan: overscan(rows) });
+    }
+
+    /// A swipe over the showing, with the finger over the cell (`col`,
+    /// `row`). The answer is where the picture is now, or `None` when the
+    /// swipe went to the program as the wheel. The choice is made here,
+    /// where the copy of the screen says which it is, not on the phone,
+    /// which only drew it.
+    pub fn swipe(&self, session: SessionId, rows: f32, col: u16, row: u16) -> Option<View> {
+        let swipe = self.model.lock().unwrap().showings.get_mut(&session)?.swipe(rows);
+        match swipe {
+            Swipe::Moved(view, ask) => {
+                if let Some(to) = ask {
+                    self.send(Call::Scroll { session, to });
+                }
+                Some(view)
+            }
+            Swipe::Wheel(presses) => {
+                let button = if presses < 0 { MouseButton::WheelUp } else { MouseButton::WheelDown };
+                for _ in 0..presses.unsigned_abs() {
+                    // The engine wants pixels and the cell they are measured
+                    // in; a cell of one by one makes the finger's cell the
+                    // pixel.
+                    self.input(
+                        session,
+                        InputEvent::Mouse(MouseInput {
+                            kind: MouseKind::Press,
+                            button,
+                            mods: 0,
+                            x: col as f32 + 0.5,
+                            y: row as f32 + 0.5,
+                            cell_width: 1.0,
+                            cell_height: 1.0,
+                        }),
+                    );
+                }
+                None
+            }
+        }
+    }
+
+    /// The finger is off and no fling carries the picture: it comes to rest
+    /// on a whole row.
+    pub fn settle(&self, session: SessionId) -> Option<View> {
+        let (view, ask) = self.model.lock().unwrap().showings.get_mut(&session)?.settle();
+        if let Some(to) = ask {
+            self.send(Call::Scroll { session, to });
+        }
+        Some(view)
     }
 }
 
@@ -359,13 +501,13 @@ impl Worker {
         {
             let mut model = self.model.lock().unwrap();
             if model.run.as_deref() != Some(hello.run.as_str()) {
-                model.sessions.clear();
+                model.sessions.replace(Vec::new());
                 model.run = Some(hello.run.clone());
             }
         }
         match client.call_blocking(Call::SubscribeSessions, ANSWER) {
             CallResult::Sessions { sessions } => {
-                self.model.lock().unwrap().sessions = sessions;
+                self.model.lock().unwrap().sessions.replace(sessions);
             }
             other => {
                 tracing::warn!(?other, "no session list");
@@ -376,8 +518,8 @@ impl Worker {
             let mut model = self.model.lock().unwrap();
             model.client = Some(client.clone());
             // A showing of a session the daemon no longer has is over.
-            let known: Vec<SessionId> = model.sessions.iter().map(|s| s.id).collect();
-            model.showings.retain(|id, _| known.contains(id));
+            let HostModel { sessions, showings, .. } = &mut *model;
+            showings.retain(|id, _| sessions.contains(*id));
             model.showings.iter().map(|(id, s)| (*id, s.cols, s.rows)).collect()
         };
         self.set_state(HostState::Connected);
@@ -403,7 +545,15 @@ impl Worker {
                     self.set_state(HostState::Connecting);
                     return;
                 }
-                Ok(Msg::Reattach) => {
+                // A half-open socket on Android says it is open and is not
+                // (MB7, orca's issue 5049): the answer is what proves it.
+                Ok(Msg::Return) => {
+                    if matches!(client.call_blocking(Call::ConnectionStats, PING_WAIT), CallResult::Error(_)) {
+                        tracing::info!(host = %self.fingerprint.short(), "no answer on return, reconnecting");
+                        self.model.lock().unwrap().client = None;
+                        self.set_state(HostState::Connecting);
+                        return;
+                    }
                     let showings: Vec<(SessionId, u16, u16)> = {
                         let model = self.model.lock().unwrap();
                         model.showings.iter().filter(|(_, s)| s.detached).map(|(id, s)| (*id, s.cols, s.rows)).collect()
@@ -431,7 +581,16 @@ impl Worker {
         let to_worker = self.to_self.clone();
         let generation = self.generation.load(Ordering::Acquire);
         client.request_with(
-            Call::Attach { session, cols, rows, interval_ms: Some(INTERVAL_MS), observer: false },
+            Call::Attach {
+                session,
+                cols,
+                rows,
+                // The pace is the link's: each screen waits for the ack of the
+                // last (MB8, D144).
+                interval_ms: None,
+                observer: false,
+                overscan: overscan(rows),
+            },
             move |result| {
                 let _ = to_worker.send(Msg::Attached(generation, session, result));
             },
@@ -462,6 +621,10 @@ impl Worker {
                 self.model.lock().unwrap().extra_keys = Some(extra_keys);
                 self.listener.settings_changed(self.host());
             }
+            Update::Voice { enabled } => {
+                self.model.lock().unwrap().voice = enabled;
+                self.listener.settings_changed(self.host());
+            }
             Update::InputRejected { session, error, .. } => {
                 tracing::warn!(session = session.0, "input rejected: {error}");
                 self.listener.notice(self.host(), crate::api::code_name(&error));
@@ -469,25 +632,38 @@ impl Worker {
             Update::Meta(_) | Update::Problems { .. } | Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
             Update::ShuttingDown | Update::OpenWindow { .. } => {}
             other => {
-                // What the agent wants of the person, before the list is
-                // rewritten: a transition into waiting or done, unseen, is
-                // news; the same state again is not (MB9, S11).
+                // What the agent wants of the person, read before the list
+                // is rewritten (MB9, S11): news is posted, a request that is
+                // over is taken back.
                 let attention = match &other {
                     Update::SessionChanged { session } | Update::SessionAdded { session } => {
                         let model = self.model.lock().unwrap();
-                        let before = model.sessions.iter().find(|s| s.id == session.id).and_then(|s| s.agent.clone());
-                        attention_of(before.as_ref(), session.agent.as_ref())
-                            .map(|kind| (session.id, session.name.clone(), kind))
+                        let before = model.sessions.get(session.id);
+                        match Attention::new_in(before, session) {
+                            Some(news) => Some((session.id, session.name.clone(), Some(news))),
+                            None => (Attention::of(before.and_then(|s| s.agent.as_ref())).is_some()
+                                && Attention::of(session.agent.as_ref()).is_none())
+                            .then(|| (session.id, session.name.clone(), None)),
+                        }
                     }
                     _ => None,
                 };
-                let changed = self.model.lock().unwrap().apply(other);
+                let changed = {
+                    let mut model = self.model.lock().unwrap();
+                    if let Update::SessionRemoved { session } = &other {
+                        model.showings.remove(session);
+                    }
+                    model.sessions.apply(&other)
+                };
                 if changed {
                     self.listener.sessions_changed(self.host());
                 }
-                if let Some((session, name, kind)) = attention {
-                    match kind {
-                        Some(state) => self.listener.attention(self.host(), session.0, name, state),
+                if let Some((session, name, news)) = attention {
+                    match news {
+                        Some(Attention::Waiting) => {
+                            self.listener.attention(self.host(), session.0, name, AgentDot::Waiting)
+                        }
+                        Some(Attention::Done) => self.listener.attention(self.host(), session.0, name, AgentDot::Done),
                         None => self.listener.attention_gone(self.host(), session.0),
                     }
                 }
@@ -503,7 +679,7 @@ impl Worker {
             showing.attaching = false;
             match result {
                 CallResult::Screen { screen } => {
-                    showing.replica = ScreenReplica::default();
+                    showing.replica = ScreenReplica { overscan: overscan(showing.rows), ..ScreenReplica::default() };
                     let _ = showing.replica.apply(&screen);
                 }
                 other => {
@@ -552,27 +728,4 @@ pub fn connect_first(
         }
     }
     Err(last_error)
-}
-
-/// `Some(Some(state))` when the agent now waits or has finished unseen and
-/// did not a moment ago; `Some(None)` when that was so and no longer is
-/// — the note is taken back (S11); `None` when nothing of the kind moved.
-fn attention_of(
-    before: Option<&molf_proto::AgentInfo>,
-    now: Option<&molf_proto::AgentInfo>,
-) -> Option<Option<crate::api::AgentDot>> {
-    use molf_proto::AgentState;
-    let wants = |agent: Option<&molf_proto::AgentInfo>| {
-        agent.filter(|a| !a.seen).and_then(|a| match a.state {
-            AgentState::Waiting => Some(crate::api::AgentDot::Waiting),
-            AgentState::Done => Some(crate::api::AgentDot::Done),
-            _ => None,
-        })
-    };
-    match (wants(before), wants(now)) {
-        (b, n) if b == n => None,
-        (_, Some(state)) => Some(Some(state)),
-        (Some(_), None) => Some(None),
-        _ => None,
-    }
 }

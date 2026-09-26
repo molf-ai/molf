@@ -5,27 +5,19 @@
 //!
 //! No GPUI here, on purpose: every rule of the table is a plain function of
 //! what came from the daemon and what the person did, and is tested as one.
-//! It lives in the window crate because the window is its only reader.
+//! The list itself is `molf_proto::SessionList`, the same one the phone
+//! keeps; what sits beside it here is the window's alone.
 
 use std::collections::{HashMap, HashSet};
 
-use molf_proto::{AgentState, SessionId, SessionInfo};
+pub use molf_proto::Attention;
+use molf_proto::{SessionId, SessionInfo, SessionList};
 use molf_settings::gui::Notify;
-
-/// A change of an agent that is worth a system notification (S11).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Attention {
-    Waiting,
-    Done,
-}
 
 #[derive(Default)]
 pub struct SessionTable {
-    /// In the list's order, as the daemon says it.
-    sessions: Vec<SessionInfo>,
-    /// Where each session is in `sessions`: every tab and row of every frame
-    /// looks a session up, and the list changes far less often than that.
-    index: HashMap<SessionId, usize>,
+    /// The daemon's list, in its order: the same copy the phone keeps.
+    list: SessionList,
     /// Newest first: the order of the switcher.
     recent: Vec<SessionId>,
     /// A bell rang while the session's tab was not looked at.
@@ -37,34 +29,29 @@ pub struct SessionTable {
 
 impl SessionTable {
     pub fn get(&self, id: SessionId) -> Option<&SessionInfo> {
-        self.index.get(&id).map(|at| &self.sessions[*at])
+        self.list.get(id)
     }
 
     pub fn contains(&self, id: SessionId) -> bool {
-        self.get(id).is_some()
+        self.list.contains(id)
     }
 
     /// In the list's order.
     pub fn all(&self) -> &[SessionInfo] {
-        &self.sessions
+        self.list.all()
     }
 
     pub fn position(&self, id: SessionId) -> Option<usize> {
-        self.index.get(&id).copied()
-    }
-
-    fn reindex(&mut self) {
-        self.index = self.sessions.iter().enumerate().map(|(at, s)| (s.id, at)).collect();
+        self.list.position(id)
     }
 
     /// A new picture from the daemon (a snapshot after connecting): what the
     /// window kept for sessions that are gone goes with them.
     pub fn replace(&mut self, sessions: Vec<SessionInfo>) {
-        self.sessions = sessions;
-        self.reindex();
-        let alive: HashSet<SessionId> = self.sessions.iter().map(|s| s.id).collect();
-        self.recent.retain(|id| alive.contains(id));
-        self.bells.retain(|id| alive.contains(id));
+        self.list.replace(sessions);
+        let list = &self.list;
+        self.recent.retain(|id| list.contains(*id));
+        self.bells.retain(|id| list.contains(*id));
         // A request made over the old connection may never be answered.
         self.seen_asked.clear();
     }
@@ -85,13 +72,7 @@ impl SessionTable {
         if answered {
             self.seen_asked.remove(&session.id);
         }
-        match self.position(session.id) {
-            Some(at) => self.sessions[at] = session,
-            None => {
-                self.index.insert(session.id, self.sessions.len());
-                self.sessions.push(session);
-            }
-        }
+        self.list.upsert(session);
         attention
     }
 
@@ -99,48 +80,29 @@ impl SessionTable {
         self.recent.retain(|s| *s != id);
         self.bells.remove(&id);
         self.seen_asked.remove(&id);
-        let Some(at) = self.position(id) else { return false };
-        self.sessions.remove(at);
-        self.reindex();
-        true
+        self.list.remove(id)
     }
 
     /// The terminal's title, kept for the tooltip and the switcher; never a
     /// name (S4).
     pub fn set_title(&mut self, id: SessionId, title: &str) {
-        if let Some(at) = self.position(id) {
-            self.sessions[at].title = title.to_string();
-        }
+        self.list.set_title(id, title);
     }
 
-    /// The row moved to `index` by the person, into the section `pinned`
-    /// names: shown at once, before the daemon confirms it. Pinned rows come
-    /// first whatever the index says, as at the daemon (D115). `false` when
-    /// there is no such session.
+    /// The row moved by the person, shown before the daemon confirms it
+    /// (`SessionList::move_to`).
     pub fn move_to(&mut self, id: SessionId, index: usize, pinned: bool) -> bool {
-        let Some(from) = self.position(id) else { return false };
-        let mut row = self.sessions.remove(from);
-        row.pinned = pinned;
-        self.sessions.insert(index.min(self.sessions.len()), row);
-        // Stable: within each section the order stays the person's.
-        self.sessions.sort_by_key(|s| !s.pinned);
-        self.reindex();
-        true
+        self.list.move_to(id, index, pinned)
     }
 
     /// How many rows the pinned section holds: they are the first ones.
     pub fn pinned_count(&self) -> usize {
-        self.sessions.iter().take_while(|s| s.pinned).count()
+        self.list.pinned_count()
     }
 
-    /// The daemon's order (S3). A session it does not name keeps its place
-    /// after the named ones.
+    /// The daemon's order (S3).
     pub fn reorder(&mut self, order: &[SessionId]) {
-        let rank: HashMap<SessionId, usize> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-        // Stable: sessions the order does not name keep theirs among
-        // themselves.
-        self.sessions.sort_by_key(|s| rank.get(&s.id).copied().unwrap_or(usize::MAX));
-        self.reindex();
+        self.list.reorder(order);
     }
 
     /// Looked at now: first in the switcher.
@@ -157,7 +119,7 @@ impl SessionTable {
     /// looked at after them, in the list's order.
     pub fn by_recency(&self) -> Vec<&SessionInfo> {
         let rank: HashMap<SessionId, usize> = self.recent.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-        let mut sessions: Vec<&SessionInfo> = self.sessions.iter().collect();
+        let mut sessions: Vec<&SessionInfo> = self.all().iter().collect();
         sessions.sort_by_key(|s| rank.get(&s.id).copied().unwrap_or(usize::MAX));
         sessions
     }
@@ -186,29 +148,22 @@ impl SessionTable {
 
     /// Sessions whose agent has something the person has not seen.
     pub fn unseen(&self) -> impl Iterator<Item = SessionId> + '_ {
-        self.sessions.iter().filter(|s| s.agent.as_ref().is_some_and(|a| !a.seen)).map(|s| s.id)
+        self.all().iter().filter(|s| s.agent.as_ref().is_some_and(|a| !a.seen)).map(|s| s.id)
     }
 }
 
 /// One notification per transition into "waiting" or "finished" (S11), as far
-/// as the person asked for them. A repeated hook that changes nothing is not a
-/// new request, and what the person has seen already asks nothing.
+/// as the person asked for them.
 pub fn attention(before: Option<&SessionInfo>, now: &SessionInfo, wanted: Notify) -> Option<Attention> {
-    let agent = now.agent.as_ref()?;
-    let was = before.and_then(|s| s.agent.as_ref()).map(|a| (a.state, &a.what));
-    if was == Some((agent.state, &agent.what)) || agent.seen {
-        return None;
-    }
-    match (agent.state, wanted) {
-        (AgentState::Waiting, Notify::Waiting | Notify::Done) => Some(Attention::Waiting),
-        (AgentState::Done, Notify::Done) => Some(Attention::Done),
-        _ => None,
-    }
+    Attention::new_in(before, now).filter(|attention| match attention {
+        Attention::Waiting => matches!(wanted, Notify::Waiting | Notify::Done),
+        Attention::Done => matches!(wanted, Notify::Done),
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use molf_proto::{AgentInfo, WirePath};
+    use molf_proto::{AgentInfo, AgentState, WirePath};
 
     use super::*;
 
@@ -237,45 +192,6 @@ mod tests {
         let mut table = SessionTable::default();
         table.replace(ids.iter().map(|id| info(*id)).collect());
         table
-    }
-
-    fn ids(sessions: &[SessionInfo]) -> Vec<u64> {
-        sessions.iter().map(|s| s.id.0).collect()
-    }
-
-    #[test]
-    fn the_daemons_order_puts_unnamed_sessions_last_in_their_own_order() {
-        let mut table = table(&[1, 2, 3, 4]);
-        table.reorder(&[SessionId(3), SessionId(1)]);
-        assert_eq!(ids(table.all()), vec![3, 1, 2, 4]);
-    }
-
-    #[test]
-    fn a_row_moves_at_once_and_a_vanished_one_does_not() {
-        let mut table = table(&[1, 2, 3]);
-        assert!(table.move_to(SessionId(3), 0, false));
-        assert_eq!(ids(table.all()), vec![3, 1, 2]);
-        assert!(table.move_to(SessionId(3), 99, false), "past the end is the end");
-        assert_eq!(ids(table.all()), vec![1, 2, 3]);
-        assert!(!table.move_to(SessionId(7), 0, false));
-        assert_eq!(table.get(SessionId(3)).map(|s| s.id), Some(SessionId(3)), "found where it went");
-        assert!(table.remove(SessionId(1)));
-        assert_eq!(table.position(SessionId(3)), Some(1));
-    }
-
-    /// D115: a pinned row stays above the others wherever it is dropped, and
-    /// an unpinned one below them.
-    #[test]
-    fn pinned_rows_lead_the_table() {
-        let mut table = table(&[1, 2, 3]);
-        assert!(table.move_to(SessionId(3), 2, true));
-        assert_eq!(ids(table.all()), vec![3, 1, 2]);
-        assert_eq!(table.pinned_count(), 1);
-        assert!(table.move_to(SessionId(2), 0, false), "asked above the pinned row");
-        assert_eq!(ids(table.all()), vec![3, 2, 1]);
-        assert!(table.move_to(SessionId(1), 99, true), "asked below the others");
-        assert_eq!(ids(table.all()), vec![3, 1, 2]);
-        assert_eq!(table.pinned_count(), 2);
     }
 
     #[test]

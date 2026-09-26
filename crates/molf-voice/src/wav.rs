@@ -1,10 +1,9 @@
 //! The container the service is sent: a WAV around the recorder's raw PCM.
 //!
-//! Raw PCM is what the recorder contract asks for (V3) rather than WAV,
-//! because a recorder writing WAV to a pipe cannot know the length for the
-//! header and writes a placeholder — arecord writes 0x7fffffff — which some
-//! decoders take at its word. Written here, after the recording, the header
-//! is right.
+//! The recorder keeps raw PCM and the header is written here, after the
+//! recording, because only then is the length known: a WAV written while
+//! recording needs a placeholder length — arecord writes 0x7fffffff — which
+//! some decoders take at its word.
 
 use crate::SAMPLE_RATE;
 

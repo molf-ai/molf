@@ -50,6 +50,8 @@ pub fn folder_name(path: &Path) -> String {
 pub struct Watcher {
     pub client: u64,
     pub waker: Weak<Waker>,
+    /// Rows this client wants around the viewport (`Attach::overscan`).
+    pub overscan: u16,
 }
 
 /// The picture a session last published, and what it is: which screen of the
@@ -196,8 +198,7 @@ impl Entry {
         else {
             return;
         };
-        let (frame, bar, revision) = session.frame_snapshot();
-        let mut screen = crate::convert::to_screen(frame, bar, revision);
+        let mut screen = crate::convert::to_screen(session.frame_snapshot(self.overscan()));
         {
             let mut published = self.published.lock().unwrap();
             screen.share_rows_with(&published.screen);
@@ -205,6 +206,11 @@ impl Entry {
         }
         *last = Some(Instant::now());
         self.wake_watchers();
+    }
+
+    /// Rendered for the client that wants the most; each is sent its share.
+    fn overscan(&self) -> u16 {
+        self.watchers.lock().unwrap().iter().map(|w| w.overscan).max().unwrap_or(0)
     }
 
     fn has_watchers(&self) -> bool {
@@ -226,6 +232,13 @@ impl Entry {
         let mut watchers = self.watchers.lock().unwrap();
         watchers.retain(|w| w.client != watcher.client && w.waker.strong_count() > 0);
         watchers.push(watcher);
+    }
+
+    /// The rows a watcher wants around the viewport changed with its size.
+    pub fn set_overscan(&self, client: u64, overscan: u16) {
+        if let Some(watcher) = self.watchers.lock().unwrap().iter_mut().find(|w| w.client == client) {
+            watcher.overscan = overscan;
+        }
     }
 
     pub fn remove_watcher(&self, client: u64) {

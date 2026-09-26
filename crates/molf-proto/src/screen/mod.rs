@@ -27,12 +27,14 @@ use crate::session::SessionId;
 pub mod grid;
 pub mod links;
 mod replica;
+mod scroller;
 pub mod search;
 pub mod selection;
 mod span;
 mod tracker;
 
 pub use replica::{Changes, Gap, ScreenReplica};
+pub use scroller::{Scroller, View, overscan};
 pub use span::{Cells, Span, attrs};
 pub use tracker::ScreenTracker;
 
@@ -61,6 +63,11 @@ pub struct Pos {
 /// One changed row: its index in the viewport, and what it now contains.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row(pub u16, pub Line);
+
+/// A row beyond the viewport, by absolute row (the row space of the
+/// scrollbar), for a client that asked for overscan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Around(pub u64, pub Line);
 
 /// The shape a program asked for with DECSCUSR (T13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -172,6 +179,13 @@ pub struct Screen {
     /// attached after the switch once never heard of it and scrolled a
     /// history the alternate screen does not have.
     pub mouse: bool,
+    /// Rows of history right above the viewport, oldest first, and right
+    /// below it when it is scrolled back: as many as the attached client
+    /// that wants the most asked for (`Attach::overscan`). Each client is
+    /// sent its own share of them by absolute row (`ScreenDelta::around`),
+    /// never these vectors as they are.
+    pub above: Vec<Line>,
+    pub below: Vec<Line>,
 }
 
 impl Screen {
@@ -184,6 +198,50 @@ impl Screen {
                 *row = old.clone();
             }
         }
+        // Rows around the viewport are matched by absolute row, since the
+        // two vectors start wherever each viewport stood.
+        if self.history_revision == previous.history_revision {
+            let old = previous.around_rows().collect::<std::collections::HashMap<u64, &Line>>();
+            let (above_first, below_first) = self.around_starts();
+            for (i, row) in self.above.iter_mut().enumerate() {
+                share(row, old.get(&(above_first + i as u64)));
+            }
+            for (i, row) in self.below.iter_mut().enumerate() {
+                share(row, old.get(&(below_first + i as u64)));
+            }
+        }
+    }
+
+    /// Absolute rows of `above[0]` and `below[0]`.
+    fn around_starts(&self) -> (u64, u64) {
+        let bar = self.scrollback;
+        (bar.offset.saturating_sub(self.above.len() as u64), bar.offset + self.rows.len() as u64)
+    }
+
+    /// Every row around the viewport, by absolute row.
+    pub fn around_rows(&self) -> impl Iterator<Item = (u64, &Line)> {
+        let (above_first, below_first) = self.around_starts();
+        let above = self.above.iter().enumerate().map(move |(i, row)| (above_first + i as u64, row));
+        let below = self.below.iter().enumerate().map(move |(i, row)| (below_first + i as u64, row));
+        above.chain(below)
+    }
+
+    /// The rows around the viewport a client with `overscan` holds: up to
+    /// that many on either side.
+    pub fn around_for(&self, overscan: u16) -> impl Iterator<Item = (u64, &Line)> {
+        let (above_first, below_first) = self.around_starts();
+        let from = self.scrollback.offset.saturating_sub(u64::from(overscan)).max(above_first);
+        let to = below_first + u64::from(overscan);
+        self.around_rows().filter(move |(row, _)| *row >= from && *row < to)
+    }
+}
+
+fn share(row: &mut Line, old: Option<&&Line>) {
+    if let Some(old) = old
+        && !Arc::ptr_eq(row, old)
+        && row == *old
+    {
+        *row = (*old).clone();
     }
 }
 
@@ -213,18 +271,23 @@ pub struct ScreenDelta {
     pub rows_total: Option<u16>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub full: bool,
-    /// Rows the viewport moved up before these rows were applied.
+    /// Rows the picture moved up before these rows were applied; negative
+    /// is down, which is what reading back through history does.
     ///
     /// Without this a scrolling terminal sends its whole screen on every line
     /// it prints, because every row did in fact change — this was measured on
     /// the first run and it made a forty-line trickle cost more than the raw
     /// bytes would have. The client shifts what it holds and then applies the
     /// rows below, which is the same trick a terminal plays on its own display.
-    /// Only sent to a client that asked for `screen.scroll`.
     #[serde(default, skip_serializing_if = "is_zero")]
-    pub scroll: u16,
+    pub scroll: i16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<Row>,
+    /// Rows around the viewport this client does not hold yet, or holds
+    /// different. What it holds is the rows within its overscan of the
+    /// viewport; everything further off it forgets, as the daemon does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub around: Vec<Around>,
     /// Absent means the cursor did not change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
@@ -247,7 +310,7 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-fn is_zero(value: &u16) -> bool {
+fn is_zero(value: &i16) -> bool {
     *value == 0
 }
 
@@ -269,6 +332,8 @@ pub(crate) mod testing {
             scrollback: Default::default(),
             history_revision: 0,
             mouse: false,
+            above: Vec::new(),
+            below: Vec::new(),
         }
     }
 }

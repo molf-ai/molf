@@ -1,4 +1,4 @@
-//! The daemon on the network (plan/mobile.md, MB4, MB5; D122, D126): its
+//! The daemon on the network (spec/mobile.md, MB4, MB5; D122, D126): its
 //! own identity, the paired devices, the listeners on the named
 //! interfaces, and the pairing window.
 //!
@@ -9,7 +9,17 @@
 //! The key is made once, at the first enabling, and never replaced by the
 //! daemon itself: an unreadable key is a problem to show, not a reason for
 //! a new one, which would unpair every phone at once.
+//!
+//! Locks: `devices` and `state` are never held together. `state` may be
+//! held while the hub's registry is taken (telling the pairing's opener),
+//! never the other way round: the hub calls in here without its registry.
+//! The first key is made under `state`, so a handshake meanwhile waits in
+//! `admits` for that once.
+//!
+//! The connections themselves are `accept`'s up to the protocol, and the
+//! server's from there on.
 
+pub mod accept;
 pub mod devices;
 pub mod listen;
 
@@ -48,6 +58,14 @@ pub enum Peer {
     Guest(Fingerprint),
 }
 
+impl Peer {
+    pub fn fingerprint(self) -> Fingerprint {
+        match self {
+            Peer::Device(fingerprint) | Peer::Guest(fingerprint) => fingerprint,
+        }
+    }
+}
+
 struct Pairing {
     id: u64,
     secret: String,
@@ -80,6 +98,8 @@ struct State {
 }
 
 pub struct Remote {
+    /// Handshakes under way on every listener (`accept::HANDSHAKES`).
+    handshakes: Arc<std::sync::atomic::AtomicUsize>,
     hub: Weak<Hub>,
     dir: PathBuf,
     state: Mutex<State>,
@@ -92,6 +112,7 @@ impl Remote {
     pub fn new(hub: Weak<Hub>, dirs: &Dirs, addresses: Box<dyn AddressSource>) -> Self {
         let dir = dirs.state.join("remote");
         Self {
+            handshakes: Arc::default(),
             hub,
             devices: Mutex::new(Devices::load(&dir.join("devices.json"))),
             dir,
@@ -181,7 +202,9 @@ impl Remote {
                 to_close.extend(state.listeners.drain().map(|(_, l)| l));
                 state.listen_problems.clear();
                 state.identity_problem = None;
-                close_connections = !to_close.is_empty() || state.pairing.is_some();
+                // Every time, not only when a listener went now: a phone
+                // stays connected after its interface lost the address.
+                close_connections = true;
                 if let Some(pairing) = state.pairing.take() {
                     self.tell_opener(&pairing, PairingClosedReason::Expired);
                 }

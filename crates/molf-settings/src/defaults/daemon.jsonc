@@ -30,8 +30,11 @@
     "names_from_agent": true
   },
   "voice": {
+    // Off until you say so: without true, the window's dictation key
+    // (ctrl-q unless rebound) does nothing and the phone shows no microphone. Takes effect without a restart.
+    "enabled": false,
     // Which speech service turns a dictated recording into text. Only
-    // "gemini" so far. The microphone itself is the window's: settings.json.
+    // "gemini" so far. The microphone is the system's default input.
     "provider": "gemini",
     // "smart" drops fillers and self-corrections and formats numbers and
     // dates; "verbatim" keeps every word as it was said.

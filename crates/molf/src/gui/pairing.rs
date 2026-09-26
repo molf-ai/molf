@@ -148,7 +148,8 @@ impl PairingView {
 
 fn time_left(until: Instant) -> String {
     let left = until.saturating_duration_since(Instant::now()).as_secs();
-    format!("{}:{:02}", left / 60, left % 60)
+    let (minutes, seconds) = (left / 60, format!("{:02}", left % 60));
+    t!("pair-time-left", minutes = minutes, seconds = seconds)
 }
 
 impl Render for PairingView {
@@ -173,7 +174,6 @@ impl Render for PairingView {
             State::Opening => div().text_sm().child(t!("pair-opening")).into_any_element(),
             State::Open { link, addrs, until, .. } => {
                 let copied = link.clone();
-                let view = cx.entity();
                 h_flex()
                     .gap_6()
                     .items_start()
@@ -201,7 +201,6 @@ impl Render for PairingView {
                             .child(Button::new("pair-copy").label(t!("pair-copy-link")).small().on_click(
                                 move |_, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                                    let _ = &view;
                                     shell::later(cx, |shell, cx| shell.inform(t!("pair-link-copied"), cx));
                                 },
                             )),
@@ -297,13 +296,9 @@ impl Render for DevicesView {
             Some(devices) => devices
                 .iter()
                 .map(|device| {
-                    let seen = match device.last_seen {
-                        Some(at) => t!("devices-seen", at = crate::cli::civil(at)),
-                        None => t!("devices-never-seen"),
-                    };
                     let fingerprint = device.fingerprint.clone();
                     let view = cx.entity();
-                    let short: String = device.fingerprint.chars().take(8).collect();
+                    let short = crate::devices::short(&device.fingerprint);
                     h_flex()
                         .gap_3()
                         .items_center()
@@ -324,10 +319,7 @@ impl Render for DevicesView {
                                             div().text_xs().font_family(mono.clone()).text_color(muted).child(short),
                                         ),
                                 )
-                                .child(div().text_xs().text_color(muted).child(format!(
-                                    "{}, {seen}",
-                                    t!("devices-paired", at = crate::cli::civil(device.paired_at))
-                                ))),
+                                .child(div().text_xs().text_color(muted).child(crate::devices::dates(device))),
                         )
                         .child(
                             div().debug_selector(|| "device-revoke".into()).child(

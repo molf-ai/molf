@@ -39,7 +39,10 @@ use molf_proto::{SessionId, SessionInfo};
 
 use crate::{hub::Hub, launch::Launcher, settings::DaemonConfigFile};
 pub use crate::{
-    remote::listen::{AddressSource, LOOPBACK, SystemAddresses},
+    remote::{
+        accept::HANDSHAKES,
+        listen::{AddressSource, LOOPBACK, SystemAddresses},
+    },
     tray::StartTray,
 };
 
@@ -61,7 +64,7 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>) -> std::io::Result<()> {
     let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses));
     let hub = daemon.hub.clone();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
-    std::thread::Builder::new().name("accept".into()).spawn(move || server::serve(listener, hub))?;
+    std::thread::Builder::new().name("accept".into()).spawn(move || server::listen(listener, hub))?;
     let _ = leaving.recv();
     daemon.close();
     // The lock goes with the process; nothing after this needs it.
@@ -85,7 +88,7 @@ pub fn run_in_process_with(dirs: Dirs, addresses: Box<dyn AddressSource>) -> std
     let (daemon, leaving) = Daemon::assemble(dirs, None, addresses);
     let hub = daemon.hub.clone();
     let serving = hub.clone();
-    std::thread::spawn(move || server::serve(listener, serving));
+    std::thread::spawn(move || server::listen(listener, serving));
     let left = Arc::new(AtomicBool::new(false));
     let flag = left.clone();
     std::thread::spawn(move || {

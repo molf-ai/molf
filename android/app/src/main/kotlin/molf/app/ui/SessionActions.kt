@@ -35,7 +35,8 @@ import molf.app.R
 import molf.core.SessionRow
 
 /// The actions of a session (mockup 7): a card at the bottom over a scrim,
-/// with Rename, Pin or Unpin, Reset name and, apart, Stop. Drawn inside
+/// with Rename, Pin or Unpin, Reset name, Reorder — the list's reorder
+/// mode — and, apart, Stop. Drawn inside
 /// the screen rather than as a dialog window, so the screenshot layer
 /// sees it too.
 @Composable
@@ -45,6 +46,7 @@ fun SessionActionsSheet(
     onRename: () -> Unit,
     onPin: (Boolean) -> Unit,
     onResetName: () -> Unit,
+    onReorder: () -> Unit,
     onStop: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize().background(Color(0xB305070A)).clickable(onClick = onDismiss).testTag("actions")) {
@@ -66,6 +68,7 @@ fun SessionActionsSheet(
             Action(stringResource(R.string.rename), "action-rename", onRename)
             Action(stringResource(if (session.pinned) R.string.unpin else R.string.pin), "action-pin", onClick = { onPin(!session.pinned) })
             Action(stringResource(R.string.reset_name), "action-reset-name", onResetName)
+            Action(stringResource(R.string.reorder), "action-reorder", onReorder)
             Rule()
             Action(stringResource(R.string.stop), "action-stop", onStop, color = Ayu.red)
         }

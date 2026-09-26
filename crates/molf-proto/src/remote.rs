@@ -1,5 +1,5 @@
 //! What the phone and the pairing dialog exchange with the daemon beyond
-//! sessions (plan/mobile.md, MB4–MB6).
+//! sessions (spec/mobile.md, MB4–MB6).
 
 use serde::{Deserialize, Serialize};
 

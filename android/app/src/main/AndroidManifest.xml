@@ -10,7 +10,7 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <!-- No backup: the phone's key would otherwise travel to another phone,
-         which would be a second device without pairing (plan/mobile.md,
+         which would be a second device without pairing (spec/mobile.md,
          "Android"). -->
     <application
         android:name=".MolfApplication"

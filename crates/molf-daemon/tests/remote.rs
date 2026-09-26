@@ -1,4 +1,4 @@
-//! The daemon on the network (plan/mobile.md, MB4, MB5, MB6, MB11; D122,
+//! The daemon on the network (spec/mobile.md, MB4, MB5, MB6, MB11; D122,
 //! D126): pairing with its limits, who gets in and who is thrown out, the
 //! listeners on named interfaces, the phone's list of calls, and the size
 //! that follows whoever typed last (MB3). The phone here is `molf-client`

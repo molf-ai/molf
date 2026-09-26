@@ -42,7 +42,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/// Layer 2 (plan/mobile.md, "Проверки"): every screen of the mockup, drawn
+/// Layer 2 (spec/mobile.md, "Окружение и слои проверок"): every screen of the mockup, drawn
 /// on the JVM and compared with the reference image in `screenshots/`.
 /// The screens take their state as values, so no daemon is needed here.
 @RunWith(AndroidJUnit4::class)

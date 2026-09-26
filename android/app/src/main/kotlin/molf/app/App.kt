@@ -26,7 +26,7 @@ import molf.app.ui.TerminalScreen
 fun App(bridge: CoreBridge) {
     val state by bridge.state.collectAsStateWithLifecycle()
     // The agents' notifications need a permission from Android 13 on;
-    // asked once there is a host to hear from (plan/mobile.md, Android).
+    // asked once there is a host to hear from (spec/mobile.md, MB9).
     val askNotifications = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) {}
@@ -45,7 +45,7 @@ fun App(bridge: CoreBridge) {
         BackHandler(enabled = state.screen != Screen.Hosts) { bridge.back() }
         state.notice?.let { code -> Notice(code, onShown = bridge::noticeShown) }
         // Test tags reach uiautomator as resource ids: what the live layer
-        // taps by (plan/mobile.md, layer 3).
+        // taps by (spec/mobile.md, layer 3).
         androidx.compose.foundation.layout.Box(
             Modifier.fillMaxSize().safeDrawingPadding().semantics { testTagsAsResourceId = true },
         ) {

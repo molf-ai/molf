@@ -1,4 +1,4 @@
-//! `cargo xtask mobile-live`: the phone's layer 3 (plan/mobile.md,
+//! `cargo xtask mobile-live`: the phone's layer 3 (spec/mobile.md,
 //! "Проверки"). Builds the APK through Gradle — which builds the core with
 //! cargo-ndk and generates the bindings on the way — starts a headless
 //! emulator on its own directories under `target/`, installs the APK and

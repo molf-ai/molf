@@ -210,8 +210,8 @@ gpui-component со своей полосой сверху (D14/D19), по тр�
    терминалом в `/tmp`.
 
 Проверено (шаги 1, 3, 4; D115 — 2026-09-25; D123 — 2026-09-26). Спайк:
-`molf-layout` 28 тестов и 400 случайных последовательностей, `layout-spike`
-7 тестов `#[gpui::test]`, живой прогон под Xvfb с `xdotool` —
+тесты `molf-layout` со случайными последовательностями, `layout-spike`
+на `#[gpui::test]`, живой прогон под Xvfb с `xdotool` —
 [research/layout](../../research/layout/README.md). Слой 1:
 `a_strip_follows_the_order_it_is_given`. Слой 2
 (`crates/molf/src/gui/tests.rs`, окно на тестовой платформе с поставляемыми

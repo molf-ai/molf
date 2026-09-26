@@ -212,7 +212,7 @@ pub enum Call {
     },
     /// Stops the daemon and every session in it (DM5).
     Shutdown,
-    // ---- the phone (plan/mobile.md, MB4)
+    // ---- the phone (spec/mobile.md, MB4)
     /// Opens the pairing window for five minutes: the answer is the link
     /// the QR shows. A second one replaces the first, whose secret is then
     /// dead. Local clients only; refused with `remote_disabled` while the

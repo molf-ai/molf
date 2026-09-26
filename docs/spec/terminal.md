@@ -127,6 +127,7 @@ OSC 7 (cwd) и OSC 133 (границы приглашения). `terminal.shell_
 | `shell` | daemon.json | `null` — из `passwd` |
 | `scrollback` | daemon.json | `10000` |
 | `shell_integration` | daemon.json | `true` |
+| `option_as_alt` | daemon.json | `false` (только macOS, T4) |
 
 ## Приёмка
 
@@ -150,8 +151,8 @@ OSC 7 (cwd) и OSC 133 (границы приглашения). `terminal.shell_
 11. Тёмная → светлая → другая тёмная тема — фон, текст и 16 цветов сменились
     без остатков.
 
-Проверено (шаги 2 и 6; D107 — 2026-09-24). Слой 1: `molf-session` 27
-тестов, `ghostty-vt` 37 (настоящий pty, раскладка структур C API); окно,
+Проверено (шаги 2 и 6; D107 — 2026-09-24). Слой 1: `molf-session`
+и `ghostty-vt` (настоящий pty, раскладка структур C API); окно,
 подключившееся позже, знает режим мыши; дельта из одного режима. Вживую под
 Xvfb, шаг 2: `top`, `vim`, `seq 1 200000` и колесо, двойной клик +
 `ctrl-shift-c`/`ctrl-shift-v` (буфер и primary). Шаг 6, по номерам приёмки:
@@ -179,8 +180,8 @@ molf (8); `htop` получил клик, `shift`+drag выделил (9); зв�
 фон от стирания) читаются так же, как рендерер рисует экран, и в
 истории тоже; `molf-proto` — реплика держит строки вокруг вьюпорта при
 движении в обе стороны, шаг назад по истории стоит одной строки экрана и
-одной вокруг (`rows_around_the_viewport_follow_it_both_ways…`), шесть тестов
-`Scroller`; демон — `rows_around_the_viewport_come_with_it_and_scrolling_is_not_paced`.
+одной вокруг (`rows_around_the_viewport_follow_it_both_ways…`), тесты
+`Scroller`; демон — `rows_around_the_viewport_come_with_it`.
 Замер чтения: сто строк по 120 колонок — 0,2 мс (release,
 `measure_rows_at`), кадр экрана в 50 строк — 0,14 мс. Вживую трекпадом —
 не проверено.

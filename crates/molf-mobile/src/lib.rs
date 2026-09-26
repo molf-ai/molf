@@ -1,4 +1,4 @@
-//! The phone's core (plan/mobile.md).
+//! The phone's core (spec/mobile.md).
 //!
 //! Kotlin gets snapshots and events from here and never parses the
 //! protocol itself: the rules that are easy to get wrong — generation,

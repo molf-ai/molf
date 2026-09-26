@@ -7,7 +7,7 @@ plugins {
 
 // The Rust workspace this module lives in. The core is built from here on
 // every build, so the APK never carries a library older than the sources
-// (plan/mobile.md, "Стек").
+// (spec/mobile.md, "Стек").
 val workspace: File = rootDir.parentFile
 val cargoTarget: File = System.getenv("CARGO_TARGET_DIR")?.let { File(it) }?.let {
     if (it.isAbsolute) it else workspace.resolve(it)
@@ -103,7 +103,7 @@ android {
     }
 
     lint {
-        // The catalogue gate of the phone (plan/mobile.md, "Строки
+        // The catalogue gate of the phone (spec/mobile.md, "Строки
         // интерфейса"): a literal at the point of display, a string nothing
         // shows, a translation with no source — each is an error.
         error += listOf("HardcodedText", "UnusedResources", "MissingTranslation", "ExtraTranslation")

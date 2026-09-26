@@ -978,7 +978,7 @@ fn canonical(path: &Path) -> Option<PathBuf> {
 }
 
 /// `~` is the daemon's home: a phone cannot know it and asks for it by
-/// name (plan/mobile.md, MB-4). Anything else is taken as written (DM11).
+/// name (spec/mobile.md, MB-4). Anything else is taken as written (DM11).
 fn existing_dir(path: &Path) -> Result<PathBuf, CallError> {
     let home;
     let path = if path == Path::new("~") {

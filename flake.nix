@@ -93,7 +93,6 @@
           jdk21
           gradle                         # AGP wants a Gradle the wrapper would download; nixpkgs' serves instead
           cargo-ndk                      # the .so for arm64-v8a and x86_64
-          maestro                        # the live layer's scenarios (MB-2 on)
         ];
 
         # rust-toolchain.toml is the one pin: rustup reads it in the dev

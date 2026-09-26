@@ -1,4 +1,4 @@
-//! The daemon on the network (plan/mobile.md, MB4, MB5; D122, D126): its
+//! The daemon on the network (spec/mobile.md, MB4, MB5; D122, D126): its
 //! own identity, the paired devices, the listeners on the named
 //! interfaces, and the pairing window.
 //!

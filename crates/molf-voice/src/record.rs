@@ -130,7 +130,7 @@ fn rms(samples: &[i16]) -> f32 {
 }
 
 /// How long opening the stream may take. cpal's own default is to wait
-/// forever, and the open happens on the window's thread.
+/// forever, and the window waits for the open on a thread of its own.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A recording this long or longer that is nothing but zeros did not come

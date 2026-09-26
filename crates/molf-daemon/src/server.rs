@@ -228,7 +228,7 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>) {
     }
 }
 
-/// The phone's list (plan/mobile.md, "Что можно удалённому клиенту"):
+/// The phone's list (spec/mobile.md, "Что можно удалённому клиенту"):
 /// sessions and what is done in them, and dictation. Not the GUI seat, not
 /// the daemon's end, not the palette the window puts into the engine, not
 /// pairing and devices — those are the desk's.

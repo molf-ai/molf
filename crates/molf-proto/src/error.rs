@@ -51,7 +51,7 @@ pub enum RefusedReason {
     /// in the foreground; `details.program` names it.
     ProgramRunning,
     ShuttingDown,
-    /// A call that is not on the phone's list (plan/mobile.md, "Что можно
+    /// A call that is not on the phone's list (spec/mobile.md, "Что можно
     /// удалённому клиенту"), or one a remote client makes that only a local
     /// one may.
     Remote,

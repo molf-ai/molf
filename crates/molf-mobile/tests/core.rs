@@ -1,5 +1,5 @@
 //! The phone's core against a daemon in this process, over TCP+TLS (layer
-//! 1 of plan/mobile.md): pairing by link, the live list, rescanning,
+//! 1 of spec/mobile.md): pairing by link, the live list, rescanning,
 //! forgetting, and coming back after the daemon restarts.
 
 use std::{

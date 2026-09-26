@@ -192,7 +192,7 @@ class TerminalView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         val screen = screen
-        // "Default" is the phone's own colour (plan/mobile.md, "Цвета"):
+        // "Default" is the phone's own colour (spec/mobile.md, "Цвета"):
         // the daemon's defaults are whatever theme a window last set, or
         // none, and the phone never sends its own palette.
         val background = Color.rgb(0x0B, 0x0E, 0x14)

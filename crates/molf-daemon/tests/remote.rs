@@ -660,7 +660,9 @@ fn the_size_follows_whoever_typed_last() {
     desk.ok(Call::RegisterGui);
     let (live, result) = pair(&open_pairing(&desk), &phone(), "Pixel");
     assert!(matches!(result, CallResult::Ok));
-    let session = desk.spawn(daemon.dirs.state.parent().unwrap());
+    // A plain shell, not the login one: a prompt the needle below can find,
+    // whatever the owner's interactive config draws.
+    let session = desk.spawn_program(daemon.dirs.state.parent().unwrap(), Some("/bin/sh"), &[]);
     let mut window = desk.attach(session.id);
     assert!(desk.wait_for_text(session.id, &mut window, "$") || desk.wait_for_text(session.id, &mut window, "%"));
     let phone_screen = live.call(Call::Attach {

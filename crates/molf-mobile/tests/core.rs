@@ -463,7 +463,7 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
 
     // A program with the mouse (D107): the swipe is its wheel, pressed
     // once a row over the finger's cell, and the viewport stays put.
-    core.paste(host.clone(), session.id.0, "printf '\\033[?1000h\\033[?1006h'; cat -v".into());
+    core.paste(host.clone(), session.id.0, "printf '\\033[?1000h\\033[?1006h'; /bin/cat -v".into());
     core.key(host.clone(), session.id.0, "enter".into(), 0, None);
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.mouse)), "mouse mode not seen");
     core.scroll(host.clone(), session.id.0, -1.5, 3, 2);

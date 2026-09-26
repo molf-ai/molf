@@ -17,7 +17,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios
-        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/build"
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/build/$(PLATFORM_NAME)"
         OTHER_LDFLAGS: "-lmolf_mobile"
         SWIFT_INCLUDE_PATHS: "$(SRCROOT)/build/headers"
     info:

@@ -181,7 +181,7 @@ impl Remote {
                 state.identity_problem = None;
                 close_connections = !to_close.is_empty() || state.pairing.is_some();
                 if let Some(pairing) = state.pairing.take() {
-                    self.tell_opener(pairing.opener, PairingClosedReason::Expired);
+                    self.tell_opener(&pairing, PairingClosedReason::Expired);
                 }
             } else {
                 self.ensure_identity(&mut state);
@@ -360,7 +360,7 @@ impl Remote {
             return Err(CallError::refused(RefusedReason::NoAddress));
         }
         if let Some(previous) = state.pairing.take() {
-            self.tell_opener(previous.opener, PairingClosedReason::Expired);
+            self.tell_opener(&previous, PairingClosedReason::Expired);
         }
         let id = state.next_pairing;
         state.next_pairing += 1;
@@ -380,6 +380,7 @@ impl Remote {
         let link = PairingLink { addrs: addrs.clone(), fingerprint: identity.fingerprint, secret, name: name.clone() };
         tracing::info!("pairing window open for {PAIRING_LIFETIME:?}");
         Ok(CallResult::PairingOpened {
+            id,
             link: link.to_string(),
             addrs: addrs.iter().map(ToString::to_string).collect(),
             fingerprint: identity.fingerprint.to_string(),
@@ -394,7 +395,7 @@ impl Remote {
             let pairing = state.pairing.take().expect("checked");
             drop(state);
             tracing::info!("pairing window expired");
-            self.tell_opener(pairing.opener, PairingClosedReason::Expired);
+            self.tell_opener(&pairing, PairingClosedReason::Expired);
         }
     }
 
@@ -410,7 +411,7 @@ impl Remote {
         drop(state);
         if !molf_tls::secrets_match(&pairing.secret, secret) {
             tracing::warn!(fingerprint = %guest.short(), "pairing failed: wrong secret");
-            self.tell_opener(pairing.opener, PairingClosedReason::Failed);
+            self.tell_opener(&pairing, PairingClosedReason::Failed);
             return Err(CallError::refused(RefusedReason::PairingClosed));
         }
         let name = name.trim().to_string();
@@ -432,16 +433,16 @@ impl Remote {
             state.guests = state.guests.saturating_sub(1);
         }
         tracing::info!(name = %info.name, fingerprint = %guest.short(), "paired");
-        self.tell_opener(pairing.opener, PairingClosedReason::Paired);
+        self.tell_opener(&pairing, PairingClosedReason::Paired);
         if let Some(hub) = self.hub.upgrade() {
             hub.broadcast(Update::DevicePaired { device: info.clone() });
         }
         Ok(info)
     }
 
-    fn tell_opener(&self, opener: u64, reason: PairingClosedReason) {
+    fn tell_opener(&self, pairing: &Pairing, reason: PairingClosedReason) {
         if let Some(hub) = self.hub.upgrade() {
-            hub.send_to(opener, Update::PairingClosed { reason });
+            hub.send_to(pairing.opener, Update::PairingClosed { id: pairing.id, reason });
         }
     }
 

@@ -115,7 +115,7 @@ impl WindowView {
                 this.to_terminal = true;
                 this.refocus(window, cx);
             }
-            ShellEvent::FocusTerminal(_) | ShellEvent::PairingClosed(_) => {}
+            ShellEvent::FocusTerminal(_) | ShellEvent::PairingClosed { .. } => {}
         });
         let activation = cx.observe_window_activation(window, move |this, window, cx| {
             if window.is_window_active() {

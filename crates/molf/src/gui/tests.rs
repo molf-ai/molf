@@ -1331,6 +1331,7 @@ fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppCo
 
 fn pairing_opened() -> CallResult {
     CallResult::PairingOpened {
+        id: 7,
         link: format!("molf://pair?addr=192.168.1.20:7337&fp={}&secret={}&name=laptop", "ab".repeat(32), "cd".repeat(16)),
         addrs: vec!["192.168.1.20:7337".into()],
         fingerprint: "ab".repeat(32),
@@ -1376,6 +1377,7 @@ fn the_pairing_dialog_shows_the_code_and_hears_the_daemon(cx: &mut TestAppContex
 
     let events = daemon.0.events.borrow().clone().unwrap();
     let _ = events.unbounded_send(LinkEvent::Update(Update::PairingClosed {
+        id: 7,
         reason: molf_proto::PairingClosedReason::Paired,
     }));
     cx.run_until_parked();
@@ -1395,6 +1397,7 @@ fn a_failed_pairing_offers_a_new_code(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let events = daemon.0.events.borrow().clone().unwrap();
     let _ = events.unbounded_send(LinkEvent::Update(Update::PairingClosed {
+        id: 7,
         reason: molf_proto::PairingClosedReason::Failed,
     }));
     cx.run_until_parked();
@@ -1404,6 +1407,27 @@ fn a_failed_pairing_offers_a_new_code(cx: &mut TestAppContext) {
     let after = daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::OpenPairing)).count();
     assert_eq!(after, before + 1);
     assert!(has(cx, window, "pair-qr"), "no new code");
+}
+
+/// The daemon closes a replaced code with `Expired` right before it
+/// answers with the new one; the dialog keeps the code on screen unless the
+/// closing names it.
+#[gpui::test]
+fn the_pairing_dialog_ignores_the_closing_of_another_code(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.pairing.borrow_mut() = Some(pairing_opened());
+    let window = start_with(cx, 1, daemon.clone());
+    cx.dispatch_action(window, molf_keymap::actions::daemon::PairPhone);
+    cx.run_until_parked();
+    assert!(has(cx, window, "pair-qr"));
+    let events = daemon.0.events.borrow().clone().unwrap();
+    let _ = events.unbounded_send(LinkEvent::Update(Update::PairingClosed {
+        id: 6,
+        reason: molf_proto::PairingClosedReason::Expired,
+    }));
+    cx.run_until_parked();
+    assert!(has(cx, window, "pair-qr"), "the code on screen was taken for the replaced one");
+    assert!(!has(cx, window, "pair-closed"));
 }
 
 /// With the network off the dialog says so instead of a code.

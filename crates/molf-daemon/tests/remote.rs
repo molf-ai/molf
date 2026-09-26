@@ -81,11 +81,23 @@ fn open_pairing(desk: &Peer) -> PairingLink {
     }
 }
 
-fn pairing_closed(desk: &Peer) -> Option<PairingClosedReason> {
+/// Like `open_pairing`, with the number the daemon gave the pairing.
+fn open_pairing_numbered(desk: &Peer) -> (u64, PairingLink) {
+    match desk.call(Call::OpenPairing) {
+        CallResult::PairingOpened { id, link, .. } => (id, PairingLink::parse(&link).expect("a pairing link")),
+        other => panic!("OpenPairing: {other:?}"),
+    }
+}
+
+fn pairing_closed_numbered(desk: &Peer) -> Option<(u64, PairingClosedReason)> {
     desk.wait_for(|u| match u {
-        Update::PairingClosed { reason } => Some(*reason),
+        Update::PairingClosed { id, reason } => Some((*id, *reason)),
         _ => None,
     })
+}
+
+fn pairing_closed(desk: &Peer) -> Option<PairingClosedReason> {
+    pairing_closed_numbered(desk).map(|(_, reason)| reason)
 }
 
 fn pair(link: &PairingLink, identity: &Identity, name: &str) -> (Peer, CallResult) {
@@ -179,9 +191,12 @@ fn a_used_secret_an_expired_one_and_a_wrong_one_are_refused_and_nothing_is_writt
     drop(first);
 
     // Replaced: a second OpenPairing kills the first secret.
-    let first_link = open_pairing(&desk);
-    let second_link = open_pairing(&desk);
-    assert_eq!(pairing_closed(&desk), Some(PairingClosedReason::Expired));
+    let (first_id, first_link) = open_pairing_numbered(&desk);
+    let (second_id, second_link) = open_pairing_numbered(&desk);
+    // The closing names the replaced one: the opener is the same client and
+    // hears it right before the new code, so it must be able to tell.
+    assert_eq!(pairing_closed_numbered(&desk), Some((first_id, PairingClosedReason::Expired)));
+    assert_ne!(first_id, second_id);
     assert_ne!(first_link.secret, second_link.secret);
     let guest = connect_phone(second_link.addrs[0], &phone(), second_link.fingerprint).unwrap();
     let error = guest.error(Call::Pair { secret: first_link.secret.clone(), name: "Pixel".into() });

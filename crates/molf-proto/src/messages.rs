@@ -340,6 +340,9 @@ pub enum CallResult {
     /// The answer to `OpenPairing`: the link as the QR carries it, and its
     /// parts for a dialog that shows them apart (MB4).
     PairingOpened {
+        /// Which pairing this is: `PairingClosed` names it, so the opener
+        /// tells the closing of a code it has already replaced from its own.
+        id: u64,
         link: String,
         addrs: Vec<String>,
         fingerprint: String,
@@ -413,8 +416,12 @@ pub enum Update {
     DevicePaired {
         device: DeviceInfo,
     },
-    /// To whoever opened the pairing window: it is closed, and why.
+    /// To whoever opened the pairing window: which one is closed, and why.
+    /// A second `OpenPairing` closes the first with `Expired` moments before
+    /// it answers with the new code; without the `id` the opener cannot tell
+    /// the two apart, and the window took its fresh code for the expired one.
     PairingClosed {
+        id: u64,
         reason: PairingClosedReason,
     },
     /// To remote clients only, right after `Hello` and whenever

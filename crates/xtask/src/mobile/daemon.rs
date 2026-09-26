@@ -223,7 +223,7 @@ impl Desk {
         while Instant::now() < deadline {
             match self.events.recv_timeout(Duration::from_millis(200)) {
                 Ok(Event::Update(update)) => {
-                    if let Update::PairingClosed { reason } = *update {
+                    if let Update::PairingClosed { reason, .. } = *update {
                         return if reason == expected {
                             Ok(())
                         } else {

@@ -135,6 +135,7 @@ cmd-workspace-switch-session = Switch session
 cmd-workspace-new-window = New window
 cmd-workspace-quit = Quit
 cmd-workspace-quit-and-stop-sessions = Quit and stop all sessions
+cmd-workspace-clear-notifications = Clear all notifications
 
 cmd-sessions-select-next = Next session
 cmd-sessions-select-previous = Previous session

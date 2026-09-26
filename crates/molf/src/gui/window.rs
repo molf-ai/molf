@@ -397,6 +397,7 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &ws_actions::QuitAndStopSessions, _, cx| {
             this.act(cx, |shell, _, cx| shell.quit_and_stop(cx))
         }))
+        .on_action(cx.listener(Self::clear_notifications))
         .on_action(cx.listener(Self::cancel_drag))
     }
 
@@ -429,6 +430,13 @@ impl WindowView {
         if let Some(focus) = focus {
             window.focus(&focus, cx);
         }
+    }
+
+    /// The notification stack of this window gone (`workspace::ClearNotifications`):
+    /// problems stay until dismissed, and a stack that grows on its own needs a
+    /// way to go in one move.
+    fn clear_notifications(&mut self, _: &ws_actions::ClearNotifications, window: &mut Window, cx: &mut Context<Self>) {
+        window.clear_notifications(cx);
     }
 
     /// Released outside this window, which is what the root covers (W7):

@@ -292,6 +292,9 @@ commands! {
         /// Close the windows; the sessions live on in the daemon (W9).
         Quit () => "cmd-workspace-quit";
         QuitAndStopSessions () => "cmd-workspace-quit-and-stop-sessions";
+        /// Every notification of this window gone, whatever each was holding
+        /// on the screen for.
+        ClearNotifications () => "cmd-workspace-clear-notifications";
     }
 
     sessions {

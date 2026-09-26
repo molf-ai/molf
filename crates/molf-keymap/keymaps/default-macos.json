@@ -45,6 +45,8 @@
         "cmd-shift-p": "workspace::CommandPalette",
         // ⌘P finds a session, as it finds a file elsewhere.
         "cmd-p": "workspace::SwitchSession",
+        // ⌘K clears the notification stack, as Terminal.app clears the screen.
+        "cmd-k": "workspace::ClearNotifications",
         "cmd-b": "workspace::FocusSidebar",
         // Closes the windows; the sessions live on in the daemon.
         "cmd-q": "workspace::Quit"

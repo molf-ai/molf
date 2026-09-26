@@ -53,6 +53,8 @@
         // Where Ghostty and VS Code keep the palette.
         "ctrl-shift-p": "workspace::CommandPalette",
         "ctrl-shift-space": "workspace::SwitchSession",
+        // Clears the notification stack, as Terminal.app clears the screen.
+        "ctrl-shift-k": "workspace::ClearNotifications",
         "ctrl-shift-b": "workspace::FocusSidebar",
         // Closes the windows; the sessions live on in the daemon.
         "ctrl-shift-q": "workspace::Quit"

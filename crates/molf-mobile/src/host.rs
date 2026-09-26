@@ -21,8 +21,9 @@ use std::{
 
 use molf_client::{Client, Event};
 use molf_proto::{
-    AgentState, Attention, Call, CallResult, Encoding, ExtraKey, InputEvent, MouseButton, MouseInput, MouseKind,
-    ScreenReplica, Scroller, SessionId, SessionInfo, SessionList, Update, View, overscan,
+    AgentState, Attention, Call, CallResult, Encoding, ExtraKey, InputEvent, Line, MouseButton, MouseInput, MouseKind,
+    Pos, ScreenReplica, Scroller, SessionId, SessionInfo, SessionList, Update, View, overscan,
+    selection::{Granularity, Selection, Side},
 };
 use molf_tls::{Fingerprint, Identity};
 
@@ -57,6 +58,9 @@ pub struct Showing {
     /// `Detach` was sent for the background (MB7); the copy is kept for
     /// the return, which attaches again.
     detached: bool,
+    /// What the person selected (T5), by absolute row: it stays on its
+    /// text while the picture scrolls, and goes when that text changes.
+    pub selection: Option<Selection>,
 }
 
 /// What a swipe comes to (`Showing::swipe`).
@@ -77,6 +81,53 @@ impl Showing {
             rows,
             attaching: false,
             detached: false,
+            selection: None,
+        }
+    }
+
+    /// A long press: the word under the finger. Over a blank — past the
+    /// end of a line, between words — the one cell, so that a press
+    /// always shows something to take the handles from.
+    fn select_word(&mut self, at: Pos, side: Side) {
+        let cols = self.replica.screen.cols;
+        let row = self.replica.line_at(at.row).cloned();
+        let blank = row.as_deref().is_none_or(|row| {
+            let text = molf_proto::grid::RowText::new(row);
+            text.index_at_col(at.col).is_none_or(|index| text.first_char(index).is_whitespace())
+        });
+        self.selection = Some(if blank {
+            let mut cell = Selection::start(at, Side::Left, Granularity::Cell, row.as_deref(), cols);
+            cell.extend(at, Side::Right, row.as_deref(), cols);
+            cell
+        } else {
+            Selection::start(at, side, Granularity::Word, row.as_deref(), cols)
+        });
+    }
+
+    fn select_extend(&mut self, to: Pos, side: Side) {
+        let cols = self.replica.screen.cols;
+        let row = self.replica.line_at(to.row).cloned();
+        if let Some(selection) = self.selection.as_mut() {
+            selection.extend(to, side, row.as_deref(), cols);
+        }
+    }
+
+    /// The rows of the selection, when the phone holds every one of them:
+    /// the text without the daemon, for when it cannot be asked.
+    fn selected_here(&self) -> Option<String> {
+        let selection = self.selection.as_ref().filter(|s| !s.is_empty())?;
+        let (first, last) = selection.rows();
+        let rows: Vec<Line> = (first..=last).map(|row| self.replica.line_at(row).cloned()).collect::<Option<_>>()?;
+        Some(molf_proto::selection::text_from_screen(selection, &rows, first, self.replica.screen.cols))
+    }
+
+    /// After the copy changed: a selection whose rows were renumbered or
+    /// rewritten goes rather than copy other text than it shows (T6).
+    fn keep_selection(&mut self, revision: u64, touched: impl FnOnce(u64, u64) -> bool) {
+        let Some(selection) = &self.selection else { return };
+        let (first, last) = selection.rows();
+        if revision != self.replica.screen.history_revision || touched(first, last) {
+            self.selection = None;
         }
     }
 
@@ -389,6 +440,65 @@ impl HostLink {
         }
     }
 
+    /// A selection made, grown or cleared by `change`, answered with where
+    /// it now is: first and last cell, inclusive.
+    pub fn select(&self, session: SessionId, change: impl FnOnce(&mut Showing)) -> Option<(Pos, Pos)> {
+        self.showing(session, |showing| {
+            change(showing);
+            showing.selection.as_ref().filter(|s| !s.is_empty()).map(Selection::range)
+        })?
+    }
+
+    pub fn select_word(&self, session: SessionId, at: Pos, side: Side) -> Option<(Pos, Pos)> {
+        self.select(session, |showing| showing.select_word(at, side))
+    }
+
+    pub fn select_extend(&self, session: SessionId, to: Pos, side: Side) -> Option<(Pos, Pos)> {
+        self.select(session, |showing| showing.select_extend(to, side))
+    }
+
+    /// The selected text, read by the daemon: soft-wrapped rows come back
+    /// as the one line they are, and rows the phone never held are there
+    /// (T6). Blocks for the answer. Without a connection, the rows the phone
+    /// holds are read here; a history renumbered since the selection was
+    /// made is `Err` with the notice's code — nothing is copied rather than
+    /// other text.
+    pub fn selected_text(&self, session: SessionId) -> Result<String, String> {
+        let (client, incarnation, read) = {
+            let model = self.model.lock().unwrap();
+            let showing = model.showings.get(&session).ok_or("no_such_session")?;
+            let selection = showing.selection.as_ref().filter(|s| !s.is_empty()).ok_or("failed")?;
+            let (start, end) = selection.range();
+            let revision = showing.replica.screen.history_revision;
+            (model.client.clone(), model.sessions.incarnation(session), (start, end, revision, showing.selected_here()))
+        };
+        let (start, end, history_revision, here) = read;
+        let (Some(client), Some(incarnation)) = (client, incarnation) else {
+            return here.ok_or_else(|| "failed".into());
+        };
+        let call = Call::ReadSelection {
+            session,
+            incarnation,
+            history_revision,
+            start: (start.row, start.col),
+            end: (end.row, end.col),
+        };
+        match client.call_blocking(call, ANSWER) {
+            CallResult::Text { text } => Ok(text),
+            CallResult::Error(error) if error.code == molf_proto::ErrorCode::Stale => {
+                // The rows moved while the answer was on its way: the
+                // selection no longer covers what it showed.
+                self.select(session, |showing| showing.selection = None);
+                Err(crate::api::code_name(&error))
+            }
+            CallResult::Error(error) => {
+                tracing::warn!(session = session.0, "selection not read: {error}");
+                here.ok_or_else(|| crate::api::code_name(&error))
+            }
+            _ => here.ok_or_else(|| "failed".into()),
+        }
+    }
+
     /// The finger is off and no fling carries the picture: it comes to rest
     /// on a whole row.
     pub fn settle(&self, session: SessionId) -> Option<View> {
@@ -606,8 +716,12 @@ impl Worker {
                     if showing.attaching {
                         return;
                     }
+                    let revision = showing.replica.screen.history_revision;
                     match showing.replica.apply(&delta) {
-                        Ok(_) => Ok(()),
+                        Ok(changes) => {
+                            showing.keep_selection(revision, |first, last| changes.touches(first, last));
+                            Ok(())
+                        }
                         Err(_) => Err((showing.cols, showing.rows)),
                     }
                 };
@@ -679,8 +793,22 @@ impl Worker {
             showing.attaching = false;
             match result {
                 CallResult::Screen { screen } => {
-                    showing.replica = ScreenReplica { overscan: overscan(showing.rows), ..ScreenReplica::default() };
+                    let old = std::mem::replace(
+                        &mut showing.replica,
+                        ScreenReplica { overscan: overscan(showing.rows), ..ScreenReplica::default() },
+                    );
                     let _ = showing.replica.apply(&screen);
+                    // A full screen again — the return from the background,
+                    // a copy out of step — keeps a selection whose rows it
+                    // brought back as they were.
+                    let replica = &showing.replica;
+                    let touched =
+                        |first: u64, last: u64| (first..=last).any(|row| old.line_at(row) != replica.line_at(row));
+                    let differs = showing.selection.as_ref().is_some_and(|s| {
+                        let (first, last) = s.rows();
+                        touched(first, last)
+                    });
+                    showing.keep_selection(old.screen.history_revision, |_, _| differs);
                 }
                 other => {
                     tracing::warn!(session = session.0, ?other, "attach refused");

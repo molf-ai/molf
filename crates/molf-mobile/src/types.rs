@@ -59,6 +59,24 @@ pub struct ScreenSnapshot {
     pub scroll_len: u64,
     /// The program has a mouse mode on: swipes are the program's (D107).
     pub mouse: bool,
+    /// What the person selected, if anything (T5).
+    pub selection: Option<SelectionSnapshot>,
+}
+
+/// A selection by absolute rows: its first and last cell, inclusive, in
+/// reading order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SelectionSnapshot {
+    pub start_row: u64,
+    pub start_col: u16,
+    pub end_row: u64,
+    pub end_col: u16,
+}
+
+impl From<(molf_proto::Pos, molf_proto::Pos)> for SelectionSnapshot {
+    fn from((start, end): (molf_proto::Pos, molf_proto::Pos)) -> Self {
+        Self { start_row: start.row, start_col: start.col, end_row: end.row, end_col: end.col }
+    }
 }
 
 /// A key of the rows (MB6): its name as daemon.json writes it, what a
@@ -298,6 +316,7 @@ impl ScreenSnapshot {
             scroll_offset: screen.scrollback.offset,
             scroll_len: screen.scrollback.len,
             mouse: screen.mouse,
+            selection: showing.selection.as_ref().filter(|s| !s.is_empty()).map(|s| s.range().into()),
         }
     }
 }

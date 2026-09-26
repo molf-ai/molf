@@ -1,12 +1,21 @@
 //! A showing, as Kotlin sees it (MB-3): attaching a session, its copy of
 //! the screen, keys and text into it, and the picture under the finger.
 
-use molf_proto::{InputEvent, KeyAction, KeyInput, SessionId};
+use molf_proto::{InputEvent, KeyAction, KeyInput, Pos, SessionId, selection::Side};
 
 use crate::{
     api::Core,
-    types::{ExtraKeyInfo, ExtraKeyRow, ScreenSnapshot, ScrollPosition, engine_key},
+    types::{ExtraKeyInfo, ExtraKeyRow, ScreenSnapshot, ScrollPosition, SelectionSnapshot, engine_key},
 };
+
+/// A point under the finger as the core's selection takes it: `col` in
+/// cells, fractional, and which half of its cell it is over.
+fn point(col: f32, row: u64) -> (Pos, Side) {
+    let col = col.max(0.0);
+    let cell = col.floor();
+    let side = if col - cell >= 0.5 { Side::Right } else { Side::Left };
+    (Pos { row, col: cell.min(f32::from(u16::MAX)) as u16 }, side)
+}
 
 #[uniffi::export]
 impl Core {
@@ -75,6 +84,57 @@ impl Core {
     /// on a whole row.
     pub fn scroll_settle(&self, host: String, session: u64) -> Option<ScrollPosition> {
         self.with_link_value(&host, |link| link.settle(SessionId(session)))?.map(Into::into)
+    }
+
+    /// A long press at `col` cells from the left edge — fractional — on the
+    /// absolute row `row`: the word there, or the one blank cell (T5). The
+    /// answer is the selection now.
+    pub fn select_word(&self, host: String, session: u64, col: f32, row: u64) -> Option<SelectionSnapshot> {
+        let (at, side) = point(col, row);
+        self.with_link_value(&host, |link| link.select_word(SessionId(session), at, side))?.map(Into::into)
+    }
+
+    /// The finger that made the selection, or holds a handle, moved: the
+    /// moving end follows it — by words after a long press, by cells after
+    /// `select_hold`.
+    pub fn select_extend(&self, host: String, session: u64, col: f32, row: u64) -> Option<SelectionSnapshot> {
+        let (to, side) = point(col, row);
+        self.with_link_value(&host, |link| link.select_extend(SessionId(session), to, side))?.map(Into::into)
+    }
+
+    /// A handle is picked up: `end` is the later one in reading order. The
+    /// other end stays; this one moves by cells from now on.
+    pub fn select_hold(&self, host: String, session: u64, end: bool) -> Option<SelectionSnapshot> {
+        self.with_link_value(&host, |link| {
+            link.select(SessionId(session), |showing| {
+                if let Some(selection) = showing.selection.as_mut() {
+                    selection.hold(end);
+                }
+            })
+        })?
+        .map(Into::into)
+    }
+
+    pub fn select_clear(&self, host: String, session: u64) {
+        self.with_link(&host, |link| {
+            link.select(SessionId(session), |showing| showing.selection = None);
+        });
+    }
+
+    /// The selection's text for the clipboard, read by the daemon (T6):
+    /// a line the terminal wrapped comes back whole, and rows the phone
+    /// does not hold are there. Blocks for the answer — call it off the
+    /// interface's thread. `None` when there is nothing to copy; the
+    /// reason, if the person should hear it, comes as a `notice`.
+    pub fn selection_text(&self, host: String, session: u64) -> Option<String> {
+        let read = self.with_link_value(&host, |link| link.selected_text(SessionId(session)))?;
+        match read {
+            Ok(text) => Some(text),
+            Err(code) => {
+                self.notify(host, code);
+                None
+            }
+        }
     }
 
     /// Whether the host's daemon has voice input on (V8): `false` until it

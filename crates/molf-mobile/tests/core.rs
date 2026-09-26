@@ -762,3 +762,132 @@ fn a_callback_that_asks_the_core_back_never_locks_it_up() {
     });
     assert!(finished.recv_timeout(Duration::from_secs(120)).is_ok(), "the core locked up");
 }
+
+/// The absolute row the phone holds with this text in it, and the column
+/// the text starts at.
+fn find_row(core: &Core, host: &str, session: u64, needle: &str) -> Option<(u64, u16)> {
+    let screen = core.screen(host.to_string(), session)?;
+    screen.rows.iter().enumerate().find_map(|(index, row)| {
+        let text: String = row.spans.iter().map(|sp| sp.text.as_str()).collect();
+        text.find(needle).map(|at| (screen.first_row + index as u64, at as u16))
+    })
+}
+
+#[test]
+fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    let id = session.id.0;
+    core.attach(host.clone(), id, 20, 8);
+    assert!(until(|| core.screen(host.clone(), id).is_some_and(|s| s.cols == 20)));
+
+    // A line of 41 characters on a screen of 20: three rows, one line.
+    core.paste(host.clone(), id, "printf 'first-%030d-last\\n' 7".into());
+    core.key(host.clone(), id, "enter".into(), 0, None);
+    assert!(until(|| find_row(&core, &host, id, "07-las").is_some()), "{}", screen_text(&core, &host, id));
+    let (first_row, _) = find_row(&core, &host, id, "first-00").unwrap();
+    // 20, 20 and the last `t`.
+    let last_row = first_row + 2;
+
+    // A long press on the start takes the word as far as the row goes; the
+    // end handle carried to the end of the line takes the rest.
+    let word = core.select_word(host.clone(), id, 2.3, first_row).expect("a word");
+    assert_eq!((word.start_row, word.start_col, word.end_row, word.end_col), (first_row, 0, first_row, 19));
+    core.select_hold(host.clone(), id, true);
+    let held = core.select_extend(host.clone(), id, 0.6, last_row).expect("grown");
+    assert_eq!((held.end_row, held.end_col), (last_row, 0));
+    assert_eq!(core.screen(host.clone(), id).unwrap().selection, Some(held), "the snapshot carries it");
+    assert_eq!(
+        core.selection_text(host.clone(), id).as_deref(),
+        Some("first-000000000000000000000000000007-last"),
+        "the daemon joins the wrapped rows into the line they are"
+    );
+
+    // Typing ends a selection, as on the desk.
+    core.text(host.clone(), id, " ".into());
+    assert_eq!(core.screen(host.clone(), id).unwrap().selection, None);
+    core.key(host.clone(), id, "backspace".into(), 0, None);
+
+    // History: the start is chosen while scrolled back, the end after
+    // coming down, far from the rows the phone holds around its screen.
+    core.paste(host.clone(), id, "seq 1 60; echo seq-done".into());
+    core.key(host.clone(), id, "enter".into(), 0, None);
+    assert!(until(|| screen_text(&core, &host, id).contains("\nseq-done")), "{}", screen_text(&core, &host, id));
+    for _ in 0..8 {
+        core.scroll(host.clone(), id, -8.0, 0, 0);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    core.scroll_settle(host.clone(), id);
+    assert!(until(|| find_row(&core, &host, id, "first-00").is_some()), "{}", screen_text(&core, &host, id));
+    let (three, _) = until_some(|| {
+        let screen = core.screen(host.clone(), id)?;
+        screen.rows.iter().enumerate().find_map(|(index, row)| {
+            let text: String = row.spans.iter().map(|sp| sp.text.as_str()).collect();
+            (text.trim_end() == "3").then(|| (screen.first_row + index as u64, 0u16))
+        })
+    });
+    core.select_word(host.clone(), id, 0.2, three).expect("a word");
+    for _ in 0..8 {
+        core.scroll(host.clone(), id, 8.0, 0, 0);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    core.scroll_settle(host.clone(), id);
+    assert!(until(|| find_row(&core, &host, id, "seq-done").is_some()));
+    let (done, _) = find_row(&core, &host, id, "seq-done").unwrap();
+    assert!(core.screen(host.clone(), id).unwrap().first_row > three, "row 3 is not held any more");
+    core.select_hold(host.clone(), id, true);
+    core.select_extend(host.clone(), id, 1.9, done - 1).expect("grown");
+    let text = core.selection_text(host.clone(), id).expect("read by the daemon");
+    let expected: Vec<String> = (3..=60).map(|n| n.to_string()).collect();
+    assert_eq!(text, expected.join("\n"));
+
+    // Output over a selected row takes the selection away: it would copy
+    // other text than it shows. The prompt row is the one the next command
+    // is typed on — from the desk here, which is not the phone's typing and
+    // does not end a selection by itself.
+    let (prompt, _) = find_row(&core, &host, id, "seq-done").map(|(row, _)| (row + 3, 0)).unwrap();
+    core.select_word(host.clone(), id, 0.2, prompt).expect("a word");
+    assert!(core.screen(host.clone(), id).unwrap().selection.is_some());
+    desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo x".into() });
+    assert!(
+        until(|| core.screen(host.clone(), id).is_some_and(|s| s.selection.is_none())),
+        "a rewritten row drops it: row {prompt} {:?}\n{}",
+        core.screen(host.clone(), id).map(|s| (s.first_row, s.scroll_offset, s.selection)),
+        screen_text(&core, &host, id)
+    );
+
+    // A selection on rows nobody writes to survives output below it; a
+    // cleared history renumbers every row and drops it.
+    core.key(host.clone(), id, "enter".into(), 0, None);
+    core.select_word(host.clone(), id, 0.2, three + 20).expect("a word");
+    core.paste(host.clone(), id, "echo more".into());
+    core.key(host.clone(), id, "enter".into(), 0, None);
+    assert!(until(|| screen_text(&core, &host, id).contains("\nmore")));
+    assert!(core.screen(host.clone(), id).unwrap().selection.is_none(), "typing on the phone ended it");
+    core.select_word(host.clone(), id, 0.2, three + 20).expect("a word");
+    desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo again\r".into() });
+    assert!(until(|| screen_text(&core, &host, id).contains("\nagain")));
+    assert!(core.screen(host.clone(), id).unwrap().selection.is_some(), "output below it leaves it be");
+    core.paste(host.clone(), id, "clear".into());
+    core.key(host.clone(), id, "enter".into(), 0, None);
+    assert!(
+        until(|| core.screen(host.clone(), id).is_some_and(|s| s.selection.is_none())),
+        "a cleared history drops it"
+    );
+    assert!(noted.notices.lock().unwrap().is_empty(), "{:?}", noted.notices.lock().unwrap());
+}
+
+fn until_some<T>(mut check: impl FnMut() -> Option<T>) -> T {
+    let mut found = None;
+    assert!(until(|| {
+        found = check();
+        found.is_some()
+    }));
+    found.unwrap()
+}

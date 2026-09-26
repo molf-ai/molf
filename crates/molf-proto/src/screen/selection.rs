@@ -88,6 +88,25 @@ impl Selection {
         self.head = unit(to, side, self.granularity, row, cols);
     }
 
+    /// A handle picked up on a touch screen: the other end stays exactly
+    /// where it is, and this one moves by cells from now on, whatever unit
+    /// the selection was made in — a long press takes a word, but a handle
+    /// is for placing an end precisely. `end` is the later end in reading
+    /// order. Dragged past the other end, the handle becomes the earlier
+    /// end, as a text field's does.
+    pub fn hold(&mut self, end: bool) {
+        if self.is_empty() {
+            return;
+        }
+        let (start, last) = self.range();
+        let before = start;
+        let after = Pos { row: last.row, col: last.col + 1 };
+        let (anchor, head) = if end { (before, after) } else { (after, before) };
+        self.anchor = (anchor, anchor);
+        self.head = (head, head);
+        self.granularity = Granularity::Cell;
+    }
+
     /// The first and last selected cell, inclusive, in reading order. Only
     /// meaningful when the selection is not empty.
     pub fn range(&self) -> (Pos, Pos) {
@@ -189,6 +208,30 @@ mod tests {
         let mut selection = Selection::start(Pos { row: 0, col: 1 }, Side::Left, Granularity::Word, Some(&row), 80);
         selection.extend(Pos { row: 0, col: 12 }, Side::Right, Some(&row), 80);
         assert_eq!(text_from_screen(&selection, &[row], 0, 80), "alpha beta gamma");
+    }
+
+    /// A long press takes a word; then a handle moves one end by cells and
+    /// leaves the other where the word put it, and past the other end it
+    /// becomes the earlier one.
+    #[test]
+    fn a_held_handle_moves_its_end_by_cells() {
+        let rows = vec![line("alpha beta gamma"), line("delta epsilon")];
+        let mut selection = Selection::start(Pos { row: 0, col: 7 }, Side::Left, Granularity::Word, Some(&rows[0]), 20);
+        assert_eq!(text_from_screen(&selection, &rows, 0, 20), "beta");
+
+        selection.hold(true);
+        selection.extend(Pos { row: 1, col: 2 }, Side::Left, Some(&rows[1]), 20);
+        assert_eq!(text_from_screen(&selection, &rows, 0, 20), "beta gamma\nde");
+
+        selection.hold(false);
+        selection.extend(Pos { row: 0, col: 8 }, Side::Right, Some(&rows[0]), 20);
+        assert_eq!(text_from_screen(&selection, &rows, 0, 20), "a gamma\nde");
+
+        // The start dragged past the end: the end stays, the dragged edge
+        // is the later one now.
+        selection.hold(false);
+        selection.extend(Pos { row: 1, col: 7 }, Side::Left, Some(&rows[1]), 20);
+        assert_eq!(text_from_screen(&selection, &rows, 0, 20), "lta e");
     }
 
     #[test]

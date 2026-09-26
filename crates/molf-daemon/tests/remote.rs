@@ -529,3 +529,26 @@ fn the_size_follows_whoever_typed_last() {
     });
     assert!(full.is_some(), "the window was not sent the pty's new size");
 }
+
+#[test]
+fn a_tilde_is_the_daemons_home_which_a_phone_cannot_know() {
+    let daemon = start_remote();
+    listening(&daemon);
+    let desk = connect(&daemon);
+    let (live, result) = pair(&open_pairing(&desk), &phone(), "Pixel");
+    assert!(matches!(result, CallResult::Ok));
+    let spawned = live.call(Call::Spawn(Spawn {
+        cwd: WirePath::new(std::path::Path::new("~")),
+        program: None,
+        args: Vec::new(),
+        cols: 40,
+        rows: 12,
+        name: None,
+        colors: None,
+        palette: None,
+    }));
+    let CallResult::Spawned { session } = spawned else { panic!("{spawned:?}") };
+    let home = std::fs::canonicalize(std::env::var("HOME").unwrap()).unwrap();
+    assert_eq!(session.cwd.as_path(), home.as_path());
+    live.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+}

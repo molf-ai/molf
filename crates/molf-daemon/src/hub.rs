@@ -971,7 +971,16 @@ fn canonical(path: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(path).ok()
 }
 
+/// `~` is the daemon's home: a phone cannot know it and asks for it by
+/// name (plan/mobile.md, MB-4). Anything else is taken as written (DM11).
 fn existing_dir(path: &Path) -> Result<PathBuf, CallError> {
+    let home;
+    let path = if path == Path::new("~") {
+        home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("~"));
+        home.as_path()
+    } else {
+        path
+    };
     match canonical(path) {
         Some(dir) if dir.is_dir() => Ok(dir),
         _ => Err(CallError::new(ErrorCode::Missing).with_message(format!("{} is not a folder", path.display()))),

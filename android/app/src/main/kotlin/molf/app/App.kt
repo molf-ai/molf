@@ -15,6 +15,9 @@ import molf.app.ui.MolfTheme
 import molf.app.ui.PairScreen
 import molf.app.ui.SessionsScreen
 import molf.app.ui.DefaultExtraKeys
+import molf.app.ui.RenameDialog
+import molf.app.ui.SessionActionsSheet
+import molf.app.ui.StopDialog
 import molf.app.ui.TerminalScreen
 
 /// The whole interface: one screen at a time from the bridge's state.
@@ -44,6 +47,8 @@ fun App(bridge: CoreBridge) {
                         sessions = state.sessions[screen.host].orEmpty(),
                         onBack = { bridge.back() },
                         onOpen = { bridge.openTerminal(screen.host, it.id) },
+                        onNew = bridge::newSession,
+                        onActions = { bridge.showActions(it.id) },
                     )
                 }
                 is Screen.Terminal -> TerminalScreen(
@@ -54,6 +59,7 @@ fun App(bridge: CoreBridge) {
                     onBack = { bridge.back() },
                     textLine = state.textLine,
                     onTextLine = bridge::setTextLine,
+                    onActions = { bridge.showActions(screen.session) },
                 )
                 Screen.Pair -> PairScreen(
                     pairing = state.pairing,
@@ -61,6 +67,22 @@ fun App(bridge: CoreBridge) {
                     onBack = { bridge.back() },
                     onLink = bridge::pair,
                 )
+            }
+            state.actions?.let(bridge::sessionRow)?.let { row ->
+                SessionActionsSheet(
+                    session = row,
+                    onDismiss = { bridge.showActions(null) },
+                    onRename = { bridge.showRename(row.id) },
+                    onPin = { bridge.setPinned(row.id, it) },
+                    onResetName = { bridge.rename(row.id, null); bridge.showActions(null) },
+                    onStop = { bridge.askStop(row.id) },
+                )
+            }
+            state.renaming?.let(bridge::sessionRow)?.let { row ->
+                RenameDialog(session = row, onDismiss = { bridge.showActions(null) }, onRename = { bridge.rename(row.id, it) })
+            }
+            state.stopping?.let(bridge::sessionRow)?.let { row ->
+                StopDialog(session = row, onDismiss = { bridge.showActions(null) }, onStop = { bridge.stop(row.id) })
             }
         }
     }
@@ -73,6 +95,7 @@ private fun Notice(code: String, onShown: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val text = when (code) {
         "no_such_session" -> androidx.compose.ui.res.stringResource(R.string.notice_no_such_session)
+        "failed" -> androidx.compose.ui.res.stringResource(R.string.notice_failed)
         else -> androidx.compose.ui.res.stringResource(R.string.notice_input_rejected)
     }
     androidx.compose.runtime.LaunchedEffect(code) {

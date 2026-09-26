@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +74,7 @@ fun TerminalScreen(
     onBack: () -> Unit,
     textLine: Boolean,
     onTextLine: (Boolean) -> Unit,
+    onActions: () -> Unit = {},
 ) {
     // CTRL and ALT from the rows hold for one next key, typed or tapped.
     val sticky = remember { mutableStateOf(0) }
@@ -87,6 +89,9 @@ fun TerminalScreen(
             Column(Modifier.weight(1f)) {
                 Text(session?.name ?: "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 AgentLine(session)
+            }
+            IconButton(onClick = onActions, modifier = Modifier.testTag("session-actions")) {
+                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.session_actions), tint = Ayu.text)
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {

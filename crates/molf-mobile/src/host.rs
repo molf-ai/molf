@@ -362,7 +362,7 @@ impl Worker {
             }
             Update::InputRejected { session, error, .. } => {
                 tracing::warn!(session = session.0, "input rejected: {error}");
-                self.listener.notice(self.host(), format!("{:?}", error.code).to_lowercase());
+                self.listener.notice(self.host(), crate::api::code_name(&error));
             }
             Update::Meta(_) | Update::Problems { .. } | Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
             Update::ShuttingDown | Update::OpenWindow { .. } => {}

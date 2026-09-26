@@ -42,6 +42,10 @@ data class AppState(
     val textLine: Boolean = false,
     /// A code the interface turns into words (D91); cleared once shown.
     val notice: String? = null,
+    /// The session whose actions are up, and which step of them.
+    val actions: ULong? = null,
+    val renaming: ULong? = null,
+    val stopping: ULong? = null,
 )
 
 /// The core and the state it feeds. The core calls back on its own
@@ -126,6 +130,63 @@ class CoreBridge(storage: Storage, deviceName: String) {
     }
 
     fun setTextLine(on: Boolean) = _state.update { it.copy(textLine = on) }
+
+    // ---------------------------------------------------------------- managing (MB-4)
+
+    private fun host(): String? = when (val screen = _state.value.screen) {
+        is Screen.Sessions -> screen.host
+        is Screen.Terminal -> screen.host
+        else -> null
+    }
+
+    fun sessionRow(id: ULong): SessionRow? = host()?.let { h -> _state.value.sessions[h].orEmpty().firstOrNull { it.id == id } }
+
+    /// A shell in the home of the host, then straight into it.
+    fun newSession() {
+        val host = host() ?: return
+        scope.launch {
+            try {
+                val id = core.spawn(host, cells.first.toUShort(), cells.second.toUShort())
+                openTerminal(host, id)
+            } catch (e: CoreException) {
+                _state.update { it.copy(notice = "failed") }
+            }
+        }
+    }
+
+    fun showActions(id: ULong?) = _state.update { it.copy(actions = id, renaming = null, stopping = null) }
+    fun showRename(id: ULong) = _state.update { it.copy(actions = null, renaming = id) }
+
+    fun rename(id: ULong, name: String?) {
+        val host = host() ?: return
+        _state.update { it.copy(renaming = null) }
+        scope.launch { core.rename(host, id, name) }
+    }
+
+    fun setPinned(id: ULong, pinned: Boolean) {
+        val host = host() ?: return
+        _state.update { it.copy(actions = null) }
+        scope.launch { core.setPinned(host, id, pinned) }
+    }
+
+    /// Stop asks first when an agent lives in the session (S2); a shell
+    /// goes without a question.
+    fun askStop(id: ULong) {
+        val row = sessionRow(id)
+        if (row?.agent != null) {
+            _state.update { it.copy(actions = null, stopping = id) }
+        } else {
+            stop(id)
+        }
+    }
+
+    fun stop(id: ULong) {
+        val host = host() ?: return
+        val shown = _state.value.screen
+        _state.update { it.copy(actions = null, stopping = null) }
+        if (shown is Screen.Terminal && shown.session == id) back()
+        scope.launch { core.stopSession(host, id) }
+    }
 
     fun noticeShown() = _state.update { it.copy(notice = null) }
 

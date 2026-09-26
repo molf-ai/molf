@@ -416,3 +416,41 @@ fn a_showing_survives_a_reconnect_with_a_full_screen() {
     }), "{}", screen_text(&core, &host, session.id.0));
     assert!(daemon.hub.has_session(session.id));
 }
+
+#[test]
+fn the_phone_starts_names_pins_and_stops_sessions() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+
+    // A new shell in the daemon's home, at the phone's size: the desk
+    // sees it too.
+    let id = core.spawn(host.clone(), 40, 12).expect("spawned");
+    assert!(until(|| daemon.hub.has_session(SessionId(id))));
+    let home = std::fs::canonicalize(std::env::var("HOME").unwrap()).unwrap();
+    assert!(until(|| core.sessions(host.clone()).iter().any(|s| s.id == id && s.cwd == home.display().to_string())));
+    assert_eq!(size_of(&daemon, SessionId(id)), (40, 12));
+
+    core.rename(host.clone(), id, Some("from the phone".into()));
+    assert!(until(|| names(&core, &host).contains(&"from the phone".to_string())));
+    core.rename(host.clone(), id, None);
+    assert!(until(|| !names(&core, &host).contains(&"from the phone".to_string())));
+
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let other = spawn(&desk, &folder, "other");
+    assert!(until(|| core.sessions(host.clone()).len() == 2));
+    core.set_pinned(host.clone(), other.id.0, true);
+    assert!(until(|| core.sessions(host.clone()).first().is_some_and(|s| s.id == other.id.0 && s.pinned)));
+    core.set_pinned(host.clone(), other.id.0, false);
+    assert!(until(|| core.sessions(host.clone()).last().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
+
+    core.stop_session(host.clone(), id);
+    assert!(until(|| !daemon.hub.has_session(SessionId(id))));
+    assert!(until(|| core.sessions(host.clone()).len() == 1));
+    // A stop of a session that is gone is a notice, not silence.
+    core.stop_session(host.clone(), id);
+    core.rename(host.clone(), id, Some("gone".into()));
+    assert!(until(|| noted.notices.lock().unwrap().contains(&"no_such_session".to_string())));
+}

@@ -10,6 +10,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import molf.app.ui.HostsScreen
 import molf.app.ui.MolfTheme
 import molf.app.ui.PairScreen
+import molf.app.ui.SessionActionsSheet
 import molf.app.ui.SessionsScreen
 import molf.app.ui.DefaultExtraKeys
 import molf.app.ui.TerminalActions
@@ -80,9 +81,24 @@ class ScreensTest {
             SessionRow(4u, 1u, "build", "/home/me/projects/molf", pinned = false, running = true, agent = null),
             SessionRow(5u, 1u, "~", "/home/me", pinned = false, running = true, agent = null),
         )
-        compose.setContent { MolfTheme { SessionsScreen(host = workstation, sessions = rows, onBack = {}, onOpen = {}) } }
+        compose.setContent { MolfTheme { SessionsScreen(host = workstation, sessions = rows, onBack = {}, onOpen = {}, onNew = {}, onActions = {}) } }
         compose.onNodeWithText("fix the tests").assertIsDisplayed()
         compose.onRoot().captureRoboImage("screenshots/sessions.png")
+    }
+
+    @Test
+    fun sessionActions() {
+        val build = SessionRow(4u, 1u, "build", "/home/me/projects/molf", pinned = false, running = true, agent = null)
+        compose.setContent {
+            MolfTheme {
+                androidx.compose.foundation.layout.Box {
+                    SessionsScreen(host = workstation, sessions = listOf(build), onBack = {}, onOpen = {}, onNew = {}, onActions = {})
+                    SessionActionsSheet(session = build, onDismiss = {}, onRename = {}, onPin = {}, onResetName = {}, onStop = {})
+                }
+            }
+        }
+        compose.onNodeWithTag("action-stop").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/session-actions.png")
     }
 
     private fun row(vararg spans: SpanSnapshot) = RowSnapshot(spans.toList())

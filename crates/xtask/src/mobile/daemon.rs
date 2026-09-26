@@ -26,12 +26,21 @@ pub struct Daemon {
     binary: PathBuf,
     root: PathBuf,
     port: u16,
+    /// What the daemon's environment gets on top of ours: the stand-in
+    /// agent's directory on `PATH`, its gate.
+    env: Vec<(String, String)>,
 }
 
 impl Daemon {
     /// Builds `molf` and `molf-hook`, then starts a daemon on fresh
     /// directories.
     pub fn start(workspace: &Path, out: &Path) -> Result<Self, String> {
+        Self::start_with(workspace, out, Vec::new())
+    }
+
+    /// As `start`, with `env` added to the daemon's environment — and so
+    /// to every shell it starts.
+    pub fn start_with(workspace: &Path, out: &Path, env: Vec<(String, String)>) -> Result<Self, String> {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let built = Command::new(&cargo)
             .current_dir(workspace)
@@ -54,10 +63,17 @@ impl Daemon {
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
             .map_err(|e| e.to_string())?;
-        let daemon = Self { dirs, binary, root, port };
+        let daemon = Self { dirs, binary, root, port, env };
         daemon.write_config()?;
         daemon.spawn()?;
         Ok(daemon)
+    }
+
+    /// A folder under the daemon's root, made now.
+    pub fn dir(&self, name: &str) -> PathBuf {
+        let dir = self.root.join(name);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
     }
 
     /// The same directories again: the same key, devices and port.
@@ -93,6 +109,7 @@ impl Daemon {
         let status = Command::new(&self.binary)
             .arg("--daemon")
             .args(self.dirs.as_args())
+            .envs(self.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -223,6 +240,31 @@ impl Desk {
     /// The window's showing at 80×24 (MB3).
     pub fn attach(&self, session: &SessionInfo) -> Result<(), String> {
         self.call(Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false }).map(drop)
+    }
+
+    pub fn sessions(&self) -> Result<Vec<SessionInfo>, String> {
+        match self.call(Call::ListSessions)? {
+            CallResult::Sessions { sessions } => Ok(sessions),
+            other => Err(format!("ListSessions answered {other:?}")),
+        }
+    }
+
+    /// Polls the list until `accept` says yes, thirty seconds at most.
+    pub fn wait_for_sessions(
+        &self,
+        what: &str,
+        accept: impl Fn(&[SessionInfo]) -> bool,
+    ) -> Result<Vec<SessionInfo>, String> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut last = Vec::new();
+        while Instant::now() < deadline {
+            last = self.sessions()?;
+            if accept(&last) {
+                return Ok(last);
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        Err(format!("{what}; the list stayed {:?}", last.iter().map(|s| (&s.name, s.pinned, s.agent.is_some())).collect::<Vec<_>>()))
     }
 
     pub fn size_of(&self, session: &SessionInfo) -> Result<(u16, u16), String> {

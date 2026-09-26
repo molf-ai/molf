@@ -357,6 +357,65 @@ impl Core {
         self.inner.listener.hosts_changed();
     }
 
+    // ---------------------------------------------------------------- managing (MB-4)
+
+    /// A new shell in the daemon's home, at this many cells (the phone's
+    /// screen). Blocks for the answer; the session's id.
+    pub fn spawn(&self, host: String, cols: u16, rows: u16) -> Result<u64, CoreError> {
+        let Some(fingerprint) = Fingerprint::parse(&host) else { return Err(CoreError::Failed) };
+        let client = {
+            let links = self.inner.links.lock().unwrap();
+            let Some(link) = links.get(&fingerprint) else { return Err(CoreError::Failed) };
+            let client = link.model.lock().unwrap().client.clone();
+            client
+        };
+        let Some(client) = client else { return Err(CoreError::Unreachable) };
+        let spawn = molf_proto::Spawn {
+            cwd: molf_proto::WirePath::new(std::path::Path::new("~")),
+            program: None,
+            args: Vec::new(),
+            cols,
+            rows,
+            name: None,
+            colors: None,
+            palette: None,
+        };
+        match client.call_blocking(Call::Spawn(spawn), crate::host::CONNECT_TIMEOUT) {
+            CallResult::Spawned { session } => Ok(session.id.0),
+            CallResult::Error(error) => {
+                tracing::warn!("spawn refused: {error}");
+                self.inner.listener.notice(host, code_name(&error));
+                Err(CoreError::Failed)
+            }
+            _ => Err(CoreError::Failed),
+        }
+    }
+
+    /// A name of the person's; `None` puts the automatic one back (P10).
+    pub fn rename(&self, host: String, session: u64, name: Option<String>) {
+        self.call(&host, Call::Rename { session: SessionId(session), name });
+    }
+
+    /// Into the pinned section at its top, or out of it to the end (D115).
+    pub fn set_pinned(&self, host: String, session: u64, pinned: bool) {
+        let index = if pinned { 0 } else { u32::MAX };
+        self.call(&host, Call::ReorderSession { session: SessionId(session), index, pinned });
+    }
+
+    /// Ends the process and the session (DM10). The question about a
+    /// living agent is the interface's to ask first.
+    pub fn stop_session(&self, host: String, session: u64) {
+        self.with_link(&host, |link| {
+            let (client, incarnation) = {
+                let model = link.model.lock().unwrap();
+                (model.client.clone(), model.incarnation(SessionId(session)))
+            };
+            if let (Some(client), Some(incarnation)) = (client, incarnation) {
+                client.send(Call::Kill { session: SessionId(session), incarnation, if_idle: false });
+            }
+        });
+    }
+
     // ---------------------------------------------------------------- screens (MB-3)
 
     /// Starts showing a session at this many cells; the first screen and
@@ -512,6 +571,23 @@ impl Core {
 }
 
 impl Core {
+    /// A call whose refusal is a notice; its success needs no answer.
+    fn call(&self, host: &str, call: Call) {
+        let listener = self.inner.listener.clone();
+        let host_id = host.to_string();
+        self.with_link(host, |link| {
+            let client = link.model.lock().unwrap().client.clone();
+            if let Some(client) = client {
+                client.request_with(call, move |result| {
+                    if let CallResult::Error(error) = result {
+                        tracing::warn!("refused: {error}");
+                        listener.notice(host_id, code_name(&error));
+                    }
+                });
+            }
+        });
+    }
+
     fn with_link(&self, host: &str, f: impl FnOnce(&HostLink)) {
         let Some(fingerprint) = Fingerprint::parse(host) else { return };
         let links = self.inner.links.lock().unwrap();
@@ -570,6 +646,12 @@ impl Core {
             link.stop();
         }
     }
+}
+
+/// The wire's name of an error code (`no_such_session`), as the notice
+/// carries it: the interface finds the words by it (D91).
+pub(crate) fn code_name(error: &molf_proto::CallError) -> String {
+    serde_json::to_value(error.code).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
 fn init_logging() {

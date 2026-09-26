@@ -39,7 +39,7 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let scenarios: Vec<&str> =
-        if args.is_empty() { vec!["hosts", "sessions", "terminal"] } else { args.iter().map(String::as_str).collect() };
+        if args.is_empty() { vec!["hosts", "sessions", "terminal", "manage"] } else { args.iter().map(String::as_str).collect() };
 
     eprintln!("==> building the APK");
     let built = Command::new("gradle")
@@ -69,6 +69,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 "hosts" => hosts(&emulator, &out)?,
                 "sessions" => sessions(&emulator, &out, &workspace)?,
                 "terminal" => terminal(&emulator, &out, &workspace)?,
+                "manage" => manage(&emulator, &out, &workspace)?,
                 other => return Err(format!("unknown scenario {other}")),
             }
         }
@@ -265,6 +266,88 @@ fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     Ok(())
 }
 
+/// MB-4: a session started on the phone shows up in the window; rename,
+/// pin and reset name from the actions sheet; Stop asks when an agent
+/// lives in the session — the stand-in `claude` of the live tests — and
+/// goes without a question otherwise.
+fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String> {
+    let fake_bin = workspace.join("crates/live/fixtures/fake-bin");
+    let path = format!("{}:{}", fake_bin.display(), std::env::var("PATH").unwrap_or_default());
+    let gates = out.join(format!("gates-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&gates);
+    std::fs::create_dir_all(&gates).map_err(|e| e.to_string())?;
+    let env = vec![("PATH".to_string(), path), ("FAKE_AGENT_GATE".to_string(), gates.to_string_lossy().into_owned())];
+    let daemon = Daemon::start_with(workspace, out, env)?;
+    let desk = pair_fresh(emulator, &daemon)?;
+
+    // "+" on the phone: a shell in the daemon's home, open at once.
+    emulator.tap_tag("new-session")?;
+    let sessions = desk.wait_for_sessions("one session from the phone", |list| list.len() == 1)?;
+    let home = std::fs::canonicalize(std::env::var("HOME").map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    if sessions[0].cwd.as_path() != home {
+        return Err(format!("the new session is in {:?}, not in the home", sessions[0].cwd.display()));
+    }
+    emulator.wait_for_tag("TerminalView")?;
+    let name = sessions[0].name.clone();
+    emulator.key(4)?; // back
+    emulator.wait_for_text(&name)?;
+
+    // Rename from the sheet: the field holds the name; typing appends.
+    emulator.long_press_text(&name)?;
+    emulator.wait_for_tag("action-rename")?;
+    emulator.screenshot(&out.join("session-actions.png"))?;
+    emulator.tap_tag("action-rename")?;
+    emulator.tap_tag("rename-field")?;
+    emulator.key(123)?; // move to the end
+    emulator.type_text("-renamed")?;
+    emulator.tap_tag("rename-ok")?;
+    let renamed = format!("{name}-renamed");
+    desk.wait_for_sessions("the phone's name", |list| list.iter().any(|s| s.user_name.as_deref() == Some(renamed.as_str())))?;
+    emulator.wait_for_text(&renamed)?;
+
+    // Pin, then the automatic name back.
+    emulator.long_press_text(&renamed)?;
+    emulator.tap_tag("action-pin")?;
+    desk.wait_for_sessions("pinned", |list| list[0].pinned)?;
+    emulator.wait_for_text("Pinned")?;
+    emulator.long_press_text(&renamed)?;
+    emulator.tap_tag("action-reset-name")?;
+    desk.wait_for_sessions("the automatic name", |list| list[0].user_name.is_none())?;
+    emulator.wait_for_text(&name)?;
+
+    // An agent in the session: Stop asks, Cancel keeps, Stop ends.
+    let session = desk.sessions()?.remove(0);
+    desk.type_line(&session, "claude")?;
+    desk.wait_for_sessions("the agent at work", |list| list.iter().any(|s| s.agent.is_some()))?;
+    emulator.wait_for_text("fix the tests")?;
+    emulator.long_press_text("fix the tests")?;
+    emulator.tap_tag("action-stop")?;
+    emulator.wait_for_tag("stop-cancel")?;
+    emulator.screenshot(&out.join("stop-question.png"))?;
+    emulator.tap_tag("stop-cancel")?;
+    std::thread::sleep(Duration::from_secs(1));
+    if desk.sessions()?.len() != 1 {
+        return Err("Cancel ended the session".into());
+    }
+    emulator.long_press_text("fix the tests")?;
+    emulator.tap_tag("action-stop")?;
+    emulator.tap_tag("stop-ok")?;
+    desk.wait_for_sessions("the session gone", |list| list.is_empty())?;
+    emulator.wait_for_text("No sessions")?;
+
+    // A shell without an agent goes without a question.
+    emulator.tap_tag("new-session")?;
+    let plain = desk.wait_for_sessions("a second session", |list| list.len() == 1)?.remove(0);
+    emulator.wait_for_tag("TerminalView")?;
+    emulator.tap_tag("session-actions")?;
+    emulator.tap_tag("action-stop")?;
+    desk.wait_for_sessions("the shell gone", |list| list.is_empty())?;
+    let _ = plain;
+    desk.close();
+    daemon.stop()?;
+    Ok(())
+}
+
 fn target_dir(workspace: &Path) -> PathBuf {
     match std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) {
         Some(dir) if dir.is_relative() => workspace.join(dir),
@@ -433,6 +516,13 @@ impl Emulator {
     pub fn tap_text(&self, text: &str) -> Result<(), String> {
         let (x, y) = self.find(text, false)?;
         self.adb(&["shell", "input", "tap", &x.to_string(), &y.to_string()])
+    }
+
+    /// A finger held on the node for a second: the long press.
+    pub fn long_press_text(&self, text: &str) -> Result<(), String> {
+        let (x, y) = self.find(text, false)?;
+        let (x, y) = (x.to_string(), y.to_string());
+        self.adb(&["shell", "input", "swipe", &x, &y, &x, &y, "900"])
     }
 
     /// Compose test tags reach uiautomator as resource ids

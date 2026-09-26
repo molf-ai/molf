@@ -1,7 +1,8 @@
 package molf.app.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,12 +36,15 @@ import molf.core.SessionRow
 /// The Sessions screen (mockup 2): the host in the bar, then Pinned and
 /// Sessions as the desktop's list has them (D115), each row with the
 /// agent's dot, the name and the folder.
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SessionsScreen(
     host: HostInfo?,
     sessions: List<SessionRow>,
     onBack: () -> Unit,
     onOpen: (SessionRow) -> Unit,
+    onNew: () -> Unit,
+    onActions: (SessionRow) -> Unit,
 ) {
     val pinned = sessions.filter { it.pinned }
     val rest = sessions.filter { !it.pinned }
@@ -57,12 +62,16 @@ fun SessionsScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            // A shell in the host's home, right away (MB-4).
+            IconButton(onClick = onNew, modifier = Modifier.testTag("new-session")) {
+                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
+            }
         }
         Spacer(Modifier.height(10.dp))
         LazyColumn {
             if (pinned.isNotEmpty()) {
                 item { Section(stringResource(R.string.pinned), pinned.size) }
-                items(pinned, key = { it.id.toLong() }) { SessionRowView(it) { onOpen(it) } }
+                items(pinned, key = { it.id.toLong() }) { SessionRowView(it, onOpen = { onOpen(it) }, onActions = { onActions(it) }) }
                 item { Spacer(Modifier.height(10.dp)) }
             }
             item { Section(stringResource(R.string.sessions), rest.size) }
@@ -75,20 +84,21 @@ fun SessionsScreen(
                     )
                 }
             }
-            items(rest, key = { it.id.toLong() }) { SessionRowView(it) { onOpen(it) } }
+            items(rest, key = { it.id.toLong() }) { SessionRowView(it, onOpen = { onOpen(it) }, onActions = { onActions(it) }) }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SessionRowView(session: SessionRow, onOpen: () -> Unit) {
+private fun SessionRowView(session: SessionRow, onOpen: () -> Unit, onActions: () -> Unit) {
     Row(
         Modifier
             .padding(horizontal = 8.dp)
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .background(Ayu.bg, RoundedCornerShape(6.dp))
-            .clickable(onClick = onOpen)
+            .combinedClickable(onClick = onOpen, onLongClick = onActions)
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag("session"),
         verticalAlignment = Alignment.CenterVertically,

@@ -278,9 +278,8 @@ fn only_four_unknown_certificates_are_let_in_at_once() {
     let fifth = connect_phone(link.addrs[0], &phone(), link.fingerprint);
     // The handshake may pass — the count is taken after it — but the
     // connection does not stay.
-    match fifth {
-        Ok(peer) => assert!(peer.closed(), "a fifth guest was kept"),
-        Err(_) => {}
+    if let Ok(peer) = fifth {
+        assert!(peer.closed(), "a fifth guest was kept");
     }
     drop(guests);
 }
@@ -492,10 +491,20 @@ fn the_phone_gets_the_extra_keys_after_hello_and_on_every_reread_and_the_window_
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0][0].key, "ESC");
     assert_eq!(rows[0][2], ExtraKey { key: "-".into(), popup: Some("|".into()) });
+    // Voice is off until daemon.json says (V8), and every subscriber is
+    // told with the list, then on every change.
+    let voice = |u: &Update| match u {
+        Update::Voice { enabled } => Some(*enabled),
+        _ => None,
+    };
+    subscribe(&live);
+    subscribe(&desk);
+    assert_eq!(live.wait_for(voice), Some(false), "Voice with the phone's list");
+    assert_eq!(desk.wait_for(voice), Some(false), "Voice with the window's list");
 
     daemon_json(
         daemon.dirs.config.parent().unwrap(),
-        &loopback_json(r#", "mobile": { "extra_keys": [["F1", { "key": "a", "popup": "b" }]] }"#),
+        &loopback_json(r#", "voice": { "enabled": true }, "mobile": { "extra_keys": [["F1", { "key": "a", "popup": "b" }]] }"#),
     );
     let rows = live.wait_for(|u| match u {
         Update::MobileSettings { extra_keys } if extra_keys.len() == 1 => Some(extra_keys.clone()),
@@ -505,6 +514,8 @@ fn the_phone_gets_the_extra_keys_after_hello_and_on_every_reread_and_the_window_
         rows.expect("MobileSettings after the reread"),
         vec![vec![ExtraKey { key: "F1".into(), popup: None }, ExtraKey { key: "a".into(), popup: Some("b".into()) }]]
     );
+    assert_eq!(live.wait_for(voice), Some(true), "Voice on, to the phone");
+    assert_eq!(desk.wait_for(voice), Some(true), "Voice on, to the window");
 
     subscribe(&desk);
     let _ = problems(&desk);
@@ -554,6 +565,15 @@ fn transcribe_from_the_phone_reaches_the_daemons_service() {
     let desk = connect(&daemon);
     let (live, result) = pair(&open_pairing(&desk), &phone(), "Pixel");
     assert!(matches!(result, CallResult::Ok));
+    // Off until daemon.json says (V8): told, not served.
+    let error = live.error(Call::Transcribe { audio: molf_voice::wav::wrap(&[0; 3200]) });
+    assert_eq!(error.voice_failure(), Some(&VoiceFailure::Disabled));
+    subscribe(&live);
+    daemon_json(
+        daemon.dirs.config.parent().unwrap(),
+        r#"{ "remote": { "enabled": true, "listen": ["lo:0"] }, "voice": { "enabled": true } }"#,
+    );
+    assert_eq!(live.wait_for(|u| matches!(u, Update::Voice { enabled: true }).then_some(())), Some(()));
     let error = live.error(Call::Transcribe { audio: molf_voice::wav::wrap(&[0; 3200]) });
     assert_eq!(error.voice_failure(), Some(&VoiceFailure::NoApiKey), "the call did not reach the service");
     let error = live.error(Call::Transcribe { audio: vec![0; molf_voice::MAX_AUDIO_BYTES + 1] });
@@ -572,7 +592,7 @@ fn the_size_follows_whoever_typed_last() {
     let mut window = desk.attach(session.id);
     assert!(desk.wait_for_text(session.id, &mut window, "$") || desk.wait_for_text(session.id, &mut window, "%"));
     let phone_screen =
-        live.call(Call::Attach { session: session.id, cols: 40, rows: 12, interval_ms: Some(250), observer: false });
+        live.call(Call::Attach { session: session.id, cols: 40, rows: 12, interval_ms: Some(250), observer: false, overscan: 0 });
     assert!(matches!(phone_screen, CallResult::Screen { .. }));
     let size = |daemon: &Daemon| {
         let info = daemon.hub.sessions().into_iter().find(|s| s.id == session.id).unwrap();

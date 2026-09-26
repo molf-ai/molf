@@ -75,6 +75,9 @@ pub enum VoiceFailure {
     /// Neither `voice.gemini.api_key` in daemon.json nor the daemon's
     /// environment names a key.
     NoApiKey,
+    /// `voice.enabled` in daemon.json is off (V8): a client that heard
+    /// `Update::Voice` never asks, so this is for one that did not.
+    Disabled,
     /// More audio than one request carries.
     TooLong,
     /// The request could not be sent or the reply not read.

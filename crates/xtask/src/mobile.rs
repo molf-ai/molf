@@ -203,6 +203,11 @@ fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     emulator.wait_for_text("term")?;
     emulator.tap_text("term")?;
     emulator.wait_for_tag("TerminalView")?;
+    // No `voice.enabled` in this daemon's json: no microphone key (V8).
+    emulator.wait_for_tag("text-line-key")?;
+    if emulator.has_tag("mic")? {
+        return Err("the microphone key is there with voice off".into());
+    }
 
     // The phone's showing sets the size; the desk's key takes it back.
     desk.attach(&term)?;
@@ -258,10 +263,14 @@ fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     emulator.key(66)?;
     emulator.wait_for_text("after-cat")?;
 
-    // Programs that redraw: a long print and a full-screen one.
+    // Programs that redraw: a long print and a full-screen one. A swipe
+    // down the print shows older rows: the last one leaves the screen.
     emulator.type_text("seq 1 200000")?;
     emulator.key(66)?;
     emulator.wait_for_text("200000")?;
+    emulator.swipe_tag("TerminalView", 600)?;
+    emulator.wait_for_no_text("200000")?;
+    emulator.screenshot(&out.join("terminal-scrolled.png"))?;
     emulator.type_text("top")?;
     emulator.key(66)?;
     // The second line, from its start: the first is cut at the phone's
@@ -270,6 +279,19 @@ fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     emulator.screenshot(&out.join("terminal-top.png"))?;
     emulator.type_text("q")?;
     std::thread::sleep(Duration::from_secs(1));
+
+    // A program with the mouse (D107): the swipe is its wheel — `cat -v`
+    // shows the SGR reports, wheel up is button 64 — and CTRL+c ends it.
+    desk.type_line(&term, "printf '\\033[?1000h\\033[?1006h'; cat -v")?;
+    std::thread::sleep(Duration::from_secs(1));
+    emulator.swipe_tag("TerminalView", 300)?;
+    // As the dump writes `<`.
+    emulator.wait_for_text("^[[&lt;64;")?;
+    emulator.tap_tag("TerminalView")?;
+    emulator.tap_text("CTRL")?;
+    emulator.type_text("c")?;
+    desk.type_line(&term, "printf '\\033[?1000l'; echo after-cat-v")?;
+    emulator.wait_for_text("after-cat-v")?;
 
     // The text line: one paste, then Enter.
     emulator.tap_tag("text-line-key")?;
@@ -372,6 +394,31 @@ fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     emulator.tap_tag("action-stop")?;
     desk.wait_for_sessions("the shell gone", |list| list.is_empty())?;
     let _ = plain;
+
+    // Two shells with names of their own — two rows called after the same
+    // home folder are one row to a finder — and the first, pinned, is
+    // dragged by its handle below the second in the reorder mode: it lands
+    // last, and loose (S3, D115, D145).
+    let first = desk.spawn(&daemon.folder(), Some("alpha"))?;
+    let second = desk.spawn(&daemon.folder(), Some("beta"))?;
+    emulator.wait_for_text("beta")?;
+    emulator.long_press_text("alpha")?;
+    emulator.tap_tag("action-pin")?;
+    desk.wait_for_sessions("alpha pinned", |list| list[0].id == first.id && list[0].pinned)?;
+    emulator.wait_for_text("Pinned")?;
+    emulator.tap_tag("reorder")?;
+    emulator.wait_for_tag("drag-handle")?;
+    emulator.screenshot(&out.join("sessions-reorder-mode.png"))?;
+    emulator.drag_handle("alpha", "beta")?;
+    desk.wait_for_sessions("the first dragged last and loose", |list| {
+        list.len() == 2 && list[0].id == second.id && list[1].id == first.id && !list[1].pinned
+    })?;
+    emulator.wait_for_no_text("Pinned")?;
+    emulator.screenshot(&out.join("sessions-reordered.png"))?;
+    // Out of the mode, a tap opens a session again.
+    emulator.tap_tag("reorder-done")?;
+    emulator.wait_for_tag("new-session")?;
+
     desk.close();
     daemon.stop()?;
     Ok(())
@@ -461,6 +508,8 @@ fn voice(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String
         return Ok(());
     };
     let daemon = Daemon::start_with(workspace, out, vec![("GEMINI_API_KEY".to_string(), key)])?;
+    // On after the start (V8): the phone hears of it live, below.
+    daemon.set_voice(true)?;
     let desk = pair_fresh(emulator, &daemon)?;
     // The fixture where the debug recorder looks, through the app's own user.
     let fixture = workspace.join("crates/live/fixtures/birch-canoe.raw");
@@ -492,6 +541,38 @@ fn target_dir(workspace: &Path) -> PathBuf {
         Some(dir) => dir,
         None => workspace.join("target"),
     }
+}
+
+/// The centre of the node in `dump` whose text or description is
+/// `needle`, or — `by_tag` — whose resource id (a Compose test tag) or
+/// class name ends with it.
+fn locate(dump: &str, needle: &str, by_tag: bool) -> Option<(i32, i32)> {
+    for node in dump.split("<node ") {
+        let attr = |name: &str| {
+            node.split(&format!(" {name}=\"")).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or("")
+        };
+        // uiautomator names a custom view `android.view.View`; the
+        // terminal is the child of Compose's holder of it.
+        let matches = if by_tag {
+            attr("resource-id") == needle
+                || attr("resource-id").ends_with(&format!("/{needle}"))
+                || (needle == "TerminalView" && attr("class").ends_with(".ViewFactoryHolder"))
+        } else {
+            attr("text") == needle || attr("content-desc") == needle
+        };
+        if !matches {
+            continue;
+        }
+        let numbers: Vec<i32> = attr("bounds")
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse().ok())
+            .collect();
+        if let [x1, y1, x2, y2] = numbers[..] {
+            return Some(((x1 + x2) / 2, (y1 + y2) / 2));
+        }
+    }
+    None
 }
 
 pub struct Emulator {
@@ -620,33 +701,10 @@ impl Emulator {
     fn find(&self, needle: &str, by_tag: bool) -> Result<(i32, i32), String> {
         let deadline = Instant::now() + SCREEN_WAIT;
         while Instant::now() < deadline {
-            if let Ok(dump) = self.ui_dump() {
-                for node in dump.split("<node ") {
-                    let attr = |name: &str| {
-                        node.split(&format!(" {name}=\"")).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or("")
-                    };
-                    // uiautomator names a custom view `android.view.View`;
-                    // the terminal is the child of Compose's holder of it.
-                    let matches = if by_tag {
-                        attr("resource-id") == needle
-                            || attr("resource-id").ends_with(&format!("/{needle}"))
-                            || (needle == "TerminalView" && attr("class").ends_with(".ViewFactoryHolder"))
-                    } else {
-                        attr("text") == needle || attr("content-desc") == needle
-                    };
-                    if !matches {
-                        continue;
-                    }
-                    let bounds = attr("bounds");
-                    let numbers: Vec<i32> = bounds
-                        .split(|c: char| !c.is_ascii_digit())
-                        .filter(|s| !s.is_empty())
-                        .filter_map(|s| s.parse().ok())
-                        .collect();
-                    if let [x1, y1, x2, y2] = numbers[..] {
-                        return Ok(((x1 + x2) / 2, (y1 + y2) / 2));
-                    }
-                }
+            if let Ok(dump) = self.ui_dump()
+                && let Some(centre) = locate(&dump, needle, by_tag)
+            {
+                return Ok(centre);
             }
             std::thread::sleep(Duration::from_millis(500));
         }
@@ -726,6 +784,43 @@ impl Emulator {
         self.adb(&["shell", "input", "swipe", &x, &y, &x, &y, "900"])
     }
 
+    /// In the reorder mode: a finger down on the handle of the row `from`,
+    /// carried past the row `to` and let go, one event at a time — the
+    /// handle takes the row at once, but Compose sees moves only between
+    /// frames.
+    pub fn drag_handle(&self, from: &str, to: &str) -> Result<(), String> {
+        let (_, y1) = self.find(from, false)?;
+        let (_, y2) = self.find(to, false)?;
+        let (x, _) = self.find("drag-handle", true)?;
+        let x = x.to_string();
+        self.adb(&["shell", "input", "motionevent", "DOWN", &x, &y1.to_string()])?;
+        std::thread::sleep(Duration::from_millis(200));
+        for step in 1..=8 {
+            let y = y1 + (y2 - y1) * step / 8;
+            self.adb(&["shell", "input", "motionevent", "MOVE", &x, &y.to_string()])?;
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        // Past the row's middle, so that the slot beyond it is taken.
+        let past = y2 + (y2 - y1).signum() * 40;
+        self.adb(&["shell", "input", "motionevent", "MOVE", &x, &past.to_string()])?;
+        std::thread::sleep(Duration::from_millis(400));
+        self.adb(&["shell", "input", "motionevent", "UP", &x, &past.to_string()])
+    }
+
+    /// Whether the tagged node is on screen now, in one look.
+    pub fn has_tag(&self, tag: &str) -> Result<bool, String> {
+        Ok(locate(&self.ui_dump()?, tag, true).is_some())
+    }
+
+    /// A finger down the middle of the tagged view by `dy` pixels,
+    /// positive downwards.
+    pub fn swipe_tag(&self, tag: &str, dy: i32) -> Result<(), String> {
+        let (x, y) = self.find(tag, true)?;
+        let (from, to) = (y - dy / 2, y + dy / 2);
+        let x = x.to_string();
+        self.adb(&["shell", "input", "swipe", &x, &from.to_string(), &x, &to.to_string(), "400"])
+    }
+
     /// Compose test tags reach uiautomator as resource ids
     /// (`testTagsAsResourceId` in the app).
     pub fn tap_tag(&self, tag: &str) -> Result<(), String> {
@@ -786,6 +881,19 @@ impl Emulator {
 
     pub fn wait_for_text(&self, needle: &str) -> Result<(), String> {
         self.wait_for_text_within(needle, SCREEN_WAIT)
+    }
+
+    pub fn wait_for_no_text(&self, needle: &str) -> Result<(), String> {
+        let deadline = Instant::now() + SCREEN_WAIT;
+        while Instant::now() < deadline {
+            if let Ok(dump) = self.ui_dump()
+                && !dump.contains(needle)
+            {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Err(format!("{needle:?} did not leave the screen"))
     }
 
     pub fn wait_for_text_within(&self, needle: &str, wait: Duration) -> Result<(), String> {

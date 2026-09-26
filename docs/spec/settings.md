@@ -61,7 +61,7 @@
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true,
                 "option_as_alt": false },   // macOS only: true, "left", "right" — Option как Alt (D133)
   "sessions": { "names_from_prompt": true, "names_from_agent": true },
-  "voice": { "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
+  "voice": { "enabled": false, "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
              "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } },
   "remote": { "enabled": false, "listen": ["tailscale0:7337"] },
   "mobile": { "extra_keys": [["ESC", "/", { "key": "-", "popup": "|" }, "HOME", "UP", "END", "PGUP"],

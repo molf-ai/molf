@@ -20,7 +20,7 @@ use std::{
 };
 
 use molf_client::{Client, Event};
-use molf_proto::{Call, CallResult, Encoding, ExtraKey, ScreenReplica, SessionId, SessionInfo, Update};
+use molf_proto::{Call, CallResult, Encoding, ExtraKey, ScreenReplica, Scroller, SessionId, SessionInfo, Update};
 use molf_tls::{Fingerprint, Identity};
 
 use crate::api::{HostState, Listener};
@@ -31,13 +31,24 @@ const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// How long `SubscribeSessions` may take to be answered.
 const ANSWER: Duration = Duration::from_secs(10);
-/// The phone's pace: four frames a second (MB8).
-pub const INTERVAL_MS: u32 = 250;
+/// Rows the phone keeps beyond each edge of its screen (T7): a screen's
+/// worth. A fling runs at up to a couple of hundred rows a second, and the
+/// daemon's answer takes a few tens of milliseconds on a home network and
+/// a couple of hundred across the world; a screen covers either without
+/// the picture running into rows it does not have.
+pub fn overscan(rows: u16) -> u16 {
+    rows
+}
 
 /// One session the phone shows: the copy of its screen and the size the
 /// phone asked for.
 pub struct Showing {
     pub replica: ScreenReplica,
+    /// The picture under the finger, ahead of the daemon's viewport (T7).
+    pub scroller: Scroller,
+    /// Fractions of a row a swipe moved while the program had the mouse,
+    /// until they make a whole wheel press.
+    pub wheel_debt: f32,
     pub cols: u16,
     pub rows: u16,
     /// An `Attach` is out; a delta that arrives meanwhile is for the copy
@@ -54,6 +65,8 @@ pub struct HostModel {
     pub state: HostState,
     pub sessions: Vec<SessionInfo>,
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+    /// Voice input on at the host (V8): off until the daemon says.
+    pub voice: bool,
     /// The daemon's `run`, for telling a restart from a hiccup (PR7).
     pub run: Option<String>,
     /// The live connection, while there is one: what input goes through.
@@ -235,6 +248,8 @@ impl HostLink {
             let mut model = self.model.lock().unwrap();
             let showing = model.showings.entry(session).or_insert_with(|| Showing {
                 replica: ScreenReplica::default(),
+                scroller: Scroller::new(),
+                wheel_debt: 0.0,
                 cols,
                 rows,
                 attaching: false,
@@ -250,7 +265,16 @@ impl HostLink {
         let to_worker = self.to_worker.clone();
         let generation = self.generation.load(Ordering::Acquire);
         client.request_with(
-            Call::Attach { session, cols, rows, interval_ms: Some(INTERVAL_MS), observer: false },
+            Call::Attach {
+                session,
+                cols,
+                rows,
+                // The pace is the link's: each screen waits for the ack of the
+                // last (MB8, D144).
+                interval_ms: None,
+                observer: false,
+                overscan: overscan(rows),
+            },
             move |result| {
                 let _ = to_worker.send(Msg::Attached(generation, session, result));
             },
@@ -431,7 +455,16 @@ impl Worker {
         let to_worker = self.to_self.clone();
         let generation = self.generation.load(Ordering::Acquire);
         client.request_with(
-            Call::Attach { session, cols, rows, interval_ms: Some(INTERVAL_MS), observer: false },
+            Call::Attach {
+                session,
+                cols,
+                rows,
+                // The pace is the link's: each screen waits for the ack of the
+                // last (MB8, D144).
+                interval_ms: None,
+                observer: false,
+                overscan: overscan(rows),
+            },
             move |result| {
                 let _ = to_worker.send(Msg::Attached(generation, session, result));
             },
@@ -460,6 +493,10 @@ impl Worker {
             }
             Update::MobileSettings { extra_keys } => {
                 self.model.lock().unwrap().extra_keys = Some(extra_keys);
+                self.listener.settings_changed(self.host());
+            }
+            Update::Voice { enabled } => {
+                self.model.lock().unwrap().voice = enabled;
                 self.listener.settings_changed(self.host());
             }
             Update::InputRejected { session, error, .. } => {
@@ -503,7 +540,7 @@ impl Worker {
             showing.attaching = false;
             match result {
                 CallResult::Screen { screen } => {
-                    showing.replica = ScreenReplica::default();
+                    showing.replica = ScreenReplica { overscan: overscan(showing.rows), ..ScreenReplica::default() };
                     let _ = showing.replica.apply(&screen);
                 }
                 other => {

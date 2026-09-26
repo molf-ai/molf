@@ -16,6 +16,7 @@ import molf.core.ExtraKeyRow
 import molf.core.HostInfo
 import molf.core.Listener
 import molf.core.ScreenSnapshot
+import molf.core.ScrollPosition
 import molf.core.SessionRow
 import molf.core.Storage
 
@@ -41,6 +42,8 @@ data class AppState(
     /// The copy of the screen of the session being shown, if any.
     val terminal: ScreenSnapshot? = null,
     val extraKeys: Map<String, List<ExtraKeyRow>> = emptyMap(),
+    /// Hosts with voice input on (V8); a host not here has it off.
+    val voice: Map<String, Boolean> = emptyMap(),
     val textLine: Boolean = false,
     /// A code the interface turns into words (D91); cleared once shown.
     val notice: String? = null,
@@ -48,6 +51,9 @@ data class AppState(
     val actions: ULong? = null,
     val renaming: ULong? = null,
     val stopping: ULong? = null,
+    /// The list of sessions is in its reorder mode: rows are moved by
+    /// their handles and neither open nor show their actions.
+    val reordering: Boolean = false,
     /// The microphone is open, or the daemon is listening to what it heard.
     val dictation: Dictation? = null,
 )
@@ -117,8 +123,14 @@ class CoreBridge(
         }
 
         override fun settingsChanged(host: String) {
-            val rows = core.extraKeys(host) ?: return
-            _state.update { it.copy(extraKeys = it.extraKeys + (host to rows)) }
+            val rows = core.extraKeys(host)
+            val voice = core.voiceEnabled(host)
+            _state.update {
+                it.copy(
+                    extraKeys = if (rows != null) it.extraKeys + (host to rows) else it.extraKeys,
+                    voice = it.voice + (host to voice),
+                )
+            }
         }
 
         override fun notice(host: String, code: String) {
@@ -154,6 +166,8 @@ class CoreBridge(
     /// interface has asked for the permission before this.
     fun startDictation(context: android.content.Context) {
         val shown = _state.value.screen as? Screen.Terminal ?: return
+        // No key on screen without it; a call from elsewhere is still no.
+        if (_state.value.voice[shown.host] != true) return
         if (_state.value.dictation != null) return
         core.dictationStart(shown.host, shown.session)
         _state.update { it.copy(dictation = Dictation(shown.host, shown.session)) }
@@ -215,9 +229,16 @@ class CoreBridge(
             pty.launch { core.paste(t.host, t.session, text) }
         }
 
-        override fun scroll(rows: Int) {
-            val t = shown() ?: return
-            pty.launch { core.scroll(t.host, t.session, rows) }
+        // On the caller's thread, not the pty's queue: the answer is where
+        // to draw this frame, and the call only sends.
+        override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? {
+            val t = shown() ?: return null
+            return core.scroll(t.host, t.session, rows, col.toUShort(), row.toUShort())
+        }
+
+        override fun settle(): ScrollPosition? {
+            val t = shown() ?: return null
+            return core.scrollSettle(t.host, t.session)
         }
     }
 
@@ -257,6 +278,10 @@ class CoreBridge(
     }
 
     fun showActions(id: ULong?) = _state.update { it.copy(actions = id, renaming = null, stopping = null) }
+
+    /// Into the reorder mode, from the bar or from a row's actions; out of
+    /// it with Done or Back.
+    fun reorderMode(on: Boolean) = _state.update { it.copy(reordering = on, actions = null) }
     fun showRename(id: ULong) = _state.update { it.copy(actions = null, renaming = id) }
 
     fun rename(id: ULong, name: String?) {
@@ -269,6 +294,13 @@ class CoreBridge(
         val host = host() ?: return
         _state.update { it.copy(actions = null) }
         scope.launch { core.setPinned(host, id, pinned) }
+    }
+
+    /// A row dragged to `index` of the whole list, into the section
+    /// `pinned` names (S3, D115). The list shows the daemon's answer.
+    fun reorder(id: ULong, index: Int, pinned: Boolean) {
+        val host = host() ?: return
+        scope.launch { core.reorder(host, id, index.toUInt(), pinned) }
     }
 
     /// Stop asks first when an agent lives in the session (S2); a shell
@@ -300,9 +332,13 @@ class CoreBridge(
     fun background() = core.background()
     fun networkChanged() = core.networkChanged()
 
-    fun show(screen: Screen) = _state.update { it.copy(screen = screen, pairError = null) }
+    fun show(screen: Screen) = _state.update { it.copy(screen = screen, pairError = null, reordering = false) }
 
     fun back(): Boolean {
+        if (_state.value.reordering) {
+            reorderMode(false)
+            return true
+        }
         val screen = _state.value.screen
         when (screen) {
             Screen.Hosts -> return false

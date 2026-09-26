@@ -46,6 +46,7 @@ import molf.core.AgentDot
 import molf.core.ExtraKeyInfo
 import molf.core.ExtraKeyRow
 import molf.core.ScreenSnapshot
+import molf.core.ScrollPosition
 import molf.core.SessionRow
 
 /// What the terminal screen tells the model.
@@ -54,7 +55,11 @@ interface TerminalActions {
     fun text(text: String)
     fun key(key: String, mods: Int, text: String?)
     fun paste(text: String)
-    fun scroll(rows: Int)
+    /// Rows — any fraction — negative for older, and the cell under the
+    /// finger; the answer is where the picture is now (T7).
+    fun scroll(rows: Float, col: Int, row: Int): ScrollPosition?
+    /// The finger is off: the picture comes to rest on a whole row.
+    fun settle(): ScrollPosition?
 }
 
 /// The rows as Termux has them, until the daemon sends its own (MB6).
@@ -77,6 +82,9 @@ fun TerminalScreen(
     onTextLine: (Boolean) -> Unit,
     onActions: () -> Unit = {},
     dictation: molf.app.Dictation? = null,
+    /// The host has voice input on (`voice.enabled` in its daemon.json,
+    /// V8): without it there is no microphone key at all.
+    voice: Boolean = true,
     onMic: () -> Unit = {},
     onDiscard: () -> Unit = {},
 ) {
@@ -106,7 +114,8 @@ fun TerminalScreen(
                             override fun onResize(cols: Int, rows: Int) = actions.resize(cols, rows)
                             override fun onText(text: String) = actions.text(text)
                             override fun onKey(key: String, mods: Int, text: String?) = actions.key(key, mods, text)
-                            override fun onScroll(rows: Int) = actions.scroll(rows)
+                            override fun onScroll(rows: Float, col: Int, row: Int) = actions.scroll(rows, col, row)
+                            override fun onSettle() = actions.settle()
                             override fun takeStickyMods(): Int {
                                 val taken = sticky.value
                                 sticky.value = 0
@@ -145,6 +154,7 @@ fun TerminalScreen(
             alt = alt,
             textLine = textLine,
             recording = dictation != null,
+            voice = voice,
             onMic = onMic,
             onKey = { name, popup ->
                 when (name.uppercase()) {
@@ -246,7 +256,8 @@ private fun Level(level: Float, modifier: Modifier) {
 }
 
 /// Two rows of eight: seven keys from the host and, eighth, the
-/// microphone (MB12) and the text line.
+/// microphone (MB12) — or nothing, on a host with voice off (V8) — and
+/// the text line.
 @Composable
 private fun ExtraKeys(
     rows: List<ExtraKeyRow>,
@@ -254,6 +265,7 @@ private fun ExtraKeys(
     alt: Boolean,
     textLine: Boolean,
     recording: Boolean,
+    voice: Boolean,
     onMic: () -> Unit,
     onKey: (String, String?) -> Unit,
     onTextLine: () -> Unit,
@@ -281,7 +293,7 @@ private fun ExtraKeys(
                 }
                 repeat(7 - row.keys.size.coerceAtMost(7)) { Spacer(Modifier.weight(1f)) }
                 Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
-                    if (index == 0) {
+                    if (index == 0 && voice) {
                         Box(
                             Modifier
                                 .width(36.dp)
@@ -297,7 +309,7 @@ private fun ExtraKeys(
                                 tint = if (recording) Ayu.bg else Ayu.text,
                             )
                         }
-                    } else {
+                    } else if (index == 1) {
                         Icon(
                             painterResource(R.drawable.ic_text_line),
                             contentDescription = stringResource(R.string.text_line),

@@ -1,9 +1,9 @@
 //! One client's idea of one session's screen, so the next delta can be the
 //! difference rather than the picture.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
-use super::{Line, Row, Screen, ScreenDelta};
+use super::{Around, Line, Row, Screen, ScreenDelta};
 use crate::session::SessionId;
 
 /// One of these per attachment, not per session: two clients of the same
@@ -15,6 +15,10 @@ pub struct ScreenTracker {
     /// costs a reference, not a copy of the screen per client per delta.
     known: Option<Arc<Screen>>,
     generation: u64,
+    /// Rows the peer wants beyond each edge of the viewport.
+    overscan: u16,
+    /// The rows around the viewport the peer holds, by absolute row.
+    known_around: HashMap<u64, Line>,
 }
 
 impl ScreenTracker {
@@ -22,9 +26,14 @@ impl ScreenTracker {
         Self::default()
     }
 
+    pub fn with_overscan(overscan: u16) -> Self {
+        Self { overscan, ..Self::default() }
+    }
+
     /// Forgets what the peer knows. The next delta will be a full screen.
     pub fn reset(&mut self) {
         self.known = None;
+        self.known_around.clear();
     }
 
     pub fn generation(&self) -> u64 {
@@ -51,12 +60,34 @@ impl ScreenTracker {
         };
 
         let known = self.known.as_deref();
+        // A full screen or a new row numbering and the peer starts its rows
+        // around the viewport over (the replica's rule); otherwise it gets
+        // those it lacks or holds different. What it held on screen it
+        // keeps by absolute row as the viewport leaves it, so a row that
+        // scrolled off an edge is not sent back to it.
+        let numbering_kept = !full && known.is_some_and(|k| k.history_revision == screen.history_revision);
+        let on_screen = |row: u64| {
+            let known = known?;
+            let index = usize::try_from(row.checked_sub(known.scrollback.offset)?).ok()?;
+            known.rows.get(index)
+        };
+        let mut around = Vec::new();
+        let mut known_around = HashMap::new();
+        for (row, line) in screen.around_for(self.overscan) {
+            let held = if numbering_kept { self.known_around.get(&row).or_else(|| on_screen(row)) } else { None };
+            if held.is_none_or(|held| !same(held, line)) {
+                around.push(Around(row, line.clone()));
+            }
+            known_around.insert(row, line.clone());
+        }
         let cursor_moved = known.is_none_or(|k| k.cursor != screen.cursor);
         let colours_moved = known.is_none_or(|k| (k.fg, k.bg) != (screen.fg, screen.bg));
         let scrollback_moved = known.is_none_or(|k| k.scrollback != screen.scrollback);
         let history_moved = known.is_none_or(|k| k.history_revision != screen.history_revision);
         let mouse_moved = known.is_none_or(|k| k.mouse != screen.mouse);
+        self.known_around = known_around;
         if indices.is_empty()
+            && around.is_empty()
             && scroll == 0
             && !cursor_moved
             && !colours_moved
@@ -78,6 +109,7 @@ impl ScreenTracker {
             full,
             scroll,
             rows,
+            around,
             cursor: (cursor_moved || full).then_some(screen.cursor),
             fg: (colours_moved || full).then_some(screen.fg),
             bg: (colours_moved || full).then_some(screen.bg),
@@ -96,48 +128,62 @@ fn same(a: &Line, b: &Line) -> bool {
     Arc::ptr_eq(a, b) || a == b
 }
 
-/// Rows that differ once the old screen is shifted up by `scroll`.
-fn changed_rows(known: &[Line], new: &[Line], scroll: u16) -> Vec<usize> {
-    let shift = scroll as usize;
+/// Rows that differ once the old screen is shifted up by `scroll` (down, if
+/// negative).
+fn changed_rows(known: &[Line], new: &[Line], scroll: i16) -> Vec<usize> {
     (0..new.len())
-        .filter(|&i| match known.get(i + shift) {
+        .filter(|&i| match shifted(known, i, scroll) {
             Some(before) => !same(before, &new[i]),
-            // Shifted in from below: nothing was there to compare against.
+            // Shifted in from beyond an edge: nothing was there to compare
+            // against.
             None => true,
         })
         .collect()
 }
 
-/// How far the viewport moved, judged by which shift explains the new screen
+/// What stands at row `i` of the new screen once the old one is shifted.
+fn shifted(known: &[Line], i: usize, scroll: i16) -> Option<&Line> {
+    let from = i as isize + scroll as isize;
+    usize::try_from(from).ok().and_then(|from| known.get(from))
+}
+
+/// How far the picture moved, judged by which shift explains the new screen
 /// with the fewest rows left over.
 ///
-/// Only a shift that puts some old row at the new top is tried: whatever else
-/// happened, the top row of a scrolled screen came from somewhere, and a
+/// Only a shift that puts some old row at the new top is tried upward, and
+/// one that puts the old top at some new row downward: whatever else
+/// happened, the edge row of a scrolled screen came from somewhere, and a
 /// comparison of one row rules out nearly every candidate. A scroll of `n`
-/// costs at least `n` rows — the ones that came in at the bottom — so a
+/// costs at least `n` rows — the ones that came in at the edge — so a
 /// candidate that already achieves that is as good as it gets and the search
 /// stops. Hashing every row to compare numbers instead was measured and lost:
 /// at forty rows the hashing costs more than the comparisons it saves, which
 /// mostly end at the first span's first byte.
-fn best_scroll(known: &[Line], new: &[Line]) -> u16 {
+///
+/// Downward is reading back through history: without it every row of a
+/// swipe up was sent whole, a screen per step.
+fn best_scroll(known: &[Line], new: &[Line]) -> i16 {
     let len = known.len();
     if len != new.len() || len < 2 {
         return 0;
     }
-    let cost = |shift: usize| (0..len).filter(|&i| known.get(i + shift).is_none_or(|k| !same(k, &new[i]))).count();
-    let mut best = 0u16;
+    let cost = |shift: i16| (0..len).filter(|&i| shifted(known, i, shift).is_none_or(|k| !same(k, &new[i]))).count();
+    let mut best = 0i16;
     let mut best_cost = cost(0);
     if best_cost == 0 {
         return 0;
     }
-    for shift in (1..len).filter(|&shift| same(&known[shift], &new[0])) {
+    let len = len.min(i16::MAX as usize);
+    let up = (1..len).filter(|&shift| same(&known[shift], &new[0])).map(|shift| shift as i16);
+    let down = (1..len).filter(|&shift| same(&known[0], &new[shift])).map(|shift| -(shift as i16));
+    for shift in up.chain(down) {
         let cost = cost(shift);
         if cost < best_cost {
-            best = shift as u16;
+            best = shift;
             best_cost = cost;
-            // A shift can never explain more than it costs, so `cost == shift`
-            // is a perfect scroll and nothing below it exists.
-            if cost <= shift {
+            // A shift can never explain more than it costs, so `cost ==
+            // |shift|` is a perfect scroll and nothing better exists.
+            if cost <= shift.unsigned_abs() as usize {
                 break;
             }
         }

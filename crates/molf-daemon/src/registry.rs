@@ -204,14 +204,16 @@ impl Registry {
     }
 
     /// The snapshot and the switch to "send me what follows", as one step:
-    /// the answer, then the daemon's problems, then whatever happens next.
-    pub fn subscribe(&mut self, client: u64, reply_id: u32) {
+    /// the answer, then the daemon's problems, then whether voice is on
+    /// (V8), then whatever happens next.
+    pub fn subscribe(&mut self, client: u64, reply_id: u32, voice: bool) {
         let sessions = self.snapshot();
         let problems = self.problems();
         let Some(slot) = self.clients.get_mut(&client) else { return };
         slot.subscribed = true;
         slot.outbox.reply(reply_id, CallResult::Sessions { sessions });
         slot.outbox.update(Update::Problems { problems });
+        slot.outbox.update(Update::Voice { enabled: voice });
     }
 
     pub fn snapshot(&self) -> Vec<SessionInfo> {

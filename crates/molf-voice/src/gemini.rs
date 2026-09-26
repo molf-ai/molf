@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn the_key_comes_from_the_settings_before_the_environment() {
         let voice: Voice = serde_json::from_value(json!({
-            "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
+            "enabled": true, "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
             "gemini": { "api_key": null, "model": "m" }
         }))
         .unwrap();

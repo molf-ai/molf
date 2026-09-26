@@ -61,6 +61,9 @@ struct Attachment {
     tracker: ScreenTracker,
     interval: Duration,
     last_sent: Instant,
+    /// The screen sent and not yet acknowledged (D144): until it is, the
+    /// next one waits, and then it is the newest.
+    awaiting: Option<u64>,
     seen_generation: Option<u64>,
     incarnation: u32,
     observer: bool,
@@ -87,6 +90,7 @@ impl Attachment {
         self.seen_generation = Some(published.generation);
         let delta = self.tracker.delta(session, published.incarnation, &published.screen)?;
         self.last_sent = now;
+        self.awaiting = Some(delta.generation);
         Some(delta)
     }
 }
@@ -381,6 +385,10 @@ impl Connection {
             if attachment.seen_generation == Some(attachment.entry.generation()) {
                 continue;
             }
+            // The last screen has not arrived yet: the ack wakes this loop.
+            if attachment.awaiting.is_some() {
+                continue;
+            }
             let since = now.duration_since(attachment.last_sent);
             if since < attachment.interval {
                 let wait = attachment.interval - since;
@@ -413,6 +421,13 @@ impl Connection {
                     return Err(ProtocolError::Handshake("input from an unpaired certificate".into()));
                 }
                 self.input(input)
+            }
+            ClientMessage::Ack { session, generation } => {
+                if let Some(attachment) = self.attachments.get_mut(&session)
+                    && attachment.awaiting.is_some_and(|awaiting| awaiting <= generation)
+                {
+                    attachment.awaiting = None;
+                }
             }
             ClientMessage::Request(request) => {
                 let result = match self.remote {
@@ -565,8 +580,8 @@ impl Connection {
                 Ok(session) => CallResult::Spawned { session },
                 Err(error) => CallResult::Error(error),
             },
-            Call::Attach { session, cols, rows, interval_ms, observer } => {
-                match self.attach(session, cols, rows, interval_ms, observer) {
+            Call::Attach { session, cols, rows, interval_ms, observer, overscan } => {
+                match self.attach(session, cols, rows, interval_ms, observer, overscan) {
                     Ok(result) => result,
                     Err(error) => CallResult::Error(error),
                 }
@@ -689,6 +704,11 @@ impl Connection {
                 // key is read now, so a key added to daemon.json since the
                 // last request counts.
                 let voice = hub.config().voice;
+                // Off in daemon.json (V8): a client that heard so never asks;
+                // one that did not is told, not served.
+                if !voice.enabled {
+                    return Some(CallResult::Error(CallError::voice(VoiceFailure::Disabled)));
+                }
                 let outbox = self.outbox.clone();
                 let spawned = std::thread::Builder::new().name("transcribe".into()).spawn(move || {
                     let text = molf_voice::gemini::Request::from_settings(&voice).and_then(|request| {
@@ -748,6 +768,7 @@ impl Connection {
         rows: u16,
         interval_ms: Option<u32>,
         observer: bool,
+        overscan: u16,
     ) -> Result<CallResult, CallError> {
         let entry = self.hub.find(session)?;
         // One interactive showing per session, and it belongs to the GUI
@@ -757,7 +778,7 @@ impl Connection {
         if !observer {
             self.hub.resize(&entry, cols, rows);
         }
-        entry.add_watcher(Watcher { client: self.client, waker: Arc::downgrade(&self.outbox.waker()) });
+        entry.add_watcher(Watcher { client: self.client, waker: Arc::downgrade(&self.outbox.waker()), overscan });
         entry.dirty.store(true, Ordering::Release);
         entry.render();
 
@@ -766,7 +787,7 @@ impl Connection {
         // The screen, its generation and its incarnation are one reading: a
         // publish between separate reads would mark as seen a screen the
         // client never got.
-        let mut tracker = ScreenTracker::new();
+        let mut tracker = ScreenTracker::with_overscan(overscan);
         let published = entry.published();
         let delta = tracker
             .delta(session, published.incarnation, &published.screen)
@@ -778,6 +799,7 @@ impl Connection {
                 tracker,
                 interval: Duration::from_millis(interval_ms.unwrap_or(0) as u64),
                 last_sent: Instant::now(),
+                awaiting: None,
                 seen_generation: Some(published.generation),
                 incarnation: published.incarnation,
                 observer,
@@ -793,6 +815,10 @@ impl Connection {
     /// about. Only this attachment, and only through the queue: moving every
     /// screen ahead of replies would overtake the answer to `Attach`, which
     /// must arrive before the deltas that patch it.
+    ///
+    /// It does not wait for the last screen's ack: the answer must not speak
+    /// of a picture the client does not have. One more screen in flight,
+    /// and only on a search.
     fn flush_screen(&mut self, session: SessionId) {
         if let Some(attachment) = self.attachments.get_mut(&session)
             && let Some(delta) = attachment.catch_up(session, Instant::now())

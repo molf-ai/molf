@@ -548,8 +548,8 @@ struct Buffer {
 }
 
 /// `GhosttyStyleColor`. The value is a union of a palette index, an RGB
-/// triple and eight bytes of padding; only its size matters here, because the
-/// colours are read already resolved and this struct is never looked into.
+/// triple and eight bytes of padding. The render state hands the viewport's
+/// colours out resolved; rows beyond it are resolved from this (`grid`).
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct StyleColor {
@@ -703,12 +703,22 @@ impl Renderer {
         self.mouse = term.mouse_reporting();
     }
 
-    pub fn frame(&mut self) -> Frame {
-        let mut frame = Frame { cols: self.cols, mouse: self.mouse, ..Frame::default() };
+    /// The screen's own foreground and background, as the last `update`
+    /// left them: what [`Term::rows_at`] needs to resolve inverse the way
+    /// `frame` does.
+    pub fn colours(&self) -> (Rgb, Rgb) {
+        let (mut fg, mut bg) = (Rgb::default(), Rgb::default());
         unsafe {
-            ghostty_render_state_get(self.state, RS_DATA_COLOR_FOREGROUND, &mut frame.fg as *mut Rgb as *mut c_void);
-            ghostty_render_state_get(self.state, RS_DATA_COLOR_BACKGROUND, &mut frame.bg as *mut Rgb as *mut c_void);
+            ghostty_render_state_get(self.state, RS_DATA_COLOR_FOREGROUND, &mut fg as *mut Rgb as *mut c_void);
+            ghostty_render_state_get(self.state, RS_DATA_COLOR_BACKGROUND, &mut bg as *mut Rgb as *mut c_void);
+        }
+        (fg, bg)
+    }
 
+    pub fn frame(&mut self) -> Frame {
+        let (fg, bg) = self.colours();
+        let mut frame = Frame { cols: self.cols, mouse: self.mouse, fg, bg, ..Frame::default() };
+        unsafe {
             let mut visible = false;
             let mut has_pos = false;
             ghostty_render_state_get(self.state, RS_DATA_CURSOR_VISIBLE, &mut visible as *mut bool as *mut c_void);
@@ -814,28 +824,7 @@ impl Renderer {
                             &mut style as *mut Style as *mut c_void,
                         );
                         if rc == SUCCESS {
-                            for (on, bit) in [
-                                (style.bold, attrs::BOLD),
-                                (style.italic, attrs::ITALIC),
-                                (style.underline != 0, attrs::UNDERLINE),
-                                (style.strikethrough, attrs::STRIKETHROUGH),
-                                (style.faint, attrs::FAINT),
-                            ] {
-                                if on {
-                                    attrs |= bit;
-                                }
-                            }
-                            // The engine resolves palette indices but leaves
-                            // inverse to the renderer. It is resolved here so
-                            // that no client has to know the rule: swapped,
-                            // with the screen's own colours standing in for
-                            // "default".
-                            if style.inverse {
-                                (fg, bg) = (Some(bg.unwrap_or(frame.bg)), Some(fg.unwrap_or(frame.fg)));
-                            }
-                            if style.invisible {
-                                fg = Some(bg.unwrap_or(frame.bg));
-                            }
+                            (attrs, fg, bg) = apply_style(&style, fg, bg, frame.fg, frame.bg);
                         }
                     }
 
@@ -886,28 +875,7 @@ impl Renderer {
                     while links.next_if(|run| (run.row, run.last) < (y, x)).is_some() {}
                     let link = links.peek().filter(|run| run.row == y && run.first <= x).map(|run| run.uri.as_str());
 
-                    match spans.last_mut() {
-                        // A cluster is a span of its own, and nothing joins it:
-                        // its text is one cell whatever its length.
-                        Some(last)
-                            if last.fg == fg
-                                && last.bg == bg
-                                && last.attrs == attrs
-                                && last.link.as_deref() == link
-                                && last.cells == cells
-                                && !matches!(cells, Cells::Cluster { .. }) =>
-                        {
-                            last.text.push_str(text)
-                        }
-                        _ => spans.push(Span {
-                            text: text.to_string(),
-                            fg,
-                            bg,
-                            attrs,
-                            link: link.map(str::to_string),
-                            cells,
-                        }),
-                    }
+                    push_cell(&mut spans, text, fg, bg, attrs, link, cells);
                     x += 1;
                 }
                 frame.rows.push(spans);
@@ -915,6 +883,68 @@ impl Renderer {
             }
         }
         frame
+    }
+}
+
+/// Attribute bits and final colours of a styled cell. The engine resolves
+/// palette indices but leaves inverse to the renderer; it is resolved here so
+/// that no client has to know the rule: swapped, with the screen's own
+/// colours standing in for "default".
+fn apply_style(
+    style: &Style,
+    mut fg: Option<Rgb>,
+    mut bg: Option<Rgb>,
+    screen_fg: Rgb,
+    screen_bg: Rgb,
+) -> (u8, Option<Rgb>, Option<Rgb>) {
+    let mut attrs = 0u8;
+    for (on, bit) in [
+        (style.bold, attrs::BOLD),
+        (style.italic, attrs::ITALIC),
+        (style.underline != 0, attrs::UNDERLINE),
+        (style.strikethrough, attrs::STRIKETHROUGH),
+        (style.faint, attrs::FAINT),
+    ] {
+        if on {
+            attrs |= bit;
+        }
+    }
+    if style.inverse {
+        (fg, bg) = (Some(bg.unwrap_or(screen_bg)), Some(fg.unwrap_or(screen_fg)));
+    }
+    if style.invisible {
+        fg = Some(bg.unwrap_or(screen_bg));
+    }
+    (attrs, fg, bg)
+}
+
+/// One cell onto the runs of its row: it joins the last run when it looks
+/// the same, and starts one otherwise. The viewport and the history beyond it
+/// (`grid`) are cut into runs by this one rule, so a row reads the same from
+/// either side of the edge of the screen.
+fn push_cell(
+    spans: &mut Vec<Span>,
+    text: &str,
+    fg: Option<Rgb>,
+    bg: Option<Rgb>,
+    attrs: u8,
+    link: Option<&str>,
+    cells: Cells,
+) {
+    match spans.last_mut() {
+        // A cluster is a span of its own, and nothing joins it: its text is
+        // one cell whatever its length.
+        Some(last)
+            if last.fg == fg
+                && last.bg == bg
+                && last.attrs == attrs
+                && last.link.as_deref() == link
+                && last.cells == cells
+                && !matches!(cells, Cells::Cluster { .. }) =>
+        {
+            last.text.push_str(text)
+        }
+        _ => spans.push(Span { text: text.to_string(), fg, bg, attrs, link: link.map(str::to_string), cells }),
     }
 }
 

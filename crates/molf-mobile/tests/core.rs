@@ -26,10 +26,15 @@ struct Daemon {
 }
 
 fn daemon_json(config: &Path, port: u16) {
+    daemon_json_with(config, port, "");
+}
+
+/// The network on, and `extra` — more members of the object — as written.
+fn daemon_json_with(config: &Path, port: u16, extra: &str) {
     std::fs::create_dir_all(config).unwrap();
     std::fs::write(
         config.join("daemon.json"),
-        format!(r#"{{ "remote": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }} }}"#),
+        format!(r#"{{ "remote": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{extra} }}"#),
     )
     .unwrap();
 }
@@ -331,16 +336,40 @@ fn spawn(desk: &Client, folder: &Path, name: &str) -> SessionInfo {
     }
 }
 
+/// The daemon's viewport as the phone holds it, without the rows around it.
 fn screen_text(core: &Core, host: &str, session: u64) -> String {
     core.screen(host.to_string(), session)
         .map(|s| {
             s.rows
                 .iter()
+                .skip((s.scroll_offset - s.first_row) as usize)
+                .take(s.scroll_len as usize)
                 .map(|r| r.spans.iter().map(|sp| sp.text.as_str()).collect::<String>().trim_end().to_string())
                 .collect::<Vec<_>>()
                 .join("\n")
         })
         .unwrap_or_default()
+}
+
+/// The daemon's own picture of the session, read by an observer that
+/// looks and leaves (DM10).
+fn daemon_text(desk: &Client, id: SessionId) -> String {
+    let text = match desk.call_blocking(
+        Call::Attach { session: id, cols: 60, rows: 20, interval_ms: None, observer: true, overscan: 0 },
+        WAIT,
+    ) {
+        CallResult::Screen { screen } => screen
+            .rows
+            .iter()
+            .map(|molf_proto::Row(_, line)| {
+                line.iter().map(|sp| sp.text.as_str()).collect::<String>().trim_end().to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => format!("{other:?}"),
+    };
+    let _ = desk.call_blocking(Call::Detach { session: id }, WAIT);
+    text
 }
 
 fn size_of(daemon: &Daemon, id: SessionId) -> (u16, u16) {
@@ -363,11 +392,12 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     assert!(until(|| core.extra_keys(host.clone()).is_some()));
     assert_eq!(core.extra_keys(host.clone()).unwrap()[0].keys[0].key, "ESC");
     assert!(noted.settings.lock().unwrap().contains(&host));
+    assert!(!core.voice_enabled(host.clone()), "voice is off until daemon.json says (V8)");
 
     core.attach(host.clone(), session.id.0, 40, 12);
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some()), "no screen");
     let screen = core.screen(host.clone(), session.id.0).unwrap();
-    assert_eq!((screen.cols, screen.rows.len()), (40, 12), "the phone's size");
+    assert_eq!((screen.cols, screen.scroll_len), (40, 12), "the phone's size");
     assert!(until(|| size_of(&daemon, session.id) == (40, 12)));
 
     // Typed from the phone: the echo is on the phone's screen.
@@ -394,10 +424,56 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     assert!(until(|| size_of(&daemon, session.id) == (60, 20)));
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.cols == 60)));
 
-    // A paste is one piece, and scrolling asks the daemon.
-    core.paste(host.clone(), session.id.0, "echo pasted-whole\n".into());
-    assert!(until(|| screen_text(&core, &host, session.id.0).contains("pasted-whole")));
-    core.scroll(host.clone(), session.id.0, -5);
+    // A paste is one piece; the shell's bracketed paste keeps the text in
+    // the line until Enter, as the phone's text line sends it (MB6).
+    core.paste(host.clone(), session.id.0, "echo pasted-whole".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    assert!(until(|| screen_text(&core, &host, session.id.0).contains("\npasted-whole\n")));
+
+    // A swipe moves the picture at once, by a fraction of a row, over the
+    // rows the phone holds above its screen; the daemon's viewport follows
+    // to the whole row, and the scrollbar says it is off the bottom.
+    core.paste(host.clone(), session.id.0, "seq 1 100; echo seq-done".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("\nseq-done\n")),
+        "phone:\n{}\n--- daemon:\n{}",
+        screen_text(&core, &host, session.id.0),
+        daemon_text(&desk, session.id)
+    );
+    let before = core.screen(host.clone(), session.id.0).unwrap();
+    // Attached at 12 rows: the rows above are that screen's worth.
+    assert_eq!(before.first_row + 12, before.scroll_offset, "a screen's worth of rows above it");
+    let moved = core.scroll(host.clone(), session.id.0, -0.5, 0, 0).expect("a position");
+    assert_eq!((moved.top, moved.fraction), (before.scroll_offset - 1, 0.5), "half a row, at once");
+    core.scroll(host.clone(), session.id.0, -9.5, 0, 0);
+    let rest = core.scroll_settle(host.clone(), session.id.0).expect("a position");
+    assert_eq!((rest.top, rest.fraction), (before.scroll_offset - 10, 0.0));
+    assert!(
+        until(|| {
+            core.screen(host.clone(), session.id.0)
+                .is_some_and(|s| s.scroll_offset + s.scroll_len < s.scroll_total && !s.mouse)
+                && !screen_text(&core, &host, session.id.0).contains("seq-done")
+                && screen_text(&core, &host, session.id.0).contains("\n90\n")
+        }),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
+
+    // A program with the mouse (D107): the swipe is its wheel, pressed
+    // once a row over the finger's cell, and the viewport stays put.
+    core.paste(host.clone(), session.id.0, "printf '\\033[?1000h\\033[?1006h'; cat -v".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.mouse)), "mouse mode not seen");
+    core.scroll(host.clone(), session.id.0, -1.5, 3, 2);
+    core.scroll(host.clone(), session.id.0, -0.5, 3, 2);
+    core.scroll(host.clone(), session.id.0, 1.0, 3, 2);
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("^[[<64;4;3M^[[<64;4;3M^[[<65;4;3M")),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
+    core.key(host.clone(), session.id.0, "c".into(), 2, Some("c".into()));
     core.mark_seen(host.clone(), session.id.0);
 
     // Detached: no more screens; a wrong session is a notice, not a crash.
@@ -469,6 +545,9 @@ fn the_phone_starts_names_pins_and_stops_sessions() {
     assert!(until(|| core.sessions(host.clone()).first().is_some_and(|s| s.id == other.id.0 && s.pinned)));
     core.set_pinned(host.clone(), other.id.0, false);
     assert!(until(|| core.sessions(host.clone()).last().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
+    // Dragged to the top of its section: the order is the person's (S3).
+    core.reorder(host.clone(), other.id.0, 0, false);
+    assert!(until(|| core.sessions(host.clone()).first().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
 
     core.stop_session(host.clone(), id);
     assert!(until(|| !daemon.hub.has_session(SessionId(id))));
@@ -595,6 +674,12 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
     let session = spawn(&desk, &folder, "dictate");
     assert!(until(|| !names(&core, &host).is_empty()));
+
+    // Off until daemon.json says so (V8), and the phone hears of it live.
+    assert!(!core.voice_enabled(host.clone()));
+    let port = daemon.hub.remote_addrs()[0].port();
+    daemon_json_with(&daemon.dirs.config, port, r#", "voice": { "enabled": true }"#);
+    assert!(until(|| core.voice_enabled(host.clone())), "voice was not switched on");
 
     core.dictation_start(host.clone(), session.id.0);
     let loud: Vec<u8> = (0..16_000u32).flat_map(|i| ((i % 40) as i16 * 800 - 16_000).to_le_bytes()).collect();

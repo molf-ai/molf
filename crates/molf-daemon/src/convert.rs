@@ -71,7 +71,9 @@ pub fn mouse(input: MouseInput) -> molf_session::Mouse {
 
 /// Takes the frame by value: its text moves into the wire spans instead of
 /// being copied, which on a busy screen is most of what a frame weighs.
-pub fn to_screen(frame: molf_session::Frame, bar: molf_session::Scrollbar, history_revision: u64) -> Screen {
+pub fn to_screen(snapshot: molf_session::Snapshot) -> Screen {
+    let molf_session::Snapshot { frame, scrollbar: bar, revision: history_revision, above, below } = snapshot;
+    let line = |row: Vec<molf_session::Span>| row.into_iter().map(span).collect::<Arc<[Span]>>();
     let cursor = match frame.cursor {
         None => Cursor::Hidden,
         Some((col, row)) => Cursor::Shown {
@@ -88,7 +90,7 @@ pub fn to_screen(frame: molf_session::Frame, bar: molf_session::Scrollbar, histo
         },
     };
     Screen {
-        rows: frame.rows.into_iter().map(|row| row.into_iter().map(span).collect::<Arc<[Span]>>()).collect(),
+        rows: frame.rows.into_iter().map(line).collect(),
         cols: frame.cols,
         cursor,
         fg: rgb(frame.fg),
@@ -96,6 +98,8 @@ pub fn to_screen(frame: molf_session::Frame, bar: molf_session::Scrollbar, histo
         scrollback: scrollbar(bar),
         history_revision,
         mouse: frame.mouse,
+        above: above.into_iter().map(line).collect(),
+        below: below.into_iter().map(line).collect(),
     }
 }
 

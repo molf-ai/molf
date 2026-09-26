@@ -65,6 +65,9 @@ fun App(bridge: CoreBridge) {
                         onOpen = { bridge.openTerminal(screen.host, it.id) },
                         onNew = bridge::newSession,
                         onActions = { bridge.showActions(it.id) },
+                        reordering = state.reordering,
+                        onReorderMode = bridge::reorderMode,
+                        onReorder = { session, index, pinned -> bridge.reorder(session.id, index, pinned) },
                     )
                 }
                 is Screen.Terminal -> {
@@ -81,6 +84,7 @@ fun App(bridge: CoreBridge) {
                         onTextLine = bridge::setTextLine,
                         onActions = { bridge.showActions(screen.session) },
                         dictation = state.dictation,
+                        voice = state.voice[screen.host] ?: false,
                         onMic = {
                             when {
                                 state.dictation != null -> bridge.stopDictation()
@@ -106,6 +110,7 @@ fun App(bridge: CoreBridge) {
                     onRename = { bridge.showRename(row.id) },
                     onPin = { bridge.setPinned(row.id, it) },
                     onResetName = { bridge.rename(row.id, null); bridge.showActions(null) },
+                    onReorder = { bridge.reorderMode(true) },
                     onStop = { bridge.askStop(row.id) },
                 )
             }
@@ -130,6 +135,7 @@ private fun Notice(code: String, onShown: () -> Unit) {
         "voice_nothing_heard" -> androidx.compose.ui.res.stringResource(R.string.voice_nothing_heard)
         "voice_terminal_gone" -> androidx.compose.ui.res.stringResource(R.string.voice_terminal_gone)
         "voice_no_api_key" -> androidx.compose.ui.res.stringResource(R.string.voice_no_api_key)
+        "voice_disabled" -> androidx.compose.ui.res.stringResource(R.string.voice_disabled)
         "voice_too_long" -> androidx.compose.ui.res.stringResource(R.string.voice_too_long)
         "voice_refused" -> androidx.compose.ui.res.stringResource(R.string.voice_refused)
         "voice_failed" -> androidx.compose.ui.res.stringResource(R.string.voice_failed)

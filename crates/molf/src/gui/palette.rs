@@ -158,6 +158,7 @@ impl Palette {
                 Need::Terminal if !has_tab => return Some(t!("palette-no-terminal")),
                 Need::Tab if !has_tab => return Some(t!("palette-no-tab")),
                 Need::Daemon if !shell.connected() => return Some(t!("palette-disconnected")),
+                Need::Voice if !shell.voice_enabled() => return Some(t!("palette-no-voice")),
                 _ => {}
             }
         }

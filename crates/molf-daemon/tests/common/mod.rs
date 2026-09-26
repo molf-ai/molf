@@ -120,7 +120,7 @@ impl Peer {
 
     pub fn attach(&self, session: SessionId) -> ScreenReplica {
         let mut replica = ScreenReplica::default();
-        match self.call(Call::Attach { session, cols: 80, rows: 24, interval_ms: None, observer: false }) {
+        match self.call(Call::Attach { session, cols: 80, rows: 24, interval_ms: None, observer: false, overscan: 0 }) {
             CallResult::Screen { screen } => {
                 replica.apply(&screen).expect("the first screen is a full one");
             }

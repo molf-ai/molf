@@ -14,9 +14,11 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.OverScroller
 import androidx.core.content.res.ResourcesCompat
 import molf.app.R
 import molf.core.ScreenSnapshot
+import molf.core.ScrollPosition
 import kotlin.math.floor
 
 /// The terminal (MB2, MB6): draws the core's copy of the screen run by run
@@ -31,8 +33,13 @@ class TerminalView(context: Context) : View(context) {
         fun onText(text: String)
         /// A key by the engine's name with modifier bits (1 shift, 2 ctrl, 4 alt).
         fun onKey(key: String, mods: Int, text: String?)
-        /// Rows, negative for older.
-        fun onScroll(rows: Int)
+        /// Rows — any fraction of one — negative for older, and the cell
+        /// under the finger: a program with the mouse gets the swipe as its
+        /// wheel there (D107). Otherwise the answer is where the picture is
+        /// now (T7), `null` while it is the program's.
+        fun onScroll(rows: Float, col: Int, row: Int): ScrollPosition?
+        /// The finger is off and nothing carries the picture on.
+        fun onSettle(): ScrollPosition?
         /// CTRL or ALT held from the rows for the next key, and released.
         fun takeStickyMods(): Int
     }
@@ -61,11 +68,58 @@ class TerminalView(context: Context) : View(context) {
     private var cols = 0
     private var rows = 0
     private var screen: ScreenSnapshot? = null
-    private var dragged = 0f
+
+    /// Where the picture is (T7). The core moves it the moment a finger
+    /// does, and this view draws that at once rather than waiting for the
+    /// next copy of the screen: a copy is a recomposition away, and while
+    /// the finger is down it would bring a position a frame old.
+    private var position: ScrollPosition? = null
+    private var touching = false
+    private val fling = OverScroller(context)
+    private var flingY = 0
+
+    private val flingStep = object : Runnable {
+        override fun run() {
+            if (!fling.computeScrollOffset()) return settle()
+            val dy = fling.currY - flingY
+            flingY = fling.currY
+            val before = position
+            if (dy != 0) moveBy(dy.toFloat(), lastX, lastY)
+            // Against an end of history the picture stops, and so does the
+            // fling; a program's wheel has no end to tell of.
+            if (dy != 0 && before != null && position == before) {
+                fling.forceFinished(true)
+                return settle()
+            }
+            postOnAnimation(this)
+        }
+    }
+    private var lastX = 0f
+    private var lastY = 0f
+
+    private fun moveBy(pixels: Float, x: Float, y: Float) {
+        val col = (x / cellWidth).toInt().coerceIn(0, maxOf(0, cols - 1))
+        val row = (y / cellHeight).toInt().coerceIn(0, maxOf(0, rows - 1))
+        val moved = host?.onScroll(pixels / cellHeight, col, row) ?: return
+        if (moved != position) {
+            position = moved
+            invalidate()
+        }
+    }
+
+    private fun settle() {
+        val rest = host?.onSettle() ?: return
+        if (rest != position) {
+            position = rest
+            invalidate()
+        }
+    }
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean {
-            dragged = 0f
+            fling.forceFinished(true)
+            removeCallbacks(flingStep)
+            touching = true
             return true
         }
 
@@ -78,12 +132,18 @@ class TerminalView(context: Context) : View(context) {
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
             // A finger dragging down shows older rows: the history scrolls up.
-            dragged += distanceY
-            val whole = (dragged / cellHeight).toInt()
-            if (whole != 0) {
-                dragged -= whole * cellHeight
-                host?.onScroll(whole)
-            }
+            lastX = e2.x
+            lastY = e2.y
+            moveBy(distanceY, e2.x, e2.y)
+            return true
+        }
+
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+            // The platform's own deceleration, as every list on the phone
+            // has it: the picture is where the finger threw it.
+            flingY = 0
+            fling.fling(0, 0, 0, (-velocityY).toInt(), 0, 0, Int.MIN_VALUE / 2, Int.MAX_VALUE / 2)
+            postOnAnimation(flingStep)
             return true
         }
     })
@@ -109,9 +169,14 @@ class TerminalView(context: Context) : View(context) {
     /// — sees of the terminal.
     fun show(snapshot: ScreenSnapshot) {
         screen = snapshot
-        contentDescription = snapshot.rows.joinToString("\n") { row -> row.spans.joinToString("") { it.text }.trimEnd() }
+        if (!touching && fling.isFinished) position = snapshot.position
+        contentDescription = viewport(snapshot).joinToString("\n") { row -> row.spans.joinToString("") { it.text }.trimEnd() }
         invalidate()
     }
+
+    /// The daemon's viewport among the rows the snapshot holds.
+    private fun viewport(snapshot: ScreenSnapshot) =
+        snapshot.rows.drop((snapshot.scrollOffset - snapshot.firstRow).toInt()).take(snapshot.scrollLen.toInt())
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         val newCols = maxOf(1, floor(w / cellWidth).toInt())
@@ -137,8 +202,15 @@ class TerminalView(context: Context) : View(context) {
         fill.color = background
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
         if (screen == null) return
-        for ((rowIndex, row) in screen.rows.withIndex()) {
-            val top = rowIndex * cellHeight
+        val at = position ?: screen.position
+        // The picture is drawn from the row at its top edge, shifted up by
+        // the part of it already scrolled past; one row more than fits
+        // fills the gap that leaves at the bottom.
+        val shift = at.fraction * cellHeight
+        for (line in 0..rows) {
+            val index = (at.top.toLong() + line - screen.firstRow.toLong()).toInt()
+            val row = screen.rows.getOrNull(index) ?: continue
+            val top = line * cellHeight - shift
             var col = 0
             for (span in row.spans) {
                 val width = when (span.cells.toInt()) {
@@ -177,15 +249,18 @@ class TerminalView(context: Context) : View(context) {
             }
         }
         screen.cursor?.let { cursor ->
+            val absolute = screen.scrollOffset.toLong() + cursor.row.toLong()
+            val line = absolute - at.top.toLong()
+            if (line < 0 || line > rows) return@let
             val left = cursor.col.toInt() * cellWidth
-            val top = cursor.row.toInt() * cellHeight
+            val top = line * cellHeight - shift
             fill.color = if (cursorRed) Color.rgb(0xF0, 0x71, 0x78) else defaultFg
             when (cursor.shape.toInt()) {
                 2 -> canvas.drawRect(left, top, left + 2f, top + cellHeight, fill)
                 3 -> canvas.drawRect(left, top + cellHeight - 2f, left + cellWidth, top + cellHeight, fill)
                 else -> {
                     canvas.drawRect(left, top, left + cellWidth, top + cellHeight, fill)
-                    val under = cellAt(screen, cursor.col.toInt(), cursor.row.toInt())
+                    val under = cellAt(screen, cursor.col.toInt(), (absolute - screen.firstRow.toLong()).toInt())
                     if (under != null) {
                         text.color = background
                         text.typeface = regular
@@ -220,7 +295,16 @@ class TerminalView(context: Context) : View(context) {
         return null
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean = gestures.onTouchEvent(event) || super.onTouchEvent(event)
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val handled = gestures.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            touching = false
+            // A fling started on this very event carries the picture on and
+            // settles it itself.
+            if (fling.isFinished) settle()
+        }
+        return handled || super.onTouchEvent(event)
+    }
 
     override fun onCheckIsTextEditor(): Boolean = true
 

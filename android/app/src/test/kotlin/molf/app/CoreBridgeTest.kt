@@ -18,6 +18,7 @@ import molf.core.HostInfo
 import molf.core.HostState
 import molf.core.Listener
 import molf.core.ScreenSnapshot
+import molf.core.ScrollPosition
 import molf.core.SessionRow
 import molf.core.Storage
 import org.junit.After
@@ -116,8 +117,24 @@ class CoreBridgeTest {
         core.extraKeys = rows
         listener.settingsChanged("a")
         core.extraKeys = null
+        core.voice = false
         listener.settingsChanged("b")
         assertEquals(mapOf("a" to rows), state.extraKeys)
+        // Voice comes with the same callback, and a host without rows
+        // still says whether it has voice (V8).
+        assertEquals(mapOf("a" to true, "b" to false), state.voice)
+    }
+
+    @Test
+    fun dictationDoesNotStartOnAHostWithVoiceOff() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        core.voice = false
+        listener.settingsChanged("a")
+        showTerminal("a", 1u)
+        core.calls.clear()
+        bridge.startDictation(context)
+        assertNull(state.dictation)
+        assertEquals(emptyList<String>(), core.calls)
     }
 
     @Test
@@ -213,7 +230,7 @@ class CoreBridgeTest {
         bridge.terminal.text("ls")
         bridge.terminal.key("Enter", 0, null)
         bridge.terminal.paste("p")
-        bridge.terminal.scroll(-3)
+        bridge.terminal.scroll(-3f, 4, 5)
         assertEquals(emptyList<String>(), core.calls)
 
         bridge.openTerminal("a", 1u)
@@ -221,8 +238,8 @@ class CoreBridgeTest {
         bridge.terminal.text("ls")
         bridge.terminal.key("c", 2, null)
         bridge.terminal.paste("p")
-        bridge.terminal.scroll(-3)
-        assertEquals(listOf("text a 1 ls", "key a 1 c mods=2 text=null", "paste a 1 p", "scroll a 1 -3"), core.calls)
+        bridge.terminal.scroll(-3f, 4, 5)
+        assertEquals(listOf("text a 1 ls", "key a 1 c mods=2 text=null", "paste a 1 p", "scroll a 1 -3.0 at 4,5"), core.calls)
     }
 
     @Test
@@ -236,6 +253,21 @@ class CoreBridgeTest {
         assertTrue(bridge.back())
         assertEquals(Screen.Hosts, state.screen)
         assertFalse(bridge.back())
+    }
+
+    /// Back leaves the reorder mode before it leaves the list (D145); so
+    /// does going anywhere else.
+    @Test
+    fun backLeavesTheReorderModeFirst() {
+        bridge.show(Screen.Sessions("a"))
+        bridge.reorderMode(true)
+        assertTrue(state.reordering)
+        assertTrue(bridge.back())
+        assertFalse(state.reordering)
+        assertEquals(Screen.Sessions("a"), state.screen)
+        bridge.reorderMode(true)
+        bridge.show(Screen.Hosts)
+        assertFalse(state.reordering)
     }
 
     // ------------------------------------------------------------ managing (MB-4)
@@ -279,6 +311,16 @@ class CoreBridgeTest {
         assertNull(state.actions)
         bridge.rename(1u, null)
         assertEquals(listOf("rename a 1 x", "setPinned a 1 true", "rename a 1 null"), core.calls)
+    }
+
+    @Test
+    fun reorderGoesToTheHostOnScreen() {
+        bridge.reorder(1u, 2, true)
+        assertEquals(emptyList<String>(), core.calls)
+        bridge.open("a")
+        core.calls.clear()
+        bridge.reorder(1u, 2, true)
+        assertEquals(listOf("reorder a 1 2 true"), core.calls)
     }
 
     @Test
@@ -369,10 +411,12 @@ class CoreBridgeTest {
     private val workstation = HostInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), HostState.CONNECTED, 2u, 1u)
     private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", pinned = false, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
     private val shell = SessionRow(2u, 1u, "~", "/home/me", pinned = false, running = true, agent = null)
-    private val picture = ScreenSnapshot(3u, 40u, emptyList(), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
+    private val picture = ScreenSnapshot(3u, 40u, emptyList(), 0u, ScrollPosition(0u, 0f), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
 
-    /// A terminal in front with its first screen already on it.
+    /// A terminal in front with its first screen already on it, on a host
+    /// whose voice setting the bridge has heard.
     private fun showTerminal(host: String, session: ULong) {
+        listener.settingsChanged(host)
         bridge.openTerminal(host, session)
         core.screen = picture
         listener.screenChanged(host, session)
@@ -405,6 +449,7 @@ private class ScriptedCore : CoreInterface {
     val sessions = mutableMapOf<String, List<SessionRow>>()
     var screen: ScreenSnapshot? = null
     var extraKeys: List<ExtraKeyRow>? = null
+    var voice = true
     var pair: () -> String = { "host" }
     var spawn: () -> ULong = { 1u }
     var level = 0f
@@ -430,6 +475,7 @@ private class ScriptedCore : CoreInterface {
     }
     override fun rename(host: String, session: ULong, name: String?) { calls += "rename $host $session $name" }
     override fun setPinned(host: String, session: ULong, pinned: Boolean) { calls += "setPinned $host $session $pinned" }
+    override fun reorder(host: String, session: ULong, index: UInt, pinned: Boolean) { calls += "reorder $host $session $index $pinned" }
     override fun stopSession(host: String, session: ULong) { calls += "stopSession $host $session" }
     override fun dictationStart(host: String, session: ULong) { calls += "dictationStart $host $session" }
     override fun dictationFeed(pcm: ByteArray): Float {
@@ -450,9 +496,17 @@ private class ScriptedCore : CoreInterface {
     override fun key(host: String, session: ULong, key: String, mods: UByte, text: String?) { calls += "key $host $session $key mods=$mods text=$text" }
     override fun text(host: String, session: ULong, text: String) { calls += "text $host $session $text" }
     override fun paste(host: String, session: ULong, text: String) { calls += "paste $host $session $text" }
-    override fun scroll(host: String, session: ULong, rows: Int) { calls += "scroll $host $session $rows" }
+    override fun scroll(host: String, session: ULong, rows: Float, col: UShort, row: UShort): ScrollPosition? {
+        calls += "scroll $host $session $rows at $col,$row"
+        return null
+    }
+    override fun scrollSettle(host: String, session: ULong): ScrollPosition? {
+        calls += "scrollSettle $host $session"
+        return null
+    }
     override fun markSeen(host: String, session: ULong) { calls += "markSeen $host $session" }
     override fun extraKeys(host: String): List<ExtraKeyRow>? = extraKeys
+    override fun voiceEnabled(host: String): Boolean = voice
 }
 
 /// Storage the scripted core never reads.

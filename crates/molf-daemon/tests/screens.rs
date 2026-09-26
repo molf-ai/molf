@@ -32,6 +32,8 @@ fn read_until(
     while Instant::now() < deadline {
         match framed.recv::<ServerMessage>() {
             Ok(Recv::Message(ServerMessage::Update(Update::Screen { delta }))) => {
+                // As the client library does (D144): no ack, no next screen.
+                framed.send(&ClientMessage::Ack { session: delta.session, generation: delta.generation }).unwrap();
                 replica.apply(&delta).expect("no gaps on one connection");
                 if done(replica, None) {
                     return None;
@@ -39,7 +41,7 @@ fn read_until(
             }
             Ok(Recv::Message(ServerMessage::Reply(reply))) => {
                 if let CallResult::Screen { screen } = &reply.result {
-                    *replica = ScreenReplica::default();
+                    *replica = ScreenReplica { overscan: replica.overscan, ..ScreenReplica::default() };
                     replica.apply(screen).expect("a full screen");
                 }
                 if done(replica, Some(&reply)) {
@@ -69,7 +71,8 @@ fn a_search_answer_arrives_after_the_screen_it_speaks_of() {
 
     let mut framed = raw(&daemon);
     let mut replica = ScreenReplica::default();
-    let attach = Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false };
+    let attach =
+        Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false, overscan: 0 };
     framed.send(&ClientMessage::Request(Request { id: 1, call: attach })).unwrap();
     read_until(&mut framed, &mut replica, |replica, _| visible(replica).contains("READY"));
 
@@ -85,6 +88,92 @@ fn a_search_answer_arrives_after_the_screen_it_speaks_of() {
     let CallResult::Match { found: Some(found), .. } = reply.result else { panic!("no match: {:?}", reply.result) };
     let row = text(&replica, found.row as usize);
     assert!(row.contains("entry-017"), "the match is not where the answer says, on the screen before it: {row:?}");
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+}
+
+/// A client that asked for rows around its viewport holds them wherever the
+/// viewport goes, and gets the screens of its own scrolling as soon as it
+/// has acknowledged the last one.
+#[test]
+fn rows_around_the_viewport_come_with_it() {
+    let daemon = start();
+    let control = connect(&daemon);
+    let script = "i=1; while [ $i -le 200 ]; do printf 'entry-%03d\\n' $i; i=$((i+1)); done; echo READY; sleep 60";
+    let session = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", script]);
+
+    let mut framed = raw(&daemon);
+    let mut replica = ScreenReplica { overscan: 10, ..ScreenReplica::default() };
+    let attach =
+        Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false, overscan: 10 };
+    framed.send(&ClientMessage::Request(Request { id: 1, call: attach })).unwrap();
+    read_until(&mut framed, &mut replica, |replica, _| visible(replica).contains("READY"));
+    let around_text = |replica: &ScreenReplica, row: u64| replica.line_at(row).map(|line| grid::text(line));
+    let offset = replica.screen.scrollback.offset;
+    assert_eq!(replica.around.len(), 10, "ten rows above the bottom, none below");
+
+    // Back through history a row at a time, as a finger does; each screen
+    // comes at once.
+    for step in 1..=30u64 {
+        let asked = Instant::now();
+        let scroll = Call::Scroll { session: session.id, to: ScrollTo::By { rows: -1 } };
+        framed.send(&ClientMessage::Request(Request { id: 100 + step as u32, call: scroll })).unwrap();
+        read_until(&mut framed, &mut replica, |replica, _| replica.screen.scrollback.offset == offset - step);
+        assert!(asked.elapsed() < Duration::from_millis(150), "step {step} took {:?}", asked.elapsed());
+    }
+    let offset = replica.screen.scrollback.offset;
+    for row in offset - 10..offset + 24 + 10 {
+        let text = around_text(&replica, row).unwrap_or_else(|| panic!("row {row} is not held"));
+        // Row numbers count from the first line of output, `entry-001`.
+        assert_eq!(text.trim_end(), format!("entry-{:03}", row + 1), "row {row}");
+    }
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+}
+
+/// A client that has not acknowledged its last screen gets no other, however
+/// much the program prints; its ack brings the newest at once, not the ones
+/// in between (D144). What paces a phone on a slow link: nothing piles up
+/// behind it.
+#[test]
+fn the_next_screen_waits_for_the_ack_of_the_last_and_is_the_newest() {
+    let daemon = start();
+    let control = connect(&daemon);
+    let script = "i=0; while :; do i=$((i+1)); printf 'tick-%d\\n' $i; sleep 0.01; done";
+    let session = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", script]);
+
+    let mut framed = raw(&daemon);
+    let attach =
+        Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false, overscan: 0 };
+    framed.send(&ClientMessage::Request(Request { id: 1, call: attach })).unwrap();
+    let mut screens = Vec::new();
+    let deadline = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < deadline {
+        if let Ok(Recv::Message(ServerMessage::Update(Update::Screen { delta }))) = framed.recv::<ServerMessage>() {
+            screens.push(delta);
+        }
+    }
+    assert_eq!(screens.len(), 1, "one screen in flight until it is acknowledged");
+
+    let first = screens.pop().unwrap();
+    framed.send(&ClientMessage::Ack { session: first.session, generation: first.generation }).unwrap();
+    let asked = Instant::now();
+    let next = loop {
+        assert!(asked.elapsed() < WAIT, "no screen after the ack");
+        if let Ok(Recv::Message(ServerMessage::Update(Update::Screen { delta }))) = framed.recv::<ServerMessage>() {
+            break delta;
+        }
+    };
+    assert!(asked.elapsed() < Duration::from_millis(100), "the ack brings the next at once: {:?}", asked.elapsed());
+    // Half a second of ticks went by unsent; the screen after the ack shows
+    // where the program is now, not where it was.
+    let last_tick = |delta: &ScreenDelta| {
+        delta
+            .rows
+            .iter()
+            .filter_map(|Row(_, line)| grid::text(line).trim().strip_prefix("tick-")?.parse::<u32>().ok())
+            .max()
+            .unwrap_or(0)
+    };
+    assert!(last_tick(&next) >= last_tick(&first) + 20, "{} then {}", last_tick(&first), last_tick(&next));
     control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 

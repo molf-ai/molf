@@ -69,8 +69,14 @@ impl Observer {
     /// The session's screen as text, one line per row, trailing blanks cut.
     pub fn screen(&mut self, id: SessionId) -> Option<String> {
         let session = self.session(id)?;
-        let attach =
-            Call::Attach { session: id, cols: session.cols, rows: session.rows, interval_ms: None, observer: true };
+        let attach = Call::Attach {
+            session: id,
+            cols: session.cols,
+            rows: session.rows,
+            interval_ms: None,
+            observer: true,
+            overscan: 0,
+        };
         let result = self.call(attach)?;
         // An observer that stayed attached would be sent every delta of the
         // test's run for nothing.

@@ -1514,6 +1514,10 @@ impl Shell {
             // Only phones are sent this; a window that gets it has nothing
             // to show it on.
             Update::MobileSettings { .. } => {}
+            Update::Voice { enabled } => {
+                self.voice.enabled = enabled;
+                cx.notify();
+            }
         }
     }
 

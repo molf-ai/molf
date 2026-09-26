@@ -82,6 +82,8 @@ pub struct Voice {
     /// Where recordings come from: the default microphone, or in the tests,
     /// which have none, a recorder nobody feeds.
     open: Open,
+    /// What the daemon said last (V8): off until it says otherwise.
+    pub enabled: bool,
 }
 
 /// Opens a recording; the callback is told if the microphone goes away.
@@ -89,7 +91,7 @@ pub type Open = fn(Box<dyn FnOnce() + Send>) -> Result<Recorder, Error>;
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice { active: None, generations: 0, open: Recorder::open }
+        Voice { active: None, generations: 0, open: Recorder::open, enabled: false }
     }
 }
 
@@ -105,6 +107,12 @@ impl Shell {
         self.voice.active.as_ref()
     }
 
+    /// Whether the daemon has voice input on (V8): the key and the palette
+    /// entry do nothing without it.
+    pub fn voice_enabled(&self) -> bool {
+        self.voice.enabled
+    }
+
     /// `voice::Dictate`: start, or stop what is recording. A press while the
     /// text is on its way does nothing — it is most likely impatience, and
     /// the text arrives in a few seconds either way.
@@ -117,6 +125,11 @@ impl Shell {
     }
 
     fn start_dictation(&mut self, target: Target, cx: &mut Context<Self>) {
+        // Off in daemon.json (V8): the key does nothing, and the palette
+        // has already said why.
+        if !self.voice.enabled {
+            return;
+        }
         // Not without the daemon: it is the daemon that recognises, and a
         // minute spoken into a recording nobody can send is a minute lost.
         if !self.connected() {

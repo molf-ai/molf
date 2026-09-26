@@ -1,6 +1,10 @@
 // macOS defaults (C7, W11). `cmd` is free inside a terminal — no pty carries
-// it — so the application lives there. Not yet tried on a Mac; loaded and
-// checked by the same tests as the Linux set.
+// it — so the application lives there, as in Ghostty, kitty and every Mac
+// terminal; on Linux the same actions sit in `ctrl-shift-*` for the same
+// reason (settled with the owner 2026-09-26). Loaded and checked by the same
+// tests as the Linux set, pressed on the test platform in layer 2
+// (`the_macos_defaults_drive_the_same_actions`); on a Mac the owner pressed
+// `cmd-t`, the rest of the map takes the same path.
 //
 // Sections with a context come after the section without one: at equal depth
 // the later binding wins, and a binding without a context is as deep as any.

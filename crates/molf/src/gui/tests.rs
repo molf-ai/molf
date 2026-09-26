@@ -454,6 +454,45 @@ fn moving_a_tab_to_a_pane_by_keyboard(cx: &mut TestAppContext) {
     assert_eq!(terminal_groups(&model(cx), 0), 1);
 }
 
+/// C7, W11: the macOS defaults — `cmd-*` — drive the same actions as the
+/// Linux set. Pressed on the test platform, where `cmd` is the platform key
+/// on every system, with the macOS map installed in place of the Linux one
+/// (`install` starts from scratch). That a Mac hands `cmd-t` to GPUI the
+/// owner saw with his own hands (2026-09-26); the rest of the map follows
+/// the same path as here.
+#[gpui::test]
+fn the_macos_defaults_drive_the_same_actions(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.update(|cx| {
+        let refused = molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::MacOs, None));
+        assert!(refused.is_empty(), "{refused:?}");
+    });
+    cx.simulate_keystrokes(window, "ctrl-shift-t");
+    assert_eq!(terminal_tabs(&model(cx), 0), 2, "the Linux chord means nothing with the macOS map");
+
+    cx.simulate_keystrokes(window, "cmd-t");
+    assert_eq!(terminal_tabs(&model(cx), 0), 3, "cmd-t: a new terminal");
+    cx.simulate_keystrokes(window, "cmd-d");
+    let ws = model(cx);
+    assert_eq!(terminal_groups(&ws, 0), 2, "cmd-d: a split, with a new terminal in it");
+    assert_eq!(terminal_tabs(&ws, 0), 4);
+    let right = ws.windows()[0].active_group();
+    cx.simulate_keystrokes(window, "cmd-alt-left");
+    let left = model(cx).windows()[0].active_group();
+    assert_ne!(left, right, "cmd-alt-left: the pane on the left");
+    cx.simulate_keystrokes(window, "cmd-alt-right");
+    assert_eq!(model(cx).windows()[0].active_group(), right, "cmd-alt-right: back");
+
+    cx.simulate_keystrokes(window, "cmd-alt-left");
+    cx.simulate_keystrokes(window, "cmd-2");
+    let ws = model(cx);
+    let shown = ws.selected_session(ws.windows()[0].id).expect("a terminal in front");
+    assert_eq!(order(&ws)[1], shown.0, "cmd-2: the second tab of the group");
+    cx.simulate_keystrokes(window, "cmd-w");
+    assert_eq!(terminal_tabs(&model(cx), 0), 3, "cmd-w: the tab closed");
+    assert!(!sessions(cx).contains(&shown.0), "and the unpinned session at its prompt ended (D115)");
+}
+
 #[gpui::test]
 fn a_tab_released_outside_opens_a_window_and_comes_back(cx: &mut TestAppContext) {
     let window = start(cx, 2);

@@ -33,7 +33,9 @@ final class CoreBridge: Listener {
         hop { $0.screenArrived(host: host, session: session) }
     }
 
-    func settingsChanged(host: String) {}
+    func settingsChanged(host: String) {
+        hop { $0.loadExtraKeys(host: host) }
+    }
 
     func notice(host: String, code: String) {
         hop { $0.status = code }
@@ -51,6 +53,7 @@ final class MolfModel: ObservableObject {
     @Published var hosts: [HostInfo] = []
     @Published var sessionsByHost: [String: [SessionRow]] = [:]
     @Published var screens: [UInt64: ScreenSnapshot] = [:]
+    @Published var extraRows: [ExtraKeyRow] = []
     @Published var status = ""
     @Published var autoOpen: UInt64?
 
@@ -92,5 +95,14 @@ final class MolfModel: ObservableObject {
 
     func screenArrived(host: String, session: UInt64) {
         screens[session] = core.screen(host: host, session: session)
+    }
+
+    func attach(host: String, session: UInt64, cols: UInt16, rows: UInt16) {
+        core.attach(host: host, session: session, cols: cols, rows: rows)
+        screens[session] = core.screen(host: host, session: session)
+    }
+
+    func loadExtraKeys(host: String) {
+        extraRows = core.extraKeys(host: host) ?? []
     }
 }

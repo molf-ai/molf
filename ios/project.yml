@@ -14,6 +14,10 @@ targets:
     platform: iOS
     sources:
       - path: App
+        excludes:
+          - "Fonts/**"
+      - path: App/Fonts
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios
@@ -27,6 +31,9 @@ targets:
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: molf connects to your own computer on the local network.
         NSMicrophoneUsageDescription: molf dictates into the terminal of your computer.
+        UIAppFonts:
+          - LilexNerdFontMono-Regular.ttf
+          - LilexNerdFontMono-Bold.ttf
         CFBundleURLTypes:
           - CFBundleURLName: su.molf.pair
             CFBundleURLSchemes: [molf]

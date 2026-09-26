@@ -24,3 +24,20 @@ cli = ["uniffi/cli"]
 
 [dependencies]
 uniffi = "0.32"
+molf-proto.workspace = true
+molf-client.workspace = true
+molf-tls.workspace = true
+rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+# `tracing` events into logcat, under the tag `molf`.
+tracing-android = "0.2"
+
+[dev-dependencies]
+molf-daemon.workspace = true
+molf-platform.workspace = true
+tempfile = "3"

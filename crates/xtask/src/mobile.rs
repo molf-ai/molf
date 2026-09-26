@@ -10,11 +10,17 @@
 //! serial is fixed, so a second `adb` on the machine cannot be mistaken
 //! for it.
 
+mod daemon;
+
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command, ExitCode, Stdio},
     time::{Duration, Instant},
 };
+
+use molf_proto::PairingClosedReason;
+
+use self::daemon::Daemon;
 
 /// The system image the flake composes (flake.nix, `android`).
 const SYSTEM_IMAGE: &str = "system-images;android-36;google_apis;x86_64";
@@ -32,7 +38,8 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("cargo xtask mobile-live: cannot create {}: {error}", out.display());
         return ExitCode::FAILURE;
     }
-    let scenarios: Vec<&str> = if args.is_empty() { vec!["hello"] } else { args.iter().map(String::as_str).collect() };
+    let scenarios: Vec<&str> =
+        if args.is_empty() { vec!["hosts", "sessions"] } else { args.iter().map(String::as_str).collect() };
 
     eprintln!("==> building the APK");
     let built = Command::new("gradle")
@@ -59,7 +66,8 @@ pub fn run(args: &[String]) -> ExitCode {
         for scenario in &scenarios {
             eprintln!("==> scenario {scenario}");
             match *scenario {
-                "hello" => hello(&emulator, &out)?,
+                "hosts" => hosts(&emulator, &out)?,
+                "sessions" => sessions(&emulator, &out, &workspace)?,
                 other => return Err(format!("unknown scenario {other}")),
             }
         }
@@ -78,11 +86,69 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-/// MB-0: the app opens and shows the line the Rust core produced.
-fn hello(emulator: &Emulator, out: &Path) -> Result<(), String> {
+/// The app opens on the Computers screen with nothing paired yet.
+fn hosts(emulator: &Emulator, out: &Path) -> Result<(), String> {
+    emulator.adb(&["shell", "pm", "clear", "molf.app"])?;
     emulator.adb(&["shell", "am", "start", "-W", "-n", "molf.app/.MainActivity"])?;
-    emulator.wait_for_text("molf core")?;
-    emulator.screenshot(&out.join("hello.png"))?;
+    emulator.wait_for_text("No computers yet")?;
+    emulator.screenshot(&out.join("hosts.png"))?;
+    Ok(())
+}
+
+/// MB-2: a real daemon, pairing by the link (the QR's contents by `adb`),
+/// the list as the window sees it, a second link of the same daemon, a
+/// `cd` that renames a row, and a daemon restarted under the phone.
+fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String> {
+    let daemon = Daemon::start(workspace, out)?;
+    let desk = daemon.connect()?;
+    desk.subscribe()?;
+
+    // Pairing: the link, with the daemon's loopback seen from the emulator.
+    let link = desk.open_pairing()?;
+    let link = link.replace("127.0.0.1", "10.0.2.2");
+    eprintln!("==> deep link {link}");
+    emulator.adb(&["shell", "pm", "clear", "molf.app"])?;
+    emulator.open_link(&link)?;
+    desk.wait_for_pairing(PairingClosedReason::Paired)?;
+    emulator.wait_for_text("Sessions")?;
+    if desk.devices()? != 1 {
+        return Err("one pairing, one device expected".into());
+    }
+
+    // The list follows the window.
+    let folder = daemon.folder();
+    let alpha = desk.spawn(&folder, Some("alpha"))?;
+    let _beta = desk.spawn(&folder, Some("beta"))?;
+    emulator.wait_for_text("alpha")?;
+    emulator.wait_for_text("beta")?;
+    emulator.screenshot(&out.join("sessions.png"))?;
+
+    // A second link of the same daemon: addresses refreshed, no new device.
+    let again = desk.open_pairing()?.replace("127.0.0.1", "10.0.2.2");
+    emulator.open_link(&again)?;
+    std::thread::sleep(Duration::from_secs(3));
+    if desk.devices()? != 1 {
+        return Err("the second link paired the phone twice".into());
+    }
+    emulator.wait_for_text("alpha")?;
+
+    // `cd` in a session without a name of its own renames its row.
+    let plain = desk.spawn(&folder, None)?;
+    emulator.wait_for_text(&plain.name)?;
+    desk.type_line(&plain, "cd /tmp")?;
+    emulator.wait_for_text("tmp")?;
+    let _ = alpha;
+
+    // The daemon restarted: the list is back on its own.
+    daemon.stop()?;
+    let daemon = Daemon::start_again(daemon)?;
+    let desk = daemon.connect()?;
+    desk.subscribe()?;
+    emulator.wait_for_text("alpha")?;
+    emulator.wait_for_text("beta")?;
+    emulator.screenshot(&out.join("sessions-restored.png"))?;
+    desk.close();
+    daemon.stop()?;
     Ok(())
 }
 
@@ -191,6 +257,12 @@ impl Emulator {
             ));
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// A `molf://pair` link into the app, as a scanned code would open it.
+    pub fn open_link(&self, link: &str) -> Result<(), String> {
+        let command = format!("am start -W -a android.intent.action.VIEW -d '{link}' molf.app");
+        self.adb(&["shell", &command])
     }
 
     /// The accessibility tree of what is on screen, as `uiautomator` dumps

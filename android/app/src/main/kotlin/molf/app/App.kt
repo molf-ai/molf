@@ -1,25 +1,46 @@
 package molf.app
 
-import androidx.compose.foundation.layout.Box
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import molf.core.hello
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import molf.app.ui.HostsScreen
+import molf.app.ui.MolfTheme
+import molf.app.ui.PairScreen
+import molf.app.ui.SessionsScreen
 
-/// The whole interface. MB-0 shows one line that could only have come from
-/// the Rust core, which is what the screenshot of the live layer looks for.
+/// The whole interface: one screen at a time from the bridge's state.
 @Composable
-fun App() {
-    MaterialTheme(colorScheme = darkColorScheme()) {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(text = hello(), modifier = Modifier.testTag("hello"))
+fun App(bridge: CoreBridge) {
+    val state by bridge.state.collectAsStateWithLifecycle()
+    MolfTheme {
+        BackHandler(enabled = state.screen != Screen.Hosts) { bridge.back() }
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+            when (val screen = state.screen) {
+                Screen.Hosts -> HostsScreen(
+                    hosts = state.hosts,
+                    onOpen = bridge::open,
+                    onPair = { bridge.show(Screen.Pair) },
+                    onForget = bridge::forget,
+                )
+                is Screen.Sessions -> {
+                    val host = state.hosts.firstOrNull { it.id == screen.host }
+                    SessionsScreen(
+                        host = host,
+                        sessions = state.sessions[screen.host].orEmpty(),
+                        onBack = { bridge.back() },
+                        onOpen = {},
+                    )
+                }
+                Screen.Pair -> PairScreen(
+                    pairing = state.pairing,
+                    error = state.pairError,
+                    onBack = { bridge.back() },
+                    onLink = bridge::pair,
+                )
             }
         }
     }

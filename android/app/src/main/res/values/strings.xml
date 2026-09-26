@@ -1,4 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">molf</string>
+
+    <!-- Computers (Hosts) -->
+    <string name="computers">Computers</string>
+    <string name="pair_a_computer">Pair a computer</string>
+    <string name="no_computers">No computers yet. Pair one with the code molf shows on it.</string>
+    <plurals name="sessions_count">
+        <item quantity="one">%1$d session</item>
+        <item quantity="other">%1$d sessions</item>
+    </plurals>
+    <string name="host_connected">%1$s · %2$s</string>
+    <string name="host_connecting">%1$s · connecting</string>
+    <string name="host_unreachable">%1$s · unreachable, retrying</string>
+    <string name="forget">Forget</string>
+    <string name="waiting_count">%1$d</string>
+
+    <!-- Sessions -->
+    <string name="back">Back</string>
+    <string name="pinned">Pinned</string>
+    <string name="sessions">Sessions</string>
+    <string name="no_sessions">No sessions on this computer.</string>
+
+    <!-- Pair -->
+    <string name="scan_hint">Scan the code molf shows on your computer</string>
+    <string name="scan_how">Command palette → Pair a phone, or molf --pair in a terminal</string>
+    <string name="paste_link">Paste a pairing link</string>
+    <string name="camera_off">The camera is off. Paste the link instead, or allow the camera.</string>
+    <string name="camera_allow">Allow the camera</string>
+    <string name="pairing">Pairing…</string>
+    <string name="pair_not_a_link">That is not a molf pairing link.</string>
+    <string name="pair_unreachable">No address of the computer answered. Same network, or the VPN on?</string>
+    <string name="pair_refused">The computer refused: the code was used, expired, or wrong. Ask for a new one.</string>
+    <string name="pair_failed">Pairing did not work.</string>
 </resources>

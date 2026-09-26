@@ -134,6 +134,15 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons)
+    implementation(libs.lifecycle.runtime.compose)
+    // The camera for the pairing code (MB4): CameraX and ZXing, neither of
+    // which needs Google's services.
+    implementation(libs.camerax.core)
+    implementation(libs.camerax.camera2)
+    implementation(libs.camerax.lifecycle)
+    implementation(libs.camerax.view)
+    implementation(libs.zxing)
     // The AAR carries JNA's native library per ABI; the tests use the plain
     // jar on the host.
     implementation("${libs.jna.get()}@aar")

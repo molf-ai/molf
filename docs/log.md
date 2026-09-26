@@ -9,6 +9,14 @@
 
 ## Записи
 
+- **2026-09-26** — телефон, шаг MB-2 ([spec/mobile.md](spec/mobile.md)):
+  ядро `molf-mobile` — `Core` с хостами, спариванием по ссылке,
+  реконнектом и живым списком; Kotlin — экраны Computers, Sessions, Pair
+  a computer по макету (CameraX + ZXing, вставка ссылки, deep link
+  `molf://pair`), блоб ядра под ключом Keystore. Слой 1 — 6 тестов ядра
+  против демона в процессе; слой 2 — пять эталонов Roborazzi; слой 3 —
+  `cargo xtask mobile-live sessions` с настоящим демоном: спаривание,
+  список, вторая ссылка, `cd`, перезапуск демона — зелёный.
 - **2026-09-26** — телефон, шаги MB-0 и MB-1 ([spec/mobile.md](spec/mobile.md)).
   Окружение: Android SDK, NDK, эмулятор, Gradle и `cargo-ndk` в
   `flake.nix`; крейт `molf-mobile` (UniFFI) и `android/` (Kotlin, Compose);

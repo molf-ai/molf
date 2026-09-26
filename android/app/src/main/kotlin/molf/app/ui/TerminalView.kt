@@ -31,8 +31,9 @@ class TerminalView(context: Context) : View(context) {
         fun onText(text: String)
         /// A key by the engine's name with modifier bits (1 shift, 2 ctrl, 4 alt).
         fun onKey(key: String, mods: Int, text: String?)
-        /// Rows, negative for older.
-        fun onScroll(rows: Int)
+        /// Rows, negative for older, and the cell under the finger: a
+        /// program with the mouse gets the swipe as its wheel there (D107).
+        fun onScroll(rows: Int, col: Int, row: Int)
         /// CTRL or ALT held from the rows for the next key, and released.
         fun takeStickyMods(): Int
     }
@@ -82,7 +83,9 @@ class TerminalView(context: Context) : View(context) {
             val whole = (dragged / cellHeight).toInt()
             if (whole != 0) {
                 dragged -= whole * cellHeight
-                host?.onScroll(whole)
+                val col = (e2.x / cellWidth).toInt().coerceIn(0, maxOf(0, cols - 1))
+                val row = (e2.y / cellHeight).toInt().coerceIn(0, maxOf(0, rows - 1))
+                host?.onScroll(whole, col, row)
             }
             return true
         }

@@ -1,7 +1,15 @@
 package molf.app
 
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.moveBy
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.up
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
@@ -86,6 +94,53 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/sessions.png")
     }
 
+    /// One finger, three gestures: a tap opens, a long press held still is
+    /// the actions, a long press that moves drags the row — here "build"
+    /// up past two rows, to second in the list and still loose.
+    @Test
+    fun sessionsRowGestures() {
+        val rows = listOf(
+            SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", pinned = true, running = true, agent = null),
+            SessionRow(2u, 1u, "nixos", "/home/me/nixos", pinned = false, running = true, agent = null),
+            SessionRow(3u, 1u, "review voice plan", "/home/me/projects/molf", pinned = false, running = true, agent = null),
+            SessionRow(4u, 1u, "build", "/home/me/projects/molf", pinned = false, running = true, agent = null),
+        )
+        val opened = mutableListOf<String>()
+        val actions = mutableListOf<String>()
+        val moves = mutableListOf<Triple<String, Int, Boolean>>()
+        compose.setContent {
+            MolfTheme {
+                SessionsScreen(
+                    host = workstation, sessions = rows, onBack = {}, onNew = {},
+                    onOpen = { opened += it.name },
+                    onActions = { actions += it.name },
+                    onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) },
+                )
+            }
+        }
+        compose.onNodeWithText("nixos").performTouchInput { click() }
+        compose.onNodeWithText("review voice plan").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            up()
+        }
+        // The row, not the text in it: the text is a fifth of the height.
+        val rowHeight = compose.onAllNodesWithTag("session")[0].fetchSemanticsNode().size.height
+        compose.onNodeWithText("build").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, -rowHeight * 0.6f))
+            moveBy(Offset(0f, -rowHeight * 0.6f))
+            moveBy(Offset(0f, -rowHeight * 0.6f))
+            moveBy(Offset(0f, -rowHeight * 0.6f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("nixos"), opened)
+        assertEquals(listOf("review voice plan"), actions)
+        assertEquals(listOf(Triple("build", 1, false)), moves)
+    }
+
     @Test
     fun sessionActions() {
         val build = SessionRow(4u, 1u, "build", "/home/me/projects/molf", pinned = false, running = true, agent = null)
@@ -137,7 +192,7 @@ class ScreensTest {
         override fun text(text: String) {}
         override fun key(key: String, mods: Int, text: String?) {}
         override fun paste(text: String) {}
-        override fun scroll(rows: Int) {}
+        override fun scroll(rows: Int, col: Int, row: Int) {}
     }
 
     @Test

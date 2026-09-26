@@ -9,7 +9,10 @@ use std::{
 };
 
 use molf_client::Client;
-use molf_proto::{AgentState, Call, CallResult, Cursor, CursorShape, InputEvent, KeyAction, KeyInput, Lifecycle, ScrollTo, SessionId};
+use molf_proto::{
+    AgentState, Call, CallResult, Cursor, CursorShape, InputEvent, KeyAction, KeyInput, Lifecycle, MouseButton,
+    MouseInput, MouseKind, ScrollTo, SessionId,
+};
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
 use crate::{
@@ -495,6 +498,14 @@ impl Core {
         self.call(&host, Call::ReorderSession { session: SessionId(session), index, pinned });
     }
 
+    /// The row dragged to `index` — its place in the whole list once it
+    /// is taken out — and into the section `pinned` names (S3, D115). The
+    /// daemon keeps pinned rows first whatever the index says, and its
+    /// `SessionsReordered` is what the list follows.
+    pub fn reorder(&self, host: String, session: u64, index: u32, pinned: bool) {
+        self.call(&host, Call::ReorderSession { session: SessionId(session), index, pinned });
+    }
+
     /// Ends the process and the session (DM10). The question about a
     /// living agent is the interface's to ask first.
     pub fn stop_session(&self, host: String, session: u64) {
@@ -704,15 +715,45 @@ impl Core {
         self.input(&host, session, InputEvent::Paste { data: text.into_bytes() });
     }
 
-    /// The history by this many rows, negative for up; the program's own
-    /// wheel when it has the mouse (D107).
-    pub fn scroll(&self, host: String, session: u64, rows: i32) {
-        self.with_link(&host, |link| {
-            let client = link.model.lock().unwrap().client.clone();
-            if let Some(client) = client {
-                client.send(Call::Scroll { session: SessionId(session), to: ScrollTo::By { rows } });
-            }
-        });
+    /// A swipe of `rows` rows, negative for older, with the finger over
+    /// the cell (`col`, `row`). While the program has the mouse (D107) the
+    /// history it is looking at is its own — the alternate screen has
+    /// none to scroll — so the swipe reaches it as wheel presses, one a
+    /// row, as the window's trackpad does; otherwise the daemon's viewport
+    /// moves. The choice is made here, where the copy of the screen says
+    /// which it is, not on the phone, which only drew it.
+    pub fn scroll(&self, host: String, session: u64, rows: i32, col: u16, row: u16) {
+        let mouse = self
+            .with_link_value(&host, |link| {
+                link.model.lock().unwrap().showings.get(&SessionId(session)).is_some_and(|s| s.replica.screen.mouse)
+            })
+            .unwrap_or(false);
+        if !mouse {
+            return self.with_link(&host, |link| {
+                let client = link.model.lock().unwrap().client.clone();
+                if let Some(client) = client {
+                    client.send(Call::Scroll { session: SessionId(session), to: ScrollTo::By { rows } });
+                }
+            });
+        }
+        let button = if rows < 0 { MouseButton::WheelUp } else { MouseButton::WheelDown };
+        for _ in 0..rows.unsigned_abs() {
+            // The engine wants pixels and the cell they are measured in; a
+            // cell of one by one makes the finger's cell the pixel.
+            self.input(
+                &host,
+                session,
+                InputEvent::Mouse(MouseInput {
+                    kind: MouseKind::Press,
+                    button,
+                    mods: 0,
+                    x: col as f32 + 0.5,
+                    y: row as f32 + 0.5,
+                    cell_width: 1.0,
+                    cell_height: 1.0,
+                }),
+            );
+        }
     }
 
     /// The person looked at this session (P36).

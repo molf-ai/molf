@@ -11,7 +11,6 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -58,9 +56,13 @@ import java.util.concurrent.Executors
 import molf.app.PairError
 import molf.app.R
 
-/// The Pair a computer screen (mockup 5): the camera looking for the QR,
-/// how to get one, and a button for a pasted link. `camera` is off in the
-/// JVM screenshots, where there is none.
+/// The Pair a computer screen (mockup 5): the camera over the whole
+/// screen under the bar, looking for the QR, with the viewfinder's
+/// brackets in the middle and, over the picture at the bottom, how to get
+/// a code and a button for a pasted link. `camera` is off in the JVM
+/// screenshots, where there is none. Whole, not in a box: the preview is
+/// a surface of its own that the box's corners could not clip, and a
+/// bigger picture reads a code from further away.
 @Composable
 fun PairScreen(
     pairing: Boolean,
@@ -70,57 +72,61 @@ fun PairScreen(
     camera: Boolean = true,
 ) {
     val clipboard = LocalClipboardManager.current
-    Column(Modifier.fillMaxSize().testTag("pair-screen")) {
-        TopBar {
-            IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = Ayu.text)
-            }
-            Text(stringResource(R.string.pair_a_computer), style = MaterialTheme.typography.titleMedium)
-        }
-        Column(
-            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Box(Modifier.size(250.dp).background(Ayu.bar, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-                if (camera) Scanner(onLink = onLink)
-                Corners()
-            }
-            Spacer(Modifier.height(24.dp))
-            Text(stringResource(R.string.scan_hint), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(8.dp))
-            Text(stringResource(R.string.scan_how), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-            if (pairing) {
-                Spacer(Modifier.height(16.dp))
-                Text(stringResource(R.string.pairing), style = MaterialTheme.typography.bodyMedium, color = Ayu.accent, modifier = Modifier.testTag("pairing"))
-            }
-            if (error != null) {
-                Spacer(Modifier.height(16.dp))
-                val text = when (error) {
-                    PairError.NotALink -> R.string.pair_not_a_link
-                    PairError.Unreachable -> R.string.pair_unreachable
-                    PairError.Refused -> R.string.pair_refused
-                    PairError.Failed -> R.string.pair_failed
+    Box(Modifier.fillMaxSize().background(Ayu.bg).testTag("pair-screen")) {
+        Column(Modifier.fillMaxSize()) {
+            TopBar {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = Ayu.text)
                 }
-                Text(stringResource(text), style = MaterialTheme.typography.bodyMedium, color = Ayu.red, textAlign = TextAlign.Center, modifier = Modifier.testTag("pair-error"))
+                Text(stringResource(R.string.pair_a_computer), style = MaterialTheme.typography.titleMedium)
             }
-        }
-        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp)) {
-            OutlinedButton(
-                onClick = { clipboard.getText()?.text?.let(onLink) },
-                enabled = !pairing,
-                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("paste"),
-                shape = RoundedCornerShape(6.dp),
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = Ayu.key, contentColor = Ayu.text),
-            ) {
-                Text(stringResource(R.string.paste_link), style = MaterialTheme.typography.bodyLarge)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (camera) Scanner(onLink = onLink)
+                Box(Modifier.size(250.dp).align(Alignment.Center)) { Corners() }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .background(Ayu.bg.copy(alpha = 0.82f))
+                        .padding(horizontal = 32.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(stringResource(R.string.scan_hint), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(8.dp))
+                    Text(stringResource(R.string.scan_how), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    if (pairing) {
+                        Spacer(Modifier.height(16.dp))
+                        Text(stringResource(R.string.pairing), style = MaterialTheme.typography.bodyMedium, color = Ayu.accent, modifier = Modifier.testTag("pairing"))
+                    }
+                    if (error != null) {
+                        Spacer(Modifier.height(16.dp))
+                        val text = when (error) {
+                            PairError.NotALink -> R.string.pair_not_a_link
+                            PairError.Unreachable -> R.string.pair_unreachable
+                            PairError.Refused -> R.string.pair_refused
+                            PairError.Failed -> R.string.pair_failed
+                        }
+                        Text(stringResource(text), style = MaterialTheme.typography.bodyMedium, color = Ayu.red, textAlign = TextAlign.Center, modifier = Modifier.testTag("pair-error"))
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    OutlinedButton(
+                        onClick = { clipboard.getText()?.text?.let(onLink) },
+                        enabled = !pairing,
+                        modifier = Modifier.fillMaxWidth().height(44.dp).testTag("paste"),
+                        shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Ayu.key, contentColor = Ayu.text),
+                    ) {
+                        Text(stringResource(R.string.paste_link), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
             }
         }
     }
 }
 
-/// The four accent brackets over the camera box: two sides of each
-/// corner, as the mockup draws them.
+/// The four accent brackets of the viewfinder: two sides of each corner,
+/// as the mockup draws them. A guide for the eye only — the code is read
+/// from the whole frame.
 @Composable
 private fun Corners() {
     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
@@ -157,10 +163,12 @@ private fun Scanner(onLink: (String) -> Unit) {
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     if (!granted) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-            Text(stringResource(R.string.camera_off), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = { ask.launch(Manifest.permission.CAMERA) }) { Text(stringResource(R.string.camera_allow)) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                Text(stringResource(R.string.camera_off), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { ask.launch(Manifest.permission.CAMERA) }) { Text(stringResource(R.string.camera_allow)) }
+            }
         }
         return
     }
@@ -192,7 +200,7 @@ private fun Scanner(onLink: (String) -> Unit) {
                 }, ContextCompat.getMainExecutor(ctx))
             }
         },
-        modifier = Modifier.fillMaxSize().padding(4.dp),
+        modifier = Modifier.fillMaxSize(),
     )
 }
 

@@ -334,6 +334,22 @@ fn screen_text(core: &Core, host: &str, session: u64) -> String {
         .unwrap_or_default()
 }
 
+/// The daemon's own picture of the session, read by an observer that
+/// looks and leaves (DM10).
+fn daemon_text(desk: &Client, id: SessionId) -> String {
+    let text = match desk.call_blocking(Call::Attach { session: id, cols: 60, rows: 20, interval_ms: None, observer: true }, WAIT) {
+        CallResult::Screen { screen } => screen
+            .rows
+            .iter()
+            .map(|molf_proto::Row(_, line)| line.iter().map(|sp| sp.text.as_str()).collect::<String>().trim_end().to_string())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => format!("{other:?}"),
+    };
+    let _ = desk.call_blocking(Call::Detach { session: id }, WAIT);
+    text
+}
+
 fn size_of(daemon: &Daemon, id: SessionId) -> (u16, u16) {
     let info = daemon.hub.sessions().into_iter().find(|s| s.id == id).unwrap();
     (info.cols, info.rows)
@@ -385,10 +401,47 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     assert!(until(|| size_of(&daemon, session.id) == (60, 20)));
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.cols == 60)));
 
-    // A paste is one piece, and scrolling asks the daemon.
-    core.paste(host.clone(), session.id.0, "echo pasted-whole\n".into());
-    assert!(until(|| screen_text(&core, &host, session.id.0).contains("pasted-whole")));
-    core.scroll(host.clone(), session.id.0, -5);
+    // A paste is one piece; the shell's bracketed paste keeps the text in
+    // the line until Enter, as the phone's text line sends it (MB6).
+    core.paste(host.clone(), session.id.0, "echo pasted-whole".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    assert!(until(|| screen_text(&core, &host, session.id.0).contains("\npasted-whole\n")));
+
+    // A swipe moves the daemon's viewport: the bottom rows leave the
+    // screen and the scrollbar says it is no longer at the bottom.
+    core.paste(host.clone(), session.id.0, "seq 1 100; echo seq-done".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("\nseq-done\n")),
+        "phone:\n{}\n--- daemon:\n{}",
+        screen_text(&core, &host, session.id.0),
+        daemon_text(&desk, session.id)
+    );
+    core.scroll(host.clone(), session.id.0, -10, 0, 0);
+    assert!(
+        until(|| {
+            core.screen(host.clone(), session.id.0)
+                .is_some_and(|s| s.scroll_offset + s.scroll_len < s.scroll_total && !s.mouse)
+                && !screen_text(&core, &host, session.id.0).contains("seq-done")
+                && screen_text(&core, &host, session.id.0).contains("\n90\n")
+        }),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
+
+    // A program with the mouse (D107): the swipe is its wheel, pressed
+    // once a row over the finger's cell, and the viewport stays put.
+    core.paste(host.clone(), session.id.0, "printf '\\033[?1000h\\033[?1006h'; cat -v".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.mouse)), "mouse mode not seen");
+    core.scroll(host.clone(), session.id.0, -2, 3, 2);
+    core.scroll(host.clone(), session.id.0, 1, 3, 2);
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("^[[<64;4;3M^[[<64;4;3M^[[<65;4;3M")),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
+    core.key(host.clone(), session.id.0, "c".into(), 2, Some("c".into()));
     core.mark_seen(host.clone(), session.id.0);
 
     // Detached: no more screens; a wrong session is a notice, not a crash.
@@ -456,6 +509,9 @@ fn the_phone_starts_names_pins_and_stops_sessions() {
     assert!(until(|| core.sessions(host.clone()).first().is_some_and(|s| s.id == other.id.0 && s.pinned)));
     core.set_pinned(host.clone(), other.id.0, false);
     assert!(until(|| core.sessions(host.clone()).last().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
+    // Dragged to the top of its section: the order is the person's (S3).
+    core.reorder(host.clone(), other.id.0, 0, false);
+    assert!(until(|| core.sessions(host.clone()).first().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
 
     core.stop_session(host.clone(), id);
     assert!(until(|| !daemon.hub.has_session(SessionId(id))));

@@ -215,9 +215,9 @@ class CoreBridge(
             pty.launch { core.paste(t.host, t.session, text) }
         }
 
-        override fun scroll(rows: Int) {
+        override fun scroll(rows: Int, col: Int, row: Int) {
             val t = shown() ?: return
-            pty.launch { core.scroll(t.host, t.session, rows) }
+            pty.launch { core.scroll(t.host, t.session, rows, col.toUShort(), row.toUShort()) }
         }
     }
 
@@ -269,6 +269,13 @@ class CoreBridge(
         val host = host() ?: return
         _state.update { it.copy(actions = null) }
         scope.launch { core.setPinned(host, id, pinned) }
+    }
+
+    /// A row dragged to `index` of the whole list, into the section
+    /// `pinned` names (S3, D115). The list shows the daemon's answer.
+    fun reorder(id: ULong, index: Int, pinned: Boolean) {
+        val host = host() ?: return
+        scope.launch { core.reorder(host, id, index.toUInt(), pinned) }
     }
 
     /// Stop asks first when an agent lives in the session (S2); a shell

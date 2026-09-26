@@ -65,6 +65,7 @@ fun App(bridge: CoreBridge) {
                         onOpen = { bridge.openTerminal(screen.host, it.id) },
                         onNew = bridge::newSession,
                         onActions = { bridge.showActions(it.id) },
+                        onReorder = { session, index, pinned -> bridge.reorder(session.id, index, pinned) },
                     )
                 }
                 is Screen.Terminal -> {

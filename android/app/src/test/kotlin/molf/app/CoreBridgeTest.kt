@@ -213,7 +213,7 @@ class CoreBridgeTest {
         bridge.terminal.text("ls")
         bridge.terminal.key("Enter", 0, null)
         bridge.terminal.paste("p")
-        bridge.terminal.scroll(-3)
+        bridge.terminal.scroll(-3, 4, 5)
         assertEquals(emptyList<String>(), core.calls)
 
         bridge.openTerminal("a", 1u)
@@ -221,8 +221,8 @@ class CoreBridgeTest {
         bridge.terminal.text("ls")
         bridge.terminal.key("c", 2, null)
         bridge.terminal.paste("p")
-        bridge.terminal.scroll(-3)
-        assertEquals(listOf("text a 1 ls", "key a 1 c mods=2 text=null", "paste a 1 p", "scroll a 1 -3"), core.calls)
+        bridge.terminal.scroll(-3, 4, 5)
+        assertEquals(listOf("text a 1 ls", "key a 1 c mods=2 text=null", "paste a 1 p", "scroll a 1 -3 at 4,5"), core.calls)
     }
 
     @Test
@@ -279,6 +279,16 @@ class CoreBridgeTest {
         assertNull(state.actions)
         bridge.rename(1u, null)
         assertEquals(listOf("rename a 1 x", "setPinned a 1 true", "rename a 1 null"), core.calls)
+    }
+
+    @Test
+    fun reorderGoesToTheHostOnScreen() {
+        bridge.reorder(1u, 2, true)
+        assertEquals(emptyList<String>(), core.calls)
+        bridge.open("a")
+        core.calls.clear()
+        bridge.reorder(1u, 2, true)
+        assertEquals(listOf("reorder a 1 2 true"), core.calls)
     }
 
     @Test
@@ -430,6 +440,7 @@ private class ScriptedCore : CoreInterface {
     }
     override fun rename(host: String, session: ULong, name: String?) { calls += "rename $host $session $name" }
     override fun setPinned(host: String, session: ULong, pinned: Boolean) { calls += "setPinned $host $session $pinned" }
+    override fun reorder(host: String, session: ULong, index: UInt, pinned: Boolean) { calls += "reorder $host $session $index $pinned" }
     override fun stopSession(host: String, session: ULong) { calls += "stopSession $host $session" }
     override fun dictationStart(host: String, session: ULong) { calls += "dictationStart $host $session" }
     override fun dictationFeed(pcm: ByteArray): Float {
@@ -450,7 +461,7 @@ private class ScriptedCore : CoreInterface {
     override fun key(host: String, session: ULong, key: String, mods: UByte, text: String?) { calls += "key $host $session $key mods=$mods text=$text" }
     override fun text(host: String, session: ULong, text: String) { calls += "text $host $session $text" }
     override fun paste(host: String, session: ULong, text: String) { calls += "paste $host $session $text" }
-    override fun scroll(host: String, session: ULong, rows: Int) { calls += "scroll $host $session $rows" }
+    override fun scroll(host: String, session: ULong, rows: Int, col: UShort, row: UShort) { calls += "scroll $host $session $rows at $col,$row" }
     override fun markSeen(host: String, session: ULong) { calls += "markSeen $host $session" }
     override fun extraKeys(host: String): List<ExtraKeyRow>? = extraKeys
 }

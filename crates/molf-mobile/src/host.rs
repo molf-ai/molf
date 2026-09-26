@@ -1,14 +1,15 @@
 //! One paired daemon: the connection to it, kept alive for as long as the
-//! app is in front (MB7), and the list of its sessions as the daemon
-//! tells it (MB2).
+//! app is in front (MB7), the list of its sessions as the daemon tells it
+//! (MB2), and the screens the phone is looking at (MB-3).
 //!
 //! Every address of the host is tried at once and the first handshake
 //! wins. A lost connection is ordinary: the next attempt comes after a
 //! pause that grows to thirty seconds and never gives up. A new `run` of
 //! the daemon voids everything held: the list is asked for again, and
-//! screens (MB-3) are attached again.
+//! every showing is attached again for a full screen.
 
 use std::{
+    collections::HashMap,
     net::SocketAddr,
     sync::{
         Arc, Mutex,
@@ -19,7 +20,7 @@ use std::{
 };
 
 use molf_client::{Client, Event};
-use molf_proto::{Call, CallResult, Encoding, ExtraKey, SessionInfo, Update};
+use molf_proto::{Call, CallResult, Encoding, ExtraKey, ScreenReplica, SessionId, SessionInfo, Update};
 use molf_tls::{Fingerprint, Identity};
 
 use crate::api::{HostState, Listener};
@@ -30,6 +31,19 @@ const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// How long `SubscribeSessions` may take to be answered.
 const ANSWER: Duration = Duration::from_secs(10);
+/// The phone's pace: four frames a second (MB8).
+pub const INTERVAL_MS: u32 = 250;
+
+/// One session the phone shows: the copy of its screen and the size the
+/// phone asked for.
+pub struct Showing {
+    pub replica: ScreenReplica,
+    pub cols: u16,
+    pub rows: u16,
+    /// An `Attach` is out; a delta that arrives meanwhile is for the copy
+    /// the answer replaces, and is dropped.
+    pub attaching: bool,
+}
 
 /// What the interface reads of a host, under one lock.
 #[derive(Default)]
@@ -39,9 +53,16 @@ pub struct HostModel {
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
     /// The daemon's `run`, for telling a restart from a hiccup (PR7).
     pub run: Option<String>,
+    /// The live connection, while there is one: what input goes through.
+    pub client: Option<Arc<Client>>,
+    pub showings: HashMap<SessionId, Showing>,
 }
 
 impl HostModel {
+    pub fn incarnation(&self, session: SessionId) -> Option<u32> {
+        self.sessions.iter().find(|s| s.id == session).map(|s| s.incarnation)
+    }
+
     fn apply(&mut self, update: Update) -> bool {
         match update {
             Update::SessionAdded { session } => {
@@ -74,6 +95,7 @@ impl HostModel {
             Update::SessionRemoved { session } => {
                 let before = self.sessions.len();
                 self.sessions.retain(|s| s.id != session);
+                self.showings.remove(&session);
                 before != self.sessions.len()
             }
             Update::SessionsReordered { order } => {
@@ -87,20 +109,23 @@ impl HostModel {
                 self.sessions = ordered;
                 true
             }
-            Update::MobileSettings { extra_keys } => {
-                self.extra_keys = Some(extra_keys);
-                false
-            }
             _ => false,
         }
     }
 }
 
+/// What reaches the host's thread: the connection's events and the
+/// answers to `Attach`.
+pub enum Msg {
+    Event(Event),
+    Attached(SessionId, CallResult),
+}
+
 /// A host's connection thread and what it holds.
 pub struct HostLink {
     pub model: Arc<Mutex<HostModel>>,
+    pub to_worker: Sender<Msg>,
     stop: Arc<AtomicBool>,
-    wake: Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -114,7 +139,7 @@ impl HostLink {
     ) -> Self {
         let model = Arc::new(Mutex::new(HostModel::default()));
         let stop = Arc::new(AtomicBool::new(false));
-        let (wake, woken) = channel();
+        let (to_worker, inbox) = channel();
         let worker = Worker {
             fingerprint,
             addrs,
@@ -122,24 +147,50 @@ impl HostLink {
             listener,
             model: model.clone(),
             stop: stop.clone(),
-            woken,
+            inbox,
+            to_self: to_worker.clone(),
             device_name,
         };
         let thread = std::thread::Builder::new()
             .name(format!("host {}", fingerprint.short()))
             .spawn(move || worker.run())
             .expect("host thread");
-        Self { model, stop, wake, thread: Some(thread) }
+        Self { model, to_worker, stop, thread: Some(thread) }
     }
 
     /// Ends the connection and the thread. Blocks until the thread is gone:
     /// the model is not touched after this returns.
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::Release);
-        let _ = self.wake.send(());
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+
+    /// Asks for the screen of `session` at this size: a new showing, or a
+    /// full screen again for one that fell out of step.
+    pub fn attach(&self, session: SessionId, cols: u16, rows: u16) {
+        let client = {
+            let mut model = self.model.lock().unwrap();
+            let showing = model.showings.entry(session).or_insert_with(|| Showing {
+                replica: ScreenReplica::default(),
+                cols,
+                rows,
+                attaching: false,
+            });
+            showing.cols = cols;
+            showing.rows = rows;
+            showing.attaching = true;
+            model.client.clone()
+        };
+        let Some(client) = client else { return };
+        let to_worker = self.to_worker.clone();
+        client.request_with(
+            Call::Attach { session, cols, rows, interval_ms: Some(INTERVAL_MS), observer: false },
+            move |result| {
+                let _ = to_worker.send(Msg::Attached(session, result));
+            },
+        );
     }
 }
 
@@ -150,13 +201,18 @@ struct Worker {
     listener: Arc<dyn Listener>,
     model: Arc<Mutex<HostModel>>,
     stop: Arc<AtomicBool>,
-    woken: Receiver<()>,
+    inbox: Receiver<Msg>,
+    to_self: Sender<Msg>,
     device_name: String,
 }
 
 impl Worker {
     fn stopping(&self) -> bool {
         self.stop.load(Ordering::Acquire)
+    }
+
+    fn host(&self) -> String {
+        self.fingerprint.to_string()
     }
 
     fn set_state(&self, state: HostState) {
@@ -193,22 +249,23 @@ impl Worker {
                 Err(error) => {
                     tracing::info!(host = %self.fingerprint.short(), "unreachable: {error}");
                     self.set_state(HostState::Offline);
-                    match self.woken.recv_timeout(backoff) {
-                        Ok(()) | Err(RecvTimeoutError::Disconnected) => {}
-                        Err(RecvTimeoutError::Timeout) => {}
+                    let deadline = std::time::Instant::now() + backoff;
+                    while std::time::Instant::now() < deadline && !self.stopping() {
+                        std::thread::sleep(Duration::from_millis(100));
                     }
                     backoff = (backoff * 2).min(BACKOFF_MAX);
                 }
             }
         }
+        self.model.lock().unwrap().client = None;
         self.set_state(HostState::Offline);
     }
 
     /// One connection, from hello to close.
     fn serve(&self, framed: molf_proto::Framed<molf_tls::ClientStream>, hello: molf_proto::ServerHello) {
-        let (events, incoming) = channel::<Event>();
+        let events = self.to_self.clone();
         let client = match Client::start(framed, hello.clone(), Box::new(move |event| {
-            let _ = events.send(event);
+            let _ = events.send(Msg::Event(event));
         })) {
             Ok(client) => client,
             Err(error) => {
@@ -233,27 +290,111 @@ impl Worker {
                 return;
             }
         }
+        let showings: Vec<(SessionId, u16, u16)> = {
+            let mut model = self.model.lock().unwrap();
+            model.client = Some(client.clone());
+            // A showing of a session the daemon no longer has is over.
+            let known: Vec<SessionId> = model.sessions.iter().map(|s| s.id).collect();
+            model.showings.retain(|id, _| known.contains(id));
+            model.showings.iter().map(|(id, s)| (*id, s.cols, s.rows)).collect()
+        };
         self.set_state(HostState::Connected);
-        self.listener.sessions_changed(self.fingerprint.to_string());
+        self.listener.sessions_changed(self.host());
+        // Every screen the phone was looking at, again and whole.
+        for (session, cols, rows) in showings {
+            self.reattach(&client, session, cols, rows);
+        }
         loop {
             if self.stopping() {
+                self.model.lock().unwrap().client = None;
                 return;
             }
-            match incoming.recv_timeout(Duration::from_millis(250)) {
-                Ok(Event::Update(update)) => {
-                    let changed = self.model.lock().unwrap().apply(*update);
-                    if changed {
-                        self.listener.sessions_changed(self.fingerprint.to_string());
-                    }
-                }
-                Ok(Event::Closed { .. }) | Err(RecvTimeoutError::Disconnected) => {
+            match self.inbox.recv_timeout(Duration::from_millis(250)) {
+                Ok(Msg::Event(Event::Update(update))) => self.on_update(&client, *update),
+                Ok(Msg::Attached(session, result)) => self.on_attached(session, result),
+                Ok(Msg::Event(Event::Closed { .. })) | Err(RecvTimeoutError::Disconnected) => {
                     tracing::info!(host = %self.fingerprint.short(), "connection lost");
+                    self.model.lock().unwrap().client = None;
                     self.set_state(HostState::Connecting);
                     return;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
         }
+    }
+
+    fn reattach(&self, client: &Arc<Client>, session: SessionId, cols: u16, rows: u16) {
+        if let Some(showing) = self.model.lock().unwrap().showings.get_mut(&session) {
+            showing.attaching = true;
+        }
+        let to_worker = self.to_self.clone();
+        client.request_with(
+            Call::Attach { session, cols, rows, interval_ms: Some(INTERVAL_MS), observer: false },
+            move |result| {
+                let _ = to_worker.send(Msg::Attached(session, result));
+            },
+        );
+    }
+
+    fn on_update(&self, client: &Arc<Client>, update: Update) {
+        match update {
+            Update::Screen { delta } => {
+                let outcome = {
+                    let mut model = self.model.lock().unwrap();
+                    let Some(showing) = model.showings.get_mut(&delta.session) else { return };
+                    if showing.attaching {
+                        return;
+                    }
+                    match showing.replica.apply(&delta) {
+                        Ok(_) => Ok(()),
+                        Err(_) => Err((showing.cols, showing.rows)),
+                    }
+                };
+                match outcome {
+                    Ok(()) => self.listener.screen_changed(self.host(), delta.session.0),
+                    // Out of step: a full screen is the way back (PR3).
+                    Err((cols, rows)) => self.reattach(client, delta.session, cols, rows),
+                }
+            }
+            Update::MobileSettings { extra_keys } => {
+                self.model.lock().unwrap().extra_keys = Some(extra_keys);
+                self.listener.settings_changed(self.host());
+            }
+            Update::InputRejected { session, error, .. } => {
+                tracing::warn!(session = session.0, "input rejected: {error}");
+                self.listener.notice(self.host(), format!("{:?}", error.code).to_lowercase());
+            }
+            Update::Meta(_) | Update::Problems { .. } | Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
+            Update::ShuttingDown | Update::OpenWindow { .. } => {}
+            other => {
+                let changed = self.model.lock().unwrap().apply(other);
+                if changed {
+                    self.listener.sessions_changed(self.host());
+                }
+            }
+        }
+    }
+
+    fn on_attached(&self, session: SessionId, result: CallResult) {
+        {
+            let mut model = self.model.lock().unwrap();
+            let Some(showing) = model.showings.get_mut(&session) else { return };
+            showing.attaching = false;
+            match result {
+                CallResult::Screen { screen } => {
+                    showing.replica = ScreenReplica::default();
+                    let _ = showing.replica.apply(&screen);
+                }
+                other => {
+                    tracing::warn!(session = session.0, ?other, "attach refused");
+                    model.showings.remove(&session);
+                    drop(model);
+                    self.listener.notice(self.host(), "no_such_session".into());
+                    return;
+                }
+            }
+        }
+        self.listener.screen_changed(self.host(), session.0);
     }
 }
 

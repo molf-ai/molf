@@ -11,6 +11,13 @@ import molf.app.ui.HostsScreen
 import molf.app.ui.MolfTheme
 import molf.app.ui.PairScreen
 import molf.app.ui.SessionsScreen
+import molf.app.ui.DefaultExtraKeys
+import molf.app.ui.TerminalActions
+import molf.app.ui.TerminalScreen
+import molf.core.CursorSnapshot
+import molf.core.RowSnapshot
+import molf.core.ScreenSnapshot
+import molf.core.SpanSnapshot
 import molf.core.AgentDot
 import molf.core.AgentRow
 import molf.core.HostInfo
@@ -76,6 +83,64 @@ class ScreensTest {
         compose.setContent { MolfTheme { SessionsScreen(host = workstation, sessions = rows, onBack = {}, onOpen = {}) } }
         compose.onNodeWithText("fix the tests").assertIsDisplayed()
         compose.onRoot().captureRoboImage("screenshots/sessions.png")
+    }
+
+    private fun row(vararg spans: SpanSnapshot) = RowSnapshot(spans.toList())
+    private fun plain(text: String, fg: UInt? = null) = SpanSnapshot(text, fg, null, 0u, 0u)
+
+    private val terminal = ScreenSnapshot(
+        generation = 3u,
+        cols = 40u,
+        rows = listOf(
+            row(plain("running 212 tests", 0x6C7380u)),
+            row(plain("test reconnect::backoff_caps ...... "), plain("ok", 0xAAD94Cu)),
+            row(plain("test pair::secret_is_single_use ... "), plain("ok", 0xAAD94Cu)),
+            row(plain("test pair::unknown_cert_refused ... "), plain("FAILED", 0xF07178u)),
+            row(),
+            row(plain("● ", 0x59C2FFu), plain("The handshake accepts an unknown")),
+            row(plain("  cert while no pairing window is")),
+            row(plain("  open.")),
+            row(),
+            row(plain("  Edit "), plain("molf-daemon/src/remote.rs", 0x59C2FFu), plain("?")),
+            row(plain("❯ 1. Yes", 0xFFB454u)),
+            row(plain("  2. Yes, and don't ask again")),
+            row(plain("  3. No, tell me what to do instead")),
+            row(),
+        ),
+        cursor = CursorSnapshot(0u, 13u, 0u, false),
+        fg = 0xD5D2C8u,
+        bg = 0x0B0E14u,
+        scrollTotal = 100u,
+        scrollOffset = 86u,
+        scrollLen = 14u,
+        mouse = false,
+    )
+    private val fixing = SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", pinned = true, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
+    private val noActions = object : TerminalActions {
+        override fun resize(cols: Int, rows: Int) {}
+        override fun text(text: String) {}
+        override fun key(key: String, mods: Int, text: String?) {}
+        override fun paste(text: String) {}
+        override fun scroll(rows: Int) {}
+    }
+
+    @Test
+    fun terminal() {
+        compose.setContent {
+            MolfTheme { TerminalScreen(session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}) }
+        }
+        compose.onNodeWithTag("key-ESC").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for you").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/terminal.png")
+    }
+
+    @Test
+    fun terminalTextLine() {
+        compose.setContent {
+            MolfTheme { TerminalScreen(session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = true, onTextLine = {}) }
+        }
+        compose.onNodeWithTag("text-line").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/terminal-text-line.png")
     }
 
     @Test

@@ -9,7 +9,7 @@ use std::{
 };
 
 use molf_client::Client;
-use molf_proto::{AgentState, Call, CallResult, Lifecycle};
+use molf_proto::{AgentState, Call, CallResult, Cursor, CursorShape, InputEvent, KeyAction, KeyInput, Lifecycle, ScrollTo, SessionId};
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
 use crate::{
@@ -24,6 +24,65 @@ pub trait Listener: Send + Sync {
     fn hosts_changed(&self);
     /// The list of this host's sessions changed.
     fn sessions_changed(&self, host: String);
+    /// The screen of a showing changed: `screen()` has a new picture.
+    fn screen_changed(&self, host: String, session: u64);
+    /// The host's extra key rows arrived or changed (MB6).
+    fn settings_changed(&self, host: String);
+    /// Something did not happen, as a code (D91): `input_rejected`,
+    /// `no_such_session`; the interface finds the words.
+    fn notice(&self, host: String, code: String);
+}
+
+/// One run of cells of a screen row (PR3). `cells`: 0 narrow, 1 wide, 2
+/// one cluster, 3 one wide cluster.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SpanSnapshot {
+    pub text: String,
+    pub fg: Option<u32>,
+    pub bg: Option<u32>,
+    pub attrs: u8,
+    pub cells: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RowSnapshot {
+    pub spans: Vec<SpanSnapshot>,
+}
+
+/// `shape`: 0 the interface's own, 1 block, 2 bar, 3 underline.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CursorSnapshot {
+    pub col: u16,
+    pub row: u16,
+    pub shape: u8,
+    pub blink: bool,
+}
+
+/// The phone's copy of a screen, whole: what the terminal view draws.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ScreenSnapshot {
+    pub generation: u64,
+    pub cols: u16,
+    pub rows: Vec<RowSnapshot>,
+    pub cursor: Option<CursorSnapshot>,
+    pub fg: u32,
+    pub bg: u32,
+    pub scroll_total: u64,
+    pub scroll_offset: u64,
+    pub scroll_len: u64,
+    /// The program has a mouse mode on: swipes are the program's (D107).
+    pub mouse: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ExtraKeyInfo {
+    pub key: String,
+    pub popup: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ExtraKeyRow {
+    pub keys: Vec<ExtraKeyInfo>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
@@ -297,9 +356,182 @@ impl Core {
         }
         self.inner.listener.hosts_changed();
     }
+
+    // ---------------------------------------------------------------- screens (MB-3)
+
+    /// Starts showing a session at this many cells; the first screen and
+    /// every change after it come as `screen_changed`.
+    pub fn attach(&self, host: String, session: u64, cols: u16, rows: u16) {
+        self.with_link(&host, |link| link.attach(SessionId(session), cols, rows));
+    }
+
+    pub fn detach(&self, host: String, session: u64) {
+        self.with_link(&host, |link| {
+            let client = {
+                let mut model = link.model.lock().unwrap();
+                model.showings.remove(&SessionId(session));
+                model.client.clone()
+            };
+            if let Some(client) = client {
+                client.send(Call::Detach { session: SessionId(session) });
+            }
+        });
+    }
+
+    /// The showing changed size — rotation, the keyboard, a pinch (MB7):
+    /// the pty takes the phone's size (MB3).
+    pub fn resize(&self, host: String, session: u64, cols: u16, rows: u16) {
+        self.with_link(&host, |link| {
+            let client = {
+                let mut model = link.model.lock().unwrap();
+                let Some(showing) = model.showings.get_mut(&SessionId(session)) else { return };
+                if (showing.cols, showing.rows) == (cols, rows) {
+                    return;
+                }
+                showing.cols = cols;
+                showing.rows = rows;
+                model.client.clone()
+            };
+            if let Some(client) = client {
+                client.send(Call::Resize { session: SessionId(session), cols, rows });
+            }
+        });
+    }
+
+    /// The copy of the screen, whole. `None` before the first screen came.
+    pub fn screen(&self, host: String, session: u64) -> Option<ScreenSnapshot> {
+        let Some(fingerprint) = Fingerprint::parse(&host) else { return None };
+        let links = self.inner.links.lock().unwrap();
+        let link = links.get(&fingerprint)?;
+        let model = link.model.lock().unwrap();
+        let showing = model.showings.get(&SessionId(session))?;
+        if showing.replica.generation == 0 {
+            return None;
+        }
+        let screen = &showing.replica.screen;
+        Some(ScreenSnapshot {
+            generation: showing.replica.generation,
+            cols: screen.cols,
+            rows: screen
+                .rows
+                .iter()
+                .map(|row| RowSnapshot {
+                    spans: row
+                        .iter()
+                        .map(|span| SpanSnapshot {
+                            text: span.text.clone(),
+                            fg: span.fg,
+                            bg: span.bg,
+                            attrs: span.attrs,
+                            cells: match span.cells {
+                                molf_proto::Cells::Narrow => 0,
+                                molf_proto::Cells::Wide => 1,
+                                molf_proto::Cells::Cluster { wide: false } => 2,
+                                molf_proto::Cells::Cluster { wide: true } => 3,
+                            },
+                        })
+                        .collect(),
+                })
+                .collect(),
+            cursor: match screen.cursor {
+                Cursor::Hidden => None,
+                Cursor::Shown { at, shape, blink } => Some(CursorSnapshot {
+                    col: at.col,
+                    row: at.row,
+                    shape: match shape {
+                        None => 0,
+                        Some(CursorShape::Block) => 1,
+                        Some(CursorShape::Bar) => 2,
+                        Some(CursorShape::Underline) => 3,
+                    },
+                    blink,
+                }),
+            },
+            fg: screen.fg,
+            bg: screen.bg,
+            scroll_total: screen.scrollback.total,
+            scroll_offset: screen.scrollback.offset,
+            scroll_len: screen.scrollback.len,
+            mouse: screen.mouse,
+        })
+    }
+
+    /// A key by the engine's name (`escape`, `up`, `f1`, or a character),
+    /// with modifier bits: 1 shift, 2 ctrl, 4 alt. `text` is what the key
+    /// would type, if anything.
+    pub fn key(&self, host: String, session: u64, key: String, mods: u8, text: Option<String>) {
+        self.input(&host, session, InputEvent::Key(KeyInput { key, mods, text, action: KeyAction::Press }));
+    }
+
+    /// Committed text from the keyboard, straight to the pty (MB6).
+    pub fn text(&self, host: String, session: u64, text: String) {
+        self.input(&host, session, InputEvent::Text { text });
+    }
+
+    /// The text line, or the clipboard: one indivisible paste (PR5).
+    pub fn paste(&self, host: String, session: u64, text: String) {
+        self.input(&host, session, InputEvent::Paste { data: text.into_bytes() });
+    }
+
+    /// The history by this many rows, negative for up; the program's own
+    /// wheel when it has the mouse (D107).
+    pub fn scroll(&self, host: String, session: u64, rows: i32) {
+        self.with_link(&host, |link| {
+            let client = link.model.lock().unwrap().client.clone();
+            if let Some(client) = client {
+                client.send(Call::Scroll { session: SessionId(session), to: ScrollTo::By { rows } });
+            }
+        });
+    }
+
+    /// The person looked at this session (P36).
+    pub fn mark_seen(&self, host: String, session: u64) {
+        self.with_link(&host, |link| {
+            let client = link.model.lock().unwrap().client.clone();
+            if let Some(client) = client {
+                client.send(Call::MarkSeen { session: SessionId(session) });
+            }
+        });
+    }
+
+    /// The host's extra key rows (MB6), or `None` until the daemon sent
+    /// them: then the interface shows its default.
+    pub fn extra_keys(&self, host: String) -> Option<Vec<ExtraKeyRow>> {
+        let fingerprint = Fingerprint::parse(&host)?;
+        let links = self.inner.links.lock().unwrap();
+        let link = links.get(&fingerprint)?;
+        let model = link.model.lock().unwrap();
+        model.extra_keys.as_ref().map(|rows| {
+            rows.iter()
+                .map(|row| ExtraKeyRow {
+                    keys: row.iter().map(|k| ExtraKeyInfo { key: k.key.clone(), popup: k.popup.clone() }).collect(),
+                })
+                .collect()
+        })
+    }
 }
 
 impl Core {
+    fn with_link(&self, host: &str, f: impl FnOnce(&HostLink)) {
+        let Some(fingerprint) = Fingerprint::parse(host) else { return };
+        let links = self.inner.links.lock().unwrap();
+        if let Some(link) = links.get(&fingerprint) {
+            f(link);
+        }
+    }
+
+    fn input(&self, host: &str, session: u64, event: InputEvent) {
+        self.with_link(host, |link| {
+            let (client, incarnation) = {
+                let model = link.model.lock().unwrap();
+                (model.client.clone(), model.incarnation(SessionId(session)))
+            };
+            if let (Some(client), Some(incarnation)) = (client, incarnation) {
+                client.input(SessionId(session), incarnation, event);
+            }
+        });
+    }
+
     /// The phone's identity, made at the first pairing (D126).
     fn identity(&self) -> Identity {
         let mut stored = self.inner.stored.lock().unwrap();

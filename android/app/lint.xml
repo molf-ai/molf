@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- The bindings UniFFI generates pick java.lang.ref.Cleaner by
+         Class.forName at run time and fall back to JNA's on older Android;
+         Lint cannot see the guard. Our own sources keep the check. -->
+    <issue id="NewApi">
+        <ignore path="build/rust/kotlin" />
+    </issue>
+</lint>

@@ -39,7 +39,7 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let scenarios: Vec<&str> =
-        if args.is_empty() { vec!["hosts", "sessions"] } else { args.iter().map(String::as_str).collect() };
+        if args.is_empty() { vec!["hosts", "sessions", "terminal"] } else { args.iter().map(String::as_str).collect() };
 
     eprintln!("==> building the APK");
     let built = Command::new("gradle")
@@ -68,11 +68,22 @@ pub fn run(args: &[String]) -> ExitCode {
             match *scenario {
                 "hosts" => hosts(&emulator, &out)?,
                 "sessions" => sessions(&emulator, &out, &workspace)?,
+                "terminal" => terminal(&emulator, &out, &workspace)?,
                 other => return Err(format!("unknown scenario {other}")),
             }
         }
         Ok(())
     })();
+    if result.is_err() {
+        // What was on screen when it went wrong, for the evidence.
+        let _ = emulator.screenshot(&out.join("failure.png"));
+        if let Ok(dump) = emulator.ui_dump() {
+            let _ = std::fs::write(out.join("failure-ui.xml"), dump);
+        }
+        if let Ok(log) = emulator.adb_output(&["logcat", "-d", "-v", "time", "molf:*", "AndroidRuntime:E", "ActivityManager:I", "*:S"]) {
+            let _ = std::fs::write(out.join("failure-logcat.txt"), log);
+        }
+    }
     emulator.stop();
     match result {
         Ok(()) => {
@@ -152,6 +163,108 @@ fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     Ok(())
 }
 
+/// Pairs a fresh app with `daemon` and returns the desk's client.
+fn pair_fresh(emulator: &Emulator, daemon: &Daemon) -> Result<daemon::Desk, String> {
+    let desk = daemon.connect()?;
+    desk.subscribe()?;
+    let link = desk.open_pairing()?.replace("127.0.0.1", "10.0.2.2");
+    emulator.adb(&["shell", "pm", "clear", "molf.app"])?;
+    emulator.open_link(&link)?;
+    desk.wait_for_pairing(PairingClosedReason::Paired)?;
+    emulator.wait_for_text("Sessions")?;
+    Ok(desk)
+}
+
+/// MB-3: the terminal on the phone — the screen, typing from both sides
+/// with the size following whoever typed last, rotation, the rows of
+/// keys from daemon.json changing live, and `cat -v` reading the rows.
+fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String> {
+    let daemon = Daemon::start(workspace, out)?;
+    let desk = pair_fresh(emulator, &daemon)?;
+    let folder = daemon.folder();
+    let term = desk.spawn(&folder, Some("term"))?;
+    emulator.wait_for_text("term")?;
+    emulator.tap_text("term")?;
+    emulator.wait_for_tag("TerminalView")?;
+
+    // The phone's showing sets the size; the desk's key takes it back.
+    desk.attach(&term)?;
+    desk.type_line(&term, "echo hello-from-desk")?;
+    emulator.wait_for_text("hello-from-desk")?;
+    emulator.tap_tag("TerminalView")?;
+    emulator.type_text("echo hi-from-phone")?;
+    emulator.key(66)?;
+    emulator.wait_for_text("hi-from-phone")?;
+    let phone_size = desk.size_of(&term)?;
+    if phone_size == (80, 24) {
+        return Err("the phone's key did not take the size".into());
+    }
+    emulator.screenshot(&out.join("terminal.png"))?;
+    desk.type_line(&term, "echo desk-again")?;
+    emulator.wait_for_text("desk-again")?;
+    desk.wait_for_size(&term, (80, 24))?;
+    emulator.type_text("echo phone-again")?;
+    emulator.key(66)?;
+    emulator.wait_for_text("phone-again")?;
+    desk.wait_for_size(&term, phone_size)?;
+
+    // Rotation: a wider showing, and a Resize with it.
+    emulator.rotate(true)?;
+    let wider = desk.wait_until_size(&term, |(cols, _)| cols > phone_size.0)?;
+    // The turn animates; the picture is taken once it has settled.
+    std::thread::sleep(Duration::from_secs(2));
+    emulator.screenshot(&out.join("terminal-landscape.png"))?;
+    emulator.rotate(false)?;
+    // Portrait again, and the keyboard may be gone with the turn: the
+    // width is the phone's, the height whatever the keyboard leaves.
+    desk.wait_until_size(&term, |(cols, _)| cols == phone_size.0)?;
+    let _ = wider;
+    emulator.tap_tag("TerminalView")?;
+
+    // The rows come from daemon.json, live.
+    daemon.set_extra_keys(r#"[["F1", "F2", { "key": "-", "popup": "|" }], ["TAB"]]"#)?;
+    emulator.wait_for_text("F1")?;
+    daemon.set_extra_keys("")?;
+    emulator.wait_for_text("PGUP")?;
+
+    // `cat -v` shows what the rows send: ESC is ^[, ↑ is ^[[A, CTRL+c ends it.
+    emulator.type_text("cat -v")?;
+    emulator.key(66)?;
+    std::thread::sleep(Duration::from_secs(1));
+    emulator.tap_text("ESC")?;
+    emulator.wait_for_text("^[")?;
+    emulator.tap_text("↑")?;
+    emulator.wait_for_text("^[[A")?;
+    emulator.tap_text("CTRL")?;
+    emulator.type_text("c")?;
+    emulator.type_text("echo after-cat")?;
+    emulator.key(66)?;
+    emulator.wait_for_text("after-cat")?;
+
+    // Programs that redraw: a long print and a full-screen one.
+    emulator.type_text("seq 1 200000")?;
+    emulator.key(66)?;
+    emulator.wait_for_text("200000")?;
+    emulator.type_text("top")?;
+    emulator.key(66)?;
+    emulator.wait_for_text("load average")?;
+    emulator.screenshot(&out.join("terminal-top.png"))?;
+    emulator.type_text("q")?;
+    std::thread::sleep(Duration::from_secs(1));
+
+    // The text line: one paste, then Enter.
+    emulator.tap_tag("text-line-key")?;
+    emulator.wait_for_tag("text-line")?;
+    emulator.tap_tag("text-line")?;
+    emulator.type_text("echo from-the-line")?;
+    emulator.key(66)?;
+    emulator.wait_for_text("from-the-line")?;
+
+    desk.close();
+    daemon.stop()?;
+    Ok(())
+}
+
 fn target_dir(workspace: &Path) -> PathBuf {
     match std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) {
         Some(dir) if dir.is_relative() => workspace.join(dir),
@@ -225,6 +338,12 @@ impl Emulator {
                 // The launcher is what makes the boot usable; the property
                 // comes a moment before it.
                 std::thread::sleep(Duration::from_secs(2));
+                // A screen that goes dark stops the activity, and with it
+                // the core's connections: not what a scenario is about.
+                let _ = self.adb(&["shell", "svc", "power", "stayon", "true"]);
+                let _ = self.adb(&["shell", "settings", "put", "system", "screen_off_timeout", "1800000"]);
+                let _ = self.adb(&["shell", "wm", "dismiss-keyguard"]);
+                let _ = self.adb(&["logcat", "-c"]);
                 return Ok(());
             }
             std::thread::sleep(Duration::from_secs(2));
@@ -270,6 +389,76 @@ impl Emulator {
     pub fn ui_dump(&self) -> Result<String, String> {
         self.adb_output(&["shell", "uiautomator", "dump", "/sdcard/molf-ui.xml"])?;
         self.adb_output(&["shell", "cat", "/sdcard/molf-ui.xml"])
+    }
+
+    /// The centre of the node whose text or description is `needle`, or —
+    /// `by_tag` — whose resource id (a Compose test tag) or class name
+    /// ends with it.
+    fn find(&self, needle: &str, by_tag: bool) -> Result<(i32, i32), String> {
+        let deadline = Instant::now() + SCREEN_WAIT;
+        while Instant::now() < deadline {
+            if let Ok(dump) = self.ui_dump() {
+                for node in dump.split("<node ") {
+                    let attr = |name: &str| {
+                        node.split(&format!(" {name}=\"")).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or("")
+                    };
+                    // uiautomator names a custom view `android.view.View`;
+                    // the terminal is the child of Compose's holder of it.
+                    let matches = if by_tag {
+                        attr("resource-id") == needle
+                            || attr("resource-id").ends_with(&format!("/{needle}"))
+                            || (needle == "TerminalView" && attr("class").ends_with(".ViewFactoryHolder"))
+                    } else {
+                        attr("text") == needle || attr("content-desc") == needle
+                    };
+                    if !matches {
+                        continue;
+                    }
+                    let bounds = attr("bounds");
+                    let numbers: Vec<i32> = bounds
+                        .split(|c: char| !c.is_ascii_digit())
+                        .filter(|s| !s.is_empty())
+                        .filter_map(|s| s.parse().ok())
+                        .collect();
+                    if let [x1, y1, x2, y2] = numbers[..] {
+                        return Ok(((x1 + x2) / 2, (y1 + y2) / 2));
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Err(format!("{needle:?} is not on screen"))
+    }
+
+    pub fn tap_text(&self, text: &str) -> Result<(), String> {
+        let (x, y) = self.find(text, false)?;
+        self.adb(&["shell", "input", "tap", &x.to_string(), &y.to_string()])
+    }
+
+    /// Compose test tags reach uiautomator as resource ids
+    /// (`testTagsAsResourceId` in the app).
+    pub fn tap_tag(&self, tag: &str) -> Result<(), String> {
+        let (x, y) = self.find(tag, true)?;
+        self.adb(&["shell", "input", "tap", &x.to_string(), &y.to_string()])
+    }
+
+    pub fn wait_for_tag(&self, tag: &str) -> Result<(), String> {
+        self.find(tag, true).map(drop)
+    }
+
+    /// Typed through the keyboard's key events into whatever has focus.
+    pub fn type_text(&self, text: &str) -> Result<(), String> {
+        let escaped = text.replace(' ', "%s");
+        self.adb(&["shell", "input", "text", &escaped])
+    }
+
+    pub fn key(&self, code: u32) -> Result<(), String> {
+        self.adb(&["shell", "input", "keyevent", &code.to_string()])
+    }
+
+    pub fn rotate(&self, landscape: bool) -> Result<(), String> {
+        self.adb(&["shell", "settings", "put", "system", "accelerometer_rotation", "0"])?;
+        self.adb(&["shell", "settings", "put", "system", "user_rotation", if landscape { "1" } else { "0" }])
     }
 
     pub fn wait_for_text(&self, needle: &str) -> Result<(), String> {

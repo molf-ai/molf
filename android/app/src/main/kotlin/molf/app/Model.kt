@@ -7,10 +7,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import molf.app.ui.TerminalActions
 import molf.core.Core
 import molf.core.CoreException
+import molf.core.ExtraKeyRow
 import molf.core.HostInfo
 import molf.core.Listener
+import molf.core.ScreenSnapshot
 import molf.core.SessionRow
 import molf.core.Storage
 
@@ -20,6 +23,7 @@ sealed interface Screen {
     data object Hosts : Screen
     data class Sessions(val host: String) : Screen
     data object Pair : Screen
+    data class Terminal(val host: String, val session: ULong) : Screen
 }
 
 enum class PairError { NotALink, Unreachable, Refused, Failed }
@@ -32,6 +36,12 @@ data class AppState(
     val screen: Screen = Screen.Hosts,
     val pairing: Boolean = false,
     val pairError: PairError? = null,
+    /// The copy of the screen of the session being shown, if any.
+    val terminal: ScreenSnapshot? = null,
+    val extraKeys: Map<String, List<ExtraKeyRow>> = emptyMap(),
+    val textLine: Boolean = false,
+    /// A code the interface turns into words (D91); cleared once shown.
+    val notice: String? = null,
 )
 
 /// The core and the state it feeds. The core calls back on its own
@@ -49,7 +59,75 @@ class CoreBridge(storage: Storage, deviceName: String) {
         override fun sessionsChanged(host: String) {
             _state.update { it.copy(sessions = it.sessions + (host to core.sessions(host)), hosts = core.hosts()) }
         }
+
+        override fun screenChanged(host: String, session: ULong) {
+            val shown = _state.value.screen
+            if (shown is Screen.Terminal && shown.host == host && shown.session == session) {
+                val snapshot = core.screen(host, session)
+                _state.update { it.copy(terminal = snapshot) }
+            }
+        }
+
+        override fun settingsChanged(host: String) {
+            val rows = core.extraKeys(host) ?: return
+            _state.update { it.copy(extraKeys = it.extraKeys + (host to rows)) }
+        }
+
+        override fun notice(host: String, code: String) {
+            _state.update { it.copy(notice = code) }
+        }
     }
+
+    /// The showing's size, kept so a re-opened terminal starts at it.
+    private var cells: Pair<Int, Int> = 40 to 20
+
+    /// What the terminal screen does; the showing is the one in front.
+    val terminal = object : TerminalActions {
+        private fun shown(): Screen.Terminal? = _state.value.screen as? Screen.Terminal
+
+        override fun resize(cols: Int, rows: Int) {
+            cells = cols to rows
+            val t = shown() ?: return
+            scope.launch {
+                if (_state.value.terminal == null) core.attach(t.host, t.session, cols.toUShort(), rows.toUShort())
+                else core.resize(t.host, t.session, cols.toUShort(), rows.toUShort())
+            }
+        }
+
+        override fun text(text: String) {
+            val t = shown() ?: return
+            scope.launch { core.text(t.host, t.session, text) }
+        }
+
+        override fun key(key: String, mods: Int, text: String?) {
+            val t = shown() ?: return
+            scope.launch { core.key(t.host, t.session, key, mods.toUByte(), text) }
+        }
+
+        override fun paste(text: String) {
+            val t = shown() ?: return
+            scope.launch { core.paste(t.host, t.session, text) }
+        }
+
+        override fun scroll(rows: Int) {
+            val t = shown() ?: return
+            scope.launch { core.scroll(t.host, t.session, rows) }
+        }
+    }
+
+    fun openTerminal(host: String, session: ULong) {
+        _state.update { it.copy(screen = Screen.Terminal(host, session), terminal = null, textLine = false) }
+        scope.launch {
+            core.markSeen(host, session)
+            // The view says its size as it lays out; until then the last
+            // known one gets the first screen on its way.
+            core.attach(host, session, cells.first.toUShort(), cells.second.toUShort())
+        }
+    }
+
+    fun setTextLine(on: Boolean) = _state.update { it.copy(textLine = on) }
+
+    fun noticeShown() = _state.update { it.copy(notice = null) }
 
     val core: Core = Core(storage, listener, deviceName).also { it.initLogging() }
 
@@ -60,8 +138,14 @@ class CoreBridge(storage: Storage, deviceName: String) {
 
     fun back(): Boolean {
         val screen = _state.value.screen
-        if (screen == Screen.Hosts) return false
-        show(Screen.Hosts)
+        when (screen) {
+            Screen.Hosts -> return false
+            is Screen.Terminal -> {
+                scope.launch { core.detach(screen.host, screen.session) }
+                _state.update { it.copy(screen = Screen.Sessions(screen.host), terminal = null) }
+            }
+            else -> show(Screen.Hosts)
+        }
         return true
     }
 

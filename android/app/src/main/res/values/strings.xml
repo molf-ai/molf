@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">molf</string>
 
     <!-- Computers (Hosts) -->
@@ -22,9 +22,20 @@
     <string name="sessions">Sessions</string>
     <string name="no_sessions">No sessions on this computer.</string>
 
+    <!-- Terminal -->
+    <string name="agent_waiting">Waiting for you</string>
+    <string name="agent_working">Working</string>
+    <string name="agent_done">Done</string>
+    <string name="agent_present">%1$s</string>
+    <string name="enter_sends">⏎ sends</string>
+    <string name="text_line">Text line</string>
+    <string name="dictate">Dictate</string>
+    <string name="notice_input_rejected">The terminal did not take that input.</string>
+    <string name="notice_no_such_session">That session is gone.</string>
+
     <!-- Pair -->
     <string name="scan_hint">Scan the code molf shows on your computer</string>
-    <string name="scan_how">Command palette → Pair a phone, or molf --pair in a terminal</string>
+    <string name="scan_how" tools:ignore="TypographyDashes">Command palette → Pair a phone, or molf --pair in a terminal</string>
     <string name="paste_link">Paste a pairing link</string>
     <string name="camera_off">The camera is off. Paste the link instead, or allow the camera.</string>
     <string name="camera_allow">Allow the camera</string>

@@ -93,6 +93,9 @@ fn devices(desk: &Client) -> usize {
 struct Noted {
     hosts: Mutex<u32>,
     sessions: Mutex<Vec<String>>,
+    screens: Mutex<Vec<u64>>,
+    settings: Mutex<Vec<String>>,
+    notices: Mutex<Vec<String>>,
 }
 
 impl Listener for Noted {
@@ -101,6 +104,15 @@ impl Listener for Noted {
     }
     fn sessions_changed(&self, host: String) {
         self.sessions.lock().unwrap().push(host);
+    }
+    fn screen_changed(&self, _host: String, session: u64) {
+        self.screens.lock().unwrap().push(session);
+    }
+    fn settings_changed(&self, host: String) {
+        self.settings.lock().unwrap().push(host);
+    }
+    fn notice(&self, _host: String, code: String) {
+        self.notices.lock().unwrap().push(code);
     }
 }
 
@@ -278,4 +290,129 @@ fn the_list_comes_back_by_itself_after_the_daemon_restarts() {
     );
     assert!(matches!(spawned, CallResult::Spawned { .. }));
     assert!(until(|| names(&core, &host) == vec!["after".to_string()]), "{:?}", names(&core, &host));
+}
+
+fn spawn(desk: &Client, folder: &Path, name: &str) -> SessionInfo {
+    match desk.call_blocking(
+        Call::Spawn(Spawn {
+            cwd: WirePath::new(folder),
+            program: None,
+            args: Vec::new(),
+            cols: 80,
+            rows: 24,
+            name: Some(name.into()),
+            colors: None,
+            palette: None,
+        }),
+        WAIT,
+    ) {
+        CallResult::Spawned { session } => session,
+        other => panic!("spawn: {other:?}"),
+    }
+}
+
+fn screen_text(core: &Core, host: &str, session: u64) -> String {
+    core.screen(host.to_string(), session)
+        .map(|s| {
+            s.rows
+                .iter()
+                .map(|r| r.spans.iter().map(|sp| sp.text.as_str()).collect::<String>().trim_end().to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+fn size_of(daemon: &Daemon, id: SessionId) -> (u16, u16) {
+    let info = daemon.hub.sessions().into_iter().find(|s| s.id == id).unwrap();
+    (info.cols, info.rows)
+}
+
+#[test]
+fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+
+    // The extra key rows came with the connection (MB6).
+    assert!(until(|| core.extra_keys(host.clone()).is_some()));
+    assert_eq!(core.extra_keys(host.clone()).unwrap()[0].keys[0].key, "ESC");
+    assert!(noted.settings.lock().unwrap().contains(&host));
+
+    core.attach(host.clone(), session.id.0, 40, 12);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some()), "no screen");
+    let screen = core.screen(host.clone(), session.id.0).unwrap();
+    assert_eq!((screen.cols, screen.rows.len()), (40, 12), "the phone's size");
+    assert!(until(|| size_of(&daemon, session.id) == (40, 12)));
+
+    // Typed from the phone: the echo is on the phone's screen.
+    core.text(host.clone(), session.id.0, "echo from-the-phone".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("from-the-phone")),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
+    assert!(noted.screens.lock().unwrap().contains(&session.id.0));
+
+    // The desk types: the pty is the desk's size, and the phone's copy
+    // follows as a full screen of that size.
+    desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo from-the-desk".into() });
+    desk.input(
+        session.id,
+        session.incarnation,
+        InputEvent::Key(KeyInput { key: "enter".into(), mods: 0, text: None, action: KeyAction::Press }),
+    );
+    // The desk holds no attachment here, so its input alone does not
+    // resize; a phone `Resize` does (MB7).
+    core.resize(host.clone(), session.id.0, 60, 20);
+    assert!(until(|| size_of(&daemon, session.id) == (60, 20)));
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.cols == 60)));
+
+    // A paste is one piece, and scrolling asks the daemon.
+    core.paste(host.clone(), session.id.0, "echo pasted-whole\n".into());
+    assert!(until(|| screen_text(&core, &host, session.id.0).contains("pasted-whole")));
+    core.scroll(host.clone(), session.id.0, -5);
+    core.mark_seen(host.clone(), session.id.0);
+
+    // Detached: no more screens; a wrong session is a notice, not a crash.
+    core.detach(host.clone(), session.id.0);
+    assert!(core.screen(host.clone(), session.id.0).is_none());
+    core.attach(host.clone(), 12345, 40, 12);
+    assert!(until(|| noted.notices.lock().unwrap().contains(&"no_such_session".to_string())));
+}
+
+#[test]
+fn a_showing_survives_a_reconnect_with_a_full_screen() {
+    let port = free_port();
+    let daemon = start(port);
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 40, 12);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
+
+    desk.send(Call::Shutdown);
+    assert!(until(|| daemon.hub.has_left()));
+    let temp = daemon._temp;
+    drop(daemon.hub);
+    std::thread::sleep(Duration::from_millis(500));
+    let daemon = start_in(temp, port);
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    // The session came back as a clean shell; the showing is attached
+    // again by itself and shows its new screen.
+    assert!(until(|| {
+        core.screen(host.clone(), session.id.0).is_some_and(|s| s.cols == 40)
+            && !screen_text(&core, &host, session.id.0).is_empty()
+    }), "{}", screen_text(&core, &host, session.id.0));
+    assert!(daemon.hub.has_session(session.id));
 }

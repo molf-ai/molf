@@ -67,15 +67,26 @@ impl Daemon {
     }
 
     fn write_config(&self) -> Result<(), String> {
+        self.write_config_with("")
+    }
+
+    fn write_config_with(&self, extra_keys: &str) -> Result<(), String> {
         std::fs::create_dir_all(&self.dirs.config).map_err(|e| e.to_string())?;
+        let mobile = if extra_keys.is_empty() { String::new() } else { format!(r#", "mobile": {{ "extra_keys": {extra_keys} }}"#) };
         std::fs::write(
             self.dirs.daemon_file(),
             format!(
-                r#"{{ "tray": false, "remote": {{ "enabled": true, "listen": ["127.0.0.1:{}"] }} }}"#,
+                r#"{{ "tray": false, "remote": {{ "enabled": true, "listen": ["127.0.0.1:{}"] }}{mobile} }}"#,
                 self.port
             ),
         )
         .map_err(|e| e.to_string())
+    }
+
+    /// `mobile.extra_keys` in daemon.json, rewritten live; empty puts the
+    /// default back.
+    pub fn set_extra_keys(&self, rows: &str) -> Result<(), String> {
+        self.write_config_with(rows)
     }
 
     fn spawn(&self) -> Result<(), String> {
@@ -207,6 +218,43 @@ impl Desk {
             CallResult::Spawned { session } => Ok(session),
             other => Err(format!("Spawn answered {other:?}")),
         }
+    }
+
+    /// The window's showing at 80×24 (MB3).
+    pub fn attach(&self, session: &SessionInfo) -> Result<(), String> {
+        self.call(Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false }).map(drop)
+    }
+
+    pub fn size_of(&self, session: &SessionInfo) -> Result<(u16, u16), String> {
+        match self.call(Call::ListSessions)? {
+            CallResult::Sessions { sessions } => sessions
+                .iter()
+                .find(|s| s.id == session.id)
+                .map(|s| (s.cols, s.rows))
+                .ok_or_else(|| "the session is gone".into()),
+            other => Err(format!("ListSessions answered {other:?}")),
+        }
+    }
+
+    pub fn wait_for_size(&self, session: &SessionInfo, expected: (u16, u16)) -> Result<(u16, u16), String> {
+        self.wait_until_size(session, |size| size == expected)
+    }
+
+    pub fn wait_until_size(
+        &self,
+        session: &SessionInfo,
+        accept: impl Fn((u16, u16)) -> bool,
+    ) -> Result<(u16, u16), String> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut last = (0, 0);
+        while Instant::now() < deadline {
+            last = self.size_of(session)?;
+            if accept(last) {
+                return Ok(last);
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        Err(format!("the pty stayed at {last:?}"))
     }
 
     pub fn type_line(&self, session: &SessionInfo, line: &str) -> Result<(), String> {

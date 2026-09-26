@@ -38,12 +38,11 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("cargo xtask mobile-live: cannot create {}: {error}", out.display());
         return ExitCode::FAILURE;
     }
-    let scenarios: Vec<&str> =
-        if args.is_empty() {
-            vec!["hosts", "sessions", "terminal", "manage", "background", "voice"]
-        } else {
-            args.iter().map(String::as_str).collect()
-        };
+    let scenarios: Vec<&str> = if args.is_empty() {
+        vec!["hosts", "sessions", "terminal", "manage", "background", "voice"]
+    } else {
+        args.iter().map(String::as_str).collect()
+    };
 
     eprintln!("==> building the APK");
     let built = Command::new("gradle")
@@ -88,7 +87,16 @@ pub fn run(args: &[String]) -> ExitCode {
         if let Ok(dump) = emulator.ui_dump() {
             let _ = std::fs::write(out.join("failure-ui.xml"), dump);
         }
-        if let Ok(log) = emulator.adb_output(&["logcat", "-d", "-v", "time", "molf:*", "AndroidRuntime:E", "ActivityManager:I", "*:S"]) {
+        if let Ok(log) = emulator.adb_output(&[
+            "logcat",
+            "-d",
+            "-v",
+            "time",
+            "molf:*",
+            "AndroidRuntime:E",
+            "ActivityManager:I",
+            "*:S",
+        ]) {
             let _ = std::fs::write(out.join("failure-logcat.txt"), log);
         }
         if let Ok(list) = emulator.notifications() {
@@ -321,7 +329,9 @@ fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     emulator.type_text("-renamed")?;
     emulator.tap_tag("rename-ok")?;
     let renamed = format!("{name}-renamed");
-    desk.wait_for_sessions("the phone's name", |list| list.iter().any(|s| s.user_name.as_deref() == Some(renamed.as_str())))?;
+    desk.wait_for_sessions("the phone's name", |list| {
+        list.iter().any(|s| s.user_name.as_deref() == Some(renamed.as_str()))
+    })?;
     emulator.wait_for_text(&renamed)?;
 
     // Pin, then the automatic name back.
@@ -669,9 +679,7 @@ impl Emulator {
             }
             std::thread::sleep(Duration::from_millis(500));
             let state = self.adb_output(&["shell", "dumpsys", "package", "molf.app"])?;
-            let granted = |name: &str| {
-                state.lines().any(|line| line.contains(name) && line.contains("granted=true"))
-            };
+            let granted = |name: &str| state.lines().any(|line| line.contains(name) && line.contains("granted=true"));
             if granted("POST_NOTIFICATIONS") && granted("RECORD_AUDIO") && granted("CAMERA") {
                 eprintln!("==> permissions granted");
                 return Ok(());

@@ -19,14 +19,6 @@ name = "live"
 path = "tests/live/main.rs"
 
 [dependencies]
-# One API over AT-SPI with selectors and a tree dump; research/ui-automation in
-# the archive says why this and not atspi by hand. `testing` opens
-# `create_provider`: a provider per test, each on its own bus, instead of the
-# process-wide singleton that would tie every test to the first bus it saw.
-xa11y = { version = "0.13", features = ["testing"] }
-# The accessibility flags and the stand-in notification server, on the test's
-# own bus. The same major as xa11y's, so one copy is built.
-zbus = "5"
 serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true
@@ -36,3 +28,22 @@ molf-client.workspace = true
 molf-proto.workspace = true
 molf-layout.workspace = true
 molf-platform.workspace = true
+
+# Linux: the display, the buses and the accessibility tree (TS3).
+[target.'cfg(target_os = "linux")'.dependencies]
+# One API over AT-SPI with selectors and a tree dump; research/ui-automation in
+# the archive says why this and not atspi by hand. `testing` opens
+# `create_provider`: a provider per test, each on its own bus, instead of the
+# process-wide singleton that would tie every test to the first bus it saw.
+xa11y = { version = "0.13", features = ["testing"] }
+# The accessibility flags and the stand-in notification server, on the test's
+# own bus. The same major as xa11y's, so one copy is built.
+zbus = "5"
+
+# macOS: the WindowServer's list of what is on screen (TS9), the one thing a
+# process without the accessibility permission can still read.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std", "CFBase", "CFArray", "CFDictionary", "CFNumber", "CFString",
+] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindow"] }

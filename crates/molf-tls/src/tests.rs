@@ -6,7 +6,12 @@ use std::{
 
 use super::*;
 
-fn pair_up(server: &Identity, client: &Identity, trust: Trust, pinned: Fingerprint) -> (io::Result<()>, io::Result<()>) {
+fn pair_up(
+    server: &Identity,
+    client: &Identity,
+    trust: Trust,
+    pinned: Fingerprint,
+) -> (io::Result<()>, io::Result<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let server_config = server_config(server, trust).unwrap();
@@ -117,7 +122,10 @@ fn the_pairing_link_round_trips_and_refuses_what_it_cannot_read() {
     assert!(text.starts_with("molf://pair?addr=192.168.1.5:7337&addr=[fd7a:115c::1]:7337&fp="), "{text}");
     assert_eq!(PairingLink::parse(&text), Ok(link.clone()));
     assert_eq!(PairingLink::parse("https://example.com"), Err(LinkError::NotAPairingLink));
-    assert_eq!(PairingLink::parse(&format!("molf://pair?fp={fingerprint}&secret={}", link.secret)), Err(LinkError::Bad("addr")));
+    assert_eq!(
+        PairingLink::parse(&format!("molf://pair?fp={fingerprint}&secret={}", link.secret)),
+        Err(LinkError::Bad("addr"))
+    );
     assert_eq!(PairingLink::parse("molf://pair?addr=1.2.3.4:1&fp=zz&secret=00"), Err(LinkError::Bad("fp")));
     let with_unknown = format!("{text}&iroh=abc");
     assert_eq!(PairingLink::parse(&with_unknown), Ok(link));

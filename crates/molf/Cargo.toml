@@ -25,7 +25,7 @@ molf-daemon.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
 molf-keymap.workspace = true
-molf-voice.workspace = true
+molf-voice = { workspace = true, features = ["microphone"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 # Localisation as decided in D11/D12 (archive): catalogues inside the binary,
@@ -49,6 +49,24 @@ ksni = { version = "0.3", default-features = false, features = ["async-io", "blo
 # Agent notifications with an icon, replaced and taken back per session (S11):
 # GPUI's own carry neither.
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+# The tray as an NSStatusItem (TR1, TR7): AppKit through the objc2 crates
+# GPUI already brings, with the main queue for the thread that follows the
+# list.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std", "NSString", "NSData", "NSObject", "NSGeometry", "NSThread",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std", "NSApplication", "NSResponder", "NSStatusBar", "NSStatusItem", "NSStatusBarButton",
+    "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSImage", "NSColor",
+    "NSRunningApplication", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",
+] }
 
 [dev-dependencies]
 fluent-syntax = "0.12"

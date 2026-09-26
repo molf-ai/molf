@@ -11,6 +11,8 @@ pub struct Config {
     pub shell: Option<String>,
     pub scrollback: u32,
     pub shell_integration: bool,
+    /// Whether Option is Alt on macOS (T4). New sessions only.
+    pub option_as_alt: molf_session::OptionAsAlt,
     pub names_from_prompt: bool,
     pub names_from_agent: bool,
     /// How long a daemon with nothing to keep alive lingers (DM3).

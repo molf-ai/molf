@@ -14,7 +14,12 @@
     "scrollback": 10000,
     // Scripts for zsh, bash and fish that report the folder (OSC 7) and the
     // prompt (OSC 133). No file of yours is touched. New sessions only.
-    "shell_integration": true
+    "shell_integration": true,
+    // macOS: whether Option is Alt — true, "left" or "right" — or types the
+    // layout's characters, as it does in every other Mac terminal (false).
+    // alt-b, alt-. and alt-enter in a shell want true. New sessions only.
+    // Not a knob on Linux, where Alt is Alt.
+    "option_as_alt": false
   },
   "sessions": {
     // The first prompt of an agent run names a session that has no name of

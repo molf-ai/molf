@@ -98,6 +98,12 @@ pub enum Ready {
 }
 
 impl WakeReader {
+    /// The descriptor that becomes readable on a wake-up, for a waiter that
+    /// blocks in something other than `wait` — a kqueue on macOS.
+    pub fn raw_fd(&self) -> RawFd {
+        self.read.as_raw_fd()
+    }
+
     /// Blocks until the socket is readable, somebody woke us, or the timeout.
     pub fn wait(&mut self, socket: RawFd, waker: &Waker, timeout: Option<Duration>) -> std::io::Result<Ready> {
         let mut fds = [

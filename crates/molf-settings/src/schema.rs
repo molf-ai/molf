@@ -165,6 +165,15 @@ mod tests {
     }
 
     #[test]
+    fn linux_has_no_option_as_alt_knob() {
+        let linux = document_schema::<DaemonSettings>(Platform::Linux);
+        let macos = document_schema::<DaemonSettings>(Platform::MacOs);
+        let knob = |schema: &Value| schema["$defs"]["TerminalService"]["properties"].get("option_as_alt").is_some();
+        assert!(!knob(&linux));
+        assert!(knob(&macos));
+    }
+
+    #[test]
     fn schemas_are_written_once() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("schemas");

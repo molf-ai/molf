@@ -8,7 +8,10 @@ use std::{
 };
 
 use molf_platform::{Dirs, Platform};
-use molf_settings::{DaemonSettings, Store, Watch};
+use molf_settings::{
+    DaemonSettings, Store, Watch,
+    daemon::{OptionAsAlt, OptionSide},
+};
 
 use crate::{config::Config, hub::Hub};
 
@@ -81,6 +84,12 @@ fn to_config(settings: &DaemonSettings) -> Config {
         shell: settings.terminal.shell.as_ref().map(|program| program.as_str().to_string()),
         scrollback: settings.terminal.scrollback,
         shell_integration: settings.terminal.shell_integration,
+        option_as_alt: match settings.terminal.option_as_alt {
+            OptionAsAlt::Both(false) => molf_session::OptionAsAlt::False,
+            OptionAsAlt::Both(true) => molf_session::OptionAsAlt::True,
+            OptionAsAlt::Side(OptionSide::Left) => molf_session::OptionAsAlt::Left,
+            OptionAsAlt::Side(OptionSide::Right) => molf_session::OptionAsAlt::Right,
+        },
         names_from_prompt: settings.sessions.names_from_prompt,
         names_from_agent: settings.sessions.names_from_agent,
         idle_exit: Duration::from_secs(settings.idle_exit_seconds),
@@ -93,7 +102,10 @@ fn to_config(settings: &DaemonSettings) -> Config {
             .iter()
             .map(|row| {
                 row.iter()
-                    .map(|key| molf_proto::ExtraKey { key: key.key().to_string(), popup: key.popup().map(str::to_string) })
+                    .map(|key| molf_proto::ExtraKey {
+                        key: key.key().to_string(),
+                        popup: key.popup().map(str::to_string),
+                    })
                     .collect()
             })
             .collect(),

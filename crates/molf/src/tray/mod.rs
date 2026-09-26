@@ -7,10 +7,15 @@
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 
 use std::{
     collections::HashMap,
-    sync::{Arc, mpsc::channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, channel},
+    },
 };
 
 use molf_client::{Client, Event};
@@ -120,8 +125,12 @@ pub fn run(dirs: Dirs) -> i32 {
     });
 
     let actions = Arc::new(Actions { client: client.clone(), dirs });
-    let Some(icon) = platform::show(actions) else { return 0 };
+    run_platform(actions, messages)
+}
 
+/// The list as the tray sees it, followed until the socket closes; `icon`
+/// is shown every change of the summary and closed at the end.
+fn follow(messages: Receiver<Message>, icon: Box<dyn Icon>) {
     let mut order: Vec<SessionId> = Vec::new();
     let mut sessions: HashMap<SessionId, SessionInfo> = HashMap::new();
     let mut shown = None;
@@ -151,28 +160,34 @@ pub fn run(dirs: Dirs) -> i32 {
         }
     }
     icon.close();
-    0
 }
 
-/// The platform's icon, as the loop above sees it.
-pub trait Icon {
+/// The platform's icon, as `follow` sees it. `show` may be called from a
+/// thread that is not the platform's; the icon gets it where it needs it.
+pub trait Icon: Send {
     fn show(&self, summary: Summary);
     fn close(self: Box<Self>);
 }
 
+/// Linux: the D-Bus item lives on its own thread, so the list is followed
+/// right here.
 #[cfg(target_os = "linux")]
-use linux as platform;
+fn run_platform(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
+    let Some(icon) = linux::show(actions) else { return 0 };
+    follow(messages, icon);
+    0
+}
 
-#[cfg(not(target_os = "linux"))]
-mod platform {
-    use super::*;
+/// macOS: AppKit takes the main thread, the list is followed on another.
+#[cfg(target_os = "macos")]
+fn run_platform(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
+    macos::run(actions, messages)
+}
 
-    /// macOS waits for its spike (TR7); until then the daemon does not start
-    /// this process there at all.
-    pub fn show(_: Arc<Actions>) -> Option<Box<dyn Icon>> {
-        tracing::warn!("no tray on this platform yet");
-        None
-    }
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn run_platform(_: Arc<Actions>, _: Receiver<Message>) -> i32 {
+    tracing::warn!("no tray on this platform");
+    0
 }
 
 #[cfg(test)]

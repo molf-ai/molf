@@ -23,7 +23,7 @@ mod grid;
 mod input;
 
 pub use grid::{Direction, Pos, SearchAnchor, SearchMatch};
-pub use input::{KeyAction, KeyEvent, MouseAction, MouseButton, MouseEvent, mods};
+pub use input::{KeyAction, KeyEvent, MouseAction, MouseButton, MouseEvent, OptionAsAlt, mods};
 
 pub(crate) type Terminal = *mut c_void;
 pub(crate) type Result_ = c_int;

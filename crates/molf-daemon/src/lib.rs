@@ -37,11 +37,11 @@ use std::sync::{
 use molf_platform::Dirs;
 use molf_proto::{SessionId, SessionInfo};
 
+use crate::{hub::Hub, launch::Launcher, settings::DaemonConfigFile};
 pub use crate::{
-    remote::listen::{AddressSource, SystemAddresses},
+    remote::listen::{AddressSource, LOOPBACK, SystemAddresses},
     tray::StartTray,
 };
-use crate::{hub::Hub, launch::Launcher, settings::DaemonConfigFile};
 
 /// Runs as the daemon: detach, take the lock, bind, serve, and leave when
 /// the hub says so. Returns only when another daemon already holds the lock.

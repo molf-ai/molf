@@ -192,7 +192,9 @@ fn a_restored_session_whose_folder_is_gone_waits_for_another() {
 
 /// A11: a folder whose name is not UTF-8 is written down byte for byte: it
 /// neither costs every other session its state nor comes back as a folder
-/// that does not exist.
+/// that does not exist. Linux only: APFS refuses to make such a folder
+/// (`EILSEQ`), so on macOS there is none to survive.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_folder_that_is_not_utf8_survives_a_new_daemon() {
     use std::os::unix::ffi::OsStrExt;

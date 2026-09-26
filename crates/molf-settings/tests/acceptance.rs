@@ -7,6 +7,7 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 use molf_platform::Platform;
 use molf_settings::{
     ApplyError, Content, DaemonSettings, Edit, GuiSettings, Place, Problem, ProblemKind, Revision, Source, Store,
+    daemon::{OptionAsAlt, OptionSide},
     document,
     gui::{Cursor, Mode, Side},
 };
@@ -68,17 +69,44 @@ fn defaults_of_both_platforms_fit_the_types() {
         assert!(daemon.snapshot().problems.is_empty(), "{platform:?}");
 
         let knob = gui.snapshot().values["terminal"].get("primary_selection");
+        let option = daemon.snapshot().values["terminal"].get("option_as_alt");
         match platform {
             Platform::Linux => {
                 assert_eq!(knob, Some(&json!(true)));
                 assert!(gui.settings().terminal.primary_selection);
+                assert_eq!(option, None, "no dead knob on Linux");
             }
             Platform::MacOs => {
                 assert_eq!(knob, None, "no dead knob on macOS");
                 assert!(!gui.settings().terminal.primary_selection);
+                assert_eq!(option, Some(&json!(false)));
             }
         }
+        assert_eq!(daemon.settings().terminal.option_as_alt, OptionAsAlt::Both(false));
     }
+}
+
+/// `option_as_alt` reads the way Ghostty and kitty spell it: a bool for
+/// both keys, a side for one.
+#[test]
+fn option_as_alt_is_a_bool_or_a_side() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("daemon.json");
+    for (text, expected) in [
+        ("true", OptionAsAlt::Both(true)),
+        ("false", OptionAsAlt::Both(false)),
+        ("\"left\"", OptionAsAlt::Side(OptionSide::Left)),
+        ("\"right\"", OptionAsAlt::Side(OptionSide::Right)),
+    ] {
+        fs::write(&file, format!(r#"{{ "terminal": {{ "option_as_alt": {text} }} }}"#)).unwrap();
+        let daemon = Store::<DaemonSettings>::open(&file, Platform::MacOs);
+        assert!(daemon.snapshot().problems.is_empty(), "{text}: {:?}", daemon.snapshot().problems);
+        assert_eq!(daemon.settings().terminal.option_as_alt, expected, "{text}");
+    }
+    fs::write(&file, r#"{ "terminal": { "option_as_alt": "both" } }"#).unwrap();
+    let daemon = Store::<DaemonSettings>::open(&file, Platform::MacOs);
+    assert!(!daemon.snapshot().problems.is_empty(), "\"both\" is not a side");
+    assert_eq!(daemon.settings().terminal.option_as_alt, OptionAsAlt::Both(false), "the default stands");
 }
 
 #[test]

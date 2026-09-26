@@ -249,8 +249,11 @@ voice-discard = Discard the recording
 # How long the microphone has been open, as a clock: 0:07, 1:42.
 voice-elapsed = { $minutes }:{ $seconds }
 voice-no-api-key = Dictation needs an API key: set “voice.gemini.api_key” in daemon.json, or GEMINI_API_KEY in the daemon’s environment.
-voice-recorder-failed = The recorder could not be started: { $detail }
-voice-recorder-exited = The recorder stopped on its own: { $detail }
+voice-no-microphone = There is no microphone to record from.
+voice-microphone-failed = The microphone could not be opened: { $detail }
+voice-microphone-lost = The microphone went away: { $detail }
+voice-silence = The microphone gave only silence. It may be muted in the system’s sound settings.
+voice-silence-macos = The microphone gave only silence. It may be muted, or molf may not be allowed to use it: System Settings → Privacy & Security → Microphone.
 voice-too-long = The recording is too long to send. Seven minutes is the most.
 voice-failed = The speech could not be sent for recognition: { $detail }
 voice-refused = The speech service refused ({ $status }): { $detail }

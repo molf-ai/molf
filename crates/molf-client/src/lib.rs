@@ -19,7 +19,7 @@ use std::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::{Receiver, Sender, TryRecvError, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures::channel::oneshot;
@@ -62,6 +62,21 @@ impl Drop for Client {
     fn drop(&mut self) {
         self.closing.store(true, Ordering::Release);
         self.waker.wake();
+    }
+}
+
+impl Client {
+    /// Says goodbye and waits, up to `patience`, for the thread to have said
+    /// it. For a process about to exit: `exit` cuts the thread off wherever
+    /// it is, and a close frame it had not written yet is a reset in the
+    /// daemon's log.
+    pub fn close(&self, patience: Duration) {
+        self.closing.store(true, Ordering::Release);
+        self.waker.wake();
+        let deadline = Instant::now() + patience;
+        while self.alive.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }
 
@@ -229,7 +244,10 @@ impl Thread {
                     Ok(Recv::Idle) => break,
                     Err(error) => {
                         // The kind of failure, never what was in the frames.
-                        if !matches!(error, ProtocolError::Closed) {
+                        // A daemon that said it was leaving drops the socket
+                        // without a close frame; that is the end announced,
+                        // not one worth a warning.
+                        if !matches!(error, ProtocolError::Closed) && !intended {
                             tracing::warn!("connection ended: {error}");
                         }
                         return intended;

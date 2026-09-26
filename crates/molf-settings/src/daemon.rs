@@ -4,6 +4,7 @@
 //! configuration, and opens the file in an editor like any other (C5). Every
 //! default is in `defaults/daemon.jsonc` and nowhere else.
 
+use molf_platform::Platform;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -78,6 +79,36 @@ pub struct TerminalService {
     pub shell: Option<Program>,
     pub scrollback: u32,
     pub shell_integration: bool,
+    /// macOS only, absent on Linux where Alt is Alt; absent reads as
+    /// `false`. New sessions only, like `shell`.
+    #[serde(default)]
+    pub option_as_alt: OptionAsAlt,
+}
+
+/// What the Option key is in a terminal on a Mac: Alt — an escape before
+/// the key, on both sides or one — or the layout's dead keys and special
+/// characters, which is what every Mac terminal does unless asked
+/// (Ghostty's `macos-option-as-alt`, kitty's `macos_option_as_alt`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum OptionAsAlt {
+    /// `true` — both Option keys are Alt; `false` — neither.
+    Both(bool),
+    /// `"left"` or `"right"` — that Option key alone is Alt.
+    Side(OptionSide),
+}
+
+impl Default for OptionAsAlt {
+    fn default() -> Self {
+        OptionAsAlt::Both(false)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum OptionSide {
+    Left,
+    Right,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -90,8 +121,9 @@ pub struct Sessions {
 }
 
 /// The speech service behind `Transcribe` (V6, D101): the daemon's, so that
-/// every client dictates through one configuration and one key. What
-/// records the microphone is the window's (`gui::Voice`).
+/// every client dictates through one configuration and one key. The
+/// microphone is the window's, and has no knobs yet: the system default
+/// (V3).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Voice {
     pub provider: VoiceProvider,
@@ -131,4 +163,11 @@ impl Document for DaemonSettings {
     const FILE_NAME: &'static str = "daemon.json";
     const DEFAULTS: &'static str = include_str!("defaults/daemon.jsonc");
     const TITLE: &'static str = "molf daemon settings";
+
+    fn absent_on(platform: Platform) -> &'static [&'static str] {
+        match platform {
+            Platform::Linux => &["terminal.option_as_alt"],
+            Platform::MacOs => &[],
+        }
+    }
 }

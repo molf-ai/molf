@@ -202,6 +202,17 @@ impl Daemon {
     }
 }
 
+/// A scenario that failed returns early, past its `stop`: the daemon is
+/// stopped here all the same. With `remote.enabled` it never leaves by
+/// itself (MB11), and every failed run left one behind — dozens of them
+/// were found running. A second `--stop` after the scenario's own finds no
+/// daemon and changes nothing.
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
 /// The window's kind of client.
 pub struct Desk {
     client: Arc<Client>,

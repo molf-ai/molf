@@ -11,6 +11,7 @@ import molf.app.ui.TerminalActions
 import molf.core.AgentDot
 import molf.core.Core
 import molf.core.CoreException
+import molf.core.CoreInterface
 import molf.core.ExtraKeyRow
 import molf.core.HostInfo
 import molf.core.Listener
@@ -63,15 +64,24 @@ data class Dictation(
 
 /// The core and the state it feeds. The core calls back on its own
 /// threads; a StateFlow takes that, and Compose reads it on the main one.
-class CoreBridge(storage: Storage, deviceName: String) {
-    private val _state = MutableStateFlow(AppState())
-    val state: StateFlow<AppState> = _state
-    private val scope = CoreScope
+///
+/// The scopes and `makeCore` are for the JVM tests (layer 2): scopes that
+/// run inline and a core that answers from a script, so what the bridge
+/// does with each callback and each tap is checked without a daemon. The
+/// app passes none of them.
+class CoreBridge(
+    storage: Storage,
+    deviceName: String,
+    private val scope: CoroutineScope = CoreScope,
     /// Everything a showing sends to its pty goes down one lane, in the
     /// order it happened: on the shared pool two keystrokes launched a
     /// moment apart ran on two threads, and under load the second reached
     /// the daemon first ("ehco" for "echo", seen on the emulator).
-    private val pty = PtyScope
+    private val pty: CoroutineScope = PtyScope,
+    makeCore: (Storage, Listener) -> CoreInterface = { s, l -> Core(s, l, deviceName) },
+) {
+    private val _state = MutableStateFlow(AppState())
+    val state: StateFlow<AppState> = _state
 
     private val listener = object : Listener {
         override fun hostsChanged() {
@@ -282,7 +292,7 @@ class CoreBridge(storage: Storage, deviceName: String) {
 
     fun noticeShown() = _state.update { it.copy(notice = null) }
 
-    val core: Core = Core(storage, listener, deviceName).also { it.initLogging() }
+    val core: CoreInterface = makeCore(storage, listener).also { it.initLogging() }
 
     fun start() = core.start()
     fun stop() = core.stop()

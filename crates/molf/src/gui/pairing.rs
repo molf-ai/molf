@@ -52,11 +52,11 @@ pub fn open_pairing(window: &mut Window, cx: &mut App) {
             // answers with the new; the answer is handled at once and the
             // closing on the next flush, so without the check the fresh code
             // showed as expired.
-            if let ShellEvent::PairingClosed { id, reason } = event {
-                if matches!(this.state, State::Open { id: shown, .. } if shown == *id) {
-                    this.state = State::Closed(*reason);
-                    cx.notify();
-                }
+            if let ShellEvent::PairingClosed { id, reason } = event
+                && matches!(this.state, State::Open { id: shown, .. } if shown == *id)
+            {
+                this.state = State::Closed(*reason);
+                cx.notify();
             }
         });
         PairingView { state: State::Opening, _subscription: subscription }
@@ -350,7 +350,7 @@ impl Render for DevicesView {
                 .gap_2()
                 .child(Button::new("devices-pair").label(t!("devices-pair")).on_click(|_, window, cx| {
                     window.close_dialog(cx);
-                    window.defer(cx, |window, cx| open_pairing(window, cx));
+                    window.defer(cx, open_pairing);
                 }))
                 .child(Button::new("devices-done").label(t!("pair-done")).primary().on_click(|_, window, cx| {
                     window.close_dialog(cx);

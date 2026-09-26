@@ -329,7 +329,7 @@ impl Remote {
             }
         }
         let mut state = self.state.lock().unwrap();
-        if !state.pairing.as_ref().is_some_and(|p| !p.expired()) {
+        if state.pairing.as_ref().is_none_or(|p| p.expired()) {
             return None;
         }
         if state.guests >= GUEST_SLOTS {

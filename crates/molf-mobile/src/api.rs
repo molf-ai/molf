@@ -463,8 +463,7 @@ impl Core {
         let client = {
             let links = self.inner.links.lock().unwrap();
             let Some(link) = links.get(&fingerprint) else { return Err(CoreError::Failed) };
-            let client = link.model.lock().unwrap().client.clone();
-            client
+            link.model.lock().unwrap().client.clone()
         };
         let Some(client) = client else { return Err(CoreError::Unreachable) };
         let spawn = molf_proto::Spawn {
@@ -642,7 +641,7 @@ impl Core {
 
     /// The copy of the screen, whole. `None` before the first screen came.
     pub fn screen(&self, host: String, session: u64) -> Option<ScreenSnapshot> {
-        let Some(fingerprint) = Fingerprint::parse(&host) else { return None };
+        let fingerprint = Fingerprint::parse(&host)?;
         let links = self.inner.links.lock().unwrap();
         let link = links.get(&fingerprint)?;
         let model = link.model.lock().unwrap();

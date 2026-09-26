@@ -119,11 +119,11 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-/// The app opens on the Computers screen with nothing paired yet.
+/// With nothing paired yet the app opens on its first-launch screen.
 fn hosts(emulator: &Emulator, out: &Path) -> Result<(), String> {
     emulator.fresh_install()?;
     emulator.adb(&["shell", "am", "start", "-W", "-n", "molf.app/.MainActivity"])?;
-    emulator.wait_for_text("No computers yet")?;
+    emulator.wait_for_text("Connect your computer")?;
     emulator.screenshot(&out.join("hosts.png"))?;
     Ok(())
 }
@@ -171,9 +171,44 @@ fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     emulator.wait_for_text("alpha")?;
     emulator.wait_for_text("beta")?;
     emulator.screenshot(&out.join("sessions-restored.png"))?;
+
+    // A second computer (D149): pairing it makes it current; the bar's
+    // name drops the list of computers, a pick there switches back, and
+    // the app started anew opens on the one picked last.
+    let second = Daemon::start(workspace, out)?;
+    let other = second.connect()?;
+    other.subscribe()?;
+    let link = other.open_pairing()?.replace("127.0.0.1", "10.0.2.2");
+    let link = format!("{}&name=second", link.split("&name=").next().unwrap_or(&link));
+    emulator.open_link(&link)?;
+    other.wait_for_pairing(PairingClosedReason::Paired)?;
+    other.spawn(&second.folder(), Some("gamma"))?;
+    emulator.wait_for_text("gamma")?;
+    emulator.wait_for_no_text("alpha")?;
+    emulator.tap_tag("switch-computer")?;
+    emulator.wait_for_tag("computers")?;
+    emulator.screenshot(&out.join("computers.png"))?;
+    let first_name = desk_name(emulator)?;
+    emulator.tap_text(&first_name)?;
+    emulator.wait_for_text("alpha")?;
+    emulator.adb(&["shell", "am", "force-stop", "molf.app"])?;
+    emulator.adb(&["shell", "am", "start", "-W", "-n", "molf.app/.MainActivity"])?;
+    emulator.wait_for_text("alpha")?;
+    emulator.wait_for_no_text("gamma")?;
+    other.close();
+    second.stop()?;
+
     desk.close();
     daemon.stop()?;
     Ok(())
+}
+
+/// The name of the first computer as the list of computers shows it —
+/// the machine's host name, whatever this one is called.
+fn desk_name(emulator: &Emulator) -> Result<String, String> {
+    let name = molf_platform::host::name().to_string();
+    emulator.wait_for_text(&name)?;
+    Ok(name)
 }
 
 /// Pairs a fresh app with `daemon` and returns the desk's client. The
@@ -188,7 +223,7 @@ fn pair_fresh(emulator: &Emulator, daemon: &Daemon) -> Result<daemon::Desk, Stri
     emulator.open_link(&link)?;
     desk.wait_for_pairing(PairingClosedReason::Paired)?;
     // Should the system still ask, answer as a person would.
-    emulator.wait_for_text_allowing("Sessions")?;
+    emulator.wait_for_text_allowing("No sessions")?;
     Ok(desk)
 }
 
@@ -341,8 +376,8 @@ fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     emulator.key(4)?; // back
     emulator.wait_for_text(&name)?;
 
-    // Rename from the sheet: the field holds the name; typing appends.
-    emulator.long_press_text(&name)?;
+    // Rename from the row's ⋮: the field holds the name; typing appends.
+    emulator.tap_row_menu(&name)?;
     emulator.wait_for_tag("action-rename")?;
     emulator.screenshot(&out.join("session-actions.png"))?;
     emulator.tap_tag("action-rename")?;
@@ -357,11 +392,11 @@ fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     emulator.wait_for_text(&renamed)?;
 
     // Pin, then the automatic name back.
-    emulator.long_press_text(&renamed)?;
+    emulator.tap_row_menu(&renamed)?;
     emulator.tap_tag("action-pin")?;
     desk.wait_for_sessions("pinned", |list| list[0].pinned)?;
     emulator.wait_for_text("Pinned")?;
-    emulator.long_press_text(&renamed)?;
+    emulator.tap_row_menu(&renamed)?;
     emulator.tap_tag("action-reset-name")?;
     desk.wait_for_sessions("the automatic name", |list| list[0].user_name.is_none())?;
     emulator.wait_for_text(&name)?;
@@ -371,7 +406,7 @@ fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     desk.type_line(&session, "claude")?;
     desk.wait_for_sessions("the agent at work", |list| list.iter().any(|s| s.agent.is_some()))?;
     emulator.wait_for_text("fix the tests")?;
-    emulator.long_press_text("fix the tests")?;
+    emulator.tap_row_menu("fix the tests")?;
     emulator.tap_tag("action-stop")?;
     emulator.wait_for_tag("stop-cancel")?;
     emulator.screenshot(&out.join("stop-question.png"))?;
@@ -380,7 +415,7 @@ fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     if desk.sessions()?.len() != 1 {
         return Err("Cancel ended the session".into());
     }
-    emulator.long_press_text("fix the tests")?;
+    emulator.tap_row_menu("fix the tests")?;
     emulator.tap_tag("action-stop")?;
     emulator.tap_tag("stop-ok")?;
     desk.wait_for_sessions("the session gone", |list| list.is_empty())?;
@@ -397,27 +432,25 @@ fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
 
     // Two shells with names of their own — two rows called after the same
     // home folder are one row to a finder — and the first, pinned, is
-    // dragged by its handle below the second in the reorder mode: it lands
-    // last, and loose (S3, D115, D145).
+    // held and carried below the second: it lands last, and loose (S3,
+    // D115, D149).
     let first = desk.spawn(&daemon.folder(), Some("alpha"))?;
     let second = desk.spawn(&daemon.folder(), Some("beta"))?;
     emulator.wait_for_text("beta")?;
-    emulator.long_press_text("alpha")?;
+    emulator.tap_row_menu("alpha")?;
     emulator.tap_tag("action-pin")?;
     desk.wait_for_sessions("alpha pinned", |list| list[0].id == first.id && list[0].pinned)?;
     emulator.wait_for_text("Pinned")?;
-    emulator.tap_tag("reorder")?;
-    emulator.wait_for_tag("drag-handle")?;
-    emulator.screenshot(&out.join("sessions-reorder-mode.png"))?;
-    emulator.drag_handle("alpha", "beta")?;
+    emulator.drag_row("alpha", "beta", &out.join("session-held.png"))?;
     desk.wait_for_sessions("the first dragged last and loose", |list| {
         list.len() == 2 && list[0].id == second.id && list[1].id == first.id && !list[1].pinned
     })?;
     emulator.wait_for_no_text("Pinned")?;
     emulator.screenshot(&out.join("sessions-reordered.png"))?;
-    // Out of the mode, a tap opens a session again.
-    emulator.tap_tag("reorder-done")?;
-    emulator.wait_for_tag("new-session")?;
+    // The row let go opened nothing.
+    if emulator.has_tag("TerminalView")? {
+        return Err("the dropped row opened its session".into());
+    }
 
     desk.close();
     daemon.stop()?;
@@ -573,6 +606,11 @@ fn locate(dump: &str, needle: &str, by_tag: bool) -> Option<(i32, i32)> {
         }
     }
     None
+}
+
+/// The middle of every node tagged `tag`, in the order of the tree.
+fn locate_all(dump: &str, tag: &str) -> Vec<(i32, i32)> {
+    dump.split("<node ").filter_map(|node| locate(node, tag, true)).collect()
 }
 
 pub struct Emulator {
@@ -777,24 +815,31 @@ impl Emulator {
         Err(format!("{text:?} did not come back on screen"))
     }
 
-    /// A finger held on the node for a second: the long press.
-    pub fn long_press_text(&self, text: &str) -> Result<(), String> {
-        let (x, y) = self.find(text, false)?;
-        let (x, y) = (x.to_string(), y.to_string());
-        self.adb(&["shell", "input", "swipe", &x, &y, &x, &y, "900"])
+    /// The ⋮ of the row whose text is `text`: of all the rows' ⋮, the one
+    /// on its line.
+    pub fn tap_row_menu(&self, text: &str) -> Result<(), String> {
+        let (_, y) = self.find(text, false)?;
+        let dump = self.ui_dump()?;
+        let (x, my) = locate_all(&dump, "session-more")
+            .into_iter()
+            .min_by_key(|(_, my)| (my - y).abs())
+            .ok_or_else(|| format!("no ⋮ next to {text:?}"))?;
+        self.adb(&["shell", "input", "tap", &x.to_string(), &my.to_string()])?;
+        self.wait_for_tag("action-stop")
     }
 
-    /// In the reorder mode: a finger down on the handle of the row `from`,
-    /// carried past the row `to` and let go, one event at a time — the
-    /// handle takes the row at once, but Compose sees moves only between
-    /// frames.
-    pub fn drag_handle(&self, from: &str, to: &str) -> Result<(), String> {
-        let (_, y1) = self.find(from, false)?;
+    /// A finger held on the row `from` until it lifts, carried past the
+    /// row `to` one event at a time — Compose sees moves only between
+    /// frames — photographed on the way, and let go.
+    pub fn drag_row(&self, from: &str, to: &str, shot: &Path) -> Result<(), String> {
+        let (x, y1) = self.find(from, false)?;
         let (_, y2) = self.find(to, false)?;
-        let (x, _) = self.find("drag-handle", true)?;
         let x = x.to_string();
         self.adb(&["shell", "input", "motionevent", "DOWN", &x, &y1.to_string()])?;
-        std::thread::sleep(Duration::from_millis(200));
+        // Past the long-press timeout (400 ms by default), with room.
+        std::thread::sleep(Duration::from_millis(1000));
+        self.adb(&["shell", "input", "motionevent", "MOVE", &x, &(y1 + (y2 - y1) / 8).to_string()])?;
+        self.screenshot(shot)?;
         for step in 1..=8 {
             let y = y1 + (y2 - y1) * step / 8;
             self.adb(&["shell", "input", "motionevent", "MOVE", &x, &y.to_string()])?;

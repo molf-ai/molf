@@ -431,8 +431,8 @@ pub enum Update {
     Problems {
         problems: Vec<DaemonProblem>,
     },
-    /// To every subscribed local client: a phone was just paired, for the
-    /// window's notification (MB4).
+    /// To every subscriber: a phone was just paired, for the window's
+    /// notification (MB4). A phone gets it too and has no use for it.
     DevicePaired {
         device: DeviceInfo,
     },

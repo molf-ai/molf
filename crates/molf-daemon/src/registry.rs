@@ -22,6 +22,7 @@ use molf_tls::Fingerprint;
 
 use crate::{
     entry::Entry,
+    remote::Peer,
     seat::{Open, Pending, Seat},
     state::{DaemonState, SessionState},
 };
@@ -98,9 +99,11 @@ struct Client {
     subscribed: bool,
     /// Said so in its hello: it looks, and does not keep the daemon (TR3).
     watcher: bool,
-    /// Came over the network with this certificate (MB5); `None` is the
-    /// unix socket.
-    remote: Option<Fingerprint>,
+    /// Came over the network (MB5): a paired phone, or a guest that may
+    /// only pair. `None` is the unix socket. The connection keeps its own
+    /// copy for every message it reads; this one is for what is sent to
+    /// many, and follows it when a guest pairs.
+    remote: Option<Peer>,
 }
 
 /// What became of a session taken out of the registry.
@@ -145,7 +148,7 @@ impl Registry {
 
     /// `None` once the daemon is leaving: a client served now would be
     /// talking to a daemon about to exit without telling it.
-    pub fn add_client(&mut self, outbox: Outbox, remote: Option<Fingerprint>) -> Option<u64> {
+    pub fn add_client(&mut self, outbox: Outbox, remote: Option<Peer>) -> Option<u64> {
         if self.shutting_down {
             return None;
         }
@@ -155,31 +158,31 @@ impl Registry {
         Some(id)
     }
 
-    /// The certificate a client came with, if it came over the network.
-    pub fn remote_of(&self, client: u64) -> Option<Fingerprint> {
-        self.clients.get(&client).and_then(|c| c.remote)
+    /// Whether a client came over the network.
+    pub fn is_remote(&self, client: u64) -> bool {
+        self.clients.get(&client).is_some_and(|c| c.remote.is_some())
     }
 
-    /// A paired guest is a device from now on: what `close_remote_clients`
-    /// matches by.
-    pub fn set_remote(&mut self, client: u64, fingerprint: Fingerprint) {
+    /// A paired guest is a device from now on.
+    pub fn set_remote(&mut self, client: u64, peer: Peer) {
         if let Some(slot) = self.clients.get_mut(&client) {
-            slot.remote = Some(fingerprint);
+            slot.remote = Some(peer);
         }
     }
 
-    /// Ends the connections of the network clients `matches` picks.
+    /// Ends the connections of the network clients, guests or paired, whose
+    /// certificate `matches` picks.
     pub fn close_remote_clients(&self, matches: impl Fn(Fingerprint) -> bool) {
         for client in self.clients.values() {
-            if client.remote.is_some_and(&matches) {
+            if client.remote.is_some_and(|peer| matches(peer.fingerprint())) {
                 client.outbox.close();
             }
         }
     }
 
-    /// To every network client (MB6).
-    pub fn tell_remote_clients(&self, update: Update) {
-        for client in self.clients.values().filter(|c| c.remote.is_some()) {
+    /// To every paired phone (MB6); a guest learns nothing of the host.
+    pub fn tell_devices(&self, update: Update) {
+        for client in self.clients.values().filter(|c| matches!(c.remote, Some(Peer::Device(_)))) {
             client.outbox.update(update.clone());
         }
     }

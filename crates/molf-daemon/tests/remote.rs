@@ -297,6 +297,76 @@ fn a_silent_guest_is_gone_after_ten_seconds() {
     assert!(started.elapsed() < Duration::from_secs(15));
 }
 
+#[test]
+fn a_guest_learns_nothing_of_the_host_until_it_has_paired() {
+    let daemon = start_remote();
+    listening(&daemon);
+    let desk = connect(&daemon);
+    let link = open_pairing(&desk);
+    let guest = connect_phone(link.addrs[0], &phone(), link.fingerprint).expect("a guest");
+    let settings = |peer: &Peer| {
+        let mut count = 0;
+        while let Ok(event) = peer.events.recv_timeout(Duration::from_secs(1)) {
+            if let molf_client::Event::Update(update) = event
+                && matches!(*update, Update::MobileSettings { .. })
+            {
+                count += 1;
+            }
+        }
+        count
+    };
+    assert_eq!(settings(&guest), 0, "the extra keys went to a certificate nobody paired");
+    assert!(matches!(guest.call(Call::Pair { secret: link.secret.clone(), name: "Pixel 8".into() }), CallResult::Ok));
+    assert_eq!(settings(&guest), 1, "the paired phone was not told its extra keys");
+}
+
+/// A TLS record header that promises more than will ever come.
+const TLS_RECORD_START: [u8; 5] = [0x16, 0x03, 0x01, 0x02, 0x00];
+
+/// Whether the daemon closed this socket within `wait`.
+fn closed_within(socket: &mut std::net::TcpStream, wait: Duration) -> bool {
+    use std::io::Read;
+    socket.set_read_timeout(Some(wait)).unwrap();
+    let mut byte = [0u8; 1];
+    // An end of stream, or a reset: either way it is gone.
+    !matches!(socket.read(&mut byte), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut)
+}
+
+#[test]
+fn a_handshake_that_trickles_is_cut_at_ten_seconds_in_all() {
+    use std::io::Write;
+    let daemon = start_remote();
+    let addr = listening(&daemon);
+    let mut socket = std::net::TcpStream::connect(addr).unwrap();
+    let started = Instant::now();
+    socket.write_all(&TLS_RECORD_START).unwrap();
+    // A byte every two seconds: each read is quick, the handshake never ends.
+    let mut writer = socket.try_clone().unwrap();
+    std::thread::spawn(move || {
+        while writer.write_all(&[0]).is_ok() {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+    assert!(closed_within(&mut socket, Duration::from_secs(15)), "still open after 15 s");
+    assert!(started.elapsed() >= Duration::from_secs(9), "closed too early: {:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(13), "closed late: {:?}", started.elapsed());
+}
+
+#[test]
+fn handshakes_beyond_the_limit_are_closed_at_once() {
+    let daemon = start_remote();
+    let addr = listening(&daemon);
+    let silent: Vec<std::net::TcpStream> =
+        (0..molf_daemon::HANDSHAKES).map(|_| std::net::TcpStream::connect(addr).unwrap()).collect();
+    let mut one_more = std::net::TcpStream::connect(addr).unwrap();
+    assert!(closed_within(&mut one_more, Duration::from_secs(3)), "a handshake beyond the limit was kept");
+    drop(silent);
+    // The slots come back with their connections.
+    let desk = connect(&daemon);
+    let link = open_pairing(&desk);
+    assert!(until(|| connect_phone(link.addrs[0], &phone(), link.fingerprint).is_ok()));
+}
+
 // ------------------------------------------------------------------ logging in
 
 #[test]
@@ -504,7 +574,9 @@ fn the_phone_gets_the_extra_keys_after_hello_and_on_every_reread_and_the_window_
 
     daemon_json(
         daemon.dirs.config.parent().unwrap(),
-        &loopback_json(r#", "voice": { "enabled": true }, "mobile": { "extra_keys": [["F1", { "key": "a", "popup": "b" }]] }"#),
+        &loopback_json(
+            r#", "voice": { "enabled": true }, "mobile": { "extra_keys": [["F1", { "key": "a", "popup": "b" }]] }"#,
+        ),
     );
     let rows = live.wait_for(|u| match u {
         Update::MobileSettings { extra_keys } if extra_keys.len() == 1 => Some(extra_keys.clone()),
@@ -591,8 +663,14 @@ fn the_size_follows_whoever_typed_last() {
     let session = desk.spawn(daemon.dirs.state.parent().unwrap());
     let mut window = desk.attach(session.id);
     assert!(desk.wait_for_text(session.id, &mut window, "$") || desk.wait_for_text(session.id, &mut window, "%"));
-    let phone_screen =
-        live.call(Call::Attach { session: session.id, cols: 40, rows: 12, interval_ms: Some(250), observer: false, overscan: 0 });
+    let phone_screen = live.call(Call::Attach {
+        session: session.id,
+        cols: 40,
+        rows: 12,
+        interval_ms: Some(250),
+        observer: false,
+        overscan: 0,
+    });
     assert!(matches!(phone_screen, CallResult::Screen { .. }));
     let size = |daemon: &Daemon| {
         let info = daemon.hub.sessions().into_iter().find(|s| s.id == session.id).unwrap();

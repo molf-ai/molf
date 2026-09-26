@@ -57,8 +57,8 @@ pub enum RefusedReason {
     Remote,
     /// `OpenPairing` while `remote.enabled` is `false` in daemon.json.
     RemoteDisabled,
-    /// `Pair` with no window open, or with the wrong secret; `Pair` from
-    /// a client that is already paired.
+    /// `Pair` with no window open, or with the wrong secret. A phone the
+    /// daemon already knows may pair again (D130).
     PairingClosed,
     /// `RevokeDevice` for a fingerprint nobody has.
     NoSuchDevice,

@@ -1,0 +1,321 @@
+//! The records Kotlin sees (MB1), and how each is made from what the
+//! protocol carries. Nothing here holds state.
+
+use molf_proto::{AgentState, CursorShape, ExtraKey, SessionInfo, View};
+
+use crate::host::Showing;
+
+/// One run of cells of a screen row (PR3). `cells`: 0 narrow, 1 wide, 2
+/// one cluster, 3 one wide cluster.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SpanSnapshot {
+    pub text: String,
+    pub fg: Option<u32>,
+    pub bg: Option<u32>,
+    pub attrs: u8,
+    pub cells: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RowSnapshot {
+    pub spans: Vec<SpanSnapshot>,
+}
+
+/// `shape`: 0 the interface's own, 1 block, 2 bar, 3 underline.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CursorSnapshot {
+    pub col: u16,
+    pub row: u16,
+    pub shape: u8,
+    pub blink: bool,
+}
+
+/// Where the terminal view draws from (T7): the absolute row at its top
+/// edge, and the part of that row already scrolled past, `0.0..1.0`.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct ScrollPosition {
+    pub top: u64,
+    pub fraction: f32,
+}
+
+/// The phone's copy of a screen, whole: what the terminal view draws.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ScreenSnapshot {
+    pub generation: u64,
+    pub cols: u16,
+    /// The rows the phone holds, from `first_row` on: the daemon's viewport
+    /// (`scroll_offset`, `scroll_len` rows) and the overscan around it. A
+    /// row the phone does not hold is empty.
+    pub rows: Vec<RowSnapshot>,
+    pub first_row: u64,
+    /// Where the picture is now; the view moves it on from here itself
+    /// while a finger is on it.
+    pub position: ScrollPosition,
+    pub cursor: Option<CursorSnapshot>,
+    pub fg: u32,
+    pub bg: u32,
+    pub scroll_total: u64,
+    pub scroll_offset: u64,
+    pub scroll_len: u64,
+    /// The program has a mouse mode on: swipes are the program's (D107).
+    pub mouse: bool,
+}
+
+/// A key of the rows (MB6): its name as daemon.json writes it, what a
+/// swipe up types, and what a tap is — the interface draws it and holds the
+/// modifiers, and hands the rest to `Core::extra_key`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ExtraKeyInfo {
+    pub key: String,
+    pub popup: Option<String>,
+    pub role: KeyRole,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum KeyRole {
+    /// A key the engine knows by name: `ESC`, `PGUP`, `F1`.
+    Engine,
+    /// Types its own name: `/`, `-`.
+    Text,
+    /// Holds for the next key, tapped or typed. The bits of `Core::key`.
+    Ctrl,
+    Alt,
+    Shift,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ExtraKeyRow {
+    pub keys: Vec<ExtraKeyInfo>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
+pub enum HostState {
+    #[default]
+    Offline,
+    Connecting,
+    Connected,
+}
+
+/// One row of the Computers screen.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HostInfo {
+    /// The fingerprint, 64 hex digits: the id everywhere.
+    pub id: String,
+    pub name: String,
+    pub addrs: Vec<String>,
+    pub state: HostState,
+    pub sessions: u32,
+    /// Sessions whose agent waits for an answer and has not been seen.
+    pub waiting: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AgentDot {
+    Present,
+    Working,
+    Waiting,
+    Done,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AgentRow {
+    pub name: String,
+    pub state: AgentDot,
+    pub seen: bool,
+}
+
+/// One row of the Sessions screen.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SessionRow {
+    pub id: u64,
+    pub incarnation: u32,
+    pub name: String,
+    pub cwd: String,
+    pub pinned: bool,
+    pub running: bool,
+    pub agent: Option<AgentRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum CoreError {
+    NotAPairingLink,
+    /// No address of the link answered.
+    Unreachable,
+    /// The daemon refused: the code was used, expired, or wrong.
+    PairingRefused,
+    Failed,
+}
+
+impl std::fmt::Display for CoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CoreError::NotAPairingLink => f.write_str("not a pairing link"),
+            CoreError::Unreachable => f.write_str("no address answered"),
+            CoreError::PairingRefused => f.write_str("the daemon refused the pairing"),
+            CoreError::Failed => f.write_str("failed"),
+        }
+    }
+}
+
+impl std::error::Error for CoreError {}
+
+impl From<View> for ScrollPosition {
+    fn from(view: View) -> Self {
+        Self { top: view.top, fraction: view.fraction }
+    }
+}
+
+impl From<AgentState> for AgentDot {
+    fn from(state: AgentState) -> Self {
+        match state {
+            AgentState::Present => AgentDot::Present,
+            AgentState::Working => AgentDot::Working,
+            AgentState::Waiting => AgentDot::Waiting,
+            AgentState::Done => AgentDot::Done,
+            AgentState::Unknown => AgentDot::Unknown,
+        }
+    }
+}
+
+impl From<&SessionInfo> for SessionRow {
+    fn from(s: &SessionInfo) -> Self {
+        SessionRow {
+            id: s.id.0,
+            incarnation: s.incarnation,
+            name: s.name.clone(),
+            cwd: s.cwd.display(),
+            pinned: s.pinned,
+            running: s.lifecycle.is_running(),
+            agent: s.agent.as_ref().map(|a| AgentRow { name: a.name.clone(), state: a.state.into(), seen: a.seen }),
+        }
+    }
+}
+
+impl KeyRole {
+    /// What a name of daemon.json means on a tap.
+    pub fn of(name: &str) -> Self {
+        match name.to_ascii_uppercase().as_str() {
+            "CTRL" => KeyRole::Ctrl,
+            "ALT" => KeyRole::Alt,
+            "SHIFT" => KeyRole::Shift,
+            _ if engine_key(name).is_some() => KeyRole::Engine,
+            _ => KeyRole::Text,
+        }
+    }
+}
+
+impl From<&ExtraKey> for ExtraKeyInfo {
+    fn from(key: &ExtraKey) -> Self {
+        ExtraKeyInfo { key: key.key.clone(), popup: key.popup.clone(), role: KeyRole::of(&key.key) }
+    }
+}
+
+/// The engine's name of a key of the rows, or `None` for one that types its
+/// own text (MB6): the names are Termux's, as daemon.json writes them.
+pub fn engine_key(name: &str) -> Option<String> {
+    let upper = name.to_ascii_uppercase();
+    let engine = match upper.as_str() {
+        "ESC" => "escape",
+        "TAB" => "tab",
+        "HOME" => "home",
+        "END" => "end",
+        "PGUP" => "pageup",
+        "PGDN" => "pagedown",
+        "UP" => "up",
+        "DOWN" => "down",
+        "LEFT" => "left",
+        "RIGHT" => "right",
+        "ENTER" => "enter",
+        "BKSP" | "BACKSPACE" => "backspace",
+        "DEL" => "delete",
+        "INS" => "insert",
+        _ => {
+            let number: u8 = upper.strip_prefix('F')?.parse().ok()?;
+            return (1..=25).contains(&number).then(|| format!("f{number}"));
+        }
+    };
+    Some(engine.to_string())
+}
+
+impl ScreenSnapshot {
+    /// The copy of the screen, whole: the rows the phone holds around the
+    /// viewport and where the picture is drawn from now.
+    pub fn of(showing: &mut Showing) -> Self {
+        let view = showing.view();
+        let replica = &showing.replica;
+        let screen = &replica.screen;
+        let overscan = u64::from(replica.overscan);
+        let first_row = screen.scrollback.offset.saturating_sub(overscan);
+        let end = screen.scrollback.offset + screen.rows.len() as u64;
+        let last = (end + overscan).min(screen.scrollback.total.max(end));
+        ScreenSnapshot {
+            generation: replica.generation,
+            cols: screen.cols,
+            rows: (first_row..last)
+                .map(|row| RowSnapshot {
+                    spans: replica
+                        .line_at(row)
+                        .map(|line| {
+                            line.iter()
+                                .map(|span| SpanSnapshot {
+                                    text: span.text.clone(),
+                                    fg: span.fg,
+                                    bg: span.bg,
+                                    attrs: span.attrs,
+                                    cells: match span.cells {
+                                        molf_proto::Cells::Narrow => 0,
+                                        molf_proto::Cells::Wide => 1,
+                                        molf_proto::Cells::Cluster { wide: false } => 2,
+                                        molf_proto::Cells::Cluster { wide: true } => 3,
+                                    },
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
+                .collect(),
+            first_row,
+            position: view.into(),
+            cursor: match screen.cursor {
+                molf_proto::Cursor::Hidden => None,
+                molf_proto::Cursor::Shown { at, shape, blink } => Some(CursorSnapshot {
+                    col: at.col,
+                    row: at.row,
+                    shape: match shape {
+                        None => 0,
+                        Some(CursorShape::Block) => 1,
+                        Some(CursorShape::Bar) => 2,
+                        Some(CursorShape::Underline) => 3,
+                    },
+                    blink,
+                }),
+            },
+            fg: screen.fg,
+            bg: screen.bg,
+            scroll_total: screen.scrollback.total,
+            scroll_offset: screen.scrollback.offset,
+            scroll_len: screen.scrollback.len,
+            mouse: screen.mouse,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_of_the_rows_is_a_key_a_text_or_a_modifier() {
+        assert_eq!(engine_key("ESC").as_deref(), Some("escape"));
+        assert_eq!(engine_key("pgdn").as_deref(), Some("pagedown"));
+        assert_eq!(engine_key("F12").as_deref(), Some("f12"));
+        assert_eq!(engine_key("F26"), None);
+        assert_eq!(engine_key("F"), None);
+        assert_eq!(engine_key("/"), None);
+        assert_eq!(KeyRole::of("ctrl"), KeyRole::Ctrl);
+        assert_eq!(KeyRole::of("UP"), KeyRole::Engine);
+        assert_eq!(KeyRole::of("-"), KeyRole::Text);
+    }
+}

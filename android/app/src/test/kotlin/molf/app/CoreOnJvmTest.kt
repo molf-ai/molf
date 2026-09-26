@@ -92,6 +92,6 @@ class CoreOnJvmTest {
         override fun notice(host: String, code: String) { calls += "notice $host $code" }
         override fun attention(host: String, session: ULong, name: String, state: AgentDot) { calls += "attention $host $session" }
         override fun attentionGone(host: String, session: ULong) { calls += "attentionGone $host $session" }
-        override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, failure: String) { calls += "dictationDone $host $session" }
+        override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, notice: String) { calls += "dictationDone $host $session" }
     }
 }

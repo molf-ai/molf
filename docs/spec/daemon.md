@@ -169,7 +169,7 @@ TR3). Демон в ответ называет свой запуск (`run`): �
 | `ListSessions` / `SubscribeSessions` | снимок списка и события строго после него |
 | `Spawn { cwd, program?, args, cols, rows, name?, colors?, palette? }` | новая сессия; отвечает id и incarnation. Программа, которую не удалось запустить, — ошибка вызова, а не сессия с кодом 127 (D87) |
 | `RestartSession { session, incarnation, cwd? }` | чистый pty в той же сессии — Retry и Choose folder из DM13; в архиве не было, принят (D125) |
-| `Attach { session, cols, rows, interval_ms?, observer, overscan? }` / `Detach` / `Resize` | показ сессии; наблюдатель смотрит, не трогая размер и прокрутку; `overscan` — сколько строк истории держать за каждым краем вьюпорта (D143). `interval_ms` — необязательный потолок частоты поверх темпа подтверждений (D144) |
+| `Attach { session, cols, rows, interval_ms?, observer, overscan? }` / `Detach` / `Resize { session, cols, rows, overscan? }` | показ сессии; `Resize` несёт и новый `overscan` — выше окно, дальше запас; наблюдатель смотрит, не трогая размер и прокрутку; `overscan` — сколько строк истории держать за каждым краем вьюпорта (D143). `interval_ms` — необязательный потолок частоты поверх темпа подтверждений (D144) |
 | `Kill { session, incarnation, if_idle }` | Stop из списка; с `if_idle` — закрытие вкладки незакреплённой сессии: демон отказывает `program_running` и называет программу, если на переднем плане не оболочка у приглашения (D115) |
 | `Rename { session, name? }` | ручное имя; `None` возвращает автоматическое |
 | `ReorderSession { session, index, pinned }` | ручной порядок и секция списка; закреплённые демон держит первыми при любом индексе (D115) — **новый** |

@@ -266,8 +266,15 @@ impl Desk {
 
     /// The window's showing at 80×24 (MB3).
     pub fn attach(&self, session: &SessionInfo) -> Result<(), String> {
-        self.call(Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false, overscan: 0 })
-            .map(drop)
+        self.call(Call::Attach {
+            session: session.id,
+            cols: 80,
+            rows: 24,
+            interval_ms: None,
+            observer: false,
+            overscan: 0,
+        })
+        .map(drop)
     }
 
     pub fn sessions(&self) -> Result<Vec<SessionInfo>, String> {

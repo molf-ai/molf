@@ -40,6 +40,9 @@ pub enum Error {
     MicrophoneOpen(String),
     /// The microphone went away before anything was heard.
     MicrophoneLost(String),
+    /// What was heard could not be turned into the service's 16 kHz: the
+    /// microphone was fine, the arithmetic was not.
+    Convert(String),
     /// A recording of nothing but zeros: the microphone is muted, or the
     /// system does not let this process hear it (macOS asks per app).
     Silence,

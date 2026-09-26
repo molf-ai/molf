@@ -33,6 +33,7 @@ use molf_proto::{
     MouseKind, Pos, ScreenDelta, ScreenReplica, ScrollTo, Scroller, SearchDirection, SessionId, SessionInfo,
     SessionMeta, View as ScrollView, grid,
     links::{self, Link},
+    overscan,
     search::{self, Match},
     selection::{self, Granularity, Selection, Side},
 };
@@ -55,14 +56,6 @@ const WHEEL_ROWS: f32 = 3.0;
 /// row: longer than the gap between two events of one swipe, momentum
 /// included, and short enough not to be seen waiting.
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
-
-/// Rows the window keeps beyond each edge of its screen (T7): a screen's
-/// worth, as the phone does. Over a local socket a fraction of a row would
-/// do; a screen costs the daemon a tenth of a millisecond a frame and makes
-/// a window on a daemon elsewhere as smooth as one next to it.
-fn overscan(rows: u16) -> u16 {
-    rows
-}
 
 struct Search {
     field: gpui::Entity<InputState>,
@@ -406,7 +399,9 @@ impl TerminalView {
         let (cols, rows) = self.grid;
         self.info.cols = cols;
         self.info.rows = rows;
-        client.send(Call::Resize { session: self.session, cols, rows });
+        // The full screen that answers comes with the new rows around it.
+        self.replica.overscan = overscan(rows);
+        client.send(Call::Resize { session: self.session, cols, rows, overscan: overscan(rows) });
     }
 
     /// Stop taking screens: the tab is hidden (DM8). Its first frame after

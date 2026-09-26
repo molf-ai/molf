@@ -234,6 +234,13 @@ impl Entry {
         watchers.push(watcher);
     }
 
+    /// The rows a watcher wants around the viewport changed with its size.
+    pub fn set_overscan(&self, client: u64, overscan: u16) {
+        if let Some(watcher) = self.watchers.lock().unwrap().iter_mut().find(|w| w.client == client) {
+            watcher.overscan = overscan;
+        }
+    }
+
     pub fn remove_watcher(&self, client: u64) {
         self.watchers.lock().unwrap().retain(|w| w.client != client);
     }

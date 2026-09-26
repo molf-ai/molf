@@ -301,7 +301,7 @@ fn resample(samples: &[i16], rate: u32) -> Result<Vec<i16>, Error> {
     if rate == SAMPLE_RATE {
         return Ok(samples.to_vec());
     }
-    let failed = |error: &dyn std::fmt::Display| Error::MicrophoneLost(format!("resampling: {error}"));
+    let failed = |error: &dyn std::fmt::Display| Error::Convert(format!("resampling: {error}"));
     let mut resampler = Fft::<f32>::new(rate as usize, SAMPLE_RATE as usize, 1024, 1, FixedSync::Input)
         .map_err(|error| failed(&error))?;
     let input: Vec<f32> = samples.iter().map(|&sample| f32::from_sample_(sample)).collect();

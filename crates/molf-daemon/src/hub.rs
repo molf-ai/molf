@@ -173,7 +173,7 @@ impl Hub {
         // of the voice switch (V8).
         if extra_keys_changed {
             let extra_keys = self.config().extra_keys;
-            self.registry.lock().unwrap().tell_remote_clients(Update::MobileSettings { extra_keys });
+            self.registry.lock().unwrap().tell_devices(Update::MobileSettings { extra_keys });
         }
         if voice_changed {
             let enabled = self.config().voice.enabled;
@@ -213,8 +213,8 @@ impl Hub {
         self.registry.lock().unwrap().close_remote_clients(matches);
     }
 
-    pub fn set_remote(&self, client: u64, fingerprint: molf_tls::Fingerprint) {
-        self.registry.lock().unwrap().set_remote(client, fingerprint);
+    pub fn set_remote(&self, client: u64, peer: crate::remote::Peer) {
+        self.registry.lock().unwrap().set_remote(client, peer);
     }
 
     fn write_failed(&self, error: Option<String>) {
@@ -234,7 +234,7 @@ impl Hub {
 
     // ------------------------------------------------------------ clients
 
-    pub fn add_client(&self, outbox: Outbox, remote: Option<molf_tls::Fingerprint>) -> Option<u64> {
+    pub fn add_client(&self, outbox: Outbox, remote: Option<crate::remote::Peer>) -> Option<u64> {
         self.registry.lock().unwrap().add_client(outbox, remote)
     }
 
@@ -802,7 +802,7 @@ impl Hub {
     /// and the size follows whoever typed last (MB3).
     pub fn is_observer(&self, client: u64) -> bool {
         let registry = self.registry.lock().unwrap();
-        registry.remote_of(client).is_none() && registry.gui().is_some_and(|gui| gui != client)
+        !registry.is_remote(client) && registry.gui().is_some_and(|gui| gui != client)
     }
 
     /// `None` means the answer comes later, when the GUI confirms.

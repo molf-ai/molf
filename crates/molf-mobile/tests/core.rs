@@ -442,8 +442,9 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
         daemon_text(&desk, session.id)
     );
     let before = core.screen(host.clone(), session.id.0).unwrap();
-    // Attached at 12 rows: the rows above are that screen's worth.
-    assert_eq!(before.first_row + 12, before.scroll_offset, "a screen's worth of rows above it");
+    // Attached at 12 rows and resized to 20: the rows above are the new
+    // screen's worth, not the first one's.
+    assert_eq!(before.first_row + 20, before.scroll_offset, "a screen's worth of rows above it");
     let moved = core.scroll(host.clone(), session.id.0, -0.5, 0, 0).expect("a position");
     assert_eq!((moved.top, moved.fraction), (before.scroll_offset - 1, 0.5), "half a row, at once");
     core.scroll(host.clone(), session.id.0, -9.5, 0, 0);
@@ -709,4 +710,55 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     let done = noted.dictations.lock().unwrap().clone();
     assert_eq!(done.len(), 2);
     assert_ne!(done[1].3, "voice_too_long", "the ceiling was not kept");
+}
+
+/// Asks the core back from inside its callback, as the app does: Kotlin's
+/// `hostsChanged` reads `core.hosts()` on the thread that told it.
+#[derive(Default)]
+struct Echo {
+    core: std::sync::OnceLock<std::sync::Weak<Core>>,
+}
+
+impl Listener for Echo {
+    fn hosts_changed(&self) {
+        if let Some(core) = self.core.get().and_then(std::sync::Weak::upgrade) {
+            let _ = core.hosts();
+        }
+    }
+    fn sessions_changed(&self, _host: String) {}
+    fn screen_changed(&self, _host: String, _session: u64) {}
+    fn settings_changed(&self, _host: String) {}
+    fn notice(&self, _host: String, _code: String) {}
+    fn attention(&self, _host: String, _session: u64, _name: String, _state: molf_mobile::AgentDot) {}
+    fn attention_gone(&self, _host: String, _session: u64) {}
+    fn dictation_done(&self, _host: String, _session: u64, _text: String, _delivered: bool, _failure: String) {}
+}
+
+#[test]
+fn a_callback_that_asks_the_core_back_never_locks_it_up() {
+    let (first, second) = (start(free_port()), start(free_port()));
+    let (desk_a, _) = desk(&first);
+    let (desk_b, _) = desk(&second);
+    let echo = Arc::new(Echo::default());
+    let core = Core::new(Arc::new(MemoryStorage::default()), echo.clone(), "Pixel 8".into());
+    let _ = echo.core.set(Arc::downgrade(&core));
+    core.start();
+    core.pair(link_of(&desk_a)).expect("paired");
+    let again = link_of(&desk_b);
+    core.pair(again.clone()).expect("paired");
+    assert!(until(|| core.hosts().iter().all(|h| h.state == HostState::Connected)));
+
+    // One host's connection is remade over and over, so its thread keeps
+    // saying so, while the other's link is made anew from this side.
+    let (done, finished) = channel();
+    let churn = core.clone();
+    std::thread::spawn(move || {
+        for _ in 0..200 {
+            churn.network_changed();
+            churn.pair(again.clone()).expect("known link");
+            churn.foreground();
+        }
+        let _ = done.send(());
+    });
+    assert!(finished.recv_timeout(Duration::from_secs(120)).is_ok(), "the core locked up");
 }

@@ -30,8 +30,8 @@
     "names_from_agent": true
   },
   "voice": {
-    // Off until you say so: without true, ctrl-q in the window does nothing
-    // and the phone shows no microphone. Takes effect without a restart.
+    // Off until you say so: without true, the window's dictation key
+    // (ctrl-q unless rebound) does nothing and the phone shows no microphone. Takes effect without a restart.
     "enabled": false,
     // Which speech service turns a dictated recording into text. Only
     // "gemini" so far. The microphone is the system's default input.

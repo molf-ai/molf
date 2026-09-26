@@ -34,7 +34,7 @@ mod span;
 mod tracker;
 
 pub use replica::{Changes, Gap, ScreenReplica};
-pub use scroller::{Scroller, View};
+pub use scroller::{Scroller, View, overscan};
 pub use span::{Cells, Span, attrs};
 pub use tracker::ScreenTracker;
 

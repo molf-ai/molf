@@ -232,6 +232,7 @@ class ScreensTest {
         override fun resize(cols: Int, rows: Int) {}
         override fun text(text: String) {}
         override fun key(key: String, mods: Int, text: String?) {}
+        override fun extraKey(name: String, mods: Int) {}
         override fun paste(text: String) {}
         override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? = null
         override fun settle(): ScrollPosition? = null

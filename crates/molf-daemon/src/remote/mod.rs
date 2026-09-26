@@ -22,7 +22,9 @@ use std::{
 };
 
 use molf_platform::Dirs;
-use molf_proto::{CallError, CallResult, DaemonProblem, DeviceInfo, ErrorCode, PairingClosedReason, RefusedReason, Update, WirePath};
+use molf_proto::{
+    CallError, CallResult, DaemonProblem, DeviceInfo, ErrorCode, PairingClosedReason, RefusedReason, Update, WirePath,
+};
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
 use crate::{hub::Hub, signal::Signal};
@@ -200,7 +202,9 @@ impl Remote {
             hub.close_remote_clients(|_| true);
         }
         let after = self.problems();
-        if before != after && let Some(hub) = self.hub.upgrade() {
+        if before != after
+            && let Some(hub) = self.hub.upgrade()
+        {
             hub.remote_problems_changed();
         }
     }
@@ -218,7 +222,7 @@ impl Remote {
                 if let Err(error) = identity.save(&self.dir) {
                     tracing::error!("remote identity not written: {error}");
                     state.identity_problem = Some(DaemonProblem::RemoteIdentity {
-                        path: WirePath::new(&self.dir.join("key.pem")),
+                        path: WirePath::new(self.dir.join("key.pem")),
                         detail: error.to_string(),
                     });
                     return;
@@ -229,7 +233,7 @@ impl Remote {
             Err(error) => {
                 tracing::error!("remote identity unreadable: {error}");
                 state.identity_problem = Some(DaemonProblem::RemoteIdentity {
-                    path: WirePath::new(&self.dir.join("key.pem")),
+                    path: WirePath::new(self.dir.join("key.pem")),
                     detail: error.to_string(),
                 });
                 return;
@@ -248,7 +252,7 @@ impl Remote {
             Err(error) => {
                 tracing::error!("remote tls configuration failed: {error}");
                 state.identity_problem = Some(DaemonProblem::RemoteIdentity {
-                    path: WirePath::new(&self.dir.join("cert.pem")),
+                    path: WirePath::new(self.dir.join("cert.pem")),
                     detail: error.to_string(),
                 });
             }

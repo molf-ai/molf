@@ -1332,7 +1332,11 @@ fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppCo
 fn pairing_opened() -> CallResult {
     CallResult::PairingOpened {
         id: 7,
-        link: format!("molf://pair?addr=192.168.1.20:7337&fp={}&secret={}&name=laptop", "ab".repeat(32), "cd".repeat(16)),
+        link: format!(
+            "molf://pair?addr=192.168.1.20:7337&fp={}&secret={}&name=laptop",
+            "ab".repeat(32),
+            "cd".repeat(16)
+        ),
         addrs: vec!["192.168.1.20:7337".into()],
         fingerprint: "ab".repeat(32),
         name: "laptop".into(),
@@ -1460,7 +1464,12 @@ fn the_device_list_revokes_a_phone(cx: &mut TestAppContext) {
     assert!(dialog_open(cx, window));
     assert!(has(cx, window, "device-name"));
     press(cx, window, "device-revoke");
-    let revoked = daemon.0.calls.borrow().iter().any(|c| matches!(c, Call::RevokeDevice { fingerprint } if *fingerprint == "ef".repeat(32)));
+    let revoked = daemon
+        .0
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| matches!(c, Call::RevokeDevice { fingerprint } if *fingerprint == "ef".repeat(32)));
     assert!(revoked, "no RevokeDevice");
     assert!(!has(cx, window, "device-name"), "the row stayed");
 }

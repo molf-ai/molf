@@ -68,9 +68,13 @@ fn until(mut check: impl FnMut() -> bool) -> bool {
 fn desk(daemon: &Daemon) -> (Arc<Client>, Receiver<Event>) {
     let (framed, hello) = molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, "desk").unwrap();
     let (tx, rx) = channel();
-    let client = Client::start(framed, hello, Box::new(move |e| {
-        let _ = tx.send(e);
-    }))
+    let client = Client::start(
+        framed,
+        hello,
+        Box::new(move |e| {
+            let _ = tx.send(e);
+        }),
+    )
     .unwrap();
     (client, rx)
 }
@@ -177,7 +181,10 @@ fn a_link_pairs_and_the_list_follows_the_daemon_live() {
     };
     assert!(until(|| names(&core, &host) == vec!["from the desk".to_string()]), "{:?}", names(&core, &host));
     assert_eq!(core.hosts()[0].sessions, 1);
-    assert!(matches!(desk.call_blocking(Call::Rename { session: session.id, name: Some("renamed".into()) }, WAIT), CallResult::Ok));
+    assert!(matches!(
+        desk.call_blocking(Call::Rename { session: session.id, name: Some("renamed".into()) }, WAIT),
+        CallResult::Ok
+    ));
     assert!(until(|| names(&core, &host) == vec!["renamed".to_string()]));
     assert!(matches!(
         desk.call_blocking(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false }, WAIT),
@@ -198,7 +205,8 @@ fn a_second_link_of_the_same_daemon_refreshes_addresses_without_pairing_again() 
     let again = link_of(&desk);
     // Another address in the link: what the phone keeps is the link's.
     let port = daemon.hub.remote_addrs()[0].port();
-    let doctored = again.replace(&format!("addr=127.0.0.1:{port}"), &format!("addr=127.0.0.2:{port}&addr=127.0.0.1:{port}"));
+    let doctored =
+        again.replace(&format!("addr=127.0.0.1:{port}"), &format!("addr=127.0.0.2:{port}&addr=127.0.0.1:{port}"));
     assert_ne!(doctored, again);
     assert_eq!(core.pair(doctored).expect("known host"), host);
     assert_eq!(devices(&desk), 1, "the device was paired twice");
@@ -218,7 +226,8 @@ fn a_used_or_wrong_link_is_refused_and_nothing_is_kept() {
     assert_eq!(core.pair("https://example.com".into()), Err(molf_mobile::CoreError::NotAPairingLink));
     let link = link_of(&desk);
     let wrong = link.replace("secret=", "secret=0000");
-    let wrong = format!("{}{}", &wrong[..wrong.find("secret=").unwrap() + 7], "0".repeat(32)) + &wrong[wrong.find("&name=").unwrap()..];
+    let wrong = format!("{}{}", &wrong[..wrong.find("secret=").unwrap() + 7], "0".repeat(32))
+        + &wrong[wrong.find("&name=").unwrap()..];
     assert_eq!(core.pair(wrong), Err(molf_mobile::CoreError::PairingRefused));
     assert!(core.hosts().is_empty());
     assert_eq!(devices(&desk), 0);
@@ -421,10 +430,14 @@ fn a_showing_survives_a_reconnect_with_a_full_screen() {
     assert!(until(|| core.hosts()[0].state == HostState::Connected));
     // The session came back as a clean shell; the showing is attached
     // again by itself and shows its new screen.
-    assert!(until(|| {
-        core.screen(host.clone(), session.id.0).is_some_and(|s| s.cols == 40)
-            && !screen_text(&core, &host, session.id.0).is_empty()
-    }), "{}", screen_text(&core, &host, session.id.0));
+    assert!(
+        until(|| {
+            core.screen(host.clone(), session.id.0).is_some_and(|s| s.cols == 40)
+                && !screen_text(&core, &host, session.id.0).is_empty()
+        }),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
     assert!(daemon.hub.has_session(session.id));
 }
 
@@ -551,7 +564,12 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
     daemon.hub.agent_event(event(molf_agents::Signal::Started));
     daemon.hub.agent_event(event(molf_agents::Signal::Working));
     daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into() }));
-    assert!(until(|| noted.attention.lock().unwrap().iter().any(|(s, _, k)| *s == session.id.0 && *k == Some(molf_mobile::AgentDot::Waiting))));
+    assert!(until(|| noted
+        .attention
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(s, _, k)| *s == session.id.0 && *k == Some(molf_mobile::AgentDot::Waiting))));
     let count = noted.attention.lock().unwrap().len();
     // The same state again: no second note.
     daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into() }));

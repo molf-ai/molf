@@ -66,9 +66,10 @@ pub fn open_pairing(window: &mut Window, cx: &mut App) {
     let content = view.clone();
     window.open_dialog(cx, move |dialog, _, _| {
         let view = content.clone();
-        dialog.title(SharedString::from(t!("pair-title"))).w(px(560.)).content(move |content, _, _| {
-            content.child(view.clone())
-        })
+        dialog
+            .title(SharedString::from(t!("pair-title")))
+            .w(px(560.))
+            .content(move |content, _, _| content.child(view.clone()))
     });
 }
 
@@ -194,16 +195,16 @@ impl Render for PairingView {
                                             .child(addr.clone())
                                     })),
                             )
-                            .child(div().text_xs().text_color(muted).child(t!("pair-expires", time = time_left(*until))))
                             .child(
-                                Button::new("pair-copy").label(t!("pair-copy-link")).small().on_click(
-                                    move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                                        let _ = &view;
-                                        shell::later(cx, |shell, cx| shell.inform(t!("pair-link-copied"), cx));
-                                    },
-                                ),
-                            ),
+                                div().text_xs().text_color(muted).child(t!("pair-expires", time = time_left(*until))),
+                            )
+                            .child(Button::new("pair-copy").label(t!("pair-copy-link")).small().on_click(
+                                move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                                    let _ = &view;
+                                    shell::later(cx, |shell, cx| shell.inform(t!("pair-link-copied"), cx));
+                                },
+                            )),
                     )
                     .into_any_element()
             }
@@ -247,9 +248,10 @@ pub fn open_devices(window: &mut Window, cx: &mut App) {
     let content = view.clone();
     window.open_dialog(cx, move |dialog, _, _| {
         let view = content.clone();
-        dialog.title(SharedString::from(t!("devices-title"))).w(px(560.)).content(move |content, _, _| {
-            content.child(view.clone())
-        })
+        dialog
+            .title(SharedString::from(t!("devices-title")))
+            .w(px(560.))
+            .content(move |content, _, _| content.child(view.clone()))
     });
 }
 
@@ -312,39 +314,47 @@ impl Render for DevicesView {
                                 .child(
                                     h_flex()
                                         .gap_2()
-                                        .child(div().text_sm().debug_selector(|| "device-name".into()).child(device.name.clone()))
-                                        .child(div().text_xs().font_family(mono.clone()).text_color(muted).child(short)),
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .debug_selector(|| "device-name".into())
+                                                .child(device.name.clone()),
+                                        )
+                                        .child(
+                                            div().text_xs().font_family(mono.clone()).text_color(muted).child(short),
+                                        ),
                                 )
                                 .child(div().text_xs().text_color(muted).child(format!(
                                     "{}, {seen}",
                                     t!("devices-paired", at = crate::cli::civil(device.paired_at))
                                 ))),
                         )
-                        .child(div().debug_selector(|| "device-revoke".into()).child(
-                            Button::new(SharedString::from(format!("revoke-{}", device.fingerprint)))
-                                .label(t!("devices-revoke"))
-                                .danger()
-                                .small()
-                                .on_click(move |_, _, cx| DevicesView::revoke(view.clone(), fingerprint.clone(), cx)),
-                        ))
+                        .child(
+                            div().debug_selector(|| "device-revoke".into()).child(
+                                Button::new(SharedString::from(format!("revoke-{}", device.fingerprint)))
+                                    .label(t!("devices-revoke"))
+                                    .danger()
+                                    .small()
+                                    .on_click(move |_, _, cx| {
+                                        DevicesView::revoke(view.clone(), fingerprint.clone(), cx)
+                                    }),
+                            ),
+                        )
                         .into_any_element()
                 })
                 .collect(),
         };
-        v_flex()
-            .gap_4()
-            .child(v_flex().gap_3().children(rows))
-            .child(
-                h_flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(Button::new("devices-pair").label(t!("devices-pair")).on_click(|_, window, cx| {
-                        window.close_dialog(cx);
-                        window.defer(cx, |window, cx| open_pairing(window, cx));
-                    }))
-                    .child(Button::new("devices-done").label(t!("pair-done")).primary().on_click(|_, window, cx| {
-                        window.close_dialog(cx);
-                    })),
-            )
+        v_flex().gap_4().child(v_flex().gap_3().children(rows)).child(
+            h_flex()
+                .justify_end()
+                .gap_2()
+                .child(Button::new("devices-pair").label(t!("devices-pair")).on_click(|_, window, cx| {
+                    window.close_dialog(cx);
+                    window.defer(cx, |window, cx| open_pairing(window, cx));
+                }))
+                .child(Button::new("devices-done").label(t!("pair-done")).primary().on_click(|_, window, cx| {
+                    window.close_dialog(cx);
+                })),
+        )
     }
 }

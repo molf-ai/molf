@@ -145,7 +145,6 @@ pub struct HostLink {
 /// connection lost in the background is not made anew until the return
 /// (MB7) — Android aborts a cached app's sockets on its own, and a
 /// reconnect there would only be aborted again.
-
 impl HostLink {
     pub fn start(
         fingerprint: Fingerprint,
@@ -343,9 +342,13 @@ impl Worker {
     fn serve(&self, framed: molf_proto::Framed<molf_tls::ClientStream>, hello: molf_proto::ServerHello) {
         let events = self.to_self.clone();
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        let client = match Client::start(framed, hello.clone(), Box::new(move |event| {
-            let _ = events.send(Msg::Event(generation, event));
-        })) {
+        let client = match Client::start(
+            framed,
+            hello.clone(),
+            Box::new(move |event| {
+                let _ = events.send(Msg::Event(generation, event));
+            }),
+        ) {
             Ok(client) => client,
             Err(error) => {
                 tracing::warn!("connection thread did not start: {error}");
@@ -473,7 +476,8 @@ impl Worker {
                     Update::SessionChanged { session } | Update::SessionAdded { session } => {
                         let model = self.model.lock().unwrap();
                         let before = model.sessions.iter().find(|s| s.id == session.id).and_then(|s| s.agent.clone());
-                        attention_of(before.as_ref(), session.agent.as_ref()).map(|kind| (session.id, session.name.clone(), kind))
+                        attention_of(before.as_ref(), session.agent.as_ref())
+                            .map(|kind| (session.id, session.name.clone(), kind))
                     }
                     _ => None,
                 };

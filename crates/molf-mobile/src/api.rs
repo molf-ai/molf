@@ -9,7 +9,9 @@ use std::{
 };
 
 use molf_client::Client;
-use molf_proto::{AgentState, Call, CallResult, Cursor, CursorShape, InputEvent, KeyAction, KeyInput, Lifecycle, ScrollTo, SessionId};
+use molf_proto::{
+    AgentState, Call, CallResult, Cursor, CursorShape, InputEvent, KeyAction, KeyInput, Lifecycle, ScrollTo, SessionId,
+};
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
 use crate::{
@@ -403,7 +405,9 @@ impl Core {
             .spawn(move || {
                 std::thread::sleep(BACKGROUND_GRACE);
                 // Back meanwhile: this trip is over and nothing is closed.
-                if *inner.background_trips.lock().unwrap() != trip || inner.active.load(std::sync::atomic::Ordering::Acquire) {
+                if *inner.background_trips.lock().unwrap() != trip
+                    || inner.active.load(std::sync::atomic::Ordering::Acquire)
+                {
                     return;
                 }
                 // The connections go; the links and their showings stay
@@ -551,7 +555,9 @@ impl Core {
             listener.dictation_done(host.clone(), session, text, delivered, failure.to_string());
         };
         let client = {
-            let Some(fingerprint) = Fingerprint::parse(&host) else { return done(String::new(), false, "voice_failed") };
+            let Some(fingerprint) = Fingerprint::parse(&host) else {
+                return done(String::new(), false, "voice_failed");
+            };
             let links = self.inner.links.lock().unwrap();
             links.get(&fingerprint).and_then(|link| link.model.lock().unwrap().client.clone())
         };
@@ -565,10 +571,15 @@ impl Core {
                 }
                 // Into the session the recording began in (V2); gone
                 // meanwhile, the text is the interface's to keep.
-                let incarnation = self.with_link_value(&host, |link| link.model.lock().unwrap().incarnation(SessionId(session)));
+                let incarnation =
+                    self.with_link_value(&host, |link| link.model.lock().unwrap().incarnation(SessionId(session)));
                 match incarnation.flatten() {
                     Some(incarnation) => {
-                        client.input(SessionId(session), incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
+                        client.input(
+                            SessionId(session),
+                            incarnation,
+                            InputEvent::Paste { data: text.clone().into_bytes() },
+                        );
                         done(text, true, "");
                     }
                     None => done(text, false, ""),
@@ -877,10 +888,8 @@ fn init_logging() {
         }
         #[cfg(not(target_os = "android"))]
         {
-            let _ = tracing_subscriber::fmt()
-                .with_max_level(tracing::Level::INFO)
-                .with_writer(std::io::stderr)
-                .try_init();
+            let _ =
+                tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).with_writer(std::io::stderr).try_init();
         }
     });
 }

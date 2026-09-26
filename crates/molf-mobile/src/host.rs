@@ -31,10 +31,6 @@ const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// How long `SubscribeSessions` may take to be answered.
 const ANSWER: Duration = Duration::from_secs(10);
-/// The phone's pace: four frames a second (MB8), while nobody touches the
-/// session; the daemon drops it for a moment after each key and swipe.
-pub const INTERVAL_MS: u32 = 250;
-
 /// Rows the phone keeps beyond each edge of its screen (T7): a screen's
 /// worth. A fling runs at up to a couple of hundred rows a second, and the
 /// daemon's answer takes a few tens of milliseconds on a home network and
@@ -274,7 +270,9 @@ impl HostLink {
                 session,
                 cols,
                 rows,
-                interval_ms: Some(INTERVAL_MS),
+                // The pace is the link's: each screen waits for the ack of the
+                // last (MB8, D136).
+                interval_ms: None,
                 observer: false,
                 overscan: overscan(rows),
             },
@@ -462,7 +460,9 @@ impl Worker {
                 session,
                 cols,
                 rows,
-                interval_ms: Some(INTERVAL_MS),
+                // The pace is the link's: each screen waits for the ack of the
+                // last (MB8, D136).
+                interval_ms: None,
                 observer: false,
                 overscan: overscan(rows),
             },

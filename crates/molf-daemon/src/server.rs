@@ -55,20 +55,15 @@ const GUEST_WAIT: Duration = Duration::from_secs(10);
 /// How long `serve` waits after a failed `accept` before the next one.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
-/// How long after a client's own key, wheel or scroll its screens go out as
-/// fast as they are drawn, whatever pace it asked for (MB8): the answer to a
-/// hand is what the person is watching for. A second covers the echo of a
-/// key and the frames of a fling, each of which renews it.
-const LIVELY: Duration = Duration::from_secs(1);
-
 /// One session watched by one client, at the pace that client asked for.
 struct Attachment {
     entry: Arc<Entry>,
     tracker: ScreenTracker,
     interval: Duration,
     last_sent: Instant,
-    /// Until when the pace is off: this client's hand is on the session.
-    lively_until: Option<Instant>,
+    /// The screen sent and not yet acknowledged (D136): until it is, the
+    /// next one waits, and then it is the newest.
+    awaiting: Option<u64>,
     seen_generation: Option<u64>,
     incarnation: u32,
     observer: bool,
@@ -95,6 +90,7 @@ impl Attachment {
         self.seen_generation = Some(published.generation);
         let delta = self.tracker.delta(session, published.incarnation, &published.screen)?;
         self.last_sent = now;
+        self.awaiting = Some(delta.generation);
         Some(delta)
     }
 }
@@ -388,9 +384,12 @@ impl Connection {
             if attachment.seen_generation == Some(attachment.entry.generation()) {
                 continue;
             }
+            // The last screen has not arrived yet: the ack wakes this loop.
+            if attachment.awaiting.is_some() {
+                continue;
+            }
             let since = now.duration_since(attachment.last_sent);
-            let lively = attachment.lively_until.is_some_and(|until| now < until);
-            if since < attachment.interval && !lively {
+            if since < attachment.interval {
                 let wait = attachment.interval - since;
                 next_due = Some(next_due.map_or(wait, |d| d.min(wait)));
                 continue;
@@ -421,6 +420,13 @@ impl Connection {
                     return Err(ProtocolError::Handshake("input from an unpaired certificate".into()));
                 }
                 self.input(input)
+            }
+            ClientMessage::Ack { session, generation } => {
+                if let Some(attachment) = self.attachments.get_mut(&session)
+                    && attachment.awaiting.is_some_and(|awaiting| awaiting <= generation)
+                {
+                    attachment.awaiting = None;
+                }
             }
             ClientMessage::Request(request) => {
                 let result = match self.remote {
@@ -498,8 +504,7 @@ impl Connection {
         // The size follows whoever typed last (MB3): a showing of another
         // size takes the pty over with its first key, and gives it back the
         // same way. The other showings see a full screen of the new size.
-        if let Some(attachment) = self.attachments.get_mut(&session_id).filter(|a| !a.observer) {
-            attachment.lively_until = Some(Instant::now() + LIVELY);
+        if let Some(attachment) = self.attachments.get(&session_id).filter(|a| !a.observer) {
             let (cols, rows) = {
                 let meta = entry.meta.lock().unwrap();
                 (meta.cols, meta.rows)
@@ -620,7 +625,6 @@ impl Connection {
                 ok(hub.find(session).map(|entry| hub.set_colors(&entry, fg, bg, palette)))
             }
             Call::Scroll { session, to } => ok(self.interactive(session).map(|attachment| {
-                attachment.lively_until = Some(Instant::now() + LIVELY);
                 if let Some(live) = attachment.entry.live() {
                     live.scroll(convert::scroll(to));
                 }
@@ -794,7 +798,7 @@ impl Connection {
                 tracker,
                 interval: Duration::from_millis(interval_ms.unwrap_or(0) as u64),
                 last_sent: Instant::now(),
-                lively_until: None,
+                awaiting: None,
                 seen_generation: Some(published.generation),
                 incarnation: published.incarnation,
                 observer,
@@ -810,6 +814,10 @@ impl Connection {
     /// about. Only this attachment, and only through the queue: moving every
     /// screen ahead of replies would overtake the answer to `Attach`, which
     /// must arrive before the deltas that patch it.
+    ///
+    /// It does not wait for the last screen's ack: the answer must not speak
+    /// of a picture the client does not have. One more screen in flight,
+    /// and only on a search.
     fn flush_screen(&mut self, session: SessionId) {
         if let Some(attachment) = self.attachments.get_mut(&session)
             && let Some(delta) = attachment.catch_up(session, Instant::now())

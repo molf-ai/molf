@@ -40,6 +40,16 @@ pub enum ClientMessage {
     Input {
         input: Input,
     },
+    /// This screen of the session has arrived (MB8, D136). The daemon sends
+    /// an attachment's next screen only after the last one is acknowledged,
+    /// and then the newest: the pace is whatever the link carries, and
+    /// nothing piles up in a socket buffer to arrive seconds late — VNC's
+    /// request per update, mosh's acknowledged state. Sent on receipt, by
+    /// the client library, before anybody draws.
+    Ack {
+        session: SessionId,
+        generation: u64,
+    },
 }
 
 /// The version is not here: it rides in the WebSocket subprotocol, where a

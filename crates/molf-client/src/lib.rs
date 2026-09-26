@@ -223,6 +223,16 @@ impl Thread {
                         if matches!(update, Update::ShuttingDown) {
                             intended = true;
                         }
+                        // The daemon waits for this before the next screen
+                        // (D136): it goes out now, not behind whatever the
+                        // interface does with the screen.
+                        if let Update::Screen { delta } = &update {
+                            let ack = ClientMessage::Ack { session: delta.session, generation: delta.generation };
+                            if let Err(error) = framed.send(&ack) {
+                                tracing::warn!("connection ended on send: {error}");
+                                return intended;
+                            }
+                        }
                         sink(Event::Update(Box::new(update)));
                     }
                     Ok(Recv::Message(_)) => {}

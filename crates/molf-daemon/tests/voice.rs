@@ -7,7 +7,7 @@ mod common;
 use common::*;
 use molf_proto::*;
 
-/// Voice is off until `daemon.json` says otherwise (V8, D133), and off it
+/// Voice is off until `daemon.json` says otherwise (V8, D142), and off it
 /// answers `Disabled` before a key is looked for.
 fn with_voice() -> Daemon {
     let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");

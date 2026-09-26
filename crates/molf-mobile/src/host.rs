@@ -271,7 +271,7 @@ impl HostLink {
                 cols,
                 rows,
                 // The pace is the link's: each screen waits for the ack of the
-                // last (MB8, D136).
+                // last (MB8, D144).
                 interval_ms: None,
                 observer: false,
                 overscan: overscan(rows),
@@ -461,7 +461,7 @@ impl Worker {
                 cols,
                 rows,
                 // The pace is the link's: each screen waits for the ack of the
-                // last (MB8, D136).
+                // last (MB8, D144).
                 interval_ms: None,
                 observer: false,
                 overscan: overscan(rows),

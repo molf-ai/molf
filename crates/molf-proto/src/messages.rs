@@ -40,7 +40,7 @@ pub enum ClientMessage {
     Input {
         input: Input,
     },
-    /// This screen of the session has arrived (MB8, D136). The daemon sends
+    /// This screen of the session has arrived (MB8, D144). The daemon sends
     /// an attachment's next screen only after the last one is acknowledged,
     /// and then the newest: the pace is whatever the link carries, and
     /// nothing piles up in a socket buffer to arrive seconds late — VNC's

@@ -61,7 +61,7 @@ struct Attachment {
     tracker: ScreenTracker,
     interval: Duration,
     last_sent: Instant,
-    /// The screen sent and not yet acknowledged (D136): until it is, the
+    /// The screen sent and not yet acknowledged (D144): until it is, the
     /// next one waits, and then it is the newest.
     awaiting: Option<u64>,
     seen_generation: Option<u64>,

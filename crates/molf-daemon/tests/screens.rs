@@ -32,7 +32,7 @@ fn read_until(
     while Instant::now() < deadline {
         match framed.recv::<ServerMessage>() {
             Ok(Recv::Message(ServerMessage::Update(Update::Screen { delta }))) => {
-                // As the client library does (D136): no ack, no next screen.
+                // As the client library does (D144): no ack, no next screen.
                 framed.send(&ClientMessage::Ack { session: delta.session, generation: delta.generation }).unwrap();
                 replica.apply(&delta).expect("no gaps on one connection");
                 if done(replica, None) {
@@ -131,7 +131,7 @@ fn rows_around_the_viewport_come_with_it() {
 
 /// A client that has not acknowledged its last screen gets no other, however
 /// much the program prints; its ack brings the newest at once, not the ones
-/// in between (D136). What paces a phone on a slow link: nothing piles up
+/// in between (D144). What paces a phone on a slow link: nothing piles up
 /// behind it.
 #[test]
 fn the_next_screen_waits_for_the_ack_of_the_last_and_is_the_newest() {

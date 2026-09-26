@@ -224,7 +224,7 @@ impl Thread {
                             intended = true;
                         }
                         // The daemon waits for this before the next screen
-                        // (D136): it goes out now, not behind whatever the
+                        // (D144): it goes out now, not behind whatever the
                         // interface does with the screen.
                         if let Update::Screen { delta } = &update {
                             let ack = ClientMessage::Ack { session: delta.session, generation: delta.generation };

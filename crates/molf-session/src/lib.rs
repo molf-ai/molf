@@ -41,6 +41,19 @@ pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, Mouse
 use input::{InputQueue, write_queued};
 use molf_platform::wake::{self, Ready, WakeReader, Waker};
 
+/// One picture of a session and what it is drawn in: the viewport, where it
+/// sits, which row numbering it speaks, and the rows around it.
+pub struct Snapshot {
+    pub frame: Frame,
+    pub scrollbar: Scrollbar,
+    pub revision: u64,
+    /// Rows right above the viewport, oldest first; fewer than asked for near
+    /// the top of history.
+    pub above: Vec<Vec<Span>>,
+    /// Rows right below it, when it is scrolled back; none at the bottom.
+    pub below: Vec<Vec<Span>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(pub u64);
 
@@ -622,19 +635,37 @@ impl Session {
     /// The current screen, from the engine's render state. The terminal lock
     /// is held for the update only; the walk over cells happens after it.
     pub fn frame(&self) -> Frame {
-        self.frame_snapshot().0
+        self.frame_snapshot(0).frame
     }
 
     /// The row address space must describe the exact cells being published.
     /// Reading it after releasing the terminal lock races resize and eviction.
-    pub fn frame_snapshot(&self) -> (Frame, Scrollbar, u64) {
+    ///
+    /// `overscan` rows of history above the viewport and as many below it
+    /// come along, read under the same lock: rows a client may show while
+    /// its picture moves ahead of the daemon's. Read every time rather than
+    /// kept: a hundred rows of 120 columns cost 0.2 ms (release,
+    /// `ghostty-vt::measure_rows_at`), about a frame and a half, and a copy
+    /// kept here would have to learn every way the engine renumbers,
+    /// recolours or reflows them.
+    pub fn frame_snapshot(&self, overscan: u16) -> Snapshot {
         let mut renderer = self.renderer.lock().unwrap();
-        let (scrollbar, revision) = {
+        let (scrollbar, revision, above, below) = {
             let term = self.shared.term.lock().unwrap();
             renderer.update(&term);
-            (term.scrollbar(), term.history_revision())
+            let scrollbar = term.scrollbar();
+            let (fg, bg) = renderer.colours();
+            let n = u64::from(overscan);
+            let first = scrollbar.offset.saturating_sub(n);
+            let above = term.rows_at(first, (scrollbar.offset - first) as usize, fg, bg);
+            let below = if overscan == 0 {
+                Vec::new()
+            } else {
+                term.rows_at(scrollbar.offset + scrollbar.len, overscan as usize, fg, bg)
+            };
+            (scrollbar, term.history_revision(), above, below)
         };
-        (renderer.frame(), scrollbar, revision)
+        Snapshot { frame: renderer.frame(), scrollbar, revision, above, below }
     }
 
     /// Both halves of a resize: the grid reflows, the program is told (W2).

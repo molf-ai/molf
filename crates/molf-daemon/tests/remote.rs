@@ -38,7 +38,10 @@ fn daemon_json(temp: &std::path::Path, body: &str) {
 /// A daemon with the network on, listening on the loopback interface at a
 /// port of the kernel's choosing.
 fn start_remote() -> Daemon {
-    start_remote_with(r#"{ "remote": { "enabled": true, "listen": ["lo:0"] } }"#, Box::new(molf_daemon::SystemAddresses))
+    start_remote_with(
+        r#"{ "remote": { "enabled": true, "listen": ["lo:0"] } }"#,
+        Box::new(molf_daemon::SystemAddresses),
+    )
 }
 
 fn start_remote_with(json: &str, addresses: Box<dyn AddressSource>) -> Daemon {
@@ -344,7 +347,8 @@ fn the_daemon_hands_out_no_resumption_tickets() {
     let config = Arc::new(config);
     let socket = std::net::TcpStream::connect(addr).unwrap();
     let name = rustls::pki_types::ServerName::try_from("molf").unwrap();
-    let mut stream = molf_tls::ClientStream::new(rustls::ClientConnection::new(config, socket_name(name)).unwrap(), socket);
+    let mut stream =
+        molf_tls::ClientStream::new(rustls::ClientConnection::new(config, socket_name(name)).unwrap(), socket);
     stream.complete_handshake().unwrap();
     // Read what the server sends right after the handshake for a moment:
     // with tickets on, NewSessionTicket records arrive here.
@@ -363,10 +367,8 @@ fn socket_name(name: rustls::pki_types::ServerName<'static>) -> rustls::pki_type
 #[test]
 fn a_named_interface_is_listened_on_as_its_addresses_come_and_go() {
     let addresses = FakeAddresses::default();
-    let daemon = start_remote_with(
-        r#"{ "remote": { "enabled": true, "listen": ["fake0:0"] } }"#,
-        Box::new(addresses.clone()),
-    );
+    let daemon =
+        start_remote_with(r#"{ "remote": { "enabled": true, "listen": ["fake0:0"] } }"#, Box::new(addresses.clone()));
     let desk = connect(&daemon);
     subscribe(&desk);
     let _ = problems(&desk);
@@ -503,10 +505,10 @@ fn the_phone_gets_the_extra_keys_after_hello_and_on_every_reread_and_the_window_
         Update::MobileSettings { extra_keys } if extra_keys.len() == 1 => Some(extra_keys.clone()),
         _ => None,
     });
-    assert_eq!(rows.expect("MobileSettings after the reread"), vec![vec![
-        ExtraKey { key: "F1".into(), popup: None },
-        ExtraKey { key: "a".into(), popup: Some("b".into()) }
-    ]]);
+    assert_eq!(
+        rows.expect("MobileSettings after the reread"),
+        vec![vec![ExtraKey { key: "F1".into(), popup: None }, ExtraKey { key: "a".into(), popup: Some("b".into()) }]]
+    );
     assert_eq!(live.wait_for(voice), Some(true), "Voice on, to the phone");
     assert_eq!(desk.wait_for(voice), Some(true), "Voice on, to the window");
 
@@ -584,7 +586,14 @@ fn the_size_follows_whoever_typed_last() {
     let session = desk.spawn(daemon.dirs.state.parent().unwrap());
     let mut window = desk.attach(session.id);
     assert!(desk.wait_for_text(session.id, &mut window, "$") || desk.wait_for_text(session.id, &mut window, "%"));
-    let phone_screen = live.call(Call::Attach { session: session.id, cols: 40, rows: 12, interval_ms: Some(250), observer: false });
+    let phone_screen = live.call(Call::Attach {
+        session: session.id,
+        cols: 40,
+        rows: 12,
+        interval_ms: Some(250),
+        observer: false,
+        overscan: 0,
+    });
     assert!(matches!(phone_screen, CallResult::Screen { .. }));
     let size = |daemon: &Daemon| {
         let info = daemon.hub.sessions().into_iter().find(|s| s.id == session.id).unwrap();

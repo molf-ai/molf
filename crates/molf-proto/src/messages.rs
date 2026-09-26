@@ -100,6 +100,12 @@ pub enum Call {
         /// What the CLI and the tests use.
         #[serde(default, skip_serializing_if = "is_false")]
         observer: bool,
+        /// Rows of history the client wants beyond each edge of the viewport
+        /// (`ScreenDelta::around`, T7): what it draws while its picture runs
+        /// ahead of the daemon's viewport — by less than a row under a
+        /// trackpad, by a fling's worth on a phone a network away.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        overscan: u16,
     },
     Detach {
         session: SessionId,
@@ -270,6 +276,10 @@ pub struct Spawn {
     /// As in `SetColors`: sixteen, or a malformed call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette: Option<[u32; 16]>,
+}
+
+fn is_zero(value: &u16) -> bool {
+    *value == 0
 }
 
 fn is_false(value: &bool) -> bool {

@@ -39,7 +39,7 @@ fn read_until(
             }
             Ok(Recv::Message(ServerMessage::Reply(reply))) => {
                 if let CallResult::Screen { screen } = &reply.result {
-                    *replica = ScreenReplica::default();
+                    *replica = ScreenReplica { overscan: replica.overscan, ..ScreenReplica::default() };
                     replica.apply(screen).expect("a full screen");
                 }
                 if done(replica, Some(&reply)) {
@@ -69,7 +69,8 @@ fn a_search_answer_arrives_after_the_screen_it_speaks_of() {
 
     let mut framed = raw(&daemon);
     let mut replica = ScreenReplica::default();
-    let attach = Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false };
+    let attach =
+        Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false, overscan: 0 };
     framed.send(&ClientMessage::Request(Request { id: 1, call: attach })).unwrap();
     read_until(&mut framed, &mut replica, |replica, _| visible(replica).contains("READY"));
 
@@ -85,6 +86,44 @@ fn a_search_answer_arrives_after_the_screen_it_speaks_of() {
     let CallResult::Match { found: Some(found), .. } = reply.result else { panic!("no match: {:?}", reply.result) };
     let row = text(&replica, found.row as usize);
     assert!(row.contains("entry-017"), "the match is not where the answer says, on the screen before it: {row:?}");
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+}
+
+/// A client that asked for rows around its viewport holds them wherever the
+/// viewport goes, and one on a phone's pace gets the screens of its own
+/// scrolling at once rather than four a second (MB8).
+#[test]
+fn rows_around_the_viewport_come_with_it_and_scrolling_is_not_paced() {
+    let daemon = start();
+    let control = connect(&daemon);
+    let script = "i=1; while [ $i -le 200 ]; do printf 'entry-%03d\\n' $i; i=$((i+1)); done; echo READY; sleep 60";
+    let session = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", script]);
+
+    let mut framed = raw(&daemon);
+    let mut replica = ScreenReplica { overscan: 10, ..ScreenReplica::default() };
+    let attach =
+        Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: Some(250), observer: false, overscan: 10 };
+    framed.send(&ClientMessage::Request(Request { id: 1, call: attach })).unwrap();
+    read_until(&mut framed, &mut replica, |replica, _| visible(replica).contains("READY"));
+    let around_text = |replica: &ScreenReplica, row: u64| replica.line_at(row).map(|line| grid::text(line));
+    let offset = replica.screen.scrollback.offset;
+    assert_eq!(replica.around.len(), 10, "ten rows above the bottom, none below");
+
+    // Back through history a row at a time, as a finger does; each screen
+    // must come well inside the 250 ms the client asked to be paced at.
+    for step in 1..=30u64 {
+        let asked = Instant::now();
+        let scroll = Call::Scroll { session: session.id, to: ScrollTo::By { rows: -1 } };
+        framed.send(&ClientMessage::Request(Request { id: 100 + step as u32, call: scroll })).unwrap();
+        read_until(&mut framed, &mut replica, |replica, _| replica.screen.scrollback.offset == offset - step);
+        assert!(asked.elapsed() < Duration::from_millis(150), "step {step} took {:?}", asked.elapsed());
+    }
+    let offset = replica.screen.scrollback.offset;
+    for row in offset - 10..offset + 24 + 10 {
+        let text = around_text(&replica, row).unwrap_or_else(|| panic!("row {row} is not held"));
+        // Row numbers count from the first line of output, `entry-001`.
+        assert_eq!(text.trim_end(), format!("entry-{:03}", row + 1), "row {row}");
+    }
     control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 

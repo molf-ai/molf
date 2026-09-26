@@ -110,7 +110,12 @@ impl Identity {
         // first handshake.
         PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).map_err(|e| IdentityError::Malformed(format!("key: {e}")))?;
         let fingerprint = Fingerprint::of(&certificate);
-        Ok(Self { key_pem: key_pem.to_string(), certificate_pem: certificate_pem.to_string(), certificate, fingerprint })
+        Ok(Self {
+            key_pem: key_pem.to_string(),
+            certificate_pem: certificate_pem.to_string(),
+            certificate,
+            fingerprint,
+        })
     }
 
     pub fn key_pem(&self) -> &str {
@@ -145,7 +150,8 @@ impl Identity {
         std::fs::create_dir_all(dir)?;
         for (name, content) in [("key.pem", &self.key_pem), ("cert.pem", &self.certificate_pem)] {
             let path = dir.join(name);
-            let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path)?;
+            let mut file =
+                std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path)?;
             file.write_all(content.as_bytes())?;
             file.sync_all()?;
         }

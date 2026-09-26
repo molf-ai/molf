@@ -22,7 +22,9 @@ use std::{
 };
 
 use molf_platform::Dirs;
-use molf_proto::{CallError, CallResult, DaemonProblem, DeviceInfo, ErrorCode, PairingClosedReason, RefusedReason, Update, WirePath};
+use molf_proto::{
+    CallError, CallResult, DaemonProblem, DeviceInfo, ErrorCode, PairingClosedReason, RefusedReason, Update, WirePath,
+};
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
 use crate::{hub::Hub, signal::Signal};
@@ -200,7 +202,9 @@ impl Remote {
             hub.close_remote_clients(|_| true);
         }
         let after = self.problems();
-        if before != after && let Some(hub) = self.hub.upgrade() {
+        if before != after
+            && let Some(hub) = self.hub.upgrade()
+        {
             hub.remote_problems_changed();
         }
     }

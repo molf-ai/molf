@@ -55,12 +55,20 @@ const GUEST_WAIT: Duration = Duration::from_secs(10);
 /// How long `serve` waits after a failed `accept` before the next one.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
+/// How long after a client's own key, wheel or scroll its screens go out as
+/// fast as they are drawn, whatever pace it asked for (MB8): the answer to a
+/// hand is what the person is watching for. A second covers the echo of a
+/// key and the frames of a fling, each of which renews it.
+const LIVELY: Duration = Duration::from_secs(1);
+
 /// One session watched by one client, at the pace that client asked for.
 struct Attachment {
     entry: Arc<Entry>,
     tracker: ScreenTracker,
     interval: Duration,
     last_sent: Instant,
+    /// Until when the pace is off: this client's hand is on the session.
+    lively_until: Option<Instant>,
     seen_generation: Option<u64>,
     incarnation: u32,
     observer: bool,
@@ -381,7 +389,8 @@ impl Connection {
                 continue;
             }
             let since = now.duration_since(attachment.last_sent);
-            if since < attachment.interval {
+            let lively = attachment.lively_until.is_some_and(|until| now < until);
+            if since < attachment.interval && !lively {
                 let wait = attachment.interval - since;
                 next_due = Some(next_due.map_or(wait, |d| d.min(wait)));
                 continue;
@@ -489,7 +498,8 @@ impl Connection {
         // The size follows whoever typed last (MB3): a showing of another
         // size takes the pty over with its first key, and gives it back the
         // same way. The other showings see a full screen of the new size.
-        if let Some(attachment) = self.attachments.get(&session_id).filter(|a| !a.observer) {
+        if let Some(attachment) = self.attachments.get_mut(&session_id).filter(|a| !a.observer) {
+            attachment.lively_until = Some(Instant::now() + LIVELY);
             let (cols, rows) = {
                 let meta = entry.meta.lock().unwrap();
                 (meta.cols, meta.rows)
@@ -564,8 +574,8 @@ impl Connection {
                 Ok(session) => CallResult::Spawned { session },
                 Err(error) => CallResult::Error(error),
             },
-            Call::Attach { session, cols, rows, interval_ms, observer } => {
-                match self.attach(session, cols, rows, interval_ms, observer) {
+            Call::Attach { session, cols, rows, interval_ms, observer, overscan } => {
+                match self.attach(session, cols, rows, interval_ms, observer, overscan) {
                     Ok(result) => result,
                     Err(error) => CallResult::Error(error),
                 }
@@ -610,6 +620,7 @@ impl Connection {
                 ok(hub.find(session).map(|entry| hub.set_colors(&entry, fg, bg, palette)))
             }
             Call::Scroll { session, to } => ok(self.interactive(session).map(|attachment| {
+                attachment.lively_until = Some(Instant::now() + LIVELY);
                 if let Some(live) = attachment.entry.live() {
                     live.scroll(convert::scroll(to));
                 }
@@ -752,6 +763,7 @@ impl Connection {
         rows: u16,
         interval_ms: Option<u32>,
         observer: bool,
+        overscan: u16,
     ) -> Result<CallResult, CallError> {
         let entry = self.hub.find(session)?;
         // One interactive showing per session, and it belongs to the GUI
@@ -761,7 +773,7 @@ impl Connection {
         if !observer {
             self.hub.resize(&entry, cols, rows);
         }
-        entry.add_watcher(Watcher { client: self.client, waker: Arc::downgrade(&self.outbox.waker()) });
+        entry.add_watcher(Watcher { client: self.client, waker: Arc::downgrade(&self.outbox.waker()), overscan });
         entry.dirty.store(true, Ordering::Release);
         entry.render();
 
@@ -770,7 +782,7 @@ impl Connection {
         // The screen, its generation and its incarnation are one reading: a
         // publish between separate reads would mark as seen a screen the
         // client never got.
-        let mut tracker = ScreenTracker::new();
+        let mut tracker = ScreenTracker::with_overscan(overscan);
         let published = entry.published();
         let delta = tracker
             .delta(session, published.incarnation, &published.screen)
@@ -782,6 +794,7 @@ impl Connection {
                 tracker,
                 interval: Duration::from_millis(interval_ms.unwrap_or(0) as u64),
                 last_sent: Instant::now(),
+                lively_until: None,
                 seen_generation: Some(published.generation),
                 incarnation: published.incarnation,
                 observer,

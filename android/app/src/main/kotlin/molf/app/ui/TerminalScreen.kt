@@ -46,6 +46,7 @@ import molf.core.AgentDot
 import molf.core.ExtraKeyInfo
 import molf.core.ExtraKeyRow
 import molf.core.ScreenSnapshot
+import molf.core.ScrollPosition
 import molf.core.SessionRow
 
 /// What the terminal screen tells the model.
@@ -54,8 +55,11 @@ interface TerminalActions {
     fun text(text: String)
     fun key(key: String, mods: Int, text: String?)
     fun paste(text: String)
-    /// Rows, negative for older, and the cell under the finger.
-    fun scroll(rows: Int, col: Int, row: Int)
+    /// Rows — any fraction — negative for older, and the cell under the
+    /// finger; the answer is where the picture is now (T7).
+    fun scroll(rows: Float, col: Int, row: Int): ScrollPosition?
+    /// The finger is off: the picture comes to rest on a whole row.
+    fun settle(): ScrollPosition?
 }
 
 /// The rows as Termux has them, until the daemon sends its own (MB6).
@@ -110,7 +114,8 @@ fun TerminalScreen(
                             override fun onResize(cols: Int, rows: Int) = actions.resize(cols, rows)
                             override fun onText(text: String) = actions.text(text)
                             override fun onKey(key: String, mods: Int, text: String?) = actions.key(key, mods, text)
-                            override fun onScroll(rows: Int, col: Int, row: Int) = actions.scroll(rows, col, row)
+                            override fun onScroll(rows: Float, col: Int, row: Int) = actions.scroll(rows, col, row)
+                            override fun onSettle() = actions.settle()
                             override fun takeStickyMods(): Int {
                                 val taken = sticky.value
                                 sticky.value = 0

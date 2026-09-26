@@ -16,7 +16,10 @@ use std::{
 
 use molf_client::{Client, Event};
 use molf_platform::Dirs;
-use molf_proto::{Call, CallResult, Encoding, InputEvent, KeyAction, KeyInput, PairingClosedReason, SessionInfo, Spawn, Update, WirePath};
+use molf_proto::{
+    Call, CallResult, Encoding, InputEvent, KeyAction, KeyInput, PairingClosedReason, SessionInfo, Spawn, Update,
+    WirePath,
+};
 
 const ANSWER: Duration = Duration::from_secs(10);
 const PAIRING_WAIT: Duration = Duration::from_secs(90);
@@ -88,7 +91,11 @@ impl Daemon {
 
     fn write_config_with(&self, extra_keys: &str, voice: bool) -> Result<(), String> {
         std::fs::create_dir_all(&self.dirs.config).map_err(|e| e.to_string())?;
-        let mobile = if extra_keys.is_empty() { String::new() } else { format!(r#", "mobile": {{ "extra_keys": {extra_keys} }}"#) };
+        let mobile = if extra_keys.is_empty() {
+            String::new()
+        } else {
+            format!(r#", "mobile": {{ "extra_keys": {extra_keys} }}"#)
+        };
         std::fs::write(
             self.dirs.daemon_file(),
             format!(
@@ -168,9 +175,13 @@ impl Daemon {
         let _ = never;
         let (framed, hello) = connected;
         let (tx, rx) = channel();
-        let client = Client::start(framed, hello, Box::new(move |event| {
-            let _ = tx.send(event);
-        }))
+        let client = Client::start(
+            framed,
+            hello,
+            Box::new(move |event| {
+                let _ = tx.send(event);
+            }),
+        )
         .map_err(|e| e.to_string())?;
         Ok(Desk { client, events: rx })
     }
@@ -262,7 +273,15 @@ impl Desk {
 
     /// The window's showing at 80×24 (MB3).
     pub fn attach(&self, session: &SessionInfo) -> Result<(), String> {
-        self.call(Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false }).map(drop)
+        self.call(Call::Attach {
+            session: session.id,
+            cols: 80,
+            rows: 24,
+            interval_ms: None,
+            observer: false,
+            overscan: 0,
+        })
+        .map(drop)
     }
 
     pub fn sessions(&self) -> Result<Vec<SessionInfo>, String> {
@@ -287,7 +306,10 @@ impl Desk {
             }
             std::thread::sleep(Duration::from_millis(300));
         }
-        Err(format!("{what}; the list stayed {:?}", last.iter().map(|s| (&s.name, s.pinned, s.agent.is_some())).collect::<Vec<_>>()))
+        Err(format!(
+            "{what}; the list stayed {:?}",
+            last.iter().map(|s| (&s.name, s.pinned, s.agent.is_some())).collect::<Vec<_>>()
+        ))
     }
 
     pub fn size_of(&self, session: &SessionInfo) -> Result<(u16, u16), String> {

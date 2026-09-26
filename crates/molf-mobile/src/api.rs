@@ -77,12 +77,27 @@ pub struct CursorSnapshot {
     pub blink: bool,
 }
 
+/// Where the terminal view draws from (T7): the absolute row at its top
+/// edge, and the part of that row already scrolled past, `0.0..1.0`.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct ScrollPosition {
+    pub top: u64,
+    pub fraction: f32,
+}
+
 /// The phone's copy of a screen, whole: what the terminal view draws.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ScreenSnapshot {
     pub generation: u64,
     pub cols: u16,
+    /// The rows the phone holds, from `first_row` on: the daemon's viewport
+    /// (`scroll_offset`, `scroll_len` rows) and the overscan around it. A
+    /// row the phone does not hold is empty.
     pub rows: Vec<RowSnapshot>,
+    pub first_row: u64,
+    /// Where the picture is now; the view moves it on from here itself
+    /// while a finger is on it.
+    pub position: ScrollPosition,
     pub cursor: Option<CursorSnapshot>,
     pub fg: u32,
     pub bg: u32,
@@ -406,7 +421,9 @@ impl Core {
             .spawn(move || {
                 std::thread::sleep(BACKGROUND_GRACE);
                 // Back meanwhile: this trip is over and nothing is closed.
-                if *inner.background_trips.lock().unwrap() != trip || inner.active.load(std::sync::atomic::Ordering::Acquire) {
+                if *inner.background_trips.lock().unwrap() != trip
+                    || inner.active.load(std::sync::atomic::Ordering::Acquire)
+                {
                     return;
                 }
                 // The connections go; the links and their showings stay
@@ -562,7 +579,9 @@ impl Core {
             listener.dictation_done(host.clone(), session, text, delivered, failure.to_string());
         };
         let client = {
-            let Some(fingerprint) = Fingerprint::parse(&host) else { return done(String::new(), false, "voice_failed") };
+            let Some(fingerprint) = Fingerprint::parse(&host) else {
+                return done(String::new(), false, "voice_failed");
+            };
             let links = self.inner.links.lock().unwrap();
             links.get(&fingerprint).and_then(|link| link.model.lock().unwrap().client.clone())
         };
@@ -576,10 +595,15 @@ impl Core {
                 }
                 // Into the session the recording began in (V2); gone
                 // meanwhile, the text is the interface's to keep.
-                let incarnation = self.with_link_value(&host, |link| link.model.lock().unwrap().incarnation(SessionId(session)));
+                let incarnation =
+                    self.with_link_value(&host, |link| link.model.lock().unwrap().incarnation(SessionId(session)));
                 match incarnation.flatten() {
                     Some(incarnation) => {
-                        client.input(SessionId(session), incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
+                        client.input(
+                            SessionId(session),
+                            incarnation,
+                            InputEvent::Paste { data: text.clone().into_bytes() },
+                        );
                         done(text, true, "");
                     }
                     None => done(text, false, ""),
@@ -645,36 +669,46 @@ impl Core {
         let Some(fingerprint) = Fingerprint::parse(&host) else { return None };
         let links = self.inner.links.lock().unwrap();
         let link = links.get(&fingerprint)?;
-        let model = link.model.lock().unwrap();
-        let showing = model.showings.get(&SessionId(session))?;
+        let mut model = link.model.lock().unwrap();
+        let showing = model.showings.get_mut(&SessionId(session))?;
         if showing.replica.generation == 0 {
             return None;
         }
-        let screen = &showing.replica.screen;
+        let view = showing.scroller.view(&showing.replica);
+        let replica = &showing.replica;
+        let screen = &replica.screen;
+        let overscan = u64::from(replica.overscan);
+        let first_row = screen.scrollback.offset.saturating_sub(overscan);
+        let end = screen.scrollback.offset + screen.rows.len() as u64;
+        let last = (end + overscan).min(screen.scrollback.total.max(end));
         Some(ScreenSnapshot {
-            generation: showing.replica.generation,
+            generation: replica.generation,
             cols: screen.cols,
-            rows: screen
-                .rows
-                .iter()
+            rows: (first_row..last)
                 .map(|row| RowSnapshot {
-                    spans: row
-                        .iter()
-                        .map(|span| SpanSnapshot {
-                            text: span.text.clone(),
-                            fg: span.fg,
-                            bg: span.bg,
-                            attrs: span.attrs,
-                            cells: match span.cells {
-                                molf_proto::Cells::Narrow => 0,
-                                molf_proto::Cells::Wide => 1,
-                                molf_proto::Cells::Cluster { wide: false } => 2,
-                                molf_proto::Cells::Cluster { wide: true } => 3,
-                            },
+                    spans: replica
+                        .line_at(row)
+                        .map(|line| {
+                            line.iter()
+                                .map(|span| SpanSnapshot {
+                                    text: span.text.clone(),
+                                    fg: span.fg,
+                                    bg: span.bg,
+                                    attrs: span.attrs,
+                                    cells: match span.cells {
+                                        molf_proto::Cells::Narrow => 0,
+                                        molf_proto::Cells::Wide => 1,
+                                        molf_proto::Cells::Cluster { wide: false } => 2,
+                                        molf_proto::Cells::Cluster { wide: true } => 3,
+                                    },
+                                })
+                                .collect()
                         })
-                        .collect(),
+                        .unwrap_or_default(),
                 })
                 .collect(),
+            first_row,
+            position: ScrollPosition { top: view.top, fraction: view.fraction },
             cursor: match screen.cursor {
                 Cursor::Hidden => None,
                 Cursor::Shown { at, shape, blink } => Some(CursorSnapshot {
@@ -715,45 +749,80 @@ impl Core {
         self.input(&host, session, InputEvent::Paste { data: text.into_bytes() });
     }
 
-    /// A swipe of `rows` rows, negative for older, with the finger over
-    /// the cell (`col`, `row`). While the program has the mouse (D107) the
-    /// history it is looking at is its own — the alternate screen has
-    /// none to scroll — so the swipe reaches it as wheel presses, one a
-    /// row, as the window's trackpad does; otherwise the daemon's viewport
-    /// moves. The choice is made here, where the copy of the screen says
-    /// which it is, not on the phone, which only drew it.
-    pub fn scroll(&self, host: String, session: u64, rows: i32, col: u16, row: u16) {
-        let mouse = self
-            .with_link_value(&host, |link| {
-                link.model.lock().unwrap().showings.get(&SessionId(session)).is_some_and(|s| s.replica.screen.mouse)
-            })
-            .unwrap_or(false);
-        if !mouse {
-            return self.with_link(&host, |link| {
-                let client = link.model.lock().unwrap().client.clone();
-                if let Some(client) = client {
-                    client.send(Call::Scroll { session: SessionId(session), to: ScrollTo::By { rows } });
+    /// A swipe of `rows` rows — any fraction of one — negative for older,
+    /// with the finger over the cell (`col`, `row`). While the program has
+    /// the mouse (D107) the history it is looking at is its own — the
+    /// alternate screen has none to scroll — so the swipe reaches it as
+    /// wheel presses, one a row, as the window's trackpad does. Otherwise
+    /// the picture moves ahead of the daemon's viewport over the rows the
+    /// phone holds around it (T7), and the answer is where it is now; the
+    /// daemon is asked for each whole row it reaches. The choice is made
+    /// here, where the copy of the screen says which it is, not on the
+    /// phone, which only drew it.
+    pub fn scroll(&self, host: String, session: u64, rows: f32, col: u16, row: u16) -> Option<ScrollPosition> {
+        enum Then {
+            Wheel(i32),
+            Ask(Option<ScrollTo>),
+        }
+        let (then, position, client) = self.with_link_value(&host, |link| {
+            let mut model = link.model.lock().unwrap();
+            let client = model.client.clone();
+            let showing = model.showings.get_mut(&SessionId(session))?;
+            if showing.replica.screen.mouse {
+                showing.wheel_debt += rows;
+                let whole = showing.wheel_debt.trunc();
+                showing.wheel_debt -= whole;
+                return Some((Then::Wheel(whole as i32), None, client));
+            }
+            let (view, ask) = showing.scroller.by(&showing.replica, f64::from(rows));
+            Some((Then::Ask(ask), Some(ScrollPosition { top: view.top, fraction: view.fraction }), client))
+        })??;
+        match then {
+            Then::Ask(ask) => {
+                if let (Some(to), Some(client)) = (ask, client) {
+                    client.send(Call::Scroll { session: SessionId(session), to });
                 }
-            });
+            }
+            Then::Wheel(presses) => {
+                let button = if presses < 0 { MouseButton::WheelUp } else { MouseButton::WheelDown };
+                for _ in 0..presses.unsigned_abs() {
+                    // The engine wants pixels and the cell they are measured
+                    // in; a cell of one by one makes the finger's cell the
+                    // pixel.
+                    self.input(
+                        &host,
+                        session,
+                        InputEvent::Mouse(MouseInput {
+                            kind: MouseKind::Press,
+                            button,
+                            mods: 0,
+                            x: col as f32 + 0.5,
+                            y: row as f32 + 0.5,
+                            cell_width: 1.0,
+                            cell_height: 1.0,
+                        }),
+                    );
+                }
+            }
         }
-        let button = if rows < 0 { MouseButton::WheelUp } else { MouseButton::WheelDown };
-        for _ in 0..rows.unsigned_abs() {
-            // The engine wants pixels and the cell they are measured in; a
-            // cell of one by one makes the finger's cell the pixel.
-            self.input(
-                &host,
-                session,
-                InputEvent::Mouse(MouseInput {
-                    kind: MouseKind::Press,
-                    button,
-                    mods: 0,
-                    x: col as f32 + 0.5,
-                    y: row as f32 + 0.5,
-                    cell_width: 1.0,
-                    cell_height: 1.0,
-                }),
-            );
+        position
+    }
+
+    /// The finger is off and no fling carries the picture: it comes to rest
+    /// on a whole row.
+    pub fn scroll_settle(&self, host: String, session: u64) -> Option<ScrollPosition> {
+        let (ask, view, client) = self.with_link_value(&host, |link| {
+            let mut model = link.model.lock().unwrap();
+            let client = model.client.clone();
+            let showing = model.showings.get_mut(&SessionId(session))?;
+            showing.wheel_debt = 0.0;
+            let (view, ask) = showing.scroller.settle(&showing.replica);
+            Some((ask, view, client))
+        })??;
+        if let (Some(to), Some(client)) = (ask, client) {
+            client.send(Call::Scroll { session: SessionId(session), to });
         }
+        Some(ScrollPosition { top: view.top, fraction: view.fraction })
     }
 
     /// The person looked at this session (P36).
@@ -924,10 +993,8 @@ fn init_logging() {
         }
         #[cfg(not(target_os = "android"))]
         {
-            let _ = tracing_subscriber::fmt()
-                .with_max_level(tracing::Level::INFO)
-                .with_writer(std::io::stderr)
-                .try_init();
+            let _ =
+                tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).with_writer(std::io::stderr).try_init();
         }
     });
 }

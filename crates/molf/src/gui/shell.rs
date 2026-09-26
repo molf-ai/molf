@@ -28,8 +28,9 @@ use molf_platform::{
     Dirs,
     persist::{self, Loaded, Versioned, Writer},
 };
-use molf_proto::{PairingClosedReason, 
-    Call, CallResult, DaemonProblem, Encoding, RefusedReason, SessionId, SessionInfo, Spawn, Update, WirePath,
+use molf_proto::{
+    Call, CallResult, DaemonProblem, Encoding, PairingClosedReason, RefusedReason, SessionId, SessionInfo, Spawn,
+    Update, WirePath,
 };
 use molf_settings::{
     ApplyError, Edit, GuiSettings, Problem, Store,

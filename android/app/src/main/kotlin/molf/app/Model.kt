@@ -16,6 +16,7 @@ import molf.core.ExtraKeyRow
 import molf.core.HostInfo
 import molf.core.Listener
 import molf.core.ScreenSnapshot
+import molf.core.ScrollPosition
 import molf.core.SessionRow
 import molf.core.Storage
 
@@ -225,9 +226,16 @@ class CoreBridge(
             pty.launch { core.paste(t.host, t.session, text) }
         }
 
-        override fun scroll(rows: Int, col: Int, row: Int) {
-            val t = shown() ?: return
-            pty.launch { core.scroll(t.host, t.session, rows, col.toUShort(), row.toUShort()) }
+        // On the caller's thread, not the pty's queue: the answer is where
+        // to draw this frame, and the call only sends.
+        override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? {
+            val t = shown() ?: return null
+            return core.scroll(t.host, t.session, rows, col.toUShort(), row.toUShort())
+        }
+
+        override fun settle(): ScrollPosition? {
+            val t = shown() ?: return null
+            return core.scrollSettle(t.host, t.session)
         }
     }
 

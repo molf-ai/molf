@@ -92,12 +92,16 @@ impl Geometry {
 /// paint touches no entity (A7). Cheap to build: rows are shared, matches are
 /// the view's cached list.
 pub struct Snapshot {
+    /// From the row at the top edge on, one more than fits.
     pub rows: Vec<Line>,
+    /// The part of the top row scrolled past, `0.0..1.0` (T7): everything
+    /// is drawn that much higher.
+    pub shift: f32,
     /// Where to draw the cursor and how; `None` when there is none to draw.
     pub cursor: Option<(Cell, CursorShape)>,
     pub fg: u32,
     pub bg: u32,
-    /// Absolute row of the first visible row: selection, matches and the
+    /// Absolute row of the first row drawn: selection, matches and the
     /// hovered link are held in absolute rows.
     pub offset: u64,
     pub cols: u16,
@@ -360,11 +364,12 @@ impl Element for TerminalElement {
             });
         }
 
+        let shift = metrics.line_height * snapshot.shift;
         let cell = |col: u16, row: u16, width: u16| {
             Bounds::new(
                 point(
                     bounds.origin.x + metrics.cell_width * col as f32,
-                    bounds.origin.y + metrics.line_height * row as f32,
+                    bounds.origin.y + metrics.line_height * row as f32 - shift,
                 ),
                 size(metrics.cell_width * width as f32, metrics.line_height),
             )
@@ -377,7 +382,10 @@ impl Element for TerminalElement {
         let font_size = px(snapshot.font_size);
         let mut kept: HashMap<usize, Rc<RowLayout>> = HashMap::with_capacity(snapshot.rows.len());
         let mut laid_out = Vec::with_capacity(snapshot.rows.len());
-        for (index, line) in snapshot.rows.iter().enumerate().take(rows as usize) {
+        // A row more than fits: shifted by a fraction, the picture shows
+        // part of it at the bottom.
+        let drawn = rows + 1;
+        for (index, line) in snapshot.rows.iter().enumerate().take(drawn as usize) {
             let key = Arc::as_ptr(line) as *const Span as usize;
             let layout = match kept.get(&key).cloned().or_else(|| cache.rows.remove(&key)) {
                 Some(layout) => layout,
@@ -396,12 +404,12 @@ impl Element for TerminalElement {
 
         // Selection and search marks go over the backgrounds, under the text.
         let visible = |absolute: u64| {
-            absolute.checked_sub(snapshot.offset).filter(|&row| row < rows.min(snapshot.rows.len() as u16) as u64)
+            absolute.checked_sub(snapshot.offset).filter(|&row| row < drawn.min(snapshot.rows.len() as u16) as u64)
         };
         let width = snapshot.cols.max(cols);
         let mut overlays = Vec::new();
         if let Some(selection) = &snapshot.selection {
-            for row in 0..rows.min(snapshot.rows.len() as u16) {
+            for row in 0..drawn.min(snapshot.rows.len() as u16) {
                 if let Some((from, to)) = selection.columns_on(snapshot.offset + row as u64, width) {
                     overlays.push((cell(from, row, to - from + 1), snapshot.selection_color));
                 }
@@ -437,7 +445,7 @@ impl Element for TerminalElement {
             ))
         });
 
-        let cursor = snapshot.cursor.filter(|(at, _)| at.row < rows).map(|(at, shape)| {
+        let cursor = snapshot.cursor.filter(|(at, _)| at.row < drawn).map(|(at, shape)| {
             let line = snapshot.rows.get(at.row as usize);
             let text = line.map(|line| RowText::new(line));
             let index = text.as_ref().and_then(|text| text.index_at_col(at.col));
@@ -516,8 +524,12 @@ impl Element for TerminalElement {
         // while this terminal has the keyboard.
         window.handle_input(&self.focus, ElementInputHandler::new(bounds, self.view.clone()), cx);
 
+        let shift = metrics.line_height * self.snapshot.shift;
         let at = |col: u16, row: u16| {
-            point(bounds.origin.x + metrics.cell_width * col as f32, bounds.origin.y + metrics.line_height * row as f32)
+            point(
+                bounds.origin.x + metrics.cell_width * col as f32,
+                bounds.origin.y + metrics.line_height * row as f32 - shift,
+            )
         };
         let fg = color(self.snapshot.fg);
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {

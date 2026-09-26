@@ -18,6 +18,7 @@ import molf.core.HostInfo
 import molf.core.HostState
 import molf.core.Listener
 import molf.core.ScreenSnapshot
+import molf.core.ScrollPosition
 import molf.core.SessionRow
 import molf.core.Storage
 import org.junit.After
@@ -229,7 +230,7 @@ class CoreBridgeTest {
         bridge.terminal.text("ls")
         bridge.terminal.key("Enter", 0, null)
         bridge.terminal.paste("p")
-        bridge.terminal.scroll(-3, 4, 5)
+        bridge.terminal.scroll(-3f, 4, 5)
         assertEquals(emptyList<String>(), core.calls)
 
         bridge.openTerminal("a", 1u)
@@ -237,8 +238,8 @@ class CoreBridgeTest {
         bridge.terminal.text("ls")
         bridge.terminal.key("c", 2, null)
         bridge.terminal.paste("p")
-        bridge.terminal.scroll(-3, 4, 5)
-        assertEquals(listOf("text a 1 ls", "key a 1 c mods=2 text=null", "paste a 1 p", "scroll a 1 -3 at 4,5"), core.calls)
+        bridge.terminal.scroll(-3f, 4, 5)
+        assertEquals(listOf("text a 1 ls", "key a 1 c mods=2 text=null", "paste a 1 p", "scroll a 1 -3.0 at 4,5"), core.calls)
     }
 
     @Test
@@ -395,7 +396,7 @@ class CoreBridgeTest {
     private val workstation = HostInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), HostState.CONNECTED, 2u, 1u)
     private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", pinned = false, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
     private val shell = SessionRow(2u, 1u, "~", "/home/me", pinned = false, running = true, agent = null)
-    private val picture = ScreenSnapshot(3u, 40u, emptyList(), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
+    private val picture = ScreenSnapshot(3u, 40u, emptyList(), 0u, ScrollPosition(0u, 0f), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
 
     /// A terminal in front with its first screen already on it, on a host
     /// whose voice setting the bridge has heard.
@@ -480,7 +481,14 @@ private class ScriptedCore : CoreInterface {
     override fun key(host: String, session: ULong, key: String, mods: UByte, text: String?) { calls += "key $host $session $key mods=$mods text=$text" }
     override fun text(host: String, session: ULong, text: String) { calls += "text $host $session $text" }
     override fun paste(host: String, session: ULong, text: String) { calls += "paste $host $session $text" }
-    override fun scroll(host: String, session: ULong, rows: Int, col: UShort, row: UShort) { calls += "scroll $host $session $rows at $col,$row" }
+    override fun scroll(host: String, session: ULong, rows: Float, col: UShort, row: UShort): ScrollPosition? {
+        calls += "scroll $host $session $rows at $col,$row"
+        return null
+    }
+    override fun scrollSettle(host: String, session: ULong): ScrollPosition? {
+        calls += "scrollSettle $host $session"
+        return null
+    }
     override fun markSeen(host: String, session: ULong) { calls += "markSeen $host $session" }
     override fun extraKeys(host: String): List<ExtraKeyRow>? = extraKeys
     override fun voiceEnabled(host: String): Boolean = voice

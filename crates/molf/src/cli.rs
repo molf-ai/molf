@@ -113,7 +113,8 @@ pub fn pair(dirs: &Dirs) -> i32 {
             match qrcode::QrCode::new(link.as_bytes()) {
                 Ok(code) => {
                     use qrcode::render::unicode::Dense1x2;
-                    let picture = code.render::<Dense1x2>().dark_color(Dense1x2::Light).light_color(Dense1x2::Dark).build();
+                    let picture =
+                        code.render::<Dense1x2>().dark_color(Dense1x2::Light).light_color(Dense1x2::Dark).build();
                     println!("{picture}");
                 }
                 Err(error) => tracing::warn!("the pairing link does not fit a QR code: {error}"),
@@ -121,7 +122,10 @@ pub fn pair(dirs: &Dirs) -> i32 {
             println!();
             println!("{link}");
             println!();
-            println!("{}", t!("cli-pair-this-computer", name = name, fingerprint = short(&fingerprint), addrs = addrs.join(", ")));
+            println!(
+                "{}",
+                t!("cli-pair-this-computer", name = name, fingerprint = short(&fingerprint), addrs = addrs.join(", "))
+            );
             println!("{}", t!("cli-pair-waiting", minutes = expires_in_secs.div_ceil(60)));
             wait_for_pairing(&updates, id, Duration::from_secs(expires_in_secs) + ANSWER)
         }
@@ -209,7 +213,10 @@ pub fn devices(dirs: &Dirs, revoke: Option<&str>) -> i32 {
     };
     match client.call_blocking(Call::RevokeDevice { fingerprint: device.fingerprint.clone() }, ANSWER) {
         CallResult::Ok => {
-            println!("{}", t!("cli-device-revoked", name = device.name.clone(), fingerprint = short(&device.fingerprint)));
+            println!(
+                "{}",
+                t!("cli-device-revoked", name = device.name.clone(), fingerprint = short(&device.fingerprint))
+            );
             0
         }
         other => {

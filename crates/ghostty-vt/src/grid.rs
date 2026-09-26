@@ -10,7 +10,10 @@
 use std::ffi::c_void;
 use std::os::raw::c_int;
 
-use crate::{DATA_ACTIVE_SCREEN, Result_, SUCCESS, Scroll, Term, Terminal, ghostty_free, ghostty_terminal_get};
+use crate::{
+    Cells, DATA_ACTIVE_SCREEN, Result_, Rgb, SUCCESS, Scroll, Span, Style, Term, Terminal, apply_style, ghostty_free,
+    ghostty_terminal_get, push_cell,
+};
 
 /// A cell by absolute row and column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -85,10 +88,22 @@ const ROW_DATA_HYPERLINK: c_int = 5;
 const CELL_DATA_CODEPOINT: c_int = 1;
 const CELL_DATA_CONTENT_TAG: c_int = 2;
 const CELL_DATA_WIDE: c_int = 3;
+const CELL_DATA_HAS_STYLING: c_int = 5;
 const CELL_DATA_HAS_HYPERLINK: c_int = 7;
+const CELL_DATA_COLOR_PALETTE: c_int = 10;
+const CELL_DATA_COLOR_RGB: c_int = 11;
 
 // GhosttyCellContentTag
 const CELL_CONTENT_CODEPOINT_GRAPHEME: c_int = 1;
+const CELL_CONTENT_BG_COLOR_PALETTE: c_int = 2;
+const CELL_CONTENT_BG_COLOR_RGB: c_int = 3;
+
+// GhosttyStyleColorTag
+const STYLE_COLOR_PALETTE: c_int = 1;
+const STYLE_COLOR_RGB: c_int = 2;
+
+// GhosttyTerminalData: the palette as it stands, overrides included.
+const DATA_COLOR_PALETTE: c_int = 21;
 
 // GhosttyCellWide
 const CELL_WIDE_WIDE: c_int = 1;
@@ -189,6 +204,7 @@ unsafe extern "C" {
         buf_len: usize,
         out_len: *mut usize,
     ) -> Result_;
+    fn ghostty_grid_ref_style(grid_ref: *const GridRef, out_style: *mut Style) -> Result_;
     fn ghostty_cell_get(cell: u64, data: c_int, out: *mut c_void) -> Result_;
     fn ghostty_cell_get_multi(
         cell: u64,
@@ -534,6 +550,127 @@ impl Term {
         Some(out)
     }
 
+    /// Rows of history and screen by absolute row, drawn as the renderer
+    /// draws the viewport: the same runs, colours already final. What lies
+    /// just beyond the viewport, so that a client can move its picture by
+    /// less than a row, or further than the daemon has answered yet, and
+    /// still have something to show there. A row past the end is left out,
+    /// so fewer rows may come back than were asked for.
+    ///
+    /// The render state only ever holds the viewport, and a second one would
+    /// take the dirty flags the first one needs (render.zig: "we're the only
+    /// consumer of dirty state"). So these rows are read through grid
+    /// references, and the palette is resolved here, which the render state
+    /// does on its own for the viewport. `fg` and `bg` are the frame's: what
+    /// inverse stands on is the render state's idea of "default", which is
+    /// not always something the terminal would report.
+    pub fn rows_at(&self, first: u64, count: usize, fg: Rgb, bg: Rgb) -> Vec<Vec<Span>> {
+        let (cols, _) = self.size();
+        let colours = Colours::of(self.raw, fg, bg);
+        let mut graphemes = vec![0u32; 16];
+        let mut uri = vec![0u8; 256];
+        let mut out = Vec::with_capacity(count);
+        for row in first..first.saturating_add(count as u64) {
+            let Some(mut grid_ref) = self.grid_ref(Pos { row, col: 0 }) else { break };
+            let mut spans: Vec<Span> = Vec::new();
+            let mut text = String::new();
+            for col in 0..cols {
+                grid_ref.x = col;
+                let mut cell = 0u64;
+                if unsafe { ghostty_grid_ref_cell(&grid_ref, &mut cell) } != SUCCESS {
+                    continue;
+                }
+                let width = width(cell);
+                if width == Width::Spacer {
+                    continue;
+                }
+                let (mut codepoint, mut tag, mut styled, mut linked) = (0u32, 0 as c_int, false, false);
+                unsafe {
+                    ghostty_cell_get(cell, CELL_DATA_CODEPOINT, &mut codepoint as *mut u32 as *mut c_void);
+                    ghostty_cell_get(cell, CELL_DATA_CONTENT_TAG, &mut tag as *mut c_int as *mut c_void);
+                    ghostty_cell_get(cell, CELL_DATA_HAS_STYLING, &mut styled as *mut bool as *mut c_void);
+                    ghostty_cell_get(cell, CELL_DATA_HAS_HYPERLINK, &mut linked as *mut bool as *mut c_void);
+                }
+
+                text.clear();
+                if tag == CELL_CONTENT_CODEPOINT_GRAPHEME {
+                    let mut len = 0usize;
+                    let mut rc = unsafe {
+                        ghostty_grid_ref_graphemes(&grid_ref, graphemes.as_mut_ptr(), graphemes.len(), &mut len)
+                    };
+                    if rc == crate::OUT_OF_SPACE {
+                        graphemes.resize(len, 0);
+                        rc = unsafe {
+                            ghostty_grid_ref_graphemes(&grid_ref, graphemes.as_mut_ptr(), graphemes.len(), &mut len)
+                        };
+                    }
+                    let cluster = if rc == SUCCESS { &graphemes[..len] } else { std::slice::from_ref(&codepoint) };
+                    text.extend(cluster.iter().filter_map(|&cp| char::from_u32(cp)));
+                } else if let Some(c) = char::from_u32(codepoint).filter(|&c| c != '\0') {
+                    text.push(c);
+                }
+                if text.is_empty() {
+                    text.push(' ');
+                }
+
+                // A cell with no text may still be painted: an erase under a
+                // background colour leaves the colour in the cell itself.
+                let mut bg = match tag {
+                    CELL_CONTENT_BG_COLOR_PALETTE => {
+                        let mut index = 0u8;
+                        unsafe {
+                            ghostty_cell_get(cell, CELL_DATA_COLOR_PALETTE, &mut index as *mut u8 as *mut c_void)
+                        };
+                        Some(colours.palette[index as usize])
+                    }
+                    CELL_CONTENT_BG_COLOR_RGB => {
+                        let mut rgb = Rgb::default();
+                        unsafe { ghostty_cell_get(cell, CELL_DATA_COLOR_RGB, &mut rgb as *mut Rgb as *mut c_void) };
+                        Some(rgb)
+                    }
+                    _ => None,
+                };
+                let mut fg = None;
+                let mut attrs = 0u8;
+                if styled {
+                    let mut style = Style { size: std::mem::size_of::<Style>(), ..Style::default() };
+                    if unsafe { ghostty_grid_ref_style(&grid_ref, &mut style) } == SUCCESS {
+                        fg = colours.resolve(style.fg_color.tag, style.fg_color.value);
+                        bg = colours.resolve(style.bg_color.tag, style.bg_color.value).or(bg);
+                        (attrs, fg, bg) = apply_style(&style, fg, bg, colours.fg, colours.bg);
+                    }
+                }
+
+                let mut link = None;
+                if linked {
+                    let mut len = 0usize;
+                    let mut rc =
+                        unsafe { ghostty_grid_ref_hyperlink_uri(&grid_ref, uri.as_mut_ptr(), uri.len(), &mut len) };
+                    if rc == crate::OUT_OF_SPACE {
+                        uri.resize(len, 0);
+                        rc =
+                            unsafe { ghostty_grid_ref_hyperlink_uri(&grid_ref, uri.as_mut_ptr(), uri.len(), &mut len) };
+                    }
+                    if rc == SUCCESS && len > 0 {
+                        link = Some(String::from_utf8_lossy(&uri[..len]).into_owned());
+                    }
+                }
+
+                let wide = width == Width::Wide;
+                let cells = if text.chars().nth(1).is_some() {
+                    Cells::Cluster { wide }
+                } else if wide {
+                    Cells::Wide
+                } else {
+                    Cells::Narrow
+                };
+                push_cell(&mut spans, &text, fg, bg, attrs, link.as_deref(), cells);
+            }
+            out.push(spans);
+        }
+        out
+    }
+
     /// Hyperlinks of the rows on screen. Rows say whether they may hold one,
     /// so a screen without links — nearly every screen — costs a few calls
     /// per row and no walk over cells.
@@ -618,6 +755,33 @@ fn wraps(grid_ref: &GridRef) -> bool {
         ghostty_grid_ref_row(grid_ref, &mut row) == SUCCESS
             && ghostty_row_get(row, ROW_DATA_WRAP, &mut wrap as *mut bool as *mut c_void) == SUCCESS
             && wrap
+    }
+}
+
+/// The colours a style's palette indices and defaults stand for, read once
+/// per call rather than once per cell.
+struct Colours {
+    fg: Rgb,
+    bg: Rgb,
+    palette: [Rgb; 256],
+}
+
+impl Colours {
+    fn of(raw: Terminal, fg: Rgb, bg: Rgb) -> Self {
+        let mut colours = Self { fg, bg, palette: [Rgb::default(); 256] };
+        unsafe { ghostty_terminal_get(raw, DATA_COLOR_PALETTE, colours.palette.as_mut_ptr() as *mut c_void) };
+        colours
+    }
+
+    /// A style colour, whose value is a union: a palette index or an RGB
+    /// triple, both from its first byte on.
+    fn resolve(&self, tag: c_int, value: u64) -> Option<Rgb> {
+        let bytes = value.to_ne_bytes();
+        match tag {
+            STYLE_COLOR_PALETTE => Some(self.palette[bytes[0] as usize]),
+            STYLE_COLOR_RGB => Some(Rgb { r: bytes[0], g: bytes[1], b: bytes[2] }),
+            _ => None,
+        }
     }
 }
 

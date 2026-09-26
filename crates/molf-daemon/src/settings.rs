@@ -93,7 +93,10 @@ fn to_config(settings: &DaemonSettings) -> Config {
             .iter()
             .map(|row| {
                 row.iter()
-                    .map(|key| molf_proto::ExtraKey { key: key.key().to_string(), popup: key.popup().map(str::to_string) })
+                    .map(|key| molf_proto::ExtraKey {
+                        key: key.key().to_string(),
+                        popup: key.popup().map(str::to_string),
+                    })
                     .collect()
             })
             .collect(),

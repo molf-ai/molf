@@ -610,6 +610,45 @@ mod grid_access {
         assert_eq!(term.read_text(Pos { row: 5000, col: 0 }, Pos { row: 5001, col: 0 }), None);
     }
 
+    /// Rows beyond the viewport are read another way than the viewport is
+    /// (grid references, not the render state), and must come out the same:
+    /// a client draws one next to the other while the picture moves, and a
+    /// seam in colour or width would show as the row crosses the edge.
+    #[test]
+    fn rows_beyond_the_viewport_read_as_the_renderer_draws_them() {
+        let mut term = Term::new(40, 8, 1000);
+        let mut ansi = [Rgb::default(); 16];
+        for (i, colour) in ansi.iter_mut().enumerate() {
+            *colour = Rgb { r: i as u8 * 10, g: 100, b: 200 };
+        }
+        term.set_palette(ansi);
+        term.feed(b"\x1b[31mred\x1b[0m \x1b[1;94mbold bright\x1b[0m \x1b[38;5;196mcube\x1b[0m\r\n");
+        term.feed(b"\x1b[38;2;1;2;3;48;2;4;5;6mtrue\x1b[0m \x1b[7minverse\x1b[0m \x1b[3;4;9;2mdeco\x1b[0m\r\n");
+        term.feed("wide 日本 cluster 👨‍👩‍👧 end\r\n".as_bytes());
+        term.feed(b"\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ after\r\n");
+        term.feed(b"\x1b[44m\x1b[K\x1b[0mpainted by an erase\r\n");
+        term.feed(b"\x1b[8msecret\x1b[0m plain\r\n");
+
+        let frame = frame_of(&term);
+        let top = term.scrollbar().offset;
+        let beyond = term.rows_at(top, frame.rows.len(), frame.fg, frame.bg);
+        assert_eq!(beyond, frame.rows, "the viewport, read as history is read");
+
+        // The same rows once they have scrolled off into history.
+        term.feed("\r\n".repeat(20).as_bytes());
+        assert!(term.scrollbar().offset > top + 8, "the rows are history now");
+        assert_eq!(term.rows_at(top, frame.rows.len(), frame.fg, frame.bg), frame.rows, "and still read the same");
+    }
+
+    #[test]
+    fn rows_past_the_end_are_left_out() {
+        let mut term = Term::new(20, 5, 1000);
+        numbered(&mut term, 10);
+        let total = term.scrollbar().total;
+        assert_eq!(term.rows_at(total - 2, 5, Rgb::default(), Rgb::default()).len(), 2);
+        assert!(term.rows_at(total + 10, 5, Rgb::default(), Rgb::default()).is_empty());
+    }
+
     #[test]
     fn a_soft_wrapped_line_is_read_as_one_line() {
         let mut term = Term::new(20, 10, 1000);
@@ -930,4 +969,34 @@ fn bench_compression_of_a_full_history() {
         started.elapsed(),
         (rss_kib() - before) as f64 / 1024.0
     );
+}
+
+#[test]
+#[ignore = "a measurement: cargo test --release -p ghostty-vt measure_rows_at -- --ignored --nocapture"]
+fn measure_rows_at() {
+    let mut term = Term::new(120, 50, 10_000);
+    for n in 0..2000 {
+        term.feed(
+            format!(
+                "\x1b[3{}mline {n}\x1b[0m some \x1b[1mbold\x1b[0m text and more text to fill the row out {n}\r\n",
+                n % 8
+            )
+            .as_bytes(),
+        );
+    }
+    let frame = frame_of(&term);
+    let top = term.scrollbar().offset;
+    let start = std::time::Instant::now();
+    let runs = 100;
+    for _ in 0..runs {
+        std::hint::black_box(term.rows_at(top - 100, 100, frame.fg, frame.bg));
+    }
+    let per = start.elapsed() / runs;
+    let start = std::time::Instant::now();
+    for _ in 0..runs {
+        let mut renderer = Renderer::new();
+        renderer.update(&term);
+        std::hint::black_box(renderer.frame());
+    }
+    eprintln!("rows_at 100×120: {per:?}; a full 50-row frame: {:?}", start.elapsed() / runs);
 }

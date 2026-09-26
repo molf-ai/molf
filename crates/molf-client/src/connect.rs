@@ -77,7 +77,8 @@ pub fn connect_tls(
     socket.set_nodelay(true)?;
     // Any name: the verifier looks at the fingerprint and nothing else.
     let name = rustls::pki_types::ServerName::try_from("molf").expect("a valid DNS name");
-    let connection = rustls::ClientConnection::new(config, name).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
+    let connection =
+        rustls::ClientConnection::new(config, name).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let mut stream = ClientStream::new(connection, socket);
     stream.complete_handshake().map_err(|e| ProtocolError::Handshake(format!("tls: {e}")))?;
     let framed = handshake(stream, encoding)?;

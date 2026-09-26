@@ -390,7 +390,9 @@ impl WindowView {
             this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs().daemon_file(), id, cx))
         }))
         .on_action(cx.listener(|_, _: &daemon_actions::PairPhone, window, cx| super::pairing::open_pairing(window, cx)))
-        .on_action(cx.listener(|_, _: &daemon_actions::PairedDevices, window, cx| super::pairing::open_devices(window, cx)))
+        .on_action(
+            cx.listener(|_, _: &daemon_actions::PairedDevices, window, cx| super::pairing::open_devices(window, cx)),
+        )
         .on_action(cx.listener(|this, _: &ws_actions::Quit, _, cx| this.act(cx, |shell, _, cx| shell.quit(cx))))
         .on_action(cx.listener(|this, _: &ws_actions::QuitAndStopSessions, _, cx| {
             this.act(cx, |shell, _, cx| shell.quit_and_stop(cx))

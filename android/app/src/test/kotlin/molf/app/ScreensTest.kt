@@ -26,6 +26,7 @@ import molf.app.ui.TerminalScreen
 import molf.core.CursorSnapshot
 import molf.core.RowSnapshot
 import molf.core.ScreenSnapshot
+import molf.core.ScrollPosition
 import molf.core.SpanSnapshot
 import molf.core.AgentDot
 import molf.core.AgentRow
@@ -178,6 +179,8 @@ class ScreensTest {
             row(plain("  3. No, tell me what to do instead")),
             row(),
         ),
+        firstRow = 86u,
+        position = ScrollPosition(86u, 0f),
         cursor = CursorSnapshot(0u, 13u, 0u, false),
         fg = 0xD5D2C8u,
         bg = 0x0B0E14u,
@@ -192,7 +195,8 @@ class ScreensTest {
         override fun text(text: String) {}
         override fun key(key: String, mods: Int, text: String?) {}
         override fun paste(text: String) {}
-        override fun scroll(rows: Int, col: Int, row: Int) {}
+        override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? = null
+        override fun settle(): ScrollPosition? = null
     }
 
     @Test

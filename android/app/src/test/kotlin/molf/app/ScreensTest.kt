@@ -16,13 +16,19 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
-import molf.app.ui.HostsScreen
+import molf.app.ui.HomeScreen
 import molf.app.ui.MolfTheme
 import molf.app.ui.PairScreen
-import molf.app.ui.SessionActionsSheet
-import molf.app.ui.SessionsScreen
+import molf.app.ui.SessionMenu
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import org.junit.Assert.assertTrue
 import molf.app.ui.DefaultExtraKeys
 import molf.app.ui.TerminalActions
 import molf.app.ui.TerminalScreen
@@ -30,6 +36,7 @@ import molf.core.CursorSnapshot
 import molf.core.RowSnapshot
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
+import molf.core.SelectionSnapshot
 import molf.core.SpanSnapshot
 import molf.core.AgentDot
 import molf.core.AgentRow
@@ -52,6 +59,10 @@ class ScreensTest {
     @get:Rule
     val compose = createComposeRule()
 
+    init {
+        molf.app.ui.TerminalView.magnifying = false
+    }
+
     private val workstation = HostInfo(
         id = "ab".repeat(32),
         name = "workstation",
@@ -60,42 +71,141 @@ class ScreensTest {
         sessions = 5u,
         waiting = 1u,
     )
-    private val laptop = HostInfo(
+    private val mac = HostInfo(
         id = "cd".repeat(32),
-        name = "laptop",
+        name = "mac",
         addrs = listOf("100.88.14.2:7337"),
         state = HostState.OFFLINE,
         sessions = 0u,
         waiting = 0u,
     )
 
-    @Test
-    fun hosts() {
-        compose.setContent { MolfTheme { HostsScreen(hosts = listOf(workstation, laptop), onOpen = {}, onPair = {}, onForget = {}) } }
-        compose.onNodeWithText("workstation").assertIsDisplayed()
-        compose.onNodeWithText("100.88.14.2 · unreachable, retrying").assertIsDisplayed()
-        compose.onRoot().captureRoboImage("screenshots/hosts.png")
-    }
+    private val laptop2 = HostInfo(
+        id = "ef".repeat(32),
+        name = "laptop",
+        addrs = listOf("100.88.14.2:7337"),
+        state = HostState.CONNECTED,
+        sessions = 3u,
+        waiting = 1u,
+    )
+    private val homeRows = listOf(
+        SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", pinned = true, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false)),
+        SessionRow(2u, 1u, "nixos", "/home/me/nixos", pinned = false, running = true, agent = AgentRow("claude", AgentDot.WORKING, seen = false)),
+        SessionRow(3u, 1u, "review voice plan", "/home/me/projects/molf", pinned = false, running = true, agent = AgentRow("codex", AgentDot.DONE, seen = false)),
+        SessionRow(4u, 1u, "build", "/home/me/projects/molf", pinned = false, running = true, agent = null),
+        SessionRow(5u, 1u, "~", "/home/me", pinned = false, running = true, agent = null),
+    )
+    private val noMenu = SessionMenu(onRename = {}, onPin = { _, _ -> }, onResetName = {}, onStop = {})
 
-    @Test
-    fun hostsEmpty() {
-        compose.setContent { MolfTheme { HostsScreen(hosts = emptyList(), onOpen = {}, onPair = {}, onForget = {}) } }
-        compose.onNodeWithTag("pair").assertIsDisplayed()
-        compose.onRoot().captureRoboImage("screenshots/hosts-empty.png")
-    }
-
-    @Test
-    fun sessions() {
-        val rows = listOf(
-            SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", pinned = true, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false)),
-            SessionRow(2u, 1u, "nixos", "/home/me/nixos", pinned = false, running = true, agent = AgentRow("claude", AgentDot.WORKING, seen = false)),
-            SessionRow(3u, 1u, "review voice plan", "/home/me/projects/molf", pinned = false, running = true, agent = AgentRow("codex", AgentDot.DONE, seen = false)),
-            SessionRow(4u, 1u, "build", "/home/me/projects/molf", pinned = false, running = true, agent = null),
-            SessionRow(5u, 1u, "~", "/home/me", pinned = false, running = true, agent = null),
+    @Composable
+    private fun Home(
+        hosts: List<HostInfo> = listOf(workstation),
+        current: HostInfo? = hosts.firstOrNull(),
+        sessions: List<SessionRow> = homeRows,
+        onChoose: (String) -> Unit = {},
+        onOpen: (SessionRow) -> Unit = {},
+        menu: SessionMenu = noMenu,
+        onReorder: (SessionRow, Int, Boolean) -> Unit = { _, _, _ -> },
+        computers: Boolean = false,
+    ) = MolfTheme {
+        HomeScreen(
+            hosts = hosts, current = current, sessions = sessions, onChoose = onChoose, onPair = {}, onLink = {}, onForget = {},
+            onNew = {}, onOpen = onOpen, menu = menu, onReorder = onReorder, computers = computers,
         )
-        compose.setContent { MolfTheme { SessionsScreen(host = workstation, sessions = rows, onBack = {}, onOpen = {}, onNew = {}, onActions = {}) } }
-        compose.onNodeWithText("fix the tests").assertIsDisplayed()
-        compose.onRoot().captureRoboImage("screenshots/sessions.png")
+    }
+
+    /// Nothing paired: what the phone is for and how to pair, the camera
+    /// only behind a button (D149).
+    @Test
+    fun connect() {
+        compose.setContent { Home(hosts = emptyList()) }
+        compose.onNodeWithText("Connect your computer").assertIsDisplayed()
+        compose.onNodeWithTag("scan").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/connect.png")
+    }
+
+    /// One computer: its name and address in the bar, its sessions; the
+    /// bar holds the switch and "+", no ⋮ (D150).
+    @Test
+    fun home() {
+        compose.setContent { Home() }
+        compose.onNodeWithText("workstation").assertIsDisplayed()
+        compose.onNodeWithText("192.168.1.20").assertIsDisplayed()
+        compose.onNodeWithTag("switch-computer").assertIsDisplayed()
+        compose.onAllNodesWithTag("more").assertCountEquals(0)
+        compose.onRoot().captureRoboImage("screenshots/home.png")
+    }
+
+    @Test
+    fun homeOffline() {
+        val offline = workstation.copy(state = HostState.OFFLINE)
+        compose.setContent { Home(hosts = listOf(offline)) }
+        compose.onNodeWithText("Unreachable, retrying").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/home-offline.png")
+    }
+
+    /// Several: the name drops the list, and another computer's agent
+    /// waiting is the line under it, in words.
+    @Test
+    fun homeSeveral() {
+        compose.setContent { Home(hosts = listOf(workstation, laptop2, mac)) }
+        compose.onNodeWithText("laptop is waiting for you").assertIsDisplayed()
+        compose.onNodeWithTag("switch-computer").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/home-several.png")
+    }
+
+    /// The list of computers: the current one on top, the others with
+    /// their state in words, Pair last; a pick switches.
+    @Test
+    fun homeComputers() {
+        val chosen = mutableListOf<String>()
+        compose.setContent { Home(hosts = listOf(workstation, laptop2, mac), onChoose = { chosen += it }, computers = true) }
+        compose.onNodeWithTag("current-computer").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for you · 3 sessions").assertIsDisplayed()
+        compose.onNodeWithText("Unreachable, retrying").assertIsDisplayed()
+        captureScreenRoboImage("screenshots/home-computers.png")
+        compose.onNodeWithText("Waiting for you · 3 sessions").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(laptop2.id), chosen)
+        compose.onAllNodesWithTag("computers").assertCountEquals(0)
+    }
+
+    /// With one computer the name opens the list too: the computer and
+    /// Pair a computer.
+    @Test
+    fun homeSwitchOpensTheComputersWithOne() {
+        compose.setContent { Home() }
+        compose.onAllNodesWithTag("computers").assertCountEquals(0)
+        compose.onNodeWithTag("switch-computer").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("current-computer").assertIsDisplayed()
+        compose.onNodeWithTag("sheet-pair").assertIsDisplayed()
+        compose.onAllNodesWithTag("host").assertCountEquals(0)
+        captureScreenRoboImage("screenshots/home-computers-one.png")
+    }
+
+    /// Forget waits behind the current one's ⋮, and asks.
+    @Test
+    fun homeForgetAsks() {
+        val forgotten = mutableListOf<String>()
+        compose.setContent {
+            MolfTheme {
+                HomeScreen(
+                    hosts = listOf(workstation, laptop2), current = workstation, sessions = homeRows, onChoose = {}, onPair = {}, onLink = {},
+                    onForget = { forgotten += it }, onNew = {}, onOpen = {}, menu = noMenu, onReorder = { _, _, _ -> }, computers = true,
+                )
+            }
+        }
+        compose.onNodeWithTag("computer-more").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("forget").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Forget workstation?").assertIsDisplayed()
+        captureScreenRoboImage("screenshots/home-forget.png")
+        assertEquals(emptyList<String>(), forgotten)
+        compose.onNodeWithTag("forget-ok").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(workstation.id), forgotten)
     }
 
     private val reorderRows = listOf(
@@ -105,94 +215,135 @@ class ScreensTest {
         SessionRow(4u, 1u, "build", "/home/me/projects/molf", pinned = false, running = true, agent = null),
     )
 
-    /// Out of the reorder mode a press means one thing: a tap opens, a long
-    /// press shows the actions, and a long press that moves drags nothing
-    /// (D145).
+    /// A tap opens; ⋮ drops the session's menu, the same four items
+    /// everywhere (D149).
     @Test
-    fun sessionsRowGestures() {
+    fun homeRowTapAndMenu() {
         val opened = mutableListOf<String>()
-        val actions = mutableListOf<String>()
+        val renamed = mutableListOf<String>()
+        val menu = SessionMenu(onRename = { renamed += it.name }, onPin = { _, _ -> }, onResetName = {}, onStop = {})
+        compose.setContent { Home(sessions = reorderRows, onOpen = { opened += it.name }, menu = menu) }
+        compose.onNodeWithText("nixos").performClick()
+        assertEquals(listOf("nixos"), opened)
+        compose.onAllNodesWithTag("session-more")[3].performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("action-stop").assertIsDisplayed()
+        compose.onNodeWithText("Pin").assertIsDisplayed()
+        captureScreenRoboImage("screenshots/session-menu.png")
+        compose.onNodeWithTag("action-rename").performClick()
+        assertEquals(listOf("build"), renamed)
+        assertEquals(listOf("nixos"), opened)
+    }
+
+    /// Held, a row lifts and follows the finger: "build" up past two rows
+    /// lands second and loose; released, it opens nothing. A long press
+    /// without a move sends nothing.
+    @Test
+    fun homeRowHeldMoves() {
+        val opened = mutableListOf<String>()
         val moves = mutableListOf<Triple<String, Int, Boolean>>()
         compose.setContent {
-            MolfTheme {
-                SessionsScreen(
-                    host = workstation, sessions = reorderRows, onBack = {}, onNew = {},
-                    onOpen = { opened += it.name },
-                    onActions = { actions += it.name },
-                    onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) },
-                )
-            }
+            Home(sessions = reorderRows, onOpen = { opened += it.name }, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) })
         }
-        compose.onNodeWithText("nixos").performTouchInput { click() }
         compose.onNodeWithText("review voice plan").performTouchInput { longClick() }
+        compose.waitForIdle()
+        assertEquals(emptyList<Triple<String, Int, Boolean>>(), moves)
         val rowHeight = compose.onAllNodesWithTag("session")[0].fetchSemanticsNode().size.height
         compose.onNodeWithText("build").performTouchInput {
             down(center)
             advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
-            moveBy(Offset(0f, -rowHeight * 2.4f))
-            up()
-        }
-        compose.waitForIdle()
-        assertEquals(listOf("nixos"), opened)
-        assertEquals(listOf("review voice plan", "build"), actions)
-        assertEquals(emptyList<Triple<String, Int, Boolean>>(), moves)
-        compose.onAllNodesWithTag("drag-handle").assertCountEquals(0)
-    }
-
-    /// In the reorder mode a finger on a handle carries the row at once —
-    /// here "build" up past two rows, to second in the list and still loose
-    /// — and rows neither open nor show their actions.
-    @Test
-    fun sessionsReorderMode() {
-        val opened = mutableListOf<String>()
-        val actions = mutableListOf<String>()
-        val moves = mutableListOf<Triple<String, Int, Boolean>>()
-        var mode = true
-        compose.setContent {
-            MolfTheme {
-                SessionsScreen(
-                    host = workstation, sessions = reorderRows, onBack = {}, onNew = {},
-                    onOpen = { opened += it.name },
-                    onActions = { actions += it.name },
-                    reordering = true,
-                    onReorderMode = { mode = it },
-                    onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) },
-                )
-            }
-        }
-        compose.onRoot().captureRoboImage("screenshots/sessions-reorder.png")
-        compose.onNodeWithText("nixos").performTouchInput { click() }
-        compose.onNodeWithText("nixos").performTouchInput { longClick() }
-        val rowHeight = compose.onAllNodesWithTag("session")[0].fetchSemanticsNode().size.height
-        compose.onAllNodesWithTag("drag-handle")[3].performTouchInput {
-            down(center)
             moveBy(Offset(0f, -rowHeight * 0.6f))
             moveBy(Offset(0f, -rowHeight * 0.6f))
+        }
+        compose.onRoot().captureRoboImage("screenshots/session-held.png")
+        compose.onNodeWithText("build").performTouchInput {
             moveBy(Offset(0f, -rowHeight * 0.6f))
             moveBy(Offset(0f, -rowHeight * 0.6f))
             up()
         }
         compose.waitForIdle()
         assertEquals(emptyList<String>(), opened)
-        assertEquals(emptyList<String>(), actions)
         assertEquals(listOf(Triple("build", 1, false)), moves)
-        compose.onNodeWithTag("reorder-done").performClick()
-        assertEquals(false, mode)
     }
 
+    /// Over the Sessions heading a loose row becomes pinned, in place.
     @Test
-    fun sessionActions() {
-        val build = SessionRow(4u, 1u, "build", "/home/me/projects/molf", pinned = false, running = true, agent = null)
-        compose.setContent {
-            MolfTheme {
-                androidx.compose.foundation.layout.Box {
-                    SessionsScreen(host = workstation, sessions = listOf(build), onBack = {}, onOpen = {}, onNew = {}, onActions = {})
-                    SessionActionsSheet(session = build, onDismiss = {}, onRename = {}, onPin = {}, onResetName = {}, onReorder = {}, onStop = {})
-                }
-            }
+    fun homeRowHeldIntoPinned() {
+        val moves = mutableListOf<Triple<String, Int, Boolean>>()
+        compose.setContent { Home(sessions = reorderRows, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
+        val rowHeight = compose.onAllNodesWithTag("session")[0].fetchSemanticsNode().size.height
+        compose.onNodeWithText("nixos").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, -rowHeight * 0.4f))
+            moveBy(Offset(0f, -rowHeight * 0.4f))
+            up()
         }
-        compose.onNodeWithTag("action-stop").assertIsDisplayed()
-        compose.onRoot().captureRoboImage("screenshots/session-actions.png")
+        compose.waitForIdle()
+        assertEquals(listOf(Triple("nixos", 1, true)), moves)
+    }
+
+    /// Every session pinned: there is no Sessions heading to drop on, and
+    /// the last pinned row carried below the rest still comes out loose
+    /// and stays on screen.
+    @Test
+    fun homeRowHeldOutOfPinnedWhenAllArePinned() {
+        val both = listOf(
+            SessionRow(1u, 1u, "alpha", "/home/me", pinned = true, running = true, agent = null),
+            SessionRow(2u, 1u, "beta", "/home/me", pinned = true, running = true, agent = null),
+        )
+        val moves = mutableListOf<Triple<String, Int, Boolean>>()
+        compose.setContent { Home(sessions = both, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
+        val rowHeight = compose.onAllNodesWithTag("session")[0].fetchSemanticsNode().size.height
+        compose.onNodeWithText("beta").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, rowHeight * 0.4f))
+            moveBy(Offset(0f, rowHeight * 0.4f))
+            moveBy(Offset(0f, rowHeight * 0.4f))
+        }
+        compose.onRoot().captureRoboImage("screenshots/session-held-out-of-pinned.png")
+        compose.onNodeWithText("beta").assertIsDisplayed()
+        compose.onNodeWithText("beta").performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf(Triple("beta", 1, false)), moves)
+        compose.onNodeWithText("beta").assertIsDisplayed()
+        compose.onNodeWithText("Sessions").assertIsDisplayed()
+    }
+
+    /// A row held at the bottom edge scrolls the list and takes the slots
+    /// that come into view.
+    @Test
+    fun homeRowHeldAtTheEdgeScrolls() {
+        val many = (1..30).map { SessionRow(it.toULong(), 1u, "row $it", "/home/me", pinned = false, running = true, agent = null) }
+        val moves = mutableListOf<Triple<String, Int, Boolean>>()
+        compose.setContent { Home(sessions = many, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
+        val listBottom = compose.onRoot().fetchSemanticsNode().size.height
+        val start = compose.onNodeWithText("row 1").fetchSemanticsNode().positionInRoot.y
+        compose.onNodeWithText("row 1").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, 10f))
+            moveBy(Offset(0f, (listBottom - start) - center.y - 10f))
+        }
+        compose.mainClock.advanceTimeBy(3000)
+        compose.onNodeWithText("row 1").performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(1, moves.size)
+        assertTrue("landed at ${moves[0].second}", moves[0].second > 14)
+    }
+
+    /// TalkBack moves a row a step at a time; the first loose one up is
+    /// pinned in place.
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    fun homeRowAccessibilityMoves() {
+        val moves = mutableListOf<Triple<String, Int, Boolean>>()
+        compose.setContent { Home(sessions = reorderRows, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
+        compose.onAllNodesWithTag("session")[1].performCustomAccessibilityActionWithLabel("Move up")
+        compose.onAllNodesWithTag("session")[3].performCustomAccessibilityActionWithLabel("Move up")
+        compose.onAllNodesWithTag("session")[0].performCustomAccessibilityActionWithLabel("Move down")
+        assertEquals(listOf(Triple("nixos", 1, true), Triple("build", 2, false), Triple("fix the tests", 0, false)), moves)
     }
 
     private fun row(vararg spans: SpanSnapshot) = RowSnapshot(spans.toList())
@@ -236,12 +387,78 @@ class ScreensTest {
         override fun paste(text: String) {}
         override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? = null
         override fun settle(): ScrollPosition? = null
+        override fun selectWord(col: Float, row: ULong): SelectionSnapshot? = null
+        override fun selectExtend(col: Float, row: ULong): SelectionSnapshot? = null
+        override fun selectHold(end: Boolean): SelectionSnapshot? = null
+        override fun selectClear() {}
+        override fun selection(): SelectionSnapshot? = null
+        override fun copy(done: (String?) -> Unit) = done(null)
+    }
+
+    /// A core that selects what it is told to: the path on row 95 for any
+    /// long press, and remembers what the view asked.
+    private class Selecting : TerminalActions {
+        val asked = mutableListOf<String>()
+        var held: SelectionSnapshot? = null
+        override fun resize(cols: Int, rows: Int) {}
+        override fun text(text: String) {}
+        override fun key(key: String, mods: Int, text: String?) {}
+        override fun extraKey(name: String, mods: Int) {}
+        override fun paste(text: String) {}
+        override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? = null
+        override fun settle(): ScrollPosition? = null
+        override fun selectWord(col: Float, row: ULong): SelectionSnapshot? {
+            asked += "word ${col.toInt()} $row"
+            held = SelectionSnapshot(95u, 7u, 95u, 31u)
+            return held
+        }
+        override fun selectExtend(col: Float, row: ULong): SelectionSnapshot? = held
+        override fun selectHold(end: Boolean): SelectionSnapshot? = held
+        override fun selectClear() {
+            asked += "clear"
+            held = null
+        }
+        override fun selection(): SelectionSnapshot? = held
+        override fun copy(done: (String?) -> Unit) = done(null)
+    }
+
+    /// T5 on the phone: a long press on the path asks the core for the word
+    /// at that cell of that absolute row; the selection is drawn over the
+    /// text, and a tap beside it ends it without the keyboard.
+    @Test
+    fun terminalSelected() {
+        val actions = Selecting()
+        compose.setContent {
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = actions, onBack = {}, textLine = false, onTextLine = {}) }
+        }
+        compose.waitForIdle()
+        val view = compose.onNodeWithTag("terminal")
+        // The cell of `daemon` in row 9 of the picture — absolute row 95.
+        // The view's own measure: `M` wide, 1.05 of the font's spacing high.
+        val paint = android.graphics.Paint().apply {
+            val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.lilex_regular)
+            textSize = 13f * context.resources.displayMetrics.scaledDensity
+        }
+        val cell = paint.measureText("M")
+        val height = kotlin.math.floor(paint.fontSpacing * 1.05f)
+        // The platform's gesture detector times the long press on the main
+        // looper, which the compose clock does not move: held by hand.
+        view.performTouchInput { down(Offset(12.5f * cell, 9.5f * height)) }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        view.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals("word 12 95", actions.asked.firstOrNull())
+        captureScreenRoboImage("screenshots/terminal-selected.png")
+        view.performTouchInput { click(Offset(20f * cell, 2.5f * height)) }
+        compose.waitForIdle()
+        assertEquals(listOf("word 12 95", "clear"), actions.asked)
     }
 
     @Test
     fun terminal() {
         compose.setContent {
-            MolfTheme { TerminalScreen(session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}) }
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}) }
         }
         compose.onNodeWithTag("key-ESC").assertIsDisplayed()
         compose.onNodeWithText("Waiting for you").assertIsDisplayed()
@@ -253,7 +470,7 @@ class ScreensTest {
     fun terminalWithoutVoice() {
         compose.setContent {
             MolfTheme {
-                TerminalScreen(session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}, voice = false)
+                TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}, voice = false)
             }
         }
         compose.onNodeWithTag("text-line-key").assertIsDisplayed()
@@ -264,7 +481,7 @@ class ScreensTest {
     fun terminalDictating() {
         compose.setContent {
             MolfTheme {
-                TerminalScreen(
+                TerminalScreen(menu = noMenu, 
                     session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {},
                     textLine = false, onTextLine = {}, dictation = Dictation("ab".repeat(32), 1u, seconds = 7f, level = 0.6f),
                 )
@@ -276,10 +493,20 @@ class ScreensTest {
 
     @Test
     fun terminalTextLine() {
+        var screen by androidx.compose.runtime.mutableStateOf(terminal)
         compose.setContent {
-            MolfTheme { TerminalScreen(session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = true, onTextLine = {}) }
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = screen, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = true, onTextLine = {}) }
         }
         compose.onNodeWithTag("text-line").assertIsDisplayed()
+        // Opened means typed in: the field has the keyboard, and a new
+        // copy of the screen — an agent sends them without pause — does not
+        // hand it back to the terminal.
+        compose.onNodeWithTag("text-line").assertIsFocused()
+        repeat(3) {
+            screen = screen.copy(generation = screen.generation + 1u)
+            compose.waitForIdle()
+        }
+        compose.onNodeWithTag("text-line").assertIsFocused()
         compose.onRoot().captureRoboImage("screenshots/terminal-text-line.png")
     }
 

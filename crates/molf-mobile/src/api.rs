@@ -388,8 +388,18 @@ impl Core {
         }
     }
 
+    /// Something to tell the person, by its code (D91).
+    pub(crate) fn notify(&self, host: String, code: String) {
+        self.inner.listener.notice(host, code);
+    }
+
+    /// What the person typed or pasted: it goes to the pty and ends a
+    /// selection, as on the desk (T5).
     pub(crate) fn input(&self, host: &str, session: u64, event: InputEvent) {
-        self.with_link(host, |link| link.input(SessionId(session), event));
+        self.with_link(host, |link| {
+            link.select(SessionId(session), |showing| showing.selection = None);
+            link.input(SessionId(session), event);
+        });
     }
 
     /// The phone's identity, made at the first pairing (D126).

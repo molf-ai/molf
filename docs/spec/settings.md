@@ -62,14 +62,18 @@
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true },
   "sessions": { "names_from_prompt": true, "names_from_agent": true },
   "voice": { "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
-             "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } }
+             "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } },
+  "remote": { "enabled": false, "listen": ["tailscale0:7337"] },
+  "mobile": { "extra_keys": [["ESC", "/", { "key": "-", "popup": "|" }, "HOME", "UP", "END", "PGUP"],
+                             ["TAB", "CTRL", "ALT", "LEFT", "DOWN", "RIGHT", "PGDN"]] }
 }
 ```
 
 Форма и числа — допущения; значение каждого ключа описано там, где он
 действует ([terminal.md](terminal.md#настройки-терминала),
 [sessions.md](sessions.md), [windowing.md](windowing.md#окна),
-[voice.md](voice.md#настройки), [tray.md](tray.md#настройки)).
+[voice.md](voice.md#настройки), [tray.md](tray.md#настройки),
+[mobile.md](mobile.md) — `remote` и `mobile`, решено D126).
 
 ## Клавиши
 
@@ -111,6 +115,7 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 | `voice` | `Dictate`, `Cancel` ([voice.md](voice.md)) |
 | `appearance` | `SelectTheme { name }`, `SelectModeSystem`, `SelectModeLight`, `SelectModeDark` |
 | `settings`, `keymap`, `daemon` | `OpenFile` |
+| `daemon` | `PairPhone`, `PairedDevices` ([mobile.md](mobile.md) MB4) |
 
 `SelectMode` — три команды, а не одна со слотом (отхождение X4 архива: в слот
 перевода слово не подставляется).

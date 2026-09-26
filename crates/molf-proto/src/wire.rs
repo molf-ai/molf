@@ -9,7 +9,44 @@
 //! Encoding is negotiated once, in that handshake, and is fixed for the
 //! connection. Both encodings carry the same `serde` types.
 
+use std::{io, os::fd::RawFd, time::Duration};
+
 use serde::{Serialize, de::DeserializeOwned};
+
+/// What a connection runs over: a unix socket for the window, TCP under TLS
+/// for the phone (MB5). The loop on either side needs three things of it
+/// besides bytes — a descriptor to `poll` on, a switch to non-blocking for
+/// draining what is there, and a read timeout for the handshake — and
+/// nothing else, so the same loop serves both.
+pub trait Transport: io::Read + io::Write + Send + 'static {
+    fn raw_fd(&self) -> RawFd;
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()>;
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
+}
+
+impl Transport for std::os::unix::net::UnixStream {
+    fn raw_fd(&self) -> RawFd {
+        std::os::fd::AsRawFd::as_raw_fd(self)
+    }
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        std::os::unix::net::UnixStream::set_nonblocking(self, nonblocking)
+    }
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        std::os::unix::net::UnixStream::set_read_timeout(self, timeout)
+    }
+}
+
+impl Transport for std::net::TcpStream {
+    fn raw_fd(&self) -> RawFd {
+        std::os::fd::AsRawFd::as_raw_fd(self)
+    }
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        std::net::TcpStream::set_nonblocking(self, nonblocking)
+    }
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        std::net::TcpStream::set_read_timeout(self, timeout)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoding {
@@ -190,7 +227,7 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
     }
 }
 
-impl Framed<std::os::unix::net::UnixStream> {
+impl<S: Transport> Framed<S> {
     /// The next message the socket already holds, or `Idle` at once.
     ///
     /// What a connection loop drains with after `poll` said "readable". Not
@@ -204,6 +241,14 @@ impl Framed<std::os::unix::net::UnixStream> {
         let received = self.recv();
         self.socket.get_ref().set_nonblocking(false)?;
         received
+    }
+
+    pub fn raw_fd(&self) -> RawFd {
+        self.socket.get_ref().raw_fd()
+    }
+
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.socket.get_ref().set_read_timeout(timeout)
     }
 }
 

@@ -18,6 +18,55 @@ pub struct DaemonSettings {
     pub terminal: TerminalService,
     pub sessions: Sessions,
     pub voice: Voice,
+    pub remote: Remote,
+    pub mobile: Mobile,
+}
+
+/// The network listener for the phone (MB5, D126). Off by default: there
+/// is no TCP port at all, and the daemon behaves as before.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Remote {
+    pub enabled: bool,
+    /// `<interface>:<port>` or `<ip>:<port>`, each. A wildcard address is
+    /// not an address here: the daemon reports it and does not listen.
+    pub listen: Vec<String>,
+}
+
+/// What the phone shows and the daemon decides (MB6): the extra key rows
+/// above its keyboard. A property of this host, sent to the phone after
+/// `Hello` and on every reread.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Mobile {
+    /// Rows of keys, top to bottom. A key is a name (`"ESC"`, `"/"`) or
+    /// `{ "key": "-", "popup": "|" }`, where `popup` is what a swipe up
+    /// types instead.
+    pub extra_keys: Vec<Vec<ExtraKey>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ExtraKey {
+    Name(String),
+    WithPopup {
+        key: String,
+        #[serde(default)]
+        popup: Option<String>,
+    },
+}
+
+impl ExtraKey {
+    pub fn key(&self) -> &str {
+        match self {
+            ExtraKey::Name(key) | ExtraKey::WithPopup { key, .. } => key,
+        }
+    }
+
+    pub fn popup(&self) -> Option<&str> {
+        match self {
+            ExtraKey::Name(_) => None,
+            ExtraKey::WithPopup { popup, .. } => popup.as_deref(),
+        }
+    }
 }
 
 /// The half of the terminal section that is about running a shell. Fonts and

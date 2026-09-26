@@ -20,6 +20,7 @@ mod names;
 mod process_watch;
 mod pump;
 mod registry;
+mod remote;
 mod seat;
 mod server;
 mod settings;
@@ -36,7 +37,10 @@ use std::sync::{
 use molf_platform::Dirs;
 use molf_proto::{SessionId, SessionInfo};
 
-pub use crate::tray::StartTray;
+pub use crate::{
+    remote::listen::{AddressSource, SystemAddresses},
+    tray::StartTray,
+};
 use crate::{hub::Hub, launch::Launcher, settings::DaemonConfigFile};
 
 /// Runs as the daemon: detach, take the lock, bind, serve, and leave when
@@ -54,7 +58,7 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>) -> std::io::Result<()> {
     };
     let listener = lifecycle::bind(&dirs, &lock)?;
     // After `bind`: the helper's first act is to connect.
-    let (daemon, leaving) = Daemon::assemble(dirs, tray);
+    let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses));
     let hub = daemon.hub.clone();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
     std::thread::Builder::new().name("accept".into()).spawn(move || server::serve(listener, hub))?;
@@ -69,10 +73,16 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>) -> std::io::Result<()> {
 /// (DM7). Leaving closes everything the daemon owns but does not end the
 /// process: the test runner is not the daemon's to end.
 pub fn run_in_process(dirs: Dirs) -> std::io::Result<InProcess> {
+    run_in_process_with(dirs, Box::new(SystemAddresses))
+}
+
+/// As `run_in_process`, with the interfaces' addresses coming from
+/// `addresses` instead of the kernel: a test makes an interface appear.
+pub fn run_in_process_with(dirs: Dirs, addresses: Box<dyn AddressSource>) -> std::io::Result<InProcess> {
     dirs.ensure_runtime()?;
     let _ = std::fs::remove_file(dirs.socket());
     let listener = std::os::unix::net::UnixListener::bind(dirs.socket())?;
-    let (daemon, leaving) = Daemon::assemble(dirs, None);
+    let (daemon, leaving) = Daemon::assemble(dirs, None, addresses);
     let hub = daemon.hub.clone();
     let serving = hub.clone();
     std::thread::spawn(move || server::serve(listener, serving));
@@ -117,6 +127,22 @@ impl InProcess {
     pub fn has_left(&self) -> bool {
         self.left.load(Ordering::Acquire)
     }
+
+    /// The addresses the daemon listens on for phones right now (MB5).
+    pub fn remote_addrs(&self) -> Vec<std::net::SocketAddr> {
+        self.hub.remote().bound()
+    }
+
+    /// The daemon's own certificate fingerprint, once the network is on.
+    pub fn remote_fingerprint(&self) -> Option<String> {
+        self.hub.remote().identity_fingerprint().map(|fp| fp.to_string())
+    }
+
+    /// Asks the network side to look at the interfaces now rather than at
+    /// its next five-second look.
+    pub fn poke_remote(&self) {
+        self.hub.remote().poke();
+    }
 }
 
 /// Everything that lives as long as the daemon, in one place: the hub, the
@@ -131,16 +157,17 @@ struct Daemon {
 impl Daemon {
     /// The daemon's parts, and the channel on which the hub says it is time
     /// to leave.
-    fn assemble(dirs: Dirs, tray: Option<StartTray>) -> (Self, Receiver<()>) {
+    fn assemble(dirs: Dirs, tray: Option<StartTray>, addresses: Box<dyn AddressSource>) -> (Self, Receiver<()>) {
         let config = settings::open(&dirs);
         // The shim and the hook socket before any session: a pty started without
         // them would run an agent nobody hears from (DM15).
         adapters::install(&dirs);
         let launcher = Launcher::install(&dirs);
         let (leave, leaving) = channel();
-        let hub = Hub::new(dirs, config.config(), launcher, tray::Tray::new(tray), leave);
+        let hub = Hub::new(dirs, config.config(), launcher, tray::Tray::new(tray), leave, addresses);
         config.attach(&hub);
         let hooks = adapters::listen(&hub);
+        hub.remote().start();
 
         let pumping = hub.clone();
         std::thread::Builder::new().name("pump".into()).spawn(move || pump::run(pumping)).expect("pump thread");
@@ -160,6 +187,7 @@ impl Daemon {
     /// what is still to be written, to disk and to the clients.
     fn close(self) {
         let _ = std::fs::remove_file(self.hub.dirs.socket());
+        self.hub.remote().stop();
         if let Some(hooks) = self.hooks {
             hooks.shutdown();
         }

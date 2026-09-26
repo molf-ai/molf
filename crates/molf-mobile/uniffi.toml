@@ -1,0 +1,5 @@
+# How the Kotlin side of the core is named. The generated package is the
+# app's own, not UniFFI's default, so the Kotlin sources read as one project.
+[bindings.kotlin]
+package_name = "molf.core"
+cdylib_name = "molf_mobile"

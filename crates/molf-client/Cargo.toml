@@ -9,6 +9,10 @@ publish.workspace = true
 # window, the command line and the tests all talk through this.
 [dependencies]
 molf-proto.workspace = true
+# The phone's channel (MB5): the stream and the configuration of the TLS
+# side; the daemon is found by address instead of by socket.
+molf-tls.workspace = true
+rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 # Only for `wake`: the connection thread sleeps on its socket and a pipe.
 molf-platform.workspace = true
 tungstenite.workspace = true

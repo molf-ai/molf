@@ -11,13 +11,14 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::Sender,
     },
 };
 
 use molf_platform::{persist::Writer, wake::Waker};
 use molf_proto::{CallError, CallResult, DaemonProblem, Reply, ServerMessage, SessionId, SessionInfo, Update};
+use molf_tls::Fingerprint;
 
 use crate::{
     entry::Entry,
@@ -29,6 +30,9 @@ use crate::{
 struct QueueCounts {
     pending: AtomicU64,
     high_water: AtomicU64,
+    /// Somebody wants this connection ended: a revoked phone, the network
+    /// switched off (MB4, MB5). Its thread sees the flag on its next wake.
+    closing: AtomicBool,
 }
 
 /// What anybody queues for one connection: replies, the list, agents. Its
@@ -76,6 +80,16 @@ impl Outbox {
     pub fn waker(&self) -> Arc<Waker> {
         self.waker.clone()
     }
+
+    /// Asks the connection's thread to end the connection.
+    pub fn close(&self) {
+        self.counts.closing.store(true, Ordering::Release);
+        self.waker.wake();
+    }
+
+    pub fn is_closing(&self) -> bool {
+        self.counts.closing.load(Ordering::Acquire)
+    }
 }
 
 struct Client {
@@ -84,6 +98,9 @@ struct Client {
     subscribed: bool,
     /// Said so in its hello: it looks, and does not keep the daemon (TR3).
     watcher: bool,
+    /// Came over the network with this certificate (MB5); `None` is the
+    /// unix socket.
+    remote: Option<Fingerprint>,
 }
 
 /// What became of a session taken out of the registry.
@@ -114,6 +131,9 @@ pub struct Registry {
     load_problem: Option<DaemonProblem>,
     /// Why the last write of the state file failed, until one succeeds.
     write_problem: Option<DaemonProblem>,
+    /// What the network side reports: an entry of `remote.listen` not
+    /// listened on, an unreadable key (MB5).
+    remote_problems: Vec<DaemonProblem>,
 }
 
 impl Registry {
@@ -125,14 +145,43 @@ impl Registry {
 
     /// `None` once the daemon is leaving: a client served now would be
     /// talking to a daemon about to exit without telling it.
-    pub fn add_client(&mut self, outbox: Outbox) -> Option<u64> {
+    pub fn add_client(&mut self, outbox: Outbox, remote: Option<Fingerprint>) -> Option<u64> {
         if self.shutting_down {
             return None;
         }
         let id = self.next_client;
         self.next_client += 1;
-        self.clients.insert(id, Client { outbox, subscribed: false, watcher: false });
+        self.clients.insert(id, Client { outbox, subscribed: false, watcher: false, remote });
         Some(id)
+    }
+
+    /// The certificate a client came with, if it came over the network.
+    pub fn remote_of(&self, client: u64) -> Option<Fingerprint> {
+        self.clients.get(&client).and_then(|c| c.remote)
+    }
+
+    /// A paired guest is a device from now on: what `close_remote_clients`
+    /// matches by.
+    pub fn set_remote(&mut self, client: u64, fingerprint: Fingerprint) {
+        if let Some(slot) = self.clients.get_mut(&client) {
+            slot.remote = Some(fingerprint);
+        }
+    }
+
+    /// Ends the connections of the network clients `matches` picks.
+    pub fn close_remote_clients(&self, matches: impl Fn(Fingerprint) -> bool) {
+        for client in self.clients.values() {
+            if client.remote.is_some_and(&matches) {
+                client.outbox.close();
+            }
+        }
+    }
+
+    /// To every network client (MB6).
+    pub fn tell_remote_clients(&self, update: Update) {
+        for client in self.clients.values().filter(|c| c.remote.is_some()) {
+            client.outbox.update(update.clone());
+        }
     }
 
     pub fn remove_client(&mut self, client: u64) {
@@ -301,7 +350,16 @@ impl Registry {
     // ------------------------------------------------------------ problems
 
     pub fn problems(&self) -> Vec<DaemonProblem> {
-        self.load_problem.iter().chain(&self.write_problem).cloned().collect()
+        self.load_problem.iter().chain(&self.write_problem).chain(&self.remote_problems).cloned().collect()
+    }
+
+    /// Returns whether it changed.
+    pub fn set_remote_problems(&mut self, problems: Vec<DaemonProblem>) -> bool {
+        if self.remote_problems == problems {
+            return false;
+        }
+        self.remote_problems = problems;
+        true
     }
 
     /// Returns whether it changed.

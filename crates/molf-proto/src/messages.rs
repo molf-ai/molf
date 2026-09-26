@@ -19,6 +19,7 @@ use crate::{
     error::CallError,
     input::Input,
     path::WirePath,
+    remote::{DeviceInfo, ExtraKey, PairingClosedReason},
     screen::ScreenDelta,
     session::{SessionId, SessionInfo, SessionMeta},
 };
@@ -195,6 +196,25 @@ pub enum Call {
     },
     /// Stops the daemon and every session in it (DM5).
     Shutdown,
+    // ---- the phone (plan/mobile.md, MB4)
+    /// Opens the pairing window for five minutes: the answer is the link
+    /// the QR shows. A second one replaces the first, whose secret is then
+    /// dead. Local clients only; refused with `remote_disabled` while the
+    /// network is off in daemon.json.
+    OpenPairing,
+    /// The one call an unknown certificate may make, and only while the
+    /// window is open: the secret from the QR and the phone's own name.
+    /// Right, the certificate is written down as a device; wrong, the
+    /// window closes and so does the connection.
+    Pair {
+        secret: String,
+        name: String,
+    },
+    ListDevices,
+    /// Forgets the device and ends its live connections at once.
+    RevokeDevice {
+        fingerprint: String,
+    },
     // ---- speech
     /// Audio into text by the daemon's speech service (V6): a WAV — 16 kHz,
     /// mono, 16-bit — and the answer is `Text`. The daemon holds the
@@ -317,6 +337,18 @@ pub enum CallResult {
     Text {
         text: String,
     },
+    /// The answer to `OpenPairing`: the link as the QR carries it, and its
+    /// parts for a dialog that shows them apart (MB4).
+    PairingOpened {
+        link: String,
+        addrs: Vec<String>,
+        fingerprint: String,
+        name: String,
+        expires_in_secs: u64,
+    },
+    Devices {
+        devices: Vec<DeviceInfo>,
+    },
     Error(CallError),
 }
 
@@ -376,6 +408,20 @@ pub enum Update {
     Problems {
         problems: Vec<DaemonProblem>,
     },
+    /// To every subscribed local client: a phone was just paired, for the
+    /// window's notification (MB4).
+    DevicePaired {
+        device: DeviceInfo,
+    },
+    /// To whoever opened the pairing window: it is closed, and why.
+    PairingClosed {
+        reason: PairingClosedReason,
+    },
+    /// To remote clients only, right after `Hello` and whenever
+    /// daemon.json is reread: the phone's extra key rows (MB6).
+    MobileSettings {
+        extra_keys: Vec<Vec<ExtraKey>>,
+    },
 }
 
 /// A code and its data; the words are the window's (L5). `detail` is what
@@ -393,4 +439,13 @@ pub enum DaemonProblem {
     /// The last write of the state file failed; the file still holds what
     /// was written before it. Gone once a later write succeeds.
     StateNotWritten { path: WirePath, detail: String },
+    /// An entry of `remote.listen` in daemon.json is not listened on: a
+    /// wildcard, a spelling that is neither `<interface>:<port>` nor
+    /// `<ip>:<port>`, or a port that is taken (MB5). The other entries
+    /// are served.
+    RemoteListen { listen: String, detail: String },
+    /// The daemon's own key or certificate under `remote/` cannot be read.
+    /// It is not replaced — a new key would unpair every phone at once —
+    /// and nothing is listened on until it is readable again.
+    RemoteIdentity { path: WirePath, detail: String },
 }

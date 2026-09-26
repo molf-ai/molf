@@ -16,6 +16,11 @@ molf-agents.workspace = true
 # The speech request behind `Transcribe` (D101): the provider and its key are
 # the daemon's, so any client dictates through one configuration.
 molf-voice.workspace = true
+# The phone's channel (MB5): TLS on the named interfaces, and the addresses
+# of those interfaces from the kernel.
+molf-tls.workspace = true
+rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
+nix = { version = "0.29", features = ["net"] }
 serde.workspace = true
 tungstenite.workspace = true
 libc.workspace = true

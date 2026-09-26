@@ -5,13 +5,18 @@
 
 use std::{
     io,
+    net::{SocketAddr, TcpStream},
     os::unix::net::UnixStream,
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-use molf_proto::{ClientHello, ClientMessage, Encoding, Framed, ProtocolError, ServerHello, ServerMessage};
+use molf_proto::{ClientHello, ClientMessage, Encoding, Framed, ProtocolError, ServerHello, ServerMessage, Transport};
+use molf_tls::ClientStream;
 
 /// How long between looks at the socket while a daemon is starting. Measured
 /// in the spike: 21 ms from "no daemon" to "connected".
@@ -49,7 +54,44 @@ fn connect_with(
     watcher: bool,
 ) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
     let stream = UnixStream::connect(socket)?;
-    let mut framed = handshake(stream, encoding)?;
+    hello(handshake(stream, encoding)?, client, watcher)
+}
+
+/// The phone's way in (MB5): TCP to one of the daemon's addresses, TLS with
+/// the phone's own certificate and the daemon's fingerprint pinned in
+/// `config`, and the same WebSocket handshake as over the unix socket. A
+/// daemon whose certificate is not the pinned one fails inside the TLS
+/// handshake, before a byte of the protocol is exchanged. `timeout` bounds
+/// the connect and the handshakes together: a phone must not hang on an
+/// address that is silently gone.
+pub fn connect_tls(
+    addr: SocketAddr,
+    config: Arc<rustls::ClientConfig>,
+    encoding: Encoding,
+    client: &str,
+    timeout: Duration,
+) -> Result<(Framed<ClientStream>, ServerHello), ProtocolError> {
+    let socket = TcpStream::connect_timeout(&addr, timeout)?;
+    socket.set_read_timeout(Some(timeout))?;
+    socket.set_write_timeout(Some(timeout))?;
+    socket.set_nodelay(true)?;
+    // Any name: the verifier looks at the fingerprint and nothing else.
+    let name = rustls::pki_types::ServerName::try_from("molf").expect("a valid DNS name");
+    let connection = rustls::ClientConnection::new(config, name).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
+    let mut stream = ClientStream::new(connection, socket);
+    stream.complete_handshake().map_err(|e| ProtocolError::Handshake(format!("tls: {e}")))?;
+    let framed = handshake(stream, encoding)?;
+    let (mut framed, hello) = hello(framed, client, false)?;
+    framed.set_read_timeout(None)?;
+    framed.get_mut().socket().set_write_timeout(None)?;
+    Ok((framed, hello))
+}
+
+fn hello<S: Transport>(
+    mut framed: Framed<S>,
+    client: &str,
+    watcher: bool,
+) -> Result<(Framed<S>, ServerHello), ProtocolError> {
     framed.send(&ClientMessage::Hello(ClientHello { client: client.to_string(), watcher }))?;
     match framed.recv_message::<ServerMessage>()? {
         ServerMessage::Hello(hello) => Ok((framed, hello)),
@@ -103,7 +145,7 @@ pub fn connect_or_start(
 /// The WebSocket handshake, carrying our version and encoding in the
 /// subprotocol. A daemon that cannot read this refuses here, before either
 /// side has sent a message it might half-understand (PR2).
-fn handshake(stream: UnixStream, encoding: Encoding) -> Result<Framed<UnixStream>, ProtocolError> {
+fn handshake<S: Transport>(stream: S, encoding: Encoding) -> Result<Framed<S>, ProtocolError> {
     let request = tungstenite::http::Request::builder()
         // A unix socket has no host; the header is required all the same.
         .uri("ws://molf/")

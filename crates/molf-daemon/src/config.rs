@@ -20,4 +20,8 @@ pub struct Config {
     /// The speech service behind `Transcribe` (D101). Read when a request
     /// is made, so a key added to daemon.json works from the next one.
     pub voice: molf_settings::daemon::Voice,
+    /// The network listener for the phone (MB5).
+    pub remote: molf_settings::daemon::Remote,
+    /// The phone's extra key rows (MB6), in the protocol's shape.
+    pub extra_keys: Vec<Vec<molf_proto::ExtraKey>>,
 }

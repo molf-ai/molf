@@ -86,6 +86,17 @@ fn to_config(settings: &DaemonSettings) -> Config {
         idle_exit: Duration::from_secs(settings.idle_exit_seconds),
         tray: settings.tray,
         voice: settings.voice.clone(),
+        remote: settings.remote.clone(),
+        extra_keys: settings
+            .mobile
+            .extra_keys
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|key| molf_proto::ExtraKey { key: key.key().to_string(), popup: key.popup().map(str::to_string) })
+                    .collect()
+            })
+            .collect(),
     }
 }
 

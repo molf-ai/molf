@@ -38,6 +38,7 @@ use crate::{
     launch::Launcher,
     names,
     registry::{Outbox, Persist, Registry, Removed},
+    remote::{Remote, listen::AddressSource},
     seat::{Open, Pending},
     signal::Signal,
     state::DaemonState,
@@ -82,10 +83,19 @@ pub struct Hub {
     /// Tells whoever owns the daemon that it is time to go.
     leaving: Sender<()>,
     tray: Arc<Tray>,
+    /// The network side (MB5): listeners, devices, pairing.
+    remote: Arc<Remote>,
 }
 
 impl Hub {
-    pub fn new(dirs: Dirs, config: Config, launcher: Launcher, tray: Arc<Tray>, leaving: Sender<()>) -> Arc<Self> {
+    pub fn new(
+        dirs: Dirs,
+        config: Config,
+        launcher: Launcher,
+        tray: Arc<Tray>,
+        leaving: Sender<()>,
+        addresses: Box<dyn AddressSource>,
+    ) -> Arc<Self> {
         let path = dirs.daemon_state_file();
         let clock = Clock::start();
         let mut restored = None;
@@ -121,7 +131,9 @@ impl Hub {
                 }
             };
             restored = saved;
+            let remote = Arc::new(Remote::new(hub.clone(), &dirs, addresses));
             Self {
+                remote,
                 run: new_run_id(),
                 started: Instant::now(),
                 clock,
@@ -149,7 +161,55 @@ impl Hub {
 
     pub fn set_config(&self, config: Config) {
         self.tray.want(config.tray);
-        *self.config.write().unwrap() = config;
+        self.remote.configure(&config.remote);
+        let extra_keys_changed = {
+            let mut current = self.config.write().unwrap();
+            let changed = current.extra_keys != config.extra_keys;
+            *current = config;
+            changed
+        };
+        // The rows are a property of this host, and the phone hears of a
+        // change the moment daemon.json is reread (MB6).
+        if extra_keys_changed {
+            let extra_keys = self.config().extra_keys;
+            self.registry.lock().unwrap().tell_remote_clients(Update::MobileSettings { extra_keys });
+        }
+    }
+
+    pub fn remote(&self) -> &Arc<Remote> {
+        &self.remote
+    }
+
+    /// Runs `job` on the clock's thread after `delay`.
+    pub fn after(&self, delay: Duration, job: impl FnOnce() + Send + 'static) {
+        self.clock.after(delay, job);
+    }
+
+    /// The network side's problems changed: every subscriber hears the
+    /// whole set again (D91).
+    pub fn remote_problems_changed(&self) {
+        let problems = self.remote.problems();
+        let mut registry = self.registry.lock().unwrap();
+        if registry.set_remote_problems(problems) {
+            let problems = registry.problems();
+            registry.broadcast(Update::Problems { problems });
+        }
+    }
+
+    pub fn broadcast(&self, update: Update) {
+        self.registry.lock().unwrap().broadcast(update);
+    }
+
+    pub fn send_to(&self, client: u64, update: Update) {
+        self.registry.lock().unwrap().send_to(client, update);
+    }
+
+    pub fn close_remote_clients(&self, matches: impl Fn(molf_tls::Fingerprint) -> bool) {
+        self.registry.lock().unwrap().close_remote_clients(matches);
+    }
+
+    pub fn set_remote(&self, client: u64, fingerprint: molf_tls::Fingerprint) {
+        self.registry.lock().unwrap().set_remote(client, fingerprint);
     }
 
     fn write_failed(&self, error: Option<String>) {
@@ -169,8 +229,8 @@ impl Hub {
 
     // ------------------------------------------------------------ clients
 
-    pub fn add_client(&self, outbox: Outbox) -> Option<u64> {
-        self.registry.lock().unwrap().add_client(outbox)
+    pub fn add_client(&self, outbox: Outbox, remote: Option<molf_tls::Fingerprint>) -> Option<u64> {
+        self.registry.lock().unwrap().add_client(outbox, remote)
     }
 
     pub fn remove_client(self: &Arc<Self>, client: u64) {
@@ -732,9 +792,11 @@ impl Hub {
     }
 
     /// Whether `client` looks without touching: somebody else holds the
-    /// seat (DM8).
+    /// seat (DM8). A phone never does: it shows the session at its own size,
+    /// and the size follows whoever typed last (MB3).
     pub fn is_observer(&self, client: u64) -> bool {
-        self.registry.lock().unwrap().gui().is_some_and(|gui| gui != client)
+        let registry = self.registry.lock().unwrap();
+        registry.remote_of(client).is_none() && registry.gui().is_some_and(|gui| gui != client)
     }
 
     /// `None` means the answer comes later, when the GUI confirms.
@@ -795,10 +857,15 @@ impl Hub {
 
     /// Leaves when there is nothing to keep alive: no living pty and no
     /// client (DM3). Naturally exited sessions are already gone (DM10).
+    /// Not while the network is on (MB11): a phone may come at any time,
+    /// and there is no window to bring the daemon back for it.
     pub fn consider_idle_exit(self: &Arc<Self>) {
         let hub = Arc::downgrade(self);
         self.clock.after(self.config().idle_exit, move || {
             let Some(hub) = hub.upgrade() else { return };
+            if hub.config().remote.enabled {
+                return;
+            }
             // Checked under the same lock a new client is counted under, so a
             // connection accepted a moment ago is never talking to a corpse.
             let mut registry = hub.registry.lock().unwrap();

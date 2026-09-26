@@ -6,6 +6,13 @@ vt-out*/
 .zig-cache/
 zig-out/
 *.cwasm
+# Gradle и Android Studio у телефона (android/); эталоны скриншотов —
+# android/app/screenshots — коммитятся.
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
 
 # ── Окружение ─────────────────────────────────────────────────────────────
 .direnv/

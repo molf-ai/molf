@@ -22,7 +22,7 @@ pub const WAIT: Duration = Duration::from_secs(10);
 pub struct Daemon {
     pub hub: InProcess,
     pub dirs: Dirs,
-    _temp: tempfile::TempDir,
+    pub _temp: tempfile::TempDir,
 }
 
 /// A unix socket path is capped near 108 bytes, so the runtime directory goes
@@ -65,7 +65,7 @@ pub fn connect_watcher(daemon: &Daemon) -> Peer {
     peer(molf_client::connect_watcher(&daemon.dirs.socket(), Encoding::MessagePack, "test-watcher").expect("connect"))
 }
 
-fn peer((framed, hello): (Framed<std::os::unix::net::UnixStream>, ServerHello)) -> Peer {
+pub fn peer<S: Transport>((framed, hello): (Framed<S>, ServerHello)) -> Peer {
     let (tx, rx) = channel();
     let client = Client::start(
         framed,
@@ -136,6 +136,19 @@ impl Peer {
             session.incarnation,
             InputEvent::Key(KeyInput { key: "enter".into(), mods: 0, text: None, action: KeyAction::Press }),
         );
+    }
+
+    /// Whether the daemon ended the connection, within the wait.
+    pub fn closed(&self) -> bool {
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            match self.events.recv_timeout(Duration::from_millis(50)) {
+                Ok(Event::Closed { .. }) => return true,
+                Ok(Event::Update(update)) => self.seen.lock().unwrap().push(*update),
+                Err(_) => {}
+            }
+        }
+        false
     }
 
     /// The first update the predicate accepts, within the wait. Everything

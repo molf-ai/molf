@@ -18,6 +18,28 @@ cli-daemon-running = { $count ->
 cli-daemon-stopped = The daemon has stopped.
 cli-daemon-no-answer = The daemon is running but did not answer.
 cli-daemon-not-stopped = The daemon did not stop in time.
+cli-daemon-not-started = The daemon could not be started: { $error }
+cli-daemon-gone = The connection to the daemon was lost.
+cli-revoke-alone = --revoke goes with --devices.
+
+## Pairing a phone from the terminal (MB4)
+
+cli-pair-scan = Scan this code with molf on your phone, or open the link there.
+cli-pair-this-computer = This computer: { $name }, fingerprint { $fingerprint }, at { $addrs }.
+cli-pair-waiting = Waiting for the phone. The code works once and expires in { $minutes } minutes; Ctrl+C gives up.
+cli-pair-paired = Paired.
+cli-pair-failed = Pairing failed: the phone sent a wrong secret. Run molf --pair again for a new code.
+cli-pair-expired = The code expired before a phone used it.
+cli-pair-remote-disabled = The network is off. Set "remote": {"{"} "enabled": true {"}"} in { $path } and name the interfaces to listen on.
+cli-pair-no-address = None of the interfaces named in remote.listen has an address right now, so there is nothing to put into the code.
+cli-pair-error = Pairing could not be opened: { $error }
+cli-devices-none = No paired phones.
+cli-device-line = { $name } — { $fingerprint }
+cli-device-dates = paired { $paired }, { $seen }
+cli-device-seen = last seen { $at }
+cli-device-never-seen = not seen since pairing
+cli-device-revoked = Revoked { $name } ({ $fingerprint }).
+cli-device-not-found = No paired phone matches { $fingerprint }.
 
 ## The tray icon (TR4)
 
@@ -40,6 +62,9 @@ daemon-seat-taken = Another molf window is connected to the daemon now. This one
 daemon-state-set-aside = The daemon could not read its saved sessions and started without them. The file was set aside, not deleted. { $detail }
 daemon-state-unreadable = The daemon could not read its saved sessions and left the file where it is; nothing is saved until the daemon starts again. { $detail }
 daemon-state-not-written = The daemon could not save its sessions; the file still holds what was saved before. { $detail }
+daemon-remote-listen = This entry of remote.listen in daemon.json is not listened on. { $detail }
+daemon-remote-identity = The daemon cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
+device-paired = { $name } paired.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
 
 error-failed = That did not work.
@@ -48,6 +73,11 @@ error-no-such-session = That session no longer exists.
 error-refused = That is not possible right now.
 error-refused-busy = Another operation is still running here.
 error-refused-observer = This client can only watch that session.
+error-refused-remote = A phone may not do that.
+error-refused-remote-disabled = The network is off in daemon.json.
+error-refused-pairing-closed = The pairing window is closed.
+error-refused-no-such-device = No such device.
+error-refused-no-address = No interface named in remote.listen has an address.
 error-refused-queue-full = The program is not reading its input. Nothing was sent.
 error-refused-session-running = The session still has a running process.
 error-refused-program-running = A program is running in the session.
@@ -145,6 +175,32 @@ cmd-appearance-select-mode-dark = Appearance: dark
 cmd-settings-open-file = Open settings.json
 cmd-keymap-open-file = Open keymap.json
 cmd-daemon-open-file = Open daemon.json
+cmd-daemon-pair-phone = Pair a phone
+cmd-daemon-paired-devices = Paired devices
+
+## Pairing a phone (MB4)
+
+pair-title = Pair a phone
+pair-opening = Asking the daemon for a code…
+pair-scan = Open molf on your phone and scan this code. It works once.
+pair-reachable = Reachable at
+pair-expires = Expires in { $time }
+pair-copy-link = Copy link
+pair-link-copied = Link copied.
+pair-done = Done
+pair-new-code = New code
+pair-paired = Paired.
+pair-failed = Pairing failed: the phone sent a wrong secret. Ask for a new code and scan it again.
+pair-expired = The code expired before a phone used it.
+pair-remote-disabled = The network is off. Turn on "remote" in daemon.json and name the interfaces to listen on.
+pair-no-address = None of the interfaces named in remote.listen has an address right now.
+devices-title = Paired devices
+devices-none = No phone is paired with this computer.
+devices-paired = paired { $at }
+devices-seen = last seen { $at }
+devices-never-seen = not seen since pairing
+devices-revoke = Revoke
+devices-pair = Pair a phone
 
 sessions-title = Sessions
 sessions-new-terminal = New terminal

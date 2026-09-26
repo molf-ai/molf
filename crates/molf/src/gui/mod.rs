@@ -4,9 +4,10 @@
 mod connection;
 mod control;
 mod folders;
-mod link;
+pub(crate) mod link;
 mod look;
 mod notify;
+mod pairing;
 mod palette;
 mod problems;
 mod sessions;

@@ -19,7 +19,6 @@ pub struct GuiSettings {
     pub terminal: TerminalLook,
     pub sidebar: Sidebar,
     pub agent: Agent,
-    pub voice: Voice,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -105,16 +104,6 @@ pub enum Notify {
     Waiting,
     Done,
     Never,
-}
-
-/// Dictation, the window's half (V3): the microphone is where the person
-/// is. The service that turns the recording into text is the daemon's
-/// (`daemon::Voice`, D101).
-#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
-pub struct Voice {
-    /// The program and its arguments that record the microphone to stdout as
-    /// raw signed 16-bit little-endian mono PCM at 16 kHz until terminated.
-    pub record: Vec<String>,
 }
 
 impl Document for GuiSettings {

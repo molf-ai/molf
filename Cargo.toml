@@ -50,6 +50,11 @@ notify = "8.2"
 futures = "0.3"
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 libc = "0.2"
+# The microphone (V3, D135). From master until 0.19 is released: the PipeWire host's
+# capture fixes (buffer offset, detection without XDG_RUNTIME_DIR) are not
+# released yet. `pipewire` is the host on Linux; ALSA stays as cpal's
+# fallback. macOS is CoreAudio and needs no feature.
+cpal = { git = "https://github.com/RustAudio/cpal", rev = "79275c2313da30e9f8b1ad8168385d091a2c9ada", features = ["pipewire"] }
 # Diagnostics (D102): every crate emits `tracing` events, the binary alone
 # installs the subscriber. No `env-filter`: `Targets` parses the same
 # `crate=level` syntax without the regex stack behind it.

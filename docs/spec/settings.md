@@ -47,8 +47,7 @@
     "bell": "visual", "confirm_multiline_paste": true, "primary_selection": true
   },
   "sidebar": { "side": "left" },
-  "agent": { "notify": "done" },
-  "voice": { "record": ["pw-record", "…"] }
+  "agent": { "notify": "done" }
 }
 ```
 

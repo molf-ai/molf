@@ -252,7 +252,7 @@ fn allowed_remotely(call: &Call) -> bool {
 }
 
 /// What the speech request could not do, as the protocol says it (V6). The
-/// recorder's failures never reach here: the recorder is the window's.
+/// microphone's failures never reach here: the microphone is the window's.
 fn voice_error(error: molf_voice::Error) -> CallError {
     use molf_voice::Error;
     match error {
@@ -260,7 +260,8 @@ fn voice_error(error: molf_voice::Error) -> CallError {
         Error::TooLong => CallError::voice(VoiceFailure::TooLong),
         Error::Transport(message) => CallError::voice(VoiceFailure::Transport { message }),
         Error::Service { status, message } => CallError::voice(VoiceFailure::Refused { status, message }),
-        Error::RecorderStart(message) | Error::RecorderExited(message) => CallError::failed(message),
+        Error::MicrophoneOpen(message) | Error::MicrophoneLost(message) => CallError::failed(message),
+        Error::NoMicrophone | Error::Silence => CallError::failed("the microphone is the window's"),
     }
 }
 

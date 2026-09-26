@@ -25,7 +25,7 @@ molf-daemon.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
 molf-keymap.workspace = true
-molf-voice.workspace = true
+molf-voice = { workspace = true, features = ["microphone"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 # Localisation as decided in D11/D12 (archive): catalogues inside the binary,

@@ -52,6 +52,11 @@
           vulkan-loader fontconfig freetype
         ];
         isLinux = pkgs.stdenv.hostPlatform.isLinux;
+        # The microphone (V3): cpal's PipeWire host links libpipewire and
+        # generates its bindings with bindgen at build time; ALSA is cpal's
+        # fallback host and is always linked on Linux. On macOS the backend
+        # is CoreAudio, in the SDK.
+        audioLibs = lib.optionals isLinux (with pkgs; [ alsa-lib pipewire ]);
         # What both systems build with; the rest of the shell is Linux's:
         # GPUI's libraries, the live layer's display and bus, the phone's SDK.
         # On macOS the compiler and the SDK are Xcode's own, and the tray, the
@@ -132,8 +137,8 @@
           pname = "molf";
           inherit version src;
           strictDeps = true;
-          nativeBuildInputs = [ pkgs.pkg-config ];
-          buildInputs = gpuiLibs;
+          nativeBuildInputs = [ pkgs.pkg-config pkgs.rustPlatform.bindgenHook ];
+          buildInputs = gpuiLibs ++ audioLibs;
           # The window and the hook; `live` and `xtask` are development tools.
           cargoExtraArgs = "--locked -p molf -p molf-hook";
           # The tests need a display and a bus (TS3); the plan's test command
@@ -182,7 +187,7 @@
         };
 
         devShells.default = pkgs.mkShell {
-          packages = tools ++ lib.optionals isLinux (gpuiLibs ++ androidTools ++ [ pkgs.gdb ]);
+          packages = tools ++ lib.optionals isLinux (gpuiLibs ++ audioLibs ++ androidTools ++ [ pkgs.gdb pkgs.rustPlatform.bindgenHook ]);
           env = if isLinux then {
             # The Android build (MB-0). `ANDROID_NDK_HOME` is what cargo-ndk
             # reads; the aapt2 override is the NixOS rule for AGP, whose own
@@ -196,7 +201,7 @@
             # No RUST_BACKTRACE here on purpose (A16): it multiplies the cost
             # of every error on a hot path by sixteen.
             # GPUI dlopens vulkan and wayland; pkg-config cannot help with that.
-            LD_LIBRARY_PATH = lib.makeLibraryPath gpuiLibs;
+            LD_LIBRARY_PATH = lib.makeLibraryPath (gpuiLibs ++ audioLibs);
             MOLF_ATSPI_LIBEXEC = "${pkgs.at-spi2-core}/libexec";
           } else { };
           # macOS: nix's clang would link GPUI against nix's copy of the SDK,

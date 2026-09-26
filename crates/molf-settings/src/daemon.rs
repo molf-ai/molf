@@ -121,8 +121,9 @@ pub struct Sessions {
 }
 
 /// The speech service behind `Transcribe` (V6, D101): the daemon's, so that
-/// every client dictates through one configuration and one key. What
-/// records the microphone is the window's (`gui::Voice`).
+/// every client dictates through one configuration and one key. The
+/// microphone is the window's, and has no knobs yet: the system default
+/// (V3).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Voice {
     pub provider: VoiceProvider,

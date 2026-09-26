@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# Dictation (V1–V5): the recorder process, the WAV it becomes and the request
+# Dictation (V1–V5): the recorder, the WAV it becomes and the request
 # that turns it into text. No GPUI: the window drives it and shows the result,
 # this crate is what runs off the window's thread and is tested without one.
 [dependencies]
@@ -18,6 +18,14 @@ base64 = "0.22"
 # One blocking POST from a thread of its own. Default features: rustls with
 # the webpki roots — the same on every platform, no system TLS to find.
 ureq = "3"
-# SIGTERM to the recorder: `Child::kill` is SIGKILL, and a recorder that gets
-# no chance to close its stream may leave the device claimed.
-libc.workspace = true
+tracing.workspace = true
+# The microphone (V3, D135): PipeWire on Linux, CoreAudio on macOS.
+cpal = { workspace = true, optional = true }
+# From the device's rate to 16 kHz, once, at the stop (record.rs says why).
+rubato = { version = "5", optional = true }
+
+[features]
+# The recorder opens the microphone and links the audio stack (PipeWire,
+# ALSA, CoreAudio); only the window needs it. The daemon and the phone use
+# the WAV and the request and stay free of it.
+microphone = ["dep:cpal", "dep:rubato"]

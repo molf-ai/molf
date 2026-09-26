@@ -1295,10 +1295,11 @@ fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
 /// scheduler cannot follow (TS2); the live layer does that end to end.
 #[gpui::test]
 fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &mut TestAppContext) {
-    let settings = r#"{ "voice": { "record": ["sh", "-c", "exec sleep 100"] } }"#;
-    launch_with_settings(cx, Daemon::default(), Some(settings));
+    launch(cx, Daemon::default());
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
+            // No microphone here: a recording nobody feeds stays open.
+            shell.voice.open_with(|ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
             let window = shell.model().windows()[0].id;
             shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
         })
@@ -1329,10 +1330,11 @@ fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &
 /// discards while the microphone is open, and so does the pill's cross.
 #[gpui::test]
 fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppContext) {
-    let settings = r#"{ "voice": { "record": ["sh", "-c", "exec sleep 100"] } }"#;
-    launch_with_settings(cx, Daemon::default(), Some(settings));
+    launch(cx, Daemon::default());
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
+            // No microphone here: a recording nobody feeds stays open.
+            shell.voice.open_with(|ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
             let window = shell.model().windows()[0].id;
             shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
         })

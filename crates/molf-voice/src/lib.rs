@@ -2,19 +2,22 @@
 //! from the window itself (V1–V5 in `docs/spec/voice.md`).
 //!
 //! Three parts, each testable on its own, split between the two processes
-//! (D101): the recorder — an external command that writes raw PCM until it
-//! is told to stop (`record`) — and the WAV the recording becomes (`wav`)
-//! are the window's, where the microphone is; the one request to the speech
+//! (D101): the recorder — the default microphone, open until it is told to
+//! stop (`record`, behind the `microphone` feature: it links the audio
+//! stack) — and the WAV the recording becomes (`wav`) are the window's,
+//! where the microphone is; the one request to the speech
 //! service (`gemini`) is the daemon's, which holds the provider and its key
 //! and answers `Transcribe` for any client.
 
 pub mod gemini;
+#[cfg(feature = "microphone")]
 pub mod record;
 pub mod wav;
 
+#[cfg(feature = "microphone")]
 pub use record::Recorder;
 
-/// The sample rate the recorder is asked for and the WAV declares. 16 kHz is
+/// The sample rate the recording is brought to and the WAV declares. 16 kHz is
 /// what speech models are trained on; more is bytes for nothing.
 pub const SAMPLE_RATE: u32 = 16_000;
 
@@ -31,10 +34,15 @@ pub enum Error {
     /// Neither `voice.gemini.api_key` in daemon.json nor `GEMINI_API_KEY` in
     /// the daemon's environment is set.
     NoApiKey,
-    /// The recorder command is empty or could not be started.
-    RecorderStart(String),
-    /// The recorder stopped before it was asked, with what it said.
-    RecorderExited(String),
+    /// The system has no microphone to record from.
+    NoMicrophone,
+    /// The microphone could not be opened, with what the audio stack said.
+    MicrophoneOpen(String),
+    /// The microphone went away before anything was heard.
+    MicrophoneLost(String),
+    /// A recording of nothing but zeros: the microphone is muted, or the
+    /// system does not let this process hear it (macOS asks per app).
+    Silence,
     /// More than `MAX_AUDIO_BYTES`.
     TooLong,
     /// The request could not be sent or the reply could not be read.

@@ -83,6 +83,7 @@
     <string name="notice_input_rejected">The terminal did not take that input.</string>
     <string name="notice_no_such_session">That session is gone.</string>
     <string name="notice_failed">That did not work.</string>
+    <string name="notice_stale">The text moved before it was copied. Select it again.</string>
 
     <!-- Pair -->
     <string name="scan_hint">Scan the code molf shows on your computer</string>

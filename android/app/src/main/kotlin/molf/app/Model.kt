@@ -17,6 +17,7 @@ import molf.core.HostInfo
 import molf.core.Listener
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
+import molf.core.SelectionSnapshot
 import molf.core.SessionRow
 import molf.core.Storage
 
@@ -266,6 +267,41 @@ class CoreBridge(
         override fun settle(): ScrollPosition? {
             val t = shown() ?: return null
             return core.scrollSettle(t.host, t.session)
+        }
+
+        // The selection is the core's; these only take a lock there, so
+        // they answer on the caller's thread, in time for its frame.
+        override fun selectWord(col: Float, row: ULong): SelectionSnapshot? {
+            val t = shown() ?: return null
+            return core.selectWord(t.host, t.session, col, row)
+        }
+
+        override fun selectExtend(col: Float, row: ULong): SelectionSnapshot? {
+            val t = shown() ?: return null
+            return core.selectExtend(t.host, t.session, col, row)
+        }
+
+        override fun selectHold(end: Boolean): SelectionSnapshot? {
+            val t = shown() ?: return null
+            return core.selectHold(t.host, t.session, end)
+        }
+
+        override fun selectClear() {
+            val t = shown() ?: return
+            core.selectClear(t.host, t.session)
+        }
+
+        override fun selection(): SelectionSnapshot? {
+            val t = shown() ?: return null
+            return core.selection(t.host, t.session)
+        }
+
+        // The selection ends here and now; the daemon is asked for its
+        // text and waited for off the interface's thread.
+        override fun copy(done: (String?) -> Unit) {
+            val t = shown() ?: return done(null)
+            val read = core.selectionTake(t.host, t.session) ?: return done(null)
+            scope.launch { done(core.selectionText(t.host, t.session, read)) }
         }
     }
 

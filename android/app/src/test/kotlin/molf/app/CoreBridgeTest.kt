@@ -20,6 +20,8 @@ import molf.core.HostState
 import molf.core.Listener
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
+import molf.core.SelectionRead
+import molf.core.SelectionSnapshot
 import molf.core.SessionRow
 import molf.core.Storage
 import org.junit.After
@@ -574,6 +576,26 @@ private class ScriptedCore : CoreInterface {
         return null
     }
     override fun markSeen(host: String, session: ULong) { calls += "markSeen $host $session" }
+    var selected: SelectionSnapshot? = null
+    override fun selectWord(host: String, session: ULong, col: Float, row: ULong): SelectionSnapshot? {
+        calls += "selectWord $host $session $col,$row"
+        return selected
+    }
+    override fun selectExtend(host: String, session: ULong, col: Float, row: ULong): SelectionSnapshot? {
+        calls += "selectExtend $host $session $col,$row"
+        return selected
+    }
+    override fun selectHold(host: String, session: ULong, end: Boolean): SelectionSnapshot? {
+        calls += "selectHold $host $session $end"
+        return selected
+    }
+    override fun selectClear(host: String, session: ULong) { calls += "selectClear $host $session" }
+    override fun selection(host: String, session: ULong): SelectionSnapshot? = selected
+    override fun selectionTake(host: String, session: ULong): SelectionRead? {
+        calls += "selectionTake $host $session"
+        return null
+    }
+    override fun selectionText(host: String, session: ULong, read: SelectionRead): String? = null
     override fun extraKeys(host: String): List<ExtraKeyRow>? = extraKeys
     override fun voiceEnabled(host: String): Boolean = voice
 }

@@ -802,16 +802,19 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     core.select_hold(host.clone(), id, true);
     let held = core.select_extend(host.clone(), id, 0.6, last_row).expect("grown");
     assert_eq!((held.end_row, held.end_col), (last_row, 0));
-    assert_eq!(core.screen(host.clone(), id).unwrap().selection, Some(held), "the snapshot carries it");
+    assert_eq!(core.selection(host.clone(), id), Some(held));
     assert_eq!(
-        core.selection_text(host.clone(), id).as_deref(),
+        core.selection_text(host.clone(), id, core.selection_take(host.clone(), id).expect("a selection")).as_deref(),
         Some("first-000000000000000000000000000007-last"),
         "the daemon joins the wrapped rows into the line they are"
     );
 
+    assert_eq!(core.selection(host.clone(), id), None, "copying ended it");
+
     // Typing ends a selection, as on the desk.
+    core.select_word(host.clone(), id, 2.3, first_row).expect("a word");
     core.text(host.clone(), id, " ".into());
-    assert_eq!(core.screen(host.clone(), id).unwrap().selection, None);
+    assert_eq!(core.selection(host.clone(), id), None);
     core.key(host.clone(), id, "backspace".into(), 0, None);
 
     // History: the start is chosen while scrolled back, the end after
@@ -843,7 +846,9 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     assert!(core.screen(host.clone(), id).unwrap().first_row > three, "row 3 is not held any more");
     core.select_hold(host.clone(), id, true);
     core.select_extend(host.clone(), id, 1.9, done - 1).expect("grown");
-    let text = core.selection_text(host.clone(), id).expect("read by the daemon");
+    let text = core
+        .selection_text(host.clone(), id, core.selection_take(host.clone(), id).expect("a selection"))
+        .expect("read by the daemon");
     let expected: Vec<String> = (3..=60).map(|n| n.to_string()).collect();
     assert_eq!(text, expected.join("\n"));
 
@@ -853,12 +858,12 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     // does not end a selection by itself.
     let (prompt, _) = find_row(&core, &host, id, "seq-done").map(|(row, _)| (row + 3, 0)).unwrap();
     core.select_word(host.clone(), id, 0.2, prompt).expect("a word");
-    assert!(core.screen(host.clone(), id).unwrap().selection.is_some());
+    assert!(core.selection(host.clone(), id).is_some());
     desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo x".into() });
     assert!(
-        until(|| core.screen(host.clone(), id).is_some_and(|s| s.selection.is_none())),
+        until(|| core.selection(host.clone(), id).is_none()),
         "a rewritten row drops it: row {prompt} {:?}\n{}",
-        core.screen(host.clone(), id).map(|s| (s.first_row, s.scroll_offset, s.selection)),
+        core.selection(host.clone(), id),
         screen_text(&core, &host, id)
     );
 
@@ -869,17 +874,14 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     core.paste(host.clone(), id, "echo more".into());
     core.key(host.clone(), id, "enter".into(), 0, None);
     assert!(until(|| screen_text(&core, &host, id).contains("\nmore")));
-    assert!(core.screen(host.clone(), id).unwrap().selection.is_none(), "typing on the phone ended it");
+    assert!(core.selection(host.clone(), id).is_none(), "typing on the phone ended it");
     core.select_word(host.clone(), id, 0.2, three + 20).expect("a word");
     desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo again\r".into() });
     assert!(until(|| screen_text(&core, &host, id).contains("\nagain")));
-    assert!(core.screen(host.clone(), id).unwrap().selection.is_some(), "output below it leaves it be");
+    assert!(core.selection(host.clone(), id).is_some(), "output below it leaves it be");
     core.paste(host.clone(), id, "clear".into());
     core.key(host.clone(), id, "enter".into(), 0, None);
-    assert!(
-        until(|| core.screen(host.clone(), id).is_some_and(|s| s.selection.is_none())),
-        "a cleared history drops it"
-    );
+    assert!(until(|| core.selection(host.clone(), id).is_none()), "a cleared history drops it");
     assert!(noted.notices.lock().unwrap().is_empty(), "{:?}", noted.notices.lock().unwrap());
 }
 

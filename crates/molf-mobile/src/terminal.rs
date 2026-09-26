@@ -1,6 +1,8 @@
 //! A showing, as Kotlin sees it (MB-3): attaching a session, its copy of
 //! the screen, keys and text into it, and the picture under the finger.
 
+use std::sync::Arc;
+
 use molf_proto::{InputEvent, KeyAction, KeyInput, Pos, SessionId, selection::Side};
 
 use crate::{
@@ -115,20 +117,35 @@ impl Core {
         .map(Into::into)
     }
 
+    /// The selection now. Not part of `screen`: a copy of the screen is
+    /// taken on the core's thread and may reach the view after a long press
+    /// it knew nothing of; the view asks for this as it draws the copy.
+    pub fn selection(&self, host: String, session: u64) -> Option<SelectionSnapshot> {
+        self.with_link_value(&host, |link| link.select(SessionId(session), |_| {}))?.map(Into::into)
+    }
+
     pub fn select_clear(&self, host: String, session: u64) {
         self.with_link(&host, |link| {
             link.select(SessionId(session), |showing| showing.selection = None);
         });
     }
 
-    /// The selection's text for the clipboard, read by the daemon (T6):
-    /// a line the terminal wrapped comes back whole, and rows the phone
-    /// does not hold are there. Blocks for the answer — call it off the
-    /// interface's thread. `None` when there is nothing to copy; the
-    /// reason, if the person should hear it, comes as a `notice`.
-    pub fn selection_text(&self, host: String, session: u64) -> Option<String> {
-        let read = self.with_link_value(&host, |link| link.selected_text(SessionId(session)))?;
-        match read {
+    /// Copy: the selection ends now, and what the daemon needs to read it
+    /// is handed back, to be read by `selection_text` off the interface's
+    /// thread. `None` when nothing is selected.
+    pub fn selection_take(&self, host: String, session: u64) -> Option<Arc<SelectionRead>> {
+        self.with_link_value(&host, |link| link.take_selection(SessionId(session)))?
+            .map(|read| Arc::new(SelectionRead(read)))
+    }
+
+    /// The text of a taken selection, read by the daemon (T6): a line the
+    /// terminal wrapped comes back whole, and rows the phone does not hold
+    /// are there. Blocks for the answer. `None` when there is nothing to
+    /// copy; the reason, if the person should hear it, comes as a
+    /// `notice`.
+    pub fn selection_text(&self, host: String, session: u64, read: Arc<SelectionRead>) -> Option<String> {
+        let result = self.with_link_value(&host, |link| link.read_selection(SessionId(session), read.0.clone()))?;
+        match result {
             Ok(text) => Some(text),
             Err(code) => {
                 self.notify(host, code);
@@ -150,3 +167,8 @@ impl Core {
         Some(rows.iter().map(|row| ExtraKeyRow { keys: row.iter().map(ExtraKeyInfo::from).collect() }).collect())
     }
 }
+
+/// A selection taken for copying (`Core::selection_take`): opaque to
+/// Kotlin, which only hands it back.
+#[derive(uniffi::Object)]
+pub struct SelectionRead(crate::host::SelectionRead);

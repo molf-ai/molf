@@ -122,6 +122,7 @@ private fun Notice(code: String, onShown: () -> Unit) {
     val text = when (code) {
         "no_such_session" -> androidx.compose.ui.res.stringResource(R.string.notice_no_such_session)
         "failed" -> androidx.compose.ui.res.stringResource(R.string.notice_failed)
+        "stale" -> androidx.compose.ui.res.stringResource(R.string.notice_stale)
         "voice_nothing_heard" -> androidx.compose.ui.res.stringResource(R.string.voice_nothing_heard)
         "voice_terminal_gone" -> androidx.compose.ui.res.stringResource(R.string.voice_terminal_gone)
         "voice_no_api_key" -> androidx.compose.ui.res.stringResource(R.string.voice_no_api_key)

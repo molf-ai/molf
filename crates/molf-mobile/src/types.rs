@@ -59,8 +59,6 @@ pub struct ScreenSnapshot {
     pub scroll_len: u64,
     /// The program has a mouse mode on: swipes are the program's (D107).
     pub mouse: bool,
-    /// What the person selected, if anything (T5).
-    pub selection: Option<SelectionSnapshot>,
 }
 
 /// A selection by absolute rows: its first and last cell, inclusive, in
@@ -316,7 +314,6 @@ impl ScreenSnapshot {
             scroll_offset: screen.scrollback.offset,
             scroll_len: screen.scrollback.len,
             mouse: screen.mouse,
-            selection: showing.selection.as_ref().filter(|s| !s.is_empty()).map(|s| s.range().into()),
         }
     }
 }

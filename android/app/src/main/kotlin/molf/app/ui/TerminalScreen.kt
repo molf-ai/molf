@@ -24,14 +24,18 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -47,6 +51,7 @@ import molf.core.KeyRole
 import molf.core.ExtraKeyRow
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
+import molf.core.SelectionSnapshot
 import molf.core.SessionRow
 
 /// What the terminal screen tells the model.
@@ -63,6 +68,14 @@ interface TerminalActions {
     fun scroll(rows: Float, col: Int, row: Int): ScrollPosition?
     /// The finger is off: the picture comes to rest on a whole row.
     fun settle(): ScrollPosition?
+    // The selection (T5): the core holds it, answers where it is now.
+    fun selectWord(col: Float, row: ULong): SelectionSnapshot?
+    fun selectExtend(col: Float, row: ULong): SelectionSnapshot?
+    fun selectHold(end: Boolean): SelectionSnapshot?
+    fun selectClear()
+    fun selection(): SelectionSnapshot?
+    /// The selected text, read off the interface's thread, to `done`.
+    fun copy(done: (String?) -> Unit)
 }
 
 /// The rows as Termux has them, until the daemon sends its own (MB6).
@@ -109,6 +122,16 @@ fun TerminalScreen(
     var line by remember { mutableStateOf("") }
     val ctrl = sticky.value and 2 != 0
     val alt = sticky.value and 4 != 0
+    var terminal by remember { mutableStateOf<TerminalView?>(null) }
+    // The keyboard's target is the terminal unless the text line is open.
+    // Taken once when that changes, never on a frame: a frame comes with
+    // every screen, and a running agent sends them without pause, so a
+    // terminal that took focus on each one took the keyboard away from the
+    // text line as it was being typed in.
+    LaunchedEffect(terminal, textLine) {
+        val view = terminal ?: return@LaunchedEffect
+        if (!textLine) view.post { view.takeFocus() }
+    }
     Column(Modifier.fillMaxSize().imePadding().testTag("terminal-screen")) {
         TopBar {
             IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
@@ -124,12 +147,20 @@ fun TerminalScreen(
             AndroidView(
                 factory = { context ->
                     TerminalView(context).also { view ->
+                        terminal = view
                         view.host = object : TerminalView.Host {
                             override fun onResize(cols: Int, rows: Int) = actions.resize(cols, rows)
                             override fun onText(text: String) = actions.text(text)
                             override fun onKey(key: String, mods: Int, text: String?) = actions.key(key, mods, text)
                             override fun onScroll(rows: Float, col: Int, row: Int) = actions.scroll(rows, col, row)
                             override fun onSettle() = actions.settle()
+                            override fun onSelectWord(col: Float, row: ULong) = actions.selectWord(col, row)
+                            override fun onSelectExtend(col: Float, row: ULong) = actions.selectExtend(col, row)
+                            override fun onSelectHold(end: Boolean) = actions.selectHold(end)
+                            override fun onSelectClear() = actions.selectClear()
+                            override fun selection() = actions.selection()
+                            override fun onCopy(done: (String?) -> Unit) = actions.copy(done)
+                            override fun onPaste(text: String) = actions.paste(text)
                             override fun takeStickyMods(): Int {
                                 val taken = sticky.value
                                 sticky.value = 0
@@ -141,7 +172,6 @@ fun TerminalScreen(
                 update = { view ->
                     view.cursorRed = dictation != null
                     screen?.let(view::show)
-                    if (!view.isFocused) view.post { view.takeFocus() }
                 },
                 modifier = Modifier.fillMaxSize().testTag("terminal"),
             )
@@ -155,6 +185,7 @@ fun TerminalScreen(
                 onChange = { line = it },
                 onSend = {
                     if (line.isNotEmpty()) {
+                        terminal?.endSelection()
                         actions.paste(line)
                         actions.key("enter", 0, null)
                         line = ""
@@ -176,6 +207,7 @@ fun TerminalScreen(
                     KeyRole.ALT -> sticky.value = sticky.value xor 4
                     KeyRole.SHIFT -> sticky.value = sticky.value xor 1
                     KeyRole.ENGINE, KeyRole.TEXT -> {
+                        terminal?.endSelection()
                         val mods = sticky.value
                         sticky.value = 0
                         actions.extraKey(popup ?: key.key, mods)
@@ -208,6 +240,13 @@ private fun AgentLine(session: SessionRow?) {
 /// sends it as one paste (MB6).
 @Composable
 private fun TextLine(value: String, onChange: (String) -> Unit, onSend: () -> Unit) {
+    // Opened means typed in: the field takes the keyboard at once.
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focus.requestFocus()
+        keyboard?.show()
+    }
     Row(
         Modifier.fillMaxWidth().height(44.dp).background(Ayu.bg).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -220,7 +259,7 @@ private fun TextLine(value: String, onChange: (String) -> Unit, onSend: () -> Un
             cursorBrush = SolidColor(Ayu.accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { onSend() }),
-            modifier = Modifier.weight(1f).testTag("text-line"),
+            modifier = Modifier.weight(1f).focusRequester(focus).testTag("text-line"),
         )
         Text(stringResource(R.string.enter_sends), style = MaterialTheme.typography.labelSmall, color = Ayu.dim, fontSize = 11.sp)
     }

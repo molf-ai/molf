@@ -63,6 +63,17 @@ pub struct Showing {
     pub selection: Option<Selection>,
 }
 
+/// What copying a selection needs once it has ended (`take_selection`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionRead {
+    pub start: Pos,
+    pub end: Pos,
+    pub revision: u64,
+    pub incarnation: Option<u32>,
+    /// The text from the rows the phone held, when it held them all.
+    pub here: Option<String>,
+}
+
 /// What a swipe comes to (`Showing::swipe`).
 enum Swipe {
     /// Whole wheel presses for the program, negative for older.
@@ -457,38 +468,39 @@ impl HostLink {
         self.select(session, |showing| showing.select_extend(to, side))
     }
 
-    /// The selected text, read by the daemon: soft-wrapped rows come back
-    /// as the one line they are, and rows the phone never held are there
-    /// (T6). Blocks for the answer. Without a connection, the rows the phone
-    /// holds are read here; a history renumbered since the selection was
-    /// made is `Err` with the notice's code — nothing is copied rather than
-    /// other text.
-    pub fn selected_text(&self, session: SessionId) -> Result<String, String> {
-        let (client, incarnation, read) = {
-            let model = self.model.lock().unwrap();
-            let showing = model.showings.get(&session).ok_or("no_such_session")?;
-            let selection = showing.selection.as_ref().filter(|s| !s.is_empty()).ok_or("failed")?;
-            let (start, end) = selection.range();
-            let revision = showing.replica.screen.history_revision;
-            (model.client.clone(), model.sessions.incarnation(session), (start, end, revision, showing.selected_here()))
-        };
-        let (start, end, history_revision, here) = read;
-        let (Some(client), Some(incarnation)) = (client, incarnation) else {
+    /// Copy, first half: the selection ends, and what reading it needs is
+    /// kept — taken at once, under the lock, so that nothing the view
+    /// draws next can bring it back.
+    pub fn take_selection(&self, session: SessionId) -> Option<SelectionRead> {
+        let mut model = self.model.lock().unwrap();
+        let incarnation = model.sessions.incarnation(session);
+        let showing = model.showings.get_mut(&session)?;
+        let here = showing.selected_here();
+        let selection = showing.selection.take().filter(|s| !s.is_empty())?;
+        let (start, end) = selection.range();
+        Some(SelectionRead { start, end, revision: showing.replica.screen.history_revision, incarnation, here })
+    }
+
+    /// Copy, second half: the text, read by the daemon — soft-wrapped rows
+    /// come back as the one line they are, and rows the phone never held
+    /// are there (T6). Blocks for the answer. Without a connection, the rows
+    /// the phone held are the text; a history renumbered since is `Err`
+    /// with the notice's code — nothing is copied rather than other text.
+    pub fn read_selection(&self, session: SessionId, read: SelectionRead) -> Result<String, String> {
+        let SelectionRead { start, end, revision, incarnation, here } = read;
+        let (Some(client), Some(incarnation)) = (self.client(), incarnation) else {
             return here.ok_or_else(|| "failed".into());
         };
         let call = Call::ReadSelection {
             session,
             incarnation,
-            history_revision,
+            history_revision: revision,
             start: (start.row, start.col),
             end: (end.row, end.col),
         };
         match client.call_blocking(call, ANSWER) {
             CallResult::Text { text } => Ok(text),
             CallResult::Error(error) if error.code == molf_proto::ErrorCode::Stale => {
-                // The rows moved while the answer was on its way: the
-                // selection no longer covers what it showed.
-                self.select(session, |showing| showing.selection = None);
                 Err(crate::api::code_name(&error))
             }
             CallResult::Error(error) => {

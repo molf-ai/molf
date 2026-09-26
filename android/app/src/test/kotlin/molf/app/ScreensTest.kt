@@ -16,6 +16,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import molf.app.ui.HomeScreen
@@ -33,6 +36,7 @@ import molf.core.CursorSnapshot
 import molf.core.RowSnapshot
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
+import molf.core.SelectionSnapshot
 import molf.core.SpanSnapshot
 import molf.core.AgentDot
 import molf.core.AgentRow
@@ -54,6 +58,10 @@ import org.robolectric.annotation.GraphicsMode
 class ScreensTest {
     @get:Rule
     val compose = createComposeRule()
+
+    init {
+        molf.app.ui.TerminalView.magnifying = false
+    }
 
     private val workstation = HostInfo(
         id = "ab".repeat(32),
@@ -379,6 +387,72 @@ class ScreensTest {
         override fun paste(text: String) {}
         override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? = null
         override fun settle(): ScrollPosition? = null
+        override fun selectWord(col: Float, row: ULong): SelectionSnapshot? = null
+        override fun selectExtend(col: Float, row: ULong): SelectionSnapshot? = null
+        override fun selectHold(end: Boolean): SelectionSnapshot? = null
+        override fun selectClear() {}
+        override fun selection(): SelectionSnapshot? = null
+        override fun copy(done: (String?) -> Unit) = done(null)
+    }
+
+    /// A core that selects what it is told to: the path on row 95 for any
+    /// long press, and remembers what the view asked.
+    private class Selecting : TerminalActions {
+        val asked = mutableListOf<String>()
+        var held: SelectionSnapshot? = null
+        override fun resize(cols: Int, rows: Int) {}
+        override fun text(text: String) {}
+        override fun key(key: String, mods: Int, text: String?) {}
+        override fun extraKey(name: String, mods: Int) {}
+        override fun paste(text: String) {}
+        override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? = null
+        override fun settle(): ScrollPosition? = null
+        override fun selectWord(col: Float, row: ULong): SelectionSnapshot? {
+            asked += "word ${col.toInt()} $row"
+            held = SelectionSnapshot(95u, 7u, 95u, 31u)
+            return held
+        }
+        override fun selectExtend(col: Float, row: ULong): SelectionSnapshot? = held
+        override fun selectHold(end: Boolean): SelectionSnapshot? = held
+        override fun selectClear() {
+            asked += "clear"
+            held = null
+        }
+        override fun selection(): SelectionSnapshot? = held
+        override fun copy(done: (String?) -> Unit) = done(null)
+    }
+
+    /// T5 on the phone: a long press on the path asks the core for the word
+    /// at that cell of that absolute row; the selection is drawn over the
+    /// text, and a tap beside it ends it without the keyboard.
+    @Test
+    fun terminalSelected() {
+        val actions = Selecting()
+        compose.setContent {
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = actions, onBack = {}, textLine = false, onTextLine = {}) }
+        }
+        compose.waitForIdle()
+        val view = compose.onNodeWithTag("terminal")
+        // The cell of `daemon` in row 9 of the picture — absolute row 95.
+        // The view's own measure: `M` wide, 1.05 of the font's spacing high.
+        val paint = android.graphics.Paint().apply {
+            val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.lilex_regular)
+            textSize = 13f * context.resources.displayMetrics.scaledDensity
+        }
+        val cell = paint.measureText("M")
+        val height = kotlin.math.floor(paint.fontSpacing * 1.05f)
+        // The platform's gesture detector times the long press on the main
+        // looper, which the compose clock does not move: held by hand.
+        view.performTouchInput { down(Offset(12.5f * cell, 9.5f * height)) }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        view.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals("word 12 95", actions.asked.firstOrNull())
+        captureScreenRoboImage("screenshots/terminal-selected.png")
+        view.performTouchInput { click(Offset(20f * cell, 2.5f * height)) }
+        compose.waitForIdle()
+        assertEquals(listOf("word 12 95", "clear"), actions.asked)
     }
 
     @Test
@@ -419,10 +493,20 @@ class ScreensTest {
 
     @Test
     fun terminalTextLine() {
+        var screen by androidx.compose.runtime.mutableStateOf(terminal)
         compose.setContent {
-            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = true, onTextLine = {}) }
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = screen, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = true, onTextLine = {}) }
         }
         compose.onNodeWithTag("text-line").assertIsDisplayed()
+        // Opened means typed in: the field has the keyboard, and a new
+        // copy of the screen — an agent sends them without pause — does not
+        // hand it back to the terminal.
+        compose.onNodeWithTag("text-line").assertIsFocused()
+        repeat(3) {
+            screen = screen.copy(generation = screen.generation + 1u)
+            compose.waitForIdle()
+        }
+        compose.onNodeWithTag("text-line").assertIsFocused()
         compose.onRoot().captureRoboImage("screenshots/terminal-text-line.png")
     }
 

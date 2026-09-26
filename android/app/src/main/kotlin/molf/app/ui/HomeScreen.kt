@@ -104,8 +104,11 @@ fun HomeScreen(
             HomeMenu(current, onPair = onPair, onForget = { onForget(current.id) })
         }
         Spacer(Modifier.height(10.dp))
-        // No link: the list stays, as last seen, but dimmed.
-        Column(Modifier.alpha(if (connected) 1f else 0.45f)) {
+        // No link: the list stays, as last seen, but dimmed. It takes the
+        // rest of the screen, not its rows' height: a held row carried
+        // below the last one is drawn outside the rows and would be cut
+        // off, and the bottom edge that scrolls the list is the screen's.
+        Column(Modifier.weight(1f).alpha(if (connected) 1f else 0.45f)) {
             if (sessions.isEmpty()) {
                 Text(
                     stringResource(if (connected) R.string.no_sessions else R.string.no_sessions_yet),
@@ -113,7 +116,7 @@ fun HomeScreen(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                 )
             }
-            SessionList(sessions, onOpen = onOpen, menu = menu, onReorder = onReorder)
+            SessionList(sessions, onOpen = onOpen, menu = menu, onReorder = onReorder, modifier = Modifier.fillMaxSize())
         }
     }
     if (sheet && several) {

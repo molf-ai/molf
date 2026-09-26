@@ -242,6 +242,34 @@ class ScreensTest {
         assertEquals(listOf(Triple("nixos", 1, true)), moves)
     }
 
+    /// Every session pinned: there is no Sessions heading to drop on, and
+    /// the last pinned row carried below the rest still comes out loose
+    /// and stays on screen.
+    @Test
+    fun homeRowHeldOutOfPinnedWhenAllArePinned() {
+        val both = listOf(
+            SessionRow(1u, 1u, "alpha", "/home/me", pinned = true, running = true, agent = null),
+            SessionRow(2u, 1u, "beta", "/home/me", pinned = true, running = true, agent = null),
+        )
+        val moves = mutableListOf<Triple<String, Int, Boolean>>()
+        compose.setContent { Home(sessions = both, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
+        val rowHeight = compose.onAllNodesWithTag("session")[0].fetchSemanticsNode().size.height
+        compose.onNodeWithText("beta").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, rowHeight * 0.4f))
+            moveBy(Offset(0f, rowHeight * 0.4f))
+            moveBy(Offset(0f, rowHeight * 0.4f))
+        }
+        compose.onRoot().captureRoboImage("screenshots/session-held-out-of-pinned.png")
+        compose.onNodeWithText("beta").assertIsDisplayed()
+        compose.onNodeWithText("beta").performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf(Triple("beta", 1, false)), moves)
+        compose.onNodeWithText("beta").assertIsDisplayed()
+        compose.onNodeWithText("Sessions").assertIsDisplayed()
+    }
+
     /// A row held at the bottom edge scrolls the list and takes the slots
     /// that come into view.
     @Test

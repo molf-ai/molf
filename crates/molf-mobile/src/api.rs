@@ -13,9 +13,14 @@ use molf_proto::{AgentState, Call, CallResult, Cursor, CursorShape, InputEvent, 
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
 use crate::{
-    host::{HostLink, connect_first},
+    host::{HostLink, Msg, connect_first},
     store::{Storage, Stored, StoredHost},
 };
+
+/// How long connections outlive the app's trip to the background (D126).
+pub const BACKGROUND_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long a ping on return may take before the connection is remade.
+const PING_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Told on the core's threads; the interface hops to its own.
 #[uniffi::export(with_foreign)]
@@ -31,6 +36,17 @@ pub trait Listener: Send + Sync {
     /// Something did not happen, as a code (D91): `input_rejected`,
     /// `no_such_session`; the interface finds the words.
     fn notice(&self, host: String, code: String);
+    /// An agent waits for an answer or has finished, unseen (MB9): the
+    /// interface posts a notification, one per session, replaced.
+    fn attention(&self, host: String, session: u64, name: String, state: AgentDot);
+    /// The person looked, or the agent moved on: the note is taken back.
+    fn attention_gone(&self, host: String, session: u64);
+    /// A dictation ended (MB12): `text` recognised, or empty when nothing
+    /// was; `delivered` is whether it went into its session — otherwise
+    /// the session is gone and the text is the interface's to keep in
+    /// the clipboard. `failure` is a code (`voice_no_api_key`,
+    /// `voice_too_long`, `voice_failed`, `voice_refused`) or empty.
+    fn dictation_done(&self, host: String, session: u64, text: String, delivered: bool, failure: String);
 }
 
 /// One run of cells of a screen row (PR3). `cells`: 0 narrow, 1 wide, 2
@@ -165,7 +181,12 @@ struct Inner {
     stored: Mutex<Stored>,
     links: Mutex<HashMap<Fingerprint, HostLink>>,
     /// Whether the app is in front: hosts are connected only then (MB7).
-    active: Mutex<bool>,
+    active: Arc<std::sync::atomic::AtomicBool>,
+    /// The recording under way: its target, and the PCM so far (MB12).
+    dictation: Mutex<Option<Dictation>>,
+    /// Counts the trips to the background, so a return cancels the
+    /// closing that the last trip scheduled.
+    background_trips: Mutex<u64>,
 }
 
 /// The core. One per process, made by the interface with its storage and
@@ -187,7 +208,9 @@ impl Core {
                 device_name,
                 stored: Mutex::new(stored),
                 links: Mutex::new(HashMap::new()),
-                active: Mutex::new(false),
+                active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                dictation: Mutex::new(None),
+                background_trips: Mutex::new(0),
             }),
         })
     }
@@ -338,7 +361,7 @@ impl Core {
 
     /// The app is in front: every host is connected and kept so.
     pub fn start(&self) {
-        *self.inner.active.lock().unwrap() = true;
+        self.inner.active.store(true, std::sync::atomic::Ordering::Release);
         let hosts: Vec<Fingerprint> =
             self.inner.stored.lock().unwrap().hosts.iter().filter_map(StoredHost::fingerprint).collect();
         for host in hosts {
@@ -349,12 +372,82 @@ impl Core {
 
     /// The app went to the background: every connection is closed.
     pub fn stop(&self) {
-        *self.inner.active.lock().unwrap() = false;
+        self.inner.active.store(false, std::sync::atomic::Ordering::Release);
         let links: Vec<HostLink> = self.inner.links.lock().unwrap().drain().map(|(_, l)| l).collect();
         for link in links {
             link.stop();
         }
         self.inner.listener.hosts_changed();
+    }
+
+    /// The app went to the background (MB7, D126): every showing is
+    /// detached now, and the connections are kept for `BACKGROUND_GRACE`
+    /// — a quick return needs no handshake — then closed, before Android
+    /// kills the sockets underneath.
+    pub fn background(&self) {
+        self.inner.active.store(false, std::sync::atomic::Ordering::Release);
+        let trip = {
+            let mut trips = self.inner.background_trips.lock().unwrap();
+            *trips += 1;
+            *trips
+        };
+        {
+            let links = self.inner.links.lock().unwrap();
+            for link in links.values() {
+                link.detach_all();
+            }
+        }
+        let inner = self.inner.clone();
+        std::thread::Builder::new()
+            .name("background grace".into())
+            .spawn(move || {
+                std::thread::sleep(BACKGROUND_GRACE);
+                // Back meanwhile: this trip is over and nothing is closed.
+                if *inner.background_trips.lock().unwrap() != trip || inner.active.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+                // The connections go; the links and their showings stay
+                // for the return, which attaches every screen again.
+                let links = inner.links.lock().unwrap();
+                for link in links.values() {
+                    if link.connected() {
+                        link.order(Msg::Reconnect);
+                    }
+                }
+            })
+            .expect("grace thread");
+    }
+
+    /// The app is in front again: connections still held are proved alive
+    /// by a ping and their showings attached again with a full screen;
+    /// closed ones are made anew (MB7).
+    pub fn foreground(&self) {
+        self.inner.active.store(true, std::sync::atomic::Ordering::Release);
+        // A connection still held is pinged; one already lost is made anew
+        // by its own thread now that the app is in front.
+        let links: Vec<(Fingerprint, Option<bool>)> = {
+            let links = self.inner.links.lock().unwrap();
+            links.iter().map(|(fp, link)| (*fp, link.connected().then(|| link.ping(PING_WAIT)))).collect()
+        };
+        {
+            let held = self.inner.links.lock().unwrap();
+            for (fingerprint, alive) in &links {
+                if let (Some(link), Some(alive)) = (held.get(fingerprint), alive) {
+                    link.order(if *alive { Msg::Reattach } else { Msg::Reconnect });
+                }
+            }
+        }
+        // Hosts without a link yet.
+        self.start();
+    }
+
+    /// The network changed (MB7): every connection is made anew at once
+    /// rather than trusted to a socket that may only look open.
+    pub fn network_changed(&self) {
+        let links = self.inner.links.lock().unwrap();
+        for link in links.values() {
+            link.order(Msg::Reconnect);
+        }
     }
 
     // ---------------------------------------------------------------- managing (MB-4)
@@ -414,6 +507,85 @@ impl Core {
                 client.send(Call::Kill { session: SessionId(session), incarnation, if_idle: false });
             }
         });
+    }
+
+    // ---------------------------------------------------------------- dictation (MB12)
+
+    /// The microphone opened for `session`: the address is taken now (V2),
+    /// whatever is in front when it ends.
+    pub fn dictation_start(&self, host: String, session: u64) {
+        *self.inner.dictation.lock().unwrap() = Some(Dictation { host, session, pcm: Vec::new() });
+    }
+
+    /// PCM s16le, mono, 16 kHz, as the daemon expects (V3). Returns the
+    /// level of this chunk, 0–1 by RMS, for the meter; `false`… the
+    /// ceiling of one request is 14 MiB, and what is over it is dropped.
+    pub fn dictation_feed(&self, pcm: Vec<u8>) -> f32 {
+        let level = rms(&pcm);
+        if let Some(dictation) = self.inner.dictation.lock().unwrap().as_mut() {
+            let room = molf_voice::MAX_AUDIO_BYTES.saturating_sub(dictation.pcm.len() + 44);
+            dictation.pcm.extend_from_slice(&pcm[..pcm.len().min(room)]);
+        }
+        level
+    }
+
+    /// Seconds recorded so far.
+    pub fn dictation_seconds(&self) -> f32 {
+        self.inner.dictation.lock().unwrap().as_ref().map_or(0.0, |d| molf_voice::wav::seconds(&d.pcm))
+    }
+
+    /// Thrown away: nothing is sent.
+    pub fn dictation_discard(&self) {
+        *self.inner.dictation.lock().unwrap() = None;
+    }
+
+    /// Stop and send: the WAV goes to the daemon of the session's host,
+    /// and the text into the session as one paste (V4, V6). Blocks for
+    /// the service — the interface calls from a background thread and
+    /// shows its spinner meanwhile.
+    pub fn dictation_stop(&self) {
+        let Some(dictation) = self.inner.dictation.lock().unwrap().take() else { return };
+        let Dictation { host, session, pcm } = dictation;
+        let listener = self.inner.listener.clone();
+        let done = |text: String, delivered: bool, failure: &str| {
+            listener.dictation_done(host.clone(), session, text, delivered, failure.to_string());
+        };
+        let client = {
+            let Some(fingerprint) = Fingerprint::parse(&host) else { return done(String::new(), false, "voice_failed") };
+            let links = self.inner.links.lock().unwrap();
+            links.get(&fingerprint).and_then(|link| link.model.lock().unwrap().client.clone())
+        };
+        let Some(client) = client else { return done(String::new(), false, "voice_failed") };
+        let audio = molf_voice::wav::wrap(&pcm);
+        let answer = client.call_blocking(Call::Transcribe { audio }, TRANSCRIBE_WAIT);
+        match answer {
+            CallResult::Text { text } => {
+                if text.trim().is_empty() {
+                    return done(String::new(), false, "");
+                }
+                // Into the session the recording began in (V2); gone
+                // meanwhile, the text is the interface's to keep.
+                let incarnation = self.with_link_value(&host, |link| link.model.lock().unwrap().incarnation(SessionId(session)));
+                match incarnation.flatten() {
+                    Some(incarnation) => {
+                        client.input(SessionId(session), incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
+                        done(text, true, "");
+                    }
+                    None => done(text, false, ""),
+                }
+            }
+            CallResult::Error(error) => {
+                let failure = match error.voice_failure() {
+                    Some(molf_proto::VoiceFailure::NoApiKey) => "voice_no_api_key",
+                    Some(molf_proto::VoiceFailure::TooLong) => "voice_too_long",
+                    Some(molf_proto::VoiceFailure::Refused { .. }) => "voice_refused",
+                    _ => "voice_failed",
+                };
+                tracing::warn!("dictation refused: {error}");
+                done(String::new(), false, failure);
+            }
+            _ => done(String::new(), false, "voice_failed"),
+        }
     }
 
     // ---------------------------------------------------------------- screens (MB-3)
@@ -570,7 +742,39 @@ impl Core {
     }
 }
 
+/// A recording under way (MB12).
+struct Dictation {
+    host: String,
+    session: u64,
+    pcm: Vec<u8>,
+}
+
+/// How long the speech service may take for one recording.
+const TRANSCRIBE_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The loudness of a chunk of PCM s16le, 0–1: the meter's reading (V5).
+fn rms(pcm: &[u8]) -> f32 {
+    let samples = pcm.len() / 2;
+    if samples == 0 {
+        return 0.0;
+    }
+    let sum: f64 = pcm
+        .chunks_exact(2)
+        .map(|b| {
+            let s = i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0;
+            s * s
+        })
+        .sum();
+    ((sum / samples as f64).sqrt() as f32 * 4.0).min(1.0)
+}
+
 impl Core {
+    fn with_link_value<T>(&self, host: &str, f: impl FnOnce(&HostLink) -> T) -> Option<T> {
+        let fingerprint = Fingerprint::parse(host)?;
+        let links = self.inner.links.lock().unwrap();
+        links.get(&fingerprint).map(f)
+    }
+
     /// A call whose refusal is a notice; its success needs no answer.
     fn call(&self, host: &str, call: Call) {
         let listener = self.inner.listener.clone();
@@ -621,7 +825,7 @@ impl Core {
     }
 
     fn connect_host(&self, fingerprint: Fingerprint) {
-        if !*self.inner.active.lock().unwrap() {
+        if !self.inner.active.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
         let mut links = self.inner.links.lock().unwrap();
@@ -636,7 +840,14 @@ impl Core {
         let identity = self.identity();
         links.insert(
             fingerprint,
-            HostLink::start(fingerprint, addrs, identity, self.inner.listener.clone(), self.inner.device_name.clone()),
+            HostLink::start(
+                fingerprint,
+                addrs,
+                identity,
+                self.inner.listener.clone(),
+                self.inner.device_name.clone(),
+                self.inner.active.clone(),
+            ),
         );
     }
 

@@ -157,6 +157,7 @@ fn serve_remote_inner(stream: TcpStream, hub: Arc<Hub>) -> Result<(), ProtocolEr
     }
     hub.remove_client(client);
     hub.remote().left(connection.remote.unwrap_or(peer));
+    tracing::info!(fingerprint = %fingerprint.short(), "phone disconnected");
     // The TLS session is over with the socket; no goodbye of its own.
     result
 }
@@ -566,6 +567,11 @@ impl Connection {
             Call::Detach { session } => {
                 if let Some(attachment) = self.attachments.remove(&session) {
                     attachment.entry.remove_watcher(self.client);
+                    // A phone that goes to the background detaches (MB7);
+                    // the live layer reads it here.
+                    if self.remote.is_some() {
+                        tracing::info!(session = session.0, "phone detached");
+                    }
                 }
                 CallResult::Ok
             }

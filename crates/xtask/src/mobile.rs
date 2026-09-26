@@ -39,7 +39,11 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let scenarios: Vec<&str> =
-        if args.is_empty() { vec!["hosts", "sessions", "terminal", "manage"] } else { args.iter().map(String::as_str).collect() };
+        if args.is_empty() {
+            vec!["hosts", "sessions", "terminal", "manage", "background", "voice"]
+        } else {
+            args.iter().map(String::as_str).collect()
+        };
 
     eprintln!("==> building the APK");
     let built = Command::new("gradle")
@@ -70,6 +74,8 @@ pub fn run(args: &[String]) -> ExitCode {
                 "sessions" => sessions(&emulator, &out, &workspace)?,
                 "terminal" => terminal(&emulator, &out, &workspace)?,
                 "manage" => manage(&emulator, &out, &workspace)?,
+                "background" => background(&emulator, &out, &workspace)?,
+                "voice" => voice(&emulator, &out, &workspace)?,
                 other => return Err(format!("unknown scenario {other}")),
             }
         }
@@ -83,6 +89,9 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         if let Ok(log) = emulator.adb_output(&["logcat", "-d", "-v", "time", "molf:*", "AndroidRuntime:E", "ActivityManager:I", "*:S"]) {
             let _ = std::fs::write(out.join("failure-logcat.txt"), log);
+        }
+        if let Ok(list) = emulator.notifications() {
+            let _ = std::fs::write(out.join("failure-notifications.txt"), list);
         }
     }
     emulator.stop();
@@ -164,12 +173,17 @@ fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     Ok(())
 }
 
-/// Pairs a fresh app with `daemon` and returns the desk's client.
+/// Pairs a fresh app with `daemon` and returns the desk's client. The
+/// permissions a person would grant at the prompts are granted here
+/// beforehand: a system dialog over the app is not a screen to read.
 fn pair_fresh(emulator: &Emulator, daemon: &Daemon) -> Result<daemon::Desk, String> {
     let desk = daemon.connect()?;
     desk.subscribe()?;
     let link = desk.open_pairing()?.replace("127.0.0.1", "10.0.2.2");
     emulator.adb(&["shell", "pm", "clear", "molf.app"])?;
+    for permission in ["POST_NOTIFICATIONS", "RECORD_AUDIO", "CAMERA"] {
+        emulator.adb(&["shell", "pm", "grant", "molf.app", &format!("android.permission.{permission}")])?;
+    }
     emulator.open_link(&link)?;
     desk.wait_for_pairing(PairingClosedReason::Paired)?;
     emulator.wait_for_text("Sessions")?;
@@ -348,6 +362,115 @@ fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     Ok(())
 }
 
+/// MB-5: out of sight the showings are detached and, thirty seconds on,
+/// the connection is gone; back in front the screen is whole again; a
+/// change of network remakes the connection; an agent that waits is a
+/// notification, taken back once the session is looked at.
+fn background(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String> {
+    let fake_bin = workspace.join("crates/live/fixtures/fake-bin");
+    let path = format!("{}:{}", fake_bin.display(), std::env::var("PATH").unwrap_or_default());
+    let gates = out.join(format!("gates-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&gates);
+    std::fs::create_dir_all(&gates).map_err(|e| e.to_string())?;
+    let env = vec![("PATH".to_string(), path), ("FAKE_AGENT_GATE".to_string(), gates.to_string_lossy().into_owned())];
+    let daemon = Daemon::start_with(workspace, out, env)?;
+    let desk = pair_fresh(emulator, &daemon)?;
+    let folder = daemon.folder();
+    let term = desk.spawn(&folder, Some("term"))?;
+    emulator.wait_for_text("term")?;
+    emulator.tap_text("term")?;
+    emulator.wait_for_tag("TerminalView")?;
+    desk.type_line(&term, "echo before-home")?;
+    emulator.wait_for_text("before-home")?;
+
+    // Home: detached now. The connection is kept for the grace unless
+    // Android aborts it first — this emulator does, five seconds in —
+    // and either way it is gone by the end of the grace and not remade
+    // while out of sight.
+    let connected_before = daemon.log_count("phone connected")?;
+    emulator.key(3)?;
+    daemon.wait_for_log("phone detached", 1)?;
+    std::thread::sleep(Duration::from_secs(35));
+    daemon.wait_for_log("phone disconnected", 1)?;
+    if daemon.log_count("phone connected")? != connected_before {
+        return Err("the phone reconnected in the background".into());
+    }
+
+    // Back: a new connection, the showing attached again and whole.
+    desk.type_line(&term, "echo while-away")?;
+    emulator.adb(&["shell", "am", "start", "-W", "-n", "molf.app/.MainActivity"])?;
+    daemon.wait_for_log("phone connected", connected_before + 1)?;
+    emulator.wait_for_text("while-away")?;
+    emulator.screenshot(&out.join("background-return.png"))?;
+
+    // A change of network: the connection is made anew at once.
+    let connected = daemon.log_count("phone connected")?;
+    emulator.adb(&["shell", "svc", "wifi", "disable"])?;
+    std::thread::sleep(Duration::from_secs(3));
+    emulator.adb(&["shell", "svc", "wifi", "enable"])?;
+    daemon.wait_for_log("phone connected", connected + 1)?;
+    desk.type_line(&term, "echo after-network")?;
+    emulator.wait_for_text("after-network")?;
+
+    // An agent that waits: a notification with the session's name — the
+    // person's, "term", which the prompt does not replace (S4); seen, it
+    // is taken back.
+    emulator.back_until("Sessions")?; // the list: the session is out of sight
+    desk.type_line(&term, "claude")?;
+    desk.wait_for_sessions("the agent at work", |list| list.iter().any(|s| s.agent.is_some()))?;
+    std::fs::write(gates.join("1"), "").map_err(|e| e.to_string())?;
+    desk.wait_for_sessions("the agent waiting", |list| {
+        list.iter().any(|s| s.agent.as_ref().is_some_and(|a| a.state == molf_proto::AgentState::Waiting))
+    })?;
+    emulator.wait_for_notification("android.title=String (term)")?;
+    emulator.screenshot(&out.join("background-notification.png"))?;
+    emulator.tap_text("term")?;
+    emulator.wait_for_tag("TerminalView")?;
+    desk.wait_for_sessions("seen", |list| list.iter().any(|s| s.agent.as_ref().is_some_and(|a| a.seen)))?;
+    emulator.wait_for_no_notification("android.title=String (term)")?;
+    for gate in ["2", "3", "4"] {
+        std::fs::write(gates.join(gate), "").map_err(|e| e.to_string())?;
+    }
+    desk.close();
+    daemon.stop()?;
+    Ok(())
+}
+
+/// MB-6: the recording from a file in place of the microphone, the
+/// daemon's real speech service, and the sentence in the terminal. Without
+/// `GEMINI_API_KEY` in the environment the scenario says so and passes, as
+/// the desktop's live voice test does: a request spends the owner's quota.
+fn voice(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String> {
+    let Ok(key) = std::env::var("GEMINI_API_KEY") else {
+        eprintln!("==> voice: skipped, GEMINI_API_KEY is not set");
+        return Ok(());
+    };
+    let daemon = Daemon::start_with(workspace, out, vec![("GEMINI_API_KEY".to_string(), key)])?;
+    let desk = pair_fresh(emulator, &daemon)?;
+    // The fixture where the debug recorder looks, through the app's own user.
+    let fixture = workspace.join("crates/live/fixtures/birch-canoe.raw");
+    emulator.adb(&["push", &fixture.to_string_lossy(), "/data/local/tmp/dictation.raw"])?;
+    emulator.adb(&["shell", "run-as molf.app sh -c 'cp /data/local/tmp/dictation.raw files/dictation.raw'"])?;
+
+    let folder = daemon.folder();
+    let term = desk.spawn(&folder, Some("dictate"))?;
+    emulator.wait_for_text("dictate")?;
+    emulator.tap_text("dictate")?;
+    emulator.wait_for_tag("TerminalView")?;
+    emulator.tap_tag("mic")?;
+    emulator.wait_for_tag("recording")?;
+    std::thread::sleep(Duration::from_secs(4));
+    emulator.screenshot(&out.join("voice-recording.png"))?;
+    emulator.tap_tag("mic")?;
+    emulator.wait_for_text("Transcribing…").ok();
+    emulator.wait_for_text_within("birch canoe", Duration::from_secs(90))?;
+    emulator.screenshot(&out.join("voice-done.png"))?;
+    let _ = term;
+    desk.close();
+    daemon.stop()?;
+    Ok(())
+}
+
 fn target_dir(workspace: &Path) -> PathBuf {
     match std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) {
         Some(dir) if dir.is_relative() => workspace.join(dir),
@@ -518,6 +641,18 @@ impl Emulator {
         self.adb(&["shell", "input", "tap", &x.to_string(), &y.to_string()])
     }
 
+    /// Back, once or twice — the keyboard takes the first one when it is
+    /// open — until `text` is on screen.
+    pub fn back_until(&self, text: &str) -> Result<(), String> {
+        for _ in 0..3 {
+            self.key(4)?;
+            if self.wait_for_text_within(text, Duration::from_secs(3)).is_ok() {
+                return Ok(());
+            }
+        }
+        Err(format!("{text:?} did not come back on screen"))
+    }
+
     /// A finger held on the node for a second: the long press.
     pub fn long_press_text(&self, text: &str) -> Result<(), String> {
         let (x, y) = self.find(text, false)?;
@@ -551,8 +686,44 @@ impl Emulator {
         self.adb(&["shell", "settings", "put", "system", "user_rotation", if landscape { "1" } else { "0" }])
     }
 
-    pub fn wait_for_text(&self, needle: &str) -> Result<(), String> {
+    /// The notifications posted, as `dumpsys` lists them.
+    fn notifications(&self) -> Result<String, String> {
+        self.adb_output(&["shell", "dumpsys", "notification", "--noredact"])
+    }
+
+    pub fn wait_for_notification(&self, needle: &str) -> Result<(), String> {
         let deadline = Instant::now() + SCREEN_WAIT;
+        while Instant::now() < deadline {
+            if let Ok(list) = self.notifications()
+                && list.contains("pkg=molf.app")
+                && list.contains(needle)
+            {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Err(format!("no notification about {needle:?}"))
+    }
+
+    pub fn wait_for_no_notification(&self, needle: &str) -> Result<(), String> {
+        let deadline = Instant::now() + SCREEN_WAIT;
+        while Instant::now() < deadline {
+            if let Ok(list) = self.notifications()
+                && !(list.contains("pkg=molf.app") && list.contains(needle))
+            {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Err(format!("the notification about {needle:?} stayed"))
+    }
+
+    pub fn wait_for_text(&self, needle: &str) -> Result<(), String> {
+        self.wait_for_text_within(needle, SCREEN_WAIT)
+    }
+
+    pub fn wait_for_text_within(&self, needle: &str, wait: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + wait;
         let mut last = String::new();
         while Instant::now() < deadline {
             if let Ok(dump) = self.ui_dump() {

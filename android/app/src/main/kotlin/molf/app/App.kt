@@ -25,6 +25,22 @@ import molf.app.ui.TerminalScreen
 @Composable
 fun App(bridge: CoreBridge) {
     val state by bridge.state.collectAsStateWithLifecycle()
+    // The agents' notifications need a permission from Android 13 on;
+    // asked once there is a host to hear from (plan/mobile.md, Android).
+    val askNotifications = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) {}
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    androidx.compose.runtime.SideEffect { bridge.keep = { text -> clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)) } }
+    androidx.compose.runtime.LaunchedEffect(state.hosts.isNotEmpty()) {
+        if (state.hosts.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     MolfTheme {
         BackHandler(enabled = state.screen != Screen.Hosts) { bridge.back() }
         state.notice?.let { code -> Notice(code, onShown = bridge::noticeShown) }
@@ -51,16 +67,31 @@ fun App(bridge: CoreBridge) {
                         onActions = { bridge.showActions(it.id) },
                     )
                 }
-                is Screen.Terminal -> TerminalScreen(
-                    session = state.sessions[screen.host].orEmpty().firstOrNull { it.id == screen.session },
-                    screen = state.terminal,
-                    extraKeys = state.extraKeys[screen.host] ?: DefaultExtraKeys,
-                    actions = bridge.terminal,
-                    onBack = { bridge.back() },
-                    textLine = state.textLine,
-                    onTextLine = bridge::setTextLine,
-                    onActions = { bridge.showActions(screen.session) },
-                )
+                is Screen.Terminal -> {
+                    val askMicrophone = androidx.activity.compose.rememberLauncherForActivityResult(
+                        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+                    ) { granted -> if (granted) bridge.startDictation(context) }
+                    TerminalScreen(
+                        session = state.sessions[screen.host].orEmpty().firstOrNull { it.id == screen.session },
+                        screen = state.terminal,
+                        extraKeys = state.extraKeys[screen.host] ?: DefaultExtraKeys,
+                        actions = bridge.terminal,
+                        onBack = { bridge.back() },
+                        textLine = state.textLine,
+                        onTextLine = bridge::setTextLine,
+                        onActions = { bridge.showActions(screen.session) },
+                        dictation = state.dictation,
+                        onMic = {
+                            when {
+                                state.dictation != null -> bridge.stopDictation()
+                                androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                                    android.content.pm.PackageManager.PERMISSION_GRANTED -> bridge.startDictation(context)
+                                else -> askMicrophone.launch(android.Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        onDiscard = bridge::discardDictation,
+                    )
+                }
                 Screen.Pair -> PairScreen(
                     pairing = state.pairing,
                     error = state.pairError,
@@ -96,6 +127,12 @@ private fun Notice(code: String, onShown: () -> Unit) {
     val text = when (code) {
         "no_such_session" -> androidx.compose.ui.res.stringResource(R.string.notice_no_such_session)
         "failed" -> androidx.compose.ui.res.stringResource(R.string.notice_failed)
+        "voice_nothing_heard" -> androidx.compose.ui.res.stringResource(R.string.voice_nothing_heard)
+        "voice_terminal_gone" -> androidx.compose.ui.res.stringResource(R.string.voice_terminal_gone)
+        "voice_no_api_key" -> androidx.compose.ui.res.stringResource(R.string.voice_no_api_key)
+        "voice_too_long" -> androidx.compose.ui.res.stringResource(R.string.voice_too_long)
+        "voice_refused" -> androidx.compose.ui.res.stringResource(R.string.voice_refused)
+        "voice_failed" -> androidx.compose.ui.res.stringResource(R.string.voice_failed)
         else -> androidx.compose.ui.res.stringResource(R.string.notice_input_rejected)
     }
     androidx.compose.runtime.LaunchedEffect(code) {

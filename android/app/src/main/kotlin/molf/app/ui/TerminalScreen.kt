@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +76,9 @@ fun TerminalScreen(
     textLine: Boolean,
     onTextLine: (Boolean) -> Unit,
     onActions: () -> Unit = {},
+    dictation: molf.app.Dictation? = null,
+    onMic: () -> Unit = {},
+    onDiscard: () -> Unit = {},
 ) {
     // CTRL and ALT from the rows hold for one next key, typed or tapped.
     val sticky = remember { mutableStateOf(0) }
@@ -112,11 +116,15 @@ fun TerminalScreen(
                     }
                 },
                 update = { view ->
+                    view.cursorRed = dictation != null
                     screen?.let(view::show)
                     if (!view.isFocused) view.post { view.takeFocus() }
                 },
                 modifier = Modifier.fillMaxSize().testTag("terminal"),
             )
+        }
+        if (dictation != null) {
+            RecordingBar(dictation, onDiscard)
         }
         if (textLine) {
             TextLine(
@@ -136,6 +144,8 @@ fun TerminalScreen(
             ctrl = ctrl,
             alt = alt,
             textLine = textLine,
+            recording = dictation != null,
+            onMic = onMic,
             onKey = { name, popup ->
                 when (name.uppercase()) {
                     "CTRL" -> sticky.value = sticky.value xor 2
@@ -195,6 +205,46 @@ private fun TextLine(value: String, onChange: (String) -> Unit, onSend: () -> Un
     }
 }
 
+/// The strip above the keys while the microphone is open (V5): a red
+/// dot, the time, the level by RMS, and a cross that throws the
+/// recording away; a spinner while the daemon listens.
+@Composable
+private fun RecordingBar(dictation: molf.app.Dictation, onDiscard: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).background(Ayu.bar).padding(start = 14.dp, end = 6.dp).testTag("recording"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.height(1.dp))
+        Box(Modifier.width(10.dp).height(10.dp).background(Ayu.red, androidx.compose.foundation.shape.CircleShape))
+        Spacer(Modifier.width(12.dp))
+        val whole = dictation.seconds.toInt()
+        Text(stringResource(R.string.voice_elapsed, whole / 60, whole % 60), style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.width(12.dp))
+        if (dictation.transcribing) {
+            androidx.compose.material3.CircularProgressIndicator(Modifier.width(18.dp).height(18.dp), color = Ayu.accent, strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.voice_transcribing), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        } else {
+            Level(dictation.level, Modifier.weight(1f))
+        }
+        IconButton(onClick = onDiscard, modifier = Modifier.testTag("discard")) {
+            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.dictate_discard), tint = Ayu.text)
+        }
+    }
+}
+
+/// Eighteen bars of the level, newest last.
+@Composable
+private fun Level(level: Float, modifier: Modifier) {
+    val history = remember { mutableStateOf(List(18) { 0f }) }
+    androidx.compose.runtime.LaunchedEffect(level) { history.value = history.value.drop(1) + level }
+    Row(modifier.height(24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(3.dp)) {
+        for (bar in history.value) {
+            Box(Modifier.width(3.dp).height((4 + 20 * bar.coerceIn(0f, 1f)).dp).background(Ayu.red, androidx.compose.foundation.shape.RoundedCornerShape(2.dp)))
+        }
+    }
+}
+
 /// Two rows of eight: seven keys from the host and, eighth, the
 /// microphone (MB12) and the text line.
 @Composable
@@ -203,6 +253,8 @@ private fun ExtraKeys(
     ctrl: Boolean,
     alt: Boolean,
     textLine: Boolean,
+    recording: Boolean,
+    onMic: () -> Unit,
     onKey: (String, String?) -> Unit,
     onTextLine: () -> Unit,
     onSwipeRows: () -> Unit,
@@ -230,7 +282,21 @@ private fun ExtraKeys(
                 repeat(7 - row.keys.size.coerceAtMost(7)) { Spacer(Modifier.weight(1f)) }
                 Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
                     if (index == 0) {
-                        Icon(painterResource(R.drawable.ic_mic), contentDescription = stringResource(R.string.dictate), tint = Ayu.dim)
+                        Box(
+                            Modifier
+                                .width(36.dp)
+                                .height(32.dp)
+                                .background(if (recording) Ayu.red else Ayu.bar, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                                .clickable(onClick = onMic)
+                                .testTag("mic"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_mic),
+                                contentDescription = stringResource(if (recording) R.string.dictate_stop else R.string.dictate),
+                                tint = if (recording) Ayu.bg else Ayu.text,
+                            )
+                        }
                     } else {
                         Icon(
                             painterResource(R.drawable.ic_text_line),

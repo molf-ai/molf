@@ -39,6 +39,15 @@ class TerminalView(context: Context) : View(context) {
 
     var host: Host? = null
 
+    /// The cursor of the terminal a dictation goes to is red (V5).
+    var cursorRed: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     private val text = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         typeface = ResourcesCompat.getFont(context, R.font.lilex_regular)
         textSize = 13f * resources.displayMetrics.scaledDensity
@@ -118,13 +127,16 @@ class TerminalView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         val screen = screen
-        val background = screen?.bg?.let { rgb(it) } ?: Color.rgb(0x0B, 0x0E, 0x14)
+        // "Default" is the phone's own colour (plan/mobile.md, "Цвета"):
+        // the daemon's defaults are whatever theme a window last set, or
+        // none, and the phone never sends its own palette.
+        val background = Color.rgb(0x0B, 0x0E, 0x14)
+        val defaultFg = Color.rgb(0xD5, 0xD2, 0xC8)
         // The view's own rectangle, not the canvas's clip: hosted in
         // Compose, a `drawColor` painted over the bar on the JVM.
         fill.color = background
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
         if (screen == null) return
-        val defaultFg = rgb(screen.fg)
         for ((rowIndex, row) in screen.rows.withIndex()) {
             val top = rowIndex * cellHeight
             var col = 0
@@ -167,7 +179,7 @@ class TerminalView(context: Context) : View(context) {
         screen.cursor?.let { cursor ->
             val left = cursor.col.toInt() * cellWidth
             val top = cursor.row.toInt() * cellHeight
-            fill.color = defaultFg
+            fill.color = if (cursorRed) Color.rgb(0xF0, 0x71, 0x78) else defaultFg
             when (cursor.shape.toInt()) {
                 2 -> canvas.drawRect(left, top, left + 2f, top + cellHeight, fill)
                 3 -> canvas.drawRect(left, top + cellHeight - 2f, left + cellWidth, top + cellHeight, fill)

@@ -1,6 +1,8 @@
 package molf.app
 
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -25,22 +27,59 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    override fun onTrimMemory(level: Int) {
+        Log.i(TAG, "onTrimMemory $level")
+        super.onTrimMemory(level)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeLink(intent)
     }
 
-    /// The app is in front: hosts are connected and kept so (MB7).
+    /// The app is in front: connections proved alive or made anew, the
+    /// showings attached again (MB7).
     override fun onStart() {
         super.onStart()
         Log.i(TAG, "onStart")
-        bridge.start()
+        bridge.foreground()
+        watchNetwork()
     }
 
+    /// Out of sight: showings detached now, connections closed after the
+    /// grace (D126).
     override fun onStop() {
         Log.i(TAG, "onStop")
-        bridge.stop()
+        unwatchNetwork()
+        bridge.background()
         super.onStop()
+    }
+
+    private var network: ConnectivityManager.NetworkCallback? = null
+
+    /// A change of network — Wi-Fi to mobile, the VPN up — remakes every
+    /// connection at once rather than waiting for a socket to admit it is
+    /// dead (MB7).
+    private fun watchNetwork() {
+        val manager = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private var last: Network? = null
+            override fun onAvailable(network: Network) {
+                if (last != null && last != network) bridge.networkChanged()
+                last = network
+            }
+            override fun onLost(network: Network) {
+                if (last == network) last = null
+            }
+        }
+        network = callback
+        manager.registerDefaultNetworkCallback(callback)
+    }
+
+    private fun unwatchNetwork() {
+        val callback = network ?: return
+        network = null
+        getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback)
     }
 
     /// A `molf://pair` link from outside: the camera app, a browser, `adb`.

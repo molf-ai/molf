@@ -122,6 +122,24 @@ impl Daemon {
         Ok(())
     }
 
+    /// How many lines of the daemon's log say `needle`.
+    pub fn log_count(&self, needle: &str) -> Result<usize, String> {
+        let log = std::fs::read_to_string(self.dirs.daemon_log()).map_err(|e| e.to_string())?;
+        Ok(log.lines().filter(|line| line.contains(needle)).count())
+    }
+
+    /// Waits until the log says `needle` at least `at_least` times.
+    pub fn wait_for_log(&self, needle: &str, at_least: usize) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            if self.log_count(needle)? >= at_least {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        Err(format!("the daemon's log did not say {needle:?} {at_least} times"))
+    }
+
     /// A folder for sessions, under the daemon's root.
     pub fn folder(&self) -> PathBuf {
         let folder = self.root.join("work");

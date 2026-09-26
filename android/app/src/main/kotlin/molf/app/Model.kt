@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import molf.app.ui.TerminalActions
+import molf.core.AgentDot
 import molf.core.Core
 import molf.core.CoreException
 import molf.core.ExtraKeyRow
@@ -46,6 +47,18 @@ data class AppState(
     val actions: ULong? = null,
     val renaming: ULong? = null,
     val stopping: ULong? = null,
+    /// The microphone is open, or the daemon is listening to what it heard.
+    val dictation: Dictation? = null,
+)
+
+/// A dictation under way (MB12): its target, how long, how loud, and
+/// whether it is at the service now.
+data class Dictation(
+    val host: String,
+    val session: ULong,
+    val seconds: Float = 0f,
+    val level: Float = 0f,
+    val transcribing: Boolean = false,
 )
 
 /// The core and the state it feeds. The core calls back on its own
@@ -68,7 +81,10 @@ class CoreBridge(storage: Storage, deviceName: String) {
             val shown = _state.value.screen
             if (shown is Screen.Terminal && shown.host == host && shown.session == session) {
                 val snapshot = core.screen(host, session)
+                android.util.Log.i("molf", "screen changed: generation ${snapshot?.generation}")
                 _state.update { it.copy(terminal = snapshot) }
+            } else {
+                android.util.Log.i("molf", "screen changed for a session not in front: $shown")
             }
         }
 
@@ -80,7 +96,65 @@ class CoreBridge(storage: Storage, deviceName: String) {
         override fun notice(host: String, code: String) {
             _state.update { it.copy(notice = code) }
         }
+
+        override fun attention(host: String, session: ULong, name: String, state: AgentDot) {
+            notifier?.show(host, session, name, state)
+        }
+
+        override fun attentionGone(host: String, session: ULong) {
+            notifier?.retract(host, session)
+        }
+
+        override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, failure: String) {
+            val code = when {
+                failure.isNotEmpty() -> failure
+                text.isEmpty() -> "voice_nothing_heard"
+                !delivered -> "voice_terminal_gone"
+                else -> null
+            }
+            if (!delivered && text.isNotEmpty()) keep?.invoke(text)
+            _state.update { it.copy(dictation = null, notice = code) }
+        }
     }
+
+    /// Where an undelivered dictation goes: the clipboard (V4).
+    var keep: ((String) -> Unit)? = null
+
+    private var recorder: Recorder? = null
+
+    /// The microphone opens for the session in front (V1, V2); the
+    /// interface has asked for the permission before this.
+    fun startDictation(context: android.content.Context) {
+        val shown = _state.value.screen as? Screen.Terminal ?: return
+        if (_state.value.dictation != null) return
+        core.dictationStart(shown.host, shown.session)
+        _state.update { it.copy(dictation = Dictation(shown.host, shown.session)) }
+        recorder = Recorder(context) { chunk ->
+            val level = core.dictationFeed(chunk)
+            val seconds = core.dictationSeconds()
+            _state.update { s -> s.copy(dictation = s.dictation?.copy(seconds = seconds, level = level)) }
+        }.also { it.start() }
+    }
+
+    /// The button again: stop and send (V1).
+    fun stopDictation() {
+        val current = _state.value.dictation ?: return
+        recorder?.stop()
+        recorder = null
+        _state.update { it.copy(dictation = current.copy(transcribing = true, level = 0f)) }
+        scope.launch { core.dictationStop() }
+    }
+
+    /// The cross: nothing is sent.
+    fun discardDictation() {
+        recorder?.stop()
+        recorder = null
+        core.dictationDiscard()
+        _state.update { it.copy(dictation = null) }
+    }
+
+    /// Who posts the agents' notifications (MB9); none on the JVM.
+    var notifier: Notifier? = null
 
     /// The showing's size, kept so a re-opened terminal starts at it.
     private var cells: Pair<Int, Int> = 40 to 20
@@ -194,6 +268,9 @@ class CoreBridge(storage: Storage, deviceName: String) {
 
     fun start() = core.start()
     fun stop() = core.stop()
+    fun foreground() = core.foreground()
+    fun background() = core.background()
+    fun networkChanged() = core.networkChanged()
 
     fun show(screen: Screen) = _state.update { it.copy(screen = screen, pairError = null) }
 

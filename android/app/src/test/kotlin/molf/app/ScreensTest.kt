@@ -151,6 +151,20 @@ class ScreensTest {
     }
 
     @Test
+    fun terminalDictating() {
+        compose.setContent {
+            MolfTheme {
+                TerminalScreen(
+                    session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {},
+                    textLine = false, onTextLine = {}, dictation = Dictation("ab".repeat(32), 1u, seconds = 7f, level = 0.6f),
+                )
+            }
+        }
+        compose.onNodeWithTag("recording").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/terminal-dictating.png")
+    }
+
+    @Test
     fun terminalTextLine() {
         compose.setContent {
             MolfTheme { TerminalScreen(session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = true, onTextLine = {}) }

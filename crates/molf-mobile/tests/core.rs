@@ -96,6 +96,8 @@ struct Noted {
     screens: Mutex<Vec<u64>>,
     settings: Mutex<Vec<String>>,
     notices: Mutex<Vec<String>>,
+    attention: Mutex<Vec<(u64, String, Option<molf_mobile::AgentDot>)>>,
+    dictations: Mutex<Vec<(u64, String, bool, String)>>,
 }
 
 impl Listener for Noted {
@@ -113,6 +115,15 @@ impl Listener for Noted {
     }
     fn notice(&self, _host: String, code: String) {
         self.notices.lock().unwrap().push(code);
+    }
+    fn attention(&self, _host: String, session: u64, name: String, state: molf_mobile::AgentDot) {
+        self.attention.lock().unwrap().push((session, name, Some(state)));
+    }
+    fn attention_gone(&self, _host: String, session: u64) {
+        self.attention.lock().unwrap().push((session, String::new(), None));
+    }
+    fn dictation_done(&self, _host: String, session: u64, text: String, delivered: bool, failure: String) {
+        self.dictations.lock().unwrap().push((session, text, delivered, failure));
     }
 }
 
@@ -453,4 +464,146 @@ fn the_phone_starts_names_pins_and_stops_sessions() {
     core.stop_session(host.clone(), id);
     core.rename(host.clone(), id, Some("gone".into()));
     assert!(until(|| noted.notices.lock().unwrap().contains(&"no_such_session".to_string())));
+}
+
+#[test]
+fn the_background_detaches_showings_and_the_return_attaches_them_again() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 40, 12);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
+    let before = noted.screens.lock().unwrap().len();
+
+    // In the background: no screens come, the connection is still there.
+    core.background();
+    std::thread::sleep(Duration::from_millis(500));
+    let quiet = noted.screens.lock().unwrap().len();
+    desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo while-away".into() });
+    desk.input(
+        session.id,
+        session.incarnation,
+        InputEvent::Key(KeyInput { key: "enter".into(), mods: 0, text: None, action: KeyAction::Press }),
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(noted.screens.lock().unwrap().len(), quiet, "screens kept coming in the background");
+    assert_eq!(core.hosts()[0].state, HostState::Connected, "closed before the grace");
+    let _ = before;
+
+    // Back: the showing is attached again and shows what was printed.
+    core.foreground();
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("while-away")),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
+    assert_eq!(core.hosts()[0].state, HostState::Connected);
+}
+
+#[test]
+fn a_network_change_remakes_the_connection_at_once() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 40, 12);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
+    let devices_before = devices(&desk);
+    core.network_changed();
+    assert!(until(|| core.hosts()[0].state == HostState::Connecting || core.hosts()[0].state == HostState::Connected));
+    // Connected again with the same certificate, the showing whole.
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.generation > 0)));
+    assert_eq!(devices(&desk), devices_before);
+    assert!(until(|| {
+        desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo after-change\n".into() });
+        screen_text(&core, &host, session.id.0).contains("after-change")
+    }));
+}
+
+#[test]
+fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "agent");
+    assert!(until(|| !names(&core, &host).is_empty()));
+
+    let event = |signal| molf_agents::HookEvent {
+        session: session.id.0,
+        incarnation: session.incarnation,
+        run: "r1".into(),
+        agent: molf_agents::Agent::Claude,
+        signal,
+    };
+    daemon.hub.agent_event(event(molf_agents::Signal::Started));
+    daemon.hub.agent_event(event(molf_agents::Signal::Working));
+    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into() }));
+    assert!(until(|| noted.attention.lock().unwrap().iter().any(|(s, _, k)| *s == session.id.0 && *k == Some(molf_mobile::AgentDot::Waiting))));
+    let count = noted.attention.lock().unwrap().len();
+    // The same state again: no second note.
+    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into() }));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(noted.attention.lock().unwrap().len(), count);
+    // Seen from the phone: the note is taken back.
+    core.mark_seen(host.clone(), session.id.0);
+    assert!(until(|| noted.attention.lock().unwrap().iter().any(|(s, _, k)| *s == session.id.0 && k.is_none())));
+    assert_eq!(core.hosts()[0].waiting, 0);
+}
+
+#[test]
+fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
+    if std::env::var_os(molf_voice::gemini::API_KEY_VARIABLE).is_some() {
+        eprintln!("skipped: GEMINI_API_KEY is set");
+        return;
+    }
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "dictate");
+    assert!(until(|| !names(&core, &host).is_empty()));
+
+    core.dictation_start(host.clone(), session.id.0);
+    let loud: Vec<u8> = (0..16_000u32).flat_map(|i| ((i % 40) as i16 * 800 - 16_000).to_le_bytes()).collect();
+    assert!(core.dictation_feed(vec![0; 3200]) < 0.01);
+    assert!(core.dictation_feed(loud) > 0.3);
+    assert!((core.dictation_seconds() - 1.1).abs() < 0.05, "{}", core.dictation_seconds());
+    // Without a key the daemon says so instead of asking (V7); the call
+    // itself reached the service's door.
+    core.dictation_stop();
+    let done = noted.dictations.lock().unwrap().clone();
+    assert_eq!(done.len(), 1);
+    assert_eq!((done[0].0, done[0].2, done[0].3.as_str()), (session.id.0, false, "voice_no_api_key"));
+
+    // Discarded: nothing is sent, nothing is said.
+    core.dictation_start(host.clone(), session.id.0);
+    core.dictation_feed(vec![0; 3200]);
+    core.dictation_discard();
+    core.dictation_stop();
+    assert_eq!(noted.dictations.lock().unwrap().len(), 1);
+
+    // Over the ceiling: what does not fit is dropped, the rest still goes.
+    core.dictation_start(host.clone(), session.id.0);
+    core.dictation_feed(vec![0; molf_voice::MAX_AUDIO_BYTES]);
+    core.dictation_feed(vec![0; 4]);
+    assert!(core.dictation_seconds() * 32_000.0 <= molf_voice::MAX_AUDIO_BYTES as f32);
+    core.dictation_stop();
+    let done = noted.dictations.lock().unwrap().clone();
+    assert_eq!(done.len(), 2);
+    assert_ne!(done[1].3, "voice_too_long", "the ceiling was not kept");
 }

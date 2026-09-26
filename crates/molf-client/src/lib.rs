@@ -199,7 +199,8 @@ impl Thread {
             loop {
                 match outgoing.try_recv() {
                     Ok(message) => {
-                        if framed.send(&message).is_err() {
+                        if let Err(error) = framed.send(&message) {
+                            tracing::warn!("connection ended on send: {error}");
                             return intended;
                         }
                     }
@@ -226,19 +227,29 @@ impl Thread {
                     }
                     Ok(Recv::Message(_)) => {}
                     Ok(Recv::Idle) => break,
-                    Err(_) => return intended,
+                    Err(error) => {
+                        // The kind of failure, never what was in the frames.
+                        if !matches!(error, ProtocolError::Closed) {
+                            tracing::warn!("connection ended: {error}");
+                        }
+                        return intended;
+                    }
                 }
                 // A keystroke typed while a burst of screens is being read
                 // does not wait for the burst to end.
                 if let Ok(message) = outgoing.try_recv()
-                    && framed.send(&message).is_err()
+                    && let Err(error) = framed.send(&message)
                 {
+                    tracing::warn!("connection ended on send: {error}");
                     return intended;
                 }
             }
             match wake_reader.wait(fd, &self.waker, None) {
                 Ok(Ready::Socket | Ready::Woken | Ready::Timeout) => {}
-                Err(_) => return intended,
+                Err(error) => {
+                    tracing::warn!("connection ended on wait: {error}");
+                    return intended;
+                }
             }
         }
     }

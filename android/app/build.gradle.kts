@@ -80,6 +80,8 @@ android {
 
     buildFeatures {
         compose = true
+        // `BuildConfig.DEBUG`: the recorder's fixture path is a debug thing.
+        buildConfig = true
     }
 
     compileOptions {

@@ -181,9 +181,14 @@ WebSocket вместе — не дольше 10 с. Неизвестный се�
 **Что можно удалённому клиенту** — белый список: `ListSessions`,
 `SubscribeSessions`, `Spawn`, `RestartSession`, `Attach`/`Detach`/`Resize`,
 `Input`, `Scroll`, `Kill`, `Rename`, `ReorderSession`, `MarkSeen`,
-`Transcribe`, `ConnectionStats`. Остальное — `refused` `remote`; `Pair` от
-спаренного или локального — `refused` `pairing_closed`. Телефон никогда не
-наблюдатель (DM8): он показывает сессию в своём размере (MB3).
+`Transcribe`, `ConnectionStats`, `Pair`. Остальное — `refused` `remote`;
+`Pair` от окна — `refused` `pairing_closed`. `Pair` от спаренного телефона
+при открытом окне — обычное спаривание (D130): телефон забыл компьютер, а
+компьютер его помнит, и код — достаточное доказательство; секрет тратится,
+запись обновляется, открывшему `paired`; неверный секрет — окно закрыто,
+соединение знакомого остаётся; без окна — `refused` `pairing_closed`.
+Телефон никогда не наблюдатель (DM8): он показывает сессию в своём размере
+(MB3).
 
 **MB6. Ввод — как в Termux.** Системная клавиатура — напрямую в pty:
 `onCreateInputConnection` с `TYPE_NULL`, `commitText` → `Input::Text`,
@@ -339,6 +344,9 @@ link); настоящий телефон, Wi-Fi и VPN — ждут владел
 Tailscale и показал сессии. Найдено: диалог принимал закрытие заменённого
 кода за своё — спаривания нумеруются (D129), проверено `remote.rs`
 («Replaced») и `the_pairing_dialog_ignores_the_closing_of_another_code`.
+Там же: телефон после Forget получал на `Pair` отказ, потому что демон его
+помнил, — теперь спаривается заново (D130), тест
+`a_phone_the_daemon_remembers_pairs_again_after_forgetting_it`.
 
 ## Из архива
 

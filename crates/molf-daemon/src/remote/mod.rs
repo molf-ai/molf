@@ -399,10 +399,13 @@ impl Remote {
         }
     }
 
-    /// `Pair` from a guest. Right: the device is written down and told to
-    /// the window. Wrong: the window closes — one attempt is all a guest
-    /// gets — and so does the connection, which the caller does.
-    pub fn pair(&self, guest: Fingerprint, secret: &str, name: String) -> Result<DeviceInfo, CallError> {
+    /// `Pair` from a guest, or from a paired phone that has forgotten this
+    /// computer (D130). Right: the device is written down — anew, for a
+    /// known one — and told to the window. Wrong: the window closes — one
+    /// attempt is all a code gets — and a guest's connection ends too, which
+    /// the caller does. A guest's slot is the caller's to free: a known
+    /// phone took none.
+    pub fn pair(&self, phone: Fingerprint, secret: &str, name: String) -> Result<DeviceInfo, CallError> {
         let mut state = self.state.lock().unwrap();
         let Some(pairing) = state.pairing.take_if(|p| !p.expired()) else {
             state.pairing = None;
@@ -410,13 +413,13 @@ impl Remote {
         };
         drop(state);
         if !molf_tls::secrets_match(&pairing.secret, secret) {
-            tracing::warn!(fingerprint = %guest.short(), "pairing failed: wrong secret");
+            tracing::warn!(fingerprint = %phone.short(), "pairing failed: wrong secret");
             self.tell_opener(&pairing, PairingClosedReason::Failed);
             return Err(CallError::refused(RefusedReason::PairingClosed));
         }
         let name = name.trim().to_string();
         let record = DeviceRecord {
-            fingerprint: guest.to_string(),
+            fingerprint: phone.to_string(),
             name: if name.is_empty() { "phone".to_string() } else { name },
             paired_at: devices::now_secs(),
             last_seen: Some(devices::now_secs()),
@@ -428,11 +431,7 @@ impl Remote {
             devices.records.push(record);
             devices.save();
         }
-        {
-            let mut state = self.state.lock().unwrap();
-            state.guests = state.guests.saturating_sub(1);
-        }
-        tracing::info!(name = %info.name, fingerprint = %guest.short(), "paired");
+        tracing::info!(name = %info.name, fingerprint = %phone.short(), "paired");
         self.tell_opener(&pairing, PairingClosedReason::Paired);
         if let Some(hub) = self.hub.upgrade() {
             hub.broadcast(Update::DevicePaired { device: info.clone() });

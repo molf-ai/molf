@@ -163,6 +163,46 @@ fn the_right_secret_pairs_and_the_device_then_logs_in_on_its_own() {
     assert!(devices(&desk)[0].last_seen.is_some());
 }
 
+/// The phone forgot this computer and the computer still remembers the
+/// phone: its certificate is let in as paired, and `Pair` with the code on
+/// screen pairs it again — the code is the proof (D130). A wrong code closes
+/// the window, and the known phone's connection goes on.
+#[test]
+fn a_phone_the_daemon_remembers_pairs_again_after_forgetting_it() {
+    let daemon = start_remote();
+    let addr = listening(&daemon);
+    let desk = connect(&daemon);
+    subscribe(&desk);
+    let identity = phone();
+    let (_, result) = pair(&open_pairing(&desk), &identity, "Pixel 8");
+    assert!(matches!(result, CallResult::Ok), "{result:?}");
+    assert_eq!(pairing_closed(&desk), Some(PairingClosedReason::Paired));
+
+    let link = open_pairing(&desk);
+    let back = connect_phone(addr, &identity, daemon_fingerprint(&daemon)).expect("paired certificate");
+    let result = back.call(Call::Pair { secret: link.secret.clone(), name: "Pixel 8 again".into() });
+    assert!(matches!(result, CallResult::Ok), "{result:?}");
+    assert_eq!(pairing_closed(&desk), Some(PairingClosedReason::Paired));
+    let listed = devices(&desk);
+    assert_eq!(listed.len(), 1, "one record per certificate");
+    assert_eq!(listed[0].name, "Pixel 8 again");
+    assert!(matches!(back.call(Call::ListSessions), CallResult::Sessions { .. }));
+    // The code is spent: a stranger with it is not let in.
+    assert!(connect_phone(addr, &phone(), daemon_fingerprint(&daemon)).is_err());
+
+    // A wrong code from the known phone closes the window and nothing else.
+    let _link = open_pairing(&desk);
+    let error = back.error(Call::Pair { secret: "00".repeat(16), name: "Pixel 8".into() });
+    assert_eq!(error.reason(), Some(RefusedReason::PairingClosed));
+    assert_eq!(pairing_closed(&desk), Some(PairingClosedReason::Failed));
+    assert!(matches!(back.call(Call::ListSessions), CallResult::Sessions { .. }), "the known phone was thrown out");
+    assert_eq!(devices(&desk).len(), 1);
+
+    // No window open: refused like any code.
+    let error = back.error(Call::Pair { secret: "00".repeat(16), name: "Pixel 8".into() });
+    assert_eq!(error.reason(), Some(RefusedReason::PairingClosed));
+}
+
 #[test]
 fn a_used_secret_an_expired_one_and_a_wrong_one_are_refused_and_nothing_is_written() {
     let daemon = start_remote();

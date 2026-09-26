@@ -25,6 +25,8 @@ targets:
       properties:
         CFBundleDisplayName: molf
         UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: molf connects to your own computer on the local network.
+        NSMicrophoneUsageDescription: molf dictates into the terminal of your computer.
         CFBundleURLTypes:
           - CFBundleURLName: su.molf.pair
             CFBundleURLSchemes: [molf]

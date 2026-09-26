@@ -20,13 +20,28 @@ import molf.core.ScrollPosition
 import molf.core.SessionRow
 import molf.core.Storage
 
-/// Which screen is in front. One stack of at most two: the computers, and
-/// what was opened from them.
+/// Which screen is in front. One stack of at most two: home — the
+/// sessions of the current computer — and what was opened from it. There
+/// is no screen of computers: the current one is picked in home's bar
+/// (D149).
 sealed interface Screen {
-    data object Hosts : Screen
-    data class Sessions(val host: String) : Screen
+    data object Home : Screen
     data object Pair : Screen
     data class Terminal(val host: String, val session: ULong) : Screen
+}
+
+/// The computer last looked at, kept between launches: the app opens on
+/// it rather than asking which one every time (D149).
+interface LastHost {
+    fun load(): String?
+    fun save(host: String)
+
+    class InMemory(private var host: String? = null) : LastHost {
+        override fun load() = host
+        override fun save(host: String) {
+            this.host = host
+        }
+    }
 }
 
 enum class PairError { NotALink, Unreachable, Refused, Failed }
@@ -36,7 +51,9 @@ enum class PairError { NotALink, Unreachable, Refused, Failed }
 data class AppState(
     val hosts: List<HostInfo> = emptyList(),
     val sessions: Map<String, List<SessionRow>> = emptyMap(),
-    val screen: Screen = Screen.Hosts,
+    /// The computer home shows; none only while nothing is paired.
+    val current: String? = null,
+    val screen: Screen = Screen.Home,
     val pairing: Boolean = false,
     val pairError: PairError? = null,
     /// The copy of the screen of the session being shown, if any.
@@ -47,13 +64,10 @@ data class AppState(
     val textLine: Boolean = false,
     /// A code the interface turns into words (D91); cleared once shown.
     val notice: String? = null,
-    /// The session whose actions are up, and which step of them.
-    val actions: ULong? = null,
+    /// The session whose name is being edited, or whose stop is being
+    /// asked about. The menu before them is the row's own.
     val renaming: ULong? = null,
     val stopping: ULong? = null,
-    /// The list of sessions is in its reorder mode: rows are moved by
-    /// their handles and neither open nor show their actions.
-    val reordering: Boolean = false,
     /// The microphone is open, or the daemon is listening to what it heard.
     val dictation: Dictation? = null,
 )
@@ -84,14 +98,26 @@ class CoreBridge(
     /// moment apart ran on two threads, and under load the second reached
     /// the daemon first ("ehco" for "echo", seen on the emulator).
     private val pty: CoroutineScope = PtyScope,
+    private val lastHost: LastHost = LastHost.InMemory(),
     makeCore: (Storage, Listener) -> CoreInterface = { s, l -> Core(s, l, deviceName) },
 ) {
-    private val _state = MutableStateFlow(AppState())
+    private val _state = MutableStateFlow(AppState(current = lastHost.load()))
     val state: StateFlow<AppState> = _state
+
+    /// The state with `hosts` in it and a current computer that is one of
+    /// them: the one asked for, else the one kept, else the first. A
+    /// forgotten current gives way to the next paired one.
+    private fun withHosts(state: AppState, hosts: List<HostInfo>, wanted: String? = state.current): AppState {
+        val current = wanted?.takeIf { w -> hosts.any { it.id == w } } ?: hosts.firstOrNull()?.id
+        if (current != null && current != state.current) lastHost.save(current)
+        val sessions = if (current != null && current !in state.sessions) state.sessions + (current to core.sessions(current)) else state.sessions
+        return state.copy(hosts = hosts, current = current, sessions = sessions)
+    }
 
     private val listener = object : Listener {
         override fun hostsChanged() {
-            _state.update { it.copy(hosts = core.hosts()) }
+            val hosts = core.hosts()
+            _state.update { withHosts(it, hosts) }
         }
 
         override fun sessionsChanged(host: String) {
@@ -102,11 +128,13 @@ class CoreBridge(
                 // the list comes back, as the window's tab closes.
                 val shown = state.screen
                 val ended = shown is Screen.Terminal && shown.host == host && sessions.none { it.id == shown.session }
-                state.copy(
-                    sessions = state.sessions + (host to sessions),
-                    hosts = core.hosts(),
-                    screen = if (ended) Screen.Sessions(host) else shown,
-                    terminal = if (ended) null else state.terminal,
+                withHosts(
+                    state.copy(
+                        sessions = state.sessions + (host to sessions),
+                        screen = if (ended) Screen.Home else shown,
+                        terminal = if (ended) null else state.terminal,
+                    ),
+                    core.hosts(),
                 )
             }
         }
@@ -256,9 +284,8 @@ class CoreBridge(
     // ---------------------------------------------------------------- managing (MB-4)
 
     private fun host(): String? = when (val screen = _state.value.screen) {
-        is Screen.Sessions -> screen.host
         is Screen.Terminal -> screen.host
-        else -> null
+        else -> _state.value.current
     }
 
     fun sessionRow(id: ULong): SessionRow? = host()?.let { h -> _state.value.sessions[h].orEmpty().firstOrNull { it.id == id } }
@@ -276,12 +303,10 @@ class CoreBridge(
         }
     }
 
-    fun showActions(id: ULong?) = _state.update { it.copy(actions = id, renaming = null, stopping = null) }
+    /// The rename or stop dialog goes away with nothing done.
+    fun dismissDialog() = _state.update { it.copy(renaming = null, stopping = null) }
 
-    /// Into the reorder mode, from the bar or from a row's actions; out of
-    /// it with Done or Back.
-    fun reorderMode(on: Boolean) = _state.update { it.copy(reordering = on, actions = null) }
-    fun showRename(id: ULong) = _state.update { it.copy(actions = null, renaming = id) }
+    fun showRename(id: ULong) = _state.update { it.copy(renaming = id, stopping = null) }
 
     fun rename(id: ULong, name: String?) {
         val host = host() ?: return
@@ -291,7 +316,6 @@ class CoreBridge(
 
     fun setPinned(id: ULong, pinned: Boolean) {
         val host = host() ?: return
-        _state.update { it.copy(actions = null) }
         scope.launch { core.setPinned(host, id, pinned) }
     }
 
@@ -307,7 +331,7 @@ class CoreBridge(
     fun askStop(id: ULong) {
         val row = sessionRow(id)
         if (row?.agent != null) {
-            _state.update { it.copy(actions = null, stopping = id) }
+            _state.update { it.copy(renaming = null, stopping = id) }
         } else {
             stop(id)
         }
@@ -316,7 +340,7 @@ class CoreBridge(
     fun stop(id: ULong) {
         val host = host() ?: return
         val shown = _state.value.screen
-        _state.update { it.copy(actions = null, stopping = null) }
+        _state.update { it.copy(stopping = null) }
         if (shown is Screen.Terminal && shown.session == id) back()
         scope.launch { core.stopSession(host, id) }
     }
@@ -325,33 +349,52 @@ class CoreBridge(
 
     val core: CoreInterface = makeCore(storage, listener).also { it.initLogging() }
 
+    // The paired computers are known before any connection: without them
+    // the first frame would be the first-launch screen, flashing by.
+    init {
+        val hosts = core.hosts()
+        _state.update { withHosts(it, hosts) }
+    }
+
     fun start() = core.start()
     fun stop() = core.stop()
     fun foreground() = core.foreground()
     fun background() = core.background()
     fun networkChanged() = core.networkChanged()
 
-    fun show(screen: Screen) = _state.update { it.copy(screen = screen, pairError = null, reordering = false) }
+    fun show(screen: Screen) = _state.update { it.copy(screen = screen, pairError = null) }
 
+    /// Home is the bottom of the stack: Back there leaves the app.
     fun back(): Boolean {
-        if (_state.value.reordering) {
-            reorderMode(false)
-            return true
-        }
         val screen = _state.value.screen
         when (screen) {
-            Screen.Hosts -> return false
+            Screen.Home -> return false
             is Screen.Terminal -> {
                 scope.launch { core.detach(screen.host, screen.session) }
-                _state.update { it.copy(screen = Screen.Sessions(screen.host), terminal = null) }
+                _state.update { it.copy(screen = Screen.Home, terminal = null) }
             }
-            else -> show(Screen.Hosts)
+            Screen.Pair -> show(Screen.Home)
         }
         return true
     }
 
-    fun open(host: String) {
-        _state.update { it.copy(screen = Screen.Sessions(host), sessions = it.sessions + (host to core.sessions(host))) }
+    /// Another computer picked in home's bar; kept for the next launch.
+    fun choose(host: String) {
+        _state.update { withHosts(it, it.hosts, wanted = host) }
+    }
+
+    /// An agent's notification tapped: its session, on its computer, which
+    /// becomes the current one — Back from the terminal lands among that
+    /// computer's sessions (D149).
+    fun openFromNotification(host: String, session: ULong) {
+        if (_state.value.hosts.none { it.id == host }) return
+        val shown = _state.value.screen
+        if (shown is Screen.Terminal) {
+            if (shown.host == host && shown.session == session) return
+            scope.launch { core.detach(shown.host, shown.session) }
+        }
+        choose(host)
+        openTerminal(host, session)
     }
 
     fun forget(host: String) {
@@ -371,7 +414,7 @@ class CoreBridge(
             _state.update { state ->
                 outcome.fold(
                     onSuccess = { host ->
-                        state.copy(pairing = false, screen = Screen.Sessions(host), sessions = state.sessions + (host to core.sessions(host)))
+                        withHosts(state.copy(pairing = false, screen = Screen.Home), core.hosts(), wanted = host)
                     },
                     onFailure = { error ->
                         val kind = when (error) {

@@ -19,7 +19,10 @@ class MainActivity : ComponentActivity() {
         setContent { App(bridge) }
         // Only the first creation takes the link: a recreated activity
         // gets the same intent again, and the link is not a second scan.
-        if (savedInstanceState == null) takeLink(intent)
+        if (savedInstanceState == null) {
+            takeLink(intent)
+            takeNotification(intent)
+        }
     }
 
     override fun onDestroy() {
@@ -35,6 +38,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeLink(intent)
+        takeNotification(intent)
     }
 
     /// The app is in front: connections proved alive or made anew, the
@@ -91,6 +95,16 @@ class MainActivity : ComponentActivity() {
             setIntent(intent)
             bridge.pair(link)
         }
+    }
+
+    /// An agent's notification tapped: its session opens (D149). Taken
+    /// once, like the link.
+    private fun takeNotification(intent: Intent?) {
+        val host = intent?.getStringExtra(Notifier.EXTRA_HOST) ?: return
+        val session = intent.getLongExtra(Notifier.EXTRA_SESSION, -1)
+        intent.removeExtra(Notifier.EXTRA_HOST)
+        setIntent(intent)
+        if (session >= 0) bridge.openFromNotification(host, session.toULong())
     }
 
     private companion object {

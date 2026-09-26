@@ -46,7 +46,8 @@ class CoreBridgeTest {
     private lateinit var listener: Listener
     private val failures = mutableListOf<Throwable>()
     private val inline = inlineScope(CoroutineExceptionHandler { _, e -> failures += e })
-    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline) { _, l ->
+    private val kept = LastHost.InMemory()
+    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, lastHost = kept) { _, l ->
         listener = l
         core
     }
@@ -74,8 +75,10 @@ class CoreBridgeTest {
         core.sessions["b"] = listOf(agent)
         core.hosts = listOf(workstation)
         listener.sessionsChanged("b")
-        assertEquals(mapOf("a" to listOf(shell), "b" to listOf(agent)), state.sessions)
+        // The workstation, current as the only one paired, has its list too.
+        assertEquals(mapOf("a" to listOf(shell), workstation.id to emptyList(), "b" to listOf(agent)), state.sessions)
         assertEquals(listOf(workstation), state.hosts)
+        assertEquals(workstation.id, state.current)
     }
 
     @Test
@@ -83,7 +86,7 @@ class CoreBridgeTest {
         showTerminal("a", 1u)
         core.sessions["a"] = listOf(shell)
         listener.sessionsChanged("a")
-        assertEquals(Screen.Sessions("a"), state.screen)
+        assertEquals(Screen.Home, state.screen)
         assertNull(state.terminal)
     }
 
@@ -172,14 +175,89 @@ class CoreBridgeTest {
 
     @Test
     fun pairingOpensTheSessionsOfTheNewHost() {
+        onHost("a")
         core.pair = { "h" }
+        core.hosts = core.hosts + host("h")
         core.sessions["h"] = listOf(shell)
         bridge.show(Screen.Pair)
         bridge.pair("molf://pair?…")
         assertFalse(state.pairing)
         assertNull(state.pairError)
-        assertEquals(Screen.Sessions("h"), state.screen)
+        assertEquals(Screen.Home, state.screen)
+        assertEquals("h", state.current)
+        assertEquals("h", kept.load())
         assertEquals(listOf(shell), state.sessions["h"])
+    }
+
+    // ------------------------------------------------------------ the current computer (D149)
+
+    @Test
+    fun theKeptComputerIsCurrentFromTheStart() {
+        core.hosts = listOf(host("a"), host("b"))
+        val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, lastHost = LastHost.InMemory("b")) { _, _ -> core }
+        assertEquals("b", bridge.state.value.current)
+        assertEquals(Screen.Home, bridge.state.value.screen)
+    }
+
+    @Test
+    fun anUnknownKeptComputerGivesWayToTheFirst() {
+        core.hosts = listOf(host("a"), host("b"))
+        val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, lastHost = LastHost.InMemory("gone")) { _, _ -> core }
+        assertEquals("a", bridge.state.value.current)
+    }
+
+    @Test
+    fun nothingPairedMeansNoCurrent() {
+        assertNull(state.current)
+        assertEquals(Screen.Home, state.screen)
+        assertFalse(bridge.back())
+    }
+
+    @Test
+    fun choosingAComputerMakesItCurrentAndKeepsIt() {
+        core.hosts = listOf(host("a"), host("b"))
+        core.sessions["b"] = listOf(shell)
+        listener.hostsChanged()
+        assertEquals("a", state.current)
+        bridge.choose("b")
+        assertEquals("b", state.current)
+        assertEquals("b", kept.load())
+        assertEquals(listOf(shell), state.sessions["b"])
+        // One not paired is not chosen.
+        bridge.choose("x")
+        assertEquals("a", state.current)
+    }
+
+    @Test
+    fun forgettingTheCurrentComputerMovesToTheNext() {
+        core.hosts = listOf(host("a"), host("b"))
+        listener.hostsChanged()
+        bridge.choose("b")
+        core.hosts = listOf(host("a"))
+        listener.hostsChanged()
+        assertEquals("a", state.current)
+        core.hosts = emptyList()
+        listener.hostsChanged()
+        assertNull(state.current)
+    }
+
+    @Test
+    fun aNotificationOpensItsSessionOnItsComputer() {
+        core.hosts = listOf(host("a"), host("b"))
+        listener.hostsChanged()
+        showTerminal("a", 1u)
+        core.calls.clear()
+        bridge.openFromNotification("b", 2u)
+        assertEquals("b", state.current)
+        assertEquals(Screen.Terminal("b", 2u), state.screen)
+        assertEquals(listOf("detach a 1", "sessions b", "markSeen b 2", "attach b 2 40x20"), core.calls)
+        // Back lands among that computer's sessions.
+        bridge.back()
+        assertEquals(Screen.Home, state.screen)
+        assertEquals("b", state.current)
+        // A computer no longer paired: nothing opens.
+        bridge.openFromNotification("x", 1u)
+        assertEquals(Screen.Home, state.screen)
     }
 
     @Test
@@ -244,31 +322,17 @@ class CoreBridgeTest {
     }
 
     @Test
-    fun backDetachesTheTerminalThenClimbsToTheHosts() {
+    fun backDetachesTheTerminalThenLeavesFromHome() {
         showTerminal("a", 1u)
         core.calls.clear()
         assertTrue(bridge.back())
         assertEquals(listOf("detach a 1"), core.calls)
-        assertEquals(Screen.Sessions("a"), state.screen)
+        assertEquals(Screen.Home, state.screen)
         assertNull(state.terminal)
-        assertTrue(bridge.back())
-        assertEquals(Screen.Hosts, state.screen)
         assertFalse(bridge.back())
-    }
-
-    /// Back leaves the reorder mode before it leaves the list (D145); so
-    /// does going anywhere else.
-    @Test
-    fun backLeavesTheReorderModeFirst() {
-        bridge.show(Screen.Sessions("a"))
-        bridge.reorderMode(true)
-        assertTrue(state.reordering)
+        bridge.show(Screen.Pair)
         assertTrue(bridge.back())
-        assertFalse(state.reordering)
-        assertEquals(Screen.Sessions("a"), state.screen)
-        bridge.reorderMode(true)
-        bridge.show(Screen.Hosts)
-        assertFalse(state.reordering)
+        assertEquals(Screen.Home, state.screen)
     }
 
     // ------------------------------------------------------------ managing (MB-4)
@@ -276,19 +340,19 @@ class CoreBridgeTest {
     @Test
     fun newSessionSpawnsAtTheLastKnownSizeAndOpensIt() {
         core.spawn = { 7u }
-        bridge.open("a")
+        onHost("a")
         bridge.newSession()
-        assertEquals(listOf("sessions a", "spawn a 40x20", "markSeen a 7", "attach a 7 40x20"), core.calls)
+        assertEquals(listOf("spawn a 40x20", "markSeen a 7", "attach a 7 40x20"), core.calls)
         assertEquals(Screen.Terminal("a", 7u), state.screen)
     }
 
     @Test
     fun newSessionThatFailsSaysSoAndStays() {
         core.spawn = { throw CoreException.Failed("") }
-        bridge.open("a")
+        onHost("a")
         bridge.newSession()
         assertEquals("failed", state.notice)
-        assertEquals(Screen.Sessions("a"), state.screen)
+        assertEquals(Screen.Home, state.screen)
     }
 
     @Test
@@ -298,18 +362,15 @@ class CoreBridgeTest {
         bridge.setPinned(1u, true)
         assertEquals(emptyList<String>(), core.calls)
 
-        bridge.open("a")
-        core.calls.clear()
-        bridge.showActions(1u)
-        assertEquals(1uL, state.actions)
+        onHost("a")
         bridge.showRename(1u)
-        assertNull(state.actions)
         assertEquals(1uL, state.renaming)
+        bridge.dismissDialog()
+        assertNull(state.renaming)
+        bridge.showRename(1u)
         bridge.rename(1u, "x")
         assertNull(state.renaming)
-        bridge.showActions(1u)
         bridge.setPinned(1u, true)
-        assertNull(state.actions)
         bridge.rename(1u, null)
         assertEquals(listOf("rename a 1 x", "setPinned a 1 true", "rename a 1 null"), core.calls)
     }
@@ -318,8 +379,7 @@ class CoreBridgeTest {
     fun reorderGoesToTheHostOnScreen() {
         bridge.reorder(1u, 2, true)
         assertEquals(emptyList<String>(), core.calls)
-        bridge.open("a")
-        core.calls.clear()
+        onHost("a")
         bridge.reorder(1u, 2, true)
         assertEquals(listOf("reorder a 1 2 true"), core.calls)
     }
@@ -327,17 +387,14 @@ class CoreBridgeTest {
     @Test
     fun stopAsksOnlyWhenAnAgentLivesInTheSession() {
         core.sessions["a"] = listOf(agent, shell)
-        bridge.open("a")
-        core.calls.clear()
+        onHost("a")
 
         bridge.askStop(shell.id)
         assertEquals(listOf("stopSession a 2"), core.calls)
         assertNull(state.stopping)
 
-        bridge.showActions(agent.id)
         bridge.askStop(agent.id)
         assertEquals(agent.id, state.stopping)
-        assertNull(state.actions)
         assertEquals(listOf("stopSession a 2"), core.calls)
 
         bridge.stop(agent.id)
@@ -351,7 +408,7 @@ class CoreBridgeTest {
         core.calls.clear()
         bridge.stop(1u)
         assertEquals(listOf("detach a 1", "stopSession a 1"), core.calls)
-        assertEquals(Screen.Sessions("a"), state.screen)
+        assertEquals(Screen.Home, state.screen)
     }
 
     @Test
@@ -413,6 +470,16 @@ class CoreBridgeTest {
     private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", pinned = false, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
     private val shell = SessionRow(2u, 1u, "~", "/home/me", pinned = false, running = true, agent = null)
     private val picture = ScreenSnapshot(3u, 40u, emptyList(), 0u, ScrollPosition(0u, 0f), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
+
+    private fun host(id: String) = HostInfo(id, id, listOf("10.0.0.1:7337"), HostState.CONNECTED, 0u, 0u)
+
+    /// `id` paired and current, with nothing asked of the core yet.
+    private fun onHost(id: String) {
+        core.hosts = core.hosts.filter { it.id != id } + host(id)
+        listener.hostsChanged()
+        bridge.choose(id)
+        core.calls.clear()
+    }
 
     /// A terminal in front with its first screen already on it, on a host
     /// whose voice setting the bridge has heard.

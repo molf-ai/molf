@@ -21,6 +21,8 @@ object Ayu {
     val border = Color(0xFF232833)
     val row = Color(0xFF1A1F29)
     val key = Color(0xFF1A1F29)
+    /// A held row, lifted over the list.
+    val lifted = Color(0xFF1F2430)
     val keyBorder = Color(0xFF2C323D)
     val text = Color(0xFFE6E1CF)
     val muted = Color(0xFF9BA0A8)

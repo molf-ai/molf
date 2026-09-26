@@ -19,7 +19,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -96,7 +95,8 @@ fun TerminalScreen(
     onBack: () -> Unit,
     textLine: Boolean,
     onTextLine: (Boolean) -> Unit,
-    onActions: () -> Unit = {},
+    /// The session's ⋮ in the bar: the same menu as its row's.
+    menu: SessionMenu? = null,
     dictation: molf.app.Dictation? = null,
     /// The host has voice input on (`voice.enabled` in its daemon.json,
     /// V8): without it there is no microphone key at all.
@@ -118,9 +118,7 @@ fun TerminalScreen(
                 Text(session?.name ?: "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 AgentLine(session)
             }
-            IconButton(onClick = onActions, modifier = Modifier.testTag("session-actions")) {
-                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.session_actions), tint = Ayu.text)
-            }
+            if (session != null && menu != null) SessionMenuButton(session, menu, tint = Ayu.text, tag = "session-actions")
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
             AndroidView(

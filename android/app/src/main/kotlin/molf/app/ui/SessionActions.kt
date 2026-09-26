@@ -4,8 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,59 +34,55 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import molf.app.R
 import molf.core.SessionRow
 
-/// The actions of a session (mockup 7): a card at the bottom over a scrim,
-/// with Rename, Pin or Unpin, Reset name, Reorder — the list's reorder
-/// mode — and, apart, Stop. Drawn inside
-/// the screen rather than as a dialog window, so the screenshot layer
-/// sees it too.
+/// What a session's ⋮ does (D149). The same menu drops from a row of
+/// the list and from the terminal's bar; order is not in it — a row is
+/// moved by holding it.
+class SessionMenu(
+    val onRename: (SessionRow) -> Unit,
+    val onPin: (SessionRow, Boolean) -> Unit,
+    val onResetName: (SessionRow) -> Unit,
+    val onStop: (SessionRow) -> Unit,
+)
+
+/// The ⋮ and the menu it drops, anchored under it — the row's own
+/// overflow menu, as Drive, Files and YouTube Music put one on each row.
+/// The menu is a window of its own: its tags are exposed again for the
+/// live layer, as the dialogs' are.
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun SessionActionsSheet(
-    session: SessionRow,
-    onDismiss: () -> Unit,
-    onRename: () -> Unit,
-    onPin: (Boolean) -> Unit,
-    onResetName: () -> Unit,
-    onReorder: () -> Unit,
-    onStop: () -> Unit,
-) {
-    Box(Modifier.fillMaxSize().background(Color(0xB305070A)).clickable(onClick = onDismiss).testTag("actions")) {
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .padding(start = 8.dp, end = 8.dp, bottom = 24.dp)
-                .fillMaxWidth()
-                .background(Ayu.bg, RoundedCornerShape(8.dp))
-                .border(1.dp, Ayu.border, RoundedCornerShape(8.dp))
-                .clickable(enabled = false) {}
-                .padding(6.dp),
+fun SessionMenuButton(session: SessionRow, menu: SessionMenu, modifier: Modifier = Modifier, tint: Color = Ayu.dim, tag: String = "session-more") {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag(tag)) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.session_actions), tint = tint)
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            shape = RoundedCornerShape(6.dp),
+            containerColor = Ayu.row,
+            border = BorderStroke(1.dp, Ayu.keyBorder),
+            modifier = Modifier.width(200.dp).semantics { testTagsAsResourceId = true }.testTag("actions"),
         ) {
-            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp)) {
-                Text(session.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(session.cwd, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            fun pick(action: () -> Unit) {
+                open = false
+                action()
             }
-            Rule()
-            Action(stringResource(R.string.rename), "action-rename", onRename)
-            Action(stringResource(if (session.pinned) R.string.unpin else R.string.pin), "action-pin", onClick = { onPin(!session.pinned) })
-            Action(stringResource(R.string.reset_name), "action-reset-name", onResetName)
-            Action(stringResource(R.string.reorder), "action-reorder", onReorder)
-            Rule()
-            Action(stringResource(R.string.stop), "action-stop", onStop, color = Ayu.red)
+            Action(stringResource(R.string.rename), "action-rename") { pick { menu.onRename(session) } }
+            Action(stringResource(if (session.pinned) R.string.unpin else R.string.pin), "action-pin") { pick { menu.onPin(session, !session.pinned) } }
+            Action(stringResource(R.string.reset_name), "action-reset-name") { pick { menu.onResetName(session) } }
+            Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(Ayu.keyBorder))
+            Action(stringResource(R.string.stop), "action-stop", color = Ayu.red) { pick { menu.onStop(session) } }
         }
     }
 }
 
 @Composable
-private fun Rule() {
-    Box(Modifier.fillMaxWidth().height(1.dp).background(Ayu.border))
-}
-
-@Composable
-private fun Action(label: String, tag: String, onClick: () -> Unit, color: Color = Ayu.text) {
+private fun Action(label: String, tag: String, color: Color = Ayu.text, onClick: () -> Unit) {
     Box(
         Modifier.fillMaxWidth().height(48.dp).clickable(onClick = onClick).padding(horizontal = 16.dp).testTag(tag),
         contentAlignment = Alignment.CenterStart,

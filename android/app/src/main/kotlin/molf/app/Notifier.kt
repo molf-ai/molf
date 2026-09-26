@@ -35,7 +35,12 @@ class Notifier(private val context: Context) {
         val open = PendingIntent.getActivity(
             context,
             id(host, session),
-            Intent(context, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            // The session itself, on its computer (D149); the request code
+            // keeps each notification's extras its own.
+            Intent(context, MainActivity::class.java)
+                .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(EXTRA_HOST, host)
+                .putExtra(EXTRA_SESSION, session.toLong()),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val note = NotificationCompat.Builder(context, CHANNEL)
@@ -54,7 +59,9 @@ class Notifier(private val context: Context) {
 
     private fun id(host: String, session: ULong): Int = (host.hashCode() * 31 + session.toLong().hashCode()) and 0x7fffffff
 
-    private companion object {
-        const val CHANNEL = "agents"
+    companion object {
+        private const val CHANNEL = "agents"
+        const val EXTRA_HOST = "molf.host"
+        const val EXTRA_SESSION = "molf.session"
     }
 }

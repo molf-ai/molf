@@ -317,7 +317,8 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 
 ## Стек
 
-**Ядро — крейт `molf-mobile`** (cdylib, UniFFI, proc-macro без UDL).
+**Ядро — крейт `molf-mobile`** (cdylib для Android, staticlib для iOS —
+D151, UniFFI, proc-macro без UDL).
 Стоит на `molf-proto` и `molf-client`. Держит соединение, спаривание,
 реплики экранов, модель списка сессий и реконнект. Kotlin получает от него
 готовые снимки и события через callback-интерфейс на своём потоке, а не

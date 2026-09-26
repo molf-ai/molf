@@ -10,7 +10,9 @@ publish.workspace = true
 # same crate goes under a second interface if one is ever written.
 [lib]
 name = "molf_mobile"
-crate-type = ["cdylib", "rlib"]
+# Apple apps link a static archive and cannot load a cdylib; Android keeps
+# its cdylib, the host tests and the bindings generator use the rlib.
+crate-type = ["cdylib", "rlib", "staticlib"]
 
 [[bin]]
 name = "uniffi-bindgen"

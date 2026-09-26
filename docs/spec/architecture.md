@@ -123,9 +123,13 @@ gpui-component — `rev = 14ba786`. Обновляются только вмес
 первой сборке. Сменить пин — поправить `PIN` в скрипте и запустить его снова.
 
 **A10. Окружение** — `flake.nix`, `nix develop` — единственный проверяемый
-способ собрать; компилятор — `rust-toolchain.toml` (1.95.0). Шрифты (IBM Plex
-Sans, Lilex), темы, каталоги строк, умолчания настроек и клавиш — внутри
-бинарника. Release с `debug = 1`.
+способ собрать; компилятор — `rust-toolchain.toml` (1.95.0). На macOS
+(nix-darwin) та же оболочка даёт zig, pkg-config, cmake, jq, hyperfine, а
+компилятор и SDK — Xcode: nix-овский clang и его копия SDK для GPUI не
+нужны, и `shellHook` ставит `/usr/bin` перед ними; библиотеки GPUI для
+Linux, дисплей и шины живого слоя, Android SDK — только на Linux. Шрифты
+(IBM Plex Sans, Lilex), темы, каталоги строк, умолчания настроек и клавиш —
+внутри бинарника. Release с `debug = 1`.
 
 **A10a. Пакет** (D103). `nix build` собирает `molf` и `molf-hook` через crane
 тем же компилятором из `rust-toolchain.toml`; зависимости кешируются
@@ -135,11 +139,17 @@ nix-выражение самого Ghostty (input `ghostty` на том же к
 `GHOSTTY_VT_LIB_DIR` и Zig не запускает. В пакете — иконка из
 `assets/icon/molf.png` и `assets/molf.desktop`. Тестов пакет не гоняет.
 
-**A11. Платформы.** Linux X11/Wayland — основная; macOS — сборка и слой 1
-(архив A17–A18: слейв pty по имени из `TIOCPTYGNAME` вместо `TIOCGPTPEER`,
-`proc_pidinfo` вместо `/proc`, канонизация путей). Код pty для Darwin
-собирается только на macOS; здесь его не собрать и не проверить. Трея на
-macOS нет до спайка TR7 ([план](../plan/README.md#трей-на-macos)).
+**A11. Платформы.** Linux X11/Wayland — основная; macOS — сборка, слои
+1–2 и свой живой слой (TS9, D134). Что у Darwin своё (архив A17–A18 и
+2026-09-26): слейв pty по имени из `TIOCPTYGNAME` вместо `TIOCGPTPEER`,
+`proc_pidinfo` и `KERN_PROCARGS2` вместо `/proc` (имя и командная строка
+процесса переднего плана), kqueue `EVFILT_PROC` вместо pidfd (выход
+агента), `pipe` + `fcntl` вместо `pipe2`, канонизация путей; принятый
+TCP-сокет телефона возвращается в блокирующий режим — BSD наследует
+`O_NONBLOCK` слушателя, Linux нет; loopback зовётся `lo0`; Option — не
+Alt, пока не попросят (`option_as_alt`, D133). Трей — `NSStatusItem`
+(TR1, TR7, D132). Код Darwin собирается только на macOS: проверяется на
+ноутбуке владельца по ssh, не здесь.
 
 ## Проверено
 
@@ -154,8 +164,12 @@ macOS нет до спайка TR7 ([план](../plan/README.md#трей-на-m
 116 МиБ; слой 1 — `slow_client`,
 `compressed_history_reads_searches_and_reflows_as_before`. Пакет (A10a,
 2026-09-25): `nix build` собрал `molf` и `molf-hook` с иконкой и
-`molf.desktop`; владелец ставит его из `~/nixos`. Не проверено: всё, что
-относится к macOS (A11), — на этой машине не собирается.
+`molf.desktop`; владелец ставит его из `~/nixos`. macOS (2026-09-26, на
+ноутбуке владельца по ssh, macOS 26.6, M1): `cargo build` в `nix develop`,
+`cargo test --workspace --exclude live` зелёный, `cargo clippy`, `cargo
+fmt --check`, `cargo xtask live` — пять сценариев macOS (TS9). Пакет
+`nix build` на darwin не делался: `.app`, подпись и `Info.plist` —
+отдельный вопрос ([план](../plan/README.md#ждут-владельца)).
 
 ## Из архива
 

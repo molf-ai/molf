@@ -202,9 +202,9 @@ fn main() {
 }
 
 /// The tray is this executable with `--tray` and the daemon's directories
-/// (TR2). Linux only for now: macOS waits for its spike (TR7).
+/// (TR2): the StatusNotifierItem on Linux, the status item on macOS (TR7).
 fn start_tray(dirs: &Dirs) -> Option<molf_daemon::StartTray> {
-    if !cfg!(target_os = "linux") {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
         return None;
     }
     let args = dirs.as_args();

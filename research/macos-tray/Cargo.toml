@@ -1,0 +1,24 @@
+[package]
+name = "macos-tray-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The spike behind spec/tray.md TR7 (research/macos-tray): does a helper that
+# the daemon starts after `fork`/`setsid` still reach the WindowServer and get
+# a status item? Binds nothing. A workspace of its own, like every spike: the
+# product's `--workspace` never builds it. The objc2 crates are the versions
+# already in the product's Cargo.lock (GPUI brings them).
+[workspace]
+
+[dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSDate", "NSRunLoop", "NSThread", "NSObject"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std", "NSApplication", "NSResponder", "NSStatusBar", "NSStatusItem", "NSStatusBarButton",
+    "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSImage", "NSEvent", "NSWindow",
+    "NSRunningApplication", "objc2-core-foundation",
+] }

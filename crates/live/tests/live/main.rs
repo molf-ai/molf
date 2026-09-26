@@ -1,10 +1,21 @@
-//! Layer 3 (TS3): one test binary, one module per scenario.
+//! Layer 3 (TS3): one test binary, one module per scenario. Linux drives the
+//! window under Xvfb; macOS (TS9) drives the daemon and watches the desktop.
 
+#[cfg(target_os = "linux")]
 mod agent;
+#[cfg(target_os = "linux")]
 mod clipboard;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "linux")]
 mod restore;
+#[cfg(target_os = "linux")]
 mod smoke;
+#[cfg(target_os = "linux")]
 mod tearoff;
+#[cfg(target_os = "linux")]
 mod tray;
+#[cfg(target_os = "linux")]
 mod voice;
+#[cfg(target_os = "linux")]
 mod wheel;

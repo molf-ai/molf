@@ -4000,6 +4000,8 @@ dependencies = [
  "molf-layout",
  "molf-platform",
  "molf-proto",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "serde",
  "serde_json",
  "xa11y",
@@ -4300,6 +4302,7 @@ dependencies = [
 name = "molf"
 version = "0.1.0"
 dependencies = [
+ "dispatch2",
  "fluent-syntax",
  "futures",
  "gpui",
@@ -4318,6 +4321,10 @@ dependencies = [
  "molf-proto",
  "molf-settings",
  "molf-voice",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
  "once_cell",
  "png 0.18.1",
  "qrcode",
@@ -5106,6 +5113,7 @@ dependencies = [
  "bitflags 2.11.1",
  "objc2 0.6.4",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
 ]

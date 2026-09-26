@@ -17,11 +17,23 @@
 //! are not `#[ignore]`: the crate stays out of `default-members`, so the quick
 //! loop never builds them, and `#[ignore]` keeps its meaning — a test that is
 //! temporarily broken.
+//!
+//! On macOS ([`mac`], TS9) the application runs on the real desktop of the
+//! console user, is driven over the daemon's protocol and observed through
+//! it, its files and the WindowServer's list of windows: synthetic input and
+//! the accessibility tree need permissions a process from ssh or a runner
+//! does not have. The scenarios are `tests/live/macos.rs`.
 
+#[cfg(target_os = "linux")]
 pub mod app;
+#[cfg(target_os = "linux")]
 pub mod env;
+#[cfg(target_os = "macos")]
+pub mod mac;
 pub mod observer;
+#[cfg(target_os = "linux")]
 pub mod procs;
+#[cfg(target_os = "linux")]
 pub mod x;
 
 use std::{
@@ -29,6 +41,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "linux")]
 pub use xa11y::{Element, Rect};
 
 /// How often a wait looks again.
@@ -110,6 +123,7 @@ pub fn named(role: &str, label: &str) -> String {
 }
 
 /// The middle of an element on the screen, where a click lands.
+#[cfg(target_os = "linux")]
 pub fn centre(bounds: Rect) -> (i32, i32) {
     (bounds.x + bounds.width as i32 / 2, bounds.y + bounds.height as i32 / 2)
 }

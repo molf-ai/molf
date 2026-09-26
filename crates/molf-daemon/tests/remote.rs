@@ -13,7 +13,7 @@ use std::{
 };
 
 use common::*;
-use molf_daemon::AddressSource;
+use molf_daemon::{AddressSource, LOOPBACK};
 use molf_proto::*;
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
@@ -35,10 +35,16 @@ fn daemon_json(temp: &std::path::Path, body: &str) {
     std::fs::write(config.join("daemon.json"), body).unwrap();
 }
 
+/// `daemon.json` with the network on and the loopback interface at a port
+/// of the kernel's choosing, plus `more` — a `, "key": …` tail or nothing.
+fn loopback_json(more: &str) -> String {
+    format!(r#"{{ "remote": {{ "enabled": true, "listen": ["{LOOPBACK}:0"] }}{more} }}"#)
+}
+
 /// A daemon with the network on, listening on the loopback interface at a
 /// port of the kernel's choosing.
 fn start_remote() -> Daemon {
-    start_remote_with(r#"{ "remote": { "enabled": true, "listen": ["lo:0"] } }"#, Box::new(molf_daemon::SystemAddresses))
+    start_remote_with(&loopback_json(""), Box::new(molf_daemon::SystemAddresses))
 }
 
 fn start_remote_with(json: &str, addresses: Box<dyn AddressSource>) -> Daemon {
@@ -344,7 +350,8 @@ fn the_daemon_hands_out_no_resumption_tickets() {
     let config = Arc::new(config);
     let socket = std::net::TcpStream::connect(addr).unwrap();
     let name = rustls::pki_types::ServerName::try_from("molf").unwrap();
-    let mut stream = molf_tls::ClientStream::new(rustls::ClientConnection::new(config, socket_name(name)).unwrap(), socket);
+    let mut stream =
+        molf_tls::ClientStream::new(rustls::ClientConnection::new(config, socket_name(name)).unwrap(), socket);
     stream.complete_handshake().unwrap();
     // Read what the server sends right after the handshake for a moment:
     // with tickets on, NewSessionTicket records arrive here.
@@ -363,10 +370,8 @@ fn socket_name(name: rustls::pki_types::ServerName<'static>) -> rustls::pki_type
 #[test]
 fn a_named_interface_is_listened_on_as_its_addresses_come_and_go() {
     let addresses = FakeAddresses::default();
-    let daemon = start_remote_with(
-        r#"{ "remote": { "enabled": true, "listen": ["fake0:0"] } }"#,
-        Box::new(addresses.clone()),
-    );
+    let daemon =
+        start_remote_with(r#"{ "remote": { "enabled": true, "listen": ["fake0:0"] } }"#, Box::new(addresses.clone()));
     let desk = connect(&daemon);
     subscribe(&desk);
     let _ = problems(&desk);
@@ -391,7 +396,7 @@ fn a_named_interface_is_listened_on_as_its_addresses_come_and_go() {
 #[test]
 fn a_wildcard_is_a_problem_and_not_a_port() {
     let daemon = start_remote_with(
-        r#"{ "remote": { "enabled": true, "listen": ["0.0.0.0:0", "lo:0"] } }"#,
+        &format!(r#"{{ "remote": {{ "enabled": true, "listen": ["0.0.0.0:0", "{LOOPBACK}:0"] }} }}"#),
         Box::new(molf_daemon::SystemAddresses),
     );
     let desk = connect(&daemon);
@@ -413,7 +418,7 @@ fn an_unreadable_key_is_a_problem_and_never_a_new_key() {
     std::fs::create_dir_all(&remote_dir).unwrap();
     std::fs::write(remote_dir.join("key.pem"), "garbage").unwrap();
     std::fs::write(remote_dir.join("cert.pem"), "garbage").unwrap();
-    daemon_json(temp.path(), r#"{ "remote": { "enabled": true, "listen": ["lo:0"] } }"#);
+    daemon_json(temp.path(), &loopback_json(""));
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     let hub = molf_daemon::run_in_process_with(dirs.clone(), Box::new(FakeAddresses::default())).expect("daemon");
     let daemon = Daemon { hub, dirs, _temp: temp };
@@ -435,14 +440,17 @@ fn switching_the_network_off_closes_the_port_and_every_phone() {
     let (live, result) = pair(&open_pairing(&desk), &identity, "Pixel");
     assert!(matches!(result, CallResult::Ok));
 
-    daemon_json(daemon.dirs.config.parent().unwrap(), r#"{ "remote": { "enabled": false, "listen": ["lo:0"] } }"#);
+    daemon_json(
+        daemon.dirs.config.parent().unwrap(),
+        &format!(r#"{{ "remote": {{ "enabled": false, "listen": ["{LOOPBACK}:0"] }} }}"#),
+    );
     assert!(live.closed(), "the phone's connection survived enabled: false");
     assert!(until(|| daemon.hub.remote_addrs().is_empty()));
     assert!(until(|| std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_err()));
     let error = desk.error(Call::OpenPairing);
     assert_eq!(error.reason(), Some(RefusedReason::RemoteDisabled));
     // And the device is still known: on again, it logs in.
-    daemon_json(daemon.dirs.config.parent().unwrap(), r#"{ "remote": { "enabled": true, "listen": ["lo:0"] } }"#);
+    daemon_json(daemon.dirs.config.parent().unwrap(), &loopback_json(""));
     let addr = listening(&daemon);
     assert!(connect_phone(addr, &identity, daemon_fingerprint(&daemon)).is_ok());
 }
@@ -450,7 +458,7 @@ fn switching_the_network_off_closes_the_port_and_every_phone() {
 #[test]
 fn with_the_network_on_the_daemon_outlives_its_last_window() {
     let daemon = start_remote_with(
-        r#"{ "idle_exit_seconds": 1, "remote": { "enabled": true, "listen": ["lo:0"] } }"#,
+        &format!(r#"{{ "idle_exit_seconds": 1, "remote": {{ "enabled": true, "listen": ["{LOOPBACK}:0"] }} }}"#),
         Box::new(molf_daemon::SystemAddresses),
     );
     let addr = listening(&daemon);
@@ -487,16 +495,16 @@ fn the_phone_gets_the_extra_keys_after_hello_and_on_every_reread_and_the_window_
 
     daemon_json(
         daemon.dirs.config.parent().unwrap(),
-        r#"{ "remote": { "enabled": true, "listen": ["lo:0"] }, "mobile": { "extra_keys": [["F1", { "key": "a", "popup": "b" }]] } }"#,
+        &loopback_json(r#", "mobile": { "extra_keys": [["F1", { "key": "a", "popup": "b" }]] }"#),
     );
     let rows = live.wait_for(|u| match u {
         Update::MobileSettings { extra_keys } if extra_keys.len() == 1 => Some(extra_keys.clone()),
         _ => None,
     });
-    assert_eq!(rows.expect("MobileSettings after the reread"), vec![vec![
-        ExtraKey { key: "F1".into(), popup: None },
-        ExtraKey { key: "a".into(), popup: Some("b".into()) }
-    ]]);
+    assert_eq!(
+        rows.expect("MobileSettings after the reread"),
+        vec![vec![ExtraKey { key: "F1".into(), popup: None }, ExtraKey { key: "a".into(), popup: Some("b".into()) }]]
+    );
 
     subscribe(&desk);
     let _ = problems(&desk);
@@ -563,7 +571,8 @@ fn the_size_follows_whoever_typed_last() {
     let session = desk.spawn(daemon.dirs.state.parent().unwrap());
     let mut window = desk.attach(session.id);
     assert!(desk.wait_for_text(session.id, &mut window, "$") || desk.wait_for_text(session.id, &mut window, "%"));
-    let phone_screen = live.call(Call::Attach { session: session.id, cols: 40, rows: 12, interval_ms: Some(250), observer: false });
+    let phone_screen =
+        live.call(Call::Attach { session: session.id, cols: 40, rows: 12, interval_ms: Some(250), observer: false });
     assert!(matches!(phone_screen, CallResult::Screen { .. }));
     let size = |daemon: &Daemon| {
         let info = daemon.hub.sessions().into_iter().find(|s| s.id == session.id).unwrap();

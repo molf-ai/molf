@@ -135,6 +135,7 @@ pub(crate) struct MousePosition {
 unsafe extern "C" {
     fn ghostty_key_encoder_new(allocator: *const c_void, encoder: *mut KeyEncoder) -> Result_;
     fn ghostty_key_encoder_free(encoder: KeyEncoder);
+    fn ghostty_key_encoder_setopt(encoder: KeyEncoder, option: c_int, value: *const c_void);
     fn ghostty_key_encoder_setopt_from_terminal(encoder: KeyEncoder, terminal: Terminal);
     fn ghostty_key_encoder_encode(
         encoder: KeyEncoder,
@@ -185,10 +186,28 @@ unsafe extern "C" {
     fn ghostty_focus_encode(event: c_int, buf: *mut u8, buf_len: usize, out_written: *mut usize) -> Result_;
 }
 
+/// `GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT`: the one encoder option the
+/// terminal's modes cannot tell, so it is set after them on every press.
+const KEY_OPT_MACOS_OPTION_AS_ALT: c_int = 6;
+
+/// What the Option key is on macOS (`GhosttyOptionAsAlt`): Alt, which puts an
+/// escape before the key, or the layout's dead key and special characters,
+/// as everywhere else on a Mac. Read on macOS only; Alt is Alt elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(i32)]
+pub enum OptionAsAlt {
+    #[default]
+    False = 0,
+    True = 1,
+    Left = 2,
+    Right = 3,
+}
+
 /// The encoders and the two reusable event objects, made once: a key press
 /// should not cost four allocations.
 pub(crate) struct Encoders {
     key: KeyEncoder,
+    option_as_alt: OptionAsAlt,
     key_event: KeyEventHandle,
     mouse: MouseEncoder,
     mouse_event: MouseEventHandle,
@@ -203,6 +222,7 @@ impl Encoders {
     pub(crate) fn new() -> Self {
         let mut encoders = Self {
             key: std::ptr::null_mut(),
+            option_as_alt: OptionAsAlt::default(),
             key_event: std::ptr::null_mut(),
             mouse: std::ptr::null_mut(),
             mouse_event: std::ptr::null_mut(),
@@ -284,8 +304,14 @@ impl Term {
         }
     }
 
+    /// Whether Option is Alt on macOS; nothing changes elsewhere.
+    pub fn set_option_as_alt(&mut self, option_as_alt: OptionAsAlt) {
+        self.encoders.option_as_alt = option_as_alt;
+    }
+
     fn encode_resolved(&mut self, resolved: &Resolved, action: c_int, mods: u16) -> Vec<u8> {
         let encoders = &self.encoders;
+        let option_as_alt = encoders.option_as_alt as c_int;
         // With shift taken away the text has to be what the key types without
         // it, or the engine would still see an upper-case letter.
         let lowered;
@@ -301,6 +327,12 @@ impl Term {
             // Every time, not on a change notification: there is none, and
             // reading five flags is cheaper than being one mode behind.
             ghostty_key_encoder_setopt_from_terminal(encoders.key, self.raw);
+            // Reset by the call above, which cannot know it (encoder.h).
+            ghostty_key_encoder_setopt(
+                encoders.key,
+                KEY_OPT_MACOS_OPTION_AS_ALT,
+                &option_as_alt as *const c_int as *const c_void,
+            );
             ghostty_key_event_set_action(encoders.key_event, action);
             ghostty_key_event_set_key(encoders.key_event, resolved.key);
             ghostty_key_event_set_mods(encoders.key_event, mods);
@@ -515,8 +547,12 @@ fn resolve(event: &KeyEvent) -> Resolved {
     };
 
     // What the layout types without shift: the text itself when shift is not
-    // held (`я` for the key GPUI calls `z`), its lower case when it is.
-    let typed = text.and_then(|text| {
+    // held (`я` for the key GPUI calls `z`), its lower case when it is. On
+    // macOS the text under Option is what Option composed (`å` for alt-a),
+    // and the key's own character is the name GPUI gave: that stays the
+    // unshifted codepoint, which is what the escape prefix is put before.
+    let option_composed = cfg!(target_os = "macos") && mods & mods::ALT as u16 != 0;
+    let typed = text.filter(|_| !option_composed).and_then(|text| {
         let mut chars = text.chars();
         match (chars.next(), chars.next()) {
             (Some(c), None) => Some(c),

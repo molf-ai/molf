@@ -51,13 +51,19 @@
           wayland libxkbcommon libxcb libx11 libxcursor
           vulkan-loader fontconfig freetype
         ];
+        isLinux = pkgs.stdenv.hostPlatform.isLinux;
+        # What both systems build with; the rest of the shell is Linux's:
+        # GPUI's libraries, the live layer's display and bus, the phone's SDK.
+        # On macOS the compiler and the SDK are Xcode's own, and the tray, the
+        # window and the daemon are checked by hand (spec/testing.md, TS9).
         tools = with pkgs; [
-          pkg-config cmake gcc jq git
+          pkg-config cmake jq git
           zig_0_16                       # libghostty-vt is built by build.rs (A11)
-          vulkan-headers
+          hyperfine
+        ] ++ lib.optionals isLinux [
+          gcc vulkan-headers
           at-spi2-core dbus xvfb         # live tests: bus, registry, display
           xdotool xmodmap imagemagick xclip      # synthetic input, screenshots, the clipboard
-          hyperfine
         ];
 
         # The phone (plan/mobile.md, MB-0): one SDK composition with the NDK
@@ -176,8 +182,8 @@
         };
 
         devShells.default = pkgs.mkShell {
-          packages = tools ++ gpuiLibs ++ androidTools ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.gdb ];
-          env = {
+          packages = tools ++ lib.optionals isLinux (gpuiLibs ++ androidTools ++ [ pkgs.gdb ]);
+          env = if isLinux then {
             # The Android build (MB-0). `ANDROID_NDK_HOME` is what cargo-ndk
             # reads; the aapt2 override is the NixOS rule for AGP, whose own
             # aapt2 comes from Maven as a binary that cannot run here.
@@ -192,9 +198,15 @@
             # GPUI dlopens vulkan and wayland; pkg-config cannot help with that.
             LD_LIBRARY_PATH = lib.makeLibraryPath gpuiLibs;
             MOLF_ATSPI_LIBEXEC = "${pkgs.at-spi2-core}/libexec";
-          };
-          shellHook = ''
+          } else { };
+          # macOS: nix's clang would link GPUI against nix's copy of the SDK,
+          # and Xcode's Metal and frameworks are what GPUI is built with
+          # everywhere else; rustup's toolchain and Xcode's `cc` stay in front.
+          shellHook = if isLinux then ''
             export PATH="$HOME/.cargo/bin:$PATH"
+          '' else ''
+            export PATH="$HOME/.cargo/bin:/usr/bin:/bin:$PATH"
+            unset CC CXX LD NIX_CFLAGS_COMPILE NIX_LDFLAGS SDKROOT DEVELOPER_DIR MACOSX_DEPLOYMENT_TARGET
           '';
         };
       });

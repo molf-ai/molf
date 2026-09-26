@@ -69,6 +69,10 @@ pub trait AddressSource: Send + Sync {
 /// `getifaddrs`, the real thing.
 pub struct SystemAddresses;
 
+/// What the kernel calls the loopback interface: `lo` on Linux, `lo0` on
+/// the BSDs and macOS. Tests listen on it; nothing else names it.
+pub const LOOPBACK: &str = if cfg!(target_os = "macos") { "lo0" } else { "lo" };
+
 impl AddressSource for SystemAddresses {
     fn addresses(&self, interface: &str) -> Vec<IpAddr> {
         let Ok(addrs) = nix::ifaddrs::getifaddrs() else { return Vec::new() };
@@ -118,6 +122,14 @@ impl Listener {
                 loop {
                     match listener.accept() {
                         Ok((stream, peer)) => {
+                            // BSD hands the listener's O_NONBLOCK down to
+                            // the accepted socket, Linux does not: left as
+                            // it came, the TLS handshake on macOS met
+                            // WouldBlock and every phone saw an EOF.
+                            if let Err(error) = stream.set_nonblocking(false) {
+                                tracing::warn!(%peer, "accepted socket not made blocking: {error}");
+                                continue;
+                            }
                             let Some(hub) = hub.upgrade() else { return };
                             crate::server::serve_remote(stream, peer, hub);
                         }
@@ -187,7 +199,7 @@ mod tests {
 
     #[test]
     fn the_loopback_interface_is_where_the_system_source_is_tried() {
-        let addrs = SystemAddresses.addresses("lo");
+        let addrs = SystemAddresses.addresses(LOOPBACK);
         assert!(addrs.contains(&IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)), "{addrs:?}");
     }
 }

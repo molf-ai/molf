@@ -250,10 +250,27 @@ mod keys {
     #[test]
     fn alt_is_an_escape_prefix() {
         let mut term = term();
+        // On macOS the escape needs asking for; on Linux this changes nothing.
+        term.set_option_as_alt(OptionAsAlt::True);
         assert_eq!(press(&mut term, "a", ALT, Some("a")), "\x1ba");
         assert_eq!(press(&mut term, "a", ALT, None), "\x1ba");
         assert_eq!(press(&mut term, "enter", ALT, None), "\x1b\r");
         assert_eq!(press(&mut term, "backspace", ALT, None), "\x1b\x7f");
+    }
+
+    /// The engine's default on a Mac, and every Mac terminal's: Option
+    /// composes the layout's character, and only a person who asked gets
+    /// Alt. Where the sides can be told apart the engine takes one, but the
+    /// window reports no side, so both of those read as "not Alt" here.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn option_types_the_layouts_character_unless_asked_to_be_alt() {
+        let mut term = term();
+        assert_eq!(press(&mut term, "a", ALT, Some("å")), "å");
+        term.set_option_as_alt(OptionAsAlt::True);
+        assert_eq!(press(&mut term, "a", ALT, Some("å")), "\x1ba");
+        term.set_option_as_alt(OptionAsAlt::False);
+        assert_eq!(press(&mut term, "a", ALT, Some("å")), "å");
     }
 
     #[test]

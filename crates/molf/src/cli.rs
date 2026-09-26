@@ -22,6 +22,8 @@ use crate::t;
 /// How long an answer may take. The daemon answers these at once; a daemon
 /// that does not is itself the news.
 const ANSWER: Duration = Duration::from_secs(5);
+/// How long a leaving process waits for its close frame to be written.
+const GOODBYE: Duration = Duration::from_millis(500);
 
 /// How long `--stop` waits for the daemon to be gone: its own wait for the
 /// shells (DM4) plus the time to write what it holds.
@@ -33,7 +35,11 @@ pub fn status(dirs: &Dirs) -> i32 {
         println!("{}", t!("cli-daemon-not-running"));
         return 1;
     };
-    match client.call_blocking(Call::ListSessions, ANSWER) {
+    let answer = client.call_blocking(Call::ListSessions, ANSWER);
+    // Said goodbye before `exit` cuts the thread off (PR1): a reset in the
+    // daemon's log for every `--status` would make the log cry wolf.
+    client.close(GOODBYE);
+    match answer {
         CallResult::Sessions { sessions } => {
             println!("{}", t!("cli-daemon-running", count = sessions.len()));
             0
@@ -113,7 +119,8 @@ pub fn pair(dirs: &Dirs) -> i32 {
             match qrcode::QrCode::new(link.as_bytes()) {
                 Ok(code) => {
                     use qrcode::render::unicode::Dense1x2;
-                    let picture = code.render::<Dense1x2>().dark_color(Dense1x2::Light).light_color(Dense1x2::Dark).build();
+                    let picture =
+                        code.render::<Dense1x2>().dark_color(Dense1x2::Light).light_color(Dense1x2::Dark).build();
                     println!("{picture}");
                 }
                 Err(error) => tracing::warn!("the pairing link does not fit a QR code: {error}"),
@@ -121,7 +128,10 @@ pub fn pair(dirs: &Dirs) -> i32 {
             println!();
             println!("{link}");
             println!();
-            println!("{}", t!("cli-pair-this-computer", name = name, fingerprint = short(&fingerprint), addrs = addrs.join(", ")));
+            println!(
+                "{}",
+                t!("cli-pair-this-computer", name = name, fingerprint = short(&fingerprint), addrs = addrs.join(", "))
+            );
             println!("{}", t!("cli-pair-waiting", minutes = expires_in_secs.div_ceil(60)));
             wait_for_pairing(&updates, id, Duration::from_secs(expires_in_secs) + ANSWER)
         }
@@ -209,7 +219,10 @@ pub fn devices(dirs: &Dirs, revoke: Option<&str>) -> i32 {
     };
     match client.call_blocking(Call::RevokeDevice { fingerprint: device.fingerprint.clone() }, ANSWER) {
         CallResult::Ok => {
-            println!("{}", t!("cli-device-revoked", name = device.name.clone(), fingerprint = short(&device.fingerprint)));
+            println!(
+                "{}",
+                t!("cli-device-revoked", name = device.name.clone(), fingerprint = short(&device.fingerprint))
+            );
             0
         }
         other => {

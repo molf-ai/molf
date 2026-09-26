@@ -34,7 +34,8 @@ use std::{
 mod input;
 
 pub use ghostty_vt::{
-    Cells, Compression, CursorShape, Direction, Frame, Pos, Rgb, Scroll, Scrollbar, SearchMatch, Span, attrs,
+    Cells, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll, Scrollbar, SearchMatch, Span,
+    attrs,
 };
 use ghostty_vt::{Hooks, KeyEvent, NOMINAL_CELL_PIXELS, Renderer, SearchAnchor, Term};
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
@@ -88,6 +89,8 @@ pub struct Launch {
     pub colors: Option<(Rgb, Rgb)>,
     /// The sixteen ANSI colours, from the theme (T12).
     pub palette: Option<[Rgb; 16]>,
+    /// Whether Option is Alt on macOS (T4); read by no other system.
+    pub option_as_alt: OptionAsAlt,
 }
 
 impl Launch {
@@ -103,6 +106,7 @@ impl Launch {
             scrollback: 10_000,
             colors: None,
             palette: None,
+            option_as_alt: OptionAsAlt::default(),
         }
     }
 }
@@ -175,7 +179,38 @@ fn command_line(pid: i32) -> Option<String> {
     Some(words.join(" "))
 }
 
-#[cfg(not(target_os = "linux"))]
+/// `KERN_PROCARGS2`: the kernel's copy of what the process was started
+/// with. Own processes only, which every program in a pty of ours is.
+#[cfg(target_os = "macos")]
+fn command_line(pid: i32) -> Option<String> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut size: libc::size_t = 0;
+    // SAFETY: a three-int name, a size the kernel fills, no old value asked.
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+        return None;
+    }
+    let mut raw = vec![0u8; size];
+    // SAFETY: `raw` holds `size` bytes, which is what the kernel asked for.
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, raw.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+        return None;
+    }
+    raw.truncate(size);
+    // argc, the executable path, then the arguments, each NUL-terminated;
+    // the path may be padded with more NULs than one.
+    let argc = i32::from_ne_bytes(raw.get(..4)?.try_into().ok()?).max(0) as usize;
+    let mut rest = &raw[4..];
+    rest = &rest[rest.iter().position(|b| *b == 0)?..];
+    rest = &rest[rest.iter().position(|b| *b != 0)?..];
+    let words: Vec<String> = rest
+        .split(|b| *b == 0)
+        .take(argc)
+        .filter(|w| !w.is_empty())
+        .map(|w| String::from_utf8_lossy(w).into_owned())
+        .collect();
+    Some(words.join(" "))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn command_line(_: i32) -> Option<String> {
     None
 }
@@ -502,6 +537,7 @@ impl Session {
         if let Some(palette) = launch.palette {
             term.set_palette(palette);
         }
+        term.set_option_as_alt(launch.option_as_alt);
         term.resize(size.cols, size.rows);
 
         let (master, slave) = open_terminal(size)?;

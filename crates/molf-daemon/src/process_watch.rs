@@ -1,6 +1,7 @@
 //! Exit observation independent of PTY traffic. A pidfd stays attached to the
-//! opened process even if its numeric PID is later reused (Linux 5.3+).
-use molf_platform::wake::Waker;
+//! opened process even if its numeric PID is later reused (Linux 5.3+); a
+//! kqueue `EVFILT_PROC` filter is the same thing on macOS.
+use molf_platform::wake::{self, Waker};
 use std::sync::Arc;
 
 pub struct Watch {
@@ -21,7 +22,7 @@ impl Drop for Watch {
 
 #[cfg(target_os = "linux")]
 pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Result<Arc<Watch>> {
-    use molf_platform::wake::{self, Ready};
+    use molf_platform::wake::Ready;
     use std::{
         fs::File,
         os::fd::{AsRawFd, FromRawFd},
@@ -60,12 +61,98 @@ pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Resul
     Ok(Arc::new(Watch { cancel }))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Result<Arc<Watch>> {
+    use std::{
+        fs::File,
+        os::fd::{AsRawFd, FromRawFd},
+    };
+    let pid = libc::pid_t::try_from(pid)
+        .ok()
+        .filter(|pid| *pid > 0)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid agent PID"))?;
+    // A kqueue is not inherited by a fork, so no race with the shells the
+    // daemon starts. The cancel pipe is registered in the same queue: a
+    // kqueue descriptor is not something `poll` is promised to work on.
+    let queue = unsafe { libc::kqueue() };
+    if queue < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let queue = unsafe { File::from_raw_fd(queue) };
+    let (cancel, reader) = wake::pair()?;
+    let event = |ident: libc::uintptr_t, filter: i16, flags: u16, fflags: u32| libc::kevent {
+        ident,
+        filter,
+        flags,
+        fflags,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    // EV_RECEIPT: the call reports each registration and returns at once.
+    // Without it a call given room for events waits for one — which is
+    // the agent's exit, hours away, on the hub's thread.
+    let flags = libc::EV_ADD | libc::EV_RECEIPT;
+    let changes = [
+        event(pid as libc::uintptr_t, libc::EVFILT_PROC, flags | libc::EV_ONESHOT, libc::NOTE_EXIT),
+        event(reader.raw_fd() as libc::uintptr_t, libc::EVFILT_READ, flags, 0),
+    ];
+    let mut receipts = [event(0, 0, 0, 0); 2];
+    // SAFETY: the arrays are as long as the counts say; no timeout pointer.
+    let count =
+        unsafe { libc::kevent(queue.as_raw_fd(), changes.as_ptr(), 2, receipts.as_mut_ptr(), 2, std::ptr::null()) };
+    if count < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // A receipt is an event with EV_ERROR set and the errno in `data`, zero
+    // for success; a process that is already gone (ESRCH) is an exit that
+    // happened.
+    let mut already_exited = false;
+    for receipt in &receipts[..count as usize] {
+        if receipt.flags & libc::EV_ERROR == 0 || receipt.data == 0 {
+            continue;
+        }
+        if receipt.filter == libc::EVFILT_PROC && receipt.data == libc::ESRCH as isize {
+            already_exited = true;
+        } else {
+            return Err(std::io::Error::from_raw_os_error(receipt.data as i32));
+        }
+    }
+    let cancel = Arc::new(cancel);
+    std::thread::Builder::new().name("molf-agent-exit".into()).stack_size(128 * 1024).spawn(move || {
+        let _reader = reader;
+        if !already_exited {
+            let mut fired = event(0, 0, 0, 0);
+            loop {
+                // SAFETY: one event's room, no changes, no timeout.
+                let count =
+                    unsafe { libc::kevent(queue.as_raw_fd(), std::ptr::null(), 0, &mut fired, 1, std::ptr::null()) };
+                if count < 0 {
+                    if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return;
+                }
+                if count == 0 {
+                    continue;
+                }
+                match fired.filter {
+                    libc::EVFILT_PROC => break,
+                    // Woken: the watch was dropped, nothing to report.
+                    _ => return,
+                }
+            }
+        }
+        exited();
+    })?;
+    Ok(Arc::new(Watch { cancel }))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn watch(_pid: u32, _exited: impl FnOnce() + Send + 'static) -> std::io::Result<Arc<Watch>> {
     Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "native agent exit observation is unavailable"))
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
     use std::{process::Command, sync::mpsc, time::Duration};

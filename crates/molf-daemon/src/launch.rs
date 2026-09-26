@@ -62,6 +62,7 @@ impl Launcher {
         launch.cols = cols;
         launch.rows = rows;
         launch.scrollback = config.scrollback as usize;
+        launch.option_as_alt = config.option_as_alt;
         launch.colors = colors.map(|(fg, bg)| (crate::convert::to_rgb(fg), crate::convert::to_rgb(bg)));
         launch.palette = palette;
 

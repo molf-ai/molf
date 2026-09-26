@@ -26,8 +26,8 @@
 удаление файла — переход к умолчаниям; сохранение через rename не теряет
 следующие события. После события — 100 мс тишины (не дольше секунды подряд)
 и перечитка; без событий поток спит, ничего не тикает (D112). Тема, шрифт,
-клавиши, `tray` — сразу; `shell` и `shell_integration` — для новых сессий;
-`scrollback` — без сброса живых терминалов.
+клавиши, `tray` — сразу; `shell`, `shell_integration` и `option_as_alt` —
+для новых сессий; `scrollback` — без сброса живых терминалов.
 
 **C5. Открыть файл.** `settings::OpenFile`, `keymap::OpenFile`,
 `daemon::OpenFile` открывают файл в новой вкладке терминала редактором из
@@ -59,7 +59,8 @@
   "$schema": "./schemas/daemon.json",
   "idle_exit_seconds": 1,
   "tray": true,
-  "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true },
+  "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true,
+                "option_as_alt": false },   // macOS only: true, "left", "right" — Option как Alt (D133)
   "sessions": { "names_from_prompt": true, "names_from_agent": true },
   "voice": { "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
              "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } },
@@ -154,6 +155,8 @@ GPUI нет; своей строки меню не будет — решено 2
    панель.
 9. Сменить тему из меню — одна галочка, комментарии в `settings.json` целы.
 10. `daemon.json` с другим `shell` — новые сессии в нём, живые не тронуты.
+11. macOS: `alt-a` печатает `å`; `"option_as_alt": true` — в новой сессии
+    `ESC a`; на Linux ключа нет ни в схеме, ни в умолчаниях.
 
 Проверено (шаг 8). Слой 1: `molf-settings` 58 тестов
 (`tests/acceptance.rs` — этот список в той части, что проверяется без окна),

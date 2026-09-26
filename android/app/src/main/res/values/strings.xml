@@ -1,4 +1,77 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">molf</string>
+
+    <!-- Computers (Hosts) -->
+    <string name="computers">Computers</string>
+    <string name="pair_a_computer">Pair a computer</string>
+    <string name="no_computers">No computers yet. Pair one with the code molf shows on it.</string>
+    <plurals name="sessions_count">
+        <item quantity="one">%1$d session</item>
+        <item quantity="other">%1$d sessions</item>
+    </plurals>
+    <string name="host_connected">%1$s · %2$s</string>
+    <string name="host_connecting">%1$s · connecting</string>
+    <string name="host_unreachable">%1$s · unreachable, retrying</string>
+    <string name="forget">Forget</string>
+    <string name="waiting_count">%1$d</string>
+
+    <!-- Sessions -->
+    <string name="back">Back</string>
+    <string name="pinned">Pinned</string>
+    <string name="sessions">Sessions</string>
+    <string name="no_sessions">No sessions on this computer.</string>
+
+    <!-- Session actions (MB-4) -->
+    <string name="new_session">New session</string>
+    <string name="session_actions">Session actions</string>
+    <string name="rename">Rename</string>
+    <string name="pin">Pin</string>
+    <string name="unpin">Unpin</string>
+    <string name="reset_name">Reset name</string>
+    <string name="stop">Stop</string>
+    <string name="rename_title">Rename the session</string>
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="stop_confirm_title">Stop the session?</string>
+    <string name="stop_confirm_body">An agent is running in “%1$s”. Stopping the session ends it too.</string>
+
+    <!-- Notifications (MB9) -->
+    <string name="channel_agents">Agents</string>
+    <string name="notify_waiting">Waiting for you</string>
+    <string name="notify_done">Finished</string>
+
+    <!-- Terminal -->
+    <string name="agent_waiting">Waiting for you</string>
+    <string name="agent_working">Working</string>
+    <string name="agent_done">Done</string>
+    <string name="agent_present">%1$s</string>
+    <string name="enter_sends">⏎ sends</string>
+    <string name="text_line">Text line</string>
+    <string name="dictate">Dictate</string>
+    <string name="dictate_stop">Stop recording and put the text into the terminal</string>
+    <string name="dictate_discard">Discard the recording</string>
+    <string name="voice_transcribing">Transcribing…</string>
+    <string name="voice_elapsed">%1$d:%2$02d</string>
+    <string name="voice_nothing_heard">Nothing was recognised.</string>
+    <string name="voice_terminal_gone">The terminal the dictation was for is gone. The text is in the clipboard.</string>
+    <string name="voice_no_api_key">Dictation needs an API key on the computer: voice.gemini.api_key in daemon.json.</string>
+    <string name="voice_too_long">The recording is too long to send. Seven minutes is the most.</string>
+    <string name="voice_refused">The speech service refused the recording.</string>
+    <string name="voice_failed">The speech could not be sent for recognition.</string>
+    <string name="notice_input_rejected">The terminal did not take that input.</string>
+    <string name="notice_no_such_session">That session is gone.</string>
+    <string name="notice_failed">That did not work.</string>
+
+    <!-- Pair -->
+    <string name="scan_hint">Scan the code molf shows on your computer</string>
+    <string name="scan_how" tools:ignore="TypographyDashes">Command palette → Pair a phone, or molf --pair in a terminal</string>
+    <string name="paste_link">Paste a pairing link</string>
+    <string name="camera_off">The camera is off. Paste the link instead, or allow the camera.</string>
+    <string name="camera_allow">Allow the camera</string>
+    <string name="pairing">Pairing…</string>
+    <string name="pair_not_a_link">That is not a molf pairing link.</string>
+    <string name="pair_unreachable">No address of the computer answered. Same network, or the VPN on?</string>
+    <string name="pair_refused">The computer refused: the code was used, expired, or wrong. Ask for a new one.</string>
+    <string name="pair_failed">Pairing did not work.</string>
 </resources>

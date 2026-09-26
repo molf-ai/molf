@@ -10,7 +10,7 @@ use std::{
         atomic::AtomicBool,
         mpsc::{Receiver, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use molf_client::{Client, Event};
@@ -87,14 +87,14 @@ pub fn pair(dirs: &Dirs) -> i32 {
             return 2;
         }
     };
-    let (events, updates) = channel::<Option<PairingClosedReason>>();
+    let (events, updates) = channel::<Option<(u64, PairingClosedReason)>>();
     let client = Client::start(
         framed,
         hello,
         Box::new(move |event| match event {
             Event::Update(update) => {
-                if let Update::PairingClosed { reason } = *update {
-                    let _ = events.send(Some(reason));
+                if let Update::PairingClosed { id, reason } = *update {
+                    let _ = events.send(Some((id, reason)));
                 }
             }
             Event::Closed { .. } => {
@@ -107,7 +107,7 @@ pub fn pair(dirs: &Dirs) -> i32 {
         return 2;
     };
     match client.call_blocking(Call::OpenPairing, ANSWER) {
-        CallResult::PairingOpened { link, addrs, fingerprint, name, expires_in_secs } => {
+        CallResult::PairingOpened { id, link, addrs, fingerprint, name, expires_in_secs } => {
             println!("{}", t!("cli-pair-scan"));
             println!();
             match qrcode::QrCode::new(link.as_bytes()) {
@@ -123,7 +123,7 @@ pub fn pair(dirs: &Dirs) -> i32 {
             println!();
             println!("{}", t!("cli-pair-this-computer", name = name, fingerprint = short(&fingerprint), addrs = addrs.join(", ")));
             println!("{}", t!("cli-pair-waiting", minutes = expires_in_secs.div_ceil(60)));
-            wait_for_pairing(&updates, Duration::from_secs(expires_in_secs) + ANSWER)
+            wait_for_pairing(&updates, id, Duration::from_secs(expires_in_secs) + ANSWER)
         }
         CallResult::Error(error) => {
             let text = match error.reason() {
@@ -144,23 +144,29 @@ pub fn pair(dirs: &Dirs) -> i32 {
     }
 }
 
-fn wait_for_pairing(updates: &Receiver<Option<PairingClosedReason>>, wait: Duration) -> i32 {
-    match updates.recv_timeout(wait) {
-        Ok(Some(PairingClosedReason::Paired)) => {
-            println!("{}", t!("cli-pair-paired"));
-            0
-        }
-        Ok(Some(PairingClosedReason::Failed)) => {
-            eprintln!("{}", t!("cli-pair-failed"));
-            1
-        }
-        Ok(Some(PairingClosedReason::Expired)) | Err(_) => {
-            eprintln!("{}", t!("cli-pair-expired"));
-            1
-        }
-        Ok(None) => {
-            eprintln!("{}", t!("cli-daemon-gone"));
-            2
+fn wait_for_pairing(updates: &Receiver<Option<(u64, PairingClosedReason)>>, id: u64, wait: Duration) -> i32 {
+    let deadline = Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match updates.recv_timeout(left) {
+            // A code this process did not open: nothing of ours closed.
+            Ok(Some((other, _))) if other != id => continue,
+            Ok(Some((_, PairingClosedReason::Paired))) => {
+                println!("{}", t!("cli-pair-paired"));
+                return 0;
+            }
+            Ok(Some((_, PairingClosedReason::Failed))) => {
+                eprintln!("{}", t!("cli-pair-failed"));
+                return 1;
+            }
+            Ok(Some((_, PairingClosedReason::Expired))) | Err(_) => {
+                eprintln!("{}", t!("cli-pair-expired"));
+                return 1;
+            }
+            Ok(None) => {
+                eprintln!("{}", t!("cli-daemon-gone"));
+                return 2;
+            }
         }
     }
 }

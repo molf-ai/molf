@@ -157,6 +157,7 @@ fn serve_remote_inner(stream: TcpStream, hub: Arc<Hub>) -> Result<(), ProtocolEr
     }
     hub.remove_client(client);
     hub.remote().left(connection.remote.unwrap_or(peer));
+    tracing::info!(fingerprint = %fingerprint.short(), "phone disconnected");
     // The TLS session is over with the socket; no goodbye of its own.
     result
 }
@@ -244,6 +245,9 @@ fn allowed_remotely(call: &Call) -> bool {
             | Call::MarkSeen { .. }
             | Call::Scroll { .. }
             | Call::Transcribe { .. }
+            // A known phone that forgot this computer pairs again (D130);
+            // with no window open the daemon refuses it like any code.
+            | Call::Pair { .. }
     )
 }
 
@@ -435,6 +439,9 @@ impl Connection {
         };
         match self.hub.remote().pair(fingerprint, &secret, name) {
             Ok(_) => {
+                // The guest's slot goes free here, not in `pair`: a known
+                // phone pairing again never took one.
+                self.hub.remote().left(Peer::Guest(fingerprint));
                 self.remote = Some(Peer::Device(fingerprint));
                 self.guest_deadline = None;
                 self.hub.set_remote(self.client, fingerprint);
@@ -566,6 +573,11 @@ impl Connection {
             Call::Detach { session } => {
                 if let Some(attachment) = self.attachments.remove(&session) {
                     attachment.entry.remove_watcher(self.client);
+                    // A phone that goes to the background detaches (MB7);
+                    // the live layer reads it here.
+                    if self.remote.is_some() {
+                        tracing::info!(session = session.0, "phone detached");
+                    }
                 }
                 CallResult::Ok
             }
@@ -707,8 +719,14 @@ impl Connection {
                 Ok(result) => result,
                 Err(error) => CallResult::Error(error),
             },
-            // From a paired phone or the window: there is nothing to pair.
-            Call::Pair { .. } => CallResult::Error(CallError::refused(RefusedReason::PairingClosed)),
+            // A paired phone that has forgotten this computer pairs again
+            // through the window like anyone else: the code is the proof, and
+            // the daemon remembering the phone is no reason to strand it
+            // (D130). The window itself has nothing to pair.
+            Call::Pair { secret, name } => match self.remote {
+                Some(Peer::Device(fingerprint)) => ok(hub.remote().pair(fingerprint, &secret, name).map(drop)),
+                _ => CallResult::Error(CallError::refused(RefusedReason::PairingClosed)),
+            },
             Call::ListDevices => CallResult::Devices { devices: hub.remote().devices() },
             Call::RevokeDevice { fingerprint } => ok(hub.remote().revoke(&fingerprint)),
             Call::Shutdown => {

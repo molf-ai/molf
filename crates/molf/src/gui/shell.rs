@@ -84,7 +84,7 @@ pub enum ShellEvent {
     FocusTerminal(WindowId),
     /// The pairing window closed (MB4): the dialog that shows the code
     /// says why.
-    PairingClosed(PairingClosedReason),
+    PairingClosed { id: u64, reason: PairingClosedReason },
 }
 
 /// `windows.json` (W12): the layout, nothing of any screen.
@@ -1509,7 +1509,7 @@ impl Shell {
             // A phone came in through the pairing dialog or `molf --pair`
             // (MB4): said where the person is, whichever of the two it was.
             Update::DevicePaired { device } => self.notice(t!("device-paired", name = device.name), cx),
-            Update::PairingClosed { reason } => self.pairing_closed(reason, cx),
+            Update::PairingClosed { id, reason } => self.pairing_closed(id, reason, cx),
             // Only phones are sent this; a window that gets it has nothing
             // to show it on.
             Update::MobileSettings { .. } => {}
@@ -1517,8 +1517,8 @@ impl Shell {
     }
 
     /// The pairing window closed: the dialog that opened it hears why.
-    fn pairing_closed(&mut self, reason: PairingClosedReason, cx: &mut Context<Self>) {
-        cx.emit(ShellEvent::PairingClosed(reason));
+    fn pairing_closed(&mut self, id: u64, reason: PairingClosedReason, cx: &mut Context<Self>) {
+        cx.emit(ShellEvent::PairingClosed { id, reason });
     }
 
     fn upsert(&mut self, session: SessionInfo, cx: &mut Context<Self>) {

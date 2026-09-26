@@ -31,7 +31,7 @@ const QR_SIDE: f32 = 184.;
 
 enum State {
     Opening,
-    Open { link: String, addrs: Vec<String>, until: Instant },
+    Open { id: u64, link: String, addrs: Vec<String>, until: Instant },
     Closed(PairingClosedReason),
     Refused(String),
 }
@@ -47,9 +47,16 @@ pub fn open_pairing(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
         let shell = shell::shell(cx);
         let subscription = cx.subscribe(&shell, |this: &mut PairingView, _, event, cx| {
-            if let ShellEvent::PairingClosed(reason) = event {
-                this.state = State::Closed(*reason);
-                cx.notify();
+            // Only the code on screen. "New code" replaces the previous one,
+            // and the daemon closes that one with `Expired` right before it
+            // answers with the new; the answer is handled at once and the
+            // closing on the next flush, so without the check the fresh code
+            // showed as expired.
+            if let ShellEvent::PairingClosed { id, reason } = event {
+                if matches!(this.state, State::Open { id: shown, .. } if shown == *id) {
+                    this.state = State::Closed(*reason);
+                    cx.notify();
+                }
             }
         });
         PairingView { state: State::Opening, _subscription: subscription }
@@ -73,7 +80,8 @@ impl PairingView {
             shell.request(Call::OpenPairing, move |_, result, cx| {
                 let _ = weak.update(cx, |view, cx| {
                     view.state = match result {
-                        CallResult::PairingOpened { link, addrs, expires_in_secs, .. } => State::Open {
+                        CallResult::PairingOpened { id, link, addrs, expires_in_secs, .. } => State::Open {
+                            id,
                             link,
                             addrs,
                             until: Instant::now() + Duration::from_secs(expires_in_secs),
@@ -162,7 +170,7 @@ impl Render for PairingView {
         };
         let body: gpui::AnyElement = match &self.state {
             State::Opening => div().text_sm().child(t!("pair-opening")).into_any_element(),
-            State::Open { link, addrs, until } => {
+            State::Open { link, addrs, until, .. } => {
                 let copied = link.clone();
                 let view = cx.entity();
                 h_flex()

@@ -1,0 +1,609 @@
+//! The phone's core against a daemon in this process, over TCP+TLS (layer
+//! 1 of plan/mobile.md): pairing by link, the live list, rescanning,
+//! forgetting, and coming back after the daemon restarts.
+
+use std::{
+    net::TcpListener,
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        mpsc::{Receiver, channel},
+    },
+    time::{Duration, Instant},
+};
+
+use molf_client::{Client, Event};
+use molf_mobile::{Core, HostState, Listener, MemoryStorage};
+use molf_platform::Dirs;
+use molf_proto::*;
+
+const WAIT: Duration = Duration::from_secs(15);
+
+struct Daemon {
+    hub: molf_daemon::InProcess,
+    dirs: Dirs,
+    _temp: tempfile::TempDir,
+}
+
+fn daemon_json(config: &Path, port: u16) {
+    std::fs::create_dir_all(config).unwrap();
+    std::fs::write(
+        config.join("daemon.json"),
+        format!(r#"{{ "remote": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }} }}"#),
+    )
+    .unwrap();
+}
+
+/// A port nobody holds right now, so a restarted daemon can take the same
+/// one and the phone finds it at the address it kept.
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+fn start(port: u16) -> Daemon {
+    let temp = tempfile::Builder::new().prefix("molf-m").tempdir_in("/tmp").expect("temp dir");
+    start_in(temp, port)
+}
+
+fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
+    let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    daemon_json(&dirs.config, port);
+    let hub = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
+    assert!(until(|| !hub.remote_addrs().is_empty()), "no listener");
+    Daemon { hub, dirs, _temp: temp }
+}
+
+fn until(mut check: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// The window's kind of client, to open pairing and to spawn.
+fn desk(daemon: &Daemon) -> (Arc<Client>, Receiver<Event>) {
+    let (framed, hello) = molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, "desk").unwrap();
+    let (tx, rx) = channel();
+    let client = Client::start(framed, hello, Box::new(move |e| {
+        let _ = tx.send(e);
+    }))
+    .unwrap();
+    (client, rx)
+}
+
+fn link_of(desk: &Client) -> String {
+    match desk.call_blocking(Call::OpenPairing, WAIT) {
+        CallResult::PairingOpened { link, .. } => link,
+        other => panic!("OpenPairing: {other:?}"),
+    }
+}
+
+fn devices(desk: &Client) -> usize {
+    match desk.call_blocking(Call::ListDevices, WAIT) {
+        CallResult::Devices { devices } => devices.len(),
+        other => panic!("ListDevices: {other:?}"),
+    }
+}
+
+#[derive(Default)]
+struct Noted {
+    hosts: Mutex<u32>,
+    sessions: Mutex<Vec<String>>,
+    screens: Mutex<Vec<u64>>,
+    settings: Mutex<Vec<String>>,
+    notices: Mutex<Vec<String>>,
+    attention: Mutex<Vec<(u64, String, Option<molf_mobile::AgentDot>)>>,
+    dictations: Mutex<Vec<(u64, String, bool, String)>>,
+}
+
+impl Listener for Noted {
+    fn hosts_changed(&self) {
+        *self.hosts.lock().unwrap() += 1;
+    }
+    fn sessions_changed(&self, host: String) {
+        self.sessions.lock().unwrap().push(host);
+    }
+    fn screen_changed(&self, _host: String, session: u64) {
+        self.screens.lock().unwrap().push(session);
+    }
+    fn settings_changed(&self, host: String) {
+        self.settings.lock().unwrap().push(host);
+    }
+    fn notice(&self, _host: String, code: String) {
+        self.notices.lock().unwrap().push(code);
+    }
+    fn attention(&self, _host: String, session: u64, name: String, state: molf_mobile::AgentDot) {
+        self.attention.lock().unwrap().push((session, name, Some(state)));
+    }
+    fn attention_gone(&self, _host: String, session: u64) {
+        self.attention.lock().unwrap().push((session, String::new(), None));
+    }
+    fn dictation_done(&self, _host: String, session: u64, text: String, delivered: bool, failure: String) {
+        self.dictations.lock().unwrap().push((session, text, delivered, failure));
+    }
+}
+
+fn phone(storage: Arc<MemoryStorage>) -> (Arc<Core>, Arc<Noted>) {
+    let noted = Arc::new(Noted::default());
+    let core = Core::new(storage, noted.clone(), "Pixel 8".into());
+    core.start();
+    (core, noted)
+}
+
+fn names(core: &Core, host: &str) -> Vec<String> {
+    core.sessions(host.to_string()).into_iter().map(|s| s.name).collect()
+}
+
+#[test]
+fn a_link_pairs_and_the_list_follows_the_daemon_live() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let storage = Arc::new(MemoryStorage::default());
+    let (core, noted) = phone(storage.clone());
+    assert!(core.hosts().is_empty());
+    assert!(core.fingerprint().is_none(), "an identity before the first pairing");
+
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert_eq!(devices(&desk), 1);
+    assert!(core.fingerprint().is_some());
+    let hosts = core.hosts();
+    assert_eq!(hosts.len(), 1);
+    assert_eq!(hosts[0].id, host);
+    assert_eq!(hosts[0].name, molf_platform::host::name());
+    assert!(until(|| core.hosts()[0].state == HostState::Connected), "not connected: {:?}", core.hosts());
+    assert!(storage.bytes().is_some(), "nothing was saved");
+
+    // A session started from the window shows up, renamed follows, gone goes.
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = match desk.call_blocking(
+        Call::Spawn(Spawn {
+            cwd: WirePath::new(&folder),
+            program: None,
+            args: Vec::new(),
+            cols: 80,
+            rows: 24,
+            name: Some("from the desk".into()),
+            colors: None,
+            palette: None,
+        }),
+        WAIT,
+    ) {
+        CallResult::Spawned { session } => session,
+        other => panic!("spawn: {other:?}"),
+    };
+    assert!(until(|| names(&core, &host) == vec!["from the desk".to_string()]), "{:?}", names(&core, &host));
+    assert_eq!(core.hosts()[0].sessions, 1);
+    assert!(matches!(desk.call_blocking(Call::Rename { session: session.id, name: Some("renamed".into()) }, WAIT), CallResult::Ok));
+    assert!(until(|| names(&core, &host) == vec!["renamed".to_string()]));
+    assert!(matches!(
+        desk.call_blocking(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false }, WAIT),
+        CallResult::Ok
+    ));
+    assert!(until(|| names(&core, &host).is_empty()));
+    assert!(noted.sessions.lock().unwrap().iter().all(|h| *h == host));
+    assert!(*noted.hosts.lock().unwrap() > 0);
+}
+
+#[test]
+fn a_second_link_of_the_same_daemon_refreshes_addresses_without_pairing_again() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert_eq!(devices(&desk), 1);
+    let again = link_of(&desk);
+    // Another address in the link: what the phone keeps is the link's.
+    let port = daemon.hub.remote_addrs()[0].port();
+    let doctored = again.replace(&format!("addr=127.0.0.1:{port}"), &format!("addr=127.0.0.2:{port}&addr=127.0.0.1:{port}"));
+    assert_ne!(doctored, again);
+    assert_eq!(core.pair(doctored).expect("known host"), host);
+    assert_eq!(devices(&desk), 1, "the device was paired twice");
+    assert_eq!(core.hosts()[0].addrs.len(), 2, "{:?}", core.hosts());
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    // The second code was not used: it still works for another phone.
+    let (other, _) = phone(Arc::new(MemoryStorage::default()));
+    assert!(other.pair(again).is_ok(), "the unused code was spent");
+    assert_eq!(devices(&desk), 2);
+}
+
+#[test]
+fn a_used_or_wrong_link_is_refused_and_nothing_is_kept() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    assert_eq!(core.pair("https://example.com".into()), Err(molf_mobile::CoreError::NotAPairingLink));
+    let link = link_of(&desk);
+    let wrong = link.replace("secret=", "secret=0000");
+    let wrong = format!("{}{}", &wrong[..wrong.find("secret=").unwrap() + 7], "0".repeat(32)) + &wrong[wrong.find("&name=").unwrap()..];
+    assert_eq!(core.pair(wrong), Err(molf_mobile::CoreError::PairingRefused));
+    assert!(core.hosts().is_empty());
+    assert_eq!(devices(&desk), 0);
+    // That attempt closed the window; a fresh code pairs.
+    assert!(core.pair(link_of(&desk)).is_ok());
+    // Nobody at the address: unreachable, and nothing kept.
+    let (other, _) = phone(Arc::new(MemoryStorage::default()));
+    let dead = link_of(&desk).replace(&format!("127.0.0.1:{}", daemon.hub.remote_addrs()[0].port()), "127.0.0.1:1");
+    assert_eq!(other.pair(dead), Err(molf_mobile::CoreError::Unreachable));
+    assert!(other.hosts().is_empty());
+}
+
+#[test]
+fn forgetting_ends_the_connection_and_the_daemon_still_knows_the_device() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    core.forget(host.clone());
+    assert!(core.hosts().is_empty());
+    assert!(core.sessions(host).is_empty());
+    assert_eq!(devices(&desk), 1, "Forget is the phone's alone");
+}
+
+#[test]
+fn the_stored_state_brings_identity_and_hosts_back() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let storage = Arc::new(MemoryStorage::default());
+    let (core, _) = phone(storage.clone());
+    let host = core.pair(link_of(&desk)).expect("paired");
+    let fingerprint = core.fingerprint().unwrap();
+    core.stop();
+    drop(core);
+
+    let (again, _) = phone(MemoryStorage::with(storage.bytes().unwrap()));
+    assert_eq!(again.fingerprint(), Some(fingerprint), "a new identity: a second device");
+    assert_eq!(again.hosts().len(), 1);
+    assert_eq!(again.hosts()[0].id, host);
+    // And it logs in with the certificate alone: no pairing, one device.
+    assert!(until(|| again.hosts()[0].state == HostState::Connected), "{:?}", again.hosts());
+    assert_eq!(devices(&desk), 1);
+}
+
+#[test]
+fn the_list_comes_back_by_itself_after_the_daemon_restarts() {
+    let port = free_port();
+    let daemon = start(port);
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+
+    // Stopped on purpose: the phone sees it go and keeps trying.
+    desk.send(Call::Shutdown);
+    assert!(until(|| daemon.hub.has_left()));
+    assert!(until(|| core.hosts()[0].state != HostState::Connected));
+    let temp = daemon._temp;
+    drop(daemon.hub);
+    std::thread::sleep(Duration::from_millis(500));
+
+    // The same directories: the same key, the same devices, the same port.
+    let daemon = start_in(temp, port);
+    let (desk, _) = self::desk(&daemon);
+    assert!(until(|| core.hosts()[0].state == HostState::Connected), "{:?}", core.hosts());
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let spawned = desk.call_blocking(
+        Call::Spawn(Spawn {
+            cwd: WirePath::new(&folder),
+            program: None,
+            args: Vec::new(),
+            cols: 80,
+            rows: 24,
+            name: Some("after".into()),
+            colors: None,
+            palette: None,
+        }),
+        WAIT,
+    );
+    assert!(matches!(spawned, CallResult::Spawned { .. }));
+    assert!(until(|| names(&core, &host) == vec!["after".to_string()]), "{:?}", names(&core, &host));
+}
+
+fn spawn(desk: &Client, folder: &Path, name: &str) -> SessionInfo {
+    match desk.call_blocking(
+        Call::Spawn(Spawn {
+            cwd: WirePath::new(folder),
+            program: None,
+            args: Vec::new(),
+            cols: 80,
+            rows: 24,
+            name: Some(name.into()),
+            colors: None,
+            palette: None,
+        }),
+        WAIT,
+    ) {
+        CallResult::Spawned { session } => session,
+        other => panic!("spawn: {other:?}"),
+    }
+}
+
+fn screen_text(core: &Core, host: &str, session: u64) -> String {
+    core.screen(host.to_string(), session)
+        .map(|s| {
+            s.rows
+                .iter()
+                .map(|r| r.spans.iter().map(|sp| sp.text.as_str()).collect::<String>().trim_end().to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+fn size_of(daemon: &Daemon, id: SessionId) -> (u16, u16) {
+    let info = daemon.hub.sessions().into_iter().find(|s| s.id == id).unwrap();
+    (info.cols, info.rows)
+}
+
+#[test]
+fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+
+    // The extra key rows came with the connection (MB6).
+    assert!(until(|| core.extra_keys(host.clone()).is_some()));
+    assert_eq!(core.extra_keys(host.clone()).unwrap()[0].keys[0].key, "ESC");
+    assert!(noted.settings.lock().unwrap().contains(&host));
+
+    core.attach(host.clone(), session.id.0, 40, 12);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some()), "no screen");
+    let screen = core.screen(host.clone(), session.id.0).unwrap();
+    assert_eq!((screen.cols, screen.rows.len()), (40, 12), "the phone's size");
+    assert!(until(|| size_of(&daemon, session.id) == (40, 12)));
+
+    // Typed from the phone: the echo is on the phone's screen.
+    core.text(host.clone(), session.id.0, "echo from-the-phone".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("from-the-phone")),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
+    assert!(noted.screens.lock().unwrap().contains(&session.id.0));
+
+    // The desk types: the pty is the desk's size, and the phone's copy
+    // follows as a full screen of that size.
+    desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo from-the-desk".into() });
+    desk.input(
+        session.id,
+        session.incarnation,
+        InputEvent::Key(KeyInput { key: "enter".into(), mods: 0, text: None, action: KeyAction::Press }),
+    );
+    // The desk holds no attachment here, so its input alone does not
+    // resize; a phone `Resize` does (MB7).
+    core.resize(host.clone(), session.id.0, 60, 20);
+    assert!(until(|| size_of(&daemon, session.id) == (60, 20)));
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.cols == 60)));
+
+    // A paste is one piece, and scrolling asks the daemon.
+    core.paste(host.clone(), session.id.0, "echo pasted-whole\n".into());
+    assert!(until(|| screen_text(&core, &host, session.id.0).contains("pasted-whole")));
+    core.scroll(host.clone(), session.id.0, -5);
+    core.mark_seen(host.clone(), session.id.0);
+
+    // Detached: no more screens; a wrong session is a notice, not a crash.
+    core.detach(host.clone(), session.id.0);
+    assert!(core.screen(host.clone(), session.id.0).is_none());
+    core.attach(host.clone(), 12345, 40, 12);
+    assert!(until(|| noted.notices.lock().unwrap().contains(&"no_such_session".to_string())));
+}
+
+#[test]
+fn a_showing_survives_a_reconnect_with_a_full_screen() {
+    let port = free_port();
+    let daemon = start(port);
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 40, 12);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
+
+    desk.send(Call::Shutdown);
+    assert!(until(|| daemon.hub.has_left()));
+    let temp = daemon._temp;
+    drop(daemon.hub);
+    std::thread::sleep(Duration::from_millis(500));
+    let daemon = start_in(temp, port);
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    // The session came back as a clean shell; the showing is attached
+    // again by itself and shows its new screen.
+    assert!(until(|| {
+        core.screen(host.clone(), session.id.0).is_some_and(|s| s.cols == 40)
+            && !screen_text(&core, &host, session.id.0).is_empty()
+    }), "{}", screen_text(&core, &host, session.id.0));
+    assert!(daemon.hub.has_session(session.id));
+}
+
+#[test]
+fn the_phone_starts_names_pins_and_stops_sessions() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+
+    // A new shell in the daemon's home, at the phone's size: the desk
+    // sees it too.
+    let id = core.spawn(host.clone(), 40, 12).expect("spawned");
+    assert!(until(|| daemon.hub.has_session(SessionId(id))));
+    let home = std::fs::canonicalize(std::env::var("HOME").unwrap()).unwrap();
+    assert!(until(|| core.sessions(host.clone()).iter().any(|s| s.id == id && s.cwd == home.display().to_string())));
+    assert_eq!(size_of(&daemon, SessionId(id)), (40, 12));
+
+    core.rename(host.clone(), id, Some("from the phone".into()));
+    assert!(until(|| names(&core, &host).contains(&"from the phone".to_string())));
+    core.rename(host.clone(), id, None);
+    assert!(until(|| !names(&core, &host).contains(&"from the phone".to_string())));
+
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let other = spawn(&desk, &folder, "other");
+    assert!(until(|| core.sessions(host.clone()).len() == 2));
+    core.set_pinned(host.clone(), other.id.0, true);
+    assert!(until(|| core.sessions(host.clone()).first().is_some_and(|s| s.id == other.id.0 && s.pinned)));
+    core.set_pinned(host.clone(), other.id.0, false);
+    assert!(until(|| core.sessions(host.clone()).last().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
+
+    core.stop_session(host.clone(), id);
+    assert!(until(|| !daemon.hub.has_session(SessionId(id))));
+    assert!(until(|| core.sessions(host.clone()).len() == 1));
+    // A stop of a session that is gone is a notice, not silence.
+    core.stop_session(host.clone(), id);
+    core.rename(host.clone(), id, Some("gone".into()));
+    assert!(until(|| noted.notices.lock().unwrap().contains(&"no_such_session".to_string())));
+}
+
+#[test]
+fn the_background_detaches_showings_and_the_return_attaches_them_again() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 40, 12);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
+    let before = noted.screens.lock().unwrap().len();
+
+    // In the background: no screens come, the connection is still there.
+    core.background();
+    std::thread::sleep(Duration::from_millis(500));
+    let quiet = noted.screens.lock().unwrap().len();
+    desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo while-away".into() });
+    desk.input(
+        session.id,
+        session.incarnation,
+        InputEvent::Key(KeyInput { key: "enter".into(), mods: 0, text: None, action: KeyAction::Press }),
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(noted.screens.lock().unwrap().len(), quiet, "screens kept coming in the background");
+    assert_eq!(core.hosts()[0].state, HostState::Connected, "closed before the grace");
+    let _ = before;
+
+    // Back: the showing is attached again and shows what was printed.
+    core.foreground();
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("while-away")),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
+    assert_eq!(core.hosts()[0].state, HostState::Connected);
+}
+
+#[test]
+fn a_network_change_remakes_the_connection_at_once() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 40, 12);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
+    let devices_before = devices(&desk);
+    core.network_changed();
+    assert!(until(|| core.hosts()[0].state == HostState::Connecting || core.hosts()[0].state == HostState::Connected));
+    // Connected again with the same certificate, the showing whole.
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.generation > 0)));
+    assert_eq!(devices(&desk), devices_before);
+    assert!(until(|| {
+        desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo after-change\n".into() });
+        screen_text(&core, &host, session.id.0).contains("after-change")
+    }));
+}
+
+#[test]
+fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "agent");
+    assert!(until(|| !names(&core, &host).is_empty()));
+
+    let event = |signal| molf_agents::HookEvent {
+        session: session.id.0,
+        incarnation: session.incarnation,
+        run: "r1".into(),
+        agent: molf_agents::Agent::Claude,
+        signal,
+    };
+    daemon.hub.agent_event(event(molf_agents::Signal::Started));
+    daemon.hub.agent_event(event(molf_agents::Signal::Working));
+    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into() }));
+    assert!(until(|| noted.attention.lock().unwrap().iter().any(|(s, _, k)| *s == session.id.0 && *k == Some(molf_mobile::AgentDot::Waiting))));
+    let count = noted.attention.lock().unwrap().len();
+    // The same state again: no second note.
+    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into() }));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(noted.attention.lock().unwrap().len(), count);
+    // Seen from the phone: the note is taken back.
+    core.mark_seen(host.clone(), session.id.0);
+    assert!(until(|| noted.attention.lock().unwrap().iter().any(|(s, _, k)| *s == session.id.0 && k.is_none())));
+    assert_eq!(core.hosts()[0].waiting, 0);
+}
+
+#[test]
+fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
+    if std::env::var_os(molf_voice::gemini::API_KEY_VARIABLE).is_some() {
+        eprintln!("skipped: GEMINI_API_KEY is set");
+        return;
+    }
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "dictate");
+    assert!(until(|| !names(&core, &host).is_empty()));
+
+    core.dictation_start(host.clone(), session.id.0);
+    let loud: Vec<u8> = (0..16_000u32).flat_map(|i| ((i % 40) as i16 * 800 - 16_000).to_le_bytes()).collect();
+    assert!(core.dictation_feed(vec![0; 3200]) < 0.01);
+    assert!(core.dictation_feed(loud) > 0.3);
+    assert!((core.dictation_seconds() - 1.1).abs() < 0.05, "{}", core.dictation_seconds());
+    // Without a key the daemon says so instead of asking (V7); the call
+    // itself reached the service's door.
+    core.dictation_stop();
+    let done = noted.dictations.lock().unwrap().clone();
+    assert_eq!(done.len(), 1);
+    assert_eq!((done[0].0, done[0].2, done[0].3.as_str()), (session.id.0, false, "voice_no_api_key"));
+
+    // Discarded: nothing is sent, nothing is said.
+    core.dictation_start(host.clone(), session.id.0);
+    core.dictation_feed(vec![0; 3200]);
+    core.dictation_discard();
+    core.dictation_stop();
+    assert_eq!(noted.dictations.lock().unwrap().len(), 1);
+
+    // Over the ceiling: what does not fit is dropped, the rest still goes.
+    core.dictation_start(host.clone(), session.id.0);
+    core.dictation_feed(vec![0; molf_voice::MAX_AUDIO_BYTES]);
+    core.dictation_feed(vec![0; 4]);
+    assert!(core.dictation_seconds() * 32_000.0 <= molf_voice::MAX_AUDIO_BYTES as f32);
+    core.dictation_stop();
+    let done = noted.dictations.lock().unwrap().clone();
+    assert_eq!(done.len(), 2);
+    assert_ne!(done[1].3, "voice_too_long", "the ceiling was not kept");
+}

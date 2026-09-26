@@ -1,0 +1,462 @@
+package molf.app
+
+import android.content.Context
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
+import java.util.concurrent.Executor
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.asCoroutineDispatcher
+import molf.core.AgentDot
+import molf.core.AgentRow
+import molf.core.CoreException
+import molf.core.CoreInterface
+import molf.core.CursorSnapshot
+import molf.core.ExtraKeyInfo
+import molf.core.ExtraKeyRow
+import molf.core.HostInfo
+import molf.core.HostState
+import molf.core.Listener
+import molf.core.ScreenSnapshot
+import molf.core.SessionRow
+import molf.core.Storage
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/// Layer 2 (spec/mobile.md, "Окружение и слои проверок"): the bridge
+/// between the core and the screens, on the JVM. The core here answers
+/// from a script and writes down what it was asked — its own behaviour is
+/// layer 1 (`molf-mobile/tests/core.rs`) — and the scope runs inline, so
+/// every `launch` has finished when the call returns. What is checked is
+/// the Kotlin side of the contract: the state each callback produces,
+/// and the core call each tap makes.
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35])
+class CoreBridgeTest {
+    private val core = ScriptedCore()
+    private lateinit var listener: Listener
+    private val failures = mutableListOf<Throwable>()
+    private val inline = inlineScope(CoroutineExceptionHandler { _, e -> failures += e })
+    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline) { _, l ->
+        listener = l
+        core
+    }
+
+    private val state get() = bridge.state.value
+
+    @After
+    fun nothingFailedInTheBackground() {
+        assertEquals(emptyList<Throwable>(), failures)
+    }
+
+    // ------------------------------------------------------------ callbacks
+
+    @Test
+    fun hostsChangedReplacesTheList() {
+        core.hosts = listOf(workstation)
+        listener.hostsChanged()
+        assertEquals(listOf(workstation), state.hosts)
+    }
+
+    @Test
+    fun sessionsChangedLoadsThatHostAndKeepsTheOthers() {
+        core.sessions["a"] = listOf(shell)
+        listener.sessionsChanged("a")
+        core.sessions["b"] = listOf(agent)
+        core.hosts = listOf(workstation)
+        listener.sessionsChanged("b")
+        assertEquals(mapOf("a" to listOf(shell), "b" to listOf(agent)), state.sessions)
+        assertEquals(listOf(workstation), state.hosts)
+    }
+
+    @Test
+    fun sessionsChangedClosesTheTerminalWhoseSessionIsGone() {
+        showTerminal("a", 1u)
+        core.sessions["a"] = listOf(shell)
+        listener.sessionsChanged("a")
+        assertEquals(Screen.Sessions("a"), state.screen)
+        assertNull(state.terminal)
+    }
+
+    @Test
+    fun sessionsChangedKeepsTheTerminalWhoseSessionStays() {
+        showTerminal("a", 1u)
+        core.sessions["a"] = listOf(agent, shell)
+        listener.sessionsChanged("a")
+        // Another host losing a session of the same number is not ours.
+        core.sessions["b"] = emptyList()
+        listener.sessionsChanged("b")
+        assertEquals(Screen.Terminal("a", 1u), state.screen)
+        assertEquals(picture, state.terminal)
+    }
+
+    @Test
+    fun screenChangedIsReadOnlyForTheSessionInFront() {
+        bridge.openTerminal("a", 1u)
+        core.calls.clear()
+        core.screen = picture
+        listener.screenChanged("a", 2u)
+        assertNull(state.terminal)
+        assertEquals(emptyList<String>(), core.calls)
+        listener.screenChanged("a", 1u)
+        assertEquals(picture, state.terminal)
+        assertEquals(listOf("screen a 1"), core.calls)
+    }
+
+    @Test
+    fun settingsChangedKeepsRowsPerHostAndIgnoresAHostWithout() {
+        val rows = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("F1", null))))
+        core.extraKeys = rows
+        listener.settingsChanged("a")
+        core.extraKeys = null
+        listener.settingsChanged("b")
+        assertEquals(mapOf("a" to rows), state.extraKeys)
+    }
+
+    @Test
+    fun noticeStaysUntilShown() {
+        listener.notice("a", "input_rejected")
+        assertEquals("input_rejected", state.notice)
+        bridge.noticeShown()
+        assertNull(state.notice)
+    }
+
+    @Test
+    fun dictationDoneTurnsTheOutcomeIntoOneCode() {
+        val kept = mutableListOf<String>()
+        bridge.keep = { kept += it }
+
+        listener.dictationDone("a", 1u, "hello", delivered = true, failure = "")
+        assertNull(state.notice)
+
+        listener.dictationDone("a", 1u, "", delivered = true, failure = "")
+        assertEquals("voice_nothing_heard", state.notice)
+
+        listener.dictationDone("a", 1u, "hello", delivered = false, failure = "")
+        assertEquals("voice_terminal_gone", state.notice)
+
+        listener.dictationDone("a", 1u, "hello", delivered = false, failure = "voice_too_long")
+        assertEquals("voice_too_long", state.notice)
+
+        // Only the text that had nowhere to go went to the clipboard.
+        assertEquals(listOf("hello", "hello"), kept)
+        assertNull(state.dictation)
+    }
+
+    // ------------------------------------------------------------ pairing
+
+    @Test
+    fun pairingOpensTheSessionsOfTheNewHost() {
+        core.pair = { "h" }
+        core.sessions["h"] = listOf(shell)
+        bridge.show(Screen.Pair)
+        bridge.pair("molf://pair?…")
+        assertFalse(state.pairing)
+        assertNull(state.pairError)
+        assertEquals(Screen.Sessions("h"), state.screen)
+        assertEquals(listOf(shell), state.sessions["h"])
+    }
+
+    @Test
+    fun pairingErrorsBecomeTheirKinds() {
+        val kinds = mapOf<CoreException, PairError>(
+            CoreException.NotAPairingLink("") to PairError.NotALink,
+            CoreException.Unreachable("") to PairError.Unreachable,
+            CoreException.PairingRefused("") to PairError.Refused,
+            CoreException.Failed("") to PairError.Failed,
+        )
+        for ((error, kind) in kinds) {
+            core.pair = { throw error }
+            bridge.pair("molf://pair?…")
+            assertEquals(kind, state.pairError)
+            assertEquals(Screen.Pair, state.screen)
+            assertFalse(state.pairing)
+        }
+    }
+
+    // ------------------------------------------------------------ the terminal
+
+    @Test
+    fun openingATerminalMarksItSeenAndAttachesAtTheLastKnownSize() {
+        // The size the last view reported is remembered even with no
+        // terminal in front, and nothing is sent for it.
+        bridge.terminal.resize(52, 21)
+        assertEquals(emptyList<String>(), core.calls)
+        bridge.setTextLine(true)
+        bridge.openTerminal("a", 1u)
+        assertEquals(listOf("markSeen a 1", "attach a 1 52x21"), core.calls)
+        assertEquals(Screen.Terminal("a", 1u), state.screen)
+        assertNull(state.terminal)
+        assertFalse(state.textLine)
+    }
+
+    @Test
+    fun resizeAttachesUntilTheFirstScreenAndResizesAfter() {
+        bridge.openTerminal("a", 1u)
+        core.calls.clear()
+        bridge.terminal.resize(60, 30)
+        core.screen = picture
+        listener.screenChanged("a", 1u)
+        bridge.terminal.resize(61, 31)
+        assertEquals(listOf("attach a 1 60x30", "screen a 1", "resize a 1 61x31"), core.calls)
+    }
+
+    @Test
+    fun inputGoesToTheSessionInFrontOnly() {
+        bridge.terminal.text("ls")
+        bridge.terminal.key("Enter", 0, null)
+        bridge.terminal.paste("p")
+        bridge.terminal.scroll(-3)
+        assertEquals(emptyList<String>(), core.calls)
+
+        bridge.openTerminal("a", 1u)
+        core.calls.clear()
+        bridge.terminal.text("ls")
+        bridge.terminal.key("c", 2, null)
+        bridge.terminal.paste("p")
+        bridge.terminal.scroll(-3)
+        assertEquals(listOf("text a 1 ls", "key a 1 c mods=2 text=null", "paste a 1 p", "scroll a 1 -3"), core.calls)
+    }
+
+    @Test
+    fun backDetachesTheTerminalThenClimbsToTheHosts() {
+        showTerminal("a", 1u)
+        core.calls.clear()
+        assertTrue(bridge.back())
+        assertEquals(listOf("detach a 1"), core.calls)
+        assertEquals(Screen.Sessions("a"), state.screen)
+        assertNull(state.terminal)
+        assertTrue(bridge.back())
+        assertEquals(Screen.Hosts, state.screen)
+        assertFalse(bridge.back())
+    }
+
+    // ------------------------------------------------------------ managing (MB-4)
+
+    @Test
+    fun newSessionSpawnsAtTheLastKnownSizeAndOpensIt() {
+        core.spawn = { 7u }
+        bridge.open("a")
+        bridge.newSession()
+        assertEquals(listOf("sessions a", "spawn a 40x20", "markSeen a 7", "attach a 7 40x20"), core.calls)
+        assertEquals(Screen.Terminal("a", 7u), state.screen)
+    }
+
+    @Test
+    fun newSessionThatFailsSaysSoAndStays() {
+        core.spawn = { throw CoreException.Failed("") }
+        bridge.open("a")
+        bridge.newSession()
+        assertEquals("failed", state.notice)
+        assertEquals(Screen.Sessions("a"), state.screen)
+    }
+
+    @Test
+    fun renameAndPinGoToTheHostOnScreenAndCloseTheirStep() {
+        // No host on screen: nothing to send to.
+        bridge.rename(1u, "x")
+        bridge.setPinned(1u, true)
+        assertEquals(emptyList<String>(), core.calls)
+
+        bridge.open("a")
+        core.calls.clear()
+        bridge.showActions(1u)
+        assertEquals(1uL, state.actions)
+        bridge.showRename(1u)
+        assertNull(state.actions)
+        assertEquals(1uL, state.renaming)
+        bridge.rename(1u, "x")
+        assertNull(state.renaming)
+        bridge.showActions(1u)
+        bridge.setPinned(1u, true)
+        assertNull(state.actions)
+        bridge.rename(1u, null)
+        assertEquals(listOf("rename a 1 x", "setPinned a 1 true", "rename a 1 null"), core.calls)
+    }
+
+    @Test
+    fun stopAsksOnlyWhenAnAgentLivesInTheSession() {
+        core.sessions["a"] = listOf(agent, shell)
+        bridge.open("a")
+        core.calls.clear()
+
+        bridge.askStop(shell.id)
+        assertEquals(listOf("stopSession a 2"), core.calls)
+        assertNull(state.stopping)
+
+        bridge.showActions(agent.id)
+        bridge.askStop(agent.id)
+        assertEquals(agent.id, state.stopping)
+        assertNull(state.actions)
+        assertEquals(listOf("stopSession a 2"), core.calls)
+
+        bridge.stop(agent.id)
+        assertNull(state.stopping)
+        assertEquals(listOf("stopSession a 2", "stopSession a 1"), core.calls)
+    }
+
+    @Test
+    fun stoppingTheSessionInFrontLeavesItsTerminal() {
+        showTerminal("a", 1u)
+        core.calls.clear()
+        bridge.stop(1u)
+        assertEquals(listOf("detach a 1", "stopSession a 1"), core.calls)
+        assertEquals(Screen.Sessions("a"), state.screen)
+    }
+
+    @Test
+    fun forgetGoesToTheCore() {
+        bridge.forget("a")
+        assertEquals(listOf("forget a"), core.calls)
+    }
+
+    // ------------------------------------------------------------ dictation (MB12)
+
+    @Test
+    fun dictationFeedsTheMicrophoneToTheCoreAndStopsIntoTranscribing() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        // A debug build takes the recording from this file (Recorder):
+        // two chunks of silence, then silence until stopped.
+        File(context.filesDir, "dictation.raw").writeBytes(ByteArray(6400))
+
+        // No terminal in front: no microphone.
+        bridge.startDictation(context)
+        assertNull(state.dictation)
+
+        showTerminal("a", 1u)
+        core.calls.clear()
+        core.level = 0.5f
+        bridge.startDictation(context)
+        assertEquals(Dictation("a", 1u), state.dictation)
+        // Pressing again while it runs changes nothing.
+        bridge.startDictation(context)
+        waitUntil("the recorder fed a chunk") { (state.dictation?.seconds ?: 0f) >= 0.2f }
+        assertEquals(0.5f, state.dictation?.level)
+
+        bridge.stopDictation()
+        assertEquals(Dictation("a", 1u, seconds = state.dictation!!.seconds, level = 0f, transcribing = true), state.dictation)
+        assertEquals("dictationStart a 1", core.calls.first())
+        assertEquals("dictationStop", core.calls.last())
+        assertTrue(core.calls.count { it == "dictationFeed" } >= 2)
+
+        listener.dictationDone("a", 1u, "hello", delivered = true, failure = "")
+        assertNull(state.dictation)
+    }
+
+    @Test
+    fun discardedDictationSendsNothing() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        File(context.filesDir, "dictation.raw").writeBytes(ByteArray(3200))
+        showTerminal("a", 1u)
+        core.calls.clear()
+        bridge.startDictation(context)
+        bridge.discardDictation()
+        assertNull(state.dictation)
+        assertEquals("dictationStart a 1", core.calls.first())
+        assertEquals("dictationDiscard", core.calls.last())
+        assertFalse("dictationStop" in core.calls)
+    }
+
+    // ------------------------------------------------------------ fixtures
+
+    private val workstation = HostInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), HostState.CONNECTED, 2u, 1u)
+    private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", pinned = false, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
+    private val shell = SessionRow(2u, 1u, "~", "/home/me", pinned = false, running = true, agent = null)
+    private val picture = ScreenSnapshot(3u, 40u, emptyList(), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
+
+    /// A terminal in front with its first screen already on it.
+    private fun showTerminal(host: String, session: ULong) {
+        bridge.openTerminal(host, session)
+        core.screen = picture
+        listener.screenChanged(host, session)
+        assertEquals(picture, state.terminal)
+    }
+
+    private fun waitUntil(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 3000
+        while (!condition()) {
+            assertTrue("timed out waiting until $what", System.currentTimeMillis() < deadline)
+            Thread.sleep(20)
+        }
+    }
+}
+
+/// A scope whose `launch` runs to completion where it is called, so a test
+/// sees the core calls of a tap when the tap returns. Not
+/// `Dispatchers.Unconfined`: on Robolectric's main thread it queued the
+/// launches instead of running them, and the calls arrived a step late.
+internal fun inlineScope(handler: CoroutineExceptionHandler? = null): CoroutineScope {
+    val dispatcher = Executor { it.run() }.asCoroutineDispatcher()
+    return CoroutineScope(if (handler != null) dispatcher + handler else dispatcher)
+}
+
+/// The core as a script: answers set by the test, calls written down as
+/// one line each.
+private class ScriptedCore : CoreInterface {
+    val calls = mutableListOf<String>()
+    var hosts: List<HostInfo> = emptyList()
+    val sessions = mutableMapOf<String, List<SessionRow>>()
+    var screen: ScreenSnapshot? = null
+    var extraKeys: List<ExtraKeyRow>? = null
+    var pair: () -> String = { "host" }
+    var spawn: () -> ULong = { 1u }
+    var level = 0f
+    private var fed = 0
+
+    override fun initLogging() {}
+    override fun fingerprint(): String? = null
+    override fun hosts(): List<HostInfo> = hosts
+    override fun sessions(host: String): List<SessionRow> {
+        calls += "sessions $host"
+        return sessions[host].orEmpty()
+    }
+    override fun pair(link: String): String = pair.invoke()
+    override fun forget(host: String) { calls += "forget $host" }
+    override fun start() { calls += "start" }
+    override fun stop() { calls += "stop" }
+    override fun background() { calls += "background" }
+    override fun foreground() { calls += "foreground" }
+    override fun networkChanged() { calls += "networkChanged" }
+    override fun spawn(host: String, cols: UShort, rows: UShort): ULong {
+        calls += "spawn $host ${cols}x$rows"
+        return spawn.invoke()
+    }
+    override fun rename(host: String, session: ULong, name: String?) { calls += "rename $host $session $name" }
+    override fun setPinned(host: String, session: ULong, pinned: Boolean) { calls += "setPinned $host $session $pinned" }
+    override fun stopSession(host: String, session: ULong) { calls += "stopSession $host $session" }
+    override fun dictationStart(host: String, session: ULong) { calls += "dictationStart $host $session" }
+    override fun dictationFeed(pcm: ByteArray): Float {
+        calls += "dictationFeed"
+        fed += 1
+        return level
+    }
+    override fun dictationSeconds(): Float = fed * 0.1f
+    override fun dictationDiscard() { calls += "dictationDiscard" }
+    override fun dictationStop() { calls += "dictationStop" }
+    override fun attach(host: String, session: ULong, cols: UShort, rows: UShort) { calls += "attach $host $session ${cols}x$rows" }
+    override fun detach(host: String, session: ULong) { calls += "detach $host $session" }
+    override fun resize(host: String, session: ULong, cols: UShort, rows: UShort) { calls += "resize $host $session ${cols}x$rows" }
+    override fun screen(host: String, session: ULong): ScreenSnapshot? {
+        calls += "screen $host $session"
+        return screen
+    }
+    override fun key(host: String, session: ULong, key: String, mods: UByte, text: String?) { calls += "key $host $session $key mods=$mods text=$text" }
+    override fun text(host: String, session: ULong, text: String) { calls += "text $host $session $text" }
+    override fun paste(host: String, session: ULong, text: String) { calls += "paste $host $session $text" }
+    override fun scroll(host: String, session: ULong, rows: Int) { calls += "scroll $host $session $rows" }
+    override fun markSeen(host: String, session: ULong) { calls += "markSeen $host $session" }
+    override fun extraKeys(host: String): List<ExtraKeyRow>? = extraKeys
+}
+
+/// Storage the scripted core never reads.
+private object NoStorage : Storage {
+    override fun load(): ByteArray? = null
+    override fun save(bytes: ByteArray) {}
+}

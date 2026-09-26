@@ -81,11 +81,23 @@ fn open_pairing(desk: &Peer) -> PairingLink {
     }
 }
 
-fn pairing_closed(desk: &Peer) -> Option<PairingClosedReason> {
+/// Like `open_pairing`, with the number the daemon gave the pairing.
+fn open_pairing_numbered(desk: &Peer) -> (u64, PairingLink) {
+    match desk.call(Call::OpenPairing) {
+        CallResult::PairingOpened { id, link, .. } => (id, PairingLink::parse(&link).expect("a pairing link")),
+        other => panic!("OpenPairing: {other:?}"),
+    }
+}
+
+fn pairing_closed_numbered(desk: &Peer) -> Option<(u64, PairingClosedReason)> {
     desk.wait_for(|u| match u {
-        Update::PairingClosed { reason } => Some(*reason),
+        Update::PairingClosed { id, reason } => Some((*id, *reason)),
         _ => None,
     })
+}
+
+fn pairing_closed(desk: &Peer) -> Option<PairingClosedReason> {
+    pairing_closed_numbered(desk).map(|(_, reason)| reason)
 }
 
 fn pair(link: &PairingLink, identity: &Identity, name: &str) -> (Peer, CallResult) {
@@ -151,6 +163,46 @@ fn the_right_secret_pairs_and_the_device_then_logs_in_on_its_own() {
     assert!(devices(&desk)[0].last_seen.is_some());
 }
 
+/// The phone forgot this computer and the computer still remembers the
+/// phone: its certificate is let in as paired, and `Pair` with the code on
+/// screen pairs it again — the code is the proof (D130). A wrong code closes
+/// the window, and the known phone's connection goes on.
+#[test]
+fn a_phone_the_daemon_remembers_pairs_again_after_forgetting_it() {
+    let daemon = start_remote();
+    let addr = listening(&daemon);
+    let desk = connect(&daemon);
+    subscribe(&desk);
+    let identity = phone();
+    let (_, result) = pair(&open_pairing(&desk), &identity, "Pixel 8");
+    assert!(matches!(result, CallResult::Ok), "{result:?}");
+    assert_eq!(pairing_closed(&desk), Some(PairingClosedReason::Paired));
+
+    let link = open_pairing(&desk);
+    let back = connect_phone(addr, &identity, daemon_fingerprint(&daemon)).expect("paired certificate");
+    let result = back.call(Call::Pair { secret: link.secret.clone(), name: "Pixel 8 again".into() });
+    assert!(matches!(result, CallResult::Ok), "{result:?}");
+    assert_eq!(pairing_closed(&desk), Some(PairingClosedReason::Paired));
+    let listed = devices(&desk);
+    assert_eq!(listed.len(), 1, "one record per certificate");
+    assert_eq!(listed[0].name, "Pixel 8 again");
+    assert!(matches!(back.call(Call::ListSessions), CallResult::Sessions { .. }));
+    // The code is spent: a stranger with it is not let in.
+    assert!(connect_phone(addr, &phone(), daemon_fingerprint(&daemon)).is_err());
+
+    // A wrong code from the known phone closes the window and nothing else.
+    let _link = open_pairing(&desk);
+    let error = back.error(Call::Pair { secret: "00".repeat(16), name: "Pixel 8".into() });
+    assert_eq!(error.reason(), Some(RefusedReason::PairingClosed));
+    assert_eq!(pairing_closed(&desk), Some(PairingClosedReason::Failed));
+    assert!(matches!(back.call(Call::ListSessions), CallResult::Sessions { .. }), "the known phone was thrown out");
+    assert_eq!(devices(&desk).len(), 1);
+
+    // No window open: refused like any code.
+    let error = back.error(Call::Pair { secret: "00".repeat(16), name: "Pixel 8".into() });
+    assert_eq!(error.reason(), Some(RefusedReason::PairingClosed));
+}
+
 #[test]
 fn a_used_secret_an_expired_one_and_a_wrong_one_are_refused_and_nothing_is_written() {
     let daemon = start_remote();
@@ -179,9 +231,12 @@ fn a_used_secret_an_expired_one_and_a_wrong_one_are_refused_and_nothing_is_writt
     drop(first);
 
     // Replaced: a second OpenPairing kills the first secret.
-    let first_link = open_pairing(&desk);
-    let second_link = open_pairing(&desk);
-    assert_eq!(pairing_closed(&desk), Some(PairingClosedReason::Expired));
+    let (first_id, first_link) = open_pairing_numbered(&desk);
+    let (second_id, second_link) = open_pairing_numbered(&desk);
+    // The closing names the replaced one: the opener is the same client and
+    // hears it right before the new code, so it must be able to tell.
+    assert_eq!(pairing_closed_numbered(&desk), Some((first_id, PairingClosedReason::Expired)));
+    assert_ne!(first_id, second_id);
     assert_ne!(first_link.secret, second_link.secret);
     let guest = connect_phone(second_link.addrs[0], &phone(), second_link.fingerprint).unwrap();
     let error = guest.error(Call::Pair { secret: first_link.secret.clone(), name: "Pixel".into() });
@@ -528,4 +583,27 @@ fn the_size_follows_whoever_typed_last() {
         _ => None,
     });
     assert!(full.is_some(), "the window was not sent the pty's new size");
+}
+
+#[test]
+fn a_tilde_is_the_daemons_home_which_a_phone_cannot_know() {
+    let daemon = start_remote();
+    listening(&daemon);
+    let desk = connect(&daemon);
+    let (live, result) = pair(&open_pairing(&desk), &phone(), "Pixel");
+    assert!(matches!(result, CallResult::Ok));
+    let spawned = live.call(Call::Spawn(Spawn {
+        cwd: WirePath::new(std::path::Path::new("~")),
+        program: None,
+        args: Vec::new(),
+        cols: 40,
+        rows: 12,
+        name: None,
+        colors: None,
+        palette: None,
+    }));
+    let CallResult::Spawned { session } = spawned else { panic!("{spawned:?}") };
+    let home = std::fs::canonicalize(std::env::var("HOME").unwrap()).unwrap();
+    assert_eq!(session.cwd.as_path(), home.as_path());
+    live.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }

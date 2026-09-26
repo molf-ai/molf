@@ -1,0 +1,574 @@
+//! One paired daemon: the connection to it, kept alive for as long as the
+//! app is in front (MB7), the list of its sessions as the daemon tells it
+//! (MB2), and the screens the phone is looking at (MB-3).
+//!
+//! Every address of the host is tried at once and the first handshake
+//! wins. A lost connection is ordinary: the next attempt comes after a
+//! pause that grows to thirty seconds and never gives up. A new `run` of
+//! the daemon voids everything held: the list is asked for again, and
+//! every showing is attached again for a full screen.
+
+use std::{
+    collections::HashMap,
+    net::SocketAddr,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    },
+    time::Duration,
+};
+
+use molf_client::{Client, Event};
+use molf_proto::{Call, CallResult, Encoding, ExtraKey, ScreenReplica, SessionId, SessionInfo, Update};
+use molf_tls::{Fingerprint, Identity};
+
+use crate::api::{HostState, Listener};
+
+/// How long one address gets to answer: connect and both handshakes.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const BACKOFF_START: Duration = Duration::from_secs(1);
+const BACKOFF_MAX: Duration = Duration::from_secs(30);
+/// How long `SubscribeSessions` may take to be answered.
+const ANSWER: Duration = Duration::from_secs(10);
+/// The phone's pace: four frames a second (MB8).
+pub const INTERVAL_MS: u32 = 250;
+
+/// One session the phone shows: the copy of its screen and the size the
+/// phone asked for.
+pub struct Showing {
+    pub replica: ScreenReplica,
+    pub cols: u16,
+    pub rows: u16,
+    /// An `Attach` is out; a delta that arrives meanwhile is for the copy
+    /// the answer replaces, and is dropped.
+    pub attaching: bool,
+    /// `Detach` was sent for the background (MB7); the copy is kept for
+    /// the return, which attaches again.
+    pub detached: bool,
+}
+
+/// What the interface reads of a host, under one lock.
+#[derive(Default)]
+pub struct HostModel {
+    pub state: HostState,
+    pub sessions: Vec<SessionInfo>,
+    pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+    /// The daemon's `run`, for telling a restart from a hiccup (PR7).
+    pub run: Option<String>,
+    /// The live connection, while there is one: what input goes through.
+    pub client: Option<Arc<Client>>,
+    pub showings: HashMap<SessionId, Showing>,
+}
+
+impl HostModel {
+    pub fn incarnation(&self, session: SessionId) -> Option<u32> {
+        self.sessions.iter().find(|s| s.id == session).map(|s| s.incarnation)
+    }
+
+    fn apply(&mut self, update: Update) -> bool {
+        match update {
+            Update::SessionAdded { session } => {
+                if let Some(slot) = self.sessions.iter_mut().find(|s| s.id == session.id) {
+                    *slot = session;
+                } else {
+                    // At the end of its section: pinned first (D115).
+                    let at = if session.pinned {
+                        self.sessions.iter().take_while(|s| s.pinned).count()
+                    } else {
+                        self.sessions.len()
+                    };
+                    self.sessions.insert(at, session);
+                }
+                true
+            }
+            Update::SessionChanged { session } => {
+                let flipped = self.sessions.iter().any(|s| s.id == session.id && s.pinned != session.pinned);
+                match self.sessions.iter_mut().find(|s| s.id == session.id) {
+                    Some(slot) => *slot = session,
+                    None => self.sessions.push(session),
+                }
+                if flipped {
+                    let (mut pinned, rest): (Vec<_>, Vec<_>) = self.sessions.drain(..).partition(|s| s.pinned);
+                    pinned.extend(rest);
+                    self.sessions = pinned;
+                }
+                true
+            }
+            Update::SessionRemoved { session } => {
+                let before = self.sessions.len();
+                self.sessions.retain(|s| s.id != session);
+                self.showings.remove(&session);
+                before != self.sessions.len()
+            }
+            Update::SessionsReordered { order } => {
+                let mut ordered: Vec<SessionInfo> = Vec::with_capacity(self.sessions.len());
+                for id in order {
+                    if let Some(index) = self.sessions.iter().position(|s| s.id == id) {
+                        ordered.push(self.sessions.remove(index));
+                    }
+                }
+                ordered.append(&mut self.sessions);
+                self.sessions = ordered;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// What reaches the host's thread: the connection's events, the answers
+/// to `Attach`, and orders from the core.
+pub enum Msg {
+    /// From the connection numbered `.0`: one that is over says nothing
+    /// about the one that replaced it.
+    Event(u64, Event),
+    Attached(u64, SessionId, CallResult),
+    /// Drop this connection and make a new one now: the network changed,
+    /// or a ping went unanswered (MB7).
+    Reconnect,
+    /// Every showing attached again, whole: back from the background.
+    Reattach,
+}
+
+/// A host's connection thread and what it holds.
+pub struct HostLink {
+    pub model: Arc<Mutex<HostModel>>,
+    pub to_worker: Sender<Msg>,
+    /// Which connection is current; grows with every one made.
+    generation: Arc<AtomicU64>,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Whether the app is in front, shared with every host's thread: a
+/// connection lost in the background is not made anew until the return
+/// (MB7) — Android aborts a cached app's sockets on its own, and a
+/// reconnect there would only be aborted again.
+
+impl HostLink {
+    pub fn start(
+        fingerprint: Fingerprint,
+        addrs: Vec<SocketAddr>,
+        identity: Identity,
+        listener: Arc<dyn Listener>,
+        device_name: String,
+        active: Arc<AtomicBool>,
+    ) -> Self {
+        let model = Arc::new(Mutex::new(HostModel::default()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let generation = Arc::new(AtomicU64::new(0));
+        let (to_worker, inbox) = channel();
+        let worker = Worker {
+            fingerprint,
+            addrs,
+            identity,
+            listener,
+            model: model.clone(),
+            stop: stop.clone(),
+            active,
+            generation: generation.clone(),
+            inbox,
+            to_self: to_worker.clone(),
+            device_name,
+        };
+        let thread = std::thread::Builder::new()
+            .name(format!("host {}", fingerprint.short()))
+            .spawn(move || worker.run())
+            .expect("host thread");
+        Self { model, to_worker, generation, stop, thread: Some(thread) }
+    }
+
+    /// The showings let go for the background (MB7): the daemon stops
+    /// sending screens; the copies stay for the return.
+    pub fn detach_all(&self) {
+        let (client, sessions) = {
+            let mut model = self.model.lock().unwrap();
+            let sessions: Vec<SessionId> = model
+                .showings
+                .iter_mut()
+                .filter(|(_, s)| !s.detached)
+                .map(|(id, s)| {
+                    s.detached = true;
+                    *id
+                })
+                .collect();
+            (model.client.clone(), sessions)
+        };
+        if let Some(client) = client {
+            for session in sessions {
+                client.send(Call::Detach { session });
+            }
+        }
+    }
+
+    /// Whether the connection answers, within `wait`. A half-open socket
+    /// on Android says it is open and is not (MB7, orca's issue 5049): the
+    /// answer is what proves it.
+    pub fn ping(&self, wait: Duration) -> bool {
+        let client = self.model.lock().unwrap().client.clone();
+        let Some(client) = client else { return false };
+        !matches!(client.call_blocking(Call::ConnectionStats, wait), CallResult::Error(_))
+    }
+
+    pub fn order(&self, msg: Msg) {
+        let _ = self.to_worker.send(msg);
+    }
+
+    pub fn connected(&self) -> bool {
+        self.model.lock().unwrap().client.is_some()
+    }
+
+    /// Ends the connection and the thread. Blocks until the thread is gone:
+    /// the model is not touched after this returns.
+    pub fn stop(mut self) {
+        self.stop.store(true, Ordering::Release);
+        let _ = self.to_worker.send(Msg::Reconnect);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+
+    /// Asks for the screen of `session` at this size: a new showing, or a
+    /// full screen again for one that fell out of step.
+    pub fn attach(&self, session: SessionId, cols: u16, rows: u16) {
+        let client = {
+            let mut model = self.model.lock().unwrap();
+            let showing = model.showings.entry(session).or_insert_with(|| Showing {
+                replica: ScreenReplica::default(),
+                cols,
+                rows,
+                attaching: false,
+                detached: false,
+            });
+            showing.cols = cols;
+            showing.rows = rows;
+            showing.attaching = true;
+            showing.detached = false;
+            model.client.clone()
+        };
+        let Some(client) = client else { return };
+        let to_worker = self.to_worker.clone();
+        let generation = self.generation.load(Ordering::Acquire);
+        client.request_with(
+            Call::Attach { session, cols, rows, interval_ms: Some(INTERVAL_MS), observer: false },
+            move |result| {
+                let _ = to_worker.send(Msg::Attached(generation, session, result));
+            },
+        );
+    }
+}
+
+struct Worker {
+    fingerprint: Fingerprint,
+    addrs: Vec<SocketAddr>,
+    identity: Identity,
+    listener: Arc<dyn Listener>,
+    model: Arc<Mutex<HostModel>>,
+    stop: Arc<AtomicBool>,
+    active: Arc<AtomicBool>,
+    generation: Arc<AtomicU64>,
+    inbox: Receiver<Msg>,
+    to_self: Sender<Msg>,
+    device_name: String,
+}
+
+impl Worker {
+    fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    fn host(&self) -> String {
+        self.fingerprint.to_string()
+    }
+
+    fn set_state(&self, state: HostState) {
+        let changed = {
+            let mut model = self.model.lock().unwrap();
+            let changed = model.state != state;
+            model.state = state;
+            changed
+        };
+        if changed {
+            self.listener.hosts_changed();
+        }
+    }
+
+    fn run(self) {
+        let mut backoff = BACKOFF_START;
+        let name = format!("molf-android/{} {}", env!("CARGO_PKG_VERSION"), self.device_name);
+        loop {
+            if self.stopping() {
+                break;
+            }
+            // Out of sight, a lost connection stays lost until the return:
+            // the orders that arrive meanwhile are kept for then.
+            if !self.active.load(Ordering::Acquire) {
+                self.set_state(HostState::Offline);
+                while !self.active.load(Ordering::Acquire) && !self.stopping() {
+                    // Orders given to a connection that is gone are void.
+                    while self.inbox.try_recv().is_ok() {}
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                continue;
+            }
+            self.set_state(HostState::Connecting);
+            let Some(config) = molf_tls::client_config(&self.identity, self.fingerprint).ok() else { break };
+            match connect_first(&self.addrs, config, &name) {
+                Ok((framed, hello)) => {
+                    backoff = BACKOFF_START;
+                    self.serve(framed, hello);
+                    if self.stopping() {
+                        break;
+                    }
+                    // Lost: back at once, then with a growing pause.
+                    continue;
+                }
+                Err(error) => {
+                    tracing::info!(host = %self.fingerprint.short(), "unreachable: {error}");
+                    self.set_state(HostState::Offline);
+                    let deadline = std::time::Instant::now() + backoff;
+                    while std::time::Instant::now() < deadline && !self.stopping() {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    backoff = (backoff * 2).min(BACKOFF_MAX);
+                }
+            }
+        }
+        self.model.lock().unwrap().client = None;
+        self.set_state(HostState::Offline);
+    }
+
+    /// One connection, from hello to close.
+    fn serve(&self, framed: molf_proto::Framed<molf_tls::ClientStream>, hello: molf_proto::ServerHello) {
+        let events = self.to_self.clone();
+        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let client = match Client::start(framed, hello.clone(), Box::new(move |event| {
+            let _ = events.send(Msg::Event(generation, event));
+        })) {
+            Ok(client) => client,
+            Err(error) => {
+                tracing::warn!("connection thread did not start: {error}");
+                return;
+            }
+        };
+        // A new run of the daemon: what was held is void (PR7).
+        {
+            let mut model = self.model.lock().unwrap();
+            if model.run.as_deref() != Some(hello.run.as_str()) {
+                model.sessions.clear();
+                model.run = Some(hello.run.clone());
+            }
+        }
+        match client.call_blocking(Call::SubscribeSessions, ANSWER) {
+            CallResult::Sessions { sessions } => {
+                self.model.lock().unwrap().sessions = sessions;
+            }
+            other => {
+                tracing::warn!(?other, "no session list");
+                return;
+            }
+        }
+        let showings: Vec<(SessionId, u16, u16)> = {
+            let mut model = self.model.lock().unwrap();
+            model.client = Some(client.clone());
+            // A showing of a session the daemon no longer has is over.
+            let known: Vec<SessionId> = model.sessions.iter().map(|s| s.id).collect();
+            model.showings.retain(|id, _| known.contains(id));
+            model.showings.iter().map(|(id, s)| (*id, s.cols, s.rows)).collect()
+        };
+        self.set_state(HostState::Connected);
+        self.listener.sessions_changed(self.host());
+        // Every screen the phone was looking at, again and whole.
+        tracing::info!(host = %self.fingerprint.short(), showings = showings.len(), "session list received");
+        for (session, cols, rows) in showings {
+            self.reattach(&client, session, cols, rows);
+        }
+        loop {
+            if self.stopping() {
+                self.model.lock().unwrap().client = None;
+                return;
+            }
+            match self.inbox.recv_timeout(Duration::from_millis(250)) {
+                // A connection that is over says nothing about this one.
+                Ok(Msg::Event(from, _)) | Ok(Msg::Attached(from, _, _)) if from != generation => {}
+                Ok(Msg::Event(_, Event::Update(update))) => self.on_update(&client, *update),
+                Ok(Msg::Attached(_, session, result)) => self.on_attached(session, result),
+                Ok(Msg::Reconnect) => {
+                    tracing::info!(host = %self.fingerprint.short(), "reconnecting on request");
+                    self.model.lock().unwrap().client = None;
+                    self.set_state(HostState::Connecting);
+                    return;
+                }
+                Ok(Msg::Reattach) => {
+                    let showings: Vec<(SessionId, u16, u16)> = {
+                        let model = self.model.lock().unwrap();
+                        model.showings.iter().filter(|(_, s)| s.detached).map(|(id, s)| (*id, s.cols, s.rows)).collect()
+                    };
+                    for (session, cols, rows) in showings {
+                        self.reattach(&client, session, cols, rows);
+                    }
+                }
+                Ok(Msg::Event(_, Event::Closed { .. })) | Err(RecvTimeoutError::Disconnected) => {
+                    tracing::info!(host = %self.fingerprint.short(), "connection lost");
+                    self.model.lock().unwrap().client = None;
+                    self.set_state(HostState::Connecting);
+                    return;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    fn reattach(&self, client: &Arc<Client>, session: SessionId, cols: u16, rows: u16) {
+        if let Some(showing) = self.model.lock().unwrap().showings.get_mut(&session) {
+            showing.attaching = true;
+            showing.detached = false;
+        }
+        let to_worker = self.to_self.clone();
+        let generation = self.generation.load(Ordering::Acquire);
+        client.request_with(
+            Call::Attach { session, cols, rows, interval_ms: Some(INTERVAL_MS), observer: false },
+            move |result| {
+                let _ = to_worker.send(Msg::Attached(generation, session, result));
+            },
+        );
+    }
+
+    fn on_update(&self, client: &Arc<Client>, update: Update) {
+        match update {
+            Update::Screen { delta } => {
+                let outcome = {
+                    let mut model = self.model.lock().unwrap();
+                    let Some(showing) = model.showings.get_mut(&delta.session) else { return };
+                    if showing.attaching {
+                        return;
+                    }
+                    match showing.replica.apply(&delta) {
+                        Ok(_) => Ok(()),
+                        Err(_) => Err((showing.cols, showing.rows)),
+                    }
+                };
+                match outcome {
+                    Ok(()) => self.listener.screen_changed(self.host(), delta.session.0),
+                    // Out of step: a full screen is the way back (PR3).
+                    Err((cols, rows)) => self.reattach(client, delta.session, cols, rows),
+                }
+            }
+            Update::MobileSettings { extra_keys } => {
+                self.model.lock().unwrap().extra_keys = Some(extra_keys);
+                self.listener.settings_changed(self.host());
+            }
+            Update::InputRejected { session, error, .. } => {
+                tracing::warn!(session = session.0, "input rejected: {error}");
+                self.listener.notice(self.host(), crate::api::code_name(&error));
+            }
+            Update::Meta(_) | Update::Problems { .. } | Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
+            Update::ShuttingDown | Update::OpenWindow { .. } => {}
+            other => {
+                // What the agent wants of the person, before the list is
+                // rewritten: a transition into waiting or done, unseen, is
+                // news; the same state again is not (MB9, S11).
+                let attention = match &other {
+                    Update::SessionChanged { session } | Update::SessionAdded { session } => {
+                        let model = self.model.lock().unwrap();
+                        let before = model.sessions.iter().find(|s| s.id == session.id).and_then(|s| s.agent.clone());
+                        attention_of(before.as_ref(), session.agent.as_ref()).map(|kind| (session.id, session.name.clone(), kind))
+                    }
+                    _ => None,
+                };
+                let changed = self.model.lock().unwrap().apply(other);
+                if changed {
+                    self.listener.sessions_changed(self.host());
+                }
+                if let Some((session, name, kind)) = attention {
+                    match kind {
+                        Some(state) => self.listener.attention(self.host(), session.0, name, state),
+                        None => self.listener.attention_gone(self.host(), session.0),
+                    }
+                }
+            }
+        }
+    }
+
+    fn on_attached(&self, session: SessionId, result: CallResult) {
+        tracing::info!(session = session.0, ok = matches!(result, CallResult::Screen { .. }), "attached");
+        {
+            let mut model = self.model.lock().unwrap();
+            let Some(showing) = model.showings.get_mut(&session) else { return };
+            showing.attaching = false;
+            match result {
+                CallResult::Screen { screen } => {
+                    showing.replica = ScreenReplica::default();
+                    let _ = showing.replica.apply(&screen);
+                }
+                other => {
+                    tracing::warn!(session = session.0, ?other, "attach refused");
+                    model.showings.remove(&session);
+                    drop(model);
+                    self.listener.notice(self.host(), "no_such_session".into());
+                    return;
+                }
+            }
+        }
+        self.listener.screen_changed(self.host(), session.0);
+    }
+}
+
+/// Every address at once; the first handshake wins (MB4). Blocks up to
+/// `CONNECT_TIMEOUT`.
+pub fn connect_first(
+    addrs: &[SocketAddr],
+    config: Arc<rustls::ClientConfig>,
+    client: &str,
+) -> Result<(molf_proto::Framed<molf_tls::ClientStream>, molf_proto::ServerHello), String> {
+    if addrs.is_empty() {
+        return Err("no address".into());
+    }
+    let (tx, rx) = channel();
+    for addr in addrs {
+        let (tx, config, client, addr) = (tx.clone(), config.clone(), client.to_string(), *addr);
+        std::thread::Builder::new()
+            .name(format!("connect {addr}"))
+            .spawn(move || {
+                let result = molf_client::connect_tls(addr, config, Encoding::MessagePack, &client, CONNECT_TIMEOUT);
+                let _ = tx.send((addr, result));
+            })
+            .expect("connect thread");
+    }
+    drop(tx);
+    let mut last_error = String::from("no address answered");
+    while let Ok((addr, result)) = rx.recv() {
+        match result {
+            Ok(connected) => {
+                tracing::info!(%addr, "connected");
+                return Ok(connected);
+            }
+            Err(error) => last_error = format!("{addr}: {error}"),
+        }
+    }
+    Err(last_error)
+}
+
+/// `Some(Some(state))` when the agent now waits or has finished unseen and
+/// did not a moment ago; `Some(None)` when that was so and no longer is
+/// — the note is taken back (S11); `None` when nothing of the kind moved.
+fn attention_of(
+    before: Option<&molf_proto::AgentInfo>,
+    now: Option<&molf_proto::AgentInfo>,
+) -> Option<Option<crate::api::AgentDot>> {
+    use molf_proto::AgentState;
+    let wants = |agent: Option<&molf_proto::AgentInfo>| {
+        agent.filter(|a| !a.seen).and_then(|a| match a.state {
+            AgentState::Waiting => Some(crate::api::AgentDot::Waiting),
+            AgentState::Done => Some(crate::api::AgentDot::Done),
+            _ => None,
+        })
+    };
+    match (wants(before), wants(now)) {
+        (b, n) if b == n => None,
+        (_, Some(state)) => Some(Some(state)),
+        (Some(_), None) => Some(None),
+        _ => None,
+    }
+}

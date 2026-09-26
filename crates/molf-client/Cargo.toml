@@ -17,3 +17,4 @@ rustls = { version = "0.23.45", default-features = false, features = ["ring", "s
 molf-platform.workspace = true
 tungstenite.workspace = true
 futures.workspace = true
+tracing.workspace = true

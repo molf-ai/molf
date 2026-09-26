@@ -1,0 +1,377 @@
+package molf.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import molf.app.R
+import molf.core.AgentDot
+import molf.core.ExtraKeyInfo
+import molf.core.ExtraKeyRow
+import molf.core.ScreenSnapshot
+import molf.core.SessionRow
+
+/// What the terminal screen tells the model.
+interface TerminalActions {
+    fun resize(cols: Int, rows: Int)
+    fun text(text: String)
+    fun key(key: String, mods: Int, text: String?)
+    fun paste(text: String)
+    fun scroll(rows: Int)
+}
+
+/// The rows as Termux has them, until the daemon sends its own (MB6).
+val DefaultExtraKeys: List<ExtraKeyRow> = listOf(
+    ExtraKeyRow(listOf("ESC", "/", "-", "HOME", "UP", "END", "PGUP").map { ExtraKeyInfo(it, if (it == "-") "|" else null) }),
+    ExtraKeyRow(listOf("TAB", "CTRL", "ALT", "LEFT", "DOWN", "RIGHT", "PGDN").map { ExtraKeyInfo(it, null) }),
+)
+
+/// The Terminal screen (mockups 3 and 4): the session in the bar with its
+/// agent's state, the screen, the text line when asked for, and the two
+/// rows of extra keys right above the keyboard.
+@Composable
+fun TerminalScreen(
+    session: SessionRow?,
+    screen: ScreenSnapshot?,
+    extraKeys: List<ExtraKeyRow>,
+    actions: TerminalActions,
+    onBack: () -> Unit,
+    textLine: Boolean,
+    onTextLine: (Boolean) -> Unit,
+    onActions: () -> Unit = {},
+    dictation: molf.app.Dictation? = null,
+    onMic: () -> Unit = {},
+    onDiscard: () -> Unit = {},
+) {
+    // CTRL and ALT from the rows hold for one next key, typed or tapped.
+    val sticky = remember { mutableStateOf(0) }
+    var line by remember { mutableStateOf("") }
+    val ctrl = sticky.value and 2 != 0
+    val alt = sticky.value and 4 != 0
+    Column(Modifier.fillMaxSize().imePadding().testTag("terminal-screen")) {
+        TopBar {
+            IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = Ayu.text)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(session?.name ?: "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                AgentLine(session)
+            }
+            IconButton(onClick = onActions, modifier = Modifier.testTag("session-actions")) {
+                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.session_actions), tint = Ayu.text)
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
+            AndroidView(
+                factory = { context ->
+                    TerminalView(context).also { view ->
+                        view.host = object : TerminalView.Host {
+                            override fun onResize(cols: Int, rows: Int) = actions.resize(cols, rows)
+                            override fun onText(text: String) = actions.text(text)
+                            override fun onKey(key: String, mods: Int, text: String?) = actions.key(key, mods, text)
+                            override fun onScroll(rows: Int) = actions.scroll(rows)
+                            override fun takeStickyMods(): Int {
+                                val taken = sticky.value
+                                sticky.value = 0
+                                return taken
+                            }
+                        }
+                    }
+                },
+                update = { view ->
+                    view.cursorRed = dictation != null
+                    screen?.let(view::show)
+                    if (!view.isFocused) view.post { view.takeFocus() }
+                },
+                modifier = Modifier.fillMaxSize().testTag("terminal"),
+            )
+        }
+        if (dictation != null) {
+            RecordingBar(dictation, onDiscard)
+        }
+        if (textLine) {
+            TextLine(
+                value = line,
+                onChange = { line = it },
+                onSend = {
+                    if (line.isNotEmpty()) {
+                        actions.paste(line)
+                        actions.key("enter", 0, null)
+                        line = ""
+                    }
+                },
+            )
+        }
+        ExtraKeys(
+            rows = extraKeys,
+            ctrl = ctrl,
+            alt = alt,
+            textLine = textLine,
+            recording = dictation != null,
+            onMic = onMic,
+            onKey = { name, popup ->
+                when (name.uppercase()) {
+                    "CTRL" -> sticky.value = sticky.value xor 2
+                    "ALT" -> sticky.value = sticky.value xor 4
+                    "SHIFT" -> sticky.value = sticky.value xor 1
+                    else -> {
+                        val mods = sticky.value
+                        sticky.value = 0
+                        val engine = engineKey(name)
+                        if (engine != null) actions.key(engine, mods, null)
+                        else if (mods != 0) actions.key((popup ?: name).lowercase(), mods, popup ?: name)
+                        else actions.text(popup ?: name)
+                    }
+                }
+            },
+            onTextLine = { onTextLine(!textLine) },
+            onSwipeRows = { onTextLine(!textLine) },
+        )
+    }
+}
+
+@Composable
+private fun AgentLine(session: SessionRow?) {
+    val agent = session?.agent ?: return
+    val (text, color) = when (agent.state) {
+        AgentDot.WAITING -> stringResource(R.string.agent_waiting) to Ayu.orange
+        AgentDot.WORKING -> stringResource(R.string.agent_working) to Ayu.accent
+        AgentDot.DONE -> stringResource(R.string.agent_done) to Ayu.green
+        AgentDot.PRESENT, AgentDot.UNKNOWN -> stringResource(R.string.agent_present, agent.name) to Ayu.muted
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        AgentDotView(agent)
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+    }
+}
+
+/// The thin line with autocorrect and the keyboard's own voice; Enter
+/// sends it as one paste (MB6).
+@Composable
+private fun TextLine(value: String, onChange: (String) -> Unit, onSend: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(44.dp).background(Ayu.bg).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge,
+            cursorBrush = SolidColor(Ayu.accent),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { onSend() }),
+            modifier = Modifier.weight(1f).testTag("text-line"),
+        )
+        Text(stringResource(R.string.enter_sends), style = MaterialTheme.typography.labelSmall, color = Ayu.dim, fontSize = 11.sp)
+    }
+}
+
+/// The strip above the keys while the microphone is open (V5): a red
+/// dot, the time, the level by RMS, and a cross that throws the
+/// recording away; a spinner while the daemon listens.
+@Composable
+private fun RecordingBar(dictation: molf.app.Dictation, onDiscard: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).background(Ayu.bar).padding(start = 14.dp, end = 6.dp).testTag("recording"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.height(1.dp))
+        Box(Modifier.width(10.dp).height(10.dp).background(Ayu.red, androidx.compose.foundation.shape.CircleShape))
+        Spacer(Modifier.width(12.dp))
+        val whole = dictation.seconds.toInt()
+        Text(stringResource(R.string.voice_elapsed, whole / 60, whole % 60), style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.width(12.dp))
+        if (dictation.transcribing) {
+            androidx.compose.material3.CircularProgressIndicator(Modifier.width(18.dp).height(18.dp), color = Ayu.accent, strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.voice_transcribing), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        } else {
+            Level(dictation.level, Modifier.weight(1f))
+        }
+        IconButton(onClick = onDiscard, modifier = Modifier.testTag("discard")) {
+            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.dictate_discard), tint = Ayu.text)
+        }
+    }
+}
+
+/// Eighteen bars of the level, newest last.
+@Composable
+private fun Level(level: Float, modifier: Modifier) {
+    val history = remember { mutableStateOf(List(18) { 0f }) }
+    androidx.compose.runtime.LaunchedEffect(level) { history.value = history.value.drop(1) + level }
+    Row(modifier.height(24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(3.dp)) {
+        for (bar in history.value) {
+            Box(Modifier.width(3.dp).height((4 + 20 * bar.coerceIn(0f, 1f)).dp).background(Ayu.red, androidx.compose.foundation.shape.RoundedCornerShape(2.dp)))
+        }
+    }
+}
+
+/// Two rows of eight: seven keys from the host and, eighth, the
+/// microphone (MB12) and the text line.
+@Composable
+private fun ExtraKeys(
+    rows: List<ExtraKeyRow>,
+    ctrl: Boolean,
+    alt: Boolean,
+    textLine: Boolean,
+    recording: Boolean,
+    onMic: () -> Unit,
+    onKey: (String, String?) -> Unit,
+    onTextLine: () -> Unit,
+    onSwipeRows: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Ayu.bar)
+            .pointerInput(Unit) {
+                var travelled = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { travelled = 0f },
+                    onDragEnd = { if (travelled < -80f) onSwipeRows() },
+                ) { _, dragAmount -> travelled += dragAmount }
+            }
+            .testTag("extra-keys"),
+    ) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Ayu.border))
+        for ((index, row) in rows.take(2).withIndex()) {
+            Row(Modifier.fillMaxWidth().height(44.dp)) {
+                for (key in row.keys.take(7)) {
+                    val active = (key.key == "CTRL" && ctrl) || (key.key == "ALT" && alt)
+                    ExtraKey(key, active, Modifier.weight(1f)) { popup -> onKey(key.key, popup) }
+                }
+                repeat(7 - row.keys.size.coerceAtMost(7)) { Spacer(Modifier.weight(1f)) }
+                Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
+                    if (index == 0) {
+                        Box(
+                            Modifier
+                                .width(36.dp)
+                                .height(32.dp)
+                                .background(if (recording) Ayu.red else Ayu.bar, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                                .clickable(onClick = onMic)
+                                .testTag("mic"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_mic),
+                                contentDescription = stringResource(if (recording) R.string.dictate_stop else R.string.dictate),
+                                tint = if (recording) Ayu.bg else Ayu.text,
+                            )
+                        }
+                    } else {
+                        Icon(
+                            painterResource(R.drawable.ic_text_line),
+                            contentDescription = stringResource(R.string.text_line),
+                            tint = if (textLine) Ayu.accent else Ayu.text,
+                            modifier = Modifier.fillMaxSize().clickable(onClick = onTextLine).padding(13.dp).testTag("text-line-key"),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+@Composable
+private fun ExtraKey(key: ExtraKeyInfo, active: Boolean, modifier: Modifier, onPress: (String?) -> Unit) {
+    Box(
+        modifier
+            .height(44.dp)
+            .background(if (active) Ayu.accent else Ayu.bar)
+            .pointerInput(key) {
+                // A tap is the key; a swipe up is its popup (MB6).
+                var travelled = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { travelled = 0f },
+                    onDragEnd = { if (travelled < -24f && key.popup != null) onPress(key.popup) },
+                ) { _, dragAmount -> travelled += dragAmount }
+            }
+            .clickable { onPress(null) }
+            .testTag("key-${key.key}"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            keyLabel(key.key),
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 12.sp,
+            color = if (active) Ayu.bg else Ayu.text,
+            textAlign = TextAlign.Center,
+        )
+        key.popup?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, fontSize = 9.sp, color = Ayu.dim, modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 5.dp))
+        }
+    }
+}
+
+@Composable
+private fun painterResource(id: Int) = androidx.compose.ui.res.painterResource(id)
+
+/// The engine's name of a key of the rows, or `null` for a key that types
+/// its own text (MB6).
+fun engineKey(name: String): String? = when (name.uppercase()) {
+    "ESC" -> "escape"
+    "TAB" -> "tab"
+    "HOME" -> "home"
+    "END" -> "end"
+    "PGUP" -> "pageup"
+    "PGDN" -> "pagedown"
+    "UP" -> "up"
+    "DOWN" -> "down"
+    "LEFT" -> "left"
+    "RIGHT" -> "right"
+    "ENTER" -> "enter"
+    "BKSP", "BACKSPACE" -> "backspace"
+    "DEL" -> "delete"
+    "INS" -> "insert"
+    else -> if (Regex("F([1-9]|1[0-9]|2[0-5])").matches(name.uppercase())) name.lowercase() else null
+}
+
+/// What the key shows: arrows as arrows, the rest as written in
+/// daemon.json.
+fun keyLabel(name: String): String = when (name.uppercase()) {
+    "UP" -> "↑"
+    "DOWN" -> "↓"
+    "LEFT" -> "←"
+    "RIGHT" -> "→"
+    else -> name
+}

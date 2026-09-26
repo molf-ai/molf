@@ -768,6 +768,12 @@ impl Core {
 
     /// The host's extra key rows (MB6), or `None` until the daemon sent
     /// them: then the interface shows its default.
+    /// Whether the host's daemon has voice input on (V8): `false` until it
+    /// said, and without it the interface draws no microphone.
+    pub fn voice_enabled(&self, host: String) -> bool {
+        self.with_link_value(&host, |link| link.model.lock().unwrap().voice).unwrap_or(false)
+    }
+
     pub fn extra_keys(&self, host: String) -> Option<Vec<ExtraKeyRow>> {
         let fingerprint = Fingerprint::parse(&host)?;
         let links = self.inner.links.lock().unwrap();

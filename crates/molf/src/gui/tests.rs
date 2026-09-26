@@ -47,6 +47,9 @@ struct StandIn {
     pairing: RefCell<Option<CallResult>>,
     /// The paired phones `ListDevices` lists; `RevokeDevice` takes one out.
     devices: RefCell<Vec<molf_proto::DeviceInfo>>,
+    /// `voice.enabled` off in this daemon's json (V8); on by default here,
+    /// so that the dictation tests have a key that does something.
+    voice_off: std::cell::Cell<bool>,
 }
 
 impl StandIn {
@@ -56,10 +59,14 @@ impl StandIn {
         self.calls.borrow_mut().push(call.clone());
         match call {
             Call::RegisterGui => (self.register.borrow().clone().unwrap_or(CallResult::Ok), Vec::new()),
-            Call::SubscribeSessions => (
-                CallResult::Sessions { sessions: sessions.clone() },
-                std::mem::take(&mut *self.before_list.borrow_mut()),
-            ),
+            Call::SubscribeSessions => {
+                // The daemon says whether voice is on right after Hello (V8);
+                // the stand-in says it with the list, which is the first
+                // thing the window asks for.
+                let mut updates = vec![Update::Voice { enabled: !self.voice_off.get() }];
+                updates.append(&mut self.before_list.borrow_mut());
+                (CallResult::Sessions { sessions: sessions.clone() }, updates)
+            }
             Call::Spawn(spawn) => {
                 let mut next = self.next.borrow_mut();
                 *next += 1;
@@ -1283,6 +1290,42 @@ fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &
         .unwrap();
     cx.run_until_parked();
     assert_eq!(dictation(cx), None);
+}
+
+/// V8: with voice off in the daemon the key does nothing at all; the
+/// daemon turning it on, the same key records.
+#[gpui::test]
+fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppContext) {
+    let settings = r#"{ "voice": { "record": ["sh", "-c", "exec sleep 100"] } }"#;
+    let daemon = Daemon::default();
+    daemon.0.voice_off.set(true);
+    launch_with_settings(cx, daemon, Some(settings));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let window = shell.model().windows()[0].id;
+            shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
+        })
+    });
+    cx.run_until_parked();
+    let window = cx.windows()[0];
+    let recording = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).dictation().is_some());
+
+    cx.simulate_keystrokes(window, "alt-1");
+    cx.simulate_keystrokes(window, "ctrl-q");
+    cx.run_until_parked();
+    assert!(!recording(cx), "no recording while voice is off");
+
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(Update::Voice { enabled: true }, cx)));
+    cx.simulate_keystrokes(window, "ctrl-q");
+    cx.run_until_parked();
+    assert!(recording(cx), "the same key records once the daemon says voice is on");
+    // Ended here, not by the teardown: a recorder thread outliving the
+    // test wakes the scheduler from the wrong thread.
+    window
+        .update(cx, |_, window, cx| window.dispatch_action(Box::new(molf_keymap::actions::voice::Cancel), cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(!recording(cx));
 }
 
 /// V5: the pill sits in the terminal the text will go to, and a window that

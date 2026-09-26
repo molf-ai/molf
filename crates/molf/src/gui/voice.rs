@@ -77,11 +77,19 @@ pub struct Dictation {
 pub struct Voice {
     active: Option<Dictation>,
     generations: u64,
+    /// What the daemon said last (V8): off until it says otherwise.
+    pub enabled: bool,
 }
 
 impl Shell {
     pub fn dictation(&self) -> Option<&Dictation> {
         self.voice.active.as_ref()
+    }
+
+    /// Whether the daemon has voice input on (V8): the key and the palette
+    /// entry do nothing without it.
+    pub fn voice_enabled(&self) -> bool {
+        self.voice.enabled
     }
 
     /// `voice::Dictate`: start, or stop what is recording. A press while the
@@ -96,6 +104,11 @@ impl Shell {
     }
 
     fn start_dictation(&mut self, target: Target, cx: &mut Context<Self>) {
+        // Off in daemon.json (V8): the key does nothing, and the palette
+        // has already said why.
+        if !self.voice.enabled {
+            return;
+        }
         // Not without the daemon: it is the daemon that recognises, and a
         // minute spoken into a recording nobody can send is a minute lost.
         if !self.connected() {

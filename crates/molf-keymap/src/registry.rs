@@ -45,6 +45,8 @@ pub enum Need {
     Tab,
     /// A connection to the daemon: the command starts a shell.
     Daemon,
+    /// Voice input turned on in the daemon's settings (V8).
+    Voice,
 }
 
 /// The catalogue key of a command's name.
@@ -335,7 +337,7 @@ commands! {
     voice {
         /// Start recording the microphone into this terminal; pressed again,
         /// stop and turn the recording into text there (V1).
-        Dictate () in "Terminal" needs [Terminal] => "cmd-voice-dictate";
+        Dictate () in "Terminal" needs [Terminal, Voice] => "cmd-voice-dictate";
         /// Throw the recording away, or the text if it is already on its way.
         Cancel () in "Terminal" needs [Terminal] => "cmd-voice-cancel";
     }

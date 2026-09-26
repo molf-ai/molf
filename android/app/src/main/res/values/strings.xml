@@ -56,6 +56,7 @@
     <string name="voice_nothing_heard">Nothing was recognised.</string>
     <string name="voice_terminal_gone">The terminal the dictation was for is gone. The text is in the clipboard.</string>
     <string name="voice_no_api_key">Dictation needs an API key on the computer: voice.gemini.api_key in daemon.json.</string>
+    <string name="voice_disabled">Voice input is off on the computer: voice.enabled in daemon.json.</string>
     <string name="voice_too_long">The recording is too long to send. Seven minutes is the most.</string>
     <string name="voice_refused">The speech service refused the recording.</string>
     <string name="voice_failed">The speech could not be sent for recognition.</string>

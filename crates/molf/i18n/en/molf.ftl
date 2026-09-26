@@ -249,6 +249,7 @@ voice-discard = Discard the recording
 # How long the microphone has been open, as a clock: 0:07, 1:42.
 voice-elapsed = { $minutes }:{ $seconds }
 voice-no-api-key = Dictation needs an API key: set “voice.gemini.api_key” in daemon.json, or GEMINI_API_KEY in the daemon’s environment.
+voice-disabled = Voice input is off: set “voice.enabled” in daemon.json.
 voice-recorder-failed = The recorder could not be started: { $detail }
 voice-recorder-exited = The recorder stopped on its own: { $detail }
 voice-too-long = The recording is too long to send. Seven minutes is the most.
@@ -262,6 +263,7 @@ palette-no-terminal = There is no terminal here.
 palette-no-tab = There is no tab here.
 palette-disconnected = The daemon is not connected.
 palette-unavailable = Not available from here.
+palette-no-voice = Voice input is off: set “voice.enabled” in daemon.json.
 switcher-placeholder = Find a session by name, folder or title
 switcher-empty = No session matches.
 switcher-hidden = not open

@@ -20,6 +20,7 @@ pub fn describe(error: &CallError) -> String {
         // are the service's words, quoted, not ours to translate.
         ErrorCode::Failed => match error.voice_failure() {
             Some(VoiceFailure::NoApiKey) => t!("voice-no-api-key"),
+            Some(VoiceFailure::Disabled) => t!("voice-disabled"),
             Some(VoiceFailure::TooLong) => t!("voice-too-long"),
             Some(VoiceFailure::Transport { message }) => t!("voice-failed", detail = message.as_str()),
             Some(VoiceFailure::Refused { status, message }) => {

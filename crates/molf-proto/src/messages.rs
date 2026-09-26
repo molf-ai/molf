@@ -429,6 +429,13 @@ pub enum Update {
     MobileSettings {
         extra_keys: Vec<Vec<ExtraKey>>,
     },
+    /// To a subscriber right after `Problems`, and to every subscriber
+    /// whenever `voice.enabled` in daemon.json changes (V8): with it off
+    /// the window's key and the phone's microphone are not there. A client
+    /// that never heard this takes voice as off.
+    Voice {
+        enabled: bool,
+    },
 }
 
 /// A code and its data; the words are the window's (L5). `detail` is what

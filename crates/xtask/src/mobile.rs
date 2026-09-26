@@ -195,6 +195,11 @@ fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     emulator.wait_for_text("term")?;
     emulator.tap_text("term")?;
     emulator.wait_for_tag("TerminalView")?;
+    // No `voice.enabled` in this daemon's json: no microphone key (V8).
+    emulator.wait_for_tag("text-line-key")?;
+    if emulator.has_tag("mic")? {
+        return Err("the microphone key is there with voice off".into());
+    }
 
     // The phone's showing sets the size; the desk's key takes it back.
     desk.attach(&term)?;
@@ -486,6 +491,8 @@ fn voice(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String
         return Ok(());
     };
     let daemon = Daemon::start_with(workspace, out, vec![("GEMINI_API_KEY".to_string(), key)])?;
+    // On after the start (V8): the phone hears of it live, below.
+    daemon.set_voice(true)?;
     let desk = pair_fresh(emulator, &daemon)?;
     // The fixture where the debug recorder looks, through the app's own user.
     let fixture = workspace.join("crates/live/fixtures/birch-canoe.raw");
@@ -779,6 +786,11 @@ impl Emulator {
         self.adb(&["shell", "input", "motionevent", "MOVE", &x, &past.to_string()])?;
         std::thread::sleep(Duration::from_millis(400));
         self.adb(&["shell", "input", "motionevent", "UP", &x, &past.to_string()])
+    }
+
+    /// Whether the tagged node is on screen now, in one look.
+    pub fn has_tag(&self, tag: &str) -> Result<bool, String> {
+        Ok(locate(&self.ui_dump()?, tag, true).is_some())
     }
 
     /// A finger down the middle of the tagged view by `dy` pixels,

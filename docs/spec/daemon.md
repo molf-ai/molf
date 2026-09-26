@@ -176,7 +176,8 @@ TR3). Демон в ответ называет свой запуск (`run`): �
 улика, не читается, не пишется) и с сетью (`remote_listen`,
 `remote_identity`), всем набором сразу, кодами и данными (D91);
 `DevicePaired`, `PairingClosed { reason }`, `MobileSettings { extra_keys }`
-— [mobile.md](mobile.md).
+— [mobile.md](mobile.md); `Voice { enabled }` подписчику вслед за `Problems` и
+при смене `voice.enabled` — [voice.md](voice.md) V8.
 
 **PR7. Разрыв** (архив PR16). Окно помечает вкладки disconnected, отключает
 ввод и переподключается раз в секунду (допущение). Новый run демона —

@@ -94,6 +94,9 @@ pub struct Sessions {
 /// records the microphone is the window's (`gui::Voice`).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Voice {
+    /// Off until asked for (V8): no key, no microphone, no request. Told
+    /// to every client, which is how the window and the phone hide theirs.
+    pub enabled: bool,
     pub provider: VoiceProvider,
     pub mode: VoiceMode,
     /// BCP-47 tags of the languages spoken, as a hint; empty means detect.

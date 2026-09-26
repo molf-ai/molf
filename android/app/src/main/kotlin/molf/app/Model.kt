@@ -41,6 +41,8 @@ data class AppState(
     /// The copy of the screen of the session being shown, if any.
     val terminal: ScreenSnapshot? = null,
     val extraKeys: Map<String, List<ExtraKeyRow>> = emptyMap(),
+    /// Hosts with voice input on (V8); a host not here has it off.
+    val voice: Map<String, Boolean> = emptyMap(),
     val textLine: Boolean = false,
     /// A code the interface turns into words (D91); cleared once shown.
     val notice: String? = null,
@@ -117,8 +119,14 @@ class CoreBridge(
         }
 
         override fun settingsChanged(host: String) {
-            val rows = core.extraKeys(host) ?: return
-            _state.update { it.copy(extraKeys = it.extraKeys + (host to rows)) }
+            val rows = core.extraKeys(host)
+            val voice = core.voiceEnabled(host)
+            _state.update {
+                it.copy(
+                    extraKeys = if (rows != null) it.extraKeys + (host to rows) else it.extraKeys,
+                    voice = it.voice + (host to voice),
+                )
+            }
         }
 
         override fun notice(host: String, code: String) {
@@ -154,6 +162,8 @@ class CoreBridge(
     /// interface has asked for the permission before this.
     fun startDictation(context: android.content.Context) {
         val shown = _state.value.screen as? Screen.Terminal ?: return
+        // No key on screen without it; a call from elsewhere is still no.
+        if (_state.value.voice[shown.host] != true) return
         if (_state.value.dictation != null) return
         core.dictationStart(shown.host, shown.session)
         _state.update { it.copy(dictation = Dictation(shown.host, shown.session)) }

@@ -116,8 +116,24 @@ class CoreBridgeTest {
         core.extraKeys = rows
         listener.settingsChanged("a")
         core.extraKeys = null
+        core.voice = false
         listener.settingsChanged("b")
         assertEquals(mapOf("a" to rows), state.extraKeys)
+        // Voice comes with the same callback, and a host without rows
+        // still says whether it has voice (V8).
+        assertEquals(mapOf("a" to true, "b" to false), state.voice)
+    }
+
+    @Test
+    fun dictationDoesNotStartOnAHostWithVoiceOff() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        core.voice = false
+        listener.settingsChanged("a")
+        showTerminal("a", 1u)
+        core.calls.clear()
+        bridge.startDictation(context)
+        assertNull(state.dictation)
+        assertEquals(emptyList<String>(), core.calls)
     }
 
     @Test
@@ -381,8 +397,10 @@ class CoreBridgeTest {
     private val shell = SessionRow(2u, 1u, "~", "/home/me", pinned = false, running = true, agent = null)
     private val picture = ScreenSnapshot(3u, 40u, emptyList(), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
 
-    /// A terminal in front with its first screen already on it.
+    /// A terminal in front with its first screen already on it, on a host
+    /// whose voice setting the bridge has heard.
     private fun showTerminal(host: String, session: ULong) {
+        listener.settingsChanged(host)
         bridge.openTerminal(host, session)
         core.screen = picture
         listener.screenChanged(host, session)
@@ -415,6 +433,7 @@ private class ScriptedCore : CoreInterface {
     val sessions = mutableMapOf<String, List<SessionRow>>()
     var screen: ScreenSnapshot? = null
     var extraKeys: List<ExtraKeyRow>? = null
+    var voice = true
     var pair: () -> String = { "host" }
     var spawn: () -> ULong = { 1u }
     var level = 0f
@@ -464,6 +483,7 @@ private class ScriptedCore : CoreInterface {
     override fun scroll(host: String, session: ULong, rows: Int, col: UShort, row: UShort) { calls += "scroll $host $session $rows at $col,$row" }
     override fun markSeen(host: String, session: ULong) { calls += "markSeen $host $session" }
     override fun extraKeys(host: String): List<ExtraKeyRow>? = extraKeys
+    override fun voiceEnabled(host: String): Boolean = voice
 }
 
 /// Storage the scripted core never reads.

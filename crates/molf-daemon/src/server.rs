@@ -688,6 +688,11 @@ impl Connection {
                 // key is read now, so a key added to daemon.json since the
                 // last request counts.
                 let voice = hub.config().voice;
+                // Off in daemon.json (V8): a client that heard so never asks;
+                // one that did not is told, not served.
+                if !voice.enabled {
+                    return Some(CallResult::Error(CallError::voice(VoiceFailure::Disabled)));
+                }
                 let outbox = self.outbox.clone();
                 let spawned = std::thread::Builder::new().name("transcribe".into()).spawn(move || {
                     let text = molf_voice::gemini::Request::from_settings(&voice).and_then(|request| {

@@ -78,6 +78,9 @@ fun TerminalScreen(
     onTextLine: (Boolean) -> Unit,
     onActions: () -> Unit = {},
     dictation: molf.app.Dictation? = null,
+    /// The host has voice input on (`voice.enabled` in its daemon.json,
+    /// V8): without it there is no microphone key at all.
+    voice: Boolean = true,
     onMic: () -> Unit = {},
     onDiscard: () -> Unit = {},
 ) {
@@ -146,6 +149,7 @@ fun TerminalScreen(
             alt = alt,
             textLine = textLine,
             recording = dictation != null,
+            voice = voice,
             onMic = onMic,
             onKey = { name, popup ->
                 when (name.uppercase()) {
@@ -247,7 +251,8 @@ private fun Level(level: Float, modifier: Modifier) {
 }
 
 /// Two rows of eight: seven keys from the host and, eighth, the
-/// microphone (MB12) and the text line.
+/// microphone (MB12) — or nothing, on a host with voice off (V8) — and
+/// the text line.
 @Composable
 private fun ExtraKeys(
     rows: List<ExtraKeyRow>,
@@ -255,6 +260,7 @@ private fun ExtraKeys(
     alt: Boolean,
     textLine: Boolean,
     recording: Boolean,
+    voice: Boolean,
     onMic: () -> Unit,
     onKey: (String, String?) -> Unit,
     onTextLine: () -> Unit,
@@ -282,7 +288,7 @@ private fun ExtraKeys(
                 }
                 repeat(7 - row.keys.size.coerceAtMost(7)) { Spacer(Modifier.weight(1f)) }
                 Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
-                    if (index == 0) {
+                    if (index == 0 && voice) {
                         Box(
                             Modifier
                                 .width(36.dp)
@@ -298,7 +304,7 @@ private fun ExtraKeys(
                                 tint = if (recording) Ayu.bg else Ayu.text,
                             )
                         }
-                    } else {
+                    } else if (index == 1) {
                         Icon(
                             painterResource(R.drawable.ic_text_line),
                             contentDescription = stringResource(R.string.text_line),

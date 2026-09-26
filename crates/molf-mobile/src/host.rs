@@ -54,6 +54,8 @@ pub struct HostModel {
     pub state: HostState,
     pub sessions: Vec<SessionInfo>,
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+    /// Voice input on at the host (V8): off until the daemon says.
+    pub voice: bool,
     /// The daemon's `run`, for telling a restart from a hiccup (PR7).
     pub run: Option<String>,
     /// The live connection, while there is one: what input goes through.
@@ -457,6 +459,10 @@ impl Worker {
             }
             Update::MobileSettings { extra_keys } => {
                 self.model.lock().unwrap().extra_keys = Some(extra_keys);
+                self.listener.settings_changed(self.host());
+            }
+            Update::Voice { enabled } => {
+                self.model.lock().unwrap().voice = enabled;
                 self.listener.settings_changed(self.host());
             }
             Update::InputRejected { session, error, .. } => {

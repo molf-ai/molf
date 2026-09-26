@@ -26,10 +26,15 @@ struct Daemon {
 }
 
 fn daemon_json(config: &Path, port: u16) {
+    daemon_json_with(config, port, "");
+}
+
+/// The network on, and `extra` — more members of the object — as written.
+fn daemon_json_with(config: &Path, port: u16, extra: &str) {
     std::fs::create_dir_all(config).unwrap();
     std::fs::write(
         config.join("daemon.json"),
-        format!(r#"{{ "remote": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }} }}"#),
+        format!(r#"{{ "remote": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{extra} }}"#),
     )
     .unwrap();
 }
@@ -370,6 +375,7 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     assert!(until(|| core.extra_keys(host.clone()).is_some()));
     assert_eq!(core.extra_keys(host.clone()).unwrap()[0].keys[0].key, "ESC");
     assert!(noted.settings.lock().unwrap().contains(&host));
+    assert!(!core.voice_enabled(host.clone()), "voice is off until daemon.json says (V8)");
 
     core.attach(host.clone(), session.id.0, 40, 12);
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some()), "no screen");
@@ -633,6 +639,12 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
     let session = spawn(&desk, &folder, "dictate");
     assert!(until(|| !names(&core, &host).is_empty()));
+
+    // Off until daemon.json says so (V8), and the phone hears of it live.
+    assert!(!core.voice_enabled(host.clone()));
+    let port = daemon.hub.remote_addrs()[0].port();
+    daemon_json_with(&daemon.dirs.config, port, r#", "voice": { "enabled": true }"#);
+    assert!(until(|| core.voice_enabled(host.clone())), "voice was not switched on");
 
     core.dictation_start(host.clone(), session.id.0);
     let loud: Vec<u8> = (0..16_000u32).flat_map(|i| ((i % 40) as i16 * 800 - 16_000).to_le_bytes()).collect();

@@ -82,6 +82,7 @@ fun App(bridge: CoreBridge) {
                         onTextLine = bridge::setTextLine,
                         onActions = { bridge.showActions(screen.session) },
                         dictation = state.dictation,
+                        voice = state.voice[screen.host] ?: false,
                         onMic = {
                             when {
                                 state.dictation != null -> bridge.stopDictation()
@@ -131,6 +132,7 @@ private fun Notice(code: String, onShown: () -> Unit) {
         "voice_nothing_heard" -> androidx.compose.ui.res.stringResource(R.string.voice_nothing_heard)
         "voice_terminal_gone" -> androidx.compose.ui.res.stringResource(R.string.voice_terminal_gone)
         "voice_no_api_key" -> androidx.compose.ui.res.stringResource(R.string.voice_no_api_key)
+        "voice_disabled" -> androidx.compose.ui.res.stringResource(R.string.voice_disabled)
         "voice_too_long" -> androidx.compose.ui.res.stringResource(R.string.voice_too_long)
         "voice_refused" -> androidx.compose.ui.res.stringResource(R.string.voice_refused)
         "voice_failed" -> androidx.compose.ui.res.stringResource(R.string.voice_failed)

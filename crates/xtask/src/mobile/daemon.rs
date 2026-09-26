@@ -83,16 +83,16 @@ impl Daemon {
     }
 
     fn write_config(&self) -> Result<(), String> {
-        self.write_config_with("")
+        self.write_config_with("", false)
     }
 
-    fn write_config_with(&self, extra_keys: &str) -> Result<(), String> {
+    fn write_config_with(&self, extra_keys: &str, voice: bool) -> Result<(), String> {
         std::fs::create_dir_all(&self.dirs.config).map_err(|e| e.to_string())?;
         let mobile = if extra_keys.is_empty() { String::new() } else { format!(r#", "mobile": {{ "extra_keys": {extra_keys} }}"#) };
         std::fs::write(
             self.dirs.daemon_file(),
             format!(
-                r#"{{ "tray": false, "remote": {{ "enabled": true, "listen": ["127.0.0.1:{}"] }}{mobile} }}"#,
+                r#"{{ "tray": false, "remote": {{ "enabled": true, "listen": ["127.0.0.1:{}"] }}, "voice": {{ "enabled": {voice} }}{mobile} }}"#,
                 self.port
             ),
         )
@@ -102,7 +102,12 @@ impl Daemon {
     /// `mobile.extra_keys` in daemon.json, rewritten live; empty puts the
     /// default back.
     pub fn set_extra_keys(&self, rows: &str) -> Result<(), String> {
-        self.write_config_with(rows)
+        self.write_config_with(rows, false)
+    }
+
+    /// `voice.enabled` in daemon.json, rewritten live (V8).
+    pub fn set_voice(&self, enabled: bool) -> Result<(), String> {
+        self.write_config_with("", enabled)
     }
 
     fn spawn(&self) -> Result<(), String> {

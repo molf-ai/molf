@@ -205,6 +205,18 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/terminal.png")
     }
 
+    /// V8: a host with voice off has no microphone key; the text line stays.
+    @Test
+    fun terminalWithoutVoice() {
+        compose.setContent {
+            MolfTheme {
+                TerminalScreen(session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}, voice = false)
+            }
+        }
+        compose.onNodeWithTag("text-line-key").assertIsDisplayed()
+        compose.onNodeWithTag("mic").assertDoesNotExist()
+    }
+
     @Test
     fun terminalDictating() {
         compose.setContent {

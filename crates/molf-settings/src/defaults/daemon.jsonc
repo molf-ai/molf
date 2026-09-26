@@ -25,6 +25,9 @@
     "names_from_agent": true
   },
   "voice": {
+    // Off until you say so: without true, ctrl-q in the window does nothing
+    // and the phone shows no microphone. Takes effect without a restart.
+    "enabled": false,
     // Which speech service turns a dictated recording into text. Only
     // "gemini" so far. The microphone itself is the window's: settings.json.
     "provider": "gemini",

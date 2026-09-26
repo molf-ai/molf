@@ -198,7 +198,12 @@ pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
             .spawn(move || {
                 let ended = match stream.set_read_timeout(Some(HANDSHAKE_WAIT)) {
                     Ok(()) => serve_opened(stream, hub, opened, None, || {}).ended,
-                    Err(error) => Err(error.into()),
+                    Err(error) => {
+                        // Counted in `open`: a client left counted keeps an
+                        // idle daemon from leaving (DM3).
+                        hub.remove_client(opened.client);
+                        Err(error.into())
+                    }
                 };
                 if let Err(error) = ended
                     && !matches!(error, ProtocolError::Closed)

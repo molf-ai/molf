@@ -26,7 +26,7 @@ result-*
 # Как их получить — docs/references.md.
 references/
 # Дерево Ghostty для libghostty-vt клонирует vendor/fetch-ghostty.sh (D82).
-vendor/ghostty/
+vendor/ghostty
 
 # ── Что приложение и проверки пишут при запуске ───────────────────────────
 # Снимки экранов сессий и сокеты спайков.

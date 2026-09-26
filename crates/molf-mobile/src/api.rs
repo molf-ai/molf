@@ -305,8 +305,11 @@ impl Core {
             colors: None,
             palette: None,
         };
-        let answer =
-            self.with_link_value(&host, |link| link.call_blocking(Call::Spawn(spawn), crate::host::CONNECT_TIMEOUT));
+        // The connection is taken out first: the answer is waited for with
+        // no lock of the core held.
+        let answer = self
+            .with_link_value(&host, HostLink::client)
+            .map(|client| client.map(|client| client.call_blocking(Call::Spawn(spawn), crate::host::CONNECT_TIMEOUT)));
         match answer {
             None => Err(CoreError::Failed),
             Some(None) => Err(CoreError::Unreachable),

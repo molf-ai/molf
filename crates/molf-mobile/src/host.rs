@@ -261,7 +261,8 @@ impl HostLink {
     }
 
     /// The live connection, if there is one right now. Handed out for a call
-    /// that waits long (dictation): nothing of the core is held meanwhile.
+    /// that waits (spawn, dictation): the caller waits for the answer after
+    /// letting go of `links`, never under it.
     pub fn client(&self) -> Option<Arc<Client>> {
         self.model.lock().unwrap().client.clone()
     }
@@ -278,11 +279,6 @@ impl HostLink {
         if let Some(client) = self.client() {
             client.request_with(call, then);
         }
-    }
-
-    /// A call waited for, up to `wait`. `None` without a connection.
-    pub fn call_blocking(&self, call: Call, wait: Duration) -> Option<CallResult> {
-        self.client().map(|client| client.call_blocking(call, wait))
     }
 
     /// Input to the session's current process; nothing when the phone does

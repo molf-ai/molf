@@ -256,7 +256,9 @@ fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     emulator.wait_for_text("200000")?;
     emulator.type_text("top")?;
     emulator.key(66)?;
-    emulator.wait_for_text("load average")?;
+    // The second line, from its start: the first is cut at the phone's
+    // width, and "load average" fell off it once the uptime grew to days.
+    emulator.wait_for_text("Tasks:")?;
     emulator.screenshot(&out.join("terminal-top.png"))?;
     emulator.type_text("q")?;
     std::thread::sleep(Duration::from_secs(1));
@@ -268,6 +270,15 @@ fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     emulator.type_text("echo from-the-line")?;
     emulator.key(66)?;
     emulator.wait_for_text("from-the-line")?;
+
+    // The shell ends on CTRL+d: the daemon drops the session (DM10) and
+    // the phone is back on the list, with no row for it.
+    emulator.tap_tag("TerminalView")?;
+    emulator.tap_text("CTRL")?;
+    emulator.type_text("d")?;
+    desk.wait_for_sessions("the shell gone", |list| list.is_empty())?;
+    emulator.wait_for_tag("sessions")?;
+    emulator.screenshot(&out.join("terminal-ended.png"))?;
 
     desk.close();
     daemon.stop()?;

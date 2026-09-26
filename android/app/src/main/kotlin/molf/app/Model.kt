@@ -67,6 +67,11 @@ class CoreBridge(storage: Storage, deviceName: String) {
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state
     private val scope = CoreScope
+    /// Everything a showing sends to its pty goes down one lane, in the
+    /// order it happened: on the shared pool two keystrokes launched a
+    /// moment apart ran on two threads, and under load the second reached
+    /// the daemon first ("ehco" for "echo", seen on the emulator).
+    private val pty = PtyScope
 
     private val listener = object : Listener {
         override fun hostsChanged() {
@@ -74,7 +79,20 @@ class CoreBridge(storage: Storage, deviceName: String) {
         }
 
         override fun sessionsChanged(host: String) {
-            _state.update { it.copy(sessions = it.sessions + (host to core.sessions(host)), hosts = core.hosts()) }
+            val sessions = core.sessions(host)
+            _state.update { state ->
+                // The session in front is gone — its process ended (DM10),
+                // or the desk stopped it: there is nothing left to show, so
+                // the list comes back, as the window's tab closes.
+                val shown = state.screen
+                val ended = shown is Screen.Terminal && shown.host == host && sessions.none { it.id == shown.session }
+                state.copy(
+                    sessions = state.sessions + (host to sessions),
+                    hosts = core.hosts(),
+                    screen = if (ended) Screen.Sessions(host) else shown,
+                    terminal = if (ended) null else state.terminal,
+                )
+            }
         }
 
         override fun screenChanged(host: String, session: ULong) {
@@ -166,7 +184,7 @@ class CoreBridge(storage: Storage, deviceName: String) {
         override fun resize(cols: Int, rows: Int) {
             cells = cols to rows
             val t = shown() ?: return
-            scope.launch {
+            pty.launch {
                 if (_state.value.terminal == null) core.attach(t.host, t.session, cols.toUShort(), rows.toUShort())
                 else core.resize(t.host, t.session, cols.toUShort(), rows.toUShort())
             }
@@ -174,28 +192,28 @@ class CoreBridge(storage: Storage, deviceName: String) {
 
         override fun text(text: String) {
             val t = shown() ?: return
-            scope.launch { core.text(t.host, t.session, text) }
+            pty.launch { core.text(t.host, t.session, text) }
         }
 
         override fun key(key: String, mods: Int, text: String?) {
             val t = shown() ?: return
-            scope.launch { core.key(t.host, t.session, key, mods.toUByte(), text) }
+            pty.launch { core.key(t.host, t.session, key, mods.toUByte(), text) }
         }
 
         override fun paste(text: String) {
             val t = shown() ?: return
-            scope.launch { core.paste(t.host, t.session, text) }
+            pty.launch { core.paste(t.host, t.session, text) }
         }
 
         override fun scroll(rows: Int) {
             val t = shown() ?: return
-            scope.launch { core.scroll(t.host, t.session, rows) }
+            pty.launch { core.scroll(t.host, t.session, rows) }
         }
     }
 
     fun openTerminal(host: String, session: ULong) {
         _state.update { it.copy(screen = Screen.Terminal(host, session), terminal = null, textLine = false) }
-        scope.launch {
+        pty.launch {
             core.markSeen(host, session)
             // The view says its size as it lays out; until then the last
             // known one gets the first screen on its way.
@@ -326,5 +344,8 @@ class CoreBridge(storage: Storage, deviceName: String) {
 
     private companion object {
         val CoreScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        // One task at a time, first come first served: the core only
+        // enqueues what these send, so nothing waits here for the network.
+        val PtyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     }
 }

@@ -712,5 +712,7 @@ fn a_tilde_is_the_daemons_home_which_a_phone_cannot_know() {
     let CallResult::Spawned { session } = spawned else { panic!("{spawned:?}") };
     let home = std::fs::canonicalize(std::env::var("HOME").unwrap()).unwrap();
     assert_eq!(session.cwd.as_path(), home.as_path());
+    // It is told the home instead, to show folders from `~`.
+    assert_eq!(live.client.hello.home.as_ref().map(|h| h.as_path()), Some(home.as_path()));
     live.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }

@@ -181,6 +181,8 @@ struct HostModel {
     voice: bool,
     /// The daemon's `run`, for telling a restart from a hiccup (PR7).
     run: Option<String>,
+    /// The daemon's home, what session folders are shown from.
+    home: Option<std::path::PathBuf>,
     /// The live connection, while there is one: what input goes through.
     client: Option<Arc<Client>>,
     showings: HashMap<SessionId, Showing>,
@@ -367,8 +369,10 @@ impl HostLink {
         (model.state, model.sessions.len(), waiting)
     }
 
-    pub fn sessions<T>(&self, read: impl FnOnce(&[SessionInfo]) -> T) -> T {
-        read(self.model.lock().unwrap().sessions.all())
+    /// The sessions, and the home their folders are shown from.
+    pub fn sessions<T>(&self, read: impl FnOnce(&[SessionInfo], Option<&std::path::Path>) -> T) -> T {
+        let model = self.model.lock().unwrap();
+        read(model.sessions.all(), model.home.as_deref())
     }
 
     pub fn incarnation(&self, session: SessionId) -> Option<u32> {
@@ -626,6 +630,7 @@ impl Worker {
                 model.sessions.replace(Vec::new());
                 model.run = Some(hello.run.clone());
             }
+            model.home = hello.home.map(|home| home.0);
         }
         match client.call_blocking(Call::SubscribeSessions, ANSWER) {
             CallResult::Sessions { sessions } => {

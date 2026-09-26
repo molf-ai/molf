@@ -195,13 +195,14 @@ impl From<AgentState> for AgentDot {
     }
 }
 
-impl From<&SessionInfo> for SessionRow {
-    fn from(s: &SessionInfo) -> Self {
+impl SessionRow {
+    /// `home` is the daemon's: the folder reads from `~` as on the desktop.
+    pub fn new(s: &SessionInfo, home: Option<&std::path::Path>) -> Self {
         SessionRow {
             id: s.id.0,
             incarnation: s.incarnation,
             name: s.name.clone(),
-            cwd: s.cwd.display(),
+            cwd: s.cwd.display_from(home),
             pinned: s.pinned,
             running: s.lifecycle.is_running(),
             agent: s.agent.as_ref().map(|a| AgentRow { name: a.name.clone(), state: a.state.into(), seen: a.seen }),

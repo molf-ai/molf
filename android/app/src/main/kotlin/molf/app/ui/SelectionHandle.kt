@@ -71,6 +71,18 @@ class SelectionHandle(
         setMeasuredDimension(drawable.intrinsicWidth, drawable.intrinsicHeight)
     }
 
+    /// A handle at the left or right edge sits where the system's back
+    /// gesture starts, and a handle is dragged at once, not held first: the
+    /// gesture would take it. `TextView` keeps its handles out of it the
+    /// same way.
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        // Gesture navigation came with Android 10: before it, no edge to keep.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, right - left, bottom - top))
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         drawable.setBounds(0, 0, drawable.intrinsicWidth, drawable.intrinsicHeight)
         drawable.draw(canvas)

@@ -76,6 +76,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 "manage" => manage(&emulator, &out, &workspace)?,
                 "background" => background(&emulator, &out, &workspace)?,
                 "voice" => voice(&emulator, &out, &workspace)?,
+                "select" => select(&emulator, &out, &workspace)?,
                 other => return Err(format!("unknown scenario {other}")),
             }
         }
@@ -348,6 +349,142 @@ fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     desk.close();
     daemon.stop()?;
     Ok(())
+}
+
+/// T5 on the phone: a long press takes a word and, held, grows by words
+/// over a line the terminal wrapped; Copy puts the line whole in the
+/// clipboard and Paste brings it back — `wc` counts what arrived. A handle
+/// held at the top edge scrolls the history on until it is let go.
+fn select(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String> {
+    let daemon = Daemon::start(workspace, out)?;
+    let desk = pair_fresh(emulator, &daemon)?;
+    let term = desk.spawn(&daemon.folder(), Some("term"))?;
+    emulator.wait_for_text("term")?;
+    emulator.tap_text("term")?;
+    emulator.wait_for_tag("TerminalView")?;
+    emulator.tap_tag("TerminalView")?;
+    emulator.type_text("clear")?;
+    emulator.key(66)?;
+    let (cols, _) = desk.wait_until_size(&term, |(cols, _)| cols != 80)?;
+
+    // Wider than the screen by eleven: one line on two rows. Typed through
+    // `adb shell input`, whose shell on the device reads quotes, pipes and
+    // `<`: nothing here needs them unescaped.
+    let width = usize::from(cols);
+    emulator.type_text(&format!("seq -f first-%0{width}g-last 7 7"))?;
+    emulator.key(66)?;
+    emulator.wait_for_text("first-000")?;
+    let screen = emulator.terminal()?;
+    let (row, col) = screen.find("first-000").ok_or("the line is not on screen")?;
+    let total = 6 + width + 5;
+    // Away from the left edge: there a finger that moves at once is the
+    // system's back gesture, and `input motionevent` gives every event a
+    // new time of its own, so the long press never looks held to it.
+    let (x, y) = screen.cell(col + 8, row);
+    let (x2, y2) = screen.cell(total - width - 1, row + 1);
+    emulator.motion("DOWN", x, y)?;
+    std::thread::sleep(Duration::from_millis(1000));
+    for step in 1..=6 {
+        emulator.motion("MOVE", x + (x2 - x) * step / 6, y + (y2 - y) * step / 6)?;
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    emulator.screenshot(&out.join("select-growing.png"))?;
+    emulator.motion("UP", x2, y2)?;
+    if let Ok(log) = emulator.adb_output(&["logcat", "-d", "-v", "time"]) {
+        let _ = std::fs::write(out.join("select-logcat.txt"), log);
+    }
+    emulator.screenshot(&out.join("select-line.png"))?;
+    emulator.tap_text_in_any_window("Copy")?;
+
+    // Pasted back from the menu, over a blank cell below: the line comes
+    // back whole — no break where the terminal wrapped it.
+    emulator.type_text("echo -n ")?;
+    let (bx, by) = screen.cell(width / 2, screen.rows - 2);
+    emulator.long_press(bx, by)?;
+    emulator.tap_text_in_any_window("Paste")?;
+    emulator.type_text(" \\| wc -c")?;
+    emulator.key(66)?;
+    emulator.wait_for_terminal_line(&total.to_string())?;
+
+    // History: a handle held at the top edge carries the selection up
+    // through rows the phone never held.
+    // After punctuation, so that the word starts off the left edge, where
+    // its handle leans the usual way.
+    emulator.type_text("clear\\; seq -f ::::::n%g 1 300")?;
+    emulator.key(66)?;
+    emulator.wait_for_text("n300")?;
+    let screen = emulator.terminal()?;
+    let (row, col) = screen.find("n300").ok_or("n300 is not on screen")?;
+    let (x, y) = screen.cell(col + 1, row);
+    emulator.long_press(x, y)?;
+    // The start handle hangs under the start of the word, leaning left.
+    let (hx, hy) = screen.handle(col, row, false);
+    std::thread::sleep(Duration::from_millis(500));
+    emulator.motion("DOWN", hx, hy)?;
+    for step in 1..=8 {
+        emulator.motion("MOVE", hx, hy - (hy - screen.top) * step / 8)?;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(2500));
+    emulator.screenshot(&out.join("select-edge.png"))?;
+    if let Ok(log) = emulator.adb_output(&["logcat", "-d", "-v", "time"]) {
+        let _ = std::fs::write(out.join("select-logcat.txt"), log);
+    }
+    emulator.motion("UP", hx, screen.top)?;
+    emulator.tap_text_in_any_window("Copy")?;
+    emulator.type_text("wc -l \\<\\<E")?;
+    emulator.key(66)?;
+    let (bx, by) = screen.cell(width / 2, screen.rows - 1);
+    emulator.long_press(bx, by)?;
+    emulator.tap_text_in_any_window("Paste")?;
+    emulator.key(66)?;
+    emulator.type_text("E")?;
+    emulator.key(66)?;
+    let counted = emulator.terminal_number_after("E")?;
+    if counted < screen.rows * 2 {
+        return Err(format!("the edge scrolled only {counted} rows"));
+    }
+
+    desk.close();
+    daemon.stop()?;
+    Ok(())
+}
+
+/// The terminal as uiautomator shows it: its bounds, its rows (the view's
+/// description), and its cell in pixels from the app's log.
+pub struct TerminalOnScreen {
+    pub left: i32,
+    pub top: i32,
+    pub rows: usize,
+    lines: Vec<String>,
+    cell: (f32, f32),
+    density: f32,
+}
+
+impl TerminalOnScreen {
+    /// The row and column where `needle` starts, in the viewport.
+    pub fn find(&self, needle: &str) -> Option<(usize, usize)> {
+        self.lines
+            .iter()
+            .enumerate()
+            .find_map(|(row, line)| line.find(needle).map(|col| (row, line[..col].chars().count())))
+    }
+
+    /// The middle of a cell.
+    pub fn cell(&self, col: usize, row: usize) -> (i32, i32) {
+        (self.left + ((col as f32 + 0.5) * self.cell.0) as i32, self.top + ((row as f32 + 0.5) * self.cell.1) as i32)
+    }
+
+    /// Where to take a handle: under the cell's bottom edge, on the side
+    /// its drop leans to.
+    pub fn handle(&self, col: usize, row: usize, end: bool) -> (i32, i32) {
+        let x = self.left as f32 + (col + usize::from(end)) as f32 * self.cell.0;
+        let lean = 7.0 * self.density;
+        (
+            (if end { x + lean } else { x - lean }) as i32,
+            (self.top as f32 + (row + 1) as f32 * self.cell.1 + 12.0 * self.density) as i32,
+        )
+    }
 }
 
 /// MB-4: a session started on the phone shows up in the window; rename,
@@ -733,6 +870,44 @@ impl Emulator {
         self.adb_output(&["shell", "cat", "/sdcard/molf-ui.xml"])
     }
 
+    /// Every window on screen, not the app's alone: the floating text
+    /// menu and the selection's handles are windows of their own.
+    pub fn ui_dump_windows(&self) -> Result<String, String> {
+        self.adb_output(&["shell", "uiautomator", "dump", "--windows", "/sdcard/molf-ui.xml"])?;
+        self.adb_output(&["shell", "cat", "/sdcard/molf-ui.xml"])
+    }
+
+    /// Taps the text in whichever of the app's windows shows it. The app's
+    /// only: the keyboard's window is in the dump too, and a key there may
+    /// be called the same.
+    pub fn tap_text_in_any_window(&self, text: &str) -> Result<(), String> {
+        let deadline = Instant::now() + SCREEN_WAIT;
+        let mut last = String::new();
+        // A menu that has just appeared may still be moving into place:
+        // tapped only where two looks in a row found it.
+        let mut seen = None;
+        while Instant::now() < deadline {
+            match self.ui_dump_windows() {
+                Ok(dump) => {
+                    let found = dump
+                        .split("<window ")
+                        .filter(|window| window.contains("package=\"molf.app\""))
+                        .find_map(|window| locate(window, text, false));
+                    if let Some((x, y)) = found
+                        && seen == found
+                    {
+                        return self.adb(&["shell", "input", "tap", &x.to_string(), &y.to_string()]);
+                    }
+                    seen = found;
+                    last = dump;
+                }
+                Err(error) => last = error,
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Err(format!("{text:?} is in no window: {last}"))
+    }
+
     /// The centre of the node whose text or description is `needle`, or —
     /// `by_tag` — whose resource id (a Compose test tag) or class name
     /// ends with it.
@@ -850,6 +1025,115 @@ impl Emulator {
         self.adb(&["shell", "input", "motionevent", "MOVE", &x, &past.to_string()])?;
         std::thread::sleep(Duration::from_millis(400));
         self.adb(&["shell", "input", "motionevent", "UP", &x, &past.to_string()])
+    }
+
+    pub fn motion(&self, action: &str, x: i32, y: i32) -> Result<(), String> {
+        self.adb(&["shell", "input", "motionevent", action, &x.to_string(), &y.to_string()])
+    }
+
+    /// A finger held past the long-press timeout (400 ms by default).
+    pub fn long_press(&self, x: i32, y: i32) -> Result<(), String> {
+        self.motion("DOWN", x, y)?;
+        std::thread::sleep(Duration::from_millis(1000));
+        self.motion("UP", x, y)
+    }
+
+    /// The terminal's node — the one whose description is the screen's
+    /// rows — and the cell the app logged for it.
+    pub fn terminal(&self) -> Result<TerminalOnScreen, String> {
+        let dump = self.ui_dump()?;
+        let node = dump
+            .split("<node ")
+            .find(|node| {
+                node.contains("content-desc=\"")
+                    && node
+                        .split("content-desc=\"")
+                        .nth(1)
+                        .is_some_and(|d| d.split('"').next().unwrap_or("").contains("&#10;"))
+            })
+            .ok_or("no terminal in the tree")?;
+        let attr = |name: &str| {
+            node.split(&format!(" {name}=\"")).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or("").to_string()
+        };
+        let numbers: Vec<i32> = attr("bounds")
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse().ok())
+            .collect();
+        let [left, top, _, _] = numbers[..] else { return Err("the terminal has no bounds".into()) };
+        let lines: Vec<String> = attr("content-desc")
+            .split("&#10;")
+            .map(|line| {
+                line.replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&amp;", "&")
+                    .replace("&quot;", "\"")
+                    .replace("&apos;", "'")
+            })
+            .collect();
+        let log = self.adb_output(&["logcat", "-d", "-s", "molf:I"])?;
+        let line = log
+            .lines()
+            .rev()
+            .find(|line| line.contains("terminal ") && line.contains(" cell "))
+            .ok_or("the app logged no cell")?;
+        let cell = line.rsplit(" cell ").next().unwrap_or("");
+        let (w, h) = cell.split_once('x').ok_or("a cell without a size")?;
+        let rows = line
+            .split("terminal ")
+            .nth(1)
+            .and_then(|s| s.split(' ').next())
+            .and_then(|s| s.split('x').nth(1))
+            .and_then(|s| s.parse().ok())
+            .ok_or("no rows")?;
+        let density = self.adb_output(&["shell", "wm", "density"])?;
+        let density: f32 = density.split_whitespace().last().and_then(|d| d.parse().ok()).unwrap_or(160.0) / 160.0;
+        Ok(TerminalOnScreen {
+            left,
+            top,
+            rows,
+            lines,
+            cell: (w.trim().parse().map_err(|_| "cell width")?, h.trim().parse().map_err(|_| "cell height")?),
+            density,
+        })
+    }
+
+    /// Waits for a row of the terminal that is exactly `text`.
+    pub fn wait_for_terminal_line(&self, text: &str) -> Result<(), String> {
+        let deadline = Instant::now() + SCREEN_WAIT;
+        let mut last = Vec::new();
+        while Instant::now() < deadline {
+            if let Ok(screen) = self.terminal() {
+                if screen.lines.iter().any(|line| line.trim() == text) {
+                    return Ok(());
+                }
+                last = screen.lines;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Err(format!("no row {text:?} in the terminal: {last:?}"))
+    }
+
+    /// The number on the first row after the row that is `marker`.
+    pub fn terminal_number_after(&self, marker: &str) -> Result<usize, String> {
+        let deadline = Instant::now() + SCREEN_WAIT;
+        let mut last = Vec::new();
+        while Instant::now() < deadline {
+            if let Ok(screen) = self.terminal() {
+                let found = screen
+                    .lines
+                    .iter()
+                    .skip_while(|line| !line.trim().ends_with(marker))
+                    .skip(1)
+                    .find_map(|line| line.trim().parse().ok());
+                if let Some(number) = found {
+                    return Ok(number);
+                }
+                last = screen.lines;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Err(format!("no number after {marker:?}: {last:?}"))
     }
 
     /// Whether the tagged node is on screen now, in one look.

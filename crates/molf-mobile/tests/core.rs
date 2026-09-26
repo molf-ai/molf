@@ -893,3 +893,35 @@ fn until_some<T>(mut check: impl FnMut() -> Option<T>) -> T {
     }));
     found.unwrap()
 }
+
+#[test]
+fn a_held_handle_at_the_edge_keeps_the_selection_while_the_picture_scrolls() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    let id = session.id.0;
+    core.attach(host.clone(), id, 52, 20);
+    assert!(until(|| core.screen(host.clone(), id).is_some_and(|s| s.cols == 52)));
+    core.paste(host.clone(), id, "seq -f ::::::n%g 1 300".into());
+    core.key(host.clone(), id, "enter".into(), 0, None);
+    assert!(until(|| find_row(&core, &host, id, "n300").is_some()));
+    let (row, _) = find_row(&core, &host, id, "n300").unwrap();
+    core.select_word(host.clone(), id, 7.2, row).expect("a word");
+    core.select_hold(host.clone(), id, false);
+    // What the view does each frame while the finger rests at the top.
+    for _ in 0..200 {
+        let at = core.scroll(host.clone(), id, -0.5, 5, 0).expect("a position");
+        let now = core.select_extend(host.clone(), id, 5.05, at.top);
+        assert!(now.is_some(), "lost at top {}", at.top);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    core.scroll_settle(host.clone(), id);
+    std::thread::sleep(Duration::from_millis(500));
+    let selection = core.selection(host.clone(), id).expect("still selected");
+    assert!(selection.start_row < row - 50, "{selection:?}");
+}

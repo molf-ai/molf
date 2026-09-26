@@ -135,6 +135,8 @@ class TerminalView(context: Context) : View(context) {
     private var selecting: Pair<Float, Float>? = null
     private val magnifier: Magnifier? = if (magnifying) Magnifier(this) else null
     private var menu: ActionMode? = null
+    /// Where the menu was last put over the selection; `null` while hidden.
+    private var menuAt: Rect? = null
     private val handleListener = object : SelectionHandle.Listener {
         override fun onHold(handle: SelectionHandle) {
             host?.onSelectHold(handle.end)?.let { selection = it }
@@ -287,6 +289,8 @@ class TerminalView(context: Context) : View(context) {
         if (newCols != cols || newRows != rows) {
             cols = newCols
             rows = newRows
+            // The cell in pixels: what the live layer aims its fingers by.
+            android.util.Log.i("molf", "terminal ${cols}x$rows cell ${cellWidth}x$cellHeight")
             host?.onResize(cols, rows)
         }
     }
@@ -497,6 +501,7 @@ class TerminalView(context: Context) : View(context) {
         endHandle.hide()
         menu?.finish()
         menu = null
+        menuAt = null
         invalidate()
     }
 
@@ -556,6 +561,7 @@ class TerminalView(context: Context) : View(context) {
 
     private fun showMenu() {
         val shown = menu
+        menuAt = Rect().takeIf { selectionRect(it) }
         if (shown == null) {
             menu = startActionMode(menuCallback, ActionMode.TYPE_FLOATING)
         } else {
@@ -597,9 +603,20 @@ class TerminalView(context: Context) : View(context) {
         startHandle.place(selection.startCol.toInt() * cellWidth, startBottom, !growing && startBottom > 0f && startBottom <= limit + 0.5f)
         endHandle.place((selection.endCol.toInt() + 1) * cellWidth, endBottom, !growing && endBottom > 0f && endBottom <= limit + 0.5f)
         menu?.let { mode ->
-            if (selecting != null) return@let
+            // Out of the way while a finger chooses, back over the choice.
+            // Moved only when the selection moved on screen: every frame
+            // draws this, and a menu told to move on each one never stops
+            // sliding under the finger reaching for it.
+            if (selecting != null) {
+                menuAt = null
+                return@let mode.hide(Long.MAX_VALUE)
+            }
             val rect = Rect()
-            if (selectionRect(rect)) {
+            val shown = selectionRect(rect)
+            val at = if (shown) rect else null
+            if (at == menuAt) return@let
+            menuAt = at
+            if (shown) {
                 mode.invalidateContentRect()
                 mode.hide(0)
             } else {

@@ -13,6 +13,7 @@ import molf.core.CoreException
 import molf.core.CoreInterface
 import molf.core.CursorSnapshot
 import molf.core.ExtraKeyInfo
+import molf.core.KeyRole
 import molf.core.ExtraKeyRow
 import molf.core.HostInfo
 import molf.core.HostState
@@ -113,7 +114,7 @@ class CoreBridgeTest {
 
     @Test
     fun settingsChangedKeepsRowsPerHostAndIgnoresAHostWithout() {
-        val rows = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("F1", null))))
+        val rows = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("F1", null, KeyRole.ENGINE))))
         core.extraKeys = rows
         listener.settingsChanged("a")
         core.extraKeys = null
@@ -146,20 +147,20 @@ class CoreBridgeTest {
     }
 
     @Test
-    fun dictationDoneTurnsTheOutcomeIntoOneCode() {
+    fun dictationDoneShowsTheCoresNoticeAndKeepsWhatHadNowhereToGo() {
         val kept = mutableListOf<String>()
         bridge.keep = { kept += it }
 
-        listener.dictationDone("a", 1u, "hello", delivered = true, failure = "")
+        listener.dictationDone("a", 1u, "hello", delivered = true, notice = "")
         assertNull(state.notice)
 
-        listener.dictationDone("a", 1u, "", delivered = true, failure = "")
+        listener.dictationDone("a", 1u, "", delivered = false, notice = "voice_nothing_heard")
         assertEquals("voice_nothing_heard", state.notice)
 
-        listener.dictationDone("a", 1u, "hello", delivered = false, failure = "")
+        listener.dictationDone("a", 1u, "hello", delivered = false, notice = "voice_terminal_gone")
         assertEquals("voice_terminal_gone", state.notice)
 
-        listener.dictationDone("a", 1u, "hello", delivered = false, failure = "voice_too_long")
+        listener.dictationDone("a", 1u, "hello", delivered = false, notice = "voice_too_long")
         assertEquals("voice_too_long", state.notice)
 
         // Only the text that had nowhere to go went to the clipboard.
@@ -388,7 +389,7 @@ class CoreBridgeTest {
         assertEquals("dictationStop", core.calls.last())
         assertTrue(core.calls.count { it == "dictationFeed" } >= 2)
 
-        listener.dictationDone("a", 1u, "hello", delivered = true, failure = "")
+        listener.dictationDone("a", 1u, "hello", delivered = true, notice = "")
         assertNull(state.dictation)
     }
 
@@ -495,6 +496,7 @@ private class ScriptedCore : CoreInterface {
     }
     override fun key(host: String, session: ULong, key: String, mods: UByte, text: String?) { calls += "key $host $session $key mods=$mods text=$text" }
     override fun text(host: String, session: ULong, text: String) { calls += "text $host $session $text" }
+    override fun extraKey(host: String, session: ULong, name: String, mods: UByte) { calls += "extraKey $host $session $name mods=$mods" }
     override fun paste(host: String, session: ULong, text: String) { calls += "paste $host $session $text" }
     override fun scroll(host: String, session: ULong, rows: Float, col: UShort, row: UShort): ScrollPosition? {
         calls += "scroll $host $session $rows at $col,$row"

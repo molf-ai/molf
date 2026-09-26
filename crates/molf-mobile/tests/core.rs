@@ -442,8 +442,9 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
         daemon_text(&desk, session.id)
     );
     let before = core.screen(host.clone(), session.id.0).unwrap();
-    // Attached at 12 rows: the rows above are that screen's worth.
-    assert_eq!(before.first_row + 12, before.scroll_offset, "a screen's worth of rows above it");
+    // Attached at 12 rows and resized to 20: the rows above are the new
+    // screen's worth, not the first one's.
+    assert_eq!(before.first_row + 20, before.scroll_offset, "a screen's worth of rows above it");
     let moved = core.scroll(host.clone(), session.id.0, -0.5, 0, 0).expect("a position");
     assert_eq!((moved.top, moved.fraction), (before.scroll_offset - 1, 0.5), "half a row, at once");
     core.scroll(host.clone(), session.id.0, -9.5, 0, 0);

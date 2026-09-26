@@ -120,10 +120,14 @@ pub enum Call {
     Detach {
         session: SessionId,
     },
+    /// A new size for the showing, and the rows it now wants around its
+    /// viewport (`Attach::overscan`): a taller window runs further ahead.
     Resize {
         session: SessionId,
         cols: u16,
         rows: u16,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        overscan: u16,
     },
     /// `None` clears the person's name and lets the ladder pick again (P10).
     Rename {

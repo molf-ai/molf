@@ -578,7 +578,7 @@ fn describe(error: &Error) -> String {
         Error::Silence if cfg!(target_os = "macos") => t!("voice-silence-macos"),
         Error::Silence => t!("voice-silence"),
         Error::TooLong => t!("voice-too-long"),
-        Error::Transport(detail) => t!("voice-failed", detail = detail.as_str()),
+        Error::Transport(detail) | Error::Convert(detail) => t!("voice-failed", detail = detail.as_str()),
         // The daemon's half, which the window never produces.
         Error::NoApiKey | Error::Service { .. } => t!("error-failed"),
     }

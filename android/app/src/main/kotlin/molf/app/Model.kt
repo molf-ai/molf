@@ -145,15 +145,9 @@ class CoreBridge(
             notifier?.retract(host, session)
         }
 
-        override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, failure: String) {
-            val code = when {
-                failure.isNotEmpty() -> failure
-                text.isEmpty() -> "voice_nothing_heard"
-                !delivered -> "voice_terminal_gone"
-                else -> null
-            }
+        override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, notice: String) {
             if (!delivered && text.isNotEmpty()) keep?.invoke(text)
-            _state.update { it.copy(dictation = null, notice = code) }
+            _state.update { it.copy(dictation = null, notice = notice.ifEmpty { null }) }
         }
     }
 
@@ -222,6 +216,11 @@ class CoreBridge(
         override fun key(key: String, mods: Int, text: String?) {
             val t = shown() ?: return
             pty.launch { core.key(t.host, t.session, key, mods.toUByte(), text) }
+        }
+
+        override fun extraKey(name: String, mods: Int) {
+            val t = shown() ?: return
+            pty.launch { core.extraKey(t.host, t.session, name, mods.toUByte()) }
         }
 
         override fun paste(text: String) {

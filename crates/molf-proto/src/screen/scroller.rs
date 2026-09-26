@@ -12,6 +12,17 @@
 use super::ScreenReplica;
 use crate::ScrollTo;
 
+/// Rows a client keeps beyond each edge of a viewport `rows` tall
+/// (`Attach::overscan`): a screen's worth. A fling runs at up to a couple
+/// of hundred rows a second, and the daemon's answer takes a few tens of
+/// milliseconds on a home network and a couple of hundred across the world;
+/// a screen covers either without the picture running into rows it does not
+/// have. Over a local socket a fraction of a row would do, and a screen
+/// costs the daemon a tenth of a millisecond a frame.
+pub fn overscan(rows: u16) -> u16 {
+    rows
+}
+
 /// Where to draw from: the absolute row at the top edge, and how much of it
 /// is already scrolled past, in `0.0..1.0` of a row.
 #[derive(Debug, Clone, Copy, PartialEq)]

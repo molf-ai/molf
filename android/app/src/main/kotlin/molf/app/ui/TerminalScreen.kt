@@ -44,6 +44,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import molf.app.R
 import molf.core.AgentDot
 import molf.core.ExtraKeyInfo
+import molf.core.KeyRole
 import molf.core.ExtraKeyRow
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
@@ -54,6 +55,9 @@ interface TerminalActions {
     fun resize(cols: Int, rows: Int)
     fun text(text: String)
     fun key(key: String, mods: Int, text: String?)
+    /// A key of the rows that is not a modifier, or its popup, with the
+    /// modifiers the rows hold: what it means is the core's (MB6).
+    fun extraKey(name: String, mods: Int)
     fun paste(text: String)
     /// Rows — any fraction — negative for older, and the cell under the
     /// finger; the answer is where the picture is now (T7).
@@ -64,8 +68,20 @@ interface TerminalActions {
 
 /// The rows as Termux has them, until the daemon sends its own (MB6).
 val DefaultExtraKeys: List<ExtraKeyRow> = listOf(
-    ExtraKeyRow(listOf("ESC", "/", "-", "HOME", "UP", "END", "PGUP").map { ExtraKeyInfo(it, if (it == "-") "|" else null) }),
-    ExtraKeyRow(listOf("TAB", "CTRL", "ALT", "LEFT", "DOWN", "RIGHT", "PGDN").map { ExtraKeyInfo(it, null) }),
+    ExtraKeyRow(
+        listOf(
+            ExtraKeyInfo("ESC", null, KeyRole.ENGINE), ExtraKeyInfo("/", null, KeyRole.TEXT), ExtraKeyInfo("-", "|", KeyRole.TEXT),
+            ExtraKeyInfo("HOME", null, KeyRole.ENGINE), ExtraKeyInfo("UP", null, KeyRole.ENGINE), ExtraKeyInfo("END", null, KeyRole.ENGINE),
+            ExtraKeyInfo("PGUP", null, KeyRole.ENGINE),
+        ),
+    ),
+    ExtraKeyRow(
+        listOf(
+            ExtraKeyInfo("TAB", null, KeyRole.ENGINE), ExtraKeyInfo("CTRL", null, KeyRole.CTRL), ExtraKeyInfo("ALT", null, KeyRole.ALT),
+            ExtraKeyInfo("LEFT", null, KeyRole.ENGINE), ExtraKeyInfo("DOWN", null, KeyRole.ENGINE), ExtraKeyInfo("RIGHT", null, KeyRole.ENGINE),
+            ExtraKeyInfo("PGDN", null, KeyRole.ENGINE),
+        ),
+    ),
 )
 
 /// The Terminal screen (mockups 3 and 4): the session in the bar with its
@@ -156,18 +172,15 @@ fun TerminalScreen(
             recording = dictation != null,
             voice = voice,
             onMic = onMic,
-            onKey = { name, popup ->
-                when (name.uppercase()) {
-                    "CTRL" -> sticky.value = sticky.value xor 2
-                    "ALT" -> sticky.value = sticky.value xor 4
-                    "SHIFT" -> sticky.value = sticky.value xor 1
-                    else -> {
+            onKey = { key, popup ->
+                when (if (popup != null) KeyRole.TEXT else key.role) {
+                    KeyRole.CTRL -> sticky.value = sticky.value xor 2
+                    KeyRole.ALT -> sticky.value = sticky.value xor 4
+                    KeyRole.SHIFT -> sticky.value = sticky.value xor 1
+                    KeyRole.ENGINE, KeyRole.TEXT -> {
                         val mods = sticky.value
                         sticky.value = 0
-                        val engine = engineKey(name)
-                        if (engine != null) actions.key(engine, mods, null)
-                        else if (mods != 0) actions.key((popup ?: name).lowercase(), mods, popup ?: name)
-                        else actions.text(popup ?: name)
+                        actions.extraKey(popup ?: key.key, mods)
                     }
                 }
             },
@@ -267,7 +280,7 @@ private fun ExtraKeys(
     recording: Boolean,
     voice: Boolean,
     onMic: () -> Unit,
-    onKey: (String, String?) -> Unit,
+    onKey: (ExtraKeyInfo, String?) -> Unit,
     onTextLine: () -> Unit,
     onSwipeRows: () -> Unit,
 ) {
@@ -288,8 +301,8 @@ private fun ExtraKeys(
         for ((index, row) in rows.take(2).withIndex()) {
             Row(Modifier.fillMaxWidth().height(44.dp)) {
                 for (key in row.keys.take(7)) {
-                    val active = (key.key == "CTRL" && ctrl) || (key.key == "ALT" && alt)
-                    ExtraKey(key, active, Modifier.weight(1f)) { popup -> onKey(key.key, popup) }
+                    val active = (key.role == KeyRole.CTRL && ctrl) || (key.role == KeyRole.ALT && alt)
+                    ExtraKey(key, active, Modifier.weight(1f)) { popup -> onKey(key, popup) }
                 }
                 repeat(7 - row.keys.size.coerceAtMost(7)) { Spacer(Modifier.weight(1f)) }
                 Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
@@ -357,26 +370,6 @@ private fun ExtraKey(key: ExtraKeyInfo, active: Boolean, modifier: Modifier, onP
 
 @Composable
 private fun painterResource(id: Int) = androidx.compose.ui.res.painterResource(id)
-
-/// The engine's name of a key of the rows, or `null` for a key that types
-/// its own text (MB6).
-fun engineKey(name: String): String? = when (name.uppercase()) {
-    "ESC" -> "escape"
-    "TAB" -> "tab"
-    "HOME" -> "home"
-    "END" -> "end"
-    "PGUP" -> "pageup"
-    "PGDN" -> "pagedown"
-    "UP" -> "up"
-    "DOWN" -> "down"
-    "LEFT" -> "left"
-    "RIGHT" -> "right"
-    "ENTER" -> "enter"
-    "BKSP", "BACKSPACE" -> "backspace"
-    "DEL" -> "delete"
-    "INS" -> "insert"
-    else -> if (Regex("F([1-9]|1[0-9]|2[0-5])").matches(name.uppercase())) name.lowercase() else null
-}
 
 /// What the key shows: arrows as arrows, the rest as written in
 /// daemon.json.

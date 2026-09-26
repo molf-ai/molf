@@ -270,7 +270,9 @@ fn voice_error(error: molf_voice::Error) -> CallError {
         Error::TooLong => CallError::voice(VoiceFailure::TooLong),
         Error::Transport(message) => CallError::voice(VoiceFailure::Transport { message }),
         Error::Service { status, message } => CallError::voice(VoiceFailure::Refused { status, message }),
-        Error::MicrophoneOpen(message) | Error::MicrophoneLost(message) => CallError::failed(message),
+        Error::MicrophoneOpen(message) | Error::MicrophoneLost(message) | Error::Convert(message) => {
+            CallError::failed(message)
+        }
         Error::NoMicrophone | Error::Silence => CallError::failed("the microphone is the window's"),
     }
 }
@@ -569,6 +571,7 @@ impl Connection {
     /// `None` means the reply is sent later by whoever finishes the work.
     fn call(&mut self, id: u32, call: Call) -> Option<CallResult> {
         let hub = self.hub.clone();
+        let client = self.client;
         let ok = |result: Result<(), CallError>| match result {
             Ok(()) => CallResult::Ok,
             Err(error) => CallResult::Error(error),
@@ -608,15 +611,16 @@ impl Connection {
                 }
                 CallResult::Ok
             }
-            Call::Resize { session, cols, rows } => ok(self.interactive(session).map(|attachment| {
+            Call::Resize { session, cols, rows, overscan } => ok(self.interactive(session).map(|attachment| {
                 attachment.cols = cols;
                 attachment.rows = rows;
+                attachment.entry.set_overscan(client, overscan);
                 hub.resize(&attachment.entry, cols, rows);
                 // A reflow reads every page back.
                 hub.read_history(&attachment.entry);
                 // The geometry moved, so whatever the client holds cannot be
-                // patched. Forgetting it turns the next update into a full one.
-                attachment.tracker.reset();
+                // patched. A new tracker turns the next update into a full one.
+                attachment.tracker = ScreenTracker::with_overscan(overscan);
                 attachment.seen_generation = None;
             })),
             Call::Rename { session, name } => ok(hub.rename(session, name)),

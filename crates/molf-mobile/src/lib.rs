@@ -10,10 +10,14 @@
 //! everything else returns at once and is fit for the main thread.
 
 mod api;
+mod dictation;
 mod host;
 mod store;
+mod terminal;
+mod types;
 
 uniffi::setup_scaffolding!();
 
 pub use api::*;
 pub use store::{MemoryStorage, Storage, Stored};
+pub use types::*;

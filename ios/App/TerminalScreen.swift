@@ -14,7 +14,7 @@ struct TerminalScreen: View {
                 .padding(.horizontal, 8)
                 .padding(.bottom, keyboard ? 8 : -8)
         }
-        .background(Color(rgb: Palette.terminal).ignoresSafeArea())
+        .background(Color(uiColor: Palette.terminal).ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -26,7 +26,7 @@ struct TerminalScreen: View {
                 } label: {
                     Label(.sessionActions, systemImage: "ellipsis")
                 }
-                .tint(.white)
+                .tint(.primary)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
@@ -45,26 +45,13 @@ struct TerminalTitle: View {
         VStack(spacing: 0) {
             Text(verbatim: row?.name ?? "")
                 .font(.system(size: 17, weight: .semibold))
-            if let agent = row?.agent {
-                HStack(spacing: 5) {
-                    AgentDotView(agent: agent)
-                        .scaleEffect(0.8)
-                    agentLine(agent)
-                }
-                .font(.system(size: 13))
+            if let row {
+                StatusText(status: status(of: row))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.secondary)
             }
         }
         .lineLimit(1)
-    }
-
-    @ViewBuilder
-    private func agentLine(_ agent: AgentRow) -> some View {
-        switch agent.state {
-        case .waiting: Text(.agentWaiting).foregroundStyle(Palette.waiting)
-        case .working: Text(.agentWorking).foregroundStyle(Palette.working)
-        case .done: Text(.agentDone).foregroundStyle(Palette.done)
-        default: Text(verbatim: agent.name).foregroundStyle(Palette.secondary)
-        }
     }
 }
 
@@ -107,7 +94,7 @@ struct KeyPanel: View {
             }
         }
         .padding(8)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
@@ -133,9 +120,10 @@ struct KeyPanel: View {
                     Image(systemName: "mic").font(.system(size: 18))
                 }
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(recording ? .white : .primary)
             .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
             .background(recording ? Palette.destructive : Palette.key, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .shadow(color: Palette.keyShadow, radius: 0, y: 1)
         }
         .accessibilityLabel(Text(recording ? .dictateStop : .dictate))
         .accessibilityIdentifier("mic")
@@ -145,9 +133,10 @@ struct KeyPanel: View {
         Button { model.textLine.toggle() } label: {
             Image(systemName: "keyboard")
                 .font(.system(size: 17))
-                .foregroundStyle(.white)
+                .foregroundStyle(model.textLine ? .white : .primary)
                 .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
                 .background(model.textLine ? Palette.action : Palette.key, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: Palette.keyShadow, radius: 0, y: 1)
         }
         .accessibilityLabel(Text(.typeALine))
         .accessibilityIdentifier("text-line-key")
@@ -191,9 +180,10 @@ struct KeyCap: View {
     var body: some View {
         label
             .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(.white)
+            .foregroundStyle(active ? .white : .primary)
             .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
             .background(active ? Palette.action : Palette.key, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .shadow(color: Palette.keyShadow, radius: 0, y: 1)
             .overlay(alignment: .topTrailing) {
                 if let popup = key.popup {
                     Text(verbatim: popup)
@@ -270,7 +260,7 @@ struct DictationRow: View {
             Button(action: discard) {
                 Image(systemName: "xmark")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .frame(width: 40, height: 40)
                     .background(Palette.raised, in: Circle())
             }

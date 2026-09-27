@@ -10,7 +10,7 @@ struct PairView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Palette.ground.ignoresSafeArea()
+                Color.black.ignoresSafeArea()
                 if camera == .authorized {
                     Scanner(enabled: !model.pairing && model.pairFailure == nil) { model.pair(link: $0) }
                         .ignoresSafeArea()
@@ -37,6 +37,7 @@ struct PairView: View {
                 }
             }
         }
+        .environment(\.colorScheme, .dark)
         .pairFailureAlert(model, shown: true)
         .task {
             if camera == .notDetermined {
@@ -112,7 +113,7 @@ struct PairView: View {
         }
         .multilineTextAlignment(.center)
         .padding(EdgeInsets(top: 22, leading: 20, bottom: 20, trailing: 20))
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 34, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }

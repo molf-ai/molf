@@ -12,13 +12,13 @@
         }
       }
     },
-    "agentDone" : {
+    "agentFinished" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Done"
+            "value" : "Finished"
           }
         }
       }
@@ -40,7 +40,29 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Working"
+            "value" : "Working…"
+          }
+        }
+      }
+    },
+    "asksToEdit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asks to edit %(file)@"
+          }
+        }
+      }
+    },
+    "asksToRun" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asks to run %(command)@"
           }
         }
       }
@@ -78,7 +100,7 @@
         }
       }
     },
-    "computersWaiting" : {
+    "computersNeedYou" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -87,13 +109,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%(count)lld computer is waiting for you"
+                  "value" : "%(count)lld computer needs you"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%(count)lld computers are waiting for you"
+                  "value" : "%(count)lld computers need you"
                 }
               }
             }
@@ -152,6 +174,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Discard the recording"
+          }
+        }
+      }
+    },
+    "finishedAgo" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finished · %(time)@"
           }
         }
       }
@@ -244,28 +277,48 @@
         }
       }
     },
-    "hostWaiting" : {
+    "hostNeedsYou" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%(computer)@ is waiting for you"
+            "value" : "%(computer)@ needs you"
           }
         }
       }
     },
-    "hostWaitingLine" : {
+    "hostNeedsYouLine" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Waiting for you · %#@count@"
+            "value" : "%#@count@ · %#@sessions@"
           },
           "substitutions" : {
             "count" : {
               "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg needs you"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg need you"
+                    }
+                  }
+                }
+              }
+            },
+            "sessions" : {
+              "argNum" : 2,
               "formatSpecifier" : "lld",
               "variations" : {
                 "plural" : {
@@ -607,6 +660,28 @@
         }
       }
     },
+    "notifyAsksToEdit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asks to edit %(file)@ · %(computer)@"
+          }
+        }
+      }
+    },
+    "notifyAsksToRun" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asks to run %(command)@ · %(computer)@"
+          }
+        }
+      }
+    },
     "notifyFinished" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -614,6 +689,94 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Finished · %(computer)@"
+          }
+        }
+      }
+    },
+    "notifyFooter" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A session you’re looking at never notifies. Sounds, banners and the Live Activity are in the iPhone’s Settings › molf."
+          }
+        }
+      }
+    },
+    "notifyMe" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notify me"
+          }
+        }
+      }
+    },
+    "notifyModeDone" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When an agent is done or waits"
+          }
+        }
+      }
+    },
+    "notifyModeDoneDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finishing a turn counts, and so does a question."
+          }
+        }
+      }
+    },
+    "notifyModeNever" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Never"
+          }
+        }
+      }
+    },
+    "notifyModeNeverDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Watch the session list instead."
+          }
+        }
+      }
+    },
+    "notifyModeWaiting" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only when an agent waits"
+          }
+        }
+      }
+    },
+    "notifyModeWaitingDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A question or a permission prompt."
           }
         }
       }
@@ -926,6 +1089,17 @@
         }
       }
     },
+    "settings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings"
+          }
+        }
+      }
+    },
     "status" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1065,6 +1239,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unreachable · retrying"
+          }
+        }
+      }
+    },
+    "version" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Version"
+          }
+        }
+      }
+    },
+    "versionFooter" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The shell, agents and dictation are set in molf on each computer."
           }
         }
       }

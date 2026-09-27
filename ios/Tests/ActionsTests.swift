@@ -59,14 +59,35 @@ struct ActionsTests {
     }
 
     @Test(arguments: [
-        (AgentDot.waiting, false, Dot?.some(.waiting)),
-        (.working, false, .working),
-        (.done, false, .done),
-        (.done, true, nil),
-        (.present, false, nil),
-        (.unknown, false, nil),
+        (AgentDot.waiting, false, true),
+        (.waiting, true, true),
+        (.done, false, true),
+        (.done, true, false),
+        (.working, false, false),
+        (.present, false, false),
+        (.unknown, false, false),
     ])
-    func theDotFollowsTheDesign(state: AgentDot, seen: Bool, dot: Dot?) {
-        #expect(Dot(AgentRow(name: "claude", state: state, seen: seen)) == dot)
+    func oneBlueDotMeansYourTurn(state: AgentDot, seen: Bool, dot: Bool) {
+        #expect(needsYou(AgentRow(name: "claude", state: state, seen: seen)) == dot)
+    }
+
+    @Test func theLineUnderASessionSaysWhatItsAgentIsDoing() {
+        let agent = { (state: AgentDot, ask: AgentAsk?) in AgentRow(name: "claude", state: state, seen: false, ask: ask, since: 100) }
+        #expect(status(of: sessionRow(1, agent: agent(.waiting, .edit(path: "/p/molf-daemon/src/remote.rs")))) == .asksToEdit(file: "remote.rs"))
+        #expect(status(of: sessionRow(1, agent: agent(.waiting, .run(command: "./deploy.sh")))) == .asksToRun(command: "./deploy.sh"))
+        #expect(status(of: sessionRow(1, agent: agent(.waiting, nil))) == .waiting)
+        #expect(status(of: sessionRow(1, agent: agent(.working, nil))) == .working)
+        #expect(status(of: sessionRow(1, agent: agent(.done, nil))) == .finished(since: Date(timeIntervalSince1970: 100)))
+        #expect(status(of: sessionRow(1, cwd: "/home/a/nixos", agent: agent(.present, nil))) == .folder("/home/a/nixos"))
+        #expect(status(of: sessionRow(1, cwd: "/home/a")) == .folder("/home/a"))
+    }
+
+    @Test func finishedSaysHowLongAgoInWords() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        #expect(ago(now.addingTimeInterval(-240), now: now) == "4 min. ago")
+        #expect(ago(now.addingTimeInterval(-240), now: now, style: .abbreviated) == "4m ago")
+        #expect(ago(now.addingTimeInterval(5), now: now) == "now")
+        #expect(String(localized: .finishedAgo(time: "4 min. ago")) == "Finished · 4 min. ago")
+        #expect(String(localized: .asksToEdit(file: "remote.rs")) == "Asks to edit remote.rs")
     }
 }

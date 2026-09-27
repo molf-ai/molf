@@ -3,8 +3,17 @@ import UserNotifications
 
 protocol Notifying: AnyObject {
     func ask()
-    func show(_ ref: SessionRef, name: String, waiting: Bool, computer: String)
+    func show(_ ref: SessionRef, name: String, body: LocalizedStringResource)
     func retract(_ ref: SessionRef)
+}
+
+func notificationBody(_ status: Status, computer: String) -> LocalizedStringResource {
+    switch status {
+    case .asksToEdit(let file): .notifyAsksToEdit(file: file, computer: computer)
+    case .asksToRun(let command): .notifyAsksToRun(command: command, computer: computer)
+    case .finished: .notifyFinished(computer: computer)
+    case .waiting, .working, .folder: .notifyWaiting(computer: computer)
+    }
 }
 
 final class Notifier: NSObject, Notifying, UNUserNotificationCenterDelegate, @unchecked Sendable {
@@ -21,10 +30,10 @@ final class Notifier: NSObject, Notifying, UNUserNotificationCenterDelegate, @un
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    func show(_ ref: SessionRef, name: String, waiting: Bool, computer: String) {
+    func show(_ ref: SessionRef, name: String, body: LocalizedStringResource) {
         let content = UNMutableNotificationContent()
         content.title = name
-        content.body = String(localized: waiting ? .notifyWaiting(computer: computer) : .notifyFinished(computer: computer))
+        content.body = String(localized: body)
         content.userInfo = ["host": ref.host, "session": ref.session]
         content.threadIdentifier = ref.host
         content.sound = .default

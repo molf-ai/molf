@@ -3,8 +3,8 @@ import SwiftUI
 enum Subtitle: Equatable {
     case unreachable
     case connecting
-    case waiting(String)
-    case waitingMany(Int)
+    case needsYou(String)
+    case manyNeedYou(Int)
     case address(String)
 }
 
@@ -14,28 +14,28 @@ func subtitle(of current: HostInfo, among hosts: [HostInfo]) -> Subtitle {
     case .connecting: return .connecting
     case .connected: break
     }
-    let waiting = hosts.filter { $0.id != current.id && $0.waiting > 0 }
-    switch waiting.count {
+    let calling = hosts.filter { $0.id != current.id && $0.needsYou > 0 }
+    switch calling.count {
     case 0: return .address(address(of: current.addrs) ?? "")
-    case 1: return .waiting(hostTitle(waiting[0]))
-    default: return .waitingMany(waiting.count)
+    case 1: return .needsYou(hostTitle(calling[0]))
+    default: return .manyNeedYou(calling.count)
     }
 }
 
 enum HostLine: Equatable {
     case unreachable
-    case waiting(Int)
-    case address(String, Int)
+    case needsYou(Int, sessions: Int)
+    case address(String, sessions: Int)
 }
 
 func hostLine(_ host: HostInfo) -> HostLine {
     if host.state == .offline {
         return .unreachable
     }
-    if host.waiting > 0 {
-        return .waiting(Int(host.sessions))
+    if host.needsYou > 0 {
+        return .needsYou(Int(host.needsYou), sessions: Int(host.sessions))
     }
-    return .address(address(of: host.addrs) ?? "", Int(host.sessions))
+    return .address(address(of: host.addrs) ?? "", sessions: Int(host.sessions))
 }
 
 struct SubtitleView: View {
@@ -50,9 +50,16 @@ struct SubtitleView: View {
                 Text(.connecting)
             }
             .foregroundStyle(Palette.secondary)
-        case .waiting(let computer): Text(.hostWaiting(computer: computer)).foregroundStyle(Palette.waiting)
-        case .waitingMany(let count): Text(.computersWaiting(count: count)).foregroundStyle(Palette.waiting)
+        case .needsYou(let computer): calling(Text(.hostNeedsYou(computer: computer)))
+        case .manyNeedYou(let count): calling(Text(.computersNeedYou(count: count)))
         case .address(let address): Text(verbatim: address).foregroundStyle(Palette.secondary)
+        }
+    }
+
+    private func calling(_ text: Text) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(Palette.dot).frame(width: 8, height: 8)
+            text
         }
     }
 }
@@ -69,22 +76,19 @@ struct ComputersSheet: View {
                         row(host)
                     }
                 }
-                .listRowBackground(Palette.raised)
                 Section {
                     Button { model.showPair = true } label: {
                         Label(.pairAComputer, systemImage: "plus")
                             .foregroundStyle(Palette.link)
                     }
                 }
-                .listRowBackground(Palette.raised)
             }
-            .scrollContentBackground(.hidden)
             .navigationTitle(.computers)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(role: .close) { model.showComputers = false }
-                        .tint(.white)
+                        .tint(.primary)
                 }
             }
             .navigationDestination(for: String.self) { id in
@@ -92,7 +96,6 @@ struct ComputersSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .presentationBackground(Palette.card)
         .fullScreenCover(isPresented: $model.showPair) {
             PairView(model: model)
         }
@@ -114,7 +117,7 @@ struct ComputersSheet: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(verbatim: hostTitle(host))
                             .font(.system(size: 17))
-                            .foregroundStyle(line == .unreachable ? Palette.secondary : .white)
+                            .foregroundStyle(line == .unreachable ? Palette.secondary : .primary)
                         lineText(line)
                             .font(.system(size: 15))
                     }
@@ -138,8 +141,12 @@ struct ComputersSheet: View {
     private func lineText(_ line: HostLine) -> some View {
         switch line {
         case .unreachable: Text(.statusUnreachable).foregroundStyle(Palette.secondary)
-        case .waiting(let count): Text(.hostWaitingLine(count: count)).foregroundStyle(Palette.waiting)
-        case .address(let address, let count): Text(.hostLine(address: address, count: count)).foregroundStyle(Palette.secondary)
+        case .needsYou(let count, let sessions):
+            HStack(spacing: 6) {
+                Circle().fill(Palette.dot).frame(width: 8, height: 8)
+                Text(.hostNeedsYouLine(count: count, sessions: sessions)).foregroundStyle(Palette.secondary)
+            }
+        case .address(let address, let sessions): Text(.hostLine(address: address, count: sessions)).foregroundStyle(Palette.secondary)
         }
     }
 }
@@ -169,7 +176,6 @@ struct ComputerDetail: View {
                         Text(.sessions)
                     }
                 }
-                .listRowBackground(Palette.raised)
                 Section {
                     Button(role: .destructive) { asking = true } label: {
                         Text(.forgetThisComputer).foregroundStyle(Palette.danger)
@@ -177,9 +183,7 @@ struct ComputerDetail: View {
                 } footer: {
                     Text(.forgetFooter)
                 }
-                .listRowBackground(Palette.raised)
             }
-            .scrollContentBackground(.hidden)
             .navigationTitle(Text(verbatim: hostTitle(host)))
             .navigationBarTitleDisplayMode(.inline)
             .alert(Text(.forgetTitle(computer: hostTitle(host))), isPresented: $asking) {

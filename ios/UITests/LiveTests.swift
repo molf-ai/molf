@@ -32,6 +32,13 @@ final class LiveTests: XCTestCase {
     func testHome() {
         appears(app.staticTexts[env["MOLF_SESSION"] ?? "build"], "the daemon's session")
         shot("home")
+        app.buttons["settings"].tap()
+        appears(app.staticTexts["Version"], "the settings page")
+        app.buttons["notify-waiting"].tap()
+        XCTAssertTrue(app.buttons["notify-waiting"].isSelected, "the chosen way to be told")
+        shot("settings")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        appears(app.staticTexts[env["MOLF_SESSION"] ?? "build"], "the list after Settings")
         app.terminate()
         app.launchArguments = []
         app.launch()
@@ -162,13 +169,6 @@ final class LiveTests: XCTestCase {
         app.cells.containing(.staticText, identifier: row).firstMatch
     }
 
-    private func swipeAction(on row: String, _ action: String) {
-        cell(row).swipeLeft()
-        let button = app.buttons[action]
-        appears(button, "\(action) under the swipe of \(row)")
-        button.tap()
-    }
-
     private func gone(_ element: XCUIElement, _ what: String) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 20), .completed, "\(what) is still there")
@@ -194,10 +194,7 @@ final class LiveTests: XCTestCase {
         appears(app.staticTexts["Pinned"], "the pinned section")
         menuAction(on: "renamed", "Reset Name")
         appears(app.staticTexts[plain], "the automatic name")
-        cell(plain).swipeLeft()
-        appears(app.buttons["Unpin"], "Unpin under the swipe")
-        shot("swipe")
-        app.buttons["Unpin"].tap()
+        menuAction(on: plain, "Unpin")
         gone(app.staticTexts["Pinned"], "the pinned section")
 
         menuAction(on: "fix the tests", "Stop Session")
@@ -205,10 +202,10 @@ final class LiveTests: XCTestCase {
         shot("stop-question")
         app.alerts.buttons["Cancel"].tap()
         appears(app.staticTexts["fix the tests"], "the session after Cancel")
-        swipeAction(on: "fix the tests", "Stop")
+        menuAction(on: "fix the tests", "Stop Session")
         app.alerts.buttons["Stop"].tap()
         gone(app.staticTexts["fix the tests"], "the stopped agent's session")
-        swipeAction(on: plain, "Stop")
+        menuAction(on: plain, "Stop Session")
         gone(app.staticTexts[plain], "the stopped shell")
         appears(app.staticTexts["No Sessions"], "the empty list")
         shot("empty")
@@ -237,7 +234,7 @@ final class LiveTests: XCTestCase {
 
     func testComputers() {
         appears(app.staticTexts["alpha"], "the workstation's session")
-        appears(app.staticTexts["laptop is waiting for you"], "the agent waiting on the laptop")
+        appears(app.staticTexts["laptop needs you"], "the agent waiting on the laptop")
         shot("waiting-elsewhere")
         app.buttons["switch-computer"].tap()
         appears(app.staticTexts["Computers"], "the computers sheet")
@@ -253,6 +250,8 @@ final class LiveTests: XCTestCase {
         appears(app.staticTexts["laptop"], "the list of computers again")
         app.staticTexts["laptop"].tap()
         appears(app.staticTexts["fix the tests"], "the laptop's session")
+        appears(app.staticTexts["Asks to run cargo test"], "what the laptop's agent asks")
+        shot("asks")
         app.buttons["switch-computer"].tap()
         app.buttons.matching(identifier: "Details").element(boundBy: 0).tap()
         app.buttons["Forget This Computer"].tap()
@@ -358,9 +357,38 @@ final class LiveTests: XCTestCase {
         }
         let banner = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'fix the tests'")).firstMatch
         appears(banner, "the banner of the waiting agent")
+        XCTAssertTrue(banner.label.contains("Asks to run cargo test"), "the banner says what the agent asks: \(banner.label)")
         shot("banner")
         banner.tap()
         appears(app.navigationBars.staticTexts["fix the tests"], "the agent's session opened from the banner")
         shot("opened")
+    }
+
+    func testLight() {
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if prompt.waitForExistence(timeout: 15) {
+            prompt.buttons.element(boundBy: prompt.buttons.count - 1).tap()
+        }
+        appears(app.staticTexts["Asks to run cargo test"], "what the agent asks")
+        shot("home")
+        app.buttons["switch-computer"].tap()
+        appears(app.staticTexts["Computers"], "the computers sheet")
+        shot("computers")
+        app.buttons["Close"].tap()
+        app.staticTexts["fix the tests"].press(forDuration: 1.0)
+        appears(app.buttons["Rename"], "the menu")
+        shot("menu")
+        app.buttons["Rename"].tap()
+        appears(app.alerts.firstMatch, "the rename alert")
+        shot("alert")
+        app.alerts.buttons["Cancel"].tap()
+        app.staticTexts["fix the tests"].tap()
+        appears(terminal, "the terminal")
+        screenShows("waiting for permission")
+        shot("terminal")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["settings"].tap()
+        appears(app.staticTexts["Version"], "the settings page")
+        shot("settings")
     }
 }

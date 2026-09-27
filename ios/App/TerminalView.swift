@@ -132,8 +132,11 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
     init(model: Model) {
         self.model = model
         super.init(frame: .zero)
-        backgroundColor = UIColor(rgb: Palette.terminal)
+        backgroundColor = Palette.terminal
         contentMode = .redraw
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: TerminalView, _: UITraitCollection) in
+            view.setNeedsDisplay()
+        }
         isAccessibilityElement = true
         accessibilityIdentifier = "terminal"
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
@@ -171,7 +174,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         guard let screen, let context = UIGraphicsGetCurrentContext() else { return }
         let at = position ?? screen.position
         let shift = CGFloat(at.fraction) * cellHeight
-        let foreground = UIColor(rgb: Palette.text)
+        let foreground = Palette.text.resolvedColor(with: traitCollection)
         for line in 0...rows {
             let index = Int(at.top) + line - Int(screen.firstRow)
             guard screen.rows.indices.contains(index) else { continue }
@@ -204,7 +207,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         guard let selection, (selection.startRow...selection.endRow).contains(row) else { return }
         let from = row == selection.startRow ? Int(selection.startCol) : 0
         let to = row == selection.endRow ? Int(selection.endCol) : cols - 1
-        context.setFillColor(UIColor(red: 10 / 255, green: 132 / 255, blue: 1, alpha: 0.35).cgColor)
+        context.setFillColor(UIColor(red: 10 / 255, green: 132 / 255, blue: 1, alpha: 0.3).cgColor)
         context.fill(CGRect(x: CGFloat(from) * cellWidth, y: top, width: CGFloat(to - from + 1) * cellWidth, height: cellHeight))
     }
 
@@ -305,14 +308,14 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         guard (0...rows).contains(line) else { return }
         let left = CGFloat(cursor.col) * cellWidth
         let top = CGFloat(line) * cellHeight - shift
-        context.setFillColor((red ? UIColor(rgb: Palette.cursorRecording) : foreground).cgColor)
+        context.setFillColor((red ? Palette.cursorRecording.resolvedColor(with: traitCollection) : foreground).cgColor)
         switch cursor.shape {
         case 2: context.fill(CGRect(x: left, y: top, width: 2, height: cellHeight))
         case 3: context.fill(CGRect(x: left, y: top + cellHeight - 2, width: cellWidth, height: 2))
         default:
             context.fill(CGRect(x: left, y: top, width: cellWidth, height: cellHeight))
             if let under = cell(screen, col: Int(cursor.col), row: absolute - Int(screen.firstRow)) {
-                draw(under, at: left, top: top, [.font: regular, .foregroundColor: UIColor(rgb: Palette.terminal)])
+                draw(under, at: left, top: top, [.font: regular, .foregroundColor: Palette.terminal.resolvedColor(with: traitCollection)])
             }
         }
     }

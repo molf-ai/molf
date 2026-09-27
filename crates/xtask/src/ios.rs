@@ -20,7 +20,7 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let scenarios: Vec<&str> = if args.is_empty() {
-        vec!["home", "terminal", "copy", "actions", "computers", "reorder", "pair", "voice", "notification"]
+        vec!["home", "terminal", "copy", "actions", "computers", "reorder", "pair", "voice", "notification", "light"]
     } else {
         args.iter().map(String::as_str).collect()
     };
@@ -32,27 +32,40 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let phone = Phone { workspace: &workspace, out: &out };
-    for scenario in scenarios {
+    let _ = simctl(&["boot", PHONE]);
+    let appearance = simctl_output(&["ui", PHONE, "appearance"]).unwrap_or_else(|_| "light".into());
+    let outcome = run_scenarios(&phone, &scenarios);
+    let _ = simctl(&["ui", PHONE, "appearance", appearance.trim()]);
+    if outcome.is_err() {
+        return ExitCode::FAILURE;
+    }
+    eprintln!("==> screenshots in {}", out.display());
+    ExitCode::SUCCESS
+}
+
+fn run_scenarios(phone: &Phone, scenarios: &[&str]) -> Result<(), ()> {
+    for &scenario in scenarios {
+        let _ = simctl(&["ui", PHONE, "appearance", "dark"]);
         eprintln!("==> scenario {scenario}");
         let result = match scenario {
-            "home" => home(&phone),
-            "terminal" => terminal(&phone),
-            "copy" => copy(&phone),
-            "actions" => actions(&phone),
-            "computers" => computers(&phone),
-            "reorder" => reorder(&phone),
-            "pair" => pairing(&phone),
-            "voice" => voice(&phone),
-            "notification" => notification(&phone),
+            "home" => home(phone),
+            "terminal" => terminal(phone),
+            "copy" => copy(phone),
+            "actions" => actions(phone),
+            "computers" => computers(phone),
+            "reorder" => reorder(phone),
+            "pair" => pairing(phone),
+            "voice" => voice(phone),
+            "notification" => notification(phone),
+            "light" => light(phone),
             other => Err(format!("unknown scenario {other}")),
         };
         if let Err(error) = result {
             eprintln!("cargo xtask ios-live: {scenario}: {error}");
-            return ExitCode::FAILURE;
+            return Err(());
         }
     }
-    eprintln!("==> screenshots in {}", out.display());
-    ExitCode::SUCCESS
+    Ok(())
 }
 
 struct Phone<'a> {
@@ -126,6 +139,15 @@ fn simctl(args: &[&str]) -> Result<(), String> {
         .status()
         .map_err(|e| e.to_string())?;
     if status.success() { Ok(()) } else { Err(format!("simctl {} failed", args.join(" "))) }
+}
+
+fn simctl_output(args: &[&str]) -> Result<String, String> {
+    let output = Command::new("xcrun").arg("simctl").args(args).output().map_err(|e| e.to_string())?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(format!("simctl {} failed", args.join(" ")))
+    }
 }
 
 fn pair(daemon: &Daemon) -> Result<(Desk, String), String> {
@@ -346,5 +368,19 @@ fn notification(phone: &Phone) -> Result<(), String> {
             wait_for_file(&shots.join("ready"))?;
             std::fs::write(gates.join("1"), "").map_err(|e| e.to_string())
         })
+    })
+}
+
+fn light(phone: &Phone) -> Result<(), String> {
+    let (daemon, gates) = with_agent(phone)?;
+    with_daemon(phone, Ok(daemon), |daemon, desk, link| {
+        start_agent(daemon, desk)?;
+        std::fs::write(gates.join("1"), "").map_err(|e| e.to_string())?;
+        desk.wait_for_sessions("the agent waiting", |list| {
+            list.iter().any(|s| s.agent.as_ref().is_some_and(|a| a.state == molf_proto::AgentState::Waiting))
+        })?;
+        desk.spawn(&daemon.folder(), Some("work"))?;
+        simctl(&["ui", PHONE, "appearance", "light"])?;
+        phone.test("testLight", &[("MOLF_LINK", &named(link, "workstation"))])
     })
 }

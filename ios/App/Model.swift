@@ -35,6 +35,20 @@ func dropped(_ items: [Item], from source: IndexSet, to destination: Int) -> (se
     return (id, UInt32(moved[..<at].count { if case .row = $0 { true } else { false } }), at < divider)
 }
 
+enum NotifyMode: String, CaseIterable {
+    case done
+    case waiting
+    case never
+
+    func admits(_ state: AgentDot) -> Bool {
+        switch self {
+        case .done: state == .waiting || state == .done
+        case .waiting: state == .waiting
+        case .never: false
+        }
+    }
+}
+
 enum PairFailure: Error, Equatable {
     case notALink
     case unreachable
@@ -100,6 +114,9 @@ final class Model {
     var currentID: String? {
         didSet { defaults.set(currentID, forKey: "host") }
     }
+    var notify: NotifyMode {
+        didSet { defaults.set(notify.rawValue, forKey: "notify") }
+    }
     var path: [SessionRef] = [] {
         didSet {
             if oldValue.last != path.last {
@@ -117,6 +134,7 @@ final class Model {
     var stopping: SessionRef?
     var notice: Notice?
     var showComputers = false
+    var showSettings = false
     var showPair = false
     var reordering = false
     var pairing = false
@@ -126,6 +144,7 @@ final class Model {
         self.core = core
         self.defaults = defaults
         currentID = defaults.string(forKey: "host")
+        notify = defaults.string(forKey: "notify").flatMap(NotifyMode.init) ?? .done
         hosts = core.hosts()
         if let host {
             sessions[host.id] = core.sessions(host: host.id)
@@ -367,8 +386,10 @@ final class Model {
     }
 
     func attention(_ ref: SessionRef, name: String, state: AgentDot) {
+        guard notify.admits(state) else { return }
         let computer = hosts.first { $0.id == ref.host }.map(hostTitle) ?? ""
-        notifier?.show(ref, name: name, waiting: state == .waiting, computer: computer)
+        let said = row(ref).map(status(of:)) ?? (state == .waiting ? .waiting : .finished(since: nil))
+        notifier?.show(ref, name: name, body: notificationBody(said, computer: computer))
     }
 
     func keys(for host: String) -> [ExtraKeyRow] {

@@ -23,13 +23,18 @@ for data in "$work"/*.stringsdata; do
     done
   done
 done
-for key in $(xcrun xcstringstool print "$catalog"); do
-  if ! echo "$key" | grep -qE '^[a-z][A-Za-z0-9]*$'; then
-    echo "$catalog: error: key \"$key\" is not lowerCamelCase, so it has no symbol"
-    failed=1
-  elif ! xargs grep -qE "\\.$key\\b" < "$work/sources"; then
-    echo "$catalog: error: \"$key\" is shown nowhere"
-    failed=1
-  fi
+xcrun xcstringstool print "$catalog" | sort -u > "$work/keys"
+xargs cat < "$work/sources" | grep -oE '\.[a-z][A-Za-z0-9]*' | cut -c2- | sort -u > "$work/named"
+while read -r key; do
+  case "$key" in
+    [a-z]*[!A-Za-z0-9]* | [!a-z]*)
+      echo "$catalog: error: key \"$key\" is not lowerCamelCase, so it has no symbol"
+      failed=1
+      ;;
+  esac
+done < "$work/keys"
+for key in $(comm -23 "$work/keys" "$work/named"); do
+  echo "$catalog: error: \"$key\" is shown nowhere"
+  failed=1
 done
 exit $failed

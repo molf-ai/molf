@@ -10,24 +10,31 @@ struct ComputersTests {
         (.connecting, [], .connecting),
         (.connected, [], .address("192.168.1.20")),
         (.connected, [0, 0], .address("192.168.1.20")),
-        (.connected, [1, 0], .waiting("laptop1")),
-        (.connected, [2, 1], .waitingMany(2)),
+        (.connected, [1, 0], .needsYou("laptop1")),
+        (.connected, [2, 1], .manyNeedYou(2)),
         (.offline, [1], .unreachable),
     ])
     func theSubtitleSaysTheMostPressingThing(state: HostState, others: [UInt32], expected: Subtitle) {
-        let current = hostInfo("h0", state: state, waiting: 3)
-        let hosts = [current] + others.enumerated().map { hostInfo("h\($0.offset + 1)", name: "laptop\($0.offset + 1)", waiting: $0.element) }
+        let current = hostInfo("h0", state: state, needsYou: 3)
+        let hosts = [current] + others.enumerated().map { hostInfo("h\($0.offset + 1)", name: "laptop\($0.offset + 1)", needsYou: $0.element) }
         #expect(subtitle(of: current, among: hosts) == expected)
     }
 
     @Test(arguments: [
         (HostState.offline, UInt32(2), HostLine.unreachable),
-        (.connected, 1, .waiting(5)),
-        (.connecting, 0, .address("192.168.1.20", 5)),
-        (.connected, 0, .address("192.168.1.20", 5)),
+        (.connected, 2, .needsYou(2, sessions: 5)),
+        (.connecting, 0, .address("192.168.1.20", sessions: 5)),
+        (.connected, 0, .address("192.168.1.20", sessions: 5)),
     ])
-    func aComputerLineIsItsStateThenItsWaitingThenItsAddress(state: HostState, waiting: UInt32, expected: HostLine) {
-        #expect(hostLine(hostInfo("h1", state: state, sessions: 5, waiting: waiting)) == expected)
+    func aComputerLineIsItsStateThenWhoNeedsYouThenItsAddress(state: HostState, needsYou: UInt32, expected: HostLine) {
+        #expect(hostLine(hostInfo("h1", state: state, sessions: 5, needsYou: needsYou)) == expected)
+    }
+
+    @Test func theLinesReadAsTheDesignWrites() {
+        #expect(String(localized: .hostNeedsYou(computer: "laptop")) == "laptop needs you")
+        #expect(String(localized: .computersNeedYou(count: 2)) == "2 computers need you")
+        #expect(String(localized: .hostNeedsYouLine(count: 1, sessions: 3)) == "1 needs you · 3 sessions")
+        #expect(String(localized: .hostNeedsYouLine(count: 2, sessions: 5)) == "2 need you · 5 sessions")
     }
 
     let items: [Item] = [.pinnedTitle, .row(1), .divider, .row(2), .row(3)]

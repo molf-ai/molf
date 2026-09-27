@@ -6,8 +6,14 @@ struct WelcomeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 44) {
+            VStack(spacing: 40) {
                 VStack(spacing: 12) {
+                    Image(.logo)
+                        .resizable()
+                        .frame(width: 72, height: 72)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .padding(.bottom, 8)
+                        .accessibilityHidden(true)
                     Text(.welcomeTitle)
                         .font(.system(size: 34, weight: .bold))
                         .tracking(0.37)
@@ -16,13 +22,13 @@ struct WelcomeView: View {
                         .foregroundStyle(Palette.secondary)
                 }
                 .multilineTextAlignment(.center)
-                VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 24) {
                     step("desktopcomputer", .welcomeOpenTitle, .welcomeOpenDetail)
                     step("qrcode", .welcomeScanTitle, .welcomeScanDetail)
                 }
             }
             .padding(.horizontal, 32)
-            .padding(.top, 103)
+            .padding(.top, 85)
             Spacer()
             VStack(spacing: 6) {
                 Button { model.showPair = true } label: {
@@ -43,7 +49,6 @@ struct WelcomeView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 8)
         }
-        .background(Palette.ground)
     }
 
     private func step(_ symbol: String, _ title: LocalizedStringResource, _ detail: LocalizedStringResource) -> some View {
@@ -72,7 +77,7 @@ func withCode(_ resource: LocalizedStringResource) -> AttributedString {
     var text = AttributedString(localized: resource)
     for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
         text[run.range].font = .system(size: 14, design: .monospaced)
-        text[run.range].foregroundColor = .white
+        text[run.range].foregroundColor = .primary
     }
     return text
 }

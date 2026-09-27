@@ -32,7 +32,6 @@ struct RootView: View {
             try? await Task.sleep(for: .seconds(3))
             model.notice = nil
         }
-        .background(Palette.ground)
         .tint(Palette.link)
     }
 }
@@ -45,7 +44,7 @@ struct NoticeCapsule: View {
             Text(notice.text)
         } icon: {
             Image(systemName: "exclamationmark.circle")
-                .foregroundStyle(Palette.waiting)
+                .foregroundStyle(Palette.notice)
         }
         .font(.system(size: 14))
         .padding(.vertical, 10)

@@ -95,12 +95,12 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
     }
 }
 
-func hostInfo(_ id: String, name: String = "workstation", state: HostState = .connected, sessions: UInt32 = 0, waiting: UInt32 = 0) -> HostInfo {
-    HostInfo(id: id, name: name, addrs: ["192.168.1.20:7337"], state: state, sessions: sessions, waiting: waiting)
+func hostInfo(_ id: String, name: String = "workstation", state: HostState = .connected, sessions: UInt32 = 0, needsYou: UInt32 = 0) -> HostInfo {
+    HostInfo(id: id, name: name, addrs: ["192.168.1.20:7337"], state: state, sessions: sessions, waiting: 0, needsYou: needsYou)
 }
 
-func sessionRow(_ id: UInt64, name: String = "build", pinned: Bool = false, agent: AgentRow? = nil) -> SessionRow {
-    SessionRow(id: id, incarnation: 1, name: name, cwd: "/home/a", pinned: pinned, running: true, agent: agent)
+func sessionRow(_ id: UInt64, name: String = "build", cwd: String = "/home/a", pinned: Bool = false, agent: AgentRow? = nil) -> SessionRow {
+    SessionRow(id: id, incarnation: 1, name: name, cwd: cwd, pinned: pinned, running: true, agent: agent)
 }
 
 func snapshot(generation: UInt64 = 1) -> ScreenSnapshot {

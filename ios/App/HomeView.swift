@@ -31,19 +31,27 @@ struct HomeView: View {
         .listStyle(.insetGrouped)
         .listSectionSpacing(0)
         .contentMargins(.top, 0, for: .scrollContent)
-        .scrollContentBackground(.hidden)
-        .background(Palette.ground)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if !model.reordering {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(.settings, systemImage: "gearshape") { model.showSettings = true }
+                        .tint(.primary)
+                        .accessibilityIdentifier("settings")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 if model.reordering {
                     Button(role: .confirm) { model.reordering = false }
                         .accessibilityIdentifier("reorder-done")
                 } else {
                     Button(.newSession, systemImage: "plus") { model.newSession() }
-                        .tint(.white)
+                        .tint(.primary)
                 }
             }
+        }
+        .navigationDestination(isPresented: $model.showSettings) {
+            SettingsView(model: model)
         }
         .sheet(isPresented: $model.showComputers) {
             ComputersSheet(model: model)
@@ -71,7 +79,7 @@ struct HomeView: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(Palette.secondary)
                             .frame(width: 26, height: 26)
-                            .background(Palette.raised, in: Circle())
+                            .background(Palette.chip, in: Circle())
                     }
                     .frame(height: 44, alignment: .leading)
                 }
@@ -95,17 +103,8 @@ struct HomeView: View {
                         SessionRowView(row: row)
                             .opacity(host.state == .connected ? 1 : 0.4)
                     }
-                    .listRowBackground(Palette.card)
                     .contextMenu { SessionActions(model: model, ref: ref) }
-                    .tint(.white)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button { model.askStop(ref) } label: { Label(.stop, systemImage: "stop.circle") }
-                            .tint(Palette.destructive)
-                        Button { model.setPinned(ref, !row.pinned) } label: {
-                            Label(row.pinned ? .unpin : .pin, systemImage: row.pinned ? "pin.slash" : "pin")
-                        }
-                        .tint(Palette.pin)
-                    }
+                    .tint(.primary)
                 }
             } header: {
                 SectionTitle(title: title)
@@ -122,14 +121,13 @@ struct HomeView: View {
                 case .row(let id):
                     if let row = rows[id] {
                         SessionRowView(row: row)
-                            .listRowBackground(Palette.card)
                     }
                 case .pinnedTitle:
                     SectionTitle(title: .pinned)
-                        .listRowBackground(Palette.ground)
+                        .listRowBackground(Color.clear)
                 case .divider:
                     SectionTitle(title: .sessions)
-                        .listRowBackground(Palette.ground)
+                        .listRowBackground(Color.clear)
                 }
             }
             .onMove { model.move(items, from: $0, to: $1) }
@@ -143,7 +141,7 @@ struct SectionTitle: View {
     var body: some View {
         Text(title)
             .font(.system(size: 20, weight: .bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(Color.primary)
             .textCase(nil)
     }
 }
@@ -153,12 +151,12 @@ struct SessionRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AgentDotView(agent: row.agent)
+            NeedsYouDot(shown: needsYou(row.agent))
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: row.name)
                     .font(.system(size: 17))
                     .tracking(-0.4)
-                Text(verbatim: row.cwd)
+                StatusText(status: status(of: row))
                     .font(.system(size: 15))
                     .foregroundStyle(Palette.secondary)
                     .tracking(-0.2)
@@ -167,37 +165,6 @@ struct SessionRowView: View {
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
         .frame(minHeight: 44)
-    }
-}
-
-struct AgentDotView: View {
-    let agent: AgentRow?
-
-    var body: some View {
-        ZStack {
-            switch agent.flatMap(Dot.init) {
-            case .waiting: Circle().strokeBorder(Palette.waiting, lineWidth: 2)
-            case .working: Circle().fill(Palette.working)
-            case .done: Circle().fill(Palette.done)
-            case .none: Color.clear
-            }
-        }
-        .frame(width: 10, height: 10)
-    }
-}
-
-enum Dot {
-    case waiting
-    case working
-    case done
-
-    init?(_ agent: AgentRow) {
-        switch agent.state {
-        case .waiting: self = .waiting
-        case .working: self = .working
-        case .done where !agent.seen: self = .done
-        default: return nil
-        }
     }
 }
 

@@ -1,0 +1,102 @@
+import Foundation
+
+final class ScriptedCore: CoreProtocol, @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [String] = []
+    var scriptedHosts: [HostInfo] = []
+    var scriptedSessions: [String: [SessionRow]] = [:]
+    var scriptedScreen: ScreenSnapshot?
+    var scriptedExtraKeys: [ExtraKeyRow]?
+    var scriptedVoice = false
+    var spawned: Result<UInt64, CoreError> = .success(7)
+    var paired: Result<String, CoreError> = .success("h1")
+    var scrolled: ScrollPosition?
+
+    var calls: [String] {
+        lock.withLock { log }
+    }
+
+    func clear() {
+        lock.withLock { log = [] }
+    }
+
+    private func record(_ call: String) {
+        lock.withLock { log.append(call) }
+    }
+
+    func background() { record("background") }
+    func fingerprint() -> String? { nil }
+    func foreground() { record("foreground") }
+    func forget(host: String) { record("forget \(host)") }
+    func hosts() -> [HostInfo] { scriptedHosts }
+    func initLogging() {}
+    func markSeen(host: String, session: UInt64) { record("markSeen \(host) \(session)") }
+    func networkChanged() { record("networkChanged") }
+    func pair(link: String) throws -> String {
+        record("pair \(link)")
+        return try paired.get()
+    }
+    func rename(host: String, session: UInt64, name: String?) { record("rename \(host) \(session) \(name ?? "nil")") }
+    func reorder(host: String, session: UInt64, index: UInt32, pinned: Bool) {
+        record("reorder \(host) \(session) \(index) \(pinned)")
+    }
+    func sessions(host: String) -> [SessionRow] { scriptedSessions[host] ?? [] }
+    func setPinned(host: String, session: UInt64, pinned: Bool) { record("setPinned \(host) \(session) \(pinned)") }
+    func spawn(host: String, cols: UInt16, rows: UInt16) throws -> UInt64 {
+        record("spawn \(host) \(cols) \(rows)")
+        return try spawned.get()
+    }
+    func start() { record("start") }
+    func stop() { record("stop") }
+    func stopSession(host: String, session: UInt64) { record("stopSession \(host) \(session)") }
+    func dictationDiscard() { record("dictationDiscard") }
+    func dictationFeed(pcm: Data) -> Float {
+        record("dictationFeed \(pcm.count)")
+        return 0.5
+    }
+    func dictationSeconds() -> Float { 1 }
+    func dictationStart(host: String, session: UInt64) { record("dictationStart \(host) \(session)") }
+    func dictationStop() { record("dictationStop") }
+    func attach(host: String, session: UInt64, cols: UInt16, rows: UInt16) {
+        record("attach \(host) \(session) \(cols) \(rows)")
+    }
+    func detach(host: String, session: UInt64) { record("detach \(host) \(session)") }
+    func extraKey(host: String, session: UInt64, name: String, mods: UInt8) {
+        record("extraKey \(host) \(session) \(name) \(mods)")
+    }
+    func extraKeys(host: String) -> [ExtraKeyRow]? { scriptedExtraKeys }
+    func key(host: String, session: UInt64, key: String, mods: UInt8, text: String?) {
+        record("key \(host) \(session) \(key) \(mods) \(text ?? "nil")")
+    }
+    func paste(host: String, session: UInt64, text: String) { record("paste \(host) \(session) \(text)") }
+    func resize(host: String, session: UInt64, cols: UInt16, rows: UInt16) {
+        record("resize \(host) \(session) \(cols) \(rows)")
+    }
+    func screen(host: String, session: UInt64) -> ScreenSnapshot? { scriptedScreen }
+    func scroll(host: String, session: UInt64, rows: Float, col: UInt16, row: UInt16) -> ScrollPosition? {
+        record("scroll \(host) \(session) \(rows) \(col) \(row)")
+        return scrolled
+    }
+    func scrollSettle(host: String, session: UInt64) -> ScrollPosition? {
+        record("scrollSettle \(host) \(session)")
+        return scrolled
+    }
+    func text(host: String, session: UInt64, text: String) { record("text \(host) \(session) \(text)") }
+    func voiceEnabled(host: String) -> Bool { scriptedVoice }
+}
+
+func hostInfo(_ id: String, name: String = "workstation", state: HostState = .connected, sessions: UInt32 = 0, waiting: UInt32 = 0) -> HostInfo {
+    HostInfo(id: id, name: name, addrs: ["192.168.1.20:7337"], state: state, sessions: sessions, waiting: waiting)
+}
+
+func sessionRow(_ id: UInt64, name: String = "build", pinned: Bool = false, agent: AgentRow? = nil) -> SessionRow {
+    SessionRow(id: id, incarnation: 1, name: name, cwd: "/home/a", pinned: pinned, running: true, agent: agent)
+}
+
+func snapshot(generation: UInt64 = 1) -> ScreenSnapshot {
+    ScreenSnapshot(
+        generation: generation, cols: 40, rows: [], firstRow: 0,
+        position: ScrollPosition(top: 0, fraction: 0), cursor: nil, fg: 0, bg: 0,
+        scrollTotal: 20, scrollOffset: 0, scrollLen: 20, mouse: false
+    )
+}

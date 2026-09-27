@@ -2,65 +2,29 @@ import SwiftUI
 
 @main
 struct MolfApp: App {
-    @StateObject private var model = MolfModel()
+    @State private var model = Model.live()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environmentObject(model)
-                .onOpenURL { url in model.pair(from: url) }
-                .onAppear {
-                    model.core.start()
-                    // The simulator's Safari asks before handing a custom
-                    // scheme over and `simctl` cannot tap; the launch
-                    // arguments carry the same link straight in for the
-                    // automated runs (`molf-spawn`, `molf-type:<text>`).
-                    for argument in ProcessInfo.processInfo.arguments {
-                        if argument.hasPrefix("molf://"), let url = URL(string: argument) {
-                            model.pair(from: url)
-                        }
-                        if argument.hasPrefix("molf-open:") {
-                            model.autoOpen = UInt64(argument.dropFirst("molf-open:".count))
-                        }
-                    }
-                    if ProcessInfo.processInfo.arguments.contains("molf-spawn") {
-                        Task { @MainActor in
-                            for _ in 0..<20 {
-                                if let host = model.hosts.first(where: { $0.state == .connected }) {
-                                    model.spawn(on: host.id, cols: 50, rows: 30)
-                                    break
-                                }
-                                try? await Task.sleep(nanoseconds: 300_000_000)
-                            }
-                        }
-                    }
-                    if let typed = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("molf-type:") }) {
-                        Task { @MainActor in
-                            for _ in 0..<20 {
-                                if model.hosts.first(where: { $0.state == .connected }) != nil {
-                                    break
-                                }
-                                try? await Task.sleep(nanoseconds: 300_000_000)
-                            }
-                            try? await Task.sleep(nanoseconds: 2_000_000_000)
-                            let text = String(typed.dropFirst("molf-type:".count).replacing("+", with: " "))
-                            if let host = model.hosts.first, let session = model.autoOpen {
-                                model.submit(host: host.id, session: session, line: text)
-                            }
-                        }
-                    }
-                }
+            RootView(model: model)
+                .onOpenURL { model.pair(link: $0.absoluteString) }
+                .task { await launchArguments(ProcessInfo.processInfo.arguments) }
         }
-        .onChange(of: phase) { newPhase in
-            switch newPhase {
-            case .active:
-                model.core.foreground()
-            case .background:
-                model.core.background()
-            default:
-                break
-            }
+        .onChange(of: phase) { _, phase in model.phase(phase) }
+    }
+
+    private func launchArguments(_ arguments: [String]) async {
+        if let link = arguments.first(where: { $0.hasPrefix("molf://") }) {
+            await model.pair(link: link).value
         }
+        guard let open = arguments.first(where: { $0.hasPrefix("molf-open:") }),
+              let session = UInt64(open.dropFirst("molf-open:".count)),
+              let host = model.host?.id
+        else { return }
+        model.open(SessionRef(host: host, session: session))
+        guard let typed = arguments.first(where: { $0.hasPrefix("molf-type:") }) else { return }
+        try? await Task.sleep(for: .seconds(3))
+        model.submit(String(typed.dropFirst("molf-type:".count)).replacing("+", with: " "))
     }
 }

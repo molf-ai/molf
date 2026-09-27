@@ -160,7 +160,7 @@ impl Core {
         }
         let identity = self.identity();
         let config = molf_tls::client_config(&identity, link.fingerprint).map_err(|_| CoreError::Failed)?;
-        let name = format!("molf-android/{} {}", env!("CARGO_PKG_VERSION"), self.inner.device_name);
+        let name = crate::host::client_name(&self.inner.device_name);
         let (framed, hello) = connect_first(&link.addrs, config, &name).map_err(|_| CoreError::Unreachable)?;
         let client = Client::start(framed, hello, Box::new(|_| {})).map_err(|_| CoreError::Failed)?;
         let paired = client.call_blocking(

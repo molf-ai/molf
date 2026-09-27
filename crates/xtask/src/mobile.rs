@@ -10,7 +10,7 @@
 //! serial is fixed, so a second `adb` on the machine cannot be mistaken
 //! for it.
 
-mod daemon;
+pub(crate) mod daemon;
 
 use std::{
     path::{Path, PathBuf},
@@ -535,7 +535,7 @@ fn voice(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String
     Ok(())
 }
 
-fn target_dir(workspace: &Path) -> PathBuf {
+pub(crate) fn target_dir(workspace: &Path) -> PathBuf {
     match std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) {
         Some(dir) if dir.is_relative() => workspace.join(dir),
         Some(dir) => dir,

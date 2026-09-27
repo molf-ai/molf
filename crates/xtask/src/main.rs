@@ -8,6 +8,7 @@
 //! way without it: the fixture then builds the application itself. What this
 //! task adds is a test process without the person's display and buses.
 
+mod ios;
 mod mobile;
 
 use std::{
@@ -20,8 +21,11 @@ fn main() -> ExitCode {
     match args.split_first() {
         Some((task, rest)) if task == "live" => live(rest),
         Some((task, rest)) if task == "mobile-live" => mobile::run(rest),
+        Some((task, rest)) if task == "ios-live" => ios::run(rest),
         _ => {
-            eprintln!("usage: cargo xtask live [filter] [-- test args] | cargo xtask mobile-live [scenario…]");
+            eprintln!(
+                "usage: cargo xtask live [filter] [-- test args] | cargo xtask mobile-live [scenario…] | cargo xtask ios-live [scenario…]"
+            );
             ExitCode::from(2)
         }
     }

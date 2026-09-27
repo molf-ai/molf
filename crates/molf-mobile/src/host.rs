@@ -437,7 +437,7 @@ impl Worker {
 
     fn run(self) {
         let mut backoff = BACKOFF_START;
-        let name = format!("molf-android/{} {}", env!("CARGO_PKG_VERSION"), self.device_name);
+        let name = client_name(&self.device_name);
         loop {
             if self.stopping() {
                 break;
@@ -693,6 +693,10 @@ impl Worker {
         }
         self.listener.screen_changed(self.host(), session.0);
     }
+}
+
+pub fn client_name(device: &str) -> String {
+    format!("molf-{}/{} {device}", std::env::consts::OS, env!("CARGO_PKG_VERSION"))
 }
 
 /// Every address at once; the first handshake wins (MB4). Blocks up to

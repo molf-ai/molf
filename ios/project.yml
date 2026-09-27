@@ -2,12 +2,19 @@ name: molf-ios
 options:
   bundleIdPrefix: su.molf
   createIntermediateGroups: true
+  developmentLanguage: en
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "26.0"
 settings:
   base:
     SWIFT_VERSION: "5.10"
     CODE_SIGN_STYLE: Automatic
+    LIBRARY_SEARCH_PATHS: "$(SRCROOT)/build/$(PLATFORM_NAME)"
+    OTHER_LDFLAGS: "-lmolf_mobile"
+    SWIFT_INCLUDE_PATHS: "$(SRCROOT)/build/headers"
+    STRING_CATALOG_GENERATE_SYMBOLS: YES
+    LOCALIZED_STRING_SWIFTUI_SUPPORT: NO
+    SWIFT_EMIT_LOC_STRINGS: NO
 targets:
   molf-ios:
     type: application
@@ -18,17 +25,19 @@ targets:
           - "Fonts/**"
       - path: App/Fonts
         buildPhase: resources
+    preBuildScripts:
+      - name: Strings gate
+        script: '"$SRCROOT/strings-gate.sh"'
+        basedOnDependencyAnalysis: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios
-        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/build/$(PLATFORM_NAME)"
-        OTHER_LDFLAGS: "-lmolf_mobile"
-        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/build/headers"
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: molf
         UILaunchScreen: {}
+        UIUserInterfaceStyle: Dark
         NSLocalNetworkUsageDescription: molf connects to your own computer on the local network.
         NSMicrophoneUsageDescription: molf dictates into the terminal of your computer.
         UIAppFonts:
@@ -37,10 +46,44 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: su.molf.pair
             CFBundleURLSchemes: [molf]
+  molf-iosTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - "Fonts/**"
+          - "MolfApp.swift"
+          - "Info.plist"
+      - path: Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+  molf-iosUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: molf-ios
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: molf-ios
+        OTHER_LDFLAGS: ""
 schemes:
   molf-ios:
     build:
       targets:
         molf-ios: all
+        molf-iosTests: [test]
+        molf-iosUITests: [test]
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - molf-iosTests
+        - molf-iosUITests

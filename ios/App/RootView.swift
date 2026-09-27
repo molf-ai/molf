@@ -16,10 +16,10 @@ struct RootView: View {
                 }
             }
         }
-        .fullScreenCover(item: $model.sheet) { _ in
+        .fullScreenCover(isPresented: Binding(get: { model.showPair && !model.showComputers }, set: { model.showPair = $0 })) {
             PairView(model: model)
         }
-        .pairFailureAlert(model, shown: model.sheet == nil)
+        .background { Alerts(model: model) }
         .overlay(alignment: .top) {
             if let notice = model.notice {
                 NoticeCapsule(notice: notice)

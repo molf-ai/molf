@@ -114,12 +114,12 @@ struct ModelTests {
 
     @Test func aPairedHostBecomesCurrent() async {
         let model = model(hosts: [])
-        model.sheet = .pair
+        model.showPair = true
         core.scriptedHosts = [hostInfo("h1"), hostInfo("h2")]
         core.paired = .success("h2")
         await model.pair(link: "molf://pair?x").value
         #expect(model.host?.id == "h2")
-        #expect(model.sheet == nil)
+        #expect(!model.showPair)
         #expect(!model.pairing)
     }
 
@@ -131,11 +131,11 @@ struct ModelTests {
     ])
     func aFailedPairingSaysWhy(error: CoreError, failure: PairFailure) async {
         let model = model(hosts: [])
-        model.sheet = .pair
+        model.showPair = true
         core.paired = .failure(error)
         await model.pair(link: "x").value
         #expect(model.pairFailure == failure)
-        #expect(model.sheet == .pair)
+        #expect(model.showPair)
     }
 
     @Test(arguments: [
@@ -167,5 +167,17 @@ struct ModelTests {
     ])
     func theFirstAddressIsShownWithoutItsPort(addrs: [String], shown: String) {
         #expect(address(of: addrs) == shown)
+    }
+
+    @Test func aSystemAlertAtLaunchStillConnectsAndEachTripIsToldOnce() {
+        let model = model()
+        core.clear()
+        model.phase(.inactive)
+        model.phase(.active)
+        model.phase(.inactive)
+        model.phase(.background)
+        model.phase(.background)
+        model.phase(.active)
+        #expect(core.calls == ["foreground", "background", "foreground"])
     }
 }

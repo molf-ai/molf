@@ -7,7 +7,10 @@ final class LiveTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = [env["MOLF_LINK"] ?? ""]
+        app.launchArguments = (env["MOLF_LINK"] ?? "").components(separatedBy: " ")
+        if let dictation = env["MOLF_DICTATION"] {
+            app.launchEnvironment["MOLF_DICTATION"] = dictation
+        }
         app.launch()
     }
 
@@ -146,5 +149,218 @@ final class LiveTests: XCTestCase {
         stale.tap()
         appears(app.staticTexts["The text moved before it was copied. Select it again."], "the notice that the text moved")
         shot("moved")
+    }
+
+    private func menuAction(on row: String, _ action: String) {
+        app.staticTexts[row].press(forDuration: 1.0)
+        let button = app.buttons[action]
+        appears(button, "\(action) in the menu of \(row)")
+        button.tap()
+    }
+
+    private func cell(_ row: String) -> XCUIElement {
+        app.cells.containing(.staticText, identifier: row).firstMatch
+    }
+
+    private func swipeAction(on row: String, _ action: String) {
+        cell(row).swipeLeft()
+        let button = app.buttons[action]
+        appears(button, "\(action) under the swipe of \(row)")
+        button.tap()
+    }
+
+    private func gone(_ element: XCUIElement, _ what: String) {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 20), .completed, "\(what) is still there")
+    }
+
+    func testActions() {
+        let plain = env["MOLF_SESSION"] ?? ""
+        appears(app.staticTexts[plain], "the plain shell")
+        appears(app.staticTexts["fix the tests"], "the session with an agent")
+        app.staticTexts[plain].press(forDuration: 1.0)
+        appears(app.buttons["Rename"], "the menu")
+        shot("menu")
+        app.buttons["Rename"].tap()
+        let field = app.alerts.textFields.firstMatch
+        appears(field, "the name field")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + "renamed")
+        sleep(1)
+        shot("rename")
+        app.alerts.buttons["Save"].tap()
+        appears(app.staticTexts["renamed"], "the new name")
+
+        menuAction(on: "renamed", "Pin")
+        appears(app.staticTexts["Pinned"], "the pinned section")
+        menuAction(on: "renamed", "Reset Name")
+        appears(app.staticTexts[plain], "the automatic name")
+        cell(plain).swipeLeft()
+        appears(app.buttons["Unpin"], "Unpin under the swipe")
+        shot("swipe")
+        app.buttons["Unpin"].tap()
+        gone(app.staticTexts["Pinned"], "the pinned section")
+
+        menuAction(on: "fix the tests", "Stop Session")
+        appears(app.alerts.firstMatch, "the question before stopping an agent")
+        shot("stop-question")
+        app.alerts.buttons["Cancel"].tap()
+        appears(app.staticTexts["fix the tests"], "the session after Cancel")
+        swipeAction(on: "fix the tests", "Stop")
+        app.alerts.buttons["Stop"].tap()
+        gone(app.staticTexts["fix the tests"], "the stopped agent's session")
+        swipeAction(on: plain, "Stop")
+        gone(app.staticTexts[plain], "the stopped shell")
+        appears(app.staticTexts["No Sessions"], "the empty list")
+        shot("empty")
+
+        app.buttons["New Session"].tap()
+        appears(terminal, "the new session's terminal")
+        app.buttons["Session Actions"].tap()
+        appears(app.buttons["Pin"], "the session menu")
+        shot("session-menu")
+        app.buttons["Pin"].tap()
+        let row = app.navigationBars.staticTexts.firstMatch.label
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        appears(app.staticTexts["Pinned"], "the pinned section")
+        menuAction(on: row, "Unpin")
+        gone(app.staticTexts["Pinned"], "the pinned section")
+    }
+
+    func testUnreachable() {
+        appears(app.staticTexts[env["MOLF_SESSION"] ?? ""], "the session")
+        if let folder = env["MOLF_SHOTS"] {
+            FileManager.default.createFile(atPath: folder + "/connected", contents: nil)
+        }
+        appears(app.staticTexts["Unreachable · retrying"], "the computer gone from the phone")
+        shot("unreachable")
+    }
+
+    func testComputers() {
+        appears(app.staticTexts["alpha"], "the workstation's session")
+        appears(app.staticTexts["laptop is waiting for you"], "the agent waiting on the laptop")
+        shot("waiting-elsewhere")
+        app.buttons["switch-computer"].tap()
+        appears(app.staticTexts["Computers"], "the computers sheet")
+        shot("computers")
+        app.buttons.matching(identifier: "Details").element(boundBy: 1).tap()
+        appears(app.staticTexts["Address"], "the computer's details")
+        shot("detail")
+        app.buttons["Forget This Computer"].tap()
+        appears(app.alerts.firstMatch, "the question before forgetting")
+        shot("forget")
+        app.alerts.buttons["Cancel"].tap()
+        app.navigationBars["workstation"].buttons.firstMatch.tap()
+        appears(app.staticTexts["laptop"], "the list of computers again")
+        app.staticTexts["laptop"].tap()
+        appears(app.staticTexts["fix the tests"], "the laptop's session")
+        app.buttons["switch-computer"].tap()
+        app.buttons.matching(identifier: "Details").element(boundBy: 0).tap()
+        app.buttons["Forget This Computer"].tap()
+        app.alerts.buttons["Forget"].tap()
+        appears(app.staticTexts["alpha"], "the workstation, the one left")
+        gone(app.staticTexts["fix the tests"], "the forgotten laptop's session")
+        shot("forgotten")
+    }
+
+    func testReorder() {
+        appears(app.staticTexts["gamma"], "the third session")
+        menuAction(on: "beta", "Reorder")
+        appears(app.buttons["reorder-done"], "the reorder mode")
+        let handle = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder' AND label CONTAINS 'gamma'")).firstMatch
+        appears(handle, "gamma's handle")
+        let pinned = app.staticTexts["Pinned"].frame
+        let sessions = app.staticTexts["Sessions"].frame
+        let between = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: sessions.midX, dy: (pinned.midY + sessions.midY) / 2))
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.6, thenDragTo: between, withVelocity: .slow, thenHoldForDuration: 1)
+        shot("reorder")
+        app.buttons["reorder-done"].tap()
+        appears(app.buttons["New Session"], "the list out of the reorder mode")
+        shot("reordered")
+    }
+
+    private func paste(_ link: String?) {
+        UIPasteboard.general.string = link
+        app.buttons["pair-paste"].tap()
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if prompt.waitForExistence(timeout: 5) {
+            prompt.buttons.element(boundBy: prompt.buttons.count - 1).tap()
+        }
+    }
+
+    func testPair() {
+        appears(app.staticTexts["Connect Your Computer"], "the first launch")
+        shot("welcome")
+        app.buttons["Scan Code"].tap()
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if prompt.waitForExistence(timeout: 10) {
+            prompt.buttons.element(boundBy: 0).tap()
+        }
+        appears(app.staticTexts["Camera Access Is Off"], "the camera-off screen")
+        shot("camera-off")
+        paste(env["MOLF_NOT_A_LINK"])
+        appears(app.alerts["Not a Pairing Link"], "Not a Pairing Link")
+        shot("not-a-link")
+        app.alerts.buttons.firstMatch.tap()
+        gone(app.alerts.firstMatch, "the not-a-link alert")
+        for (link, title, name) in [
+            (env["MOLF_REFUSED"], "Code Not Accepted", "refused"),
+            (env["MOLF_UNREACHABLE"], "Can’t Reach the Computer", "unreachable"),
+        ] {
+            app.open(URL(string: link ?? "")!)
+            appears(app.alerts[title], title)
+            shot(name)
+            app.alerts.buttons.firstMatch.tap()
+            gone(app.alerts.firstMatch, "the \(name) alert")
+        }
+        app.open(URL(string: env["MOLF_VALID"] ?? "")!)
+        appears(app.staticTexts[env["MOLF_SESSION"] ?? ""], "the paired computer's session")
+        shot("paired")
+    }
+
+    func testVoice() {
+        let row = app.staticTexts[env["MOLF_SESSION"] ?? "work"]
+        appears(row, "the session")
+        row.tap()
+        let mic = app.buttons["mic"]
+        appears(mic, "the microphone key")
+        mic.tap()
+        appears(app.buttons["discard"], "the recording row")
+        sleep(1)
+        app.buttons["discard"].tap()
+        gone(app.buttons["discard"], "the recording row after the cross")
+        mic.tap()
+        appears(app.buttons["discard"], "the recording row")
+        sleep(3)
+        shot("recording")
+        mic.tap()
+        if env["MOLF_SPEECH"] == "1" {
+            screenShows("canoe", 60)
+            shot("typed")
+        } else {
+            appears(app.staticTexts["Dictation needs an API key on the computer: voice.gemini.api_key in daemon.json."], "the notice without a key")
+            shot("no-key")
+        }
+    }
+
+    func testNotification() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let prompt = springboard.alerts.firstMatch
+        if prompt.waitForExistence(timeout: 15) {
+            prompt.buttons.element(boundBy: prompt.buttons.count - 1).tap()
+        }
+        appears(app.staticTexts["fix the tests"], "the agent's session")
+        app.staticTexts["work"].tap()
+        appears(terminal, "the other session")
+        if let folder = env["MOLF_SHOTS"] {
+            FileManager.default.createFile(atPath: folder + "/ready", contents: nil)
+        }
+        let banner = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'fix the tests'")).firstMatch
+        appears(banner, "the banner of the waiting agent")
+        shot("banner")
+        banner.tap()
+        appears(app.navigationBars.staticTexts["fix the tests"], "the agent's session opened from the banner")
+        shot("opened")
     }
 }

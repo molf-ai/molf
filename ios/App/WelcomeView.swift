@@ -25,7 +25,7 @@ struct WelcomeView: View {
             .padding(.top, 103)
             Spacer()
             VStack(spacing: 6) {
-                Button { model.sheet = .pair } label: {
+                Button { model.showPair = true } label: {
                     Text(.scanCode)
                         .font(.system(size: 17, weight: .semibold))
                         .frame(maxWidth: .infinity, minHeight: 52)

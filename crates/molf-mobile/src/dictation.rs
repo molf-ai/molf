@@ -1,6 +1,8 @@
 //! Dictation from the phone (MB12): Kotlin records, the core gathers the
 //! PCM, and the daemon of the session's host turns it into text.
 
+use std::sync::atomic::Ordering;
+
 use molf_proto::{Call, CallResult, InputEvent, SessionId};
 
 use crate::api::Core;
@@ -43,6 +45,7 @@ impl Core {
     /// Thrown away: nothing is sent.
     pub fn dictation_discard(&self) {
         *self.inner.dictation.lock().unwrap() = None;
+        self.inner.discards.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Stop and send: the WAV goes to the daemon of the session's host,
@@ -51,6 +54,7 @@ impl Core {
     /// shows its spinner meanwhile.
     pub fn dictation_stop(&self) {
         let Some(Dictation { host, session, pcm }) = self.inner.dictation.lock().unwrap().take() else { return };
+        let discards = self.inner.discards.load(Ordering::Acquire);
         let listener = self.inner.listener.clone();
         let done = |text: String, delivered: bool, notice: &str| {
             listener.dictation_done(host.clone(), session, text, delivered, notice.to_string());
@@ -59,7 +63,11 @@ impl Core {
         let Some(client) = self.with_link_value(&host, crate::host::HostLink::client).flatten() else {
             return done(String::new(), false, "voice_failed");
         };
-        match client.call_blocking(Call::Transcribe { audio }, TRANSCRIBE_WAIT) {
+        let answer = client.call_blocking(Call::Transcribe { audio }, TRANSCRIBE_WAIT);
+        if self.inner.discards.load(Ordering::Acquire) != discards {
+            return;
+        }
+        match answer {
             CallResult::Text { text } if text.trim().is_empty() => done(String::new(), false, "voice_nothing_heard"),
             CallResult::Text { text } => {
                 // Into the session the recording began in (V2); gone

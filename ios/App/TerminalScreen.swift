@@ -8,7 +8,7 @@ struct TerminalScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalRepresentable(model: model, screen: model.screen, red: false)
+            TerminalRepresentable(model: model, screen: model.screen, red: model.dictation?.ref == ref)
                 .padding(EdgeInsets(top: 12, leading: 8, bottom: 8, trailing: 8))
             KeyPanel(model: model, host: ref.host)
                 .padding(.horizontal, 8)
@@ -19,6 +19,14 @@ struct TerminalScreen: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 TerminalTitle(row: model.row(ref))
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    SessionActions(model: model, ref: ref)
+                } label: {
+                    Label(.sessionActions, systemImage: "ellipsis")
+                }
+                .tint(.white)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
@@ -69,7 +77,9 @@ struct KeyPanel: View {
     var body: some View {
         let rows = model.keys(for: host)
         VStack(spacing: 8) {
-            if model.textLine {
+            if let dictation = model.dictation {
+                DictationRow(dictation: dictation) { model.discardDictation() }
+            } else if model.textLine {
                 textLine
             }
             Grid(horizontalSpacing: 6, verticalSpacing: 6) {
@@ -84,7 +94,11 @@ struct KeyPanel: View {
                             }
                         }
                         if index == 0 {
-                            Color.clear.frame(height: 42)
+                            if model.voice[host] == true {
+                                micKey
+                            } else {
+                                Color.clear.frame(height: 42)
+                            }
                         } else {
                             textLineToggle
                         }
@@ -107,6 +121,24 @@ struct KeyPanel: View {
         case .shift: model.sticky & 1 != 0
         default: false
         }
+    }
+
+    private var micKey: some View {
+        let recording = model.dictation.map { !$0.transcribing } ?? false
+        return Button { model.toggleDictation() } label: {
+            Group {
+                if recording {
+                    RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 14, height: 14)
+                } else {
+                    Image(systemName: "mic").font(.system(size: 18))
+                }
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
+            .background(recording ? Palette.destructive : Palette.key, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .accessibilityLabel(Text(recording ? .dictateStop : .dictate))
+        .accessibilityIdentifier("mic")
     }
 
     private var textLineToggle: some View {
@@ -226,5 +258,48 @@ func keyName(_ name: String) -> LocalizedStringResource? {
     case "shift": .keyShift
     case "-": .keyDash
     default: nil
+    }
+}
+
+struct DictationRow: View {
+    let dictation: Dictation
+    let discard: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: discard) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Palette.raised, in: Circle())
+            }
+            .accessibilityLabel(Text(.discardRecording))
+            .accessibilityIdentifier("discard")
+            HStack(spacing: 10) {
+                if dictation.transcribing {
+                    ProgressView().controlSize(.small)
+                    Text(.transcribing)
+                        .foregroundStyle(Palette.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Circle().fill(Color(rgb: 0xFF453A)).frame(width: 8, height: 8)
+                    HStack(spacing: 3) {
+                        ForEach(Array(dictation.levels.enumerated()), id: \.offset) { _, level in
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(Palette.danger)
+                                .frame(width: 3, height: 3 + 19 * CGFloat(min(max(level, 0), 1)))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Text(Duration.seconds(Double(dictation.seconds)).formatted(.time(pattern: .minuteSecond)))
+                    .monospacedDigit()
+            }
+            .font(.system(size: 15))
+            .padding(.horizontal, 16)
+            .frame(height: 40)
+            .background(Palette.raised, in: Capsule())
+        }
     }
 }

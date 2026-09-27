@@ -54,12 +54,14 @@ impl Daemon {
             return Err("molf did not build".into());
         }
         let binary = super::target_dir(workspace).join("debug").join("molf");
-        let root = out.join(format!("daemon-{}", std::process::id()));
+        static STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let which = STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = out.join(format!("daemon-{}-{which}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         // The runtime directory under /tmp whatever `target` is: a unix
         // socket path is capped near 108 bytes, and a workspace under a deep
         // home does not fit.
-        let runtime = PathBuf::from(format!("/tmp/molf-mobile-{}", std::process::id()));
+        let runtime = PathBuf::from(format!("/tmp/molf-mobile-{}-{which}", std::process::id()));
         let _ = std::fs::remove_dir_all(&runtime);
         let dirs = Dirs::new(root.join("config"), root.join("state"), runtime);
         let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -248,9 +250,18 @@ impl Desk {
     }
 
     pub fn spawn(&self, folder: &Path, name: Option<&str>) -> Result<SessionInfo, String> {
+        self.spawn_program(folder, name, None)
+    }
+
+    pub fn spawn_program(
+        &self,
+        folder: &Path,
+        name: Option<&str>,
+        program: Option<&str>,
+    ) -> Result<SessionInfo, String> {
         let spawn = Spawn {
             cwd: WirePath::new(folder),
-            program: None,
+            program: program.map(str::to_string),
             args: Vec::new(),
             cols: 80,
             rows: 24,

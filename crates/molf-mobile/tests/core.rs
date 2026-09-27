@@ -107,6 +107,8 @@ struct Noted {
     notices: Mutex<Vec<String>>,
     attention: Mutex<Vec<(u64, String, Option<molf_mobile::AgentDot>)>>,
     dictations: Mutex<Vec<(u64, String, bool, String)>>,
+    discarded: std::sync::atomic::AtomicBool,
+    late: std::sync::atomic::AtomicBool,
 }
 
 impl Listener for Noted {
@@ -132,6 +134,9 @@ impl Listener for Noted {
         self.attention.lock().unwrap().push((session, String::new(), None));
     }
     fn dictation_done(&self, _host: String, session: u64, text: String, delivered: bool, failure: String) {
+        if self.discarded.load(std::sync::atomic::Ordering::SeqCst) {
+            self.late.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         self.dictations.lock().unwrap().push((session, text, delivered, failure));
     }
 }
@@ -765,6 +770,46 @@ impl Listener for Echo {
     fn attention(&self, _host: String, _session: u64, _name: String, _state: molf_mobile::AgentDot) {}
     fn attention_gone(&self, _host: String, _session: u64) {}
     fn dictation_done(&self, _host: String, _session: u64, _text: String, _delivered: bool, _failure: String) {}
+}
+
+#[test]
+fn a_dictation_thrown_away_while_the_service_listens_says_nothing() {
+    if std::env::var_os(molf_voice::gemini::API_KEY_VARIABLE).is_some() {
+        eprintln!("skipped: GEMINI_API_KEY is set");
+        return;
+    }
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let session = spawn(&desk, daemon.dirs.state.parent().unwrap(), "dictate");
+    let port = daemon.hub.remote_addrs()[0].port();
+    daemon_json_with(&daemon.dirs.config, port, r#", "voice": { "enabled": true }"#);
+    assert!(until(|| core.voice_enabled(host.clone())));
+
+    core.dictation_start(host.clone(), session.id.0);
+    core.dictation_feed(vec![0; molf_voice::MAX_AUDIO_BYTES - 44]);
+    let stopping = {
+        let core = core.clone();
+        std::thread::spawn(move || core.dictation_stop())
+    };
+    std::thread::sleep(Duration::from_millis(5));
+    core.dictation_discard();
+    noted.discarded.store(true, std::sync::atomic::Ordering::SeqCst);
+    stopping.join().unwrap();
+    assert!(!noted.late.load(std::sync::atomic::Ordering::SeqCst), "the service's answer came through a discard");
+
+    noted.discarded.store(false, std::sync::atomic::Ordering::SeqCst);
+    let before = noted.dictations.lock().unwrap().len();
+    core.dictation_start(host.clone(), session.id.0);
+    core.dictation_feed(vec![0; 3200]);
+    core.dictation_stop();
+    assert_eq!(
+        noted.dictations.lock().unwrap().len(),
+        before + 1,
+        "a discard long past still let the next one through"
+    );
 }
 
 #[test]

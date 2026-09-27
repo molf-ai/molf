@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Network
 import Observation
@@ -9,10 +10,29 @@ struct SessionRef: Hashable {
     let session: UInt64
 }
 
-enum Sheet: String, Identifiable {
-    case pair
+struct Dictation: Equatable {
+    let ref: SessionRef
+    var levels = [Float](repeating: 0, count: 26)
+    var seconds: Float = 0
+    var transcribing = false
+}
 
-    var id: String { rawValue }
+enum Item: Hashable {
+    case row(UInt64)
+    case pinnedTitle
+    case divider
+}
+
+func reorderItems(_ rows: [SessionRow]) -> [Item] {
+    [.pinnedTitle] + rows.filter(\.pinned).map { .row($0.id) } + [.divider] + rows.filter { !$0.pinned }.map { .row($0.id) }
+}
+
+func dropped(_ items: [Item], from source: IndexSet, to destination: Int) -> (session: UInt64, index: UInt32, pinned: Bool)? {
+    guard let from = source.first, case .row(let id) = items[from] else { return nil }
+    var moved = items
+    moved.move(fromOffsets: source, toOffset: destination)
+    guard moved != items, let at = moved.firstIndex(of: .row(id)), let divider = moved.firstIndex(of: .divider) else { return nil }
+    return (id, UInt32(moved[..<at].count { if case .row = $0 { true } else { false } }), at < divider)
 }
 
 enum PairFailure: Error, Equatable {
@@ -49,9 +69,16 @@ final class CoreBridge: Listener, @unchecked Sendable {
     func screenChanged(host: String, session: UInt64) { hop { $0.screenChanged(host: host, session: session) } }
     func settingsChanged(host: String) { hop { $0.settingsChanged(host: host) } }
     func notice(host: String, code: String) { hop { $0.notice = Notice(code: code) } }
-    func attention(host: String, session: UInt64, name: String, state: AgentDot) {}
-    func attentionGone(host: String, session: UInt64) {}
-    func dictationDone(host: String, session: UInt64, text: String, delivered: Bool, notice: String) {}
+    func attention(host: String, session: UInt64, name: String, state: AgentDot) {
+        hop { $0.attention(SessionRef(host: host, session: session), name: name, state: state) }
+    }
+
+    func attentionGone(host: String, session: UInt64) {
+        hop { $0.notifier?.retract(SessionRef(host: host, session: session)) }
+    }
+    func dictationDone(host: String, session: UInt64, text: String, delivered: Bool, notice: String) {
+        hop { $0.dictationDone(text: text, delivered: delivered, notice: notice) }
+    }
 }
 
 @Observable @MainActor
@@ -61,6 +88,12 @@ final class Model {
     @ObservationIgnored var keep: (String) -> Void = { UIPasteboard.general.string = $0 }
     @ObservationIgnored private var cells: (cols: UInt16, rows: UInt16) = (40, 20)
     @ObservationIgnored private var network: NetworkWatch?
+    @ObservationIgnored var record: Record = microphone
+    @ObservationIgnored var mayRecord: () async -> Bool = { await AVAudioApplication.requestRecordPermission() }
+    @ObservationIgnored private var stopRecording: (() -> Void)?
+    @ObservationIgnored var notifier: (any Notifying)?
+    @ObservationIgnored private var asked = false
+    @ObservationIgnored private var inFront: Bool?
 
     var hosts: [HostInfo] = []
     var sessions: [String: [SessionRow]] = [:]
@@ -79,8 +112,13 @@ final class Model {
     var voice: [String: Bool] = [:]
     var sticky: UInt8 = 0
     var textLine = false
+    var dictation: Dictation?
+    var renaming: SessionRef?
+    var stopping: SessionRef?
     var notice: Notice?
-    var sheet: Sheet?
+    var showComputers = false
+    var showPair = false
+    var reordering = false
     var pairing = false
     var pairFailure: PairFailure?
 
@@ -101,6 +139,14 @@ final class Model {
         let model = Model(core: core)
         bridge.model = model
         model.network = NetworkWatch { core.networkChanged() }
+        model.notifier = Notifier(model: model)
+        model.askForNotifications()
+        #if DEBUG
+        if let fixture = ProcessInfo.processInfo.environment["MOLF_DICTATION"] {
+            model.record = recording(URL(fileURLWithPath: fixture))
+            model.mayRecord = { true }
+        }
+        #endif
         return model
     }
 
@@ -120,19 +166,35 @@ final class Model {
         sessions[ref.host]?.first { $0.id == ref.session }
     }
 
+    private func refreshHosts() {
+        let now = core.hosts()
+        if now != hosts {
+            hosts = now
+        }
+    }
+
+    private func store(_ list: [SessionRow], for host: String) {
+        if sessions[host] != list {
+            sessions[host] = list
+        }
+    }
+
     func hostsChanged() {
-        hosts = core.hosts()
+        refreshHosts()
+        askForNotifications()
         let known = Set(hosts.map(\.id))
-        sessions = sessions.filter { known.contains($0.key) }
+        if sessions.keys.contains(where: { !known.contains($0) }) {
+            sessions = sessions.filter { known.contains($0.key) }
+        }
         if let host, sessions[host.id] == nil {
-            sessions[host.id] = core.sessions(host: host.id)
+            store(core.sessions(host: host.id), for: host.id)
         }
     }
 
     func sessionsChanged(host: String) {
         let list = core.sessions(host: host)
-        sessions[host] = list
-        hosts = core.hosts()
+        store(list, for: host)
+        refreshHosts()
         if let front, front.host == host, !list.contains(where: { $0.id == front.session }) {
             path = []
         }
@@ -152,7 +214,7 @@ final class Model {
 
     func select(_ host: String) {
         currentID = host
-        sessions[host] = core.sessions(host: host)
+        store(core.sessions(host: host), for: host)
     }
 
     func open(_ ref: SessionRef) {
@@ -181,6 +243,132 @@ final class Model {
         } else {
             core.resize(host: ref.host, session: ref.session, cols: cols, rows: rows)
         }
+    }
+
+    func rename(_ ref: SessionRef, to name: String?) {
+        renaming = nil
+        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        core.rename(host: ref.host, session: ref.session, name: name?.isEmpty == false ? name : nil)
+    }
+
+    func setPinned(_ ref: SessionRef, _ pinned: Bool) {
+        core.setPinned(host: ref.host, session: ref.session, pinned: pinned)
+    }
+
+    func askStop(_ ref: SessionRef) {
+        if row(ref)?.agent != nil {
+            stopping = ref
+        } else {
+            stop(ref)
+        }
+    }
+
+    func stop(_ ref: SessionRef) {
+        stopping = nil
+        if front == ref {
+            path = []
+        }
+        core.stopSession(host: ref.host, session: ref.session)
+    }
+
+    func startReordering() {
+        path = []
+        reordering = true
+    }
+
+    func move(_ items: [Item], from source: IndexSet, to destination: Int) {
+        guard let host = host?.id else { return }
+        guard let (session, index, pinned) = dropped(items, from: source, to: destination) else {
+            sessions[host] = sessions[host]
+            return
+        }
+        var moved = items
+        moved.move(fromOffsets: source, toOffset: destination)
+        let divider = moved.firstIndex(of: .divider) ?? moved.count
+        let byId = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        sessions[host] = moved.enumerated().compactMap { offset, item in
+            guard case .row(let id) = item, var row = byId[id] else { return nil }
+            row.pinned = offset < divider
+            return row
+        }
+        core.reorder(host: host, session: session, index: index, pinned: pinned)
+    }
+
+    @discardableResult
+    func forget(_ host: String) -> Task<Void, Never> {
+        showComputers = false
+        let core = core
+        return Task.detached {
+            core.forget(host: host)
+        }
+    }
+
+    @discardableResult
+    func toggleDictation() -> Task<Void, Never> {
+        guard let dictation else { return Task { await startDictation() } }
+        if !dictation.transcribing {
+            return stopDictation()
+        }
+        return Task {}
+    }
+
+    func startDictation() async {
+        guard let ref = front, voice[ref.host] == true, dictation == nil, await mayRecord(), dictation == nil else { return }
+        core.dictationStart(host: ref.host, session: ref.session)
+        dictation = Dictation(ref: ref)
+        let core = core
+        stopRecording = record { [weak self] chunk in
+            let level = core.dictationFeed(pcm: chunk)
+            let seconds = core.dictationSeconds()
+            Task { @MainActor in self?.heard(level: level, seconds: seconds) }
+        }
+        if stopRecording == nil {
+            core.dictationDiscard()
+            dictation = nil
+            notice = .speechFailed
+        }
+    }
+
+    private func heard(level: Float, seconds: Float) {
+        guard var current = dictation, !current.transcribing else { return }
+        current.levels = Array(current.levels.dropFirst()) + [level]
+        current.seconds = seconds
+        dictation = current
+    }
+
+    @discardableResult
+    func stopDictation() -> Task<Void, Never> {
+        stopRecording?()
+        stopRecording = nil
+        dictation?.transcribing = true
+        let core = core
+        return Task.detached { core.dictationStop() }
+    }
+
+    func discardDictation() {
+        stopRecording?()
+        stopRecording = nil
+        core.dictationDiscard()
+        dictation = nil
+    }
+
+    func dictationDone(text: String, delivered: Bool, notice code: String) {
+        if !delivered, !text.isEmpty {
+            keep(text)
+        }
+        dictation = nil
+        notice = Notice(code: code)
+    }
+
+    func askForNotifications() {
+        guard !asked, !hosts.isEmpty, let notifier else { return }
+        asked = true
+        notifier.ask()
+    }
+
+    func attention(_ ref: SessionRef, name: String, state: AgentDot) {
+        let computer = hosts.first { $0.id == ref.host }.map(hostTitle) ?? ""
+        notifier?.show(ref, name: name, waiting: state == .waiting, computer: computer)
     }
 
     func keys(for host: String) -> [ExtraKeyRow] {
@@ -286,9 +474,10 @@ final class Model {
                 self.pairing = false
                 switch paired {
                 case .success(let host):
-                    self.hosts = core.hosts()
+                    self.refreshHosts()
                     self.select(host)
-                    self.sheet = nil
+                    self.showPair = false
+                    self.showComputers = false
                 case .failure(let error):
                     self.pairFailure = PairFailure(error)
                 }
@@ -297,10 +486,13 @@ final class Model {
     }
 
     func phase(_ phase: ScenePhase) {
-        switch phase {
-        case .active: core.foreground()
-        case .background: core.background()
-        default: break
+        let front = phase != .background
+        guard front != inFront else { return }
+        inFront = front
+        if front {
+            core.foreground()
+        } else {
+            core.background()
         }
     }
 }

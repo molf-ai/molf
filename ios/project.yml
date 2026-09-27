@@ -40,6 +40,7 @@ targets:
         UIUserInterfaceStyle: Dark
         NSLocalNetworkUsageDescription: molf connects to your own computer on the local network.
         NSMicrophoneUsageDescription: molf dictates into the terminal of your computer.
+        NSCameraUsageDescription: molf scans the pairing code your computer shows.
         UIAppFonts:
           - LilexNerdFontMono-Regular.ttf
           - LilexNerdFontMono-Bold.ttf

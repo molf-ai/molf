@@ -1,16 +1,32 @@
 import SwiftUI
 
 struct HomeView: View {
-    let model: Model
+    @Bindable var model: Model
 
     var body: some View {
-        List {
-            header
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 6, trailing: 4))
-                .listRowSeparator(.hidden)
-            section(.pinned, model.rows.filter(\.pinned))
-            section(.sessions, model.rows.filter { !$0.pinned })
+        Group {
+            if model.reordering {
+                List {
+                    headerRow
+                    reorderSection
+                }
+                .environment(\.editMode, .constant(.active))
+            } else {
+                List {
+                    headerRow
+                    section(.pinned, model.rows.filter(\.pinned))
+                    section(.sessions, model.rows.filter { !$0.pinned })
+                }
+            }
+        }
+        .overlay {
+            if model.rows.isEmpty, let host = model.host {
+                ContentUnavailableView {
+                    Text(.noSessions)
+                } description: {
+                    Text(host.state == .offline ? .unreachableEmpty(computer: hostTitle(host)) : .noSessionsHere)
+                }
+            }
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(0)
@@ -20,22 +36,52 @@ struct HomeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(.newSession, systemImage: "plus") { model.newSession() }
-                    .tint(.white)
+                if model.reordering {
+                    Button(role: .confirm) { model.reordering = false }
+                        .accessibilityIdentifier("reorder-done")
+                } else {
+                    Button(.newSession, systemImage: "plus") { model.newSession() }
+                        .tint(.white)
+                }
             }
+        }
+        .sheet(isPresented: $model.showComputers) {
+            ComputersSheet(model: model)
         }
     }
 
+    private var headerRow: some View {
+        header
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 6, trailing: 4))
+            .listRowSeparator(.hidden)
+    }
+
+    @ViewBuilder
     private var header: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: model.host.map(hostTitle) ?? "")
-                .font(.system(size: 34, weight: .bold))
-                .tracking(0.37)
-                .frame(height: 44, alignment: .leading)
-            Text(verbatim: model.host.flatMap { address(of: $0.addrs) } ?? "")
-                .font(.system(size: 15))
-                .foregroundStyle(Palette.secondary)
-                .frame(height: 20)
+        if let host = model.host {
+            VStack(alignment: .leading, spacing: 0) {
+                Button { model.showComputers = true } label: {
+                    HStack(spacing: 8) {
+                        Text(verbatim: hostTitle(host))
+                            .font(.system(size: 34, weight: .bold))
+                            .tracking(0.37)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Palette.secondary)
+                            .frame(width: 26, height: 26)
+                            .background(Palette.raised, in: Circle())
+                    }
+                    .frame(height: 44, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("switch-computer")
+                .accessibilityHint(Text(.switchComputer))
+                SubtitleView(subtitle: subtitle(of: host, among: model.hosts))
+                    .font(.system(size: 15))
+                    .frame(height: 20)
+            }
         }
     }
 
@@ -44,18 +90,61 @@ struct HomeView: View {
         if !rows.isEmpty, let host = model.host {
             Section {
                 ForEach(rows, id: \.id) { row in
-                    NavigationLink(value: SessionRef(host: host.id, session: row.id)) {
+                    let ref = SessionRef(host: host.id, session: row.id)
+                    NavigationLink(value: ref) {
                         SessionRowView(row: row)
+                            .opacity(host.state == .connected ? 1 : 0.4)
                     }
                     .listRowBackground(Palette.card)
+                    .contextMenu { SessionActions(model: model, ref: ref) }
+                    .tint(.white)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button { model.askStop(ref) } label: { Label(.stop, systemImage: "stop.circle") }
+                            .tint(Palette.destructive)
+                        Button { model.setPinned(ref, !row.pinned) } label: {
+                            Label(row.pinned ? .unpin : .pin, systemImage: row.pinned ? "pin.slash" : "pin")
+                        }
+                        .tint(Palette.pin)
+                    }
                 }
             } header: {
-                Text(title)
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(.white)
-                    .textCase(nil)
+                SectionTitle(title: title)
             }
         }
+    }
+
+    private var reorderSection: some View {
+        let items = reorderItems(model.rows)
+        let rows = Dictionary(uniqueKeysWithValues: model.rows.map { ($0.id, $0) })
+        return Section {
+            ForEach(items, id: \.self) { item in
+                switch item {
+                case .row(let id):
+                    if let row = rows[id] {
+                        SessionRowView(row: row)
+                            .listRowBackground(Palette.card)
+                    }
+                case .pinnedTitle:
+                    SectionTitle(title: .pinned)
+                        .listRowBackground(Palette.ground)
+                case .divider:
+                    SectionTitle(title: .sessions)
+                        .listRowBackground(Palette.ground)
+                }
+            }
+            .onMove { model.move(items, from: $0, to: $1) }
+        }
+    }
+}
+
+struct SectionTitle: View {
+    let title: LocalizedStringResource
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 20, weight: .bold))
+            .foregroundStyle(.white)
+            .textCase(nil)
     }
 }
 

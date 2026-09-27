@@ -1,16 +1,28 @@
+import AVFoundation
 import SwiftUI
+import UIKit
 
 struct PairView: View {
     let model: Model
+    @Environment(\.scenePhase) private var phase
+    @State private var camera = AVCaptureDevice.authorizationStatus(for: .video)
 
     var body: some View {
         NavigationStack {
             ZStack {
                 Palette.ground.ignoresSafeArea()
-                Viewfinder()
-                    .stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .frame(width: 240, height: 240)
-                    .offset(y: -60)
+                if camera == .authorized {
+                    Scanner(enabled: !model.pairing && model.pairFailure == nil) { model.pair(link: $0) }
+                        .ignoresSafeArea()
+                }
+                if camera == .denied || camera == .restricted {
+                    cameraOff
+                } else {
+                    Viewfinder()
+                        .stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .frame(width: 240, height: 240)
+                        .offset(y: -60)
+                }
                 VStack {
                     Spacer()
                     card
@@ -20,11 +32,53 @@ struct PairView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(role: .close) { model.sheet = nil }
+                    Button(role: .close) { model.showPair = false }
+                        .tint(.white)
                 }
             }
         }
         .pairFailureAlert(model, shown: true)
+        .task {
+            if camera == .notDetermined {
+                camera = await AVCaptureDevice.requestAccess(for: .video) ? .authorized : .denied
+            }
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .active {
+                camera = AVCaptureDevice.authorizationStatus(for: .video)
+            }
+        }
+    }
+
+    private var cameraOff: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "video.slash")
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(Palette.secondary)
+            Text(.cameraOffTitle)
+                .font(.system(size: 20, weight: .semibold))
+                .padding(.top, 8)
+            Text(.cameraOffMessage)
+                .font(.system(size: 15))
+                .foregroundStyle(Palette.secondary)
+            Button {
+                if let settings = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(settings)
+                }
+            } label: {
+                Text(.openSettings)
+                    .font(.system(size: 17, weight: .semibold))
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .tint(Palette.action)
+            .padding(.top, 12)
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 40)
+        .offset(y: -80)
     }
 
     private var card: some View {
@@ -52,6 +106,7 @@ struct PairView: View {
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
             .tint(.white)
+            .accessibilityIdentifier("pair-paste")
             .padding(.top, 14)
             .disabled(model.pairing)
         }

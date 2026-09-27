@@ -63,6 +63,7 @@ pub(crate) struct Inner {
     active: Arc<std::sync::atomic::AtomicBool>,
     /// The recording under way: its target, and the PCM so far (MB12).
     pub(crate) dictation: Mutex<Option<crate::dictation::Dictation>>,
+    pub(crate) discards: std::sync::atomic::AtomicU64,
     /// Counts the trips to the background, so a return cancels the
     /// closing that the last trip scheduled.
     background_trips: Mutex<u64>,
@@ -79,6 +80,11 @@ pub struct Core {
 impl Core {
     #[uniffi::constructor]
     pub fn new(storage: Arc<dyn Storage>, listener: Arc<dyn Listener>, device_name: String) -> Arc<Self> {
+        // Rust ignores SIGPIPE only in binaries; in an app, a write to a socket the daemon closed kills the process.
+        #[cfg(target_vendor = "apple")]
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        }
         let stored = Stored::load(storage.as_ref());
         Arc::new(Self {
             inner: Arc::new(Inner {
@@ -89,6 +95,7 @@ impl Core {
                 links: Mutex::new(HashMap::new()),
                 active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 dictation: Mutex::new(None),
+                discards: std::sync::atomic::AtomicU64::new(0),
                 background_trips: Mutex::new(0),
             }),
         })

@@ -358,8 +358,13 @@ impl Term {
     pub fn encode_mouse(&mut self, event: &MouseEvent) -> Vec<u8> {
         let encoders = &self.encoders;
         let (cols, rows) = self.size();
-        let cell_width = (event.cell_width.max(1.0)) as u32;
-        let cell_height = (event.cell_height.max(1.0)) as u32;
+        // The encoder takes whole-pixel cells, as Ghostty's own grid has, but
+        // the window's cell is the font's advance, 7.8 px for Lilex at 13.
+        // Truncated, the error adds up along the row — three columns by the
+        // 27th — so the position is rescaled into a grid of whole cells
+        // instead: the cell under the pointer stays the one it is drawn on.
+        let (x, cell_width) = whole_cells(event.x, event.cell_width);
+        let (y, cell_height) = whole_cells(event.y, event.cell_height);
         let size = MouseEncoderSize {
             size: std::mem::size_of::<MouseEncoderSize>(),
             screen_width: cols as u32 * cell_width,
@@ -391,7 +396,7 @@ impl Term {
         let pressed = button.is_some() && event.action != MouseAction::Release;
 
         // Pixel reporting is the one format where a move inside a cell is news.
-        let cell = ((event.x.max(0.0) as u32) / cell_width, (event.y.max(0.0) as u32) / cell_height);
+        let cell = ((x.max(0.0) as u32) / cell_width, (y.max(0.0) as u32) / cell_height);
         if event.action == MouseAction::Motion
             && self.encoders.last_cell == Some(cell)
             && !self.mode(MODE_SGR_PIXELS_MOUSE)
@@ -417,7 +422,7 @@ impl Term {
                 None => ghostty_mouse_event_clear_button(encoders.mouse_event),
             }
             ghostty_mouse_event_set_mods(encoders.mouse_event, (event.mods & 0x0f) as u16);
-            ghostty_mouse_event_set_position(encoders.mouse_event, MousePosition { x: event.x, y: event.y });
+            ghostty_mouse_event_set_position(encoders.mouse_event, MousePosition { x, y });
             encode_with(|buf, cap, len| {
                 ghostty_mouse_encoder_encode(encoders.mouse, encoders.mouse_event, buf, cap, len)
             })
@@ -578,6 +583,15 @@ fn resolve(event: &KeyEvent) -> Resolved {
     let consumed = if mods & shift != 0 && text.chars().ne(std::iter::once(unshifted)) { shift } else { 0 };
 
     Resolved { key, unshifted: unshifted as u32, mods, consumed, text: Some(text) }
+}
+
+/// A pixel coordinate and a fractional cell size, restated in a grid whose
+/// cell is the nearest whole pixel: the column is the same, and a pixel report
+/// is off by less than a pixel per cell.
+fn whole_cells(at: f32, cell: f32) -> (f32, u32) {
+    let cell = cell.max(1.0);
+    let whole = cell.round();
+    (at * whole / cell, whole as u32)
 }
 
 fn single_lowercase(c: char) -> Option<char> {

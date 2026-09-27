@@ -33,12 +33,20 @@ struct MolfApp: App {
                                 }
                                 try? await Task.sleep(nanoseconds: 300_000_000)
                             }
-                            if let typed = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("molf-type:") }) {
-                                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                                let text = typed.dropFirst("molf-type:".count).replacing("+", with: " ")
-                                if let host = model.hosts.first, let session = model.autoOpen {
-                                    model.core.text(host: host.id, session: session, text: text + "\n")
+                        }
+                    }
+                    if let typed = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("molf-type:") }) {
+                        Task { @MainActor in
+                            for _ in 0..<20 {
+                                if model.hosts.first(where: { $0.state == .connected }) != nil {
+                                    break
                                 }
+                                try? await Task.sleep(nanoseconds: 300_000_000)
+                            }
+                            try? await Task.sleep(nanoseconds: 2_000_000_000)
+                            let text = typed.dropFirst("molf-type:".count).replacing("+", with: " ")
+                            if let host = model.hosts.first, let session = model.autoOpen {
+                                model.core.text(host: host.id, session: session, text: text + "\n")
                             }
                         }
                     }

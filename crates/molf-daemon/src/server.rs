@@ -502,22 +502,29 @@ impl Connection {
     /// Input has no reply; its failures still have a voice (PR12).
     fn input(&mut self, input: Input) {
         let (input_id, session_id, incarnation) = (input.input_id(), input.session(), input.incarnation());
+        tracing::debug!(session = session_id.0, incarnation, "input arrives");
         let reject =
             move |error: CallError| Update::InputRejected { input_id, session: session_id, incarnation, error };
         let entry = match self.entry(session_id) {
             Ok(entry) => entry,
-            Err(error) => return self.outbox.update(reject(error)),
+            Err(error) => {
+                tracing::debug!(session = session_id.0, error = error.to_string(), "input: no entry");
+                return self.outbox.update(reject(error));
+            }
         };
         let current = entry.incarnation();
         if current != incarnation {
             // Typed at a shell that is no longer there. It must not land in
             // the one that replaced it.
+            tracing::debug!(session = session_id.0, sent = incarnation, current, "input: stale incarnation");
             return self.outbox.update(reject(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current)));
         }
         if self.attachments.get(&session_id).is_some_and(|a| a.observer) {
+            tracing::debug!(session = session_id.0, "input: observer");
             return self.outbox.update(reject(CallError::refused(RefusedReason::Observer)));
         }
         let Some(session) = entry.live().filter(|s| s.is_alive()) else {
+            tracing::debug!(session = session_id.0, "input: process ended");
             return self.outbox.update(reject(CallError::failed("the process has ended")));
         };
         // The size follows whoever typed last (MB3): a showing of another

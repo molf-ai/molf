@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 final class RustStore: Storage {
     func load() -> Data? {
@@ -61,7 +62,7 @@ final class MolfModel: ObservableObject {
 
     init() {
         let bridge = CoreBridge()
-        core = Core(storage: RustStore(), listener: bridge, deviceName: "simulator")
+        core = Core(storage: RustStore(), listener: bridge, deviceName: UIDevice.current.name)
         core.initLogging()
         bridge.model = self
         refresh()

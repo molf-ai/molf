@@ -22,7 +22,7 @@ use molf_platform::wake::{self, Ready, WakeReader};
 use molf_proto::{
     Call, CallError, CallResult, ClientMessage, Encoding, ErrorCode, Framed, Input, InputEvent, ProtocolError, Recv,
     RefusedReason, ScreenDelta, ScreenTracker, SearchMatch, ServerHello, ServerMessage, SessionId, Transport, Update,
-    VoiceFailure,
+    VoiceFailure, WirePath,
 };
 use molf_session::InputError;
 
@@ -259,6 +259,7 @@ fn allowed_remotely(call: &Call) -> bool {
             | Call::Kill { .. }
             | Call::MarkSeen { .. }
             | Call::Scroll { .. }
+            | Call::ReadSelection { .. }
             | Call::Transcribe { .. }
             // A known phone that forgot this computer pairs again (D130);
             // with no window open the daemon refuses it like any code.
@@ -336,6 +337,7 @@ impl Connection {
             daemon_version: env!("CARGO_PKG_VERSION").to_string(),
             run: self.hub.run.clone(),
             uptime_secs: self.hub.started.elapsed().as_secs(),
+            home: crate::hub::home().map(WirePath::new),
         }))?;
         loop {
             // A revoked phone, or the network switched off (MB4, MB5): the

@@ -44,6 +44,17 @@ impl WirePath {
     pub fn display(&self) -> String {
         self.0.to_string_lossy().into_owned()
     }
+
+    /// For showing to a person, from `~` when it is under `home` — the home
+    /// of the daemon the path came from, not of whoever shows it: on a
+    /// phone the two differ. The path itself stays whole on the wire.
+    pub fn display_from(&self, home: Option<&Path>) -> String {
+        match home.map(|home| self.0.strip_prefix(home)) {
+            Some(Ok(rest)) if rest.as_os_str().is_empty() => "~".to_string(),
+            Some(Ok(rest)) => format!("~/{}", rest.to_string_lossy()),
+            _ => self.display(),
+        }
+    }
 }
 
 impl From<PathBuf> for WirePath {
@@ -106,5 +117,16 @@ mod tests {
             }
         }
         assert_eq!(serde_json::to_string(&plain).unwrap(), "\"src/main.rs\"");
+    }
+
+    #[test]
+    fn a_folder_under_home_is_shown_from_the_tilde() {
+        let home = Some(Path::new("/home/ada"));
+        let shown = |path: &str, home| WirePath::from(path).display_from(home);
+        assert_eq!(shown("/home/ada", home), "~");
+        assert_eq!(shown("/home/ada/src/molf", home), "~/src/molf");
+        // A prefix of the name is not a parent folder.
+        assert_eq!(shown("/home/adam", home), "/home/adam");
+        assert_eq!(shown("/home/ada/x", None), "/home/ada/x");
     }
 }

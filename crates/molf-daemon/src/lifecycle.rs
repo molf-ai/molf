@@ -62,6 +62,12 @@ pub fn daemonise(dirs: &Dirs) -> std::io::Result<()> {
         libc::dup2(log.as_raw_fd(), 1);
         libc::dup2(log.as_raw_fd(), 2);
     }
+    drop((log, null));
+    // Whatever the starter left without CLOEXEC — the window's GPU node, a
+    // pipe from its launcher — is nothing the daemon needs, and it would
+    // outlive the window in the daemon and everything it starts (D153).
+    // Nothing of ours is open yet: the lock and the socket come after.
+    molf_platform::fds::close_above_stderr();
     Ok(())
 }
 

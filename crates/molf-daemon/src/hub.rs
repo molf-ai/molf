@@ -977,6 +977,11 @@ fn canonical(path: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(path).ok()
 }
 
+/// The daemon's home, as a session's cwd would name it.
+pub(crate) fn home() -> Option<PathBuf> {
+    canonical(Path::new(&std::env::var_os("HOME")?))
+}
+
 /// `~` is the daemon's home: a phone cannot know it and asks for it by
 /// name (spec/mobile.md, MB-4). Anything else is taken as written (DM11).
 fn existing_dir(path: &Path) -> Result<PathBuf, CallError> {

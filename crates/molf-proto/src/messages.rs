@@ -319,6 +319,10 @@ pub struct ServerHello {
     pub run: String,
     /// Diagnostic only.
     pub uptime_secs: u64,
+    /// The daemon's home, canonical as session folders are: what a client
+    /// shows them from `~`. A phone has no other way to know it; `None`
+    /// when the daemon has none.
+    pub home: Option<WirePath>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

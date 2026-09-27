@@ -2,30 +2,45 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">molf</string>
 
-    <!-- Computers (Hosts) -->
-    <string name="computers">Computers</string>
+    <!-- Home: the current computer in the bar (D149) -->
     <string name="pair_a_computer">Pair a computer</string>
-    <string name="no_computers">No computers yet. Pair one with the code molf shows on it.</string>
-    <plurals name="sessions_count">
-        <item quantity="one">%1$d session</item>
-        <item quantity="other">%1$d sessions</item>
-    </plurals>
-    <string name="host_connected">%1$s · %2$s</string>
-    <string name="host_connecting">%1$s · connecting</string>
-    <string name="host_unreachable">%1$s · unreachable, retrying</string>
+    <string name="computer_actions">Computer actions</string>
+    <string name="forget_on_phone">Forget on this phone</string>
+    <string name="forget_confirm_title">Forget %1$s?</string>
+    <string name="forget_confirm_body">The phone stops showing its sessions. To see them again, pair it anew from the computer.</string>
     <string name="forget">Forget</string>
-    <string name="waiting_count">%1$d</string>
+    <string name="switch_computer">Switch computer</string>
+    <string name="host_connecting">Connecting…</string>
+    <string name="host_unreachable">Unreachable, retrying</string>
+    <string name="waiting_elsewhere">%1$s is waiting for you</string>
+    <plurals name="waiting_elsewhere_count">
+        <item quantity="one">%1$d computer is waiting for you</item>
+        <item quantity="other">%1$d computers are waiting for you</item>
+    </plurals>
+    <plurals name="address_sessions_count">
+        <item quantity="one">%1$s · %2$d session</item>
+        <item quantity="other">%1$s · %2$d sessions</item>
+    </plurals>
+    <plurals name="waiting_sessions_count">
+        <item quantity="one">Waiting for you · %1$d session</item>
+        <item quantity="other">Waiting for you · %1$d sessions</item>
+    </plurals>
+    <string name="connect_title">Connect your computer</string>
+    <string name="connect_body">Your sessions live on the computer. The phone shows them and lets you answer the agents.</string>
+    <string name="connect_step_open">On the computer, open the command palette and choose %1$s. Or run %2$s in a terminal.</string>
+    <string name="connect_step_open_command">Pair a phone</string>
+    <string name="connect_step_open_cli" translatable="false">molf --pair</string>
+    <string name="connect_step_scan">Scan the code it shows.</string>
+    <string name="scan_the_code">Scan the code</string>
 
     <!-- Sessions -->
     <string name="back">Back</string>
     <string name="pinned">Pinned</string>
     <string name="sessions">Sessions</string>
-    <string name="reorder">Reorder</string>
-    <string name="reorder_title">Reorder sessions</string>
-    <string name="reorder_hint">Drag a row by its handle. Across the Sessions heading it changes section.</string>
-    <string name="reorder_done">Done</string>
-    <string name="drag_handle">Move</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
     <string name="no_sessions">No sessions on this computer.</string>
+    <string name="no_sessions_yet">No sessions seen yet. They appear once the computer answers.</string>
 
     <!-- Session actions (MB-4) -->
     <string name="new_session">New session</string>
@@ -68,6 +83,7 @@
     <string name="notice_input_rejected">The terminal did not take that input.</string>
     <string name="notice_no_such_session">That session is gone.</string>
     <string name="notice_failed">That did not work.</string>
+    <string name="notice_stale">The text moved before it was copied. Select it again.</string>
 
     <!-- Pair -->
     <string name="scan_hint">Scan the code molf shows on your computer</string>

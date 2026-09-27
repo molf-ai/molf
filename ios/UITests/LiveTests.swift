@@ -391,4 +391,32 @@ final class LiveTests: XCTestCase {
         appears(app.staticTexts["Version"], "the settings page")
         shot("settings")
     }
+
+    func testActivity() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let prompt = springboard.alerts.firstMatch
+        if prompt.waitForExistence(timeout: 15) {
+            prompt.buttons.element(boundBy: prompt.buttons.count - 1).tap()
+        }
+        appears(app.staticTexts["Asks to run cargo test"], "what the agent asks")
+        sleep(2)
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        shot("island")
+        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+        sleep(2)
+        XCUIDevice.shared.press(.home)
+        let yes = springboard.buttons["Yes"]
+        appears(yes, "Yes on the Lock Screen")
+        shot("lock")
+        yes.tap()
+        if let folder = env["MOLF_SHOTS"] {
+            FileManager.default.createFile(atPath: folder + "/answered", contents: nil)
+        }
+        sleep(3)
+        shot("answered")
+        XCUIDevice.shared.press(.home)
+        sleep(1)
+        XCUIDevice.shared.press(.home)
+    }
 }

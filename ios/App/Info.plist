@@ -37,6 +37,8 @@
 	<string>molf connects to your own computer on the local network.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>molf dictates into the terminal of your computer.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIAppFonts</key>
 	<array>
 		<string>LilexNerdFontMono-Regular.ttf</string>

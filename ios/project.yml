@@ -14,6 +14,7 @@ settings:
     SWIFT_INCLUDE_PATHS: "$(SRCROOT)/build/headers"
     STRING_CATALOG_GENERATE_SYMBOLS: YES
     ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS: YES
+    MARKETING_VERSION: "0.1.0"
     LOCALIZED_STRING_SWIFTUI_SUPPORT: NO
     SWIFT_EMIT_LOC_STRINGS: NO
 aggregateTargets:
@@ -36,6 +37,7 @@ targets:
     platform: iOS
     dependencies:
       - target: molf-core
+      - target: molf-iosWidgets
     sources:
       - path: App
         excludes:
@@ -53,12 +55,13 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        MARKETING_VERSION: "0.1.0"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MOLF_APP"
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: molf
         CFBundleShortVersionString: $(MARKETING_VERSION)
+        NSSupportsLiveActivities: true
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: molf connects to your own computer on the local network.
         NSMicrophoneUsageDescription: molf dictates into the terminal of your computer.
@@ -88,6 +91,26 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios.tests
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MOLF_APP"
+  molf-iosWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+      - path: App/LiveActivity.swift
+      - path: App/Localizable.xcstrings
+      - path: App/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios.widgets
+        OTHER_LDFLAGS: ""
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: molf
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   molf-iosUITests:
     type: bundle.ui-testing
     platform: iOS

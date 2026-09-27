@@ -16,6 +16,15 @@ func notificationBody(_ status: Status, computer: String) -> LocalizedStringReso
     }
 }
 
+func alertBody(_ status: Status) -> LocalizedStringResource {
+    switch status {
+    case .asksToEdit(let file): .asksToEdit(file: file)
+    case .asksToRun(let command): .asksToRun(command: command)
+    case .finished: .agentFinished
+    case .waiting, .working, .folder: .agentWaiting
+    }
+}
+
 final class Notifier: NSObject, Notifying, UNUserNotificationCenterDelegate, @unchecked Sendable {
     weak var model: Model?
     private let center = UNUserNotificationCenter.current()

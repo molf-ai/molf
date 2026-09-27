@@ -20,7 +20,19 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let scenarios: Vec<&str> = if args.is_empty() {
-        vec!["home", "terminal", "copy", "actions", "computers", "reorder", "pair", "voice", "notification", "light"]
+        vec![
+            "home",
+            "terminal",
+            "copy",
+            "actions",
+            "computers",
+            "reorder",
+            "pair",
+            "voice",
+            "notification",
+            "light",
+            "activity",
+        ]
     } else {
         args.iter().map(String::as_str).collect()
     };
@@ -58,6 +70,7 @@ fn run_scenarios(phone: &Phone, scenarios: &[&str]) -> Result<(), ()> {
             "voice" => voice(phone),
             "notification" => notification(phone),
             "light" => light(phone),
+            "activity" => activity(phone),
             other => Err(format!("unknown scenario {other}")),
         };
         if let Err(error) = result {
@@ -382,5 +395,25 @@ fn light(phone: &Phone) -> Result<(), String> {
         desk.spawn(&daemon.folder(), Some("work"))?;
         simctl(&["ui", PHONE, "appearance", "light"])?;
         phone.test("testLight", &[("MOLF_LINK", &named(link, "workstation"))])
+    })
+}
+
+fn activity(phone: &Phone) -> Result<(), String> {
+    let (daemon, gates) = with_agent(phone)?;
+    with_daemon(phone, Ok(daemon), |daemon, desk, link| {
+        let agent = start_agent(daemon, desk)?;
+        std::fs::write(gates.join("1"), "").map_err(|e| e.to_string())?;
+        desk.wait_for_sessions("the agent waiting", |list| {
+            list.iter().any(|s| s.agent.as_ref().is_some_and(|a| a.state == molf_proto::AgentState::Waiting))
+        })?;
+        phone.test_while("testActivity", &[("MOLF_LINK", &named(link, "workstation"))], |shots| {
+            wait_for_file(&shots.join("answered"))?;
+            desk.wait_for_sessions("the agent answered from the Lock Screen", |list| {
+                list.iter().any(|s| {
+                    s.id == agent.id && s.agent.as_ref().is_some_and(|a| a.state == molf_proto::AgentState::Working)
+                })
+            })
+            .map(drop)
+        })
     })
 }

@@ -86,7 +86,7 @@ struct PairView: View {
         VStack(spacing: 6) {
             Text(.pairHint)
                 .font(.system(size: 17, weight: .semibold))
-            Text(withCode(.pairHowTo))
+            Text(withCode(.pairHowTo, size: 14, color: .primary))
                 .font(.system(size: 15))
                 .foregroundStyle(Palette.secondary)
             if model.pairing {

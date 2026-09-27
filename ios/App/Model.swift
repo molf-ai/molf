@@ -106,6 +106,7 @@ final class Model {
     @ObservationIgnored var mayRecord: () async -> Bool = { await AVAudioApplication.requestRecordPermission() }
     @ObservationIgnored private var stopRecording: (() -> Void)?
     @ObservationIgnored var notifier: (any Notifying)?
+    @ObservationIgnored var activities: (any ActivityShowing)?
     @ObservationIgnored private var asked = false
     @ObservationIgnored private var inFront: Bool?
 
@@ -151,6 +152,8 @@ final class Model {
         }
     }
 
+    static weak var running: Model?
+
     static func live() -> Model {
         let bridge = CoreBridge()
         let core = Core(storage: KeychainStorage(), listener: bridge, deviceName: UIDevice.current.name)
@@ -159,7 +162,9 @@ final class Model {
         bridge.model = model
         model.network = NetworkWatch { core.networkChanged() }
         model.notifier = Notifier(model: model)
+        model.activities = LiveActivities()
         model.askForNotifications()
+        running = model
         #if DEBUG
         if let fixture = ProcessInfo.processInfo.environment["MOLF_DICTATION"] {
             model.record = recording(URL(fileURLWithPath: fixture))
@@ -208,6 +213,7 @@ final class Model {
         if let host, sessions[host.id] == nil {
             store(core.sessions(host: host.id), for: host.id)
         }
+        refreshActivity()
     }
 
     func sessionsChanged(host: String) {
@@ -216,6 +222,31 @@ final class Model {
         refreshHosts()
         if let front, front.host == host, !list.contains(where: { $0.id == front.session }) {
             path = []
+        }
+        refreshActivity()
+    }
+
+    func refreshActivity(alert: ActivityAlert? = nil) {
+        activities?.show(activityState(hosts: hosts, sessions: sessions), alert: alert)
+    }
+
+    func answer(_ ref: SessionRef) async {
+        let away = inFront != true
+        if away {
+            core.foreground()
+        }
+        let deadline = Date.now.addingTimeInterval(10)
+        while Date.now < deadline, !(hosts.first { $0.id == ref.host }?.state == .connected && row(ref) != nil) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        core.key(host: ref.host, session: ref.session, key: "enter", mods: 0, text: nil)
+        let answered = Date.now.addingTimeInterval(5)
+        while Date.now < answered, row(ref)?.agent?.state == .waiting {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        await activities?.settled()
+        if away {
+            core.background()
         }
     }
 
@@ -390,6 +421,7 @@ final class Model {
         let computer = hosts.first { $0.id == ref.host }.map(hostTitle) ?? ""
         let said = row(ref).map(status(of:)) ?? (state == .waiting ? .waiting : .finished(since: nil))
         notifier?.show(ref, name: name, body: notificationBody(said, computer: computer))
+        refreshActivity(alert: ActivityAlert(title: name, body: alertBody(said)))
     }
 
     func keys(for host: String) -> [ExtraKeyRow] {
@@ -512,6 +544,7 @@ final class Model {
         inFront = front
         if front {
             core.foreground()
+            refreshActivity()
         } else {
             core.background()
         }

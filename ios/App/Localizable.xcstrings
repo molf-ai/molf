@@ -1,6 +1,39 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "activityComputer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "molf · %(computer)@"
+          }
+        }
+      }
+    },
+    "activityEdit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit `%(path)@`?"
+          }
+        }
+      }
+    },
+    "activityRun" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run `%(command)@`?"
+          }
+        }
+      }
+    },
     "address" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -45,6 +78,28 @@
         }
       }
     },
+    "alsoWorking" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also working: %(names)@"
+          }
+        }
+      }
+    },
+    "answerYes" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Answer Yes"
+          }
+        }
+      }
+    },
     "asksToEdit" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -85,6 +140,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Camera Access Is Off"
+          }
+        }
+      }
+    },
+    "computer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Computer"
           }
         }
       }
@@ -792,6 +858,28 @@
         }
       }
     },
+    "nowWorking" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Working: %(names)@"
+          }
+        }
+      }
+    },
+    "open" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open"
+          }
+        }
+      }
+    },
     "openSettings" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1052,6 +1140,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Send"
+          }
+        }
+      }
+    },
+    "session" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Session"
           }
         }
       }
@@ -1327,6 +1426,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Connect Your Computer"
+          }
+        }
+      }
+    },
+    "yes" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yes"
           }
         }
       }

@@ -32,14 +32,6 @@ func fileName(_ path: String) -> String {
     path.split(separator: "/").last.map(String.init) ?? path
 }
 
-func ago(_ date: Date, now: Date, style: RelativeDateTimeFormatter.UnitsStyle = .short) -> String {
-    let formatter = RelativeDateTimeFormatter()
-    formatter.locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
-    formatter.dateTimeStyle = .named
-    formatter.unitsStyle = style
-    return formatter.localizedString(for: min(date, now), relativeTo: now)
-}
-
 struct StatusText: View {
     let status: Status
 

@@ -60,7 +60,7 @@ struct WelcomeView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 17, weight: .semibold))
-                Text(withCode(detail))
+                Text(withCode(detail, size: 14, color: .primary))
                     .font(.system(size: 15))
                     .foregroundStyle(Palette.secondary)
             }
@@ -71,13 +71,4 @@ struct WelcomeView: View {
 @MainActor
 func pasteLink(_ model: Model) {
     model.pair(link: UIPasteboard.general.string ?? "")
-}
-
-func withCode(_ resource: LocalizedStringResource) -> AttributedString {
-    var text = AttributedString(localized: resource)
-    for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
-        text[run.range].font = .system(size: 14, design: .monospaced)
-        text[run.range].foregroundColor = .primary
-    }
-    return text
 }

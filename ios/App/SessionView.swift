@@ -11,6 +11,11 @@ struct SessionView: View {
     private let charWidth: CGFloat = 6.65
     private let lineHeight: CGFloat = 13.2
 
+    private struct ScreenSize: Equatable {
+        let cols: UInt16
+        let rows: UInt16
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             screen
@@ -26,20 +31,12 @@ struct SessionView: View {
         .onDisappear {
             model.core.detach(host: host, session: session)
         }
-        .background(GeometryReader { geometry in
-            Color.clear
-                .onChange(of: geometry.size) { size in
-                    let cols = UInt16(max(20, min(200, Int(size.width / charWidth))))
-                    let rows = UInt16(max(6, min(100, Int(size.height / lineHeight))))
-                    if cols != dims.cols || rows != dims.rows {
-                        dims = (cols, rows)
-                        model.core.resize(host: host, session: session, cols: cols, rows: rows)
-                    }
-                }
+        .simultaneousGesture(DragGesture().onEnded { value in
+            atBottom = value.translation.height < 0
         })
     }
 
-    @State private var dims = (cols: UInt16(60), rows: UInt16(28))
+    @State private var dims = ScreenSize(cols: 60, rows: 40)
     @State private var ctrl = false
 
     private var title: String {
@@ -50,32 +47,43 @@ struct SessionView: View {
     }
 
     private var screen: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows, id: \.index) { line in
-                        lineView(line)
-                            .id(line.index)
+        GeometryReader { geo in
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows, id: \.index) { line in
+                            lineView(line)
+                                .id(line.index)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .onAppear { settle(geometry: geo.size, proxy: proxy) }
+                .onChange(of: geo.size) { _ in settle(geometry: geo.size, proxy: proxy) }
+                .onChange(of: generation) { _ in
+                    if atBottom, let target = scrollTarget {
+                        proxy.scrollTo(target, anchor: .bottom)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .onChange(of: generation) { _ in
-                if atBottom {
-                    proxy.scrollTo(bottomRow, anchor: .bottom)
-                }
+        }
+    }
+
+    /// The pty takes the screen's real estate: computed from what the
+    /// geometry settled on, and the view pinned to the prompt. Runs on the
+    /// geometry's changes, not once: the push animation and the keyboard
+    /// both move it.
+    private func settle(geometry: CGSize, proxy: ScrollViewProxy) {
+        if geometry.width > 0, geometry.height > 0 {
+            let cols = UInt16(max(20, min(200, Int(geometry.width / charWidth))))
+            let rows = UInt16(max(6, min(100, Int(geometry.height / lineHeight))))
+            if (cols, rows) != (dims.cols, dims.rows) {
+                dims = ScreenSize(cols: cols, rows: rows)
+                model.core.resize(host: host, session: session, cols: cols, rows: rows)
             }
-            .onChange(of: scrollExtent) { _ in
-                if atBottom {
-                    proxy.scrollTo(bottomRow, anchor: .bottom)
-                }
-            }
-            .onAppear {
-                proxy.scrollTo(bottomRow, anchor: .bottom)
-            }
-            .simultaneousGesture(DragGesture().onEnded { value in
-                atBottom = value.translation.height < 0
-            })
+        }
+        if let target = scrollTarget {
+            proxy.scrollTo(target, anchor: .bottom)
         }
     }
 
@@ -97,8 +105,17 @@ struct SessionView: View {
         (model.screens[session]?.rows.count ?? 1) - 1
     }
 
-    private var scrollExtent: Int {
-        model.screens[session]?.rows.count ?? 0
+    /// Where the view pins itself: the cursor's row when the screen knows
+    /// it (the prompt lives there), the last row otherwise.
+    private var scrollTarget: Int? {
+        guard let snapshot = model.screens[session] else { return nil }
+        if let cursor = snapshot.cursor {
+            let index = Int(cursor.row) - Int(snapshot.firstRow)
+            if index >= 0, index < snapshot.rows.count {
+                return index
+            }
+        }
+        return bottomRow
     }
 
     private var generation: UInt64 {

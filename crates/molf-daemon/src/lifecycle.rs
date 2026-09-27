@@ -62,6 +62,8 @@ pub fn daemonise(dirs: &Dirs) -> std::io::Result<()> {
         libc::dup2(log.as_raw_fd(), 1);
         libc::dup2(log.as_raw_fd(), 2);
     }
+    drop((log, null));
+    close_inherited();
     Ok(())
 }
 
@@ -81,4 +83,57 @@ pub fn bind(dirs: &Dirs, _lock: &DaemonLock) -> std::io::Result<UnixListener> {
     // network surface.
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     Ok(listener)
+}
+
+/// Closes every descriptor above stderr. Nothing the daemon needs comes in
+/// that way, and what does come is whatever its starter happened to leave
+/// without `CLOEXEC`: the window's GPU driver opens `/dev/dri/renderD*` so,
+/// and without this the render node — and a pipe the window got from its
+/// own launcher — lived on in the daemon, the tray and every shell and
+/// agent under it. Marking them `CLOEXEC` instead would keep them in the
+/// daemon itself for its whole life.
+///
+/// Called before any thread exists, so no descriptor here belongs to
+/// anyone yet. The list is read first and closed after: the directory's own
+/// descriptor is among the numbers, and closing it twice only fails with
+/// `EBADF`. `/dev/fd` is the same list on Linux and macOS.
+fn close_inherited() {
+    let Ok(entries) = std::fs::read_dir("/dev/fd") else { return };
+    let open: Vec<libc::c_int> =
+        entries.filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok()).filter(|fd| *fd > 2).collect();
+    for fd in open {
+        unsafe { libc::close(fd) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{ffi::CString, os::unix::process::ExitStatusExt, process::Command};
+
+    const PROBE: &str = "MOLF_TEST_INHERITED_FD";
+
+    /// In a child of its own, because it closes every descriptor of the
+    /// process it runs in: the test binary is started again with only this
+    /// test, and a descriptor opened without `CLOEXEC` waiting for it.
+    #[test]
+    fn what_the_starter_left_open_is_closed() {
+        if let Ok(fd) = std::env::var(PROBE) {
+            let fd: libc::c_int = fd.parse().unwrap();
+            assert_ne!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1, "the descriptor was not inherited");
+            super::close_inherited();
+            assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1, "the descriptor outlived close_inherited");
+            return;
+        }
+        let path = CString::new("/dev/null").unwrap();
+        // Plain `open`, as a GPU driver does: std would add CLOEXEC.
+        let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY) };
+        assert!(fd > 2);
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "lifecycle::tests::what_the_starter_left_open_is_closed", "--nocapture"])
+            .env(PROBE, fd.to_string())
+            .status()
+            .unwrap();
+        unsafe { libc::close(fd) };
+        assert!(status.success(), "the probe failed: {status:?} {:?}", status.signal());
+    }
 }

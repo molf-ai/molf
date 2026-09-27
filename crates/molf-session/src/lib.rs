@@ -953,8 +953,9 @@ fn start(id: SessionId, launch: &Launch, slave: File) -> io::Result<libc::pid_t>
         .stdin(slave.try_clone()?)
         .stdout(slave.try_clone()?)
         .stderr(slave);
-    // SAFETY: setsid and ioctl are async-signal-safe, and nothing else runs
-    // here. Standard input is the slave by the time this closure runs.
+    // SAFETY: setsid, ioctl and fcntl are async-signal-safe, and nothing
+    // else runs here. Standard input is the slave by the time this closure
+    // runs.
     unsafe {
         command.pre_exec(|| {
             if libc::setsid() < 0 {
@@ -963,6 +964,10 @@ fn start(id: SessionId, launch: &Launch, slave: File) -> io::Result<libc::pid_t>
             if libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
                 return Err(io::Error::last_os_error());
             }
+            // The program gets the pty and nothing else of the daemon's:
+            // not a descriptor some library opened without CLOEXEC, nor the
+            // other end of a pipe caught half made (D153).
+            molf_platform::fds::cloexec_above_stderr();
             Ok(())
         });
     }

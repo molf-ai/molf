@@ -15,14 +15,33 @@ settings:
     STRING_CATALOG_GENERATE_SYMBOLS: YES
     LOCALIZED_STRING_SWIFTUI_SUPPORT: NO
     SWIFT_EMIT_LOC_STRINGS: NO
+aggregateTargets:
+  molf-core:
+    settings:
+      SDKROOT: iphoneos
+      SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+    buildScripts:
+      - name: Rust core and bindings
+        script: '"$SRCROOT/core.sh"'
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/App/Bindings/molf_mobile.swift
+          - $(SRCROOT)/build/headers/molf_mobileFFI.h
+          - $(SRCROOT)/build/headers/module.modulemap
+          - $(SRCROOT)/build/$(PLATFORM_NAME)/libmolf_mobile.a
 targets:
   molf-ios:
     type: application
     platform: iOS
+    dependencies:
+      - target: molf-core
     sources:
       - path: App
         excludes:
           - "Fonts/**"
+          - "Bindings/**"
+      - path: App/Bindings/molf_mobile.swift
+        optional: true
       - path: App/Fonts
         buildPhase: resources
     preBuildScripts:
@@ -50,12 +69,17 @@ targets:
   molf-iosTests:
     type: bundle.unit-test
     platform: iOS
+    dependencies:
+      - target: molf-core
     sources:
       - path: App
         excludes:
           - "Fonts/**"
+          - "Bindings/**"
           - "MolfApp.swift"
           - "Info.plist"
+      - path: App/Bindings/molf_mobile.swift
+        optional: true
       - path: Tests
     settings:
       base:

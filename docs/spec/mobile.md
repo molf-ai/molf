@@ -325,16 +325,24 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 перезагрузки машины демон снова поднимает первое окно.
 
 **Клиент iOS** (D151; приложение по макету — D152, устройство — D153).
-Ядро `molf-mobile` собирается под `aarch64-apple-ios-sim` статической
-библиотекой (`staticlib` рядом с `cdylib` Android) с
+Ядро `molf-mobile` собирается статической библиотекой (`staticlib` рядом
+с `cdylib` Android) под `aarch64-apple-ios-sim` или `aarch64-apple-ios` с
 `IPHONEOS_DEPLOYMENT_TARGET=26.0` — иначе C-часть `ring` собиралась под
 27 и линковщик предупреждал на каждый объект; rustls на `ring`, `tracing`
 — ветка `not(android)` (stderr). Swift-биндинги порождает `uniffi-bindgen
---language swift` из хост-сборки ядра, тем же вызовом, что Kotlin. Всё
-собирает `ios/build.sh`: ядро, биндинги и `libmolf_mobile.a` в
-`ios/build/`, проект — `xcodegen` из `ios/project.yml`, дальше режим —
-`sim` (собрать, поставить, запустить), `test` (слой 2), `for-testing`
-(для слоя 3), `device <UDID>`. Приложение `su.molf.ios`, iOS 26 и
+--language swift` из хост-сборки ядра, тем же вызовом, что Kotlin. Ядро и
+биндинги собирает сам Xcode, как Gradle у Android: цель `molf-core`
+(`ios/core.sh`) идёт перед приложением и тестами при каждой сборке —
+под ту платформу, которую Xcode собирает (`PLATFORM_NAME`), с
+библиотекой в `ios/build/<платформа>/`, заголовком в `ios/build/headers/`;
+файл пишется, только если изменился, так что пустая сборка стоит около
+трёх секунд, а не пересборки Swift. Библиотека и биндинги поэтому не
+расходятся: сборка на телефон из Xcode не линкуется со старым ядром.
+Cargo идёт в чистом окружении (`env -i`): Xcode выставляет `SDKROOT` iPhoneOS
+и `MACOSX_DEPLOYMENT_TARGET`, и хост-сборка `ring` для биндингов не
+находила SDK macOS. `ios/build.sh` — `xcodegen` из `ios/project.yml` и
+режим: `sim` (собрать, поставить, запустить), `test` (слой 2),
+`for-testing` (для слоя 3), `device <UDID>`. Приложение `su.molf.ios`, iOS 26 и
 тёмное: системные компоненты (панель, листы, алерты, контекстные меню)
 рисуются стеклом iOS 26 так, как их рисует макет. Клиент называет себя
 демону `molf-ios/<версия> <имя устройства>` (`client_name` по

@@ -72,6 +72,8 @@ final class MolfModel: ObservableObject {
         for host in hosts {
             sessionsByHost[host.id] = core.sessions(host: host.id)
         }
+        let ids = sessionsByHost.values.flatMap { $0.map { String($0.id) } }.joined(separator: ",")
+        FileHandle.standardError.write("sessions now: \(ids.isEmpty ? "none" : ids)\n".data(using: .utf8)!)
     }
 
     func pair(from url: URL) {
@@ -95,6 +97,12 @@ final class MolfModel: ObservableObject {
 
     func screenArrived(host: String, session: UInt64) {
         screens[session] = core.screen(host: host, session: session)
+        if let snapshot = screens[session] {
+            let spans = snapshot.rows.last.map { $0.spans.count } ?? -1
+            FileHandle.standardError.write("screen arrived: rows=\(snapshot.rows.count) cols=\(snapshot.cols) gen=\(snapshot.generation) lastSpans=\(spans)\n".data(using: .utf8)!)
+        } else {
+            FileHandle.standardError.write("screen arrived: NONE\n".data(using: .utf8)!)
+        }
     }
 
     func attach(host: String, session: UInt64, cols: UInt16, rows: UInt16) {

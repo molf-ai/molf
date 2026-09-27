@@ -20,6 +20,9 @@ struct MolfApp: App {
                         if argument.hasPrefix("molf://"), let url = URL(string: argument) {
                             model.pair(from: url)
                         }
+                        if argument.hasPrefix("molf-open:") {
+                            model.autoOpen = UInt64(argument.dropFirst("molf-open:".count))
+                        }
                     }
                     if ProcessInfo.processInfo.arguments.contains("molf-spawn") {
                         Task { @MainActor in

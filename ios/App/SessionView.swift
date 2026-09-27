@@ -74,7 +74,7 @@ struct SessionView: View {
                 proxy.scrollTo(bottomRow, anchor: .bottom)
             }
             .simultaneousGesture(DragGesture().onEnded { value in
-                atBottom = value.translation.height > 0
+                atBottom = value.translation.height < 0
             })
         }
     }

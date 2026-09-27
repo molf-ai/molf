@@ -69,8 +69,8 @@
     // swipe up types. The microphone and the text line at the end of the
     // rows are the phone's own and not listed here.
     "extra_keys": [
-      ["ESC", "/", { "key": "-", "popup": "|" }, "HOME", "UP", "END", "PGUP"],
-      ["TAB", "CTRL", "ALT", "LEFT", "DOWN", "RIGHT", "PGDN"]
+      ["esc", "/", { "key": "-", "popup": "|" }, "home", "up", "end", "pgup"],
+      ["tab", "ctrl", "alt", "left", "down", "right", "pgdn"]
     ]
   }
 }

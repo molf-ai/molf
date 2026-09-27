@@ -390,7 +390,7 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
 
     // The extra key rows came with the connection (MB6).
     assert!(until(|| core.extra_keys(host.clone()).is_some()));
-    assert_eq!(core.extra_keys(host.clone()).unwrap()[0].keys[0].key, "ESC");
+    assert_eq!(core.extra_keys(host.clone()).unwrap()[0].keys[0].key, "esc");
     assert!(noted.settings.lock().unwrap().contains(&host));
     assert!(!core.voice_enabled(host.clone()), "voice is off until daemon.json says (V8)");
 

@@ -1,56 +1,230 @@
 import SwiftUI
+import UIKit
 
 struct TerminalScreen: View {
     let model: Model
     let ref: SessionRef
-    @State private var line = ""
-
-    private let font = Font.custom("LilexNFM-Regular", size: 11)
+    @State private var keyboard = false
 
     var body: some View {
         VStack(spacing: 0) {
-            GeometryReader { geometry in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array((model.screen?.rows ?? []).enumerated()), id: \.offset) { _, row in
-                            HStack(spacing: 0) {
-                                ForEach(Array(row.spans.enumerated()), id: \.offset) { _, span in
-                                    Text(verbatim: span.text)
-                                        .foregroundStyle(Color(rgb: span.fg ?? Palette.text))
-                                        .background(span.bg.map { Color(rgb: $0) } ?? .clear)
-                                }
-                                Text(verbatim: " ")
+            TerminalRepresentable(model: model, screen: model.screen, red: false)
+                .padding(EdgeInsets(top: 12, leading: 8, bottom: 8, trailing: 8))
+            KeyPanel(model: model, host: ref.host)
+                .padding(.horizontal, 8)
+                .padding(.bottom, keyboard ? 8 : -8)
+        }
+        .background(Color(rgb: Palette.terminal).ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                TerminalTitle(row: model.row(ref))
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboard = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboard = false
+        }
+    }
+}
+
+struct TerminalTitle: View {
+    let row: SessionRow?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(verbatim: row?.name ?? "")
+                .font(.system(size: 17, weight: .semibold))
+            if let agent = row?.agent {
+                HStack(spacing: 5) {
+                    AgentDotView(agent: agent)
+                        .scaleEffect(0.8)
+                    agentLine(agent)
+                }
+                .font(.system(size: 13))
+            }
+        }
+        .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private func agentLine(_ agent: AgentRow) -> some View {
+        switch agent.state {
+        case .waiting: Text(.agentWaiting).foregroundStyle(Palette.waiting)
+        case .working: Text(.agentWorking).foregroundStyle(Palette.working)
+        case .done: Text(.agentDone).foregroundStyle(Palette.done)
+        default: Text(verbatim: agent.name).foregroundStyle(Palette.secondary)
+        }
+    }
+}
+
+struct KeyPanel: View {
+    let model: Model
+    let host: String
+    @State private var line = ""
+    @FocusState private var lineFocused: Bool
+
+    var body: some View {
+        let rows = model.keys(for: host)
+        VStack(spacing: 8) {
+            if model.textLine {
+                textLine
+            }
+            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                ForEach(0..<2, id: \.self) { index in
+                    GridRow {
+                        let keys = rows.indices.contains(index) ? Array(rows[index].keys.prefix(7)) : []
+                        ForEach(0..<7, id: \.self) { column in
+                            if keys.indices.contains(column) {
+                                KeyCap(key: keys[column], active: active(keys[column])) { model.tap(keys[column], popup: $0) }
+                            } else {
+                                Color.clear.frame(height: 42)
                             }
                         }
+                        if index == 0 {
+                            Color.clear.frame(height: 42)
+                        } else {
+                            textLineToggle
+                        }
                     }
-                    .font(font)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .defaultScrollAnchor(.bottom)
-                .onAppear { settle(geometry.size) }
-                .onChange(of: geometry.size) { _, size in settle(size) }
             }
-            .background(Color(rgb: Palette.terminal))
-            HStack(spacing: 8) {
-                TextField(.lineToSend, text: $line)
-                    .textInputAutocapitalization(.never)
-                    .onSubmit(submit)
-                Button(.send, systemImage: "arrow.up", action: submit)
-                    .labelStyle(.iconOnly)
-            }
-            .padding(8)
         }
-        .navigationTitle(Text(verbatim: model.row(ref)?.name ?? ""))
-        .navigationBarTitleDisplayMode(.inline)
+        .padding(8)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
+        }
     }
 
-    private func settle(_ size: CGSize) {
-        guard size.width > 0, size.height > 0 else { return }
-        model.resize(cols: UInt16(max(20, size.width / 6.65)), rows: UInt16(max(6, size.height / 13.2)))
+    private func active(_ key: ExtraKeyInfo) -> Bool {
+        switch key.role {
+        case .ctrl: model.sticky & 2 != 0
+        case .alt: model.sticky & 4 != 0
+        case .shift: model.sticky & 1 != 0
+        default: false
+        }
     }
 
-    private func submit() {
+    private var textLineToggle: some View {
+        Button { model.textLine.toggle() } label: {
+            Image(systemName: "keyboard")
+                .font(.system(size: 17))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
+                .background(model.textLine ? Palette.action : Palette.key, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .accessibilityLabel(Text(.typeALine))
+        .accessibilityIdentifier("text-line-key")
+    }
+
+    private var textLine: some View {
+        HStack(spacing: 8) {
+            TextField(.lineToSend, text: $line)
+                .focused($lineFocused)
+                .submitLabel(.send)
+                .onSubmit(send)
+                .font(.system(size: 17))
+                .padding(.horizontal, 16)
+                .frame(height: 40)
+                .background(Palette.raised, in: Capsule())
+                .accessibilityIdentifier("text-line")
+            Button(action: send) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Palette.action, in: Circle())
+            }
+            .accessibilityLabel(Text(.send))
+        }
+        .onAppear { lineFocused = true }
+    }
+
+    private func send() {
         model.submit(line)
         line = ""
+        lineFocused = true
+    }
+}
+
+struct KeyCap: View {
+    let key: ExtraKeyInfo
+    let active: Bool
+    let press: (String?) -> Void
+
+    var body: some View {
+        label
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
+            .background(active ? Palette.action : Palette.key, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                if let popup = key.popup {
+                    Text(verbatim: popup)
+                        .font(.system(size: 9))
+                        .foregroundStyle(Palette.secondary)
+                        .padding(EdgeInsets(top: 3, leading: 0, bottom: 0, trailing: 5))
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onEnded { drag in
+                if drag.translation.height < -24, let popup = key.popup {
+                    press(popup)
+                } else if abs(drag.translation.height) < 12, abs(drag.translation.width) < 12 {
+                    press(nil)
+                }
+            })
+            .accessibilityElement()
+            .accessibilityLabel(accessibilityName)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("key-\(key.key)")
+            .accessibilityAction { press(nil) }
+    }
+
+    @ViewBuilder
+    private var label: some View {
+        if let symbol = keySymbol(key.key) {
+            Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
+        } else {
+            Text(verbatim: key.key).minimumScaleFactor(0.6).lineLimit(1)
+        }
+    }
+
+    private var accessibilityName: Text {
+        keyName(key.key).map { Text($0) } ?? Text(verbatim: key.key)
+    }
+}
+
+func keySymbol(_ name: String) -> String? {
+    switch name.lowercased() {
+    case "up": "arrow.up"
+    case "down": "arrow.down"
+    case "left": "arrow.left"
+    case "right": "arrow.right"
+    default: nil
+    }
+}
+
+func keyName(_ name: String) -> LocalizedStringResource? {
+    switch name.lowercased() {
+    case "esc": .keyEscape
+    case "tab": .keyTab
+    case "home": .keyHome
+    case "end": .keyEnd
+    case "pgup": .keyPageUp
+    case "pgdn": .keyPageDown
+    case "up": .keyUp
+    case "down": .keyDown
+    case "left": .keyLeft
+    case "right": .keyRight
+    case "ctrl": .keyControl
+    case "alt": .keyAlt
+    case "shift": .keyShift
+    case "-": .keyDash
+    default: nil
     }
 }

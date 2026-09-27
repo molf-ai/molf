@@ -77,6 +77,8 @@ final class Model {
     var screen: ScreenSnapshot?
     var extraKeys: [String: [ExtraKeyRow]] = [:]
     var voice: [String: Bool] = [:]
+    var sticky: UInt8 = 0
+    var textLine = false
     var notice: Notice?
     var sheet: Sheet?
     var pairing = false
@@ -163,6 +165,8 @@ final class Model {
             core.detach(host: old.host, session: old.session)
         }
         screen = nil
+        sticky = 0
+        textLine = false
         if let ref = front {
             core.markSeen(host: ref.host, session: ref.session)
             core.attach(host: ref.host, session: ref.session, cols: cells.cols, rows: cells.rows)
@@ -177,6 +181,55 @@ final class Model {
         } else {
             core.resize(host: ref.host, session: ref.session, cols: cols, rows: rows)
         }
+    }
+
+    func keys(for host: String) -> [ExtraKeyRow] {
+        extraKeys[host] ?? defaultExtraKeys
+    }
+
+    func type(_ text: String) {
+        let typed = typed(text, sticky: sticky)
+        sticky = 0
+        guard let ref = front else { return }
+        switch typed {
+        case .text(let text): core.text(host: ref.host, session: ref.session, text: text)
+        case .key(let key, let mods, let text): core.key(host: ref.host, session: ref.session, key: key, mods: mods, text: text)
+        }
+    }
+
+    func press(_ key: String, mods: UInt8 = 0, text: String? = nil) {
+        let mods = mods | sticky
+        sticky = 0
+        guard let ref = front else { return }
+        core.key(host: ref.host, session: ref.session, key: key, mods: mods, text: text)
+    }
+
+    func tap(_ key: ExtraKeyInfo, popup: String? = nil) {
+        switch popup == nil ? key.role : .text {
+        case .ctrl: sticky ^= 2
+        case .alt: sticky ^= 4
+        case .shift: sticky ^= 1
+        case .engine, .text:
+            let mods = sticky
+            sticky = 0
+            guard let ref = front else { return }
+            core.extraKey(host: ref.host, session: ref.session, name: popup ?? key.key, mods: mods)
+        }
+    }
+
+    func paste(_ text: String) {
+        guard let ref = front, !text.isEmpty else { return }
+        core.paste(host: ref.host, session: ref.session, text: text)
+    }
+
+    func scroll(rows: Float, col: UInt16, row: UInt16) -> ScrollPosition? {
+        guard let ref = front else { return nil }
+        return core.scroll(host: ref.host, session: ref.session, rows: rows, col: col, row: row)
+    }
+
+    func settle() -> ScrollPosition? {
+        guard let ref = front else { return nil }
+        return core.scrollSettle(host: ref.host, session: ref.session)
     }
 
     func submit(_ line: String) {

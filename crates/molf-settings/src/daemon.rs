@@ -38,7 +38,7 @@ pub struct Remote {
 /// `Hello` and on every reread.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Mobile {
-    /// Rows of keys, top to bottom. A key is a name (`"ESC"`, `"/"`) or
+    /// Rows of keys, top to bottom. A key is a name (`"esc"`, `"/"`) or
     /// `{ "key": "-", "popup": "|" }`, where `popup` is what a swipe up
     /// types instead.
     pub extra_keys: Vec<Vec<ExtraKey>>,

@@ -131,6 +131,12 @@ QUIC, пробой NAT и релей, который видит только з�
   (колесо программе, D141), камера во весь экран (D141) и режим переноса
   с ручками (D145) — проверены на эмуляторе 2026-09-26, на стекле ждут
   владельца.
+- Android после строчных подписей клавиш (D152, 2026-09-27): умолчание
+  `mobile.extra_keys` стало строчным, тег `key-ESC` в `ScreensTest` —
+  `key-esc`, `mobile-live` тапает `esc`/`ctrl`; эталоны
+  `terminal*.png` Roborazzi перезаписать (`gradle -p android
+  recordRoborazziDebug`), затем `verifyRoborazziDebug` и `cargo xtask
+  mobile-live terminal` — на машине, где делался iOS, Android SDK нет.
 - macOS (2026-09-26; всё ниже — на ноутбуке по ssh, без доступа к экрану
   и вводу): как выглядят глиф и точка в строке меню
   ([tray.md](../spec/tray.md) TR5); клик по иконке открывает меню, а не

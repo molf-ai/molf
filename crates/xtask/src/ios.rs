@@ -19,7 +19,8 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("cargo xtask ios-live: cannot create {}: {error}", out.display());
         return ExitCode::FAILURE;
     }
-    let scenarios: Vec<&str> = if args.is_empty() { vec!["home"] } else { args.iter().map(String::as_str).collect() };
+    let scenarios: Vec<&str> =
+        if args.is_empty() { vec!["home", "terminal"] } else { args.iter().map(String::as_str).collect() };
 
     eprintln!("==> building the app and its UI tests");
     let built = Command::new(workspace.join("ios/build.sh")).arg("for-testing").status();
@@ -32,6 +33,7 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("==> scenario {scenario}");
         let result = match scenario {
             "home" => home(&phone),
+            "terminal" => terminal(&phone),
             other => Err(format!("unknown scenario {other}")),
         };
         if let Err(error) = result {
@@ -111,6 +113,24 @@ fn home(phone: &Phone) -> Result<(), String> {
     if desk.devices()? != 1 {
         return Err("one pairing, one device expected".into());
     }
+    desk.close();
+    daemon.stop()
+}
+
+fn terminal(phone: &Phone) -> Result<(), String> {
+    phone.forget_everything();
+    let daemon = phone.daemon()?;
+    let (desk, link) = pair(&daemon)?;
+    let work = desk.spawn(&daemon.folder(), Some("work"))?;
+    desk.attach(&work)?;
+    phone.test("testTerminal", &[("MOLF_LINK", &link), ("MOLF_SESSION", "work")])?;
+    let (cols, rows) = desk.size_of(&work)?;
+    if (cols, rows) == (80, 24) || !(30..=60).contains(&cols) {
+        return Err(format!("the pty is {cols}×{rows}, not the phone's size"));
+    }
+    eprintln!("==> the phone typed last: the pty is {cols}×{rows}");
+    desk.type_line(&work, "echo from-the-desk")?;
+    desk.wait_for_size(&work, (80, 24))?;
     desk.close();
     daemon.stop()
 }

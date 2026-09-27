@@ -243,7 +243,7 @@ class ScreensTest {
         compose.setContent {
             MolfTheme { TerminalScreen(session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}) }
         }
-        compose.onNodeWithTag("key-ESC").assertIsDisplayed()
+        compose.onNodeWithTag("key-esc").assertIsDisplayed()
         compose.onNodeWithText("Waiting for you").assertIsDisplayed()
         compose.onRoot().captureRoboImage("screenshots/terminal.png")
     }

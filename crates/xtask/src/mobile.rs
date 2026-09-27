@@ -247,17 +247,17 @@ fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     daemon.set_extra_keys(r#"[["F1", "F2", { "key": "-", "popup": "|" }], ["TAB"]]"#)?;
     emulator.wait_for_text("F1")?;
     daemon.set_extra_keys("")?;
-    emulator.wait_for_text("PGUP")?;
+    emulator.wait_for_text("pgup")?;
 
     // `cat -v` shows what the rows send: ESC is ^[, ↑ is ^[[A, CTRL+c ends it.
     emulator.type_text("cat -v")?;
     emulator.key(66)?;
     std::thread::sleep(Duration::from_secs(1));
-    emulator.tap_text("ESC")?;
+    emulator.tap_text("esc")?;
     emulator.wait_for_text("^[")?;
     emulator.tap_text("↑")?;
     emulator.wait_for_text("^[[A")?;
-    emulator.tap_text("CTRL")?;
+    emulator.tap_text("ctrl")?;
     emulator.type_text("c")?;
     emulator.type_text("echo after-cat")?;
     emulator.key(66)?;
@@ -288,7 +288,7 @@ fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     // As the dump writes `<`.
     emulator.wait_for_text("^[[&lt;64;")?;
     emulator.tap_tag("TerminalView")?;
-    emulator.tap_text("CTRL")?;
+    emulator.tap_text("ctrl")?;
     emulator.type_text("c")?;
     desk.type_line(&term, "printf '\\033[?1000l'; echo after-cat-v")?;
     emulator.wait_for_text("after-cat-v")?;
@@ -304,7 +304,7 @@ fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     // The shell ends on CTRL+d: the daemon drops the session (DM10) and
     // the phone is back on the list, with no row for it.
     emulator.tap_tag("TerminalView")?;
-    emulator.tap_text("CTRL")?;
+    emulator.tap_text("ctrl")?;
     emulator.type_text("d")?;
     desk.wait_for_sessions("the shell gone", |list| list.is_empty())?;
     emulator.wait_for_tag("sessions")?;

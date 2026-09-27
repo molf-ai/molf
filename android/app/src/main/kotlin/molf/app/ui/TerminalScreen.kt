@@ -70,16 +70,16 @@ interface TerminalActions {
 val DefaultExtraKeys: List<ExtraKeyRow> = listOf(
     ExtraKeyRow(
         listOf(
-            ExtraKeyInfo("ESC", null, KeyRole.ENGINE), ExtraKeyInfo("/", null, KeyRole.TEXT), ExtraKeyInfo("-", "|", KeyRole.TEXT),
-            ExtraKeyInfo("HOME", null, KeyRole.ENGINE), ExtraKeyInfo("UP", null, KeyRole.ENGINE), ExtraKeyInfo("END", null, KeyRole.ENGINE),
-            ExtraKeyInfo("PGUP", null, KeyRole.ENGINE),
+            ExtraKeyInfo("esc", null, KeyRole.ENGINE), ExtraKeyInfo("/", null, KeyRole.TEXT), ExtraKeyInfo("-", "|", KeyRole.TEXT),
+            ExtraKeyInfo("home", null, KeyRole.ENGINE), ExtraKeyInfo("up", null, KeyRole.ENGINE), ExtraKeyInfo("end", null, KeyRole.ENGINE),
+            ExtraKeyInfo("pgup", null, KeyRole.ENGINE),
         ),
     ),
     ExtraKeyRow(
         listOf(
-            ExtraKeyInfo("TAB", null, KeyRole.ENGINE), ExtraKeyInfo("CTRL", null, KeyRole.CTRL), ExtraKeyInfo("ALT", null, KeyRole.ALT),
-            ExtraKeyInfo("LEFT", null, KeyRole.ENGINE), ExtraKeyInfo("DOWN", null, KeyRole.ENGINE), ExtraKeyInfo("RIGHT", null, KeyRole.ENGINE),
-            ExtraKeyInfo("PGDN", null, KeyRole.ENGINE),
+            ExtraKeyInfo("tab", null, KeyRole.ENGINE), ExtraKeyInfo("ctrl", null, KeyRole.CTRL), ExtraKeyInfo("alt", null, KeyRole.ALT),
+            ExtraKeyInfo("left", null, KeyRole.ENGINE), ExtraKeyInfo("down", null, KeyRole.ENGINE), ExtraKeyInfo("right", null, KeyRole.ENGINE),
+            ExtraKeyInfo("pgdn", null, KeyRole.ENGINE),
         ),
     ),
 )

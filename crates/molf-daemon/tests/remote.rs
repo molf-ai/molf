@@ -559,7 +559,7 @@ fn the_phone_gets_the_extra_keys_after_hello_and_on_every_reread_and_the_window_
     });
     let rows = rows.expect("MobileSettings after Hello");
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0][0].key, "ESC");
+    assert_eq!(rows[0][0].key, "esc");
     assert_eq!(rows[0][2], ExtraKey { key: "-".into(), popup: Some("|".into()) });
     // Voice is off until daemon.json says (V8), and every subscriber is
     // told with the list, then on every change.

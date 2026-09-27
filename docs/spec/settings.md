@@ -64,8 +64,8 @@
   "voice": { "enabled": false, "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
              "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } },
   "remote": { "enabled": false, "listen": ["tailscale0:7337"] },
-  "mobile": { "extra_keys": [["ESC", "/", { "key": "-", "popup": "|" }, "HOME", "UP", "END", "PGUP"],
-                             ["TAB", "CTRL", "ALT", "LEFT", "DOWN", "RIGHT", "PGDN"]] }
+  "mobile": { "extra_keys": [["esc", "/", { "key": "-", "popup": "|" }, "home", "up", "end", "pgup"],
+                             ["tab", "ctrl", "alt", "left", "down", "right", "pgdn"]] }
 }
 ```
 

@@ -108,6 +108,10 @@ impl AgentTrack {
                 agent.ask = None;
                 agent.seen = true;
             }
+            // Claude Code reminds of a dialog it already asked about with a
+            // notification that no longer names the tool; taken as a change,
+            // every permission would notify twice (S11).
+            Signal::Waiting { ask: None, .. } if agent.state == AgentState::Waiting => {}
             Signal::Waiting { what, ask } => {
                 self.run.get_or_insert_with(|| event.run.clone());
                 // The same request again is not a new request for attention
@@ -115,13 +119,9 @@ impl AgentTrack {
                 if agent.state != AgentState::Waiting || agent.what.as_deref() != Some(what.as_str()) {
                     agent.seen = false;
                 }
-                // Claude Code announces a dialog it already asked about as a
-                // notification that no longer says what the dialog is for.
-                if ask.is_some() || agent.state != AgentState::Waiting {
-                    agent.ask = ask.clone().map(on_the_wire);
-                }
                 agent.state = AgentState::Waiting;
                 agent.what = Some(what.clone());
+                agent.ask = ask.clone().map(on_the_wire);
             }
             Signal::Done => {
                 self.run.get_or_insert_with(|| event.run.clone());
@@ -390,9 +390,12 @@ mod tests {
     fn a_permission_keeps_its_file_through_claudes_reminder_and_drops_it_when_answered() {
         let mut track = AgentTrack::default();
         let edit = molf_agents::Ask::Edit("/p/src/remote.rs".into());
-        track.apply(&event("7-a", Signal::Waiting { what: "Edit".into(), ask: Some(edit) }), true, 0);
-        track.apply(&event("7-a", Signal::Waiting { what: "permission_prompt".into(), ask: None }), true, 0);
-        assert_eq!(track.info().unwrap().ask, Some(Ask::Edit("/p/src/remote.rs".into())));
+        assert!(track.apply(&event("7-a", Signal::Waiting { what: "Edit".into(), ask: Some(edit) }), true, 0).shown);
+        let reminder =
+            track.apply(&event("7-a", Signal::Waiting { what: "permission_prompt".into(), ask: None }), true, 0);
+        assert!(!reminder.shown, "a reminder is not a second request");
+        let agent = track.info().unwrap();
+        assert_eq!((agent.what.as_deref(), &agent.ask), (Some("Edit"), &Some(Ask::Edit("/p/src/remote.rs".into()))));
         track.typed(0);
         assert_eq!(track.info().unwrap().ask, None);
         track.apply(&event("7-a", Signal::Waiting { what: "elicitation".into(), ask: None }), true, 0);

@@ -59,6 +59,7 @@ hook SessionStart '{"session_id":"fake","source":"startup"}'
 hook UserPromptSubmit '{"session_id":"fake","prompt":"fix the tests"}'
 echo "thinking..."
 gate 1
+hook PermissionRequest '{"session_id":"fake","tool_name":"Bash","tool_input":{"command":"cargo test"}}'
 hook Notification '{"session_id":"fake","notification_type":"permission_prompt","message":"Allow Bash(cargo test)?"}'
 echo "waiting for permission..."
 gate 2

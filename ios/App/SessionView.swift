@@ -110,7 +110,7 @@ struct SessionView: View {
     private var scrollTarget: Int? {
         guard let snapshot = model.screens[session] else { return nil }
         if let cursor = snapshot.cursor {
-            let index = Int(cursor.row) - Int(snapshot.firstRow)
+            let index = Int(snapshot.scrollOffset) + Int(cursor.row) - Int(snapshot.firstRow)
             if index >= 0, index < snapshot.rows.count {
                 return index
             }
@@ -188,21 +188,17 @@ struct SessionView: View {
 
     private var inputLine: some View {
         HStack(spacing: 8) {
-            TextField("type here", text: $input, onCommit: send)
+            TextField("type here", text: $input, onCommit: submit)
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-            Button("↵") {
-                model.core.key(host: host, session: session, key: "enter", mods: 0, text: nil)
-                input = ""
-            }
+            Button("↵", action: submit)
         }
         .padding(8)
     }
 
-    private func send() {
-        let typed = input
+    private func submit() {
+        model.submit(host: host, session: session, line: input)
         input = ""
-        model.core.text(host: host, session: session, text: typed + "\n")
     }
 }

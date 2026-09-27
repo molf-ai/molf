@@ -106,4 +106,11 @@ final class MolfModel: ObservableObject {
     func loadExtraKeys(host: String) {
         extraRows = core.extraKeys(host: host) ?? []
     }
+
+    func submit(host: String, session: UInt64, line: String) {
+        if !line.isEmpty {
+            core.paste(host: host, session: session, text: line)
+        }
+        core.key(host: host, session: session, key: "enter", mods: 0, text: nil)
+    }
 }

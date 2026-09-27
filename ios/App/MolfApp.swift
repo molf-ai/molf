@@ -44,9 +44,9 @@ struct MolfApp: App {
                                 try? await Task.sleep(nanoseconds: 300_000_000)
                             }
                             try? await Task.sleep(nanoseconds: 2_000_000_000)
-                            let text = typed.dropFirst("molf-type:".count).replacing("+", with: " ")
+                            let text = String(typed.dropFirst("molf-type:".count).replacing("+", with: " "))
                             if let host = model.hosts.first, let session = model.autoOpen {
-                                model.core.text(host: host.id, session: session, text: text + "\n")
+                                model.submit(host: host.id, session: session, line: text)
                             }
                         }
                     }

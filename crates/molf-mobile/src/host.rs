@@ -130,7 +130,7 @@ pub enum Msg {
     /// From the connection numbered `.0`: one that is over says nothing
     /// about the one that replaced it.
     Event(u64, Event),
-    Attached(u64, SessionId, CallResult),
+    Attached(u64, SessionId, Box<CallResult>),
     /// Drop this connection and make a new one now: the network changed,
     /// or a ping went unanswered (MB7).
     Reconnect,
@@ -255,7 +255,7 @@ impl HostLink {
                 overscan: overscan(rows),
             },
             move |result| {
-                let _ = to_worker.send(Msg::Attached(generation, session, result));
+                let _ = to_worker.send(Msg::Attached(generation, session, Box::new(result)));
             },
         );
     }
@@ -293,16 +293,15 @@ impl HostLink {
         }
     }
 
-    /// State, sessions, and how many agents wait unseen: a row of Computers.
-    pub fn summary(&self) -> (HostState, usize, usize) {
+    /// State, sessions, how many agents wait unseen, and how many need the
+    /// person at all: a row of Computers.
+    pub fn summary(&self) -> (HostState, usize, usize, usize) {
         let model = self.model.lock().unwrap();
-        let waiting = model
-            .sessions
-            .all()
-            .iter()
-            .filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Waiting && !a.seen))
-            .count();
-        (model.state, model.sessions.len(), waiting)
+        let agents = || model.sessions.all().iter().filter_map(|s| s.agent.as_ref());
+        let waiting = agents().filter(|a| a.state == AgentState::Waiting && !a.seen).count();
+        let needs_you =
+            agents().filter(|a| a.state == AgentState::Waiting || (a.state == AgentState::Done && !a.seen)).count();
+        (model.state, model.sessions.len(), waiting, needs_you)
     }
 
     pub fn sessions<T>(&self, read: impl FnOnce(&[SessionInfo]) -> T) -> T {
@@ -538,7 +537,7 @@ impl Worker {
                 // A connection that is over says nothing about this one.
                 Ok(Msg::Event(from, _)) | Ok(Msg::Attached(from, _, _)) if from != generation => {}
                 Ok(Msg::Event(_, Event::Update(update))) => self.on_update(&client, *update),
-                Ok(Msg::Attached(_, session, result)) => self.on_attached(session, result),
+                Ok(Msg::Attached(_, session, result)) => self.on_attached(session, *result),
                 Ok(Msg::Reconnect) => {
                     tracing::info!(host = %self.fingerprint.short(), "reconnecting on request");
                     self.model.lock().unwrap().client = None;
@@ -592,7 +591,7 @@ impl Worker {
                 overscan: overscan(rows),
             },
             move |result| {
-                let _ = to_worker.send(Msg::Attached(generation, session, result));
+                let _ = to_worker.send(Msg::Attached(generation, session, Box::new(result)));
             },
         );
     }

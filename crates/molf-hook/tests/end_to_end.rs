@@ -33,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use molf_agents::{Agent, HookEvent, ListenerHandle, Signal};
+use molf_agents::{Agent, Ask, HookEvent, ListenerHandle, Signal};
 use serde_json::Value;
 
 #[path = "../../molf-agents/src/busy.rs"]
@@ -246,7 +246,7 @@ fn a_claude_code_turn_arrives_as_signals_in_order() {
         Signal::Prompt { text: prompt.into() },
         Signal::Working,
         Signal::Working,
-        Signal::Waiting { what: "Bash".into() },
+        Signal::Waiting { what: "Bash".into(), ask: Some(Ask::Run("touch molf-probe.txt".into())) },
         Signal::Done,
         Signal::Ended,
     ];

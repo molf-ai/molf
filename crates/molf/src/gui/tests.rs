@@ -1040,6 +1040,8 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
             state: molf_proto::AgentState::Working,
             what: None,
             seen: true,
+            ask: None,
+            since: None,
         })
     });
     // Session 3 hidden: pinned, its tab closed, the session alive.
@@ -1214,7 +1216,14 @@ fn agent_changed(cx: &mut TestAppContext, daemon: &Daemon, id: u64, state: molf_
     let info = {
         let mut sessions = daemon.0.sessions.borrow_mut();
         let info = sessions.iter_mut().find(|s| s.id.0 == id).expect("a made-up session");
-        info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen: false });
+        info.agent = Some(molf_proto::AgentInfo {
+            name: "claude".into(),
+            state,
+            what: None,
+            seen: false,
+            ask: None,
+            since: None,
+        });
         info.clone()
     };
     cx.update(|cx| {

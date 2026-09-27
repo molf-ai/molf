@@ -681,7 +681,7 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
     };
     daemon.hub.agent_event(event(molf_agents::Signal::Started));
     daemon.hub.agent_event(event(molf_agents::Signal::Working));
-    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into() }));
+    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into(), ask: None }));
     assert!(until(|| noted
         .attention
         .lock()
@@ -690,13 +690,51 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
         .any(|(s, _, k)| *s == session.id.0 && *k == Some(molf_mobile::AgentDot::Waiting))));
     let count = noted.attention.lock().unwrap().len();
     // The same state again: no second note.
-    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into() }));
+    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into(), ask: None }));
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(noted.attention.lock().unwrap().len(), count);
     // Seen from the phone: the note is taken back.
     core.mark_seen(host.clone(), session.id.0);
     assert!(until(|| noted.attention.lock().unwrap().iter().any(|(s, _, k)| *s == session.id.0 && k.is_none())));
     assert_eq!(core.hosts()[0].waiting, 0);
+}
+
+#[test]
+fn the_phone_learns_what_an_agent_asks_since_when_and_whether_it_needs_you() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let asking = spawn(&desk, &folder, "asking");
+    let finished = spawn(&desk, &folder, "finished");
+    assert!(until(|| names(&core, &host).len() == 2));
+    let event = |session: &SessionInfo, signal| molf_agents::HookEvent {
+        session: session.id.0,
+        incarnation: session.incarnation,
+        run: format!("r{}", session.id.0),
+        agent: molf_agents::Agent::Claude,
+        signal,
+    };
+    let before = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let edit = molf_agents::Ask::Edit("/p/src/remote.rs".into());
+    daemon.hub.agent_event(event(&asking, molf_agents::Signal::Working));
+    daemon.hub.agent_event(event(&asking, molf_agents::Signal::Waiting { what: "Edit".into(), ask: Some(edit) }));
+    daemon.hub.agent_event(event(&finished, molf_agents::Signal::Working));
+    daemon.hub.agent_event(event(&finished, molf_agents::Signal::Done));
+    let agent_of = |id: u64| core.sessions(host.clone()).into_iter().find(|s| s.id == id).and_then(|s| s.agent);
+    assert!(until(|| agent_of(asking.id.0).is_some_and(|a| a.ask.is_some())));
+    let asked = agent_of(asking.id.0).unwrap();
+    assert_eq!(asked.ask, Some(molf_mobile::AgentAsk::Edit { path: "/p/src/remote.rs".into() }));
+    assert!(asked.since.is_some_and(|since| since >= before));
+    assert!(until(|| core.hosts()[0].needs_you == 2));
+    assert_eq!(core.hosts()[0].waiting, 1, "Android's count is still waiting and unseen only");
+    core.mark_seen(host.clone(), finished.id.0);
+    assert!(until(|| core.hosts()[0].needs_you == 1));
+    core.mark_seen(host.clone(), asking.id.0);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(core.hosts()[0].needs_you, 1, "a question looked at is still unanswered");
 }
 
 #[test]

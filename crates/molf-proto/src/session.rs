@@ -57,6 +57,19 @@ pub struct AgentInfo {
     pub what: Option<String>,
     /// Whether the person has looked since the state last changed (P36).
     pub seen: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Ask>,
+    /// Seconds since the Unix epoch, on the daemon's clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
+}
+
+/// What the agent sent: never log it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ask {
+    Edit(String),
+    Run(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

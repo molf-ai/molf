@@ -87,7 +87,7 @@ impl Actions {
 /// taken in over a newer update (D93).
 enum Message {
     Snapshot(Vec<SessionInfo>),
-    Update(Update),
+    Update(Box<Update>),
     Closed,
 }
 
@@ -108,7 +108,7 @@ pub fn run(dirs: Dirs) -> i32 {
         hello,
         Box::new(move |event| {
             let _ = events.send(match event {
-                Event::Update(update) => Message::Update(*update),
+                Event::Update(update) => Message::Update(update),
                 Event::Closed { .. } => Message::Closed,
             });
         }),
@@ -141,17 +141,19 @@ fn follow(messages: Receiver<Message>, icon: Box<dyn Icon>) {
                 order = list.iter().map(|s| s.id).collect();
                 sessions = list.into_iter().map(|s| (s.id, s)).collect();
             }
-            Message::Update(Update::SessionAdded { session } | Update::SessionChanged { session }) => {
-                if !sessions.contains_key(&session.id) {
-                    order.push(session.id);
+            Message::Update(update) => match *update {
+                Update::SessionAdded { session } | Update::SessionChanged { session } => {
+                    if !sessions.contains_key(&session.id) {
+                        order.push(session.id);
+                    }
+                    sessions.insert(session.id, session);
                 }
-                sessions.insert(session.id, session);
-            }
-            Message::Update(Update::SessionRemoved { session }) => {
-                sessions.remove(&session);
-                order.retain(|id| *id != session);
-            }
-            Message::Update(_) => continue,
+                Update::SessionRemoved { session } => {
+                    sessions.remove(&session);
+                    order.retain(|id| *id != session);
+                }
+                _ => continue,
+            },
             Message::Closed => break,
         }
         let summary = Summary::of(order.iter().filter_map(|id| sessions.get(id)));
@@ -208,7 +210,14 @@ mod tests {
             cols: 80,
             rows: 24,
             lifecycle: Default::default(),
-            agent: agent.map(|(state, seen)| AgentInfo { name: "claude".into(), state, what: None, seen }),
+            agent: agent.map(|(state, seen)| AgentInfo {
+                name: "claude".into(),
+                state,
+                what: None,
+                seen,
+                ask: None,
+                since: None,
+            }),
             history_lost: false,
             pinned: false,
         }

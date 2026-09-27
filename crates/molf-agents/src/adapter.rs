@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::{Signal, claude, codex, version::Version};
+use crate::{Ask, Signal, claude, codex, version::Version};
 
 /// An agent CLI molf has an adapter for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -110,6 +110,19 @@ pub(crate) fn prompt(payload: &Value) -> Option<Signal> {
 
 pub(crate) fn text<'a>(payload: &'a Value, field: &str) -> &'a str {
     payload.get(field).and_then(Value::as_str).unwrap_or("")
+}
+
+pub(crate) fn waiting_for_tool(payload: &Value) -> Signal {
+    let input = payload.get("tool_input").unwrap_or(&Value::Null);
+    let field = |name: &str| input.get(name).and_then(Value::as_str).map(str::to_string);
+    let tool = text(payload, "tool_name");
+    let ask = match tool {
+        "Bash" => field("command").map(Ask::Run),
+        "Edit" | "Write" | "MultiEdit" => field("file_path").map(Ask::Edit),
+        "NotebookEdit" => field("notebook_path").map(Ask::Edit),
+        _ => None,
+    };
+    Signal::Waiting { what: tool.to_string(), ask }
 }
 
 /// A path that goes into a hook definition or an argument as text. Such a

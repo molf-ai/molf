@@ -42,7 +42,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Signal,
-    adapter::{Injection, prompt, text, utf8},
+    adapter::{Injection, prompt, text, utf8, waiting_for_tool},
     files::write_if_changed,
     version::Version,
 };
@@ -105,13 +105,15 @@ pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
         // user (`AskUserQuestion`) and plan approval go through the same
         // path — their permission check answers "ask" — so this one event
         // covers "waits for a human" in all its forms.
-        "PermissionRequest" => vec![Signal::Waiting { what: text(payload, "tool_name").to_string() }],
-        "Elicitation" => vec![Signal::Waiting { what: "elicitation".into() }],
+        "PermissionRequest" => vec![waiting_for_tool(payload)],
+        "Elicitation" => vec![Signal::Waiting { what: "elicitation".into(), ask: None }],
         "Notification" => match text(payload, "notification_type") {
             // The same dialog as `PermissionRequest`, announced a few
             // seconds later if nobody answered; harmless as a repeat, and
             // the only signal if a future dialog skips the hook above.
-            kind @ ("permission_prompt" | "elicitation_dialog") => vec![Signal::Waiting { what: kind.to_string() }],
+            kind @ ("permission_prompt" | "elicitation_dialog") => {
+                vec![Signal::Waiting { what: kind.to_string(), ask: None }]
+            }
             "idle_prompt" => vec![Signal::Idle],
             // Login results, background agents of `claude agents`, quota
             // notices: true, but not about this agent's turn.
@@ -164,6 +166,7 @@ fn settings(hook: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Ask;
 
     #[test]
     fn a_path_with_spaces_and_quotes_needs_no_quoting_in_exec_form() {
@@ -202,6 +205,33 @@ mod tests {
         }
         assert_eq!(translate("SessionStart", &json!({ "source": "compact" })), vec![]);
         assert_eq!(translate("SessionEnd", &json!({ "reason": "clear" })), vec![]);
+    }
+
+    #[test]
+    fn a_permission_names_the_file_or_the_command_and_nothing_else() {
+        let asked = |tool: &str, input: Value| {
+            translate("PermissionRequest", &json!({ "tool_name": tool, "tool_input": input }))
+        };
+        let waiting = |what: &str, ask| vec![Signal::Waiting { what: what.into(), ask }];
+        assert_eq!(
+            asked("Edit", json!({ "file_path": "/p/src/remote.rs" })),
+            waiting("Edit", Some(Ask::Edit("/p/src/remote.rs".into())))
+        );
+        assert_eq!(
+            asked("Write", json!({ "file_path": "/p/a.txt" })),
+            waiting("Write", Some(Ask::Edit("/p/a.txt".into())))
+        );
+        assert_eq!(
+            asked("NotebookEdit", json!({ "notebook_path": "/p/n.ipynb" })),
+            waiting("NotebookEdit", Some(Ask::Edit("/p/n.ipynb".into())))
+        );
+        assert_eq!(
+            asked("Bash", json!({ "command": "./deploy.sh" })),
+            waiting("Bash", Some(Ask::Run("./deploy.sh".into())))
+        );
+        assert_eq!(asked("Read", json!({ "file_path": "/etc/hosts" })), waiting("Read", None));
+        assert_eq!(asked("AskUserQuestion", json!({ "questions": [] })), waiting("AskUserQuestion", None));
+        assert_eq!(asked("Bash", Value::Null), waiting("Bash", None));
     }
 
     #[test]

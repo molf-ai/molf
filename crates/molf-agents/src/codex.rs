@@ -71,7 +71,7 @@ use serde_json::Value;
 
 use crate::{
     Signal,
-    adapter::{Injection, prompt, text, utf8},
+    adapter::{Injection, prompt, text, utf8, waiting_for_tool},
     quote::{plain_path, toml_basic},
     version::Version,
 };
@@ -118,7 +118,7 @@ pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
         "SessionStart" => vec![Signal::Started],
         "UserPromptSubmit" => prompt(payload).into_iter().chain([Signal::Working]).collect(),
         "PreToolUse" | "PostToolUse" => vec![Signal::Working],
-        "PermissionRequest" => vec![Signal::Waiting { what: text(payload, "tool_name").to_string() }],
+        "PermissionRequest" => vec![waiting_for_tool(payload)],
         // Root turns only: a spawned sub-agent ends with `SubagentStop`,
         // which is not subscribed to.
         "Stop" => vec![Signal::Done],

@@ -66,7 +66,7 @@ pub enum Signal {
     /// The agent stopped for a human: a permission, a question. `what` is the
     /// CLI's own word for the reason — a tool name, a notification kind — and
     /// is data for diagnostics, not text to display.
-    Waiting { what: String },
+    Waiting { what: String, ask: Option<Ask> },
     /// The turn ended by itself.
     Done,
     /// No turn is running and none has just finished: the turn was interrupted,
@@ -75,6 +75,13 @@ pub enum Signal {
     Idle,
     /// The agent is exiting. Not the shell's exit: the pty lives on (DM15).
     Ended,
+}
+
+/// What the agent sent: never log it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ask {
+    Edit(String),
+    Run(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]

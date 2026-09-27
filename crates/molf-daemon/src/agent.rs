@@ -9,7 +9,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use molf_agents::{Agent, HookEvent, Signal};
-use molf_proto::{AgentInfo, AgentState};
+use molf_proto::{AgentInfo, AgentState, Ask};
 
 use crate::{names, process_watch::Watch};
 
@@ -62,7 +62,7 @@ impl AgentTrack {
     /// One hook of an agent adapter, already translated into our terms.
     /// Whether it belongs to this session's current process is the caller's
     /// question; whether it belongs to the current run is answered here.
-    pub fn apply(&mut self, event: &HookEvent, names_from_prompt: bool) -> Changed {
+    pub fn apply(&mut self, event: &HookEvent, names_from_prompt: bool, now: u64) -> Changed {
         // A hook of an agent run that has been replaced or has ended must
         // not touch what is here now (S8).
         if self.closed_runs.contains(&event.run) {
@@ -85,6 +85,7 @@ impl AgentTrack {
                 self.named_this_run = false;
                 agent.state = AgentState::Present;
                 agent.what = None;
+                agent.ask = None;
                 agent.seen = true;
             }
             Signal::Prompt { text } => {
@@ -97,20 +98,27 @@ impl AgentTrack {
                 }
                 agent.state = AgentState::Working;
                 agent.what = None;
+                agent.ask = None;
                 agent.seen = true;
             }
             Signal::Working => {
                 self.run.get_or_insert_with(|| event.run.clone());
                 agent.state = AgentState::Working;
                 agent.what = None;
+                agent.ask = None;
                 agent.seen = true;
             }
-            Signal::Waiting { what } => {
+            Signal::Waiting { what, ask } => {
                 self.run.get_or_insert_with(|| event.run.clone());
                 // The same request again is not a new request for attention
                 // (S11): `seen` survives a repeated hook.
                 if agent.state != AgentState::Waiting || agent.what.as_deref() != Some(what.as_str()) {
                     agent.seen = false;
+                }
+                // Claude Code announces a dialog it already asked about as a
+                // notification that no longer says what the dialog is for.
+                if ask.is_some() || agent.state != AgentState::Waiting {
+                    agent.ask = ask.clone().map(on_the_wire);
                 }
                 agent.state = AgentState::Waiting;
                 agent.what = Some(what.clone());
@@ -122,6 +130,7 @@ impl AgentTrack {
                 }
                 agent.state = AgentState::Done;
                 agent.what = None;
+                agent.ask = None;
             }
             // No turn is running and none has just finished: it ends
             // "working", and leaves a finished turn finished until seen.
@@ -130,6 +139,7 @@ impl AgentTrack {
                 if matches!(agent.state, AgentState::Working | AgentState::Waiting) {
                     agent.state = AgentState::Present;
                     agent.what = None;
+                    agent.ask = None;
                     agent.seen = true;
                 }
             }
@@ -138,6 +148,9 @@ impl AgentTrack {
                 self.exited();
                 return Changed { shown: before.is_some(), ..Default::default() };
             }
+        }
+        if agent.since.is_none() || before.as_ref().map(|b| b.state) != Some(agent.state) {
+            agent.since = Some(now);
         }
         let mut watch = None;
         if self.run != before_run {
@@ -188,10 +201,10 @@ impl AgentTrack {
     /// The foreground process can confirm that an agent is *there*. It can
     /// never say "waiting" or "done": without a hook the state is `unknown`,
     /// and that is what is shown (S8).
-    pub fn presence(&mut self, foreground: Option<Agent>) -> bool {
+    pub fn presence(&mut self, foreground: Option<Agent>, now: u64) -> bool {
         match (foreground, &self.agent) {
             (Some(agent), None) => {
-                self.agent = Some(AgentInfo { state: AgentState::Unknown, ..present(agent) });
+                self.agent = Some(AgentInfo { state: AgentState::Unknown, since: Some(now), ..present(agent) });
                 true
             }
             // Known only by its process, and the process is gone.
@@ -206,11 +219,13 @@ impl AgentTrack {
     /// The person typed into the session. Neither CLI says anything between a
     /// permission being granted and the tool finishing, so an answer typed at
     /// a waiting agent is what ends "waiting" (S8).
-    pub fn typed(&mut self) -> bool {
+    pub fn typed(&mut self, now: u64) -> bool {
         match self.agent.as_mut() {
             Some(agent) if agent.state == AgentState::Waiting => {
                 agent.state = AgentState::Working;
                 agent.what = None;
+                agent.ask = None;
+                agent.since = Some(now);
                 agent.seen = true;
                 true
             }
@@ -230,8 +245,22 @@ impl AgentTrack {
     }
 }
 
+fn on_the_wire(ask: molf_agents::Ask) -> Ask {
+    match ask {
+        molf_agents::Ask::Edit(path) => Ask::Edit(path),
+        molf_agents::Ask::Run(command) => Ask::Run(command),
+    }
+}
+
 fn present(agent: Agent) -> AgentInfo {
-    AgentInfo { name: agent.name().to_string(), state: AgentState::Present, what: None, seen: true }
+    AgentInfo {
+        name: agent.name().to_string(),
+        state: AgentState::Present,
+        what: None,
+        seen: true,
+        ask: None,
+        since: None,
+    }
 }
 
 #[cfg(test)]
@@ -249,12 +278,12 @@ mod tests {
     #[test]
     fn a_turn_goes_from_working_to_done_unseen_and_seen_on_a_look() {
         let mut track = AgentTrack::default();
-        assert_eq!(track.apply(&event("7-a", Signal::Started), true).watch, Some(7));
+        assert_eq!(track.apply(&event("7-a", Signal::Started), true, 0).watch, Some(7));
         assert_eq!(state(&track), Some((AgentState::Present, true)));
-        let prompt = track.apply(&event("7-a", Signal::Prompt { text: "fix the build".into() }), true);
+        let prompt = track.apply(&event("7-a", Signal::Prompt { text: "fix the build".into() }), true, 0);
         assert_eq!(prompt.name.as_deref(), Some("fix the build"));
         assert_eq!(prompt.watch, None, "same run, same watch");
-        assert!(track.apply(&event("7-a", Signal::Done), true).shown);
+        assert!(track.apply(&event("7-a", Signal::Done), true, 0).shown);
         assert_eq!(state(&track), Some((AgentState::Done, false)));
         assert!(track.mark_seen());
         assert!(!track.mark_seen(), "seen once is seen");
@@ -263,90 +292,130 @@ mod tests {
     #[test]
     fn only_the_first_prompt_of_a_run_names_and_only_when_allowed() {
         let mut track = AgentTrack::default();
-        track.apply(&event("7-a", Signal::Started), true);
-        assert!(track.apply(&event("7-a", Signal::Prompt { text: "first".into() }), true).name.is_some());
-        assert!(track.apply(&event("7-a", Signal::Prompt { text: "second".into() }), true).name.is_none());
-        track.apply(&event("8-b", Signal::Started), true);
-        assert!(track.apply(&event("8-b", Signal::Prompt { text: "third".into() }), false).name.is_none());
+        track.apply(&event("7-a", Signal::Started), true, 0);
+        assert!(track.apply(&event("7-a", Signal::Prompt { text: "first".into() }), true, 0).name.is_some());
+        assert!(track.apply(&event("7-a", Signal::Prompt { text: "second".into() }), true, 0).name.is_none());
+        track.apply(&event("8-b", Signal::Started), true, 0);
+        assert!(track.apply(&event("8-b", Signal::Prompt { text: "third".into() }), false, 0).name.is_none());
     }
 
     #[test]
     fn only_a_run_heard_through_its_hooks_is_running() {
         let mut track = AgentTrack::default();
-        track.presence(Some(Agent::Claude));
+        track.presence(Some(Agent::Claude), 0);
         assert_eq!(track.running(), None, "a process name is not a run");
-        track.apply(&event("7-a", Signal::Started), true);
+        track.apply(&event("7-a", Signal::Started), true, 0);
         assert_eq!(track.running(), Some(Agent::Claude));
-        track.apply(&event("7-a", Signal::Ended), true);
+        track.apply(&event("7-a", Signal::Ended), true, 0);
         assert_eq!(track.running(), None);
     }
 
     #[test]
     fn a_name_from_the_agent_keeps_the_prompt_from_naming_until_the_next_run() {
         let mut track = AgentTrack::default();
-        track.apply(&event("7-a", Signal::Started), true);
+        track.apply(&event("7-a", Signal::Started), true, 0);
         track.titled();
-        assert!(track.apply(&event("7-a", Signal::Prompt { text: "first".into() }), true).name.is_none());
-        track.apply(&event("8-b", Signal::Started), true);
-        assert!(track.apply(&event("8-b", Signal::Prompt { text: "next".into() }), true).name.is_some());
+        assert!(track.apply(&event("7-a", Signal::Prompt { text: "first".into() }), true, 0).name.is_none());
+        track.apply(&event("8-b", Signal::Started), true, 0);
+        assert!(track.apply(&event("8-b", Signal::Prompt { text: "next".into() }), true, 0).name.is_some());
     }
 
     #[test]
     fn a_late_hook_of_a_replaced_or_ended_run_changes_nothing() {
         let mut track = AgentTrack::default();
-        track.apply(&event("7-a", Signal::Started), true);
-        track.apply(&event("8-b", Signal::Started), true);
-        assert_eq!(track.apply(&event("7-a", Signal::Waiting { what: "Bash".into() }), true), Changed::default());
-        assert_eq!(track.apply(&event("7-a", Signal::Started), true), Changed::default(), "a closed run stays closed");
-        assert!(track.apply(&event("8-b", Signal::Ended), true).shown);
+        track.apply(&event("7-a", Signal::Started), true, 0);
+        track.apply(&event("8-b", Signal::Started), true, 0);
+        assert_eq!(
+            track.apply(&event("7-a", Signal::Waiting { what: "Bash".into(), ask: None }), true, 0),
+            Changed::default()
+        );
+        assert_eq!(
+            track.apply(&event("7-a", Signal::Started), true, 0),
+            Changed::default(),
+            "a closed run stays closed"
+        );
+        assert!(track.apply(&event("8-b", Signal::Ended), true, 0).shown);
         assert!(track.info().is_none());
-        assert_eq!(track.apply(&event("8-b", Signal::Working), true), Changed::default());
+        assert_eq!(track.apply(&event("8-b", Signal::Working), true, 0), Changed::default());
     }
 
     #[test]
     fn the_same_request_again_keeps_seen_and_typing_ends_waiting() {
         let mut track = AgentTrack::default();
-        let waiting = event("7-a", Signal::Waiting { what: "Bash".into() });
-        track.apply(&waiting, true);
+        let waiting = event("7-a", Signal::Waiting { what: "Bash".into(), ask: None });
+        track.apply(&waiting, true, 0);
         assert!(track.mark_seen());
-        assert!(!track.apply(&waiting, true).shown, "a repeated hook is not news");
+        assert!(!track.apply(&waiting, true, 0).shown, "a repeated hook is not news");
         assert_eq!(state(&track), Some((AgentState::Waiting, true)));
-        assert!(track.typed());
+        assert!(track.typed(0));
         assert_eq!(state(&track), Some((AgentState::Working, true)));
-        assert!(!track.typed());
+        assert!(!track.typed(0));
     }
 
     #[test]
     fn idle_ends_working_but_leaves_done_until_seen() {
         let mut track = AgentTrack::default();
-        track.apply(&event("7-a", Signal::Working), true);
-        track.apply(&event("7-a", Signal::Idle), true);
+        track.apply(&event("7-a", Signal::Working), true, 0);
+        track.apply(&event("7-a", Signal::Idle), true, 0);
         assert_eq!(state(&track), Some((AgentState::Present, true)));
-        track.apply(&event("7-a", Signal::Done), true);
-        track.apply(&event("7-a", Signal::Idle), true);
+        track.apply(&event("7-a", Signal::Done), true, 0);
+        track.apply(&event("7-a", Signal::Idle), true, 0);
         assert_eq!(state(&track), Some((AgentState::Done, false)));
     }
 
     #[test]
     fn a_process_name_says_present_as_unknown_and_its_absence_ends_it() {
         let mut track = AgentTrack::default();
-        assert!(track.presence(Some(Agent::Codex)));
+        assert!(track.presence(Some(Agent::Codex), 0));
         assert_eq!(state(&track), Some((AgentState::Unknown, true)));
-        assert!(!track.presence(Some(Agent::Codex)));
-        assert!(track.presence(None));
+        assert!(!track.presence(Some(Agent::Codex), 0));
+        assert!(track.presence(None, 0));
         assert!(track.info().is_none());
         // An agent with a run is ended by its run, not by a process name.
-        track.apply(&event("7-a", Signal::Working), true);
-        assert!(!track.presence(None));
+        track.apply(&event("7-a", Signal::Working), true, 0);
+        assert!(!track.presence(None, 0));
     }
 
     #[test]
     fn only_a_gone_run_process_reaps() {
         let mut track = AgentTrack::default();
-        track.apply(&event("7-a", Signal::Working), true);
+        track.apply(&event("7-a", Signal::Working), true, 0);
         assert!(!track.reap(|_| false));
         assert!(track.reap(|pid| pid == 7));
         assert!(track.info().is_none());
-        assert_eq!(track.apply(&event("7-a", Signal::Working), true), Changed::default(), "and the run is closed");
+        assert_eq!(track.apply(&event("7-a", Signal::Working), true, 0), Changed::default(), "and the run is closed");
+    }
+
+    #[test]
+    fn a_permission_keeps_its_file_through_claudes_reminder_and_drops_it_when_answered() {
+        let mut track = AgentTrack::default();
+        let edit = molf_agents::Ask::Edit("/p/src/remote.rs".into());
+        track.apply(&event("7-a", Signal::Waiting { what: "Edit".into(), ask: Some(edit) }), true, 0);
+        track.apply(&event("7-a", Signal::Waiting { what: "permission_prompt".into(), ask: None }), true, 0);
+        assert_eq!(track.info().unwrap().ask, Some(Ask::Edit("/p/src/remote.rs".into())));
+        track.typed(0);
+        assert_eq!(track.info().unwrap().ask, None);
+        track.apply(&event("7-a", Signal::Waiting { what: "elicitation".into(), ask: None }), true, 0);
+        assert_eq!(track.info().unwrap().ask, None, "a question after an answered edit is not about the file");
+    }
+
+    #[test]
+    fn since_moves_with_the_state_and_not_with_a_repeat_or_a_look() {
+        let mut track = AgentTrack::default();
+        let since = |track: &AgentTrack| track.info().and_then(|a| a.since);
+        track.apply(&event("7-a", Signal::Started), true, 100);
+        assert_eq!(since(&track), Some(100));
+        track.apply(&event("7-a", Signal::Working), true, 110);
+        track.apply(&event("7-a", Signal::Working), true, 120);
+        assert_eq!(since(&track), Some(110));
+        track.apply(&event("7-a", Signal::Done), true, 130);
+        track.mark_seen();
+        assert_eq!(since(&track), Some(130));
+        track.apply(&event("7-a", Signal::Waiting { what: "Bash".into(), ask: None }), true, 140);
+        track.typed(150);
+        assert_eq!(since(&track), Some(150));
+        let mut seen_by_name = AgentTrack::default();
+        seen_by_name.presence(Some(Agent::Codex), 160);
+        assert_eq!(since(&seen_by_name), Some(160));
     }
 }

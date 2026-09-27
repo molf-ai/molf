@@ -117,10 +117,10 @@ impl Core {
         stored
             .into_iter()
             .map(|host| {
-                let (state, sessions, waiting) = host
+                let (state, sessions, waiting, needs_you) = host
                     .fingerprint()
                     .and_then(|fp| links.get(&fp))
-                    .map_or((HostState::Offline, 0, 0), HostLink::summary);
+                    .map_or((HostState::Offline, 0, 0, 0), HostLink::summary);
                 HostInfo {
                     id: host.fingerprint,
                     name: host.name,
@@ -128,6 +128,7 @@ impl Core {
                     state,
                     sessions: sessions as u32,
                     waiting: waiting as u32,
+                    needs_you: needs_you as u32,
                 }
             })
             .collect()

@@ -1,7 +1,7 @@
 //! The records Kotlin sees (MB1), and how each is made from what the
 //! protocol carries. Nothing here holds state.
 
-use molf_proto::{AgentState, CursorShape, ExtraKey, SessionInfo, View};
+use molf_proto::{AgentState, Ask, CursorShape, ExtraKey, SessionInfo, View};
 
 use crate::host::Showing;
 
@@ -107,6 +107,9 @@ pub struct HostInfo {
     pub sessions: u32,
     /// Sessions whose agent waits for an answer and has not been seen.
     pub waiting: u32,
+    /// Sessions whose agent waits, or finished a turn nobody has seen.
+    #[uniffi(default = 0)]
+    pub needs_you: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -123,6 +126,17 @@ pub struct AgentRow {
     pub name: String,
     pub state: AgentDot,
     pub seen: bool,
+    #[uniffi(default = None)]
+    pub ask: Option<AgentAsk>,
+    /// Seconds since the Unix epoch, on the computer's clock.
+    #[uniffi(default = None)]
+    pub since: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum AgentAsk {
+    Edit { path: String },
+    Run { command: String },
 }
 
 /// One row of the Sessions screen.
@@ -197,7 +211,16 @@ impl From<&SessionInfo> for SessionRow {
             cwd: s.cwd.display(),
             pinned: s.pinned,
             running: s.lifecycle.is_running(),
-            agent: s.agent.as_ref().map(|a| AgentRow { name: a.name.clone(), state: a.state.into(), seen: a.seen }),
+            agent: s.agent.as_ref().map(|a| AgentRow {
+                name: a.name.clone(),
+                state: a.state.into(),
+                seen: a.seen,
+                ask: a.ask.clone().map(|ask| match ask {
+                    Ask::Edit(path) => AgentAsk::Edit { path },
+                    Ask::Run(command) => AgentAsk::Run { command },
+                }),
+                since: a.since,
+            }),
         }
     }
 }

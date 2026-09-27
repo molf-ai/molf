@@ -19,8 +19,10 @@ fn session() -> SessionInfo {
         agent: Some(AgentInfo {
             name: "claude".into(),
             state: AgentState::Waiting,
-            what: Some("permission".into()),
+            what: Some("Edit".into()),
             seen: false,
+            ask: Some(Ask::Edit("/home/user/project/src/remote.rs".into())),
+            since: Some(1_790_520_591),
         }),
         history_lost: false,
         pinned: false,
@@ -314,4 +316,17 @@ fn a_reorder_names_the_whole_order() {
         };
         assert_eq!((session, index, pinned), (SessionId(3), 0, true));
     }
+}
+
+#[test]
+fn an_agent_from_an_older_daemon_has_no_ask_and_no_since() {
+    let older = json!({"name": "claude", "state": "waiting", "what": "Bash", "seen": false});
+    let agent: AgentInfo = serde_json::from_value(older).unwrap();
+    assert_eq!((agent.ask, agent.since), (None, None));
+    let newer = AgentInfo { ask: Some(Ask::Run("./deploy.sh".into())), since: Some(7), ..agent };
+    assert_eq!(
+        serde_json::to_value(&newer).unwrap(),
+        json!({"name": "claude", "state": "waiting", "what": "Bash", "seen": false, "ask": {"run": "./deploy.sh"}, "since": 7})
+    );
+    assert_eq!(round_trip(&newer), [newer.clone(), newer]);
 }

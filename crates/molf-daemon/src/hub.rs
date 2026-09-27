@@ -38,7 +38,7 @@ use crate::{
     launch::Launcher,
     names,
     registry::{Outbox, Persist, Registry, Removed},
-    remote::{Remote, listen::AddressSource},
+    remote::{Remote, devices::now_secs, listen::AddressSource},
     seat::{Open, Pending},
     signal::Signal,
     state::DaemonState,
@@ -710,7 +710,7 @@ impl Hub {
             }
             let Some(foreground) = entry.live().and_then(|s| s.foreground()) else { continue };
             // An adapter's CLI name is also its process name: the shim `exec`s it.
-            if entry.meta.lock().unwrap().agent.presence(molf_agents::Agent::from_name(&foreground.comm)) {
+            if entry.meta.lock().unwrap().agent.presence(molf_agents::Agent::from_name(&foreground.comm), now_secs()) {
                 self.changed(&entry);
             }
             let is_shell = SHELLS.contains(&foreground.comm.as_str())
@@ -739,7 +739,7 @@ impl Hub {
 
     /// The person typed into the session: see `AgentTrack::typed`.
     pub fn typed_into(&self, entry: &Entry) {
-        if entry.meta.lock().unwrap().agent.typed() {
+        if entry.meta.lock().unwrap().agent.typed(now_secs()) {
             self.changed(entry);
         }
     }
@@ -755,7 +755,7 @@ impl Hub {
             if entry.incarnation() != event.incarnation || !meta.lifecycle.is_running() {
                 return;
             }
-            let changed = meta.agent.apply(&event, config.names_from_prompt);
+            let changed = meta.agent.apply(&event, config.names_from_prompt, now_secs());
             let mut renamed = changed.name.is_some() && changed.name != meta.agent_name;
             if renamed {
                 meta.agent_name = changed.name.clone();
@@ -815,7 +815,7 @@ impl Hub {
     ) -> Option<CallResult> {
         let mut registry = self.registry.lock().unwrap();
         match registry.open_window(request_id.clone(), Pending { requester, reply_id }) {
-            Open::Answer(result) => Some(result),
+            Open::Answer(result) => Some(*result),
             Open::Ask { gui } => {
                 registry.send_to(gui, Update::OpenWindow { request_id, cwd });
                 None

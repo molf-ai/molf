@@ -35,7 +35,7 @@ const OPENED_KEPT: usize = 32;
 #[derive(Debug)]
 pub enum Open {
     /// Answer at once.
-    Answer(CallResult),
+    Answer(Box<CallResult>),
     /// Ask this GUI; the answer comes when it confirms.
     Ask { gui: u64 },
 }
@@ -60,14 +60,14 @@ impl Seat {
 
     pub fn open(&mut self, request_id: String, pending: Pending, connected: impl Fn(u64) -> bool) -> Open {
         let Some(gui) = self.holder(connected) else {
-            return Open::Answer(CallResult::Error(CallError::refused(RefusedReason::NoGui)));
+            return Open::Answer(Box::new(CallResult::Error(CallError::refused(RefusedReason::NoGui))));
         };
         if self.opened.contains(&request_id) {
-            return Open::Answer(CallResult::Ok);
+            return Open::Answer(Box::new(CallResult::Ok));
         }
         if self.pending.contains_key(&request_id) {
             // The same request again while the first is in flight: one window.
-            return Open::Answer(CallResult::Error(CallError::refused(RefusedReason::Busy)));
+            return Open::Answer(Box::new(CallResult::Error(CallError::refused(RefusedReason::Busy))));
         }
         self.pending.insert(request_id, pending);
         Open::Ask { gui }
@@ -144,13 +144,17 @@ mod tests {
     fn a_repeated_request_opens_one_window() {
         let mut seat = Seat::default();
         let ask = |seat: &mut Seat| seat.open("r".into(), Pending { requester: ASKER, reply_id: 1 }, |_| true);
-        assert!(matches!(ask(&mut seat), Open::Answer(CallResult::Error(_))), "no GUI yet");
+        assert!(
+            matches!(ask(&mut seat), Open::Answer(answer) if matches!(*answer, CallResult::Error(_))),
+            "no GUI yet"
+        );
         seat.register(GUI, |_| true).unwrap();
         assert!(matches!(ask(&mut seat), Open::Ask { gui: GUI }));
-        let Open::Answer(CallResult::Error(busy)) = ask(&mut seat) else { panic!() };
+        let Open::Answer(answer) = ask(&mut seat) else { panic!() };
+        let CallResult::Error(busy) = *answer else { panic!() };
         assert_eq!(busy.reason(), Some(RefusedReason::Busy));
         assert!(seat.opened("r").is_some());
-        assert!(matches!(ask(&mut seat), Open::Answer(CallResult::Ok)));
+        assert!(matches!(ask(&mut seat), Open::Answer(answer) if matches!(*answer, CallResult::Ok)));
     }
 
     #[test]

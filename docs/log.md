@@ -9,6 +9,18 @@
 
 ## Записи
 
+- **2026-09-27** — Обновлённый макет iOS (23 доски: настройки в одну
+  страницу, Live Activity, без свайпа, «needs you») просит под сессией
+  «что спрашивает» и «когда закончил»; первым срезом демон научился это
+  говорить (D154, S8a): адаптеры берут файл или команду из `tool_input`
+  `PermissionRequest`, редуктор ставит время смены состояния, ядро
+  телефона отдаёт `ask`, `since` и `needs_you`. Напоминание Claude Code о
+  том же диалоге приходит без `tool_input` — оно не стирает `ask`.
+  Проверено: запись настоящего Claude Code 2.1.278 (`Bash` →
+  `run touch molf-probe.txt`), `cargo test -p molf-proto -p molf-agents -p
+  molf-hook -p molf-mobile -p molf-daemon -p molf`, clippy и fmt по
+  workspace; привязки Kotlin с умолчаниями сгенерированы и сверены с
+  вызовами в тестах Android (собрать Android здесь нечем).
 - **2026-09-27** — iOS: сборка на телефон из Xcode падала на «Undefined
   symbol» `word_at` и `copy_selection` — ядро под `aarch64-apple-ios`
   собирал только `build.sh device`, и библиотека в `ios/build/iphoneos/`

@@ -137,6 +137,15 @@ pub struct SessionRow {
     pub agent: Option<AgentRow>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct CellRange {
+    pub revision: u64,
+    pub start_row: u64,
+    pub start_col: u16,
+    pub end_row: u64,
+    pub end_col: u16,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum CoreError {

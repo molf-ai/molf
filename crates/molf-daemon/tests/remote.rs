@@ -623,6 +623,16 @@ fn a_phone_may_not_stop_the_daemon_take_the_seat_or_paint_the_palette() {
     // And what it may do, it does.
     let session = live.spawn(daemon.dirs.state.parent().unwrap());
     assert!(daemon.hub.has_session(session.id));
+    let read = Call::ReadSelection {
+        session: session.id,
+        incarnation: session.incarnation,
+        history_revision: 0,
+        start: (0, 0),
+        end: (0, 0),
+    };
+    if let CallResult::Error(error) = live.call(read) {
+        assert!(!matches!(error.reason(), Some(RefusedReason::Remote)), "copying is the phone's too: {error:?}");
+    }
     live.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 

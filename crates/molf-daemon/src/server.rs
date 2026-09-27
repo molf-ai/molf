@@ -259,6 +259,7 @@ fn allowed_remotely(call: &Call) -> bool {
             | Call::Kill { .. }
             | Call::MarkSeen { .. }
             | Call::Scroll { .. }
+            | Call::ReadSelection { .. }
             | Call::Transcribe { .. }
             // A known phone that forgot this computer pairs again (D130);
             // with no window open the daemon refuses it like any code.

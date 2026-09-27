@@ -9,6 +9,14 @@
 
 ## Записи
 
+- **2026-09-27** — iOS, срез 3 — выделение и копирование (D152): долгое
+  нажатие — слово по правилу окна (`word_at` в ядре, `Selection` из
+  `molf-proto`), ручки, системное меню правки; Copy — `copy_selection`
+  ядра, то есть `ReadSelection` окна с ревизией выделения, `stale` —
+  капсула «The text moved…»; `ReadSelection` в белом списке телефона.
+  Проверено: `cargo test -p molf-mobile` (слово целиком, копия демона,
+  после `Resize` — `stale`), `cargo test -p molf-daemon --test remote`,
+  `ios/build.sh test` — 62 прогона, `cargo xtask ios-live copy`.
 - **2026-09-27** — iOS, срез 2 — терминал: свой `UIView` рисует снимок,
   клавиатура прямо в pty (`UIKeyInput`, аппаратные клавиши через
   `pressesBegan`), свайп и бросок через `Core::scroll`, ряды клавиш и

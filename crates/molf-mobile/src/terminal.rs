@@ -1,11 +1,15 @@
 //! A showing, as Kotlin sees it (MB-3): attaching a session, its copy of
 //! the screen, keys and text into it, and the picture under the finger.
 
-use molf_proto::{InputEvent, KeyAction, KeyInput, SessionId};
+use molf_proto::{
+    Call, CallResult, InputEvent, KeyAction, KeyInput, Pos, SessionId,
+    selection::{Granularity, Selection, Side},
+};
 
 use crate::{
-    api::Core,
-    types::{ExtraKeyInfo, ExtraKeyRow, ScreenSnapshot, ScrollPosition, engine_key},
+    api::{Core, code_name},
+    host::CONNECT_TIMEOUT,
+    types::{CellRange, ExtraKeyInfo, ExtraKeyRow, ScreenSnapshot, ScrollPosition, engine_key},
 };
 
 #[uniffi::export]
@@ -88,5 +92,53 @@ impl Core {
     pub fn extra_keys(&self, host: String) -> Option<Vec<ExtraKeyRow>> {
         let rows = self.with_link_value(&host, |link| link.extra_keys())??;
         Some(rows.iter().map(|row| ExtraKeyRow { keys: row.iter().map(ExtraKeyInfo::from).collect() }).collect())
+    }
+
+    pub fn word_at(&self, host: String, session: u64, row: u64, col: u16) -> Option<CellRange> {
+        self.with_link_value(&host, |link| {
+            link.showing(SessionId(session), |showing| {
+                let replica = &showing.replica;
+                let line = replica.line_at(row)?;
+                let word =
+                    Selection::start(Pos { row, col }, Side::Left, Granularity::Word, Some(line), replica.screen.cols);
+                let (start, end) = word.range();
+                Some(CellRange {
+                    revision: replica.screen.history_revision,
+                    start_row: start.row,
+                    start_col: start.col,
+                    end_row: end.row,
+                    end_col: end.col,
+                })
+            })
+        })
+        .flatten()
+        .flatten()
+    }
+
+    pub fn copy_selection(&self, host: String, session: u64, range: CellRange) -> Option<String> {
+        let id = SessionId(session);
+        let reached = self.with_link_value(&host, |link| link.client().zip(link.incarnation(id))).flatten();
+        let Some((client, incarnation)) = reached else {
+            self.inner.listener.notice(host, "failed".into());
+            return None;
+        };
+        let call = Call::ReadSelection {
+            session: id,
+            incarnation,
+            history_revision: range.revision,
+            start: (range.start_row, range.start_col),
+            end: (range.end_row, range.end_col),
+        };
+        match client.call_blocking(call, CONNECT_TIMEOUT) {
+            CallResult::Text { text } => Some(text),
+            CallResult::Error(error) => {
+                self.inner.listener.notice(host, code_name(&error));
+                None
+            }
+            _ => {
+                self.inner.listener.notice(host, "failed".into());
+                None
+            }
+        }
     }
 }

@@ -232,6 +232,25 @@ final class Model {
         return core.scrollSettle(host: ref.host, session: ref.session)
     }
 
+    func wordAt(row: UInt64, col: UInt16) -> CellRange? {
+        guard let ref = front else { return nil }
+        return core.wordAt(host: ref.host, session: ref.session, row: row, col: col)
+    }
+
+    @discardableResult
+    func copy(_ range: CellRange) -> Task<Void, Never> {
+        guard let ref = front else { return Task {} }
+        let core = core
+        return Task.detached {
+            let text = core.copySelection(host: ref.host, session: ref.session, range: range)
+            await MainActor.run {
+                if let text {
+                    self.keep(text)
+                }
+            }
+        }
+    }
+
     func submit(_ line: String) {
         guard let ref = front else { return }
         if !line.isEmpty {

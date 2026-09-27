@@ -11,6 +11,8 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
     var spawned: Result<UInt64, CoreError> = .success(7)
     var paired: Result<String, CoreError> = .success("h1")
     var scrolled: ScrollPosition?
+    var word: CellRange?
+    var copied: String?
 
     var calls: [String] {
         lock.withLock { log }
@@ -83,6 +85,14 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
     }
     func text(host: String, session: UInt64, text: String) { record("text \(host) \(session) \(text)") }
     func voiceEnabled(host: String) -> Bool { scriptedVoice }
+    func wordAt(host: String, session: UInt64, row: UInt64, col: UInt16) -> CellRange? {
+        record("wordAt \(host) \(session) \(row) \(col)")
+        return word
+    }
+    func copySelection(host: String, session: UInt64, range: CellRange) -> String? {
+        record("copySelection \(host) \(session) \(range.startRow):\(range.startCol)-\(range.endRow):\(range.endCol)")
+        return copied
+    }
 }
 
 func hostInfo(_ id: String, name: String = "workstation", state: HostState = .connected, sessions: UInt32 = 0, waiting: UInt32 = 0) -> HostInfo {

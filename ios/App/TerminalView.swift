@@ -63,6 +63,27 @@ func spanWidth(_ span: SpanSnapshot) -> Int {
     }
 }
 
+enum Handle {
+    case start
+    case end
+}
+
+func extend(_ range: CellRange, moving handle: Handle, to cell: (UInt64, UInt16)) -> (CellRange, Handle) {
+    var start = (range.startRow, range.startCol)
+    var end = (range.endRow, range.endCol)
+    var handle = handle
+    switch handle {
+    case .start: start = cell
+    case .end: end = cell
+    }
+    if end < start {
+        swap(&start, &end)
+        handle = handle == .start ? .end : .start
+    }
+    let moved = CellRange(revision: range.revision, startRow: start.0, startCol: start.1, endRow: end.0, endCol: end.1)
+    return (moved, handle)
+}
+
 func viewportText(_ screen: ScreenSnapshot) -> String {
     let start = Int(screen.scrollOffset) - Int(screen.firstRow)
     return screen.rows.dropFirst(max(0, start)).prefix(Int(screen.scrollLen))
@@ -85,7 +106,7 @@ struct TerminalRepresentable: UIViewRepresentable {
     }
 }
 
-final class TerminalView: UIView, UIKeyInput {
+final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
     private unowned let model: Model
     private let regular = UIFont(name: "LilexNFM-Regular", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
     private let bold = UIFont(name: "LilexNFM-Bold", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .bold)
@@ -100,6 +121,9 @@ final class TerminalView: UIView, UIKeyInput {
     private var fling: CADisplayLink?
     private var lastFrame: CFTimeInterval = 0
     private var finger = CGPoint.zero
+    private var selection: CellRange?
+    private var dragging: Handle?
+    private lazy var editMenu = UIEditMenuInteraction(delegate: self)
 
     var red = false {
         didSet { if red != oldValue { setNeedsDisplay() } }
@@ -114,8 +138,12 @@ final class TerminalView: UIView, UIKeyInput {
         accessibilityIdentifier = "terminal"
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
+        press.minimumPressDuration = 0.4
         addGestureRecognizer(tap)
         addGestureRecognizer(pan)
+        addGestureRecognizer(press)
+        addInteraction(editMenu)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -166,8 +194,90 @@ final class TerminalView: UIView, UIKeyInput {
                 }
                 col += width
             }
+            tint(row: at.top + UInt64(line), top: top, context: context)
         }
         drawCursor(screen, at: at, shift: shift, context: context, foreground: foreground)
+        drawHandles(context: context)
+    }
+
+    private func tint(row: UInt64, top: CGFloat, context: CGContext) {
+        guard let selection, (selection.startRow...selection.endRow).contains(row) else { return }
+        let from = row == selection.startRow ? Int(selection.startCol) : 0
+        let to = row == selection.endRow ? Int(selection.endCol) : cols - 1
+        context.setFillColor(UIColor(red: 10 / 255, green: 132 / 255, blue: 1, alpha: 0.35).cgColor)
+        context.fill(CGRect(x: CGFloat(from) * cellWidth, y: top, width: CGFloat(to - from + 1) * cellWidth, height: cellHeight))
+    }
+
+    private func drawHandles(context: CGContext) {
+        guard let selection, let start = cellOrigin(selection.startRow, selection.startCol),
+              let end = cellOrigin(selection.endRow, selection.endCol + 1)
+        else { return }
+        context.setFillColor(UIColor(red: 10 / 255, green: 132 / 255, blue: 1, alpha: 1).cgColor)
+        context.fill(CGRect(x: start.x - 1, y: start.y - 2, width: 2, height: cellHeight + 2))
+        context.fillEllipse(in: CGRect(x: start.x - 5, y: start.y - 10, width: 10, height: 10))
+        context.fill(CGRect(x: end.x - 1, y: end.y, width: 2, height: cellHeight + 2))
+        context.fillEllipse(in: CGRect(x: end.x - 5, y: end.y + cellHeight, width: 10, height: 10))
+    }
+
+    private func cellOrigin(_ row: UInt64, _ col: UInt16) -> CGPoint? {
+        guard let screen else { return nil }
+        let at = position ?? screen.position
+        let line = CGFloat(Int64(row) - Int64(at.top)) - CGFloat(at.fraction)
+        return CGPoint(x: CGFloat(col) * cellWidth, y: line * cellHeight)
+    }
+
+    private func cell(at point: CGPoint) -> (UInt64, UInt16)? {
+        guard let screen else { return nil }
+        let at = position ?? screen.position
+        let line = Int64(((point.y / cellHeight) + CGFloat(at.fraction)).rounded(.down))
+        let row = Int64(at.top) + line
+        guard row >= 0 else { return nil }
+        let col = max(0, min(cols - 1, Int(point.x / cellWidth)))
+        return (UInt64(row), UInt16(col))
+    }
+
+    private var selectionRect: CGRect? {
+        guard let selection, let start = cellOrigin(selection.startRow, selection.startCol),
+              let end = cellOrigin(selection.endRow, selection.endCol + 1)
+        else { return nil }
+        let left = selection.startRow == selection.endRow ? start.x : 0
+        let right = selection.startRow == selection.endRow ? end.x : bounds.width
+        return CGRect(x: left, y: start.y, width: right - left, height: end.y + cellHeight - start.y)
+    }
+
+    private func handle(near point: CGPoint) -> Handle? {
+        guard let selection, let start = cellOrigin(selection.startRow, selection.startCol),
+              let end = cellOrigin(selection.endRow, selection.endCol + 1)
+        else { return nil }
+        let reach: CGFloat = 24
+        if hypot(point.x - start.x, point.y - start.y) < reach { return .start }
+        if hypot(point.x - end.x, point.y - (end.y + cellHeight)) < reach { return .end }
+        return nil
+    }
+
+    @objc private func pressed(_ press: UILongPressGestureRecognizer) {
+        guard press.state == .began, let cell = cell(at: press.location(in: self)),
+              let word = model.wordAt(row: cell.0, col: cell.1)
+        else { return }
+        selection = word
+        setNeedsDisplay()
+        showMenu()
+    }
+
+    private func showMenu() {
+        guard let rect = selectionRect else { return }
+        editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: rect.midX, y: rect.minY)))
+    }
+
+    private func clearSelection() {
+        selection = nil
+        dragging = nil
+        editMenu.dismissMenu()
+        setNeedsDisplay()
+    }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
+        selectionRect ?? .zero
     }
 
     private func attributes(_ span: SpanSnapshot, color: UIColor) -> [NSAttributedString.Key: Any] {
@@ -226,7 +336,9 @@ final class TerminalView: UIView, UIKeyInput {
     }
 
     @objc private func tapped() {
-        if isFirstResponder {
+        if selection != nil {
+            clearSelection()
+        } else if isFirstResponder {
             resignFirstResponder()
         } else {
             becomeFirstResponder()
@@ -235,6 +347,10 @@ final class TerminalView: UIView, UIKeyInput {
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard let pan = gesture as? UIPanGestureRecognizer else { return true }
+        dragging = handle(near: pan.location(in: self))
+        if dragging != nil {
+            return true
+        }
         let velocity = pan.velocity(in: self)
         return abs(velocity.y) > abs(velocity.x)
     }
@@ -246,6 +362,17 @@ final class TerminalView: UIView, UIKeyInput {
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
         finger = pan.location(in: self)
+        if let handle = dragging, let selection {
+            if let cell = cell(at: finger) {
+                (self.selection, dragging) = extend(selection, moving: handle, to: cell)
+                setNeedsDisplay()
+            }
+            if pan.state == .ended || pan.state == .cancelled {
+                dragging = nil
+                showMenu()
+            }
+            return
+        }
         switch pan.state {
         case .began:
             stopFling()
@@ -353,10 +480,21 @@ final class TerminalView: UIView, UIKeyInput {
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        action == #selector(paste(_:)) ? UIPasteboard.general.hasStrings : super.canPerformAction(action, withSender: sender)
+        switch action {
+        case #selector(copy(_:)): selection != nil
+        case #selector(paste(_:)): UIPasteboard.general.hasStrings
+        default: false
+        }
+    }
+
+    override func copy(_ sender: Any?) {
+        guard let selection else { return }
+        model.copy(selection)
+        clearSelection()
     }
 
     override func paste(_ sender: Any?) {
         model.paste(UIPasteboard.general.string ?? "")
+        clearSelection()
     }
 }

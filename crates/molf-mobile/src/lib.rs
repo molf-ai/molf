@@ -6,7 +6,7 @@
 //! tested without a phone. The core runs on its own threads and calls
 //! Kotlin back on them; Kotlin may ask the core anything from inside a
 //! callback. What waits for the network — `pair`, `spawn`,
-//! `dictation_stop` — says so and is called from a background dispatcher;
+//! `dictation_stop`, `copy_selection` — says so and is called from a background dispatcher;
 //! everything else returns at once and is fit for the main thread.
 
 mod api;

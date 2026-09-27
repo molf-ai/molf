@@ -135,3 +135,45 @@ struct TerminalTests {
         #expect(viewportText(screen) == "one\ntwo")
     }
 }
+
+@MainActor
+struct SelectionTests {
+    let core = ScriptedCore()
+    let word = CellRange(revision: 3, startRow: 40, startCol: 6, endRow: 40, endCol: 23)
+
+    func open() -> Model {
+        core.scriptedHosts = [hostInfo("h1")]
+        core.scriptedSessions = ["h1": [sessionRow(1)]]
+        let model = Model(core: core, defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        model.path = [SessionRef(host: "h1", session: 1)]
+        core.clear()
+        return model
+    }
+
+    @Test func aLongPressAsksTheCoreForTheWordOfTheSessionInFront() {
+        let model = open()
+        core.word = word
+        #expect(model.wordAt(row: 40, col: 9) == word)
+        #expect(core.calls == ["wordAt h1 1 40 9"])
+    }
+
+    @Test func copiedTextIsKept() async {
+        let model = open()
+        var kept: [String] = []
+        model.keep = { kept.append($0) }
+        core.copied = "./src/main_file.rs"
+        await model.copy(word).value
+        core.copied = nil
+        await model.copy(word).value
+        #expect(kept == ["./src/main_file.rs"])
+        #expect(core.calls == ["copySelection h1 1 40:6-40:23", "copySelection h1 1 40:6-40:23"])
+    }
+
+    @Test func aHandleMovesItsEndAndCrossingSwapsThem() {
+        let (moved, handle) = extend(word, moving: .end, to: (41, 2))
+        #expect((moved.startRow, moved.startCol, moved.endRow, moved.endCol, handle) == (40, 6, 41, 2, .end))
+        let (crossed, other) = extend(word, moving: .start, to: (40, 30))
+        #expect((crossed.startRow, crossed.startCol, crossed.endRow, crossed.endCol, other) == (40, 23, 40, 30, .end))
+        #expect(crossed.revision == 3)
+    }
+}

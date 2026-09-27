@@ -485,6 +485,39 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
 }
 
 #[test]
+fn a_word_is_taken_whole_and_copied_by_the_daemon_until_the_history_moves() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "copy");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 60, 12);
+    core.paste(host.clone(), session.id.0, "echo alpha ./src/main_file.rs omega".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    assert!(until(|| screen_text(&core, &host, session.id.0).contains("\nalpha ./src/main_file.rs omega")));
+
+    let screen = core.screen(host.clone(), session.id.0).unwrap();
+    let index = screen
+        .rows
+        .iter()
+        .position(|r| r.spans.iter().map(|s| s.text.as_str()).collect::<String>().starts_with("alpha ./src"))
+        .expect("the output row");
+    let row = screen.first_row + index as u64;
+    let word = core.word_at(host.clone(), session.id.0, row, 9).expect("a word under the finger");
+    assert_eq!((word.start_row, word.start_col, word.end_row, word.end_col), (row, 6, row, 23));
+    assert_eq!(core.copy_selection(host.clone(), session.id.0, word).as_deref(), Some("./src/main_file.rs"));
+    assert!(core.word_at(host.clone(), session.id.0, u64::MAX, 0).is_none(), "a row the phone does not hold");
+
+    core.resize(host.clone(), session.id.0, 30, 12);
+    assert!(until(|| size_of(&daemon, session.id) == (30, 12)));
+    assert_eq!(core.copy_selection(host.clone(), session.id.0, word), None, "the rows mean other text now");
+    assert!(noted.notices.lock().unwrap().contains(&"stale".to_string()));
+}
+
+#[test]
 fn a_showing_survives_a_reconnect_with_a_full_screen() {
     let port = free_port();
     let daemon = start(port);

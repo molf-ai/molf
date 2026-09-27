@@ -20,7 +20,7 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let scenarios: Vec<&str> =
-        if args.is_empty() { vec!["home", "terminal"] } else { args.iter().map(String::as_str).collect() };
+        if args.is_empty() { vec!["home", "terminal", "copy"] } else { args.iter().map(String::as_str).collect() };
 
     eprintln!("==> building the app and its UI tests");
     let built = Command::new(workspace.join("ios/build.sh")).arg("for-testing").status();
@@ -34,6 +34,7 @@ pub fn run(args: &[String]) -> ExitCode {
         let result = match scenario {
             "home" => home(&phone),
             "terminal" => terminal(&phone),
+            "copy" => copy(&phone),
             other => Err(format!("unknown scenario {other}")),
         };
         if let Err(error) = result {
@@ -131,6 +132,16 @@ fn terminal(phone: &Phone) -> Result<(), String> {
     eprintln!("==> the phone typed last: the pty is {cols}×{rows}");
     desk.type_line(&work, "echo from-the-desk")?;
     desk.wait_for_size(&work, (80, 24))?;
+    desk.close();
+    daemon.stop()
+}
+
+fn copy(phone: &Phone) -> Result<(), String> {
+    phone.forget_everything();
+    let daemon = phone.daemon()?;
+    let (desk, link) = pair(&daemon)?;
+    desk.spawn(&daemon.folder(), Some("work"))?;
+    phone.test("testCopy", &[("MOLF_LINK", &link), ("MOLF_SESSION", "work")])?;
     desk.close();
     daemon.stop()
 }

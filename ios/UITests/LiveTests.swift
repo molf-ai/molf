@@ -101,4 +101,50 @@ final class LiveTests: XCTestCase {
         screenShows("from-the-line")
         shot("text-line")
     }
+
+    private func row(_ text: String) -> Int {
+        (terminal.value as? String)?.components(separatedBy: "\n").lastIndex { $0 == text } ?? 0
+    }
+
+    private func longPress(row: Int, x: CGFloat) {
+        terminal.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: x, dy: (CGFloat(row) + 0.5) * 18))
+            .press(forDuration: 0.8)
+    }
+
+    private func menu(_ title: String) -> XCUIElement {
+        let item = app.menuItems[title]
+        return item.waitForExistence(timeout: 5) ? item : app.buttons[title]
+    }
+
+    func testCopy() {
+        openSession()
+        let word = "molfcopymolfcopymolfcopymolfcopy"
+        app.typeText("clear; printf 'molfcopy%.0s' 1 2 3 4; echo\n")
+        screenShows(word)
+        longPress(row: row(word), x: 40)
+        let copy = menu("Copy")
+        appears(copy, "Copy in the edit menu")
+        shot("selection")
+        copy.tap()
+        app.typeText("echo ")
+        longPress(row: 0, x: 300)
+        let paste = menu("Paste")
+        appears(paste, "Paste in the edit menu")
+        paste.tap()
+        app.typeText("\n")
+        screenShows("echo \(word)")
+        shot("pasted")
+
+        let moving = "molfmovemolfmovemolfmovemolfmove"
+        app.typeText("clear; seq 1 100; printf 'molfmove%.0s' 1 2 3 4; echo; sleep 4; printf '\\033[3J'\n")
+        screenShows(moving)
+        longPress(row: row(moving), x: 40)
+        let stale = menu("Copy")
+        appears(stale, "Copy over text that is about to move")
+        sleep(6)
+        stale.tap()
+        appears(app.staticTexts["The text moved before it was copied. Select it again."], "the notice that the text moved")
+        shot("moved")
+    }
 }

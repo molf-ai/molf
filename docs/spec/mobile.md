@@ -241,9 +241,10 @@ pty на его размер, остальные показы получают �
 - `ListDevices` → `Devices`; `RevokeDevice { fingerprint }` удаляет
   запись и рвёт живые соединения этого сертификата; неизвестный —
   `refused` `no_such_device`.
-- Окно: команды палитры `Pair a phone` (диалог по макету: QR модулями,
-  адреса, таймер, Copy link, Done; по `PairingClosed` — «Paired.», либо
-  причина и New code) и `Paired devices` (список с Revoke и кнопкой Pair a
+- Окно: команды палитры `Pair a Phone…` (лист по макету macOS: QR модулями
+  на белой карточке, три шага, адреса, Copy Link, Done; истёкший код
+  сменяется новым, пока лист открыт; по `PairingClosed` — «Paired.», либо
+  при неверном секрете причина и New code, D171) и `Paired devices` (список с Revoke и кнопкой Pair a
   phone); уведомление «<имя> paired». Терминал: `molf --pair` (поднимает
   демон, как окно, DM1; QR полублоками, ссылка, ждёт закрытия окна; коды
   выхода 0/1/2) и `molf --devices [--revoke <отпечаток или префикс>]`.

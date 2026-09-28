@@ -8,9 +8,8 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _,
+    ActiveTheme as _, IconName, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
-    dialog::{DialogButtonProps, DialogFooter},
     input::{Input, InputEvent, InputState},
     menu::{ContextMenuExt as _, PopupMenuItem},
     tooltip::Tooltip,
@@ -55,39 +54,25 @@ pub fn confirm_close(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let button = |id: &'static str, button: Button| div().debug_selector(move || id.into()).child(button);
-        alert
-            .title(SharedString::from(t!("close-confirm-title", name = name.as_str())))
-            .description(SharedString::from(t!("close-confirm-body", program = program.as_str())))
-            .footer(
-                DialogFooter::new()
-                    .child(button(
-                        "close-cancel",
-                        Button::new("close-cancel")
-                            .label(t!("dialog-cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    ))
-                    .child(button(
-                        "close-stop",
-                        Button::new("close-stop").label(t!("close-confirm-stop")).danger().on_click(
-                            move |_, window, cx| {
-                                window.close_dialog(cx);
-                                shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
-                            },
-                        ),
-                    ))
-                    .child(button(
-                        "close-pin",
-                        Button::new("close-pin").label(t!("close-confirm-pin")).primary().on_click(
-                            move |_, window, cx| {
-                                window.close_dialog(cx);
-                                shell::later(cx, move |shell, cx| shell.pin_and_hide(session, cx));
-                            },
-                        ),
-                    )),
-            )
-    });
+    // A system alert on the Mac, with the app's icon, as the design has it.
+    // Pin & Hide first, so Return keeps the program running.
+    let answer = window.prompt(
+        gpui::PromptLevel::Warning,
+        &t!("close-confirm-title", name = name.as_str()),
+        Some(&t!("close-confirm-body", program = program.as_str())),
+        &[
+            gpui::PromptButton::ok(t!("close-confirm-pin")),
+            gpui::PromptButton::new(t!("close-confirm-stop")),
+            gpui::PromptButton::cancel(t!("dialog-cancel")),
+        ],
+        cx,
+    );
+    cx.spawn(async move |cx| match answer.await {
+        Ok(0) => cx.update(|cx| shell::later(cx, move |shell, cx| shell.pin_and_hide(session, cx))),
+        Ok(1) => cx.update(|cx| shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx))),
+        _ => {}
+    })
+    .detach();
 }
 
 struct Editing {
@@ -224,22 +209,21 @@ impl SessionList {
             shell::later(cx, move |shell, cx| shell.stop(session, cx));
             return;
         }
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            alert
-                .confirm()
-                .title(SharedString::from(t!("stop-confirm-title")))
-                .description(SharedString::from(t!("stop-confirm-body", name = name.as_str())))
-                .button_props(
-                    DialogButtonProps::default()
-                        .show_cancel(true)
-                        .ok_text(t!("stop-confirm-ok"))
-                        .cancel_text(t!("dialog-cancel")),
-                )
-                .on_ok(move |_, _, cx| {
-                    shell::later(cx, move |shell, cx| shell.stop(session, cx));
-                    true
-                })
-        });
+        // Cancel first: Return and Escape both leave the agent running;
+        // Stop is a deliberate click.
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &t!("stop-confirm-title", name = name.as_str()),
+            Some(&t!("stop-confirm-body")),
+            &[gpui::PromptButton::cancel(t!("dialog-cancel")), gpui::PromptButton::new(t!("stop-confirm-ok"))],
+            cx,
+        );
+        cx.spawn(async move |_, cx| {
+            if let Ok(1) = answer.await {
+                cx.update(|cx| shell::later(cx, move |shell, cx| shell.stop(session, cx)));
+            }
+        })
+        .detach();
     }
 
     /// A row let go over the list: to where the pointer last said, or to

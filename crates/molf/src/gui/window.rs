@@ -360,11 +360,11 @@ impl WindowView {
             })
         }))
         .on_action(cx.listener(|this, _: &ws_actions::CommandPalette, window, cx| {
-            super::palette::open(this.id, this.root_focus.clone(), window, cx)
+            super::palette::open(this.id, this.root_focus.clone(), super::palette::Start::Commands, window, cx)
         }))
-        .on_action(
-            cx.listener(|this, _: &ws_actions::SwitchSession, window, cx| super::switcher::open(this.id, window, cx)),
-        )
+        .on_action(cx.listener(|this, _: &ws_actions::SwitchSession, window, cx| {
+            super::palette::open(this.id, this.root_focus.clone(), super::palette::Start::Sessions, window, cx)
+        }))
         .on_action(cx.listener(|this, action: &appearance::SelectTheme, _, cx| {
             let name = action.name.clone();
             this.act(cx, move |shell, _, cx| shell.select_theme(&name, cx))

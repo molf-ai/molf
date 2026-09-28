@@ -140,6 +140,21 @@ pub fn dress(theme: &mut Theme) {
     colors.selection = c.dot.opacity(0.35);
     colors.caret = c.dot;
     colors.link = c.dot;
+    colors.button = c.control;
+    colors.button_hover = c.control;
+    colors.button_active = c.control;
+    colors.button_foreground = c.text;
+    colors.button_primary = c.dot;
+    colors.button_primary_hover = c.selection;
+    colors.button_primary_active = c.selection;
+    colors.button_primary_foreground = c.on_selection;
+    colors.button_secondary = c.control;
+    colors.button_secondary_hover = c.control;
+    colors.button_secondary_active = c.control;
+    colors.button_secondary_foreground = c.text;
     theme.radius = gpui::px(8.);
-    theme.radius_lg = gpui::px(14.);
+    theme.radius_lg = gpui::px(22.);
+    // The library draws from tokens it resolved when the theme changed; they
+    // are taken again from the colours as dressed.
+    theme.tokens = gpui_component::ThemeTokens::from(theme.colors);
 }

@@ -21,7 +21,6 @@ pub mod snapshots;
 mod status;
 #[cfg(target_os = "macos")]
 mod status_item;
-mod switcher;
 mod table;
 mod terminal;
 mod voice;

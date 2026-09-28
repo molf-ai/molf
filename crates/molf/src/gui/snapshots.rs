@@ -36,6 +36,11 @@ pub fn run(out: PathBuf) -> i32 {
     }
     std::fs::write(dirs.settings_file(), r#"{ "appearance": { "mode": "dark" }, "agent": { "notify": "never" } }"#)
         .expect("scratch settings");
+    std::fs::write(
+        dirs.daemon_file(),
+        r#"{ "remote": { "enabled": true, "listen": ["127.0.0.1:0"] }, "voice": { "enabled": true } }"#,
+    )
+    .expect("scratch daemon settings");
     let mut cx = VisualTestAppContext::with_asset_source(
         gpui_platform::current_platform(false),
         Arc::new(crate::assets::Assets),
@@ -56,6 +61,25 @@ pub fn run(out: PathBuf) -> i32 {
     stage(&mut cx, &home);
     pump(&mut cx, Duration::from_secs(1));
     capture(&mut cx, &out, "01-window-dark");
+    dispatch(&mut cx, Box::new(molf_keymap::actions::workspace::CommandPalette));
+    capture(&mut cx, &out, "03-palette-commands");
+    close_dialogs(&mut cx);
+    dispatch(&mut cx, Box::new(molf_keymap::actions::workspace::SwitchSession));
+    capture(&mut cx, &out, "04-palette-sessions");
+    close_dialogs(&mut cx);
+    dispatch(&mut cx, Box::new(molf_keymap::actions::daemon::PairPhone));
+    capture(&mut cx, &out, "05-pair");
+    close_dialogs(&mut cx);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, _| {
+            // No microphone here: a recording nobody feeds stays open.
+            shell.voice.open_with(|ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
+        })
+    });
+    dispatch(&mut cx, Box::new(molf_keymap::actions::voice::Dictate));
+    pump(&mut cx, Duration::from_secs(2));
+    capture(&mut cx, &out, "06-dictation");
+    dispatch(&mut cx, Box::new(molf_keymap::actions::voice::Cancel));
     cx.update(|cx| shell::later(cx, |shell, cx| shell.select_mode(molf_settings::gui::Mode::Light, cx)));
     pump(&mut cx, Duration::from_secs(1));
     capture(&mut cx, &out, "02-window-light");
@@ -124,6 +148,20 @@ fn stage(cx: &mut VisualTestAppContext, home: &Path) {
             }
         })
     });
+}
+
+/// An action into the first window, as its key would send it.
+fn dispatch(cx: &mut VisualTestAppContext, action: Box<dyn gpui::Action>) {
+    let Some(window) = cx.update(|cx| cx.windows().first().copied()) else { return };
+    let _ = cx.update_window(window, move |_, window, cx| window.dispatch_action(action, cx));
+    pump(cx, Duration::from_millis(600));
+}
+
+fn close_dialogs(cx: &mut VisualTestAppContext) {
+    use gpui_component::WindowExt as _;
+    let Some(window) = cx.update(|cx| cx.windows().first().copied()) else { return };
+    let _ = cx.update_window(window, |_, window, cx| window.close_all_dialogs(cx));
+    pump(cx, Duration::from_millis(300));
 }
 
 fn pump(cx: &mut VisualTestAppContext, time: Duration) {

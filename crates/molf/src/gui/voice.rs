@@ -24,7 +24,7 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, App, ClipboardItem, Context, Div, Hsla, MouseButton, Role, SharedString,
     Stateful, Task, WeakEntity, div, prelude::*, px,
 };
-use gpui_component::{ActiveTheme as _, Colorize as _, IconName, Sizable as _, spinner::Spinner, tooltip::Tooltip};
+use gpui_component::{ActiveTheme as _, Colorize as _, Sizable as _, spinner::Spinner, tooltip::Tooltip};
 use molf_keymap::actions::voice as actions;
 use molf_proto::{Call, CallResult, SessionId};
 use molf_voice::{Error, Recorder, record::Level, wav};
@@ -96,7 +96,7 @@ impl Default for Voice {
 }
 
 impl Voice {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "snapshots"))]
     pub fn open_with(&mut self, open: Open) {
         self.open = open;
     }
@@ -416,77 +416,81 @@ fn arrive<E: Styled + IntoElement + 'static>(id: &'static str, element: E) -> im
     )
 }
 
-/// The pill in the target terminal, bottom right. Recording: the beacon,
-/// the time, the meter — pressing it stops and pastes — and a cross that
-/// throws the recording away. Transcribing: the same place, quiet, with a
-/// spinner. Each button's tooltip names its key, as the keymap has it.
+/// The capsule in the target terminal, bottom right, as the macOS design
+/// draws it. Recording: the red dot, the time, the level — pressing it
+/// stops and pastes — the key that does the same, and a cross that throws
+/// the recording away. Transcribing: the same place, quiet, with a spinner.
 pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
-    let theme = cx.theme();
+    let c = super::chrome::chrome(cx);
     let place = |el: Stateful<Div>| {
         el.absolute()
             .right(px(12.))
             .bottom(px(12.))
-            .h(px(26.))
+            .h(px(32.))
             .flex()
             .items_center()
-            .rounded_full()
+            .rounded(px(16.))
             .border_1()
-            .shadow_md()
-            .text_xs()
+            .border_color(c.capsule_edge)
+            .bg(c.capsule)
+            .shadow_lg()
+            .text_size(px(12.))
             .occlude()
             // The terminal under it must not start a selection.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     };
     match dictation.phase {
         Phase::Recording => {
-            let (rec, text) = recording_colors(cx);
-            let hover = rec.opacity(0.14);
+            let rec = c.recording;
+            let hover = c.hover;
             let started = dictation.started;
+            // The key as it is bound now, since it is the person's to change.
+            let key = cx
+                .key_bindings()
+                .borrow()
+                .bindings_for_action(&actions::Dictate)
+                .last()
+                .map(|binding| super::palette::keys_label(binding.keystrokes()));
+            let hint = key.map(|key| t!("voice-to-insert", key = key));
             let stop = control(Role::Button, t!("voice-stop-here"))
                 .h_full()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .pl(px(10.))
-                .pr(px(6.))
-                .rounded_l_full()
+                .gap(px(10.))
+                .pl(px(12.))
+                .pr(px(4.))
+                .rounded_l(px(16.))
                 .hover(move |s| s.bg(hover))
                 .child(beacon("dictation-beacon", rec))
-                .child(div().min_w(px(26.)).font_weight(gpui::FontWeight::MEDIUM).with_animation(
+                .child(div().min_w(px(28.)).text_color(c.text).with_animation(
                     "dictation-elapsed",
                     Animation::new(Duration::from_secs(1)).repeat().with_max_fps(4.0),
                     move |time, _| time.child(elapsed(started)),
                 ))
-                .child(meter(dictation, text))
+                .child(meter(dictation, rec))
+                .children(hint.map(|hint| div().text_color(c.secondary).child(hint)))
                 .tooltip(|window, cx| {
                     Tooltip::new(t!("voice-stop-here")).action(&actions::Dictate, Some("Terminal")).build(window, cx)
                 })
                 .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.stop_dictation(cx)));
             let discard = control(Role::Button, t!("voice-discard"))
                 .size(px(24.))
+                .mx(px(4.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_r_full()
-                .hover(move |s| s.bg(hover))
-                .child(gpui_component::Icon::new(IconName::Close).xsmall())
+                .rounded_full()
+                .bg(c.control)
+                .text_color(c.text)
+                .child(gpui_component::Icon::empty().path("molf/close.svg").size(px(10.)))
                 .tooltip(|window, cx| {
                     Tooltip::new(t!("voice-discard"))
                         .action(&actions::Cancel, Some("Terminal dictating"))
                         .build(window, cx)
                 })
                 .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.cancel_dictation(cx)));
-            arrive(
-                "dictation-recording",
-                place(div().id("dictation-pill"))
-                    .text_color(text)
-                    .bg(rec.mix_oklab(theme.popover, 0.14))
-                    .border_color(rec.opacity(0.4))
-                    .child(stop)
-                    .child(div().w(px(1.)).h(px(14.)).flex_none().bg(rec.opacity(0.35)))
-                    .child(discard),
-            )
-            .into_any_element()
+            arrive("dictation-recording", place(div().id("dictation-pill")).child(stop).child(discard))
+                .into_any_element()
         }
         Phase::Transcribing => {
             let said = SharedString::from(t!("voice-transcribing"));
@@ -495,13 +499,11 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
                 place(div().id("dictation-pill"))
                     .role(Role::Status)
                     .aria_label(said.clone())
-                    .gap(px(7.))
-                    .pl(px(10.))
-                    .pr(px(12.))
-                    .text_color(theme.popover_foreground)
-                    .bg(theme.popover)
-                    .border_color(theme.border)
-                    .child(Spinner::new().xsmall().color(theme.muted_foreground))
+                    .gap(px(8.))
+                    .pl(px(12.))
+                    .pr(px(14.))
+                    .text_color(c.secondary)
+                    .child(Spinner::new().xsmall().color(c.secondary))
                     .child(said),
             )
             .into_any_element()

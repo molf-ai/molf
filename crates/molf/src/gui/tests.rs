@@ -767,27 +767,19 @@ fn closing_a_busy_session_asks_what_to_do(cx: &mut TestAppContext) {
     for id in [2, 3] {
         daemon.0.busy.borrow_mut().insert(id, "npm run dev".into());
     }
-    let dialog = |cx: &mut TestAppContext| {
-        VisualTestContext::from_window(window, cx).update(|window, cx| {
-            use gpui_component::WindowExt as _;
-            window.has_active_dialog(cx)
-        })
-    };
-    let press = |cx: &mut TestAppContext, button: &'static str| {
-        let mut vcx = VisualTestContext::from_window(window, cx);
-        let at = center(&mut vcx, button);
-        vcx.simulate_click(at, Modifiers::default());
+    let press = |cx: &mut TestAppContext, button: &str| {
+        cx.simulate_prompt_answer(button);
         cx.run_until_parked();
     };
 
     cx.simulate_keystrokes(window, "ctrl-shift-w");
-    assert!(dialog(cx), "the question is asked");
-    press(cx, "close-cancel");
-    assert!(!dialog(cx));
+    assert!(cx.has_pending_prompt(), "the question is asked");
+    press(cx, "Cancel");
+    assert!(!cx.has_pending_prompt());
     assert_eq!((sessions(cx).len(), terminal_tabs(&model(cx), 0)), (3, 3), "and nothing happened");
 
     cx.simulate_keystrokes(window, "ctrl-shift-w");
-    press(cx, "close-pin");
+    press(cx, "Pin & Hide");
     assert_eq!(pinned(cx), vec![3]);
     assert_eq!(sessions(cx), vec![3, 1, 2], "pinned, it heads the list");
     assert_eq!(order(&model(cx)), vec![1, 2], "and its tab is hidden");
@@ -795,7 +787,7 @@ fn closing_a_busy_session_asks_what_to_do(cx: &mut TestAppContext) {
     let tab = model(cx).tab_of(SessionId(2)).unwrap();
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.close_tab(tab, cx)));
     cx.run_until_parked();
-    press(cx, "close-stop");
+    press(cx, "Stop");
     assert_eq!(sessions(cx), vec![3, 1]);
     let last = daemon.0.calls.borrow().last().cloned();
     assert!(
@@ -1082,10 +1074,8 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
     }
     cx.simulate_keystrokes(window, "delete");
     let focus = |cx: &mut TestAppContext| {
-        VisualTestContext::from_window(window, cx).update(|window, cx| {
-            use gpui_component::WindowExt as _;
-            (window.has_active_dialog(cx), window.focused(cx))
-        })
+        let focused = VisualTestContext::from_window(window, cx).update(|window, cx| window.focused(cx));
+        (cx.has_pending_prompt(), focused)
     };
     let (open, asked) = focus(cx);
     assert!(open, "the question is asked");

@@ -225,13 +225,13 @@ menu-appearance-dark = Dark
 
 ## Pairing a phone (MB4)
 
-pair-title = Pair a phone
+pair-title = Pair a Phone
 pair-opening = Asking the daemon for a code…
-pair-scan = Open molf on your phone and scan this code. It works once.
-pair-reachable = Reachable at
-pair-expires = Expires in { $time }
-pair-time-left = { $minutes }:{ $seconds }
-pair-copy-link = Copy link
+pair-step-open = Open molf on your phone.
+pair-step-tap = Tap Pair a Computer. With a computer already paired, it is in the computer list.
+pair-step-point = Point the camera at this code.
+pair-reach = A fresh code every five minutes. The phone has to reach one of these addresses:
+pair-copy-link = Copy Link
 pair-link-copied = Link copied.
 pair-done = Done
 pair-new-code = New code
@@ -266,9 +266,9 @@ sessions-pinned-empty = Drag a session here to pin it
 close-confirm-title = Close “{ $name }”?
 close-confirm-body = “{ $program }” is running in this session. Closing the tab ends it. Pin the session to hide the tab and keep it running.
 close-confirm-stop = Stop
-close-confirm-pin = Pin & hide
-stop-confirm-title = Stop the session?
-stop-confirm-body = An agent is running in “{ $name }”. Stopping the session ends it too.
+close-confirm-pin = Pin & Hide
+stop-confirm-title = Stop “{ $name }”?
+stop-confirm-body = An agent is running in this session. Stopping the session ends it too.
 stop-confirm-ok = Stop
 dialog-cancel = Cancel
 paste-confirm-title = Paste several lines?
@@ -290,6 +290,7 @@ voice-transcribing = Transcribing…
 voice-stop = Stop recording and put the text into the terminal
 voice-stop-here = Stop and paste here
 voice-discard = Discard the recording
+voice-to-insert = { $key } to insert
 # How long the microphone has been open, as a clock: 0:07, 1:42.
 voice-elapsed = { $minutes }:{ $seconds }
 voice-no-api-key = Dictation needs an API key: set “voice.gemini.api_key” in daemon.json, or GEMINI_API_KEY in the daemon’s environment.
@@ -304,19 +305,15 @@ voice-failed = The speech could not be sent for recognition: { $detail }
 voice-refused = The speech service refused ({ $status }): { $detail }
 voice-nothing-heard = Nothing was recognised.
 voice-terminal-gone = The terminal the dictation was for is gone. The text is in the clipboard.
-palette-placeholder = Type a command
-palette-empty = No command matches.
+palette-placeholder = Find a session or a command
+palette-sessions = Sessions
+palette-commands = Commands
+palette-empty = Nothing matches.
 palette-no-terminal = There is no terminal here.
 palette-no-tab = There is no tab here.
 palette-disconnected = The daemon is not connected.
 palette-unavailable = Not available from here.
 palette-no-voice = Voice input is off: set “voice.enabled” in daemon.json.
-switcher-placeholder = Find a session by name, folder or title
-switcher-empty = No session matches.
-switcher-hidden = not open
-switcher-help = Enter shows the session where it is; { $key } opens it in this window.
-switcher-help-unbound = Enter shows the session where it is.
-switcher-detail = { $folder } — { $title }
 config-problems = { $count ->
     [one] { $count } problem
    *[other] { $count } problems

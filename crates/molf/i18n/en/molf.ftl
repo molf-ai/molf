@@ -130,7 +130,6 @@ terminal-screen = Terminal
 
 window-title = molf
 window-title-numbered = molf — { $n }
-window-badge = Window { $n }
 
 cmd-workspace-new-terminal = New Terminal
 cmd-workspace-close-tab = Close Tab
@@ -249,9 +248,8 @@ devices-revoke = Revoke
 devices-pair = Pair a phone
 
 sessions-title = Sessions
-sessions-new-terminal = New terminal
-session-in-window = window { $n }
-session-not-open = not open
+session-in-window = Window { $n }
+session-not-open = Not open
 session-bring-here = Bring here
 move-to-window = Move to window { $n }
 window-reattach = Put back into the window it came from
@@ -363,5 +361,3 @@ keymap-keystroke-no-key = “{ $written }” has no key after its modifiers.
 keymap-keystroke-not-a-key = “{ $written }”: “{ $key }” is not a key.
 keymap-bound-twice = “{ $keystrokes }” is bound twice in the same context: “{ $winner }” wins over “{ $loser }”.
 keymap-refused = This binding was not accepted: { $detail }
-appearance-menu = Appearance
-appearance-mode = Mode

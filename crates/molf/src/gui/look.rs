@@ -33,11 +33,31 @@ fn rgb(color: Hsla) -> u32 {
     (channel(r) << 16) | (channel(g) << 8) | channel(b)
 }
 
+/// The theme's colours for the terminal, taken before the window's own greys
+/// replace the theme's in the widget library (D170).
+struct ThemeColors(TerminalColors);
+
+impl gpui::Global for ThemeColors {}
+
+pub fn keep_theme_colors(cx: &mut App) {
+    let colors = from_theme(cx);
+    cx.set_global(ThemeColors(colors));
+}
+
+/// `terminal.palette` overrides the theme's sixteen whole; a program's own
+/// OSC 4 stays the engine's business.
+pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
+    let theme = cx.try_global::<ThemeColors>().map(|kept| kept.0.clone()).unwrap_or_else(|| from_theme(cx));
+    match settings.palette {
+        Some(palette) => TerminalColors { palette: palette.map(|color| color.rgb()), ..theme },
+        None => theme,
+    }
+}
+
 /// The palette comes out of the theme's own fields: background and foreground
 /// are black and white, the six base hues are the six colours, and the bright
-/// variants are the theme's `*_light` (T12). `terminal.palette` overrides it
-/// whole; a program's own OSC 4 stays the engine's business.
-pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
+/// variants are the theme's `*_light` (T12).
+fn from_theme(cx: &App) -> TerminalColors {
     let theme = cx.theme();
     let (foreground, background) = (rgb(theme.foreground), rgb(theme.background));
     let derived = [
@@ -61,8 +81,7 @@ pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
         rgb(theme.cyan_light),
         if theme.is_dark() { rgb(gpui::white()) } else { background },
     ];
-    let palette = settings.palette.map_or(derived, |colors| colors.map(|color| color.rgb()));
-    TerminalColors { foreground, background, palette }
+    TerminalColors { foreground, background, palette: derived }
 }
 
 pub fn terminal_look(settings: &Settings, cx: &App) -> TerminalLook {

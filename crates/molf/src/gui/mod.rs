@@ -2,11 +2,12 @@
 //! no pty, no engine.
 
 mod app;
+pub(crate) mod chrome;
 mod connection;
 mod control;
 mod folders;
 pub(crate) mod link;
-mod look;
+pub(crate) mod look;
 #[cfg(target_os = "macos")]
 mod mac;
 mod notify;
@@ -15,6 +16,8 @@ mod palette;
 mod problems;
 mod sessions;
 mod shell;
+#[cfg(feature = "snapshots")]
+pub mod snapshots;
 mod status;
 #[cfg(target_os = "macos")]
 mod status_item;
@@ -36,7 +39,7 @@ use molf_settings::{GuiSettings, Store};
 use crate::{fonts, i18n, themes};
 
 pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
-    let application = gpui_platform::application().with_assets(gpui_component_assets::Assets);
+    let application = gpui_platform::application().with_assets(crate::assets::Assets);
     application.on_reopen(app::reopen);
     application.run(move |cx: &mut App| {
         // Before any window: a font that is always there costs nothing to

@@ -6,8 +6,8 @@
     // "system" follows the desktop; "light" and "dark" pin the mode.
     "mode": "system",
     // The theme shown in each mode, by name.
-    "light": "Default Light",
-    "dark": "Default Dark",
+    "light": "Aurora Light",
+    "dark": "Ayu Dark",
     // "system" follows the locale of the session, otherwise a language tag.
     "language": "system"
   },

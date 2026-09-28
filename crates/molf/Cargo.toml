@@ -8,6 +8,11 @@ publish.workspace = true
 name = "molf"
 path = "src/main.rs"
 
+[features]
+# `MOLF_SNAPSHOTS=DIR`: the window drawn offscreen, scene by scene, as PNGs
+# (gui/snapshots.rs). Never in a build that ships.
+snapshots = ["gpui/test-support", "gpui_platform/test-support"]
+
 [dependencies]
 gpui.workspace = true
 gpui_platform.workspace = true

@@ -940,6 +940,18 @@ impl Shell {
         self.spawn(cwd, None, Vec::new(), place, cx);
     }
 
+    #[cfg(feature = "snapshots")]
+    pub(super) fn spawn_program(
+        &mut self,
+        cwd: PathBuf,
+        program: &str,
+        args: Vec<String>,
+        place: Place,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn(cwd, Some(program.to_string()), args, place, cx);
+    }
+
     fn spawn(
         &mut self,
         cwd: PathBuf,
@@ -1754,9 +1766,24 @@ pub fn reconcile(cx: &mut App) {
             Some(b) => Bounds { origin: point(px(b.x), px(b.y)), size: size(px(b.width), px(b.height)) },
             None => Bounds::centered(None, size(px(1100.), px(700.)), cx),
         };
+        #[cfg(feature = "snapshots")]
+        let bounds = if cx.has_global::<super::snapshots::Offscreen>() {
+            Bounds { origin: point(px(-10000.), px(-10000.)), size: size(px(1280.), px(800.)) }
+        } else {
+            bounds
+        };
         let id = *id;
+        // The traffic lights sit on the sidebar, centred in its top strip,
+        // and the window is dragged by the toolbar the app draws (D170).
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(gpui::TitlebarOptions {
+                title: None,
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(21.), px(23.))),
+            }),
+            app_owns_titlebar_drag: true,
+            window_min_size: Some(size(px(560.), px(360.))),
             app_id: Some("molf".to_string()),
             ..Default::default()
         };

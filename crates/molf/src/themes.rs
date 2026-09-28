@@ -77,8 +77,10 @@ pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) 
         Mode::Dark => ThemeMode::Dark,
     };
     Theme::change(mode, None, cx);
+    crate::gui::look::keep_theme_colors(cx);
     let theme = Theme::global_mut(cx);
-    theme.font_family = SharedString::from(crate::fonts::UI_FAMILY);
+    crate::gui::chrome::dress(theme);
+    theme.font_family = SharedString::from(crate::fonts::ui_family());
     theme.mono_font_family = SharedString::from(crate::fonts::MONO_FAMILY);
     Theme::sync_base(cx);
 }

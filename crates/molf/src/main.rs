@@ -17,6 +17,7 @@
 //! it speaks JSON to the daemon instead of MessagePack (PR1), so a captured
 //! conversation can be read by eye.
 
+mod assets;
 mod cli;
 mod devices;
 mod errors;
@@ -195,6 +196,10 @@ fn main() {
     }
 
     i18n::follow_system_language();
+    #[cfg(feature = "snapshots")]
+    if let Some(out) = std::env::var_os("MOLF_SNAPSHOTS") {
+        std::process::exit(gui::snapshots::run(out.into()));
+    }
     // A path that does not resolve is an error here and now — never a window
     // in the home folder under another name (A1). Relative to where molf was
     // started.

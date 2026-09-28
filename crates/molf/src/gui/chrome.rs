@@ -1,0 +1,145 @@
+//! The window's own colours: the system greys of the macOS design
+//! (2026-09-28), light and dark. The theme colours the terminal; the window
+//! around it follows the appearance, as a Mac app does (D170).
+
+use std::sync::LazyLock;
+
+use gpui::{App, Hsla, rgb, rgba};
+use gpui_component::{ActiveTheme as _, Theme};
+
+pub struct Chrome {
+    pub window: Hsla,
+    pub window_edge: Hsla,
+    pub sidebar: Hsla,
+    pub sidebar_edge: Hsla,
+    pub text: Hsla,
+    pub secondary: Hsla,
+    pub capsule: Hsla,
+    pub capsule_edge: Hsla,
+    pub strip: Hsla,
+    pub tab_selected: Hsla,
+    pub divider: Hsla,
+    pub pane_header: Hsla,
+    pub pane_header_focused: Hsla,
+    pub selection: Hsla,
+    pub on_selection: Hsla,
+    pub on_selection_secondary: Hsla,
+    pub dot: Hsla,
+    pub control: Hsla,
+    pub hover: Hsla,
+    pub recording: Hsla,
+    pub border: Hsla,
+    pub scrim: Hsla,
+}
+
+fn dark() -> Chrome {
+    Chrome {
+        window: rgb(0x1E1E20).into(),
+        window_edge: rgba(0xFFFFFF24).into(),
+        sidebar: rgb(0x2A2A2D).into(),
+        sidebar_edge: rgba(0xFFFFFF14).into(),
+        text: rgb(0xE5E5E7).into(),
+        secondary: rgb(0x98989D).into(),
+        capsule: rgb(0x2C2C2E).into(),
+        capsule_edge: rgba(0xFFFFFF1A).into(),
+        strip: rgb(0x161618).into(),
+        tab_selected: rgb(0x2C2C2E).into(),
+        divider: rgb(0x000000).into(),
+        pane_header: rgb(0x1E1F22).into(),
+        pane_header_focused: rgb(0x26272B).into(),
+        selection: rgb(0x0B63CE).into(),
+        on_selection: rgb(0xFFFFFF).into(),
+        on_selection_secondary: rgba(0xFFFFFFCC).into(),
+        dot: rgb(0x0A84FF).into(),
+        control: rgb(0x3A3A3C).into(),
+        hover: rgba(0xFFFFFF0F).into(),
+        recording: rgb(0xFF453A).into(),
+        border: rgb(0x3A3A3C).into(),
+        scrim: rgba(0x00000040).into(),
+    }
+}
+
+fn light() -> Chrome {
+    Chrome {
+        window: rgb(0xF2F2F4).into(),
+        window_edge: rgba(0x0000001F).into(),
+        sidebar: rgb(0xE6E6E9).into(),
+        sidebar_edge: rgba(0x0000000F).into(),
+        text: rgb(0x1D1D1F).into(),
+        secondary: rgb(0x6E6E73).into(),
+        capsule: rgb(0xFFFFFF).into(),
+        capsule_edge: rgba(0x0000001F).into(),
+        strip: rgb(0xE2E2E6).into(),
+        tab_selected: rgb(0xFFFFFF).into(),
+        divider: rgb(0xC7C7CC).into(),
+        pane_header: rgb(0xECECEF).into(),
+        pane_header_focused: rgb(0xDFDFE4).into(),
+        selection: rgb(0x0B63CE).into(),
+        on_selection: rgb(0xFFFFFF).into(),
+        on_selection_secondary: rgba(0xFFFFFFCC).into(),
+        dot: rgb(0x007AFF).into(),
+        control: rgb(0xE5E5EA).into(),
+        hover: rgba(0x0000000D).into(),
+        recording: rgb(0xFF3B30).into(),
+        border: rgb(0xD1D1D6).into(),
+        scrim: rgba(0x00000026).into(),
+    }
+}
+
+static DARK: LazyLock<Chrome> = LazyLock::new(dark);
+static LIGHT: LazyLock<Chrome> = LazyLock::new(light);
+
+/// The palette of the appearance on screen now.
+pub fn chrome(cx: &App) -> &'static Chrome {
+    if cx.theme().is_dark() { &DARK } else { &LIGHT }
+}
+
+/// The widget library's colours from the same palette, so a dialog, a menu
+/// or a field looks like the window it opens in.
+pub fn dress(theme: &mut Theme) {
+    let c: &Chrome = if theme.is_dark() { &DARK } else { &LIGHT };
+    let colors = &mut theme.colors;
+    colors.background = c.window;
+    colors.foreground = c.text;
+    colors.muted = c.control;
+    colors.muted_foreground = c.secondary;
+    colors.border = c.border;
+    colors.input = c.border;
+    colors.ring = c.dot;
+    colors.popover = c.capsule;
+    colors.popover_foreground = c.text;
+    colors.accent = c.selection;
+    colors.accent_foreground = c.on_selection;
+    colors.primary = c.dot;
+    colors.primary_hover = c.selection;
+    colors.primary_active = c.selection;
+    colors.primary_foreground = c.on_selection;
+    colors.secondary = c.control;
+    colors.secondary_hover = c.hover;
+    colors.secondary_active = c.control;
+    colors.secondary_foreground = c.text;
+    colors.list = c.sidebar;
+    colors.list_hover = c.hover;
+    colors.list_active = c.selection;
+    colors.list_active_border = c.selection;
+    colors.sidebar = c.sidebar;
+    colors.sidebar_border = c.sidebar_edge;
+    colors.sidebar_foreground = c.text;
+    colors.sidebar_accent = c.selection;
+    colors.sidebar_accent_foreground = c.on_selection;
+    colors.tab_bar = c.strip;
+    colors.tab = c.strip;
+    colors.tab_active = c.tab_selected;
+    colors.tab_foreground = c.secondary;
+    colors.tab_active_foreground = c.text;
+    colors.title_bar = c.window;
+    colors.title_bar_border = c.window_edge;
+    colors.overlay = c.scrim;
+    colors.window_border = c.window_edge;
+    colors.drop_target = c.dot.opacity(0.18);
+    colors.selection = c.dot.opacity(0.35);
+    colors.caret = c.dot;
+    colors.link = c.dot;
+    theme.radius = gpui::px(8.);
+    theme.radius_lg = gpui::px(14.);
+}

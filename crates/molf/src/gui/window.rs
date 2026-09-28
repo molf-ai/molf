@@ -17,8 +17,8 @@ use molf_keymap::actions::{
     appearance, daemon as daemon_actions, keymap as keymap_actions, sessions as sessions_actions,
     settings as settings_actions, window as window_actions, workspace as ws_actions,
 };
-use molf_layout::{Axis, Content, GroupId, Node, Place, Side, SplitId, TabId, WindowId, Zone, drop_zone};
-use molf_settings::gui::{Mode, Side as SidebarSide};
+use molf_layout::{Content, GroupId, Node, Place, Side, SplitId, TabId, WindowId, Zone, drop_zone};
+use molf_settings::gui::Mode;
 
 use super::{
     control::control_with_id,
@@ -27,6 +27,8 @@ use super::{
     voice,
 };
 use crate::t;
+
+mod frame;
 
 /// A border between two children of a split, being dragged.
 #[derive(Clone, Copy)]
@@ -64,8 +66,6 @@ impl Render for Nothing {
 
 /// The thinnest a group gets when a border is dragged.
 const MIN_GROUP: f32 = 80.0;
-const BORDER: f32 = 4.0;
-const STRIP: f32 = 30.0;
 
 fn side(dir: molf_keymap::Direction) -> Side {
     match dir {
@@ -97,6 +97,9 @@ pub struct WindowView {
     /// Set only when it changes: the title is the desktop's, and setting it
     /// is a round trip to the compositor.
     title: String,
+    /// Pressed in the toolbar and not yet moved: the next move drags the
+    /// window.
+    should_move: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -153,6 +156,7 @@ impl WindowView {
             },
             to_terminal: false,
             title: String::new(),
+            should_move: false,
             _subscriptions: vec![observe, events, activation, bounds],
         }
     }
@@ -577,74 +581,22 @@ impl WindowView {
     // the model where it is, with no copy of the window to get out of a
     // borrow.
 
-    fn node(&self, node: &Node, active: GroupId, shell: &Shell, targets: &Targets, cx: &Context<Self>) -> AnyElement {
+    fn node(
+        &self,
+        node: &Node,
+        active: GroupId,
+        headers: bool,
+        shell: &Shell,
+        targets: &Targets,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         match node {
-            Node::Group(group) => self.group(group, group.id == active, shell, targets, cx),
+            Node::Group(group) => self.group(group, group.id == active, headers, shell, cx),
             Node::Split(split) => {
-                let id = split.id;
-                let axis = split.axis;
-                let mut container = div().id(("split", id.0)).size_full().flex().min_w_0().min_h_0();
-                container = match axis {
-                    Axis::Horizontal => container.flex_row(),
-                    Axis::Vertical => container.flex_col(),
-                };
-                container = container.on_drag_move(cx.listener(move |_, event: &DragMoveEvent<BorderDrag>, _, cx| {
-                    let drag = *event.drag(cx);
-                    if drag.split != id {
-                        return;
-                    }
-                    let (pos, start, extent) = match axis {
-                        Axis::Horizontal => (event.event.position.x, event.bounds.origin.x, event.bounds.size.width),
-                        Axis::Vertical => (event.event.position.y, event.bounds.origin.y, event.bounds.size.height),
-                    };
-                    let extent = f32::from(extent);
-                    if extent <= 0.0 {
-                        return;
-                    }
-                    let target = f32::from(pos - start) / extent;
-                    let min = MIN_GROUP / extent;
-                    // The border goes where the pointer is, not by a delta from
-                    // the ratios drawn last frame: those are stale after the
-                    // first step.
-                    shell::later(cx, move |shell, cx| {
-                        drop(shell.apply(cx, |ws| ws.set_boundary(id, drag.boundary, target, min)))
-                    });
-                }));
-                let border_color = cx.theme().border;
-                let count = split.children.len();
-                for (i, child) in split.children.iter().enumerate() {
-                    let mut cell = div().min_w_0().min_h_0().overflow_hidden().flex().child(self.node(
-                        &child.node,
-                        active,
-                        shell,
-                        targets,
-                        cx,
-                    ));
-                    // Grow by share from a zero basis: the borders take their
-                    // pixels first and the rest is split exactly by ratio.
-                    cell.style().flex_basis = Some(relative(0.).into());
-                    cell.style().flex_grow = Some(child.ratio);
-                    cell.style().flex_shrink = Some(1.);
-                    container = container.child(cell);
-                    if i + 1 < count {
-                        let boundary = i;
-                        // Named within its split, whose own id scopes it.
-                        let mut border = div()
-                            .id(("border", i))
-                            .flex_none()
-                            .bg(border_color)
-                            // Grabbing a border is not a reason to take the
-                            // keyboard from the terminal.
-                            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                            .on_drag(BorderDrag { split: id, boundary }, |_, _, _, cx| cx.new(|_| Nothing));
-                        border = match axis {
-                            Axis::Horizontal => border.w(px(BORDER)).h_full().cursor_col_resize(),
-                            Axis::Vertical => border.h(px(BORDER)).w_full().cursor_row_resize(),
-                        };
-                        container = container.child(border);
-                    }
-                }
-                container.into_any_element()
+                let all: Vec<usize> = (0..split.children.len()).collect();
+                self.resizing(div().id(("split", split.id.0)).size_full().flex(), split.id, split.axis)
+                    .child(self.children_row(split, &all, active, headers, shell, targets, cx))
+                    .into_any_element()
             }
         }
     }
@@ -661,6 +613,7 @@ impl WindowView {
         targets: &Targets,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let c = super::chrome::chrome(cx);
         let theme: &Theme = cx.theme();
         let tab_id = tab.id;
         let session = tab.session().and_then(|s| shell.session(shell::wire_id(s)));
@@ -668,10 +621,13 @@ impl WindowView {
             Content::SessionList => t!("sessions-title").into(),
             Content::Session(_) => session.map(|s| s.name.clone()).unwrap_or_default().into(),
         };
-        // The agent's dot on the tab as in the list (W4, S8).
-        let dot = session.and_then(|s| super::sessions::agent_dot(s, theme));
-        // Where dictated text will go (V5): in the agent's place for the
-        // few seconds it lasts.
+        // The blue dot of the list, the menu bar and the iPhone: this session
+        // needs the person (W4, S8).
+        let dot = session
+            .filter(|s| super::status::needs_you(s))
+            .map(|_| div().size(px(7.)).flex_none().rounded_full().bg(c.dot).into_any_element());
+        // Where dictated text will go (V5): in the dot's place for the few
+        // seconds it lasts.
         let dictating = shell
             .dictation()
             .filter(|dictation| session.is_some_and(|s| s.id == dictation.target.session))
@@ -685,35 +641,41 @@ impl WindowView {
             if hides { (IconName::Minus, t!("tab-hide")) } else { (IconName::Close, t!("tab-close")) };
         let ghost = label.clone();
         let targets = targets.clone();
-        let hover = theme.secondary_hover;
+        let hover = c.hover;
+        let _ = active;
         control_with_id(("tab", tab_id.0), Role::Tab, label.clone())
             .debug_selector(move || format!("tab-{}", tab_id.0))
-            .flex_none()
-            .max_w(px(220.))
-            .px_3()
+            .group("tab")
+            .relative()
+            .flex_1()
+            .min_w_0()
             .h_full()
+            .px(px(26.))
             .flex()
             .items_center()
-            .gap_2()
-            .text_sm()
-            .text_color(if selected { theme.tab_active_foreground } else { theme.tab_foreground })
-            .when(selected, |d| d.bg(theme.tab_active))
-            // Where the keyboard goes: the selected tab of the active
-            // group carries the accent.
-            .border_t_2()
-            .border_color(if selected && active { theme.primary } else { gpui::transparent_black() })
+            .justify_center()
+            .gap(px(7.))
+            .text_size(px(12.))
+            .text_color(if selected { c.text } else { c.secondary })
+            .when(selected, |d| d.bg(c.tab_selected))
+            .when(!selected, |d| d.hover(move |s| s.bg(hover)))
+            .when(i > 0, |d| d.border_l_1().border_color(c.tab_selected))
             .map(|tab| match dictating {
                 Some(dictating) => tab.child(dictating),
                 None => tab.children(dot),
             })
-            .when(bell, |d| d.child(div().size(px(7.)).rounded_full().bg(theme.warning)))
-            .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
+            .when(bell, |d| d.child(div().size(px(7.)).flex_none().rounded_full().bg(theme.warning)))
+            .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             .child(
                 control_with_id(("close", tab_id.0), Role::Button, close_label.clone())
                     .debug_selector(move || format!("close-{}", tab_id.0))
+                    .absolute()
+                    .left(px(6.))
                     .p(px(2.))
-                    .rounded(px(3.))
-                    .text_color(theme.muted_foreground)
+                    .rounded(px(4.))
+                    .text_color(c.secondary)
+                    .invisible()
+                    .group_hover("tab", |s| s.visible())
                     .hover(move |s| s.bg(hover))
                     .child(gpui_component::Icon::new(close_icon).xsmall())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -766,85 +728,16 @@ impl WindowView {
         &self,
         group: &molf_layout::Group,
         active: bool,
+        headers: bool,
         shell: &Shell,
-        targets: &Targets,
         cx: &Context<Self>,
     ) -> AnyElement {
         let gid = group.id;
-        let tab_count = group.tabs().len();
+        let shows_list = group.selected().is_some_and(|tab| tab.is_list());
         let theme: &Theme = cx.theme();
-        let strip = div()
-            .id(("strip", gid.0))
-            .debug_selector(move || format!("strip-{}", gid.0))
-            .h(px(STRIP))
-            .flex_none()
-            .flex()
-            .flex_row()
-            .overflow_x_hidden()
-            .bg(theme.tab_bar)
-            .border_b_1()
-            .border_color(theme.border)
-            .drag_over::<Dragged>(move |style, _, _, cx| style.bg(cx.theme().drop_target))
-            .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
-                this.drop_on_strip(gid, tab_count, false, drag, window, cx)
-            }))
-            .children(group.tabs().iter().enumerate().flat_map(|(i, tab)| {
-                // A line where the pinned sessions' tabs end and the others
-                // begin (D115); the list's tab stands with the pinned ones
-                // but draws no line of its own. Dropped on the line, a tab
-                // is pinned and last among them (D123).
-                let pinned = |tab: &molf_layout::Tab| {
-                    tab.session().and_then(|s| shell.session(shell::wire_id(s))).is_some_and(|s| s.pinned)
-                };
-                let boundary = i > 0 && !pinned(tab) && tab.session().is_some() && pinned(&group.tabs()[i - 1]);
-                let line = boundary.then(|| {
-                    div()
-                        .debug_selector(move || format!("line-{}", gid.0))
-                        .flex_none()
-                        .h_full()
-                        .px_1()
-                        .flex()
-                        .items_center()
-                        .drag_over::<Dragged>(|style, _, _, cx| style.bg(cx.theme().drop_target))
-                        .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
-                            cx.stop_propagation();
-                            this.drop_on_strip(gid, i, true, drag, window, cx)
-                        }))
-                        .child(div().w(px(1.)).h(px(STRIP / 2.)).bg(theme.border))
-                        .into_any_element()
-                });
-                line.into_iter().chain(std::iter::once(self.tab(
-                    gid,
-                    i,
-                    tab,
-                    group.selected_index() == i,
-                    active,
-                    shell,
-                    targets,
-                    cx,
-                )))
-            }))
-            // `+` above the list is a new terminal, as `NewTerminal` from
-            // here (S2): it goes beside the list, not into its group.
-            .when(group.tabs().iter().any(|t| t.is_list()), |strip| {
-                use gpui_component::button::{Button, ButtonVariants as _};
-                strip.child(div().flex_1()).child(
-                    div().h_full().flex().items_center().px_1().child(
-                        Button::new(("new-terminal", gid.0))
-                            .icon(IconName::Plus)
-                            .ghost()
-                            .xsmall()
-                            .accessibility_label(t!("sessions-new-terminal"))
-                            .tooltip_with_action(t!("sessions-new-terminal"), &ws_actions::NewTerminal, None)
-                            .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::NewTerminal), cx)),
-                    ),
-                )
-            });
-
+        let c = super::chrome::chrome(cx);
         let content = match group.selected().map(|tab| tab.content) {
-            Some(Content::SessionList) => {
-                div().size_full().bg(theme.sidebar).child(self.list.clone()).into_any_element()
-            }
+            Some(Content::SessionList) => div().size_full().bg(c.sidebar).child(self.list.clone()).into_any_element(),
             Some(Content::Session(session)) => shell
                 .view(session)
                 .cloned()
@@ -854,7 +747,9 @@ impl WindowView {
         };
         let zone = self.hover.filter(|(g, _)| *g == gid).map(|(_, z)| z);
         let overlay = theme.drop_target;
-        let shows_list = group.selected().is_some_and(|tab| tab.is_list());
+        // A margin around the text, in the terminal's own colour, as the
+        // design has it.
+        let terminal_bg = gpui::rgb(shell.look(cx).colors.background);
         let body = div()
             .id(("body", gid.0))
             .debug_selector(move || format!("body-{}", gid.0))
@@ -862,6 +757,7 @@ impl WindowView {
             .flex_1()
             .min_h_0()
             .flex()
+            .when(!shows_list, |body| body.bg(terminal_bg).pt(px(6.)).pl(px(8.)))
             .child(content)
             .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
                 this.hover_group(gid, shows_list, event, cx)
@@ -880,20 +776,18 @@ impl WindowView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
-            .child(strip)
+            .bg(c.window)
+            .when(headers, |group_view| group_view.child(self.pane_header(group, active, shell, cx)))
             .child(body)
             .into_any_element()
     }
 
-    /// The window's own strip above the layout: what is wrong with the
-    /// configuration and with the daemon's files, and the appearance menu
-    /// (C3, C12, ST8).
-    fn top_bar(&self, shell: &Shell, cx: &App) -> AnyElement {
+    /// What is wrong with the configuration and with the daemon's files, as
+    /// one badge in the toolbar (C3, ST8).
+    fn problems_badge(&self, shell: &Shell, cx: &App) -> AnyElement {
         use gpui_component::{
             Sizable as _,
             button::{Button, ButtonVariants as _},
-            menu::DropdownMenu as _,
         };
         let theme = cx.theme();
         let problems: Vec<(SharedString, SharedString)> = shell
@@ -908,145 +802,28 @@ impl WindowView {
         let muted = theme.muted_foreground;
         // A place in a file reads best in the terminal's own face.
         let mono: SharedString = shell.settings().terminal.font_family.clone().into();
-        let shown = theme.theme_name().clone();
-        let mode = shell.settings().appearance.mode;
-        let themes = crate::themes::available(cx);
-        let badge = (count > 0).then(|| {
-            Button::new("config-problems")
-                .label(SharedString::from(t!("config-problems", count = count)))
-                .danger()
-                .xsmall()
-                .on_click(move |_, window, cx| {
-                    let problems = problems.clone();
-                    let mono = mono.clone();
-                    window.open_dialog(cx, move |dialog, _, _| {
-                        dialog.title(SharedString::from(t!("config-problems-title"))).w(px(720.)).child(
-                            gpui_component::v_flex().gap_1().children(problems.iter().map(|(place, message)| {
-                                gpui_component::h_flex()
-                                    .gap_2()
-                                    .items_start()
-                                    .text_sm()
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .font_family(mono.clone())
-                                            .text_color(muted)
-                                            .child(place.clone()),
-                                    )
-                                    .child(div().child(message.clone()))
-                            })),
-                        )
-                    });
-                })
-        });
-        let menu = Button::new("appearance-menu")
-            .icon(IconName::Palette)
-            .ghost()
+        Button::new("config-problems")
+            .label(SharedString::from(t!("config-problems", count = count)))
+            .danger()
             .xsmall()
-            .accessibility_label(t!("appearance-menu"))
-            .tooltip(t!("appearance-menu"))
-            .dropdown_menu(move |menu, window, cx| {
-                let mut menu = menu.submenu(t!("appearance-mode"), window, cx, move |sub, _, _| {
-                    sub.menu_with_check(
-                        t!("cmd-appearance-select-mode-system"),
-                        mode == Mode::System,
-                        Box::new(appearance::SelectModeSystem),
-                    )
-                    .menu_with_check(
-                        t!("cmd-appearance-select-mode-light"),
-                        mode == Mode::Light,
-                        Box::new(appearance::SelectModeLight),
-                    )
-                    .menu_with_check(
-                        t!("cmd-appearance-select-mode-dark"),
-                        mode == Mode::Dark,
-                        Box::new(appearance::SelectModeDark),
+            .on_click(move |_, window, cx| {
+                let problems = problems.clone();
+                let mono = mono.clone();
+                window.open_dialog(cx, move |dialog, _, _| {
+                    dialog.title(SharedString::from(t!("config-problems-title"))).w(px(720.)).child(
+                        gpui_component::v_flex().gap_1().children(problems.iter().map(|(place, message)| {
+                            gpui_component::h_flex()
+                                .gap_2()
+                                .items_start()
+                                .text_sm()
+                                .child(
+                                    div().flex_none().font_family(mono.clone()).text_color(muted).child(place.clone()),
+                                )
+                                .child(div().child(message.clone()))
+                        })),
                     )
                 });
-                menu = menu.separator();
-                // The check marks the theme actually on screen, not the one
-                // configured for a mode that is not showing (F7 in the archive).
-                for (name, _) in &themes {
-                    menu = menu.menu_with_check(
-                        name.clone(),
-                        *name == shown,
-                        Box::new(appearance::SelectTheme { name: name.to_string() }),
-                    );
-                }
-                menu.scrollable(true).max_h(px(520.))
-            });
-        // The list has no key of its own to show it (W11), so without this
-        // button a window whose list is folded — every moved-out window (W8)
-        // — gives no hint that there is one.
-        let side = shell.settings().sidebar.side;
-        let toggle = Button::new("toggle-sidebar")
-            .icon(match side {
-                SidebarSide::Left => IconName::PanelLeft,
-                SidebarSide::Right => IconName::PanelRight,
             })
-            .ghost()
-            .xsmall()
-            .accessibility_label(t!("cmd-workspace-toggle-sidebar"))
-            .tooltip_with_action(t!("cmd-workspace-toggle-sidebar"), &ws_actions::ToggleSidebar, None)
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::ToggleSidebar), cx));
-        let (first, last) = match side {
-            SidebarSide::Left => (Some(toggle), None),
-            SidebarSide::Right => (None, Some(toggle)),
-        };
-        // With two windows or more each says which it is, as the list does.
-        let model = shell.model();
-        let badge_number = (model.windows().len() > 1).then(|| model.window(self.id).map(|w| w.number)).flatten();
-        let window_badge = badge_number.map(|n| {
-            div()
-                .flex_none()
-                .px(px(6.))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(theme.border)
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(SharedString::from(t!("window-badge", n = n)))
-        });
-        // The microphone is open, and every window says so (V5). Where the
-        // target terminal is on screen, the pill in it says it; elsewhere a
-        // small copy of the pill goes here.
-        let dictation = shell
-            .dictation()
-            .filter(|dictation| !shows(model, self.id, dictation.target.session))
-            .map(|dictation| voice::badge(dictation, cx));
-        // A window with one terminal puts it back where it came from (W22).
-        // Not `DetachTab`: that acts on the selected tab, and with the list
-        // selected it would take the list out rather than the terminal back.
-        let id = self.id;
-        let reattach = model.reattach_target(id).map(|_| {
-            Button::new("reattach")
-                .icon(IconName::ArrowLeft)
-                .ghost()
-                .xsmall()
-                .accessibility_label(t!("window-reattach"))
-                .tooltip(t!("window-reattach"))
-                .on_click(move |_, _, cx| {
-                    shell::later(cx, move |shell, cx| shell.apply(cx, |ws| drop(ws.reattach(id))))
-                })
-        });
-        h_flex()
-            .w_full()
-            .h(px(28.))
-            .flex_none()
-            .px_2()
-            .gap_2()
-            .items_center()
-            .bg(theme.title_bar)
-            .border_b_1()
-            .border_color(theme.title_bar_border)
-            .children(first)
-            .children(window_badge)
-            .child(div().flex_1())
-            .children(reattach)
-            .children(dictation)
-            .children(badge)
-            .child(menu)
-            .children(last)
             .into_any_element()
     }
 
@@ -1060,15 +837,14 @@ impl WindowView {
             LinkState::NoSessionList(reason) => t!("daemon-no-session-list", reason = reason.as_str()),
             LinkState::Connected => return None,
         };
-        let theme = cx.theme();
+        let c = super::chrome::chrome(cx);
         Some(
             h_flex()
                 .w_full()
-                .px_3()
-                .py_1()
-                .text_sm()
-                .bg(theme.secondary)
-                .text_color(theme.muted_foreground)
+                .px(px(14.))
+                .pt(px(6.))
+                .text_size(px(12.))
+                .text_color(c.secondary)
                 .child(text)
                 .into_any_element(),
         )
@@ -1129,7 +905,8 @@ impl Focusable for WindowView {
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shell_entity = shell::shell(cx);
-        let (title, dragging, layout, status, top_bar) = {
+        let traffic_lights = cfg!(target_os = "macos") && !window.is_fullscreen();
+        let (title, dragging, frame) = {
             let shell = shell_entity.read(cx);
             let Some(model) = shell.model().window(self.id) else { return div().into_any_element() };
             // "molf", and with two or more windows "molf — N" (W8).
@@ -1140,8 +917,8 @@ impl Render for WindowView {
             };
             let targets: Targets =
                 shell.model().windows().iter().filter(|w| w.id != self.id).map(|w| (w.number, w.id)).collect();
-            let layout = self.node(model.root(), model.active_group(), shell, &targets, cx);
-            (title, shell.drag().is_some(), layout, self.status(shell, cx), self.top_bar(shell, cx))
+            let frame = self.frame(model, shell, &targets, traffic_lights, cx);
+            (title, shell.drag().is_some(), frame)
         };
         if title != self.title {
             window.set_window_title(&title);
@@ -1149,6 +926,7 @@ impl Render for WindowView {
         }
 
         let theme = cx.theme();
+        let c = super::chrome::chrome(cx);
         let root = div()
             .id("root")
             .track_focus(&self.root_focus)
@@ -1156,8 +934,8 @@ impl Render for WindowView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
-            .text_color(theme.foreground)
+            .bg(c.window)
+            .text_color(c.text)
             .font_family(theme.font_family.clone())
             // The window that started a drag hears every move and the
             // release, wherever they happen (W7).
@@ -1171,11 +949,7 @@ impl Render for WindowView {
                 }),
             );
         let root = self.register_actions(root, cx);
-        let body =
-            div().id("body").flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().flex().child(layout));
-        root.child(top_bar)
-            .children(status)
-            .child(body)
+        root.child(frame)
             .children(Root::render_notification_layer(window, cx))
             .children(Root::render_dialog_layer(window, cx))
             .into_any_element()

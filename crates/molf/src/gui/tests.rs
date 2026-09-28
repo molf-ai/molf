@@ -420,7 +420,9 @@ fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
     let ws = model(cx);
     let close = leak(format!("close-{}", ws.tab_of(SessionId(2)).unwrap().0));
     let mut vcx = VisualTestContext::from_window(window, cx);
+    // Its button shows on hover, as on a Terminal tab.
     let at = center(&mut vcx, close);
+    vcx.simulate_mouse_move(at, None, Modifiers::default());
     vcx.simulate_click(at, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(order(&model(cx)), vec![1, 4, 3], "the dash hides the tab");

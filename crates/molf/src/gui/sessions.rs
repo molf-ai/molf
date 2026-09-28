@@ -18,7 +18,7 @@ use gpui_component::{
 };
 use molf_keymap::actions::sessions::*;
 use molf_layout::Whereabouts;
-use molf_proto::{AgentState, SessionId, SessionInfo};
+use molf_proto::{SessionId, SessionInfo};
 
 use super::{
     control::control_with_id,
@@ -41,31 +41,6 @@ impl Render for RowGhost {
             .text_sm()
             .child(self.0.clone())
     }
-}
-
-/// The agent's state as a dot (S8), on the row and on the tab alike; nothing
-/// when there is no agent. Colour is never the only signal: waiting is a
-/// thick ring, a finished turn not yet seen a filled dot, working a filled
-/// dot of the accent, anything else a thin ring.
-pub fn agent_dot(info: &SessionInfo, theme: &gpui_component::Theme) -> Option<gpui::Div> {
-    let agent = info.agent.as_ref()?;
-    let (color, hollow, thick) = match (agent.state, agent.seen) {
-        (AgentState::Waiting, _) => (theme.warning, true, true),
-        (AgentState::Done, false) => (theme.success, false, false),
-        (AgentState::Working, _) => (theme.primary, false, false),
-        (AgentState::Done, true) | (AgentState::Present, _) | (AgentState::Unknown, _) => {
-            (theme.muted_foreground, true, false)
-        }
-    };
-    Some(
-        div()
-            .size(px(8.))
-            .rounded_full()
-            .flex_none()
-            .when(hollow && thick, |d| d.border_2().border_color(color))
-            .when(hollow && !thick, |d| d.border_1().border_color(color))
-            .when(!hollow, |d| d.bg(color)),
-    )
 }
 
 /// Closing the tab of an unpinned session with a program running (D115):
@@ -302,24 +277,25 @@ impl SessionList {
     /// pinned rows, the start of the others.
     fn section_head(&self, pinned: bool, count: usize, boundary: usize, cx: &Context<Self>) -> AnyElement {
         let theme: &Theme = cx.theme();
+        let c = super::chrome::chrome(cx);
         let target = (boundary, pinned);
         let label = if pinned { t!("sessions-section-pinned") } else { t!("sessions-section-others") };
+        let _ = count;
         div()
             .id(if pinned { "head-pinned" } else { "head-others" })
             .debug_selector(move || if pinned { "head-pinned".into() } else { "head-others".into() })
             .flex()
-            .items_baseline()
-            .gap_2()
-            .h(px(26.))
-            .px_2()
-            .mt_1()
-            .rounded(theme.radius)
-            .text_xs()
+            .items_end()
+            .pt(px(12.))
+            .pb(px(4.))
+            .px(px(10.))
+            .rounded(px(6.))
+            .text_size(px(11.))
+            .line_height(px(14.))
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(theme.muted_foreground)
+            .text_color(c.secondary)
             .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
             .child(SharedString::from(label))
-            .child(div().font_weight(gpui::FontWeight::NORMAL).child(SharedString::from(count.to_string())))
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
             )
@@ -334,13 +310,13 @@ impl SessionList {
         div()
             .id("pinned-empty")
             .debug_selector(|| "pinned-empty".into())
-            .mx_1()
-            .p_3()
-            .rounded(theme.radius)
+            .mx(px(4.))
+            .p(px(10.))
+            .rounded(px(8.))
             .border_1()
             .border_dashed()
             .border_color(theme.border)
-            .text_xs()
+            .text_size(px(11.))
             .text_center()
             .text_color(theme.muted_foreground)
             .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
@@ -372,6 +348,7 @@ impl SessionList {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme: &Theme = cx.theme();
+        let c = super::chrome::chrome(cx);
         let id = info.id;
         // Open in no window: dimmed; in another: its number; the active tab
         // of this window: marked.
@@ -389,7 +366,10 @@ impl SessionList {
         let tooltip: Option<SharedString> =
             (!info.title.is_empty() && info.title != cwd).then(|| info.title.clone().into());
 
-        let dot = agent_dot(info, theme);
+        // The blue dot of the design and the iPhone: this session needs the
+        // person; what it is doing is said in words under the name (S8).
+        let dot = super::status::needs_you(info)
+            .then(|| div().size(px(8.)).rounded_full().bg(if active { c.on_selection } else { c.dot }));
         // Where dictated text will go (V5), as on its tab: in the agent's
         // place for the few seconds it lasts.
         let dictating = shell
@@ -401,15 +381,19 @@ impl SessionList {
             Some(editing) => Input::new(&editing.input).xsmall().appearance(false).into_any_element(),
             None => div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.clone()).into_any_element(),
         };
-        // Two lines: the name, and under it the folder (S1).
-        let text = v_flex().flex_1().min_w_0().gap(px(1.)).child(name).child(
+        // Two lines: the name, and under it what the agent is doing, or the
+        // folder when there is no agent to speak of (S1).
+        let sub = if active { c.on_selection_secondary } else { c.secondary };
+        let line = super::status::line(info, shell.dirs().home.as_deref());
+        let text = v_flex().flex_1().min_w_0().child(div().text_size(px(13.)).line_height(px(17.)).child(name)).child(
             div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
+                .text_size(px(11.))
+                .line_height(px(14.))
+                .text_color(sub)
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
-                .child(SharedString::from(cwd)),
+                .child(SharedString::from(line)),
         );
 
         // Where the session is when it is not here: another window, or none.
@@ -452,26 +436,26 @@ impl SessionList {
                 this.stop(id, window, cx);
             }));
 
-        let hover = theme.list_hover;
+        let hover = c.hover;
         let row = control_with_id(("session", id.0), Role::ListItem, label.clone())
             .debug_selector(move || format!("session-{}", id.0))
             .group("row")
             .h(px(42.))
-            .pl_2()
-            .pr_1()
-            .gap_2()
+            .pl(px(10.))
+            .pr(px(6.))
+            .gap(px(9.))
             .flex()
             .items_center()
-            .rounded(theme.radius)
-            .text_sm()
-            .hover(move |s| s.bg(hover))
-            .when(active, |s| s.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
+            .rounded(px(8.))
+            .text_color(c.text)
+            .when(!active, |s| s.hover(move |s| s.bg(hover)))
+            .when(active, |s| s.bg(c.selection).text_color(c.on_selection))
             // Open elsewhere or nowhere: dimmed, not gone (S1, W3, P15 in
             // the archive). Every window has the same list; its own
             // sessions stand out in it.
             .when(foreign, |s| s.opacity(0.6))
             // The keyboard's row, the way the library's lists mark it.
-            .when(at_cursor && !active, |s| s.bg(theme.list_active))
+            .when(at_cursor && !active, |s| s.bg(c.hover))
             .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
             // Where a dragged row would land; after the last row of a section
             // the line is under it, since the next row is in the other one.
@@ -482,14 +466,14 @@ impl SessionList {
             .when_some(tooltip, |row, tooltip| {
                 row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             })
-            .child(div().w(px(10.)).flex_none().flex().justify_center().map(|slot| match dictating {
+            .child(div().w(px(8.)).flex_none().flex().justify_center().map(|slot| match dictating {
                 Some(dictating) => slot.child(dictating),
                 None => slot.children(dot),
             }))
             .child(text)
-            .children(
-                where_label.map(|label| div().flex_none().text_xs().text_color(theme.muted_foreground).child(label)),
-            )
+            .children(where_label.map(|label| {
+                div().flex_none().text_size(px(11.)).text_color(sub).group_hover("row", |s| s.invisible()).child(label)
+            }))
             .children(
                 bring.map(|button| div().flex_none().debug_selector(move || format!("bring-{}", id.0)).child(button)),
             )
@@ -634,8 +618,6 @@ impl Render for SessionList {
             }))
             .track_focus(&self.focus)
             .size_full()
-            .p_1()
-            .gap_1()
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.move_cursor(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.move_cursor(-1, cx)))
             .on_action(cx.listener(|this, _: &Show, _, cx| this.with_cursor(cx, |this, s, cx| this.show(s, cx))))
@@ -663,7 +645,7 @@ impl Render for SessionList {
                 this.cancel_rename(cx);
                 this.keyboard_to_terminal(cx);
             }))
-            .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().p_1().gap(px(2.)).children(rows))
+            .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().pb(px(8.)).gap(px(2.)).children(rows))
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {
                 if !event.bounds.contains(&event.event.position) && this.drop_index.take().is_some() {
                     cx.notify();

@@ -9,6 +9,27 @@
 
 ## Записи
 
+- **2026-09-28** — пакет для macOS (D156,
+  [architecture.md](spec/architecture.md) A10b). Тот же `nix build` на darwin
+  кладёт в пакет `Applications/molf.app`: `Info.plist` (идентификатор
+  `molf.app`, как у клиента на телефоне; свой `NSMicrophoneUsageDescription`),
+  иконка `.icns` из того же `assets/icon/molf.png` и оба бинарника в
+  `Contents/MacOS` — `molf-hook` демон ищет рядом с `current_exe()`, — а в
+  `bin/` остались симлинки на них. libghostty-vt на darwin собирает то же
+  nix-выражение Ghostty, что на Linux; `platforms` пакета — `linux ++
+  darwin`, patchelf в `postFixup` — только Linux. Bundle нужен ради
+  системных уведомлений: без `CFBundleIdentifier`
+  `UNUserNotificationCenter` роняет процесс, и GPUI их отключает (S11).
+  Поставлено на ноутбук владельца декларативно, из `~/nix-darwin`: вход
+  `molf` — `git+file:` на этот каталог, пакет в `packages-macbook`,
+  nix-darwin линкует `molf.app` в «/Applications/Nix Apps». Проверено:
+  `nix build .#molf` на aarch64-darwin собрал `molf` и `molf-hook` (GPUI
+  берёт Metal-шейдеры рантаймом, `xcrun metal` в песочнице не нужен);
+  `plutil -lint` на `Info.plist` — OK; `codesign -dv` на bundle — подпись
+  `adhoc, linker-signed`, `Info.plist=not bound`; `molf --status` из
+  пакета отвечает. Вживую — уведомления агента, вопрос про микрофон и
+  иконка в Dock — ждут владельца.
+
 - **2026-09-26** — ревью границ после телефона, macOS и прокрутки (три
   параллельных ревью: демон и протокол, ядро телефона и Android, окно и
   голос), исправлено по решению владельца «реши сам». Ядро телефона
@@ -295,3 +316,4 @@
 | мышь для программ: клетка под указателем при дробной ширине клетки — выделение в Claude Code больше не уезжает вправо | [terminal.md](spec/terminal.md) T9 | 2026-09-28; вживую ждёт владельца |
 | окно настроек по макету: This app (Appearance, Terminal, Notifications, Keyboard, Microphone) и Daemon (Sessions, Agents, Dictation, Remote access, Background); `daemon.json` пишет демон по просьбе окна; клавиши переназначаются и сбрасываются; телефоны и спаривание — на Remote access; `copy_on_select`, `confirm_close`, звук уведомлений, выбор микрофона, `agents.track` | [settings.md](spec/settings.md) C13–C17, [daemon.md](spec/daemon.md) PR4, D155 | 2026-09-28; под Xvfb снимками; у владельца на Wayland и на Mac ждёт |
 | окно настроек, Remote access: адреса интерфейса переносятся, а не вылезают за карточку; у телефона «Paired 2 days ago · Last seen 3 hours ago» / «Connected now», точные даты в местном времени — в подсказке и `molf --devices` | [settings.md](spec/settings.md) C16, [mobile.md](spec/mobile.md) MB4 | 2026-09-28; под Xvfb снимком; «Connected now» — тестом демона, вживую с телефоном ждёт владельца |
+| пакет для macOS: `.app` с `Info.plist`, иконкой и обоими бинарниками внутри, ad-hoc подпись линковщика; ставится из `~/nix-darwin` | [architecture.md](spec/architecture.md) A10b, D156 | 2026-09-28; уведомления, микрофон и иконка в Dock вживую ждут владельца |

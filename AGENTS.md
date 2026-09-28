@@ -17,7 +17,7 @@ disagree on purpose, the spot is marked «Расхождение» — and the q
 settled soon, not kept: the owner does not want a backlog of open questions.
 
 **What does not exist yet is in [`docs/plan/`](docs/plan/README.md):** the
-macOS app bundle, the Android release build, and what may come later; its
+Android release build, side panels on both edges, and what may come later; its
 «Ждут владельца» section lists the
 live checks only the owner can make. Each step ends in a verified vertical slice; the next step does
 not start before the previous one is verified; a finished step moves from the
@@ -90,7 +90,7 @@ the alternative that was rejected, or the trap that was hit.
 | Document | About |
 |---|---|
 | [`docs/spec/`](docs/spec/README.md) | How molf works today, per subsystem — architecture, daemon and protocol, terminal, windowing, sessions and agents, settings, voice, tray, testing — each with its acceptance list and what was verified. Start with its `README.md` |
-| [`docs/plan/`](docs/plan/README.md) | What does not exist yet: the macOS app bundle, the Android release build, later ideas; and the live checks only the owner can make |
+| [`docs/plan/`](docs/plan/README.md) | What does not exist yet: the Android release build, side panels, later ideas; and the live checks only the owner can make |
 | [`docs/log.md`](docs/log.md) | Dated journal: how the first version was built, what was added after |
 | [`docs/decisions.md`](docs/decisions.md) | Decision journal from D79 on; D1–D78 are on `archive/v1-full` |
 | [`docs/references.md`](docs/references.md) | A survey of the projects in `references/`: what is solved where, and where to look |

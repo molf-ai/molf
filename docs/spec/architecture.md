@@ -144,6 +144,25 @@ nix-выражение самого Ghostty (input `ghostty` на том же к
 `GHOSTTY_VT_LIB_DIR` и Zig не запускает. В пакете — иконка из
 `assets/icon/molf.png` и `assets/molf.desktop`. Тестов пакет не гоняет.
 
+**A10b. `.app` для macOS** (D156). На darwin тот же `nix build` кладёт в
+пакет `Applications/molf.app`, и nix-darwin линкует его в
+«/Applications/Nix Apps» вместе с остальными приложениями из
+`systemPackages`. Внутри — `Info.plist`, иконка `.icns` из того же
+`assets/icon/molf.png` (сборка `png2icns` из шести размеров) и **оба**
+бинарника в `Contents/MacOS`: окно, демон и трей — один исполняемый файл,
+а `molf-hook` должен лежать рядом с ним (`current_exe`, S7). В `bin/`
+остаются симлинки на них, поэтому `molf` в терминале — та же сборка.
+Идентификатор — `molf.app`, тот же, что у клиента на телефоне; без
+`CFBundleIdentifier` `UNUserNotificationCenter` роняет процесс, и GPUI
+отключает системные уведомления (S11) — ради этого bundle и нужен, и
+уведомления агента на macOS показывает только запуск из `.app`.
+`NSMicrophoneUsageDescription` — свой: разрешение на микрофон теперь
+спрашивают у molf, а не у терминала, из которого его запустили (V3).
+Подпись — ad-hoc, её ставит линковщик nixpkgs на aarch64-darwin;
+`Info.plist` она не покрывает, поэтому разрешения TCC привязаны к сборке и
+после пересборки macOS может спросить их заново. libghostty-vt на darwin
+собирает то же nix-выражение Ghostty, что на Linux.
+
 **A11. Платформы.** Linux X11/Wayland — основная; macOS — сборка, слои
 1–2 и свой живой слой (TS9, D134). Что у Darwin своё (архив A17–A18 и
 2026-09-26): слейв pty по имени из `TIOCPTYGNAME` вместо `TIOCGPTPEER`,

@@ -187,6 +187,8 @@ TR3). Демон в ответ называет свой запуск (`run`): �
 | `Transcribe { audio }` | WAV в текст сервисом демона, ответ `Text` — **новый**, [voice.md](voice.md) V6, D101 |
 | `ConnectionStats` | очередь исходящих этого соединения — ради теста медленного клиента; в архиве не было, принят (D125) |
 | `OpenPairing` / `Pair { secret, name }` / `ListDevices` / `RevokeDevice { fingerprint }` | спаривание телефона и список устройств — **новые**, [mobile.md](mobile.md) MB4 |
+| `SubscribeDaemonSettings` / `EditDaemonSettings { edits }` | значения `daemon.json` сейчас и каждое изменение после — окну настроек; правки, которые пишет демон, единственный писатель своего файла (удаление ключа — умолчание) — **новые**, [settings.md](settings.md) C14, D155 |
+| `Agents { rescan }` / `RemoteStatus` | найденные агенты (путь на `PATH` демона мимо шимов, версия, что с адаптером) и что слушает сеть (записи `remote.listen` и их адреса, число телефонов, интерфейсы компьютера) — **новые**, для окна настроек |
 
 **PR5. Ввод** (архив PR12). События клавиш, IME-текст, вставка, мышь, фокус;
 кодирует движок. Адрес — session + incarnation. Вставка неделима; отказ —
@@ -200,7 +202,10 @@ TR3). Демон в ответ называет свой запуск (`run`): �
 `remote_identity`), всем набором сразу, кодами и данными (D91);
 `DevicePaired`, `PairingClosed { reason }`, `MobileSettings { extra_keys }`
 — [mobile.md](mobile.md); `Voice { enabled }` подписчику вслед за `Problems` и
-при смене `voice.enabled` — [voice.md](voice.md) V8.
+при смене `voice.enabled` — [voice.md](voice.md) V8; `DaemonSettings` —
+значения `daemon.json` подписанным на них, при каждом перечтении и правке
+([settings.md](settings.md) C14). Вызовы окна настроек — только по
+unix-сокету: в белом списке телефона их нет.
 
 **PR7. Разрыв** (архив PR16). Окно помечает вкладки disconnected, отключает
 ввод и переподключается раз в секунду (допущение). Новый run демона —

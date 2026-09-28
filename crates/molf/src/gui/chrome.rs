@@ -24,6 +24,10 @@ pub struct Chrome {
     pub selection: Hsla,
     pub on_selection: Hsla,
     pub on_selection_secondary: Hsla,
+    pub accent: Hsla,
+    pub on_accent: Hsla,
+    pub glass: Hsla,
+    pub glass_edge: Hsla,
     pub dot: Hsla,
     pub control: Hsla,
     pub hover: Hsla,
@@ -38,22 +42,26 @@ pub struct Chrome {
 
 fn dark() -> Chrome {
     Chrome {
-        window: rgb(0x1E1E20).into(),
-        window_edge: rgba(0xFFFFFF24).into(),
-        sidebar: rgb(0x2A2A2D).into(),
-        sidebar_edge: rgba(0xFFFFFF14).into(),
-        text: rgb(0xE5E5E7).into(),
+        window: rgb(0x29292D).into(),
+        window_edge: rgb(0x444448).into(),
+        sidebar: rgb(0x29292D).into(),
+        sidebar_edge: rgb(0x444448).into(),
+        text: rgb(0xE5E5E6).into(),
         secondary: rgb(0x98989D).into(),
-        capsule: rgb(0x2C2C2E).into(),
+        capsule: rgb(0x323236).into(),
         capsule_edge: rgba(0xFFFFFF1A).into(),
-        strip: rgb(0x161618).into(),
-        tab_selected: rgb(0x2C2C2E).into(),
-        divider: rgb(0x000000).into(),
-        pane_header: rgb(0x1E1F22).into(),
-        pane_header_focused: rgb(0x26272B).into(),
-        selection: rgb(0x0B63CE).into(),
+        strip: rgb(0x1E1E1F).into(),
+        tab_selected: rgb(0x3C3C3F).into(),
+        divider: rgb(0x444448).into(),
+        pane_header: rgb(0x232326).into(),
+        pane_header_focused: rgb(0x2E2E32).into(),
+        selection: rgb(0x585858).into(),
         on_selection: rgb(0xFFFFFF).into(),
-        on_selection_secondary: rgba(0xFFFFFFCC).into(),
+        on_selection_secondary: rgb(0xB4B4B8).into(),
+        accent: rgb(0x0B63CE).into(),
+        on_accent: rgb(0xFFFFFF).into(),
+        glass: rgb(0x3C3C3F).into(),
+        glass_edge: rgba(0xFFFFFF26).into(),
         dot: rgb(0x0A84FF).into(),
         control: rgb(0x3A3A3C).into(),
         hover: rgba(0xFFFFFF0F).into(),
@@ -69,22 +77,26 @@ fn dark() -> Chrome {
 
 fn light() -> Chrome {
     Chrome {
-        window: rgb(0xF2F2F4).into(),
-        window_edge: rgba(0x0000001F).into(),
-        sidebar: rgb(0xE6E6E9).into(),
-        sidebar_edge: rgba(0x0000000F).into(),
+        window: rgb(0xF6F6F7).into(),
+        window_edge: rgb(0xD8D8DA).into(),
+        sidebar: rgb(0xF6F6F7).into(),
+        sidebar_edge: rgb(0xD8D8DA).into(),
         text: rgb(0x1D1D1F).into(),
         secondary: rgb(0x6E6E73).into(),
         capsule: rgb(0xFFFFFF).into(),
         capsule_edge: rgba(0x0000001F).into(),
-        strip: rgb(0xE2E2E6).into(),
+        strip: rgb(0xE8E8EA).into(),
         tab_selected: rgb(0xFFFFFF).into(),
-        divider: rgb(0xC7C7CC).into(),
-        pane_header: rgb(0xECECEF).into(),
-        pane_header_focused: rgb(0xDFDFE4).into(),
-        selection: rgb(0x0B63CE).into(),
-        on_selection: rgb(0xFFFFFF).into(),
-        on_selection_secondary: rgba(0xFFFFFFCC).into(),
+        divider: rgb(0xD8D8DA).into(),
+        pane_header: rgb(0xEFEFF1).into(),
+        pane_header_focused: rgb(0xE4E4E7).into(),
+        selection: rgb(0xDCDCDE).into(),
+        on_selection: rgb(0x1D1D1F).into(),
+        on_selection_secondary: rgb(0x5E5E63).into(),
+        accent: rgb(0x0B63CE).into(),
+        on_accent: rgb(0xFFFFFF).into(),
+        glass: rgb(0xFFFFFF).into(),
+        glass_edge: rgba(0x0000001A).into(),
         dot: rgb(0x007AFF).into(),
         control: rgb(0xE5E5EA).into(),
         hover: rgba(0x0000000D).into(),
@@ -120,20 +132,20 @@ pub fn dress(theme: &mut Theme) {
     colors.ring = c.dot;
     colors.popover = c.capsule;
     colors.popover_foreground = c.text;
-    colors.accent = c.selection;
-    colors.accent_foreground = c.on_selection;
+    colors.accent = c.accent;
+    colors.accent_foreground = c.on_accent;
     colors.primary = c.dot;
-    colors.primary_hover = c.selection;
-    colors.primary_active = c.selection;
-    colors.primary_foreground = c.on_selection;
+    colors.primary_hover = c.accent;
+    colors.primary_active = c.accent;
+    colors.primary_foreground = c.on_accent;
     colors.secondary = c.control;
     colors.secondary_hover = c.hover;
     colors.secondary_active = c.control;
     colors.secondary_foreground = c.text;
     colors.list = c.sidebar;
     colors.list_hover = c.hover;
-    colors.list_active = c.selection;
-    colors.list_active_border = c.selection;
+    colors.list_active = c.accent;
+    colors.list_active_border = c.accent;
     colors.sidebar = c.sidebar;
     colors.sidebar_border = c.sidebar_edge;
     colors.sidebar_foreground = c.text;
@@ -157,9 +169,9 @@ pub fn dress(theme: &mut Theme) {
     colors.button_active = c.control;
     colors.button_foreground = c.text;
     colors.button_primary = c.dot;
-    colors.button_primary_hover = c.selection;
-    colors.button_primary_active = c.selection;
-    colors.button_primary_foreground = c.on_selection;
+    colors.button_primary_hover = c.accent;
+    colors.button_primary_active = c.accent;
+    colors.button_primary_foreground = c.on_accent;
     colors.button_secondary = c.control;
     colors.button_secondary_hover = c.control;
     colors.button_secondary_active = c.control;

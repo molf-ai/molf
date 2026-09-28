@@ -353,7 +353,7 @@ impl SessionList {
         // The blue dot of the design and the iPhone: this session needs the
         // person; what it is doing is said in words under the name (S8).
         let dot = super::status::needs_you(info)
-            .then(|| div().size(px(8.)).rounded_full().bg(if active { c.on_selection } else { c.dot }));
+            .then(|| div().size(px(8.)).rounded_full().bg(c.dot));
         // Where dictated text will go (V5), as on its tab: in the agent's
         // place for the few seconds it lasts.
         let dictating = shell

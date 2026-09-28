@@ -1832,7 +1832,7 @@ pub fn reconcile(cx: &mut App) {
             titlebar: Some(gpui::TitlebarOptions {
                 title: None,
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(21.), px(23.))),
+                traffic_light_position: Some(point(px(24.), px(21.))),
             }),
             app_owns_titlebar_drag: true,
             window_min_size: Some(size(px(560.), px(360.))),

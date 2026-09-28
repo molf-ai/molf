@@ -116,7 +116,7 @@ pub fn open(cx: &mut App) {
         titlebar: Some(gpui::TitlebarOptions {
             title: Some(t!("settings-title").into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(21.), px(23.))),
+            traffic_light_position: Some(point(px(24.), px(21.))),
         }),
         app_owns_titlebar_drag: true,
         window_min_size: Some(size(px(720.), px(480.))),
@@ -402,7 +402,7 @@ fn radio(id: &'static str, on: bool, pick: impl Fn(&mut App) + 'static, c: &Chro
         .rounded_full()
         .when(on, |d| d.bg(c.dot))
         .when(!on, |d| d.border_1().border_color(c.segment))
-        .children(on.then(|| div().size(px(6.)).rounded_full().bg(c.on_selection)))
+        .children(on.then(|| div().size(px(6.)).rounded_full().bg(c.on_accent)))
         .on_click(move |_, _, cx| pick(cx))
         .into_any_element()
 }
@@ -1081,17 +1081,16 @@ impl SettingsView {
         };
         let this_mac = section(t!("settings-this-mac"), &THIS_MAC, cx);
         let daemon = section(t!("settings-daemon"), &DAEMON, cx);
-        let top = self.window_drag(div().id("settings-nav-top").h(px(44.)).flex_none(), cx);
+        let top = self.window_drag(div().id("settings-nav-top").h(px(56.)).flex_none(), cx);
         div()
             .w(px(216.))
             .flex_none()
             .h_full()
             .flex()
             .flex_col()
-            .px(px(8.))
-            .rounded(px(14.))
+            .px(px(10.))
             .bg(c.sidebar)
-            .border_1()
+            .border_r_1()
             .border_color(c.sidebar_edge)
             .child(top)
             .child(
@@ -1165,7 +1164,7 @@ impl Render for SettingsView {
         ));
         let header = self
             .window_drag(
-                div().id("settings-header").h(px(52.)).flex_none().px(px(16.)).flex().items_center().gap(px(12.)),
+                div().id("settings-header").h(px(56.)).flex_none().px(px(16.)).flex().items_center().gap(px(12.)),
                 cx,
             )
             .child(div().flex().gap(px(2.)).child(back).child(forward))
@@ -1186,7 +1185,7 @@ impl Render for SettingsView {
             .text_color(c.text)
             .font_family(gpui_component::ActiveTheme::theme(&**cx).font_family.clone())
             .text_size(px(13.))
-            .child(div().h_full().py(px(8.)).pl(px(8.)).child(nav))
+            .child(nav)
             .child(
                 div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(
                     div()

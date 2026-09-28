@@ -22,11 +22,11 @@ use crate::{
     t,
 };
 
-const TOOLBAR: f32 = 52.0;
+const TOOLBAR: f32 = 56.0;
 const STRIP: f32 = 28.0;
 const PANE_HEADER: f32 = 24.0;
 const INSET: f32 = 8.0;
-const SIDEBAR_TOP: f32 = 44.0;
+const SIDEBAR_TOP: f32 = TOOLBAR;
 /// Room the traffic lights take at the left of a toolbar that has no
 /// sidebar under them.
 const TRAFFIC_LIGHTS: f32 = 84.0;
@@ -95,7 +95,7 @@ impl WindowView {
                 sidebar.style().flex_basis = Some(relative(0.).into());
                 sidebar.style().flex_grow = Some(split.children[list].ratio);
                 sidebar.style().flex_shrink = Some(1.);
-                let handle = self.sidebar_handle(split.id, if left { 0 } else { list - 1 });
+                let handle = self.sidebar_handle(split.id, if left { 0 } else { list - 1 }, cx);
                 let row = self.resizing(div().id("frame").size_full().flex().flex_row(), split.id, Axis::Horizontal);
                 if left {
                     row.child(sidebar).child(handle).child(main_cell).into_any_element()
@@ -201,16 +201,14 @@ impl WindowView {
     ) -> AnyElement {
         let c = chrome(cx);
         let strip = strip_group(w);
-        let left = if docked(w.root()).is_some_and(|(_, list)| list == 0) { 0.0 } else { INSET };
-        let right = if docked(w.root()).is_some_and(|(_, list)| list != 0) { 0.0 } else { INSET };
         div()
             .size_full()
             .flex()
             .flex_col()
             .min_w_0()
-            .child(self.toolbar(w, traffic_lights, list_hidden, left, shell, cx))
+            .child(self.toolbar(w, traffic_lights, list_hidden, shell, cx))
             .children(strip.map(|group| {
-                div().flex_none().pl(px(left)).pr(px(right)).child(self.window_strip(
+                div().flex_none().px(px(INSET)).child(self.window_strip(
                     group,
                     group.id == w.active_group(),
                     shell,
@@ -223,12 +221,9 @@ impl WindowView {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .pl(px(left))
-                    .pr(px(right))
-                    .pb(px(INSET))
                     .pt(px(INSET))
                     .flex()
-                    .child(div().size_full().flex().rounded(px(10.)).overflow_hidden().bg(c.divider).child(content)),
+                    .child(div().size_full().flex().overflow_hidden().bg(c.divider).child(content)),
             )
             .into_any_element()
     }
@@ -240,7 +235,6 @@ impl WindowView {
         w: &molf_layout::Window,
         traffic_lights: bool,
         list_hidden: bool,
-        left: f32,
         shell: &Shell,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -254,7 +248,7 @@ impl WindowView {
             Some(info) => (info.name.clone().into(), status::line(info, home).into()),
             None => (t!("window-title").into(), SharedString::default()),
         };
-        let pad = 14.0 - left.min(14.0) + if traffic_lights { TRAFFIC_LIGHTS } else { 0.0 };
+        let pad = 14.0 + if traffic_lights { TRAFFIC_LIGHTS } else { 0.0 };
         let recording = shell.dictation().is_some();
         let dictation_elsewhere = shell
             .dictation()
@@ -278,7 +272,7 @@ impl WindowView {
             .items_center()
             .gap(px(10.))
             .pl(px(pad))
-            .pr(px(4. + if docked(w.root()).is_some_and(|(_, list)| list != 0) { 0.0 } else { INSET }))
+            .pr(px(10.))
             .children(list_hidden.then(|| {
                 icon_button("show-sidebar", "molf/sidebar.svg", c, cx)
                     .tooltip(|window, cx| {
@@ -317,14 +311,13 @@ impl WindowView {
             .children(dictation_elsewhere)
             .child(
                 div()
-                    .h(px(32.))
-                    .px(px(4.))
+                    .h(px(36.))
                     .flex()
                     .items_center()
-                    .rounded(px(16.))
-                    .bg(c.capsule)
+                    .rounded(px(18.))
+                    .bg(c.glass)
                     .border_1()
-                    .border_color(c.capsule_edge)
+                    .border_color(c.glass_edge)
                     .child(
                         capsule_button("split-right", "molf/split-right.svg", c, cx)
                             .tooltip(|window, cx| {
@@ -346,7 +339,7 @@ impl WindowView {
             )
             .children(shell.voice_enabled().then(|| {
                 round_button("dictate", "molf/mic.svg", c, cx)
-                    .when(recording, |button| button.bg(c.recording).text_color(c.on_selection))
+                    .when(recording, |button| button.bg(c.recording).text_color(c.on_accent))
                     .tooltip(|window, cx| {
                         Tooltip::new(t!("cmd-voice-dictate")).action(&voice_actions::Dictate, None).build(window, cx)
                     })
@@ -400,7 +393,7 @@ impl WindowView {
             .flex_none()
             .flex()
             .items_center()
-            .px(px(6.))
+            .px(px(10.))
             .when(left && traffic_lights, |top| top.pl(px(TRAFFIC_LIGHTS)))
             .child(div().flex_1())
             .child(
@@ -436,35 +429,34 @@ impl WindowView {
             .when_some(zone, |body, zone| body.child(super::zone_overlay(zone, overlay)));
         div()
             .size_full()
-            .py(px(INSET))
-            .when(left, |d| d.pl(px(INSET)))
-            .when(!left, |d| d.pr(px(INSET)))
-            .child(
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .px(px(INSET))
-                    .rounded(px(14.))
-                    .bg(c.sidebar)
-                    .border_1()
-                    .border_color(c.sidebar_edge)
-                    .child(top)
-                    .child(body),
-            )
+            .flex()
+            .flex_col()
+            .bg(c.sidebar)
+            .child(top)
+            .child(div().flex_1().min_h_0().flex().flex_col().px(px(10.)).child(body))
             .into_any_element()
     }
 
     /// The gap between the sidebar and the rest, which is also its border.
-    fn sidebar_handle(&self, split: molf_layout::SplitId, boundary: usize) -> AnyElement {
+    fn sidebar_handle(&self, split: molf_layout::SplitId, boundary: usize, cx: &Context<Self>) -> AnyElement {
         div()
-            .id(("sidebar-handle", boundary))
+            .relative()
             .flex_none()
-            .w(px(INSET))
+            .w(px(1.))
             .h_full()
-            .cursor_col_resize()
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_drag(BorderDrag { split, boundary }, |_, _, _, cx| cx.new(|_| Nothing))
+            .bg(chrome(cx).sidebar_edge)
+            .child(
+                div()
+                    .id(("sidebar-handle", boundary))
+                    .absolute()
+                    .top_0()
+                    .left(px(-3.))
+                    .w(px(7.))
+                    .h_full()
+                    .cursor_col_resize()
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_drag(BorderDrag { split, boundary }, |_, _, _, cx| cx.new(|_| Nothing)),
+            )
             .into_any_element()
     }
 
@@ -608,18 +600,8 @@ fn icon(path: &'static str, size: f32, color: Hsla) -> Icon {
 }
 
 /// A bare icon, as the sidebar's toggle.
-fn icon_button(id: &'static str, path: &'static str, c: &Chrome, _: &Context<WindowView>) -> Stateful<gpui::Div> {
-    let hover = c.hover;
-    div()
-        .id(id)
-        .size(px(28.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8.))
-        .hover(move |s| s.bg(hover))
-        .child(icon(path, 17., c.secondary))
+fn icon_button(id: &'static str, path: &'static str, c: &Chrome, cx: &Context<WindowView>) -> Stateful<gpui::Div> {
+    round_button(id, path, c, cx)
 }
 
 /// One of the buttons inside a capsule.
@@ -627,31 +609,30 @@ fn capsule_button(id: &'static str, path: &'static str, c: &Chrome, _: &Context<
     let hover = c.hover;
     div()
         .id(id)
-        .w(px(32.))
-        .h(px(28.))
+        .w(px(40.))
+        .h_full()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(14.))
+        .rounded(px(18.))
         .hover(move |s| s.bg(hover))
         .child(icon(path, 17., c.text))
 }
 
 /// A capsule with one button: the microphone, the new terminal.
 fn round_button(id: &'static str, path: &'static str, c: &Chrome, _: &Context<WindowView>) -> Stateful<gpui::Div> {
-    let hover = c.control;
+    let hover = c.glass.blend(c.hover);
     div()
         .id(id)
-        .w(px(36.))
-        .h(px(32.))
+        .size(px(36.))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(16.))
-        .bg(c.capsule)
+        .rounded_full()
+        .bg(c.glass)
         .border_1()
-        .border_color(c.capsule_edge)
+        .border_color(c.glass_edge)
         .text_color(c.text)
         .hover(move |s| s.bg(hover))
         .child(Icon::empty().path(path).size(px(17.)))

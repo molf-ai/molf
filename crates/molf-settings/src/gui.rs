@@ -63,14 +63,14 @@ pub struct TerminalLook {
     pub cursor: Cursor,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Bell {
     Visual,
     None,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Cursor {
     Block,
@@ -95,10 +95,20 @@ pub enum Side {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Agent {
     pub notify: Notify,
+    /// One agent told apart from the rest (S11): its CLI's name, and
+    /// `null` for "the same as `notify`".
+    pub per_agent: std::collections::BTreeMap<String, Option<Notify>>,
+}
+
+impl Agent {
+    /// What notifies for this agent: its own choice, else the common one.
+    pub fn notify_for(&self, agent: Option<&str>) -> Notify {
+        agent.and_then(|name| self.per_agent.get(name).copied().flatten()).unwrap_or(self.notify)
+    }
 }
 
 /// `Done` includes `Waiting` (S11).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Notify {
     Waiting,

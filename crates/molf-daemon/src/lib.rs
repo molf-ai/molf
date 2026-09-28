@@ -41,7 +41,7 @@ use crate::{hub::Hub, launch::Launcher, settings::DaemonConfigFile};
 pub use crate::{
     remote::{
         accept::HANDSHAKES,
-        listen::{AddressSource, LOOPBACK, SystemAddresses},
+        listen::{AddressSource, LOOPBACK, ListenSpec, SystemAddresses},
     },
     tray::StartTray,
 };

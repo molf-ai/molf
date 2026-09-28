@@ -358,3 +358,113 @@ keymap-keystroke-no-key = “{ $written }” has no key after its modifiers.
 keymap-keystroke-not-a-key = “{ $written }”: “{ $key }” is not a key.
 keymap-bound-twice = “{ $keystrokes }” is bound twice in the same context: “{ $winner }” wins over “{ $loser }”.
 keymap-refused = This binding was not accepted: { $detail }
+
+## The Settings window (C14)
+
+settings-title = Settings
+settings-search = Search
+settings-this-mac = This Mac
+settings-daemon = Daemon
+settings-scope-mac = Only this Mac.
+settings-scope-daemon = Shared by every window on this Mac and every device connected to it.
+settings-appearance = Appearance
+settings-terminal = Terminal
+settings-notifications = Notifications
+settings-keyboard = Keyboard
+settings-microphone = Microphone
+settings-sessions = Sessions
+settings-agents = Agents
+settings-dictation = Dictation
+settings-remote = Remote Access
+settings-background = Background
+settings-dark-theme = Dark theme
+settings-light-theme = Light theme
+settings-appearance-note = System follows the Mac’s Light and Dark. The theme also colors the terminal.
+settings-text = Text
+settings-font = Font
+settings-size = Size
+settings-cursor = Cursor
+settings-shape = Shape
+settings-cursor-block = Block
+settings-cursor-bar = Bar
+settings-cursor-underline = Underline
+settings-cursor-note = vim and some shells change it themselves while they run.
+settings-bell = When a program rings the bell
+settings-bell-flash = Flash
+settings-bell-nothing = Nothing
+settings-paste = Ask before pasting several lines
+settings-paste-note = In a shell each line runs as a command.
+settings-notify-me = Notify me
+settings-notify-done = When an agent is done or waits for you
+settings-notify-done-desc = Finishing a turn counts, and so does a question.
+settings-notify-done-short = When done or waiting
+settings-notify-waiting = Only when an agent waits for you
+settings-notify-waiting-desc = A question or a permission prompt.
+settings-notify-waiting-short = Only when waiting
+settings-notify-never = Never
+settings-notify-never-desc = Watch the session list instead.
+settings-notify-note = Only agents molf tracks can notify. A session you’re looking at never does.
+settings-per-agent = Per agent
+settings-same-as-above = Same as above
+settings-agent-claude = Claude Code
+settings-agent-codex = Codex
+settings-no-key = None
+settings-keyboard-note = Keys not listed here always go to the program in the terminal. Every key is in keymap.json.
+settings-input = Input
+settings-input-default = System Default
+settings-microphone-note = The system’s input is the one molf records from. Nothing leaves this Mac but a dictation you send.
+settings-new-sessions = New sessions start
+settings-login-shell = Login shell ({ $name })
+settings-scrollback = Scrollback
+settings-scrollback-lines = { $lines ->
+    [one] { $lines } line
+   *[other] { $lines } lines
+}
+settings-scrollback-note = Scrollback is kept in the daemon’s memory, never on disk: ten thousand lines of a busy session take a few megabytes.
+settings-every-agent = Every agent
+settings-names-from-prompt = Name sessions from the first prompt
+settings-names-from-agent = Follow the agent’s own title
+settings-agents-running = Running now
+settings-agent-sessions = { $count ->
+    [one] Tracked · { $count } session now
+   *[other] Tracked · { $count } sessions now
+}
+settings-agents-note = Any other agent runs as an ordinary program: no state, no names, no notifications.
+settings-dictation-note = Off: the dictation key does nothing and connected devices show no microphone.
+settings-speech-model = Speech model
+settings-model = Model
+settings-api-key = Google API key
+settings-api-key-none = Not set
+settings-api-key-placeholder = Paste the key
+settings-change = Change…
+settings-save = Save
+settings-clean-up = Clean up
+settings-smart = Smart
+settings-verbatim = Verbatim
+settings-languages = Languages you speak
+settings-languages-auto = Detected by itself
+settings-vocabulary = Your vocabulary
+settings-vocabulary-words = { $count ->
+    [one] { $count } word
+   *[other] { $count } words
+}
+settings-edit = Edit…
+settings-dictation-footer = Recordings go to Google and come back as text.
+settings-listen = Listen on the network
+settings-listen-note = Only paired devices get past the encrypted handshake. While on, the daemon keeps running with no window open.
+settings-interfaces = Interfaces
+settings-no-address = No address now
+settings-not-an-address = Not an interface or an address
+settings-paired = Paired devices
+settings-revoke = Revoke…
+settings-revoke-title = Revoke “{ $name }”?
+settings-revoke-body = The phone can no longer reach this Mac until it is paired again.
+settings-revoke-ok = Revoke
+settings-add-phone = Add a phone
+settings-menu-bar = Show in menu bar
+settings-menu-bar-desc = See which agents wait, open a window, stop the daemon.
+settings-idle = Stop when idle
+settings-idle-listening = Off while listening
+settings-idle-seconds = { $seconds } s
+settings-idle-note-listening = Not used while Remote Access listens: the daemon stays up for your devices.
+settings-idle-note = Seconds after the last window closes with no terminal left.

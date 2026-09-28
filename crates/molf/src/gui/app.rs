@@ -19,7 +19,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &workspace::QuitAndStopSessions, cx| later(cx, |shell, cx| shell.quit_and_stop(cx)));
     cx.on_action(|_: &workspace::NewWindow, cx| later(cx, |shell, cx| shell.show_windows(cx)));
     cx.on_action(|_: &workspace::NewTerminal, cx| later(cx, |shell, cx| shell.show_windows(cx)));
-    cx.on_action(|_: &app::Settings, cx| later(cx, |shell, cx| shell.open_settings(cx)));
+    cx.on_action(|_: &app::Settings, cx| super::settings::open(cx));
     cx.on_action(|_: &daemon::PairPhone, cx| later(cx, |shell, cx| shell.pair_phone(cx)));
     cx.on_app_quit(|cx| {
         let shell = super::shell::shell(cx);

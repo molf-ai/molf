@@ -35,6 +35,9 @@
   "agent": {
     // When to notify: an agent is "waiting" for an answer, has "done" its
     // turn (which includes waiting), or "never".
-    "notify": "done"
+    "notify": "done",
+    // One agent otherwise than the rest, by its CLI's name:
+    // { "codex": "waiting" }; null is the same as "notify".
+    "per_agent": {}
   }
 }

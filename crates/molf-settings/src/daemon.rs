@@ -6,7 +6,7 @@
 
 use molf_platform::Platform;
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Document, values::Program};
 
@@ -148,7 +148,7 @@ pub enum VoiceProvider {
 
 /// `Smart` drops fillers and self-corrections and formats numbers; `Verbatim`
 /// keeps every word as said.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum VoiceMode {
     Smart,

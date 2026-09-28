@@ -684,6 +684,37 @@ fn on_macos_the_last_window_closes_and_molf_stays(cx: &mut TestAppContext) {
     assert_eq!(terminal_tabs(&model(cx), 0), 2);
 }
 
+/// C14: the Settings window is one window, and what it writes to
+/// `daemon.json` is written there and read back.
+#[gpui::test]
+fn the_settings_window_is_one_and_writes_the_daemons_file(cx: &mut TestAppContext) {
+    let _window = start(cx, 1);
+    cx.update(super::settings::open);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 2, "the Settings window opened");
+    cx.update(super::settings::open);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 2, "and opening it again brings the same one forward");
+
+    let shell = cx.update(|cx| shell::shell(cx));
+    assert!(cx.read(|cx| shell.read(cx).daemon_settings().tray));
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| shell.edit_daemon(vec![molf_settings::Edit::set(&["tray"], false)], cx))
+    });
+    cx.executor().allow_parking();
+    for _ in 0..50 {
+        cx.run_until_parked();
+        if !cx.read(|cx| shell.read(cx).daemon_settings().tray) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!cx.read(|cx| shell.read(cx).daemon_settings().tray), "the edit was taken back in");
+    let dirs = cx.read(|cx| shell.read(cx).dirs().clone());
+    let written = std::fs::read_to_string(dirs.daemon_file()).unwrap();
+    assert!(written.contains("\"tray\": false"), "{written}");
+}
+
 /// D105: a daemon stopped on purpose — from the tray or `molf --stop` — takes
 /// every window with it.
 #[gpui::test]

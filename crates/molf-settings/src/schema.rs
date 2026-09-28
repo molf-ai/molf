@@ -125,7 +125,7 @@ mod tests {
         let schema = document_schema::<GuiSettings>(Platform::Linux);
         assert_eq!(schema["$defs"]["TerminalLook"]["properties"]["font_size"]["default"], 13);
         assert_eq!(schema["$defs"]["Sidebar"]["properties"]["side"]["default"], "left");
-        assert_eq!(schema["$defs"]["Appearance"]["properties"]["dark"]["default"], "Default Dark");
+        assert_eq!(schema["$defs"]["Appearance"]["properties"]["dark"]["default"], "Ayu Dark");
         assert!(schema["properties"]["$schema"].is_object());
         assert!(schema.get("required").is_none(), "a user file may omit everything");
 

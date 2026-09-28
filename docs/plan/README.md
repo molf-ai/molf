@@ -53,7 +53,7 @@ Center с Yes и Show (S11), первый терминал дома при за�
    Phone — лист над окном с кодом, шагами, Copy Link и Done.
 4. ~~**Диктовка**~~ Сделано 2026-09-28 (V5, D171) — капсула внизу окна: точка записи, время, волна,
    «⌃Q to insert», ×; затем «Transcribing…».
-5. **Окно Settings (`⌘,`)** — как System Settings: This Mac (Appearance,
+5. ~~**Окно Settings (`⌘,`)**~~ Сделано 2026-09-28 (C14, D172), кроме: запись клавиши двойным щелчком, выбор микрофона с уровнем и «Record a Test», «Track state», «Found on this Mac» от демона с подсказкой про доверие Codex. Было задумано как System Settings: This Mac (Appearance,
    Terminal, Notifications, Keyboard, Microphone) и Daemon (Sessions,
    Agents, Dictation, Remote Access, Background); правка — в те же
    `settings.json`, `keymap.json`, `daemon.json`.

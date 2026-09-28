@@ -33,7 +33,7 @@ use molf_proto::{
     Update, WirePath,
 };
 use molf_settings::{
-    ApplyError, Edit, GuiSettings, Problem, Store,
+    ApplyError, DaemonSettings, Edit, GuiSettings, Problem, Store,
     gui::{Bell, Mode},
 };
 use serde::{Deserialize, Serialize};
@@ -99,11 +99,14 @@ impl Versioned for WindowsState {
     const VERSION: u32 = 1;
 }
 
-/// The two files the window watches (C1).
+/// The files the window watches (C1). `daemon.json` is the daemon's; the
+/// window reads it for the Settings window and the menu bar extra, and
+/// writes it only from there (C14).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ConfigFile {
     Settings,
     Keymap,
+    Daemon,
 }
 
 /// The writer of `windows.json`. A failure is said in the window by `save`,
@@ -124,17 +127,25 @@ const BATCH: Duration = Duration::from_millis(4);
 
 type Reply = Box<dyn FnOnce(&mut Shell, CallResult, &mut Context<Shell>)>;
 
-/// `settings.json`, `keymap.json` and what is wrong with them (C1–C4).
+/// `settings.json`, `keymap.json` and what is wrong with them (C1–C4), and
+/// `daemon.json` as the Settings window shows it.
 struct Config {
     settings: Store<GuiSettings>,
     keymap: molf_keymap::Keymap,
+    daemon: Store<DaemonSettings>,
     /// What is wrong in the two files right now, with its place (C3).
     /// Replaced on every read, not accumulated; put into words when shown,
     /// so a change of language reaches them too.
     problems: Vec<Problem>,
     _watch: Option<molf_settings::Watch>,
-    /// Edits of `settings.json` being written off this thread (A5), and the
-    /// ones that wait for them: one write at a time, in order.
+    settings_writes: Writes,
+    daemon_writes: Writes,
+}
+
+/// Edits of one file being written off this thread (A5), and the ones that
+/// wait for them: one write at a time, in order.
+#[derive(Default)]
+struct Writes {
     writing: Option<Vec<Edit>>,
     queued: Vec<Edit>,
 }
@@ -294,6 +305,7 @@ impl Shell {
         cx: &mut App,
     ) -> Entity<Shell> {
         let (link, mut events) = Link::new(backend);
+        let daemon = Store::<DaemonSettings>::open(dirs.daemon_file(), molf_platform::Platform::current());
         let shell = cx.new(|cx| {
             // The one place a foreign thread's news enters GPUI (A5).
             cx.spawn(async move |this, cx| {
@@ -314,10 +326,11 @@ impl Shell {
                 config: Config {
                     settings,
                     keymap,
+                    daemon,
                     problems: Vec::new(),
                     _watch: None,
-                    writing: None,
-                    queued: Vec::new(),
+                    settings_writes: Writes::default(),
+                    daemon_writes: Writes::default(),
                 },
                 line: Line {
                     link,
@@ -468,6 +481,7 @@ impl Shell {
         let files = vec![
             (ConfigFile::Settings, self.dirs.settings_file(), self.config.settings.snapshot().revision),
             (ConfigFile::Keymap, self.dirs.keymap_file(), self.config.keymap.revision()),
+            (ConfigFile::Daemon, self.dirs.daemon_file(), self.config.daemon.snapshot().revision),
         ];
         let started = molf_settings::Watch::start(files, molf_settings::watch::DEBOUNCE, move |file, content| {
             let _ = sender.unbounded_send((file, content));
@@ -482,8 +496,11 @@ impl Shell {
                     let changed = match file {
                         ConfigFile::Settings => shell.config.settings.ingest(content),
                         ConfigFile::Keymap => shell.config.keymap.ingest(content),
+                        ConfigFile::Daemon => shell.config.daemon.ingest(content),
                     };
-                    if changed {
+                    if changed && file == ConfigFile::Daemon {
+                        cx.notify();
+                    } else if changed {
                         shell.apply_config(file == ConfigFile::Settings, cx);
                     }
                 });
@@ -548,44 +565,86 @@ impl Shell {
         self.edit_settings(vec![Edit::set(&["appearance", "mode"], mode)], cx);
     }
 
+    /// `daemon.json` as it is now, for the Settings window and the menu bar
+    /// extra.
+    pub fn daemon_settings(&self) -> &DaemonSettings {
+        self.config.daemon.settings()
+    }
+
     /// Written off this thread (A5), one write at a time: edits made while
     /// one is out go into the next, against what that one left.
-    fn edit_settings(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
-        self.config.queued.extend(edits);
-        if self.config.writing.is_none() {
-            self.write_settings(false, cx);
+    pub fn edit_settings(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
+        self.config.settings_writes.queued.extend(edits);
+        if self.config.settings_writes.writing.is_none() {
+            self.write(ConfigFile::Settings, false, cx);
         }
     }
 
-    fn write_settings(&mut self, retry: bool, cx: &mut Context<Self>) {
-        let edits = match (retry, self.config.writing.take()) {
+    /// The same for `daemon.json`: the daemon watches it and takes the change
+    /// in by itself (C14).
+    pub fn edit_daemon(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
+        self.config.daemon_writes.queued.extend(edits);
+        if self.config.daemon_writes.writing.is_none() {
+            self.write(ConfigFile::Daemon, false, cx);
+        }
+    }
+
+    fn write(&mut self, file: ConfigFile, retry: bool, cx: &mut Context<Self>) {
+        let writes = match file {
+            ConfigFile::Daemon => &mut self.config.daemon_writes,
+            _ => &mut self.config.settings_writes,
+        };
+        let edits = match (retry, writes.writing.take()) {
             (true, Some(edits)) => edits,
-            _ => std::mem::take(&mut self.config.queued),
+            _ => std::mem::take(&mut writes.queued),
         };
         if edits.is_empty() {
             return;
         }
-        let job = self.config.settings.edit(self.config.settings.snapshot().revision, edits.clone());
-        self.config.writing = Some(edits);
-        let written = cx.background_executor().spawn(async move { job.run() });
+        writes.writing = Some(edits.clone());
+        enum Job {
+            Settings(molf_settings::EditJob<GuiSettings>),
+            Daemon(molf_settings::EditJob<DaemonSettings>),
+        }
+        let job = match file {
+            ConfigFile::Daemon => Job::Daemon(self.config.daemon.edit(self.config.daemon.snapshot().revision, edits)),
+            _ => Job::Settings(self.config.settings.edit(self.config.settings.snapshot().revision, edits)),
+        };
+        let written = cx.background_executor().spawn(async move {
+            match job {
+                Job::Settings(job) => job.run(),
+                Job::Daemon(job) => job.run(),
+            }
+        });
         cx.spawn(async move |this, cx| {
             let written = written.await;
             let _ = this.update(cx, |shell, cx| {
-                match shell.config.settings.settle(written).map(|_| ()) {
+                let settled = match file {
+                    ConfigFile::Daemon => shell.config.daemon.settle(written).map(|_| ()),
+                    _ => shell.config.settings.settle(written).map(|_| ()),
+                };
+                match settled {
                     // Tried once more: a save — ours a moment ago, or an
                     // editor's — that the watch has not delivered yet makes
                     // the first attempt a conflict. The store has taken the
                     // new content in by now, and these edits set values
                     // outright, so they mean the same against it.
-                    Err(ApplyError::Conflict(_)) if !retry => return shell.write_settings(true, cx),
+                    Err(ApplyError::Conflict(_)) if !retry => return shell.write(file, true, cx),
                     // Not saved is never shown as saved.
                     Err(error) => shell.notice(super::problems::not_saved(&error), cx),
                     Ok(()) => {}
                 }
-                shell.config.writing = None;
+                match file {
+                    ConfigFile::Daemon => shell.config.daemon_writes.writing = None,
+                    _ => shell.config.settings_writes.writing = None,
+                }
                 // Even a refused edit may have brought the store up to date.
-                shell.apply_config(true, cx);
-                shell.write_settings(false, cx);
+                if file == ConfigFile::Daemon {
+                    cx.notify();
+                } else {
+                    shell.apply_config(true, cx);
+                }
+                shell.write(file, false, cx);
             });
         })
         .detach();
@@ -1286,14 +1345,6 @@ impl Shell {
         cx.activate(true);
     }
 
-    /// `app::Settings`, for now the file itself in the editor (C5).
-    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        self.show_windows(cx);
-        let path = self.dirs.settings_file();
-        let window = self.active_window();
-        cx.defer(move |cx| later(cx, move |shell, cx| shell.open_config_file(path, window, cx)));
-    }
-
     /// The pairing dialog in the active window, opening one if none is.
     pub fn pair_phone(&mut self, cx: &mut Context<Self>) {
         self.show_windows(cx);
@@ -1645,7 +1696,8 @@ impl Shell {
     fn upsert(&mut self, session: SessionInfo, cx: &mut Context<Self>) {
         let id = session.id;
         let flipped = self.session(id).is_some_and(|before| before.pinned != session.pinned);
-        let attention = self.table.upsert(session.clone(), self.settings().agent.notify);
+        let notify = self.settings().agent.notify_for(session.agent.as_ref().map(|agent| agent.name.as_str()));
+        let attention = self.table.upsert(session.clone(), notify);
         if let Some(attention) = attention {
             self.notify_attention(id, attention, cx);
         }

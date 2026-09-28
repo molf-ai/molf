@@ -30,6 +30,10 @@ pub struct Chrome {
     pub recording: Hsla,
     pub border: Hsla,
     pub scrim: Hsla,
+    pub card: Hsla,
+    pub card_edge: Hsla,
+    pub segment: Hsla,
+    pub field: Hsla,
 }
 
 fn dark() -> Chrome {
@@ -56,6 +60,10 @@ fn dark() -> Chrome {
         recording: rgb(0xFF453A).into(),
         border: rgb(0x3A3A3C).into(),
         scrim: rgba(0x00000040).into(),
+        card: rgb(0x262628).into(),
+        card_edge: rgba(0xFFFFFF14).into(),
+        segment: rgb(0x636366).into(),
+        field: rgb(0x1E1E20).into(),
     }
 }
 
@@ -83,6 +91,10 @@ fn light() -> Chrome {
         recording: rgb(0xFF3B30).into(),
         border: rgb(0xD1D1D6).into(),
         scrim: rgba(0x00000026).into(),
+        card: rgb(0xFFFFFF).into(),
+        card_edge: rgba(0x00000014).into(),
+        segment: rgb(0xFFFFFF).into(),
+        field: rgb(0xFFFFFF).into(),
     }
 }
 

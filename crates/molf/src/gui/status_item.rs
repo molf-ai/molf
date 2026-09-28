@@ -146,8 +146,15 @@ pub fn start(cx: &mut App) {
 
     let shell = super::shell::shell(cx);
     let mut shown = None;
+    let mut visible = true;
     cx.observe(&shell, move |shell, cx| {
         let shell = shell.read(cx);
+        // Background › Show in menu bar: `tray` in daemon.json (TR1).
+        let wanted = shell.daemon_settings().tray;
+        if wanted != visible {
+            visible = wanted;
+            DispatchQueue::main().exec_async(move || set_visible(wanted));
+        }
         let count = shell.sessions().iter().filter(|info| status::needs_you(info)).count();
         LATEST.with(|latest| {
             *latest.borrow_mut() = Latest { sessions: shell.sessions().to_vec(), home: shell.dirs().home.clone() }
@@ -165,7 +172,7 @@ fn act(pick: Pick, cx: &mut App) {
         Pick::Session(session) => later(cx, move |shell, cx| shell.open_from_note(session, cx)),
         Pick::Open => later(cx, |shell, cx| shell.show_windows(cx)),
         Pick::Pair => later(cx, |shell, cx| shell.pair_phone(cx)),
-        Pick::Settings => later(cx, |shell, cx| shell.open_settings(cx)),
+        Pick::Settings => super::settings::open(cx),
         Pick::StopDaemon => later(cx, |shell, cx| shell.quit_and_stop(cx)),
         Pick::Quit => later(cx, |shell, cx| shell.quit(cx)),
     }
@@ -188,6 +195,14 @@ fn make(mtm: MainThreadMarker, sender: mpsc::UnboundedSender<Pick>) -> Option<It
     menu.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*target)));
     item.setMenu(Some(&menu));
     Some(Item { item, _target: target })
+}
+
+fn set_visible(visible: bool) {
+    ITEM.with(|slot| {
+        if let Some(item) = slot.borrow().as_ref() {
+            item.item.setVisible(visible);
+        }
+    });
 }
 
 /// The count beside the glyph, and on the Dock icon.

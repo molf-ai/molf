@@ -15,6 +15,7 @@ mod pairing;
 mod palette;
 mod problems;
 mod sessions;
+mod settings;
 mod shell;
 #[cfg(feature = "snapshots")]
 pub mod snapshots;

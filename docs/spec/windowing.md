@@ -184,7 +184,8 @@ Hide, Hide Others, Show All, Quit), File, Edit, View, Session, Window,
 Help. Каждый пункт — команда реестра под своим именем, клавиша рядом —
 из `keymap.json`; меню ставится заново вместе с раскладкой клавиш. Без
 окна пункты, которым окно не нужно, работают: New Window и New Terminal
-возвращают окна, Settings… и Pair a Phone… открывают окно и своё. Window —
+возвращают окна, Settings… открывает окно Settings (C14), Pair a Phone…
+— окно и лист. Window —
 меню окон AppKit, Help — меню помощи с поиском по пунктам. На Linux
 строки меню нет (C12).
 

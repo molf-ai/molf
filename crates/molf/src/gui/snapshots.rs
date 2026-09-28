@@ -80,6 +80,13 @@ pub fn run(out: PathBuf) -> i32 {
     pump(&mut cx, Duration::from_secs(2));
     capture(&mut cx, &out, "06-dictation");
     dispatch(&mut cx, Box::new(molf_keymap::actions::voice::Cancel));
+    cx.update(super::settings::open);
+    pump(&mut cx, Duration::from_secs(1));
+    for pane in 0..10 {
+        cx.update(|cx| super::settings::show_pane(pane, cx));
+        pump(&mut cx, Duration::from_millis(400));
+        capture_last(&mut cx, &out, &format!("10-settings-{pane:02}"));
+    }
     cx.update(|cx| shell::later(cx, |shell, cx| shell.select_mode(molf_settings::gui::Mode::Light, cx)));
     pump(&mut cx, Duration::from_secs(1));
     capture(&mut cx, &out, "02-window-light");
@@ -173,23 +180,32 @@ fn pump(cx: &mut VisualTestAppContext, time: Duration) {
     }
 }
 
+/// The window opened last, alone: the Settings window.
+fn capture_last(cx: &mut VisualTestAppContext, out: &Path, name: &str) {
+    let Some(window) = cx.update(|cx| cx.windows().last().copied()) else { return };
+    save(cx, window, &out.join(format!("{name}.png")), name);
+}
+
+fn save(cx: &mut VisualTestAppContext, window: AnyWindowHandle, path: &Path, name: &str) {
+    match cx.capture_screenshot(window) {
+        Ok(image) => {
+            let file = std::fs::File::create(path).expect("snapshot file");
+            let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), image.width(), image.height());
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let written = encoder.write_header().and_then(|mut writer| writer.write_image_data(image.as_raw()));
+            match written {
+                Ok(()) => eprintln!("{}", path.display()),
+                Err(error) => eprintln!("{name}: {error}"),
+            }
+        }
+        Err(error) => eprintln!("{name}: {error}"),
+    }
+}
+
 fn capture(cx: &mut VisualTestAppContext, out: &Path, name: &str) {
     let windows: Vec<AnyWindowHandle> = cx.update(|cx| cx.windows());
     for (index, window) in windows.into_iter().enumerate() {
-        match cx.capture_screenshot(window) {
-            Ok(image) => {
-                let path = out.join(format!("{name}-{index}.png"));
-                let file = std::fs::File::create(&path).expect("snapshot file");
-                let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), image.width(), image.height());
-                encoder.set_color(png::ColorType::Rgba);
-                encoder.set_depth(png::BitDepth::Eight);
-                let written = encoder.write_header().and_then(|mut writer| writer.write_image_data(image.as_raw()));
-                match written {
-                    Ok(()) => eprintln!("{}", path.display()),
-                    Err(error) => eprintln!("{name}: {error}"),
-                }
-            }
-            Err(error) => eprintln!("{name}: {error}"),
-        }
+        save(cx, window, &out.join(format!("{name}-{index}.png")), name);
     }
 }

@@ -5,8 +5,9 @@
 //! untouched, keys nobody here knows left alone. A menu that reformats the
 //! file on every click is a menu people stop using.
 //!
-//! The one writer is the window's theme and mode menu (C12), so an edit is
-//! only ever "set this key".
+//! Writers are the window's settings window and theme menu, and the daemon
+//! for its own file on the window's behalf: an edit sets a key or removes
+//! it, which gives the default back.
 //!
 //! Zed does this with a tree-sitter query and byte-range replacement
 //! (`crates/settings_json/`, ~700 lines). The crate we already parse with has
@@ -18,12 +19,13 @@ use serde_json::Value;
 
 use crate::problem::Place;
 
-/// Set one key. The path is a list, not a dotted string, so a key that
-/// contains a dot can be named exactly.
+/// Set one key, or remove it. The path is a list, not a dotted string, so a
+/// key that contains a dot can be named exactly.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edit {
     path: Vec<String>,
-    value: Value,
+    /// `None` removes the key: the layer below — the default — shows through.
+    value: Option<Value>,
 }
 
 impl Edit {
@@ -33,8 +35,28 @@ impl Edit {
         assert!(!path.is_empty(), "an edit names a key");
         Edit {
             path: path.iter().map(|part| part.to_string()).collect(),
-            value: serde_json::to_value(value).expect("a settings value is plain JSON"),
+            value: Some(serde_json::to_value(value).expect("a settings value is plain JSON")),
         }
+    }
+
+    /// An edit that arrived as data — from the window over the wire, for
+    /// the daemon's own file. `None` removes the key.
+    pub fn new(path: Vec<String>, value: Option<Value>) -> Edit {
+        assert!(!path.is_empty(), "an edit names a key");
+        Edit { path, value }
+    }
+
+    /// Take the key out of the file: the default applies again.
+    pub fn remove(path: &[&str]) -> Edit {
+        Edit::new(path.iter().map(|part| part.to_string()).collect(), None)
+    }
+
+    pub fn path(&self) -> &[String] {
+        &self.path
+    }
+
+    pub fn value(&self) -> Option<&Value> {
+        self.value.as_ref()
     }
 }
 
@@ -54,13 +76,14 @@ pub(crate) fn apply(text: &str, edits: &[Edit]) -> Result<String, EditError> {
         detail: error.kind().to_string(),
     })?;
     for edit in edits {
-        set(&root, &edit.path, &edit.value)?;
+        set(&root, &edit.path, edit.value.as_ref())?;
     }
     Ok(root.to_string())
 }
 
-fn set(root: &CstRootNode, path: &[String], value: &Value) -> Result<(), EditError> {
-    let (last, parents) = path.split_last().expect("`Edit::set` refuses an empty path");
+fn set(root: &CstRootNode, path: &[String], value: Option<&Value>) -> Result<(), EditError> {
+    let (last, parents) = path.split_last().expect("`Edit::new` refuses an empty path");
+    let Some(value) = value else { return remove(root, parents, last) };
     // `_or_set` creates the root object in an empty file — which is exactly
     // what should happen the first time the menu writes anything.
     let mut object = root.object_value_or_set();
@@ -74,6 +97,20 @@ fn set(root: &CstRootNode, path: &[String], value: &Value) -> Result<(), EditErr
         None => {
             object.append(last, to_input(value));
         }
+    }
+    Ok(())
+}
+
+/// Removing what is not there is done already; a parent that is not an
+/// object holds nothing to remove either.
+fn remove(root: &CstRootNode, parents: &[String], last: &str) -> Result<(), EditError> {
+    let Some(mut object) = root.object_value() else { return Ok(()) };
+    for part in parents {
+        let Some(child) = object.object_value(part) else { return Ok(()) };
+        object = child;
+    }
+    if let Some(property) = object.get(last) {
+        property.remove();
     }
     Ok(())
 }
@@ -145,6 +182,16 @@ mod tests {
             crate::load::parse_layer("settings.json", &edited).unwrap(),
             json!({ "terminal": { "bell": true } })
         );
+    }
+
+    #[test]
+    fn remove_takes_the_key_out_and_keeps_the_rest() {
+        let edited =
+            apply(COMMENTED, &[Edit::remove(&["terminal", "font_size"]), Edit::remove(&["nowhere", "x"])]).unwrap();
+        assert!(!edited.contains("font_size"), "{edited}");
+        assert!(edited.contains("\"future_key\": [1, 2]"), "{edited}");
+        assert!(edited.contains("// I like it big"), "{edited}");
+        assert!(crate::load::parse_layer("settings.json", &edited).is_ok(), "{edited}");
     }
 
     #[test]

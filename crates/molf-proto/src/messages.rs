@@ -22,6 +22,7 @@ use crate::{
     remote::{DeviceInfo, ExtraKey, PairingClosedReason},
     screen::ScreenDelta,
     session::{SessionId, SessionInfo, SessionMeta},
+    settings::{DaemonSettingsState, InstalledAgent, RemoteStatus, SettingEdit},
 };
 
 // ---------------------------------------------------------------- client → daemon
@@ -216,6 +217,23 @@ pub enum Call {
     },
     /// Stops the daemon and every session in it (DM5).
     Shutdown,
+    // ---- the settings window (spec/settings.md C13); local clients only
+    /// `daemon.json` as applied now; every change after it comes to this
+    /// connection as `Update::DaemonSettings`.
+    SubscribeDaemonSettings,
+    /// Changes of `daemon.json`, written by the daemon — its one writer —
+    /// through the syntax tree, the person's comments kept. All or none.
+    EditDaemonSettings {
+        edits: Vec<SettingEdit>,
+    },
+    /// The agent CLIs molf has adapters for, as found on the daemon's
+    /// `PATH`; `rescan` looks again first.
+    Agents {
+        #[serde(default, skip_serializing_if = "is_false")]
+        rescan: bool,
+    },
+    /// What the network side listens on now, and who is connected.
+    RemoteStatus,
     // ---- the phone (spec/mobile.md, MB4)
     /// Opens the pairing window for five minutes: the answer is the link
     /// the QR shows. A second one replaces the first, whose secret is then
@@ -380,6 +398,11 @@ pub enum CallResult {
     Devices {
         devices: Vec<DeviceInfo>,
     },
+    DaemonSettings(DaemonSettingsState),
+    Agents {
+        agents: Vec<InstalledAgent>,
+    },
+    RemoteStatus(RemoteStatus),
     Error(CallError),
 }
 
@@ -464,6 +487,9 @@ pub enum Update {
     Voice {
         enabled: bool,
     },
+    /// To a connection that asked with `SubscribeDaemonSettings`, whenever
+    /// the values of `daemon.json` change: an editor's save or an edit.
+    DaemonSettings(DaemonSettingsState),
 }
 
 /// A code and its data; the words are the window's (L5). `detail` is what

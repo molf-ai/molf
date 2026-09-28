@@ -73,8 +73,11 @@ impl Launcher {
             ("MOLF_INCARNATION".to_string(), incarnation.to_string()),
             ("MOLF_SOCKET".to_string(), self.hooks_socket.to_string_lossy().into_owned()),
         ];
+        // Without the shims first on the PATH an agent is an ordinary
+        // program: no hooks, no state, no names (`agents.track`).
         let path = std::env::var("PATH").unwrap_or_default();
-        env.push(("PATH".to_string(), format!("{}:{path}", self.shim_dir.display())));
+        let path = if config.track_agents { format!("{}:{path}", self.shim_dir.display()) } else { path };
+        env.push(("PATH".to_string(), path));
 
         if is_shell && config.shell_integration && self.installed {
             self.integrate(&mut launch, &mut env);

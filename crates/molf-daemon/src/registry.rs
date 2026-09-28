@@ -17,7 +17,9 @@ use std::{
 };
 
 use molf_platform::{persist::Writer, wake::Waker};
-use molf_proto::{CallError, CallResult, DaemonProblem, Reply, ServerMessage, SessionId, SessionInfo, Update};
+use molf_proto::{
+    CallError, CallResult, DaemonProblem, DaemonSettingsState, Reply, ServerMessage, SessionId, SessionInfo, Update,
+};
 use molf_tls::Fingerprint;
 
 use crate::{
@@ -99,6 +101,8 @@ struct Client {
     subscribed: bool,
     /// Said so in its hello: it looks, and does not keep the daemon (TR3).
     watcher: bool,
+    /// Asked for `daemon.json` and every change of it (C13).
+    settings: bool,
     /// Came over the network (MB5): a paired phone, or a guest that may
     /// only pair. `None` is the unix socket. The connection keeps its own
     /// copy for every message it reads; this one is for what is sent to
@@ -154,7 +158,7 @@ impl Registry {
         }
         let id = self.next_client;
         self.next_client += 1;
-        self.clients.insert(id, Client { outbox, subscribed: false, watcher: false, remote });
+        self.clients.insert(id, Client { outbox, subscribed: false, watcher: false, settings: false, remote });
         Some(id)
     }
 
@@ -217,6 +221,24 @@ impl Registry {
         slot.outbox.reply(reply_id, CallResult::Sessions { sessions });
         slot.outbox.update(Update::Problems { problems });
         slot.outbox.update(Update::Voice { enabled: voice });
+    }
+
+    /// The values now, then every change (C13).
+    pub fn subscribe_settings(&mut self, client: u64, reply_id: u32, state: DaemonSettingsState) {
+        let Some(slot) = self.clients.get_mut(&client) else { return };
+        slot.settings = true;
+        slot.outbox.reply(reply_id, CallResult::DaemonSettings(state));
+    }
+
+    pub fn tell_settings(&self, state: DaemonSettingsState) {
+        for client in self.clients.values().filter(|c| c.settings) {
+            client.outbox.update(Update::DaemonSettings(state.clone()));
+        }
+    }
+
+    /// Paired phones connected now.
+    pub fn devices_connected(&self) -> u32 {
+        self.clients.values().filter(|c| matches!(c.remote, Some(Peer::Device(_)))).count() as u32
     }
 
     pub fn snapshot(&self) -> Vec<SessionInfo> {

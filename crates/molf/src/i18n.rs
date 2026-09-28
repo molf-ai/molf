@@ -53,3 +53,38 @@ macro_rules! t {
         i18n_embed_fl::fl!($crate::i18n::LOADER, $message_id, $($args),*)
     }};
 }
+
+/// The languages there are catalogues for, by tag.
+pub fn languages() -> Vec<String> {
+    let mut tags: Vec<String> =
+        Catalogues::iter().filter_map(|path| path.split('/').next().map(str::to_string)).collect();
+    tags.sort();
+    tags.dedup();
+    tags
+}
+
+/// The language shown now, as a tag.
+pub fn current() -> String {
+    LOADER.current_languages().first().map(|tag| tag.to_string()).unwrap_or_else(|| "en".to_string())
+}
+
+/// A language's name in that language — what a person looking for their own
+/// recognises, whatever language the interface is in now. Data, not a
+/// message: it is never translated.
+pub fn autonym(tag: &str) -> String {
+    let primary = tag.split(['-', '_']).next().unwrap_or(tag);
+    match primary {
+        "en" => "English",
+        "de" => "Deutsch",
+        "es" => "Español",
+        "fr" => "Français",
+        "it" => "Italiano",
+        "ja" => "日本語",
+        "pt" => "Português",
+        "ru" => "Русский",
+        "uk" => "Українська",
+        "zh" => "中文",
+        _ => tag,
+    }
+    .to_string()
+}

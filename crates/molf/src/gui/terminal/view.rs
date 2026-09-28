@@ -480,6 +480,12 @@ impl TerminalView {
     }
 
     fn on_copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy_selection(cx);
+    }
+
+    /// The selection into the clipboard: `Copy`, and the end of a selection
+    /// with `terminal.copy_on_select`.
+    fn copy_selection(&mut self, cx: &mut Context<Self>) {
         let Some(selection) = self.selection.clone().filter(|s| !s.is_empty()) else { return };
         let client = self.client(cx);
         let Some(client) = client else {
@@ -741,6 +747,9 @@ impl TerminalView {
                 self.selection = None;
             }
             self.primary_from_selection(cx);
+            if self.look.copy_on_select {
+                self.copy_selection(cx);
+            }
             cx.notify();
         }
     }

@@ -1,0 +1,538 @@
+//! Daemon · Dictation (C13, V6–V8): the switch, the speech model and the
+//! options that model has, the person's vocabulary, and a try. The model's
+//! options are the model's own — a Gemini key is not an OpenAI key — so
+//! they come from the model, not from a list shared by every provider; the
+//! vocabulary is the person's and outlives a change of model.
+//!
+//! Only Google's model is built. The picker lists what is, not what might
+//! be: a model that cannot be chosen is not offered.
+
+use std::time::{Duration, Instant};
+
+use futures::channel::oneshot;
+use gpui::{
+    AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div, prelude::*, px,
+};
+use gpui_component::{
+    Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Input, InputEvent, InputState},
+    v_flex,
+};
+use molf_proto::{Call, CallResult};
+use molf_settings::daemon::VoiceMode;
+use serde_json::Value;
+
+use super::{
+    Section, SettingsView, daemon_set, mono,
+    widgets::{Colors, caption_text, card, chip, choice, letter, row, segmented, select_tall, stacked_row, switch},
+    with_shell,
+};
+use crate::{gui::shell, t};
+
+/// The models there are, by the id `voice.gemini.model` takes. One so far.
+const GEMINI_MODELS: &[&str] = &["gemini-3.5-transcribe"];
+
+pub struct State {
+    key: Entity<InputState>,
+    /// The key in the clear rather than as dots.
+    show_key: bool,
+    language: Entity<InputState>,
+    word: Entity<InputState>,
+    trial: Trial,
+}
+
+/// "Try it": a recording through this window's microphone, sent to the
+/// daemon like any dictation, and the text shown here instead of typed.
+enum Trial {
+    Idle,
+    Recording { started: Instant, recorder: Option<molf_voice::Recorder>, generation: u64 },
+    Waiting { generation: u64 },
+    Done { text: String, took: Duration },
+    Failed(String),
+}
+
+impl State {
+    pub fn new(window: &mut Window, cx: &mut Context<SettingsView>, subscriptions: &mut Vec<Subscription>) -> Self {
+        let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t!("settings-key-placeholder")));
+        let language = cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings-language-add")));
+        let word = cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings-word-add")));
+        subscriptions.push(cx.subscribe_in(&key, window, |view, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                view.commit_key(cx);
+            }
+        }));
+        subscriptions.push(cx.subscribe_in(&language, window, |view, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                view.add_to_list("languages", &view.dictation.language.clone(), window, cx);
+            }
+        }));
+        subscriptions.push(cx.subscribe_in(&word, window, |view, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                view.add_to_list("vocabulary", &view.dictation.word.clone(), window, cx);
+            }
+        }));
+        Self { key, show_key: false, language, word, trial: Trial::Idle }
+    }
+}
+
+static TRIALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+impl SettingsView {
+    /// The key as typed; empty gives the environment's back (V7).
+    fn commit_key(&mut self, cx: &mut Context<Self>) {
+        let typed = self.dictation.key.read(cx).value().trim().to_string();
+        let shell = shell::shell(cx);
+        let Some(daemon) = shell.read(cx).daemon_settings() else { return };
+        let current = daemon.settings.voice.gemini.api_key.clone().unwrap_or_default();
+        if typed == current {
+            return;
+        }
+        let value = if typed.is_empty() { Value::Null } else { Value::String(typed) };
+        with_shell(cx, move |shell, cx| {
+            shell.edit_daemon(vec![daemon_set(&["voice", "gemini", "api_key"], value)], cx)
+        });
+    }
+
+    fn add_to_list(
+        &mut self,
+        key: &'static str,
+        input: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typed = input.read(cx).value().trim().to_string();
+        let shell = shell::shell(cx);
+        let Some(daemon) = shell.read(cx).daemon_settings() else { return };
+        let mut list = match key {
+            "languages" => daemon.settings.voice.languages.clone(),
+            _ => daemon.settings.voice.vocabulary.clone(),
+        };
+        input.update(cx, |input, cx| input.set_value("", window, cx));
+        if typed.is_empty() || list.contains(&typed) {
+            return;
+        }
+        list.push(typed);
+        with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["voice", key], list)], cx));
+    }
+
+    fn remove_from_list(key: &'static str, word: String, cx: &mut gpui::App) {
+        with_shell(cx, move |shell, cx| {
+            let Some(daemon) = shell.daemon_settings() else { return };
+            let mut list = match key {
+                "languages" => daemon.settings.voice.languages.clone(),
+                _ => daemon.settings.voice.vocabulary.clone(),
+            };
+            list.retain(|entry| *entry != word);
+            shell.edit_daemon(vec![daemon_set(&["voice", key], list)], cx)
+        });
+    }
+
+    pub(super) fn dictation_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let shell = shell::shell(cx);
+        let Some(daemon) = shell.read(cx).daemon_settings() else {
+            return div().text_sm().text_color(colors.description).child(t!("settings-daemon-away")).into_any_element();
+        };
+        let voice = daemon.settings.voice.clone();
+        let font = mono(cx);
+        // The field shows the file's key unless the person is typing one.
+        let key = voice.gemini.api_key.clone().unwrap_or_default();
+        let typing = self.dictation.key.read(cx).focus_handle(cx).is_focused(window);
+        if !typing && self.dictation.key.read(cx).value() != key.as_str() {
+            self.dictation.key.update(cx, |input, cx| input.set_value(key.clone(), window, cx));
+        }
+
+        let enabled = card(
+            colors,
+            [row(
+                colors,
+                t!("settings-dictation"),
+                Some(t!("settings-dictation-switch-about").into()),
+                switch("voice-enabled", t!("settings-dictation"), voice.enabled, |on, _, cx| {
+                    with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["voice", "enabled"], on)], cx))
+                }),
+            )],
+        );
+
+        let model = voice.gemini.model.clone();
+        let mut models: Vec<String> = GEMINI_MODELS.iter().map(|m| m.to_string()).collect();
+        if !models.contains(&model) {
+            models.push(model.clone());
+        }
+        let shown = h_flex().gap(px(10.)).items_center().child(letter(colors, "G", 22.)).child(
+            v_flex()
+                .min_w_0()
+                .child(div().text_sm().child(model.clone()))
+                .child(div().text_size(px(11.)).text_color(colors.description).child(t!("settings-model-google"))),
+        );
+        let current = model.clone();
+        let picker = select_tall(colors, "speech-model", 340., 40., shown, move |mut menu, _, _| {
+            menu = menu.label(t!("settings-provider-google"));
+            for id in &models {
+                let picked = id.clone();
+                menu = menu.item(choice(id.clone(), *id == current, move |_, cx| {
+                    let picked = picked.clone();
+                    with_shell(cx, move |shell, cx| {
+                        shell.edit_daemon(vec![daemon_set(&["voice", "gemini", "model"], picked)], cx)
+                    })
+                }));
+            }
+            menu
+        });
+
+        let view = cx.entity();
+        let show_key = self.dictation.show_key;
+        let key_field = h_flex()
+            .w(px(300.))
+            .gap_1()
+            .child(div().flex_1().child(Input::new(&self.dictation.key).font_family(font.clone()).small()))
+            .child(
+                Button::new("show-key")
+                    .label(if show_key { t!("settings-key-hide") } else { t!("settings-key-show") })
+                    .small()
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |view, cx| {
+                            view.dictation.show_key = !view.dictation.show_key;
+                            let masked = !view.dictation.show_key;
+                            view.dictation.key.update(cx, |input, cx| input.set_masked(masked, window, cx));
+                            cx.notify();
+                        })
+                    }),
+            );
+        let languages = h_flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .children(voice.languages.iter().enumerate().map(|(index, tag)| {
+                let removed = tag.clone();
+                chip(
+                    colors,
+                    ("remove-language", index),
+                    tag.clone(),
+                    None,
+                    move |_, _, cx| SettingsView::remove_from_list("languages", removed.clone(), cx),
+                    t!("settings-remove").into(),
+                )
+            }))
+            .child(div().w(px(180.)).child(Input::new(&self.dictation.language).small()));
+        let mode = segmented(
+            colors,
+            "voice-mode",
+            vec![
+                (VoiceMode::Smart, t!("settings-mode-smart").into()),
+                (VoiceMode::Verbatim, t!("settings-mode-verbatim").into()),
+            ],
+            voice.mode,
+            |mode, _, cx| {
+                let value = match mode {
+                    VoiceMode::Smart => "smart",
+                    VoiceMode::Verbatim => "verbatim",
+                };
+                with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["voice", "mode"], value)], cx))
+            },
+        );
+        let options = card(
+            colors,
+            [
+                row(colors, t!("settings-google-key"), Some(t!("settings-google-key-about").into()), key_field),
+                row(colors, t!("settings-clean-up"), Some(t!("settings-clean-up-about").into()), mode),
+                stacked_row(colors, t!("settings-languages"), Some(t!("settings-languages-about").into()), languages),
+                row(
+                    colors,
+                    t!("settings-vocabulary"),
+                    Some(t!("settings-vocabulary-gemini").into()),
+                    div()
+                        .text_xs()
+                        .text_color(colors.success)
+                        .child(t!("settings-uses-words", count = voice.vocabulary.len())),
+                ),
+            ],
+        );
+
+        let vocabulary = v_flex()
+            .px_4()
+            .pt_3()
+            .pb(px(14.))
+            .gap(px(10.))
+            .border_1()
+            .border_color(colors.border)
+            .rounded(px(8.))
+            .bg(colors.card)
+            .child(
+                div()
+                    .text_xs()
+                    .line_height(px(17.))
+                    .text_color(colors.description)
+                    .child(t!("settings-vocabulary-about")),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .children(voice.vocabulary.iter().enumerate().map(|(index, word)| {
+                        let removed = word.clone();
+                        chip(
+                            colors,
+                            ("remove-word", index),
+                            word.clone(),
+                            Some(font.clone()),
+                            move |_, _, cx| SettingsView::remove_from_list("vocabulary", removed.clone(), cx),
+                            t!("settings-remove").into(),
+                        )
+                    }))
+                    .child(div().w(px(180.)).child(Input::new(&self.dictation.word).small())),
+            );
+
+        let dimmed = !voice.enabled;
+        v_flex()
+            .gap_6()
+            .child(enabled)
+            .child(
+                v_flex()
+                    .gap_6()
+                    .when(dimmed, |this| this.opacity(0.45))
+                    .child(v_flex().gap_2().child(caption_text(colors, t!("settings-speech-model"))).child(card(
+                        colors,
+                        [row(colors, t!("settings-model"), Some(t!("settings-model-google-about").into()), picker)],
+                    )))
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .px_1()
+                                    .gap_2()
+                                    .items_baseline()
+                                    .child(caption_text(colors, model.clone()).px_0())
+                                    .child(
+                                        div().text_xs().text_color(colors.faint).child(t!("settings-model-options")),
+                                    ),
+                            )
+                            .child(options),
+                    )
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .px_1()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .child(caption_text(colors, t!("settings-your-vocabulary")).px_0()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.description)
+                                            .child(t!("settings-words", count = voice.vocabulary.len())),
+                                    ),
+                            )
+                            .child(vocabulary),
+                    )
+                    .child(self.trial(colors, voice.enabled, &model, window, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn trial(
+        &mut self,
+        colors: Colors,
+        enabled: bool,
+        model: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shell = shell::shell(cx);
+        let device = shell.read(cx).settings().microphone.device.clone();
+        let microphone = device.clone().or_else(molf_voice::record::default_microphone).unwrap_or_default();
+        let font = mono(cx);
+        let (title, button, recording) = match &self.dictation.trial {
+            Trial::Recording { .. } => (t!("settings-try-listening"), t!("settings-try-stop"), true),
+            Trial::Waiting { .. } => (t!("settings-try-waiting"), t!("settings-try-stop"), false),
+            Trial::Done { .. } | Trial::Failed(_) => (t!("settings-try-title"), t!("settings-try-again"), false),
+            Trial::Idle => (t!("settings-try-title"), t!("settings-try-start"), false),
+        };
+        let elapsed = match &self.dictation.trial {
+            Trial::Recording { started, .. } => {
+                window.request_animation_frame();
+                Some(started.elapsed().as_secs())
+            }
+            _ => None,
+        };
+        let view = cx.entity();
+        let waiting = matches!(self.dictation.trial, Trial::Waiting { .. });
+        let action = Button::new("try-dictation")
+            .label(button)
+            .small()
+            .h(px(32.))
+            .when(recording, |this| this.danger())
+            .when(!recording, |this| this.primary())
+            .disabled(!enabled || waiting)
+            .on_click(move |_, _, cx| view.update(cx, |view, cx| view.toggle_trial(cx)));
+        let mut body = v_flex().gap_3().child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(
+                    v_flex().flex_1().gap(px(2.)).child(div().text_sm().child(title)).child(
+                        h_flex()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(colors.description)
+                            .child(t!("settings-try-microphone", microphone = microphone))
+                            .child(
+                                div()
+                                    .id("try-change-microphone")
+                                    .cursor_pointer()
+                                    .text_color(colors.accent)
+                                    .on_click(cx.listener(|view, _, _, cx| view.go(Section::Microphone, cx)))
+                                    .child(t!("settings-change")),
+                            ),
+                    ),
+                )
+                .children(elapsed.map(|seconds| {
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .font_family(font.clone())
+                        .text_size(px(13.))
+                        .text_color(colors.danger)
+                        .child(div().size(px(8.)).rounded_full().bg(colors.danger))
+                        .child(format!("{}:{:02}", seconds / 60, seconds % 60))
+                }))
+                .child(action),
+        );
+        match &self.dictation.trial {
+            Trial::Done { text, took } => {
+                body = body.child(
+                    v_flex()
+                        .px(px(14.))
+                        .py_3()
+                        .gap(px(6.))
+                        .rounded(px(6.))
+                        .bg(colors.background)
+                        .border_1()
+                        .border_color(colors.line)
+                        .child(div().text_xs().text_color(colors.description).child(t!(
+                            "settings-try-took",
+                            model = model,
+                            seconds = format!("{:.1}", took.as_secs_f32())
+                        )))
+                        .child(
+                            div()
+                                .font_family(font.clone())
+                                .text_sm()
+                                .text_color(colors.strong)
+                                .debug_selector(|| "try-text".into())
+                                .child(SharedString::from(text.clone())),
+                        ),
+                )
+            }
+            Trial::Failed(reason) => {
+                body = body.child(div().text_xs().text_color(colors.danger).child(SharedString::from(reason.clone())))
+            }
+            _ => {}
+        }
+        v_flex()
+            .gap_2()
+            .child(caption_text(colors, t!("settings-try-it")))
+            .child(
+                div()
+                    .px_4()
+                    .py(px(14.))
+                    .border_1()
+                    .border_color(colors.border)
+                    .rounded(px(8.))
+                    .bg(colors.card)
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    fn toggle_trial(&mut self, cx: &mut Context<Self>) {
+        match std::mem::replace(&mut self.dictation.trial, Trial::Idle) {
+            Trial::Recording { recorder: Some(recorder), generation, .. } => {
+                self.finish_trial(recorder, generation, cx)
+            }
+            // Still opening: pressed again, it is dropped.
+            Trial::Recording { recorder: None, .. } => {}
+            Trial::Waiting { generation } => self.dictation.trial = Trial::Waiting { generation },
+            _ => self.start_trial(cx),
+        }
+        cx.notify();
+    }
+
+    fn start_trial(&mut self, cx: &mut Context<Self>) {
+        let generation = TRIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let device = shell::shell(cx).read(cx).settings().microphone.device.clone();
+        self.dictation.trial = Trial::Recording { started: Instant::now(), recorder: None, generation };
+        // Opened off this thread, as a dictation's is (V3).
+        let (sender, receiver) = oneshot::channel();
+        let spawned = std::thread::Builder::new().name("molf-voice-open".into()).spawn(move || {
+            let _ = sender.send(molf_voice::Recorder::open_named(device.as_deref(), || {}));
+        });
+        if spawned.is_err() {
+            self.dictation.trial = Trial::Failed(t!("error-failed"));
+            return;
+        }
+        cx.spawn(async move |view, cx| {
+            let opened = receiver.await;
+            let _ = view.update(cx, |view, cx| {
+                match (&mut view.dictation.trial, opened) {
+                    (Trial::Recording { recorder, generation: current, .. }, Ok(Ok(opened)))
+                        if *current == generation =>
+                    {
+                        *recorder = Some(opened)
+                    }
+                    (Trial::Recording { generation: current, .. }, Ok(Err(error))) if *current == generation => {
+                        view.dictation.trial = Trial::Failed(crate::gui::voice::describe(&error))
+                    }
+                    (_, Ok(Ok(opened))) => opened.abort(),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn finish_trial(&mut self, recorder: molf_voice::Recorder, generation: u64, cx: &mut Context<Self>) {
+        self.dictation.trial = Trial::Waiting { generation };
+        let (sender, receiver) = oneshot::channel();
+        let _ = std::thread::Builder::new().name("molf-voice".into()).spawn(move || {
+            let _ = sender.send(recorder.stop().map(|pcm| molf_voice::wav::wrap(&pcm)));
+        });
+        cx.spawn(async move |view, cx| {
+            let recorded = receiver.await.unwrap_or_else(|_| Err(molf_voice::Error::Transport("stopped".into())));
+            let _ = view.update(cx, |view, cx| match recorded {
+                Err(error) => {
+                    view.dictation.trial = Trial::Failed(crate::gui::voice::describe(&error));
+                    cx.notify();
+                }
+                Ok(audio) => {
+                    let started = Instant::now();
+                    let weak = cx.weak_entity();
+                    shell::later(cx, move |shell, _| {
+                        shell.request(Call::Transcribe { audio }, move |_, result, cx| {
+                            let _ = weak.update(cx, |view, cx| {
+                                if !matches!(view.dictation.trial, Trial::Waiting { generation: g } if g == generation)
+                                {
+                                    return;
+                                }
+                                view.dictation.trial = match result {
+                                    CallResult::Text { text } => Trial::Done { text, took: started.elapsed() },
+                                    CallResult::Error(error) => Trial::Failed(crate::errors::describe(&error)),
+                                    _ => Trial::Failed(t!("error-unknown")),
+                                };
+                                cx.notify();
+                            });
+                        });
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+}

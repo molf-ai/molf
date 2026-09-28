@@ -19,6 +19,7 @@ pub struct GuiSettings {
     pub terminal: TerminalLook,
     pub sidebar: Sidebar,
     pub agent: Agent,
+    pub microphone: Microphone,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -34,8 +35,7 @@ pub struct Appearance {
     pub dark: String,
 }
 
-/// Also `Serialize`: the window writes it when the mode is chosen from the
-/// menu (C12).
+/// The enums are also `Serialize`: the settings window writes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -51,6 +51,11 @@ pub struct TerminalLook {
     pub font_family: String,
     pub font_size: PositiveF32,
     pub confirm_multiline_paste: bool,
+    /// Closing the tab of a terminal a program still runs in asks first
+    /// (D115); off, the tab closes and the program ends.
+    pub confirm_close: bool,
+    /// A selection goes to the clipboard the moment it is made.
+    pub copy_on_select: bool,
     /// Linux only. Absent on macOS, where there is no primary selection to
     /// switch off; absent reads as `false`.
     #[serde(default)]
@@ -63,14 +68,14 @@ pub struct TerminalLook {
     pub cursor: Cursor,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Bell {
     Visual,
     None,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Cursor {
     Block,
@@ -95,10 +100,29 @@ pub enum Side {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Agent {
     pub notify: Notify,
+    pub sound: Sound,
+}
+
+/// What a notification sounds like. The desktop owns the sounds; molf only
+/// says whether to play its default one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Sound {
+    System,
+    None,
+}
+
+/// The input this window records dictation from (V3).
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Microphone {
+    /// A device by the name the sound system gives it; `null` follows the
+    /// system's default input as it changes. A device that is not there
+    /// falls back to the default.
+    pub device: Option<String>,
 }
 
 /// `Done` includes `Waiting` (S11).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Notify {
     Waiting,

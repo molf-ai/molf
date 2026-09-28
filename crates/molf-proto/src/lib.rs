@@ -43,6 +43,7 @@ pub mod path;
 pub mod remote;
 pub mod screen;
 pub mod session;
+pub mod settings;
 pub mod wire;
 
 pub use error::*;
@@ -53,6 +54,7 @@ pub use path::WirePath;
 pub use remote::*;
 pub use screen::*;
 pub use session::*;
+pub use settings::*;
 pub use wire::{Encoding, Framed, ProtocolError, Recv, Transport};
 
 /// The first version has no protocol versioning: the window and the daemon

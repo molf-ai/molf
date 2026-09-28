@@ -39,7 +39,9 @@ ctrl+буквы (решено 2026-09-26, D125). На macOS Option печата�
 **T5. Выделение и буфер обмена** (архив T6). Мышью по ячейкам, двойной клик —
 слово, тройной — строка, `shift`+клик расширяет. `ctrl-shift-c` / `ctrl-shift-v`
 (`cmd-c` / `cmd-v`). Вставка с переводом строки спрашивает подтверждение
-(`terminal.confirm_multiline_paste`). Primary selection на Linux. Выделение за
+(`terminal.confirm_multiline_paste`). Primary selection на Linux.
+`terminal.copy_on_select` — законченное выделение уходит в буфер обмена
+сразу, тем же путём, что `Copy` (через демон, если выделение шире экрана). Выделение за
 пределами экрана читается у демона `ReadSelection` по ревизии истории. На
 телефоне — долгим нажатием и каплями ([mobile.md](mobile.md) MB13), на
 тех же правилах слова и тем же `ReadSelection`.
@@ -130,6 +132,8 @@ OSC 7 (cwd) и OSC 133 (границы приглашения). `terminal.shell_
 | `cursor` | settings.json | `"block"` |
 | `bell` | settings.json | `"visual"` |
 | `confirm_multiline_paste` | settings.json | `true` |
+| `confirm_close` | settings.json | `true` ([sessions.md](sessions.md) S3a) |
+| `copy_on_select` | settings.json | `false` |
 | `primary_selection` | settings.json | `true` (Linux) |
 | `shell` | daemon.json | `null` — из `passwd` |
 | `scrollback` | daemon.json | `10000` |

@@ -15,6 +15,8 @@ pub struct Note {
     pub title: String,
     pub status: String,
     pub folder: String,
+    /// Shown without the desktop's sound (`agent.sound`).
+    pub quiet: bool,
 }
 
 impl Note {
@@ -141,7 +143,10 @@ mod linux {
                 Command::Show(session, note) => {
                     let replaces = shown.lock().unwrap_or_else(PoisonError::into_inner).0.get(&session).copied();
                     let body = if markup { escape(&note.body()) } else { note.body() };
-                    let hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from(APP))]);
+                    let mut hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from(APP))]);
+                    if note.quiet {
+                        hints.insert("suppress-sound", zbus::zvariant::Value::from(true));
+                    }
                     let show = t!("notify-show");
                     let actions = [DEFAULT_ACTION, show.as_str()];
                     let args = (

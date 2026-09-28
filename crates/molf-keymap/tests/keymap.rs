@@ -126,6 +126,7 @@ fn the_linux_layer_is_table_w11() {
         (None, "ctrl-shift-p", "workspace::CommandPalette", None),
         (None, "ctrl-shift-space", "workspace::SwitchSession", None),
         (None, "ctrl-shift-b", "workspace::FocusSidebar", None),
+        (None, "ctrl-,", "settings::Open", None),
         (None, "ctrl-shift-q", "workspace::Quit", None),
         (Some("Terminal"), "ctrl-shift-c", "terminal::Copy", None),
         (Some("Terminal"), "ctrl-shift-v", "terminal::Paste", None),
@@ -149,6 +150,7 @@ fn the_macos_layer_is_table_w11() {
     let dir = |dir: &str| Some(json!({ "dir": dir }));
     let mut table: Vec<Row> = vec![
         (None, "cmd-t", "workspace::NewTerminal", None),
+        (None, "cmd-,", "settings::Open", None),
         (None, "cmd-w", "workspace::CloseTab", None),
         (None, "cmd-d", "workspace::SplitRight", None),
         (None, "cmd-shift-d", "workspace::SplitDown", None),

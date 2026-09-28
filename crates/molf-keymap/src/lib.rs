@@ -12,6 +12,7 @@
 //! name, and `install`, which hands loaded bindings to an `App`.
 
 mod context;
+pub mod edit;
 mod file;
 #[cfg(feature = "gpui")]
 mod install;
@@ -23,6 +24,7 @@ pub mod schema;
 pub use file::Keymap;
 #[cfg(feature = "gpui")]
 pub use install::install;
+pub use keystroke::{Keystroke, canonical};
 pub use load::{Binding, Loaded, Source, USER_FILE, load};
 #[cfg(feature = "gpui")]
 pub use registry::actions;

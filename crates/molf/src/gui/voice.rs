@@ -86,12 +86,17 @@ pub struct Voice {
     pub enabled: bool,
 }
 
-/// Opens a recording; the callback is told if the microphone goes away.
-pub type Open = fn(Box<dyn FnOnce() + Send>) -> Result<Recorder, Error>;
+/// Opens a recording from the named microphone, the default for `None`; the
+/// callback is told if the microphone goes away.
+pub type Open = fn(Option<String>, Box<dyn FnOnce() + Send>) -> Result<Recorder, Error>;
+
+fn open_named(name: Option<String>, ended: Box<dyn FnOnce() + Send>) -> Result<Recorder, Error> {
+    Recorder::open_named(name.as_deref(), ended)
+}
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice { active: None, generations: 0, open: Recorder::open, enabled: false }
+        Voice { active: None, generations: 0, open: open_named, enabled: false }
     }
 }
 
@@ -149,11 +154,15 @@ impl Shell {
         // stream (measured on the owner's Mac, 2026-09-26), PipeWire a few
         // milliseconds. The pill is up at once either way.
         let open = self.voice.open;
+        let device = self.settings().microphone.device.clone();
         let (sender, receiver) = oneshot::channel();
         let spawned = thread::Builder::new().name("molf-voice-open".into()).spawn(move || {
-            let _ = sender.send(open(Box::new(move || {
-                let _ = ended.send(());
-            })));
+            let _ = sender.send(open(
+                device,
+                Box::new(move || {
+                    let _ = ended.send(());
+                }),
+            ));
         });
         if let Err(error) = spawned {
             return self.notice(describe(&Error::MicrophoneOpen(error.to_string())), cx);
@@ -569,7 +578,7 @@ pub fn target_dot(dictation: &Dictation, cx: &App) -> AnyElement {
 /// The detail in the slot is the audio stack's: not ours to translate. The
 /// service's failures come back from the daemon as a `CallError` and are
 /// worded in `errors::describe`.
-fn describe(error: &Error) -> String {
+pub(crate) fn describe(error: &Error) -> String {
     match error {
         Error::NoMicrophone => t!("voice-no-microphone"),
         Error::MicrophoneOpen(detail) => t!("voice-microphone-failed", detail = detail.as_str()),

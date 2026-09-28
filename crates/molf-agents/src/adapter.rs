@@ -39,6 +39,11 @@ impl Agent {
     /// The oldest release that has everything `prepare` relies on. Below it
     /// the shim is not installed at all: a CLI handed flags it does not know
     /// is a CLI that does not start.
+    /// [`Agent::minimum`] as people write it, for a settings window.
+    pub fn minimum_version(self) -> String {
+        self.minimum().to_string()
+    }
+
     pub(crate) fn minimum(self) -> Version {
         match self {
             Agent::Claude => claude::MINIMUM,

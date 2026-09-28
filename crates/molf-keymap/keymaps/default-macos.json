@@ -13,6 +13,8 @@
     {
       "bindings": {
         "cmd-t": "workspace::NewTerminal",
+        // Where every Mac application keeps its settings.
+        "cmd-,": "settings::Open",
         "cmd-w": "workspace::CloseTab",
         "cmd-d": "workspace::SplitRight",
         "cmd-shift-d": "workspace::SplitDown",

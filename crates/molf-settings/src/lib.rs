@@ -35,7 +35,7 @@ pub mod watch;
 pub use daemon::DaemonSettings;
 pub use document::Document;
 pub use edit::Edit;
-pub use file::{Content, Revision};
+pub use file::{Content, ReplaceError, Revision, replace};
 pub use gui::GuiSettings;
 pub use load::{Snapshot, Source};
 pub use problem::{Place, Problem, ProblemKind};

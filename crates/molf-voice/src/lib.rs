@@ -11,6 +11,8 @@
 
 pub mod gemini;
 #[cfg(feature = "microphone")]
+pub mod play;
+#[cfg(feature = "microphone")]
 pub mod record;
 pub mod wav;
 

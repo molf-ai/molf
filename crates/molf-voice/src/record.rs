@@ -1,6 +1,6 @@
-//! The recorder: the system's default microphone, through the platform's own
-//! audio stack — PipeWire on Linux, CoreAudio on macOS — by way of cpal
-//! (V3, D135).
+//! The recorder: a microphone — the system's default, or one the person
+//! named in the settings window — through the platform's own audio stack,
+//! PipeWire on Linux, CoreAudio on macOS, by way of cpal (V3, D135).
 //!
 //! In-process rather than an external command (D100 said the opposite): a
 //! command has to be installed — macOS ships none — cannot be asked which
@@ -138,6 +138,33 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(2);
 /// still waking up under a press and a second press.
 const SILENCE_WORTH_NAMING: Duration = Duration::from_millis(500);
 
+/// The microphones there are, by the name the sound system gives each: what
+/// `microphone.device` in settings.json names.
+pub fn microphones() -> Vec<String> {
+    let host = cpal::default_host();
+    let mut names: Vec<String> = match host.input_devices() {
+        Ok(devices) => devices.map(|device| device.to_string()).collect(),
+        Err(error) => {
+            tracing::debug!(%error, "no list of microphones");
+            Vec::new()
+        }
+    };
+    names.dedup();
+    names
+}
+
+/// The system's default microphone by name, if there is one.
+pub fn default_microphone() -> Option<String> {
+    cpal::default_host().default_input_device().map(|device| device.to_string())
+}
+
+/// The named microphone, or the default one: a name that is not there any
+/// more — unplugged, renamed — falls back rather than failing.
+fn input_device(host: &cpal::Host, name: Option<&str>) -> Option<cpal::Device> {
+    let named = name.and_then(|name| host.input_devices().ok()?.find(|device| device.to_string() == name));
+    named.or_else(|| host.default_input_device())
+}
+
 impl Recorder {
     /// Open the default microphone and start recording.
     ///
@@ -145,9 +172,15 @@ impl Recorder {
     /// away on its own — and never after `stop` or `abort`: those the owner
     /// knows of already.
     pub fn open(ended: impl FnOnce() + Send + 'static) -> Result<Recorder, Error> {
+        Recorder::open_named(None, ended)
+    }
+
+    /// Open the microphone called `name` — the default one for `None` or a
+    /// name not found — and start recording.
+    pub fn open_named(name: Option<&str>, ended: impl FnOnce() + Send + 'static) -> Result<Recorder, Error> {
         let started = Instant::now();
         let host = cpal::default_host();
-        let device = host.default_input_device().ok_or(Error::NoMicrophone)?;
+        let device = input_device(&host, name).ok_or(Error::NoMicrophone)?;
         let config = device.default_input_config().map_err(|error| Error::MicrophoneOpen(error.to_string()))?;
         let format = config.sample_format();
         let channels = config.channels() as usize;

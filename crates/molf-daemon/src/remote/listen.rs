@@ -64,6 +64,13 @@ impl ListenSpec {
 /// make an interface appear and disappear.
 pub trait AddressSource: Send + Sync {
     fn addresses(&self, interface: &str) -> Vec<IpAddr>;
+
+    /// Every interface with an address, loopback left out: what the
+    /// settings window offers to listen on (C13). Link-local IPv6 is left
+    /// out as in `resolve`.
+    fn interfaces(&self) -> Vec<(String, Vec<IpAddr>)> {
+        Vec::new()
+    }
 }
 
 /// `getifaddrs`, the real thing.
@@ -86,6 +93,29 @@ impl AddressSource for SystemAddresses {
                 out.push(IpAddr::V4(v4.ip()));
             } else if let Some(v6) = address.as_sockaddr_in6() {
                 out.push(IpAddr::V6(v6.ip()));
+            }
+        }
+        out
+    }
+
+    fn interfaces(&self) -> Vec<(String, Vec<IpAddr>)> {
+        let Ok(addrs) = nix::ifaddrs::getifaddrs() else { return Vec::new() };
+        let mut out: Vec<(String, Vec<IpAddr>)> = Vec::new();
+        for addr in addrs {
+            let Some(address) = addr.address else { continue };
+            let ip = if let Some(v4) = address.as_sockaddr_in() {
+                IpAddr::V4(v4.ip())
+            } else if let Some(v6) = address.as_sockaddr_in6() {
+                IpAddr::V6(v6.ip())
+            } else {
+                continue;
+            };
+            if ip.is_loopback() || matches!(ip, IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfe80) {
+                continue;
+            }
+            match out.iter_mut().find(|(name, _)| *name == addr.interface_name) {
+                Some((_, ips)) => ips.push(ip),
+                None => out.push((addr.interface_name.clone(), vec![ip])),
             }
         }
         out

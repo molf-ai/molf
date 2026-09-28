@@ -22,6 +22,8 @@ molf-layout.workspace = true
 molf-proto.workspace = true
 molf-client.workspace = true
 molf-daemon.workspace = true
+# The login shell as the daemon finds it, for the settings window.
+molf-session.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
 molf-keymap.workspace = true

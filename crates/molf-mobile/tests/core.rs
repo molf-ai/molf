@@ -976,8 +976,14 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     // Output over a selected row takes the selection away: it would copy
     // other text than it shows. The prompt row is the one the next command
     // is typed on — from the desk here, which is not the phone's typing and
-    // does not end a selection by itself.
-    let (prompt, _) = find_row(&core, &host, id, "seq-done").map(|(row, _)| (row + 3, 0)).unwrap();
+    // does not end a selection by itself. It is found by the cursor, not by
+    // counting from `seq-done`: the login shell's own prompt may take more
+    // than one row.
+    let prompt = until_some(|| {
+        let screen = core.screen(host.clone(), id)?;
+        let cursor = screen.cursor.filter(|cursor| cursor.col > 0)?;
+        Some(screen.scroll_offset + u64::from(cursor.row))
+    });
     core.select_word(host.clone(), id, 0.2, prompt).expect("a word");
     assert!(core.selection(host.clone(), id).is_some());
     desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo x".into() });

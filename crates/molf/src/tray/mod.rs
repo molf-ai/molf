@@ -1,15 +1,11 @@
-//! `molf --tray`: the icon that says the daemon runs (TR1–TR5).
+//! `molf --tray`: the icon that says the daemon runs (TR1–TR5), on Linux.
 //!
 //! The daemon starts this process and it leaves the moment the daemon's socket
 //! closes, so there is no "stopped" state to draw: no daemon, no icon. It
 //! connects as a watcher and never starts a daemon (TR3). What the platform
-//! draws is in `linux.rs` and `macos.rs`; everything a person can do from the
-//! menu is here.
+//! draws is in `linux.rs`; everything a person can do from the menu is here.
 
-#[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
 
 use std::{
     collections::HashMap,
@@ -172,24 +168,11 @@ pub trait Icon: Send {
     fn close(self: Box<Self>);
 }
 
-/// Linux: the D-Bus item lives on its own thread, so the list is followed
-/// right here.
-#[cfg(target_os = "linux")]
+/// The D-Bus item lives on its own thread, so the list is followed right
+/// here.
 fn run_platform(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
     let Some(icon) = linux::show(actions) else { return 0 };
     follow(messages, icon);
-    0
-}
-
-/// macOS: AppKit takes the main thread, the list is followed on another.
-#[cfg(target_os = "macos")]
-fn run_platform(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
-    macos::run(actions, messages)
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn run_platform(_: Arc<Actions>, _: Receiver<Message>) -> i32 {
-    tracing::warn!("no tray on this platform");
     0
 }
 

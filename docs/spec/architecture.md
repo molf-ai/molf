@@ -11,7 +11,8 @@
 путь — ошибка, а не домашний каталог. `molf --json` говорит с демоном в JSON
 вместо MessagePack — чтобы перехваченный разговор читался глазами.
 `molf --daemon` — служба. `molf --tray` — иконка в трее, её запускает
-демон; `molf --status` и `molf --stop` — вопрос и остановка без окна
+демон; только на Linux, на macOS значок в строке меню держит само
+приложение (D167); `molf --status` и `molf --stop` — вопрос и остановка без окна
 ([tray.md](tray.md), D104); `molf --pair` и `molf --devices` — спаривание
 телефона и список устройств ([mobile.md](mobile.md) MB4). `molf-hook` —
 отдельный маленький бинарник, его вызывают хуки агентов. (архив A1.)
@@ -150,8 +151,12 @@ nix-выражение самого Ghostty (input `ghostty` на том же к
 агента), `pipe` + `fcntl` вместо `pipe2`, канонизация путей; принятый
 TCP-сокет телефона возвращается в блокирующий режим — BSD наследует
 `O_NONBLOCK` слушателя, Linux нет; loopback зовётся `lo0`; Option — не
-Alt, пока не попросят (`option_as_alt`, D133). Трей — `NSStatusItem`
-(TR1, TR7, D132). Код Darwin собирается только на macOS: проверяется на
+Alt, пока не попросят (`option_as_alt`, D133). Значок в строке меню — `NSStatusItem` в процессе
+окна (TR1, TR7, D167). Приложение — `/Applications/molf.app` из `cargo
+xtask app --install`: release, подпись сертификатом разработчика с
+hardened runtime (D168); без `LANG` в окружении (запуск из Finder)
+процесс окна ставит его по региону системы до первого потока, иначе
+`en_US.UTF-8`. Код Darwin собирается только на macOS: проверяется на
 ноутбуке владельца по ssh, не здесь.
 
 ## Проверено
@@ -171,10 +176,13 @@ Alt, пока не попросят (`option_as_alt`, D133). Трей — `NSSta
 `cargo test --workspace --exclude live` зелёный, `cargo clippy`, `cargo
 fmt --check`, `cargo xtask live` — сценарии macOS (TS9). Пакет
 `nix build` на darwin не делался: подпись и `nix build` — отдельный вопрос
-([план](../plan/README.md#пакет-для-macos)). Для работы `.app` собирает
-`cargo xtask app` (D164): debug `molf` и `molf-hook`, `Info.plist` из
-`assets/macos/`, иконка, подпись ad hoc; проверено 2026-09-28 — `codesign
---verify --strict` доволен, хук из нового bundle отвечает 0.
+([план](../plan/README.md#macos-приложение-по-макету)). `.app` собирает
+`cargo xtask app` (D164, D168): release `molf` и `molf-hook`, `Info.plist`
+и права из `assets/macos/`, иконка, подпись сертификатом разработчика с
+hardened runtime; `--install` — в `/Applications`. Проверено 2026-09-28:
+`codesign --verify --strict` доволен, подпись — Apple Development; molf из
+Finder — два процесса, окно и демон, помощника трея нет; первый терминал
+в `~`; `tell application "molf" to quit` закрывает окно, демон живёт.
 
 ## Из архива
 

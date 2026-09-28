@@ -289,12 +289,31 @@ commands! {
         CommandPalette () => "cmd-workspace-command-palette";
         SwitchSession () => "cmd-workspace-switch-session";
         NewWindow () needs [Daemon] => "cmd-workspace-new-window";
+        /// The window closes; on macOS the last one closes and molf stays
+        /// in the Dock, elsewhere the last one ends the window process (W9).
+        CloseWindow () => "cmd-workspace-close-window";
         /// Close the windows; the sessions live on in the daemon (W9).
         Quit () => "cmd-workspace-quit";
         QuitAndStopSessions () => "cmd-workspace-quit-and-stop-sessions";
         /// Every notification of this window gone, whatever each was holding
         /// on the screen for.
         ClearNotifications () => "cmd-workspace-clear-notifications";
+    }
+
+    app {
+        /// The Settings window (C14).
+        Settings () => "cmd-app-settings";
+        About (), hidden => "cmd-app-about";
+        Hide (), hidden => "cmd-app-hide";
+        HideOthers (), hidden => "cmd-app-hide-others";
+        ShowAll (), hidden => "cmd-app-show-all";
+    }
+
+    window {
+        Minimize () => "cmd-window-minimize";
+        Zoom () => "cmd-window-zoom";
+        ToggleFullScreen () => "cmd-window-toggle-full-screen";
+        BringAllToFront (), hidden => "cmd-window-bring-all-to-front";
     }
 
     sessions {

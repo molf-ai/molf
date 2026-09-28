@@ -1,17 +1,23 @@
 //! The window role (A3): windows, layout, terminal copies, focus, themes — and
 //! no pty, no engine.
 
+mod app;
 mod connection;
 mod control;
 mod folders;
 pub(crate) mod link;
 mod look;
+#[cfg(target_os = "macos")]
+mod mac;
 mod notify;
 mod pairing;
 mod palette;
 mod problems;
 mod sessions;
 mod shell;
+mod status;
+#[cfg(target_os = "macos")]
+mod status_item;
 mod switcher;
 mod table;
 mod terminal;
@@ -30,7 +36,9 @@ use molf_settings::{GuiSettings, Store};
 use crate::{fonts, i18n, themes};
 
 pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
-    gpui_platform::application().with_assets(gpui_component_assets::Assets).run(move |cx: &mut App| {
+    let application = gpui_platform::application().with_assets(gpui_component_assets::Assets);
+    application.on_reopen(app::reopen);
+    application.run(move |cx: &mut App| {
         // Before any window: a font that is always there costs nothing to
         // resolve, and a font that is missing costs a great deal (D2).
         fonts::register(cx);
@@ -58,7 +66,10 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), platform);
 
         cx.set_global(connection::Connection::default());
+        app::init(cx);
         shell::Shell::start(dirs.clone(), settings, keymap, cwd.clone(), json, cx);
+        #[cfg(target_os = "macos")]
+        status_item::start(cx);
         cx.activate(true);
     });
     0

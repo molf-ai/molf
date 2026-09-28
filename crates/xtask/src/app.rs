@@ -8,13 +8,28 @@ use crate::mobile::target_dir;
 
 const BINARIES: [&str; 2] = ["molf", "molf-hook"];
 const ICON_SIZES: [u32; 5] = [16, 32, 128, 256, 512];
+const INSTALLED: &str = "/Applications/molf.app";
+const LSREGISTER: &str =
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+struct Options {
+    debug: bool,
+    install: bool,
+}
 
 pub fn run(args: &[String]) -> ExitCode {
-    if !args.is_empty() {
-        eprintln!("usage: cargo xtask app");
-        return ExitCode::from(2);
+    let mut options = Options { debug: false, install: false };
+    for arg in args {
+        match arg.as_str() {
+            "--debug" => options.debug = true,
+            "--install" => options.install = true,
+            _ => {
+                eprintln!("usage: cargo xtask app [--debug] [--install]");
+                return ExitCode::from(2);
+            }
+        }
     }
-    match assemble() {
+    match assemble(&options) {
         Ok(bundle) => {
             eprintln!("==> {}", bundle.display());
             ExitCode::SUCCESS
@@ -26,14 +41,18 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-fn assemble() -> Result<PathBuf, String> {
+fn assemble(options: &Options) -> Result<PathBuf, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let target = target_dir(&workspace);
-    let packages = BINARIES.iter().flat_map(|name| ["-p", name]);
-    run_tool(Command::new(&cargo).current_dir(&workspace).arg("build").args(packages))?;
+    let profile = if options.debug { "debug" } else { "release" };
+    let mut build = Command::new(&cargo);
+    build.current_dir(&workspace).arg("build").args(BINARIES.iter().flat_map(|name| ["-p", name]));
+    if !options.debug {
+        build.arg("--release");
+    }
+    run_tool(&mut build)?;
 
-    let bundle = target.join("molf.app");
     let staged = target.join("molf.app.new");
     remove_dir(&staged)?;
     let contents = staged.join("Contents");
@@ -43,7 +62,7 @@ fn assemble() -> Result<PathBuf, String> {
         fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
     }
     for name in BINARIES {
-        let built = target.join("debug").join(name);
+        let built = target.join(profile).join(name);
         fs::copy(&built, executables.join(name))
             .map_err(|error| format!("cannot copy {}: {error}", built.display()))?;
     }
@@ -53,17 +72,69 @@ fn assemble() -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot write Info.plist: {error}"))?;
     icon(&workspace.join("assets/icon/molf.png"), &staged.join("molf.iconset"), &resources.join("molf.icns"))?;
 
-    run_tool(Command::new("codesign").args(["--force", "--sign", "-"]).arg(executables.join("molf-hook")))?;
-    run_tool(Command::new("codesign").args(["--force", "--sign", "-"]).arg(&staged))?;
-
-    let replaced = target.join("molf.app.old");
-    remove_dir(&replaced)?;
-    if bundle.exists() {
-        fs::rename(&bundle, &replaced).map_err(|error| format!("cannot move the old bundle aside: {error}"))?;
+    let identity = signing_identity();
+    if identity == "-" {
+        eprintln!("no signing identity: signed ad hoc, and macOS asks for the microphone again after every build");
     }
-    fs::rename(&staged, &bundle).map_err(|error| format!("cannot put the new bundle in place: {error}"))?;
-    remove_dir(&replaced)?;
-    Ok(bundle.canonicalize().unwrap_or(bundle))
+    let entitlements = workspace.join("assets/macos/molf.entitlements");
+    let sign = |path: &Path| {
+        run_tool(
+            Command::new("codesign")
+                .args(["--force", "--options", "runtime", "--timestamp=none", "--sign", &identity])
+                .arg("--entitlements")
+                .arg(&entitlements)
+                .arg(path),
+        )
+    };
+    sign(&executables.join("molf-hook"))?;
+    sign(&staged)?;
+    run_tool(Command::new("codesign").args(["--verify", "--strict"]).arg(&staged))?;
+
+    let place = if options.install { PathBuf::from(INSTALLED) } else { target.join("molf.app") };
+    replace(&staged, &place)?;
+    if options.install {
+        run_tool(Command::new(LSREGISTER).arg("-f").arg(&place))?;
+    }
+    Ok(place.canonicalize().unwrap_or(place))
+}
+
+/// `MOLF_SIGN_IDENTITY`, else the first development or Developer ID
+/// certificate in the keychain, else ad hoc. A certificate keeps the code's
+/// designated requirement across builds, so the microphone permission and
+/// the notification settings survive an update.
+fn signing_identity() -> String {
+    if let Ok(identity) = std::env::var("MOLF_SIGN_IDENTITY") {
+        return identity;
+    }
+    let listed = Command::new("security").args(["find-identity", "-v", "-p", "codesigning"]).output();
+    let text = listed.map(|out| String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default();
+    ["Developer ID Application:", "Apple Development:"]
+        .iter()
+        .find_map(|kind| {
+            text.lines()
+                .find(|line| line.contains(kind))
+                .and_then(|line| line.split_whitespace().nth(1))
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "-".to_string())
+}
+
+/// The new bundle takes the old one's place by renames: a running molf keeps
+/// its open executable, and nothing is ever half copied.
+fn replace(staged: &Path, place: &Path) -> Result<(), String> {
+    let incoming = place.with_extension("app.new");
+    let aside = place.with_extension("app.old");
+    remove_dir(&aside)?;
+    if incoming != staged {
+        remove_dir(&incoming)?;
+        run_tool(Command::new("ditto").arg(staged).arg(&incoming))?;
+        remove_dir(staged)?;
+    }
+    if place.exists() {
+        fs::rename(place, &aside).map_err(|error| format!("cannot move the old bundle aside: {error}"))?;
+    }
+    fs::rename(&incoming, place).map_err(|error| format!("cannot put the new bundle in place: {error}"))?;
+    remove_dir(&aside)
 }
 
 fn icon(png: &Path, iconset: &Path, icns: &Path) -> Result<(), String> {

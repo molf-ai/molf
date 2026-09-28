@@ -6,7 +6,12 @@
 //! (`dismiss` is a no-op there). A session that waits, then finishes, would
 //! leave two notes behind, and both would stay after the person has looked.
 //! Here a session's newer note replaces its older one, and a note goes once
-//! the session has been seen or has ended.
+//! the session has been seen or has ended. On macOS GPUI's own go to the
+//! notification center, which replaces and takes back by tag, and carries
+//! buttons.
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use molf_proto::SessionId;
 
 /// What a note says: the session as the list names it, what happened, and
 /// where. The name leads because it is what tells one note from the next.
@@ -15,6 +20,16 @@ pub struct Note {
     pub title: String,
     pub status: String,
     pub folder: String,
+    /// The agent asks for a permission: `Yes` can answer it from the note.
+    pub answerable: bool,
+}
+
+/// What the person did with a note.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reply {
+    Show,
+    /// Enter into the session: the prompt's first choice (D161).
+    Yes,
 }
 
 impl Note {
@@ -26,22 +41,99 @@ impl Note {
 
 #[cfg(target_os = "linux")]
 pub use linux::Desktop;
+#[cfg(target_os = "macos")]
+pub use mac::Desktop;
 
-#[cfg(not(target_os = "linux"))]
-use molf_proto::SessionId;
-
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub struct Desktop;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl Desktop {
-    /// Elsewhere GPUI's own system notifications serve (`Shell` falls back
+    /// Elsewhere the window's own notifications serve (`Shell` falls back
     /// to them when this is `None`).
-    pub fn connect(_clicked: impl Fn(SessionId) + Send + 'static) -> Option<Self> {
+    pub fn connect(_replied: impl Fn(SessionId, Reply) + Send + 'static, _cx: &mut gpui::App) -> Option<Self> {
         None
     }
     pub fn show(&self, _session: SessionId, _note: Note) {}
     pub fn retract(&self, _session: SessionId) {}
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use futures::{StreamExt as _, channel::mpsc};
+    use gpui::{App, SystemNotification, SystemNotificationAction};
+    use molf_proto::SessionId;
+
+    use super::{Note, Reply};
+    use crate::t;
+
+    const YES: &str = "yes";
+    const SHOW: &str = "show";
+
+    enum Command {
+        Show(SystemNotification),
+        Retract(String),
+    }
+
+    /// GPUI's notifications need the app; this hands them to it from a
+    /// caller that has none at hand.
+    pub struct Desktop {
+        commands: mpsc::UnboundedSender<Command>,
+    }
+
+    fn tag(session: SessionId) -> String {
+        format!("molf-session-{}", session.0)
+    }
+
+    impl Desktop {
+        /// `None` outside an app bundle: the notification center aborts the
+        /// process there, and the window's own notes serve instead.
+        pub fn connect(replied: impl Fn(SessionId, Reply) + Send + 'static, cx: &mut App) -> Option<Self> {
+            if !crate::gui::mac::in_bundle() {
+                return None;
+            }
+            cx.on_system_notification_response(move |response, _| {
+                let Some(session) = response.tag.strip_prefix("molf-session-").and_then(|id| id.parse().ok()) else {
+                    return;
+                };
+                let reply = if response.action_id.as_deref() == Some(YES) { Reply::Yes } else { Reply::Show };
+                replied(SessionId(session), reply);
+            });
+            let (commands, mut received) = mpsc::unbounded();
+            cx.spawn(async move |cx| {
+                while let Some(command) = received.next().await {
+                    cx.update(|cx| match command {
+                        Command::Show(note) => cx.show_system_notification(note),
+                        Command::Retract(tag) => cx.dismiss_system_notification(&tag),
+                    });
+                }
+            })
+            .detach();
+            Some(Desktop { commands })
+        }
+
+        pub fn show(&self, session: SessionId, note: Note) {
+            let actions = if note.answerable {
+                vec![
+                    SystemNotificationAction { id: YES.into(), label: t!("notify-yes").into() },
+                    SystemNotificationAction { id: SHOW.into(), label: t!("notify-show").into() },
+                ]
+            } else {
+                Vec::new()
+            };
+            let body = note.body();
+            let _ = self.commands.unbounded_send(Command::Show(SystemNotification {
+                tag: tag(session).into(),
+                title: note.title.into(),
+                body: body.into(),
+                actions,
+            }));
+        }
+
+        pub fn retract(&self, session: SessionId) {
+            let _ = self.commands.unbounded_send(Command::Retract(tag(session)));
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -94,7 +186,11 @@ mod linux {
     impl Desktop {
         /// `None` without a session bus: the dot in the list and on the tab
         /// is still there (S11).
-        pub fn connect(clicked: impl Fn(SessionId) + Send + 'static) -> Option<Self> {
+        pub fn connect(
+            replied: impl Fn(SessionId, super::Reply) + Send + 'static,
+            _cx: &mut gpui::App,
+        ) -> Option<Self> {
+            let clicked = move |session| replied(session, super::Reply::Show);
             let connection = Connection::session()
                 .inspect_err(|error| tracing::warn!("notifications: no session bus: {error}"))
                 .ok()?;

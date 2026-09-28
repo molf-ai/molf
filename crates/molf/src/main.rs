@@ -4,7 +4,8 @@
 //!                   answers), restore the windows, and with DIR open one more
 //!                   with a terminal in that folder
 //!   molf --daemon   the service that owns the sessions
-//!   molf --tray     the icon in the system tray; the daemon starts it (TR2)
+//!   molf --tray     the icon in the system tray; the daemon starts it (TR2).
+//!                   Linux only: on macOS the icon is the app's own (TR7)
 //!   molf --status   whether the daemon runs, and with how many sessions
 //!   molf --stop     stop the daemon and every session in it (DM4)
 //!   molf --pair     show a code for pairing a phone (MB4); starts the
@@ -22,8 +23,11 @@ mod errors;
 mod fonts;
 mod gui;
 mod i18n;
+#[cfg(target_os = "macos")]
+mod locale;
 mod logging;
 mod themes;
+#[cfg(target_os = "linux")]
 mod tray;
 
 use molf_platform::Dirs;
@@ -130,6 +134,8 @@ fn positional(cli: &mut Cli, arg: String) -> Result<(), CliError> {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    locale::ensure();
     let cli = match parse(std::env::args().skip(1)) {
         Ok(cli) => cli,
         Err(error) => {
@@ -164,7 +170,10 @@ fn main() {
         }
         Role::Tray => {
             i18n::follow_system_language();
+            #[cfg(target_os = "linux")]
             std::process::exit(tray::run(dirs));
+            #[cfg(not(target_os = "linux"))]
+            std::process::exit(0);
         }
         Role::Status => {
             i18n::follow_system_language();
@@ -203,9 +212,11 @@ fn main() {
 }
 
 /// The tray is this executable with `--tray` and the daemon's directories
-/// (TR2): the StatusNotifierItem on Linux, the status item on macOS (TR7).
+/// (TR2): the StatusNotifierItem on Linux. On macOS the menu bar extra is
+/// the app's own (TR7): a second process of the bundle would answer for the
+/// app in Finder, the Dock and AppleScript.
 fn start_tray(dirs: &Dirs) -> Option<molf_daemon::StartTray> {
-    if !cfg!(any(target_os = "linux", target_os = "macos")) {
+    if !cfg!(target_os = "linux") {
         return None;
     }
     let args = dirs.as_args();

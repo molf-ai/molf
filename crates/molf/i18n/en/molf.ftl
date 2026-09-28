@@ -49,8 +49,32 @@ tray-agents-waiting = { $count ->
     [one] { $count } agent waiting
    *[other] { $count } agents waiting
 }
-tray-open-window = Open window
-tray-stop-daemon = Stop daemon
+tray-open-window = Open Window
+tray-stop-daemon = Stop Daemon
+
+## The menu bar extra on macOS
+
+status-item-needs-you = Needs You
+status-item-working = Working
+status-item-open = Open molf
+status-item-where = { $host } · { $folder }
+
+## What a session is doing, the second line of a row
+
+status-asks-to-edit = Asks to edit { $file }
+status-asks-to-run = Asks to run { $command }
+status-waiting = Waiting for you
+status-working = Working…
+status-finished = Finished
+status-finished-now = Finished · just now
+status-finished-minutes = { $minutes ->
+    [one] Finished · { $minutes } min ago
+   *[other] Finished · { $minutes } min ago
+}
+status-finished-hours = { $hours ->
+    [one] Finished · { $hours } h ago
+   *[other] Finished · { $hours } h ago
+}
 
 daemon-connecting = Connecting to the daemon…
 daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
@@ -108,73 +132,97 @@ window-title = molf
 window-title-numbered = molf — { $n }
 window-badge = Window { $n }
 
-cmd-workspace-new-terminal = New terminal
-cmd-workspace-close-tab = Close tab
-cmd-workspace-cancel-drag = Cancel drag
-cmd-workspace-split-right = Split right
-cmd-workspace-split-down = Split down
-cmd-workspace-detach-tab = Move tab into a window of its own, or back
-cmd-workspace-move-tab-to-window = Move tab to window { $window }
-cmd-workspace-next-tab = Next tab
-cmd-workspace-previous-tab = Previous tab
-cmd-workspace-move-tab-left = Move tab left
-cmd-workspace-move-tab-right = Move tab right
-cmd-workspace-activate-tab = Go to tab { $n }
-cmd-workspace-focus-pane-up = Focus pane above
-cmd-workspace-focus-pane-down = Focus pane below
-cmd-workspace-focus-pane-left = Focus pane to the left
-cmd-workspace-focus-pane-right = Focus pane to the right
-cmd-workspace-move-tab-to-pane-up = Move tab to the pane above
-cmd-workspace-move-tab-to-pane-down = Move tab to the pane below
-cmd-workspace-move-tab-to-pane-left = Move tab to the pane on the left
-cmd-workspace-move-tab-to-pane-right = Move tab to the pane on the right
-cmd-workspace-toggle-sidebar = Show or hide the session list
-cmd-workspace-focus-sidebar = Go to the session list
-cmd-workspace-command-palette = Command palette
-cmd-workspace-switch-session = Switch session
-cmd-workspace-new-window = New window
-cmd-workspace-quit = Quit
-cmd-workspace-quit-and-stop-sessions = Quit and stop all sessions
-cmd-workspace-clear-notifications = Clear all notifications
+cmd-workspace-new-terminal = New Terminal
+cmd-workspace-close-tab = Close Tab
+cmd-workspace-cancel-drag = Cancel Drag
+cmd-workspace-split-right = Split Right
+cmd-workspace-split-down = Split Down
+cmd-workspace-detach-tab = Move Tab to New Window
+cmd-workspace-move-tab-to-window = Move Tab to Window { $window }
+cmd-workspace-next-tab = Show Next Tab
+cmd-workspace-previous-tab = Show Previous Tab
+cmd-workspace-move-tab-left = Move Tab Left
+cmd-workspace-move-tab-right = Move Tab Right
+cmd-workspace-activate-tab = Go to Tab { $n }
+cmd-workspace-focus-pane-up = Focus Pane Above
+cmd-workspace-focus-pane-down = Focus Pane Below
+cmd-workspace-focus-pane-left = Focus Pane on the Left
+cmd-workspace-focus-pane-right = Focus Pane on the Right
+cmd-workspace-move-tab-to-pane-up = Move Tab to Pane Above
+cmd-workspace-move-tab-to-pane-down = Move Tab to Pane Below
+cmd-workspace-move-tab-to-pane-left = Move Tab to Pane on the Left
+cmd-workspace-move-tab-to-pane-right = Move Tab to Pane on the Right
+cmd-workspace-toggle-sidebar = Show or Hide Sidebar
+cmd-workspace-focus-sidebar = Go to Sidebar
+cmd-workspace-command-palette = Command Palette
+cmd-workspace-switch-session = Go to Session
+cmd-workspace-new-window = New Window
+cmd-workspace-close-window = Close Window
+cmd-workspace-quit = Quit molf
+cmd-workspace-quit-and-stop-sessions = Quit and Stop All Sessions
+cmd-workspace-clear-notifications = Clear All Notifications
 
-cmd-sessions-select-next = Next session
-cmd-sessions-select-previous = Previous session
-cmd-sessions-show = Show session
-cmd-sessions-show-nth = Go to session { $n }
-cmd-sessions-rename = Rename session
-cmd-sessions-reset-name = Reset name
-cmd-sessions-open-in-new-window = Open in new window
-cmd-sessions-stop = Stop session
-cmd-sessions-toggle-pin = Pin or unpin session
-cmd-sessions-leave-list = Back to the terminal
+cmd-sessions-select-next = Next Session
+cmd-sessions-select-previous = Previous Session
+cmd-sessions-show = Show Session
+cmd-sessions-show-nth = Go to Session { $n }
+cmd-sessions-rename = Rename Session…
+cmd-sessions-reset-name = Reset Name
+cmd-sessions-open-in-new-window = Open in New Window
+cmd-sessions-stop = Stop Session…
+cmd-sessions-toggle-pin = Pin or Unpin Session
+cmd-sessions-leave-list = Back to the Terminal
 
-cmd-switcher-show-here = Show the session in this window
+cmd-switcher-show-here = Show Session in This Window
 
-cmd-terminal-send-keystroke = Send key to the terminal
+cmd-terminal-send-keystroke = Send Key to the Terminal
 cmd-terminal-copy = Copy
 cmd-terminal-paste = Paste
-cmd-terminal-find = Find
-cmd-terminal-find-next = Find next
-cmd-terminal-find-previous = Find previous
-cmd-terminal-close-search = Close search
-cmd-terminal-scroll-page-up = Scroll page up
-cmd-terminal-scroll-page-down = Scroll page down
-cmd-terminal-scroll-to-top = Scroll to top
-cmd-terminal-scroll-to-bottom = Scroll to bottom
+cmd-terminal-find = Find…
+cmd-terminal-find-next = Find Next
+cmd-terminal-find-previous = Find Previous
+cmd-terminal-close-search = Close Find
+cmd-terminal-scroll-page-up = Scroll Page Up
+cmd-terminal-scroll-page-down = Scroll Page Down
+cmd-terminal-scroll-to-top = Scroll to Top
+cmd-terminal-scroll-to-bottom = Scroll to Bottom
 
-cmd-voice-dictate = Start or stop dictation
-cmd-voice-cancel = Cancel dictation
+cmd-voice-dictate = Start or Stop Dictation
+cmd-voice-cancel = Cancel Dictation
 
 cmd-appearance-select-theme = Theme: { $name }
-cmd-appearance-select-mode-system = Appearance: follow the system
-cmd-appearance-select-mode-light = Appearance: light
-cmd-appearance-select-mode-dark = Appearance: dark
+cmd-appearance-select-mode-system = Appearance: System
+cmd-appearance-select-mode-light = Appearance: Light
+cmd-appearance-select-mode-dark = Appearance: Dark
 
 cmd-settings-open-file = Open settings.json
 cmd-keymap-open-file = Open keymap.json
 cmd-daemon-open-file = Open daemon.json
-cmd-daemon-pair-phone = Pair a phone
-cmd-daemon-paired-devices = Paired devices
+cmd-daemon-pair-phone = Pair a Phone…
+cmd-daemon-paired-devices = Paired Devices…
+
+cmd-app-settings = Settings…
+cmd-app-about = About molf
+cmd-app-hide = Hide molf
+cmd-app-hide-others = Hide Others
+cmd-app-show-all = Show All
+cmd-window-minimize = Minimize
+cmd-window-zoom = Zoom
+cmd-window-toggle-full-screen = Enter or Exit Full Screen
+cmd-window-bring-all-to-front = Bring All to Front
+
+menu-app = molf
+menu-file = File
+menu-edit = Edit
+menu-view = View
+menu-session = Session
+menu-window = Window
+menu-help = Help
+menu-services = Services
+menu-appearance = Appearance
+menu-appearance-system = System
+menu-appearance-light = Light
+menu-appearance-dark = Dark
 
 ## Pairing a phone (MB4)
 
@@ -232,10 +280,10 @@ paste-confirm-body = { $lines ->
 }
 paste-confirm-ok = Paste
 # A system notification's body, under the session's name.
-notify-waiting = Waiting for you
 notify-done = Finished its turn
 # The click on a notification, where the desktop shows it as a button.
 notify-show = Show
+notify-yes = Yes
 settings-not-saved-conflict = settings.json changed on disk at the same moment, so it was not changed. Try again.
 settings-not-saved-broken = settings.json was not changed: it has an error of its own. Fix that first; it is listed under the problems.
 settings-not-saved-not-an-object = settings.json was not changed: “{ $key }” holds something other than a section.

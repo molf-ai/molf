@@ -13,7 +13,9 @@
     {
       "bindings": {
         "cmd-t": "workspace::NewTerminal",
+        "cmd-n": "workspace::NewWindow",
         "cmd-w": "workspace::CloseTab",
+        "cmd-shift-w": "workspace::CloseWindow",
         "cmd-d": "workspace::SplitRight",
         "cmd-shift-d": "workspace::SplitDown",
         "cmd-shift-n": "workspace::DetachTab",
@@ -42,12 +44,16 @@
         "cmd-alt-shift-left": ["workspace::MoveTabToPane", { "dir": "left" }],
         "cmd-alt-shift-right": ["workspace::MoveTabToPane", { "dir": "right" }],
 
+        // One panel, as Spotlight: ⇧⌘P opens it on the commands, ⌘K on the
+        // sessions (the macOS design, 2026-09-28).
         "cmd-shift-p": "workspace::CommandPalette",
-        // ⌘P finds a session, as it finds a file elsewhere.
-        "cmd-p": "workspace::SwitchSession",
-        // ⌘K clears the notification stack, as Terminal.app clears the screen.
-        "cmd-k": "workspace::ClearNotifications",
+        "cmd-k": "workspace::SwitchSession",
         "cmd-b": "workspace::FocusSidebar",
+        "cmd-,": "app::Settings",
+        "cmd-h": "app::Hide",
+        "cmd-alt-h": "app::HideOthers",
+        "cmd-m": "window::Minimize",
+        "ctrl-cmd-f": "window::ToggleFullScreen",
         // Closes the windows; the sessions live on in the daemon.
         "cmd-q": "workspace::Quit"
       }

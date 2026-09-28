@@ -15,7 +15,7 @@ use gpui_component::{
 };
 use molf_keymap::actions::{
     appearance, daemon as daemon_actions, keymap as keymap_actions, sessions as sessions_actions,
-    settings as settings_actions, workspace as ws_actions,
+    settings as settings_actions, window as window_actions, workspace as ws_actions,
 };
 use molf_layout::{Axis, Content, GroupId, Node, Place, Side, SplitId, TabId, WindowId, Zone, drop_zone};
 use molf_settings::gui::{Mode, Side as SidebarSide};
@@ -157,17 +157,11 @@ impl WindowView {
         }
     }
 
-    /// The window's close button. The model decides: another window alive —
-    /// this one's tabs are hidden and reconcile closes it; the last one — the
-    /// window process ends with the layout kept (W9). A window already gone
-    /// is no reason to quit: a second click on a closing window's button
+    /// The window's close button (`Shell::close_window`). A window already
+    /// gone is no reason to quit: a second click on a closing window's button
     /// arrives after the first has closed it.
     pub fn request_close(id: WindowId, cx: &mut App) {
-        shell::later(cx, move |shell, cx| {
-            if let Err(molf_layout::Error::LastWindow) = shell.apply(cx, |ws| ws.close_window(id)) {
-                shell.quit(cx);
-            }
-        });
+        shell::later(cx, move |shell, cx| shell.close_window(id, cx));
     }
 
     fn record_bounds(id: WindowId, window: &Window, cx: &mut App) {
@@ -397,6 +391,10 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &ws_actions::QuitAndStopSessions, _, cx| {
             this.act(cx, |shell, _, cx| shell.quit_and_stop(cx))
         }))
+        .on_action(cx.listener(|this, _: &ws_actions::CloseWindow, _, cx| Self::request_close(this.id, cx)))
+        .on_action(cx.listener(|_, _: &window_actions::Minimize, window, _| window.minimize_window()))
+        .on_action(cx.listener(|_, _: &window_actions::Zoom, window, _| window.zoom_window()))
+        .on_action(cx.listener(|_, _: &window_actions::ToggleFullScreen, window, _| window.toggle_fullscreen()))
         .on_action(cx.listener(Self::clear_notifications))
         .on_action(cx.listener(Self::cancel_drag))
     }

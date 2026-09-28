@@ -660,6 +660,28 @@ fn closing_a_window_twice_does_not_quit(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
 }
 
+/// macOS (W9): the last window closed takes every window away and leaves
+/// molf running with the layout as it was; the Dock icon brings it back.
+#[gpui::test]
+fn on_macos_the_last_window_closes_and_molf_stays(cx: &mut TestAppContext) {
+    let _window = start(cx, 2);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.stay_open_after_the_last_window()));
+    let before = model(cx);
+    let last = before.windows()[0].id;
+    cx.update(|cx| super::window::WindowView::request_close(last, cx));
+    cx.run_until_parked();
+    let shell = cx.update(|cx| shell::shell(cx));
+    assert!(cx.read(|cx| shell.read(cx).windows_closed() && !shell.read(cx).quitting()));
+    assert_eq!(cx.windows().len(), 0, "no window on screen");
+    assert_eq!(model(cx), before, "the layout is kept");
+
+    cx.update(super::app::reopen);
+    cx.run_until_parked();
+    assert!(!cx.read(|cx| shell.read(cx).windows_closed()));
+    assert_eq!(cx.windows().len(), 1, "the window is back");
+    assert_eq!(terminal_tabs(&model(cx), 0), 2);
+}
+
 /// D105: a daemon stopped on purpose — from the tray or `molf --stop` — takes
 /// every window with it.
 #[gpui::test]

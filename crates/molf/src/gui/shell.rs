@@ -183,6 +183,8 @@ struct Launch {
     cwd: Option<PathBuf>,
     /// Where `molf` was started: the first terminal opens here (W12).
     start_dir: PathBuf,
+    /// The last window closed leaves molf running: macOS (W9).
+    stays_open: bool,
 }
 
 pub struct Shell {
@@ -201,6 +203,10 @@ pub struct Shell {
     /// stand in.
     desktop: Option<Desktop>,
     quitting: bool,
+    /// macOS: every window closed and molf still running, in the Dock and
+    /// in the menu bar (W9). The layout stays in the model; `show_windows`
+    /// brings it back as it was.
+    closed: bool,
 }
 
 /// Something said in a window: a problem stays until dismissed, news goes
@@ -256,11 +262,15 @@ impl Shell {
     ) -> Entity<Shell> {
         let encoding = if json { Encoding::Json } else { Encoding::MessagePack };
         let backend = Box::new(link::Daemon::new(dirs.clone(), encoding));
+        // Finder, the Dock and login items start an app at the root of the
+        // disk, where no one means to work: the first terminal opens at home
+        // then, as in Terminal.app.
         let start_dir = std::env::current_dir()
             .ok()
             .and_then(|d| std::fs::canonicalize(d).ok())
+            .filter(|dir| dir.parent().is_some())
             .unwrap_or_else(|| home_or_root(&dirs));
-        let launch = Launch { restored: false, cwd: launch_cwd, start_dir };
+        let launch = Launch { restored: false, cwd: launch_cwd, start_dir, stays_open: cfg!(target_os = "macos") };
         let shell = Self::new(dirs, settings, keymap, backend, launch, BATCH, cx);
         // Layer 2 of the tests watches no files: a watcher's thread would
         // wake the test scheduler from outside.
@@ -332,6 +342,7 @@ impl Shell {
                 voice: voice::Voice::default(),
                 desktop: None,
                 quitting: false,
+                closed: false,
             }
         });
         cx.set_global(GlobalShell(shell.clone()));
@@ -353,7 +364,7 @@ impl Shell {
     ) -> Entity<Shell> {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
-        let launch = Launch { restored: false, cwd: None, start_dir };
+        let launch = Launch { restored: false, cwd: None, start_dir, stays_open: false };
         Self::new(dirs, settings, keymap, backend, launch, Duration::ZERO, cx)
     }
 
@@ -428,6 +439,16 @@ impl Shell {
     }
 
     #[cfg(test)]
+    pub fn windows_closed(&self) -> bool {
+        self.closed
+    }
+
+    #[cfg(test)]
+    pub(super) fn stay_open_after_the_last_window(&mut self) {
+        self.launch.stays_open = true;
+    }
+
+    #[cfg(test)]
     pub fn quitting(&self) -> bool {
         self.quitting
     }
@@ -480,6 +501,7 @@ impl Shell {
     fn apply_config(&mut self, appearance_changed: bool, cx: &mut Context<Self>) {
         let config = &mut self.config;
         let refused = molf_keymap::install(cx, config.keymap.loaded());
+        super::app::set_menus(cx);
         config.problems = config
             .settings
             .snapshot()
@@ -769,13 +791,16 @@ impl Shell {
         if self.in_front_focused(session, cx) {
             return;
         }
+        let home = self.dirs.home.as_deref();
         let note = notify::Note {
             title: info.name.clone(),
             status: match attention {
-                Attention::Waiting => t!("notify-waiting"),
+                Attention::Waiting => super::status::line(info, home),
                 Attention::Done => t!("notify-done"),
             },
-            folder: info.cwd.display_from(self.dirs.home.as_deref()),
+            folder: t!("status-item-where", host = molf_platform::host::name(), folder = info.cwd.display_from(home)),
+            answerable: matches!(attention, Attention::Waiting)
+                && info.agent.as_ref().is_some_and(|agent| agent.ask.is_some()),
         };
         if let Some(desktop) = &self.desktop {
             desktop.show(session, note);
@@ -794,8 +819,9 @@ impl Shell {
 
     /// The notification's session shown, by its id: one that ended meanwhile
     /// opens nothing.
-    fn open_from_note(&mut self, session: SessionId, cx: &mut Context<Self>) {
+    pub fn open_from_note(&mut self, session: SessionId, cx: &mut Context<Self>) {
         if self.session(session).is_some() {
+            self.show_windows(cx);
             let window = self.window_of_session(session).unwrap_or(self.layout.model.active_window());
             self.reveal(session, window, cx);
         }
@@ -815,18 +841,39 @@ impl Shell {
 
     /// The desktop's clicks come from its own thread; they enter GPUI here.
     fn connect_desktop(&mut self, cx: &mut Context<Self>) {
-        let (sender, mut clicks) = futures::channel::mpsc::unbounded();
-        self.desktop = Desktop::connect(move |session| {
-            let _ = sender.unbounded_send(session);
-        });
+        let (sender, mut replies) = futures::channel::mpsc::unbounded();
+        self.desktop = Desktop::connect(
+            move |session, reply| {
+                let _ = sender.unbounded_send((session, reply));
+            },
+            cx,
+        );
         cx.spawn(async move |this, cx| {
-            while let Some(session) = clicks.next().await {
-                if this.update(cx, |shell: &mut Shell, cx| shell.open_from_note(session, cx)).is_err() {
+            while let Some((session, reply)) = replies.next().await {
+                let replied = this.update(cx, |shell: &mut Shell, cx| match reply {
+                    notify::Reply::Show => shell.open_from_note(session, cx),
+                    notify::Reply::Yes => shell.answer_yes(session, cx),
+                });
+                if replied.is_err() {
                     break;
                 }
             }
         })
         .detach();
+    }
+
+    /// `Yes` on a note: Enter into the session, which takes the prompt's
+    /// first choice, "1. Yes" — as the iPhone's Live Activity does (D161).
+    /// Only while the agent still waits: a late tap must not type into
+    /// whatever came after.
+    pub fn answer_yes(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        let Some(info) = self.session(session) else { return };
+        let waiting = info.agent.as_ref().is_some_and(|agent| agent.state == molf_proto::AgentState::Waiting);
+        if let Some(client) = super::connection::client(cx).filter(|_| waiting) {
+            let enter =
+                molf_proto::KeyInput { key: "enter".into(), mods: 0, text: None, action: molf_proto::KeyAction::Press };
+            client.input(session, info.incarnation, molf_proto::InputEvent::Key(enter));
+        }
     }
 
     fn after_layout_change(&mut self, layout_changed: bool, cx: &mut Context<Self>) {
@@ -1195,6 +1242,56 @@ impl Shell {
         self.layout.model.active_window()
     }
 
+    /// A window's close button or `workspace::CloseWindow`. Another window
+    /// alive: this one's tabs are hidden and reconcile closes it. The last
+    /// one: on macOS every window goes and molf stays, as a Mac app does;
+    /// elsewhere the window process ends with the layout kept (W9).
+    pub fn close_window(&mut self, id: WindowId, cx: &mut Context<Self>) {
+        if let Err(molf_layout::Error::LastWindow) = self.apply(cx, |ws| ws.close_window(id)) {
+            if self.launch.stays_open {
+                self.close_all(cx);
+            } else {
+                self.quit(cx);
+            }
+        }
+    }
+
+    fn close_all(&mut self, cx: &mut Context<Self>) {
+        self.closed = true;
+        self.save(cx);
+        cx.defer(reconcile);
+        cx.notify();
+    }
+
+    /// The windows as they were before the last one closed, and molf in
+    /// front: the Dock icon, the menu bar extra, `⌘N` with nothing open, a
+    /// notification clicked.
+    pub fn show_windows(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.closed) {
+            cx.defer(reconcile);
+            cx.notify();
+        }
+        cx.activate(true);
+    }
+
+    /// `app::Settings`, for now the file itself in the editor (C5).
+    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.show_windows(cx);
+        let path = self.dirs.settings_file();
+        let window = self.active_window();
+        cx.defer(move |cx| later(cx, move |shell, cx| shell.open_config_file(path, window, cx)));
+    }
+
+    /// The pairing dialog in the active window, opening one if none is.
+    pub fn pair_phone(&mut self, cx: &mut Context<Self>) {
+        self.show_windows(cx);
+        let window = self.active_window();
+        cx.defer(move |cx| {
+            let Some(handle) = shell(cx).read(cx).handle(window) else { return };
+            let _ = handle.update(cx, |_, window, cx| super::pairing::open_pairing(window, cx));
+        });
+    }
+
     /// The window process ends: the layout is written down, the daemon and
     /// its sessions live on (W9).
     pub fn quit(&mut self, cx: &mut Context<Self>) {
@@ -1215,6 +1312,13 @@ impl Shell {
         self.flush();
         // Whatever the answer — even none, when the line is already down.
         self.request(Call::Shutdown, |_, _, cx| cx.quit());
+    }
+
+    /// Quit by the system rather than by molf — the Dock's Quit, logging
+    /// out: the layout is written down all the same.
+    pub fn save_before_quit(&mut self, cx: &mut Context<Self>) {
+        self.save(cx);
+        self.flush();
     }
 
     fn flush(&self) {
@@ -1563,6 +1667,7 @@ impl Shell {
     /// A second `molf` handed its request over (A4): a new window with a
     /// terminal in its folder, or, without a folder, the last window raised.
     fn on_open_window(&mut self, request_id: String, cwd: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.show_windows(cx);
         match cwd {
             Some(dir) => self.spawn_at(dir, Place::NewWindow { bounds: None }, cx),
             None => {
@@ -1637,10 +1742,9 @@ pub fn reconcile(cx: &mut App) {
     let shell = shell(cx);
     let (wanted, open): (Vec<(WindowId, Option<molf_layout::Bounds>)>, HashSet<WindowId>) = {
         let s = shell.read(cx);
-        (
-            s.layout.model.windows().iter().map(|w| (w.id, w.bounds)).collect(),
-            s.layout.windows.keys().copied().collect(),
-        )
+        let wanted =
+            if s.closed { Vec::new() } else { s.layout.model.windows().iter().map(|w| (w.id, w.bounds)).collect() };
+        (wanted, s.layout.windows.keys().copied().collect())
     };
     for (id, bounds) in &wanted {
         if open.contains(id) {
@@ -1684,7 +1788,8 @@ pub fn reconcile(cx: &mut App) {
     // its first frame (DM8).
     let hidden: Vec<Entity<TerminalView>> = {
         let s = shell.read(cx);
-        let shown: HashSet<SessionId> = s.layout.model.sessions().into_iter().map(wire_id).collect();
+        let shown: HashSet<SessionId> =
+            if s.closed { HashSet::new() } else { s.layout.model.sessions().into_iter().map(wire_id).collect() };
         s.views.iter().filter(|(id, _)| !shown.contains(*id)).map(|(_, (view, _))| view.clone()).collect()
     };
     for view in hidden {

@@ -169,6 +169,7 @@ cmd-appearance-select-mode-system = Appearance: follow the system
 cmd-appearance-select-mode-light = Appearance: light
 cmd-appearance-select-mode-dark = Appearance: dark
 
+cmd-settings-open = Settings
 cmd-settings-open-file = Open settings.json
 cmd-keymap-open-file = Open keymap.json
 cmd-daemon-open-file = Open daemon.json
@@ -316,3 +317,301 @@ keymap-bound-twice = “{ $keystrokes }” is bound twice in the same context: �
 keymap-refused = This binding was not accepted: { $detail }
 appearance-menu = Appearance
 appearance-mode = Mode
+
+## The settings window (C13)
+
+settings-title = Settings
+settings-close = Close settings
+settings-group-app = This app
+settings-group-daemon = Daemon
+settings-daemon-shared = Shared by every window on this computer and every device connected to it.
+settings-open-file = Open { $file } in your editor
+settings-daemon-away = The daemon is not connected; its settings show once it is.
+settings-daemon-asking = Asking the daemon…
+settings-not-saved = Not saved: { $reason }
+settings-keymap-broken = keymap.json has an error of its own ({ $detail }). Fix that first.
+settings-keymap-not-a-keymap = keymap.json is not in the shape molf reads, so it was not changed.
+settings-remove = Remove
+settings-more = More
+settings-change = Change
+settings-again = Again
+settings-set-up = Set up
+settings-new-sessions = new sessions
+settings-lines = lines
+settings-seconds = s
+
+settings-appearance = Appearance
+settings-appearance-about = Every window on this computer, at once.
+settings-mode = Mode
+settings-mode-about = System follows the desktop’s light and dark.
+settings-mode-system = System
+settings-mode-light = Light
+settings-mode-dark = Dark
+settings-dark-theme = Dark theme
+settings-dark-theme-about = Used when the mode is dark. It also colours the terminal.
+settings-light-theme = Light theme
+settings-light-theme-about = Used when the mode is light.
+settings-language = Language
+settings-language-about = Menus, dialogs and messages.
+settings-language-follow = Follow the system
+settings-language-system = Follow the system · { $language }
+
+settings-terminal = Terminal
+settings-terminal-about = How terminals look and behave in this app.
+settings-text = Text
+settings-font = Font
+settings-font-about = Lilex comes with molf; a font that is not installed falls back to it.
+settings-font-size = Size
+settings-cursor = Cursor shape
+settings-cursor-about = Where you type in the terminal. vim and some shells change it themselves while they run.
+settings-cursor-block = Block
+settings-cursor-bar = Bar
+settings-cursor-underline = Underline
+settings-behavior = Behavior
+settings-bell = Bell
+settings-bell-about = When a program rings it, the pane’s border blinks and its tab gets a mark.
+settings-bell-flash = Flash
+settings-bell-off = Off
+settings-copy-on-select = Copy on select
+settings-copy-on-select-about = Selected text goes to the clipboard at once, without a copy key.
+settings-confirm-paste = Ask before pasting several lines
+settings-confirm-paste-about = In a shell each line runs as a command.
+settings-confirm-close = Ask before closing a running terminal
+settings-confirm-close-about = When a program still runs in it. Off: the tab closes and the program stops.
+settings-option-as-alt = Option as Alt
+settings-option-as-alt-about = Off: Option types special characters, such as å. Otherwise the Option keys you pick reach programs as Alt, in new sessions.
+settings-option-off = Off
+settings-option-both = Both
+settings-option-left = Left
+settings-option-right = Right
+
+settings-notifications = Notifications
+settings-notifications-about = When an agent may interrupt you.
+settings-notify-me = Notify me
+settings-notify-done = When an agent is done or waits for you
+settings-notify-done-about = Finishing a turn counts, and so does a question.
+settings-notify-waiting = Only when an agent waits for you
+settings-notify-waiting-about = A question or a permission prompt.
+settings-notify-never = Never
+settings-notify-never-about = Watch the session list instead.
+settings-how = How
+settings-sound = Sound
+settings-sound-about = Played with each notification. System default is the desktop’s own.
+settings-sound-system = System default
+settings-sound-none = No sound
+settings-try-it = Try it
+settings-send-test = Send test notification
+settings-test-about = Shows one now, with the sound above.
+settings-test-sent = Sent. If nothing showed up, the desktop blocks molf’s notifications.
+settings-notify-note = Only agents molf tracks can notify: see Daemon · Agents. A session you are looking at never notifies.
+notify-test-title = molf
+notify-test-body = This is how an agent’s notification looks.
+
+settings-keyboard = Keyboard
+settings-keyboard-about = Shortcuts of this app.
+settings-keys-search = Search by command or by keys
+settings-keys-command = Command
+settings-keys-keys = Keys
+settings-keys-works = Works
+settings-keys-everywhere = Everywhere
+settings-keys-in-terminal = In a terminal
+settings-keys-change = Change the keys
+settings-keys-reset = Reset to the default keys
+settings-keys-press = Press keys…
+settings-keys-recording = Press the new keys. Escape cancels.
+settings-keys-needs-modifier = Hold Ctrl, Alt or a platform key with it: a plain key belongs to typing.
+settings-keys-not-a-key = molf cannot bind that key.
+settings-keys-taken = { $keys } already does “{ $owner }”. Saving moves it to “{ $command }” and leaves “{ $owner }” without it.
+settings-keys-save-anyway = Save anyway
+settings-keys-note = “In a terminal” works only while a terminal has the focus; there the key never reaches the program. Keys not listed here always go to the program.
+
+settings-microphone = Microphone
+settings-microphone-about = The microphone this app records from.
+settings-microphone-about-device = The system default follows the desktop when it changes. Pick a device to keep molf on it.
+settings-microphone-none-about = Nothing to record from.
+settings-microphone-follow = System default
+settings-microphone-default = System default · { $name }
+settings-microphone-default-none = System default
+settings-no-microphone = No microphone
+settings-input-level = Input level
+settings-input-level-about = Say something: the bar should reach the middle.
+settings-check = Check
+settings-check-about = Record five seconds and play them back. Nothing leaves this computer.
+settings-record-test = Record a test
+settings-recording = Recording
+settings-check-stopping = Finishing the recording…
+settings-play = Play the recording
+settings-only-silence = Only silence came in.
+settings-only-silence-about = A working microphone always hears a little noise. This one is probably muted in the system’s sound settings.
+settings-no-microphone-found = No microphone found.
+settings-no-microphone-plug = Plug one in and open this page again.
+settings-used-for = Used for
+settings-dictation-on = On in the daemon: what you say becomes text.
+settings-dictation-off = Off in the daemon: the key does nothing yet.
+
+settings-sessions = Sessions
+settings-sessions-about = How the daemon starts and keeps terminals.
+settings-shell = Shell
+settings-shell-about = What a new terminal starts. By default, your login shell.
+settings-shell-login = Login shell
+settings-shell-other = Other…
+settings-scrollback = Scrollback
+settings-scrollback-about = Lines you can scroll back per session. Kept in the daemon’s memory, never on disk: ten thousand lines of a busy session take a few megabytes.
+settings-shell-integration-note = Shell integration stays on and out of sight: it is how the session list learns a terminal’s folder. Turning it off is left to daemon.json.
+settings-running-now = Running now · { $sessions ->
+    [one] one session
+   *[other] { $sessions } sessions
+}, { $agents ->
+    [0] no agent working
+    [one] one agent working
+   *[other] { $agents } agents working
+}
+settings-restart = Restart the daemon
+settings-restart-about = For when it misbehaves. Every session ends with it; windows and phones reconnect on their own.
+settings-restart-button = Restart…
+settings-restart-title = Restart the daemon?
+settings-restart-body = { $sessions ->
+    [0] No session is running.
+    [one] One session ends with it
+   *[other] { $sessions } sessions end with it
+}{ $sessions ->
+    [0] {""}
+   *[other] { $agents ->
+        [0] .
+        [one] , one agent among them still working.
+       *[other] , { $agents } agents among them still working.
+    }
+} The daemon starts again at once.
+settings-restart-confirm = Restart
+settings-stop-all = Stop every session
+settings-stop-all-about = Programs and agents in them stop; the daemon keeps running.
+settings-stop-all-button = Stop all…
+settings-stop-all-title = { $sessions ->
+    [one] Stop the one session?
+   *[other] Stop all { $sessions } sessions?
+}
+settings-stop-all-body = { $agents ->
+    [0] Every program in them stops.
+    [one] Every program in them stops, and so does the one agent still working.
+   *[other] Every program in them stops, and so do the { $agents } agents still working.
+}
+settings-stop-all-confirm = Stop all
+settings-both-ask = Both ask first and say what is running.
+
+settings-agents = Agents
+settings-agents-about = The coding agents molf follows: their state and their names.
+settings-every-agent = Every agent
+settings-track = Track state
+settings-track-about = molf starts each agent with its hooks for that run and learns working, waiting and done. No file of yours is changed. New sessions only.
+settings-names-from-prompt = Name sessions from the first prompt
+settings-names-from-prompt-about = A session you have not named takes the first thing you ask.
+settings-found = Found on this computer · { $count }
+settings-refresh = Refresh
+settings-refresh-about = Look through the daemon’s PATH again
+settings-agent-checking = Checking its version…
+settings-agent-untracked = Not tracked: tracking is off for every agent.
+settings-agent-not-found = Not on the daemon’s PATH; tracked wherever a terminal finds it.
+settings-agent-tracked = { $sessions ->
+    [0] Tracked
+    [one] Tracked · one session now
+   *[other] Tracked · { $sessions } sessions now
+}
+settings-agent-too-old = Older than { $minimum }: runs as an ordinary program.
+settings-agent-unreadable = Its version could not be read: runs as an ordinary program.
+settings-agent-failed = Not set up: { $detail }
+settings-agents-note = molf knows Claude Code and Codex. Any other agent runs as an ordinary program: no state, no names, no notifications. A name you gave by hand always wins.
+settings-agent-about = Tracked by molf through its hooks.
+settings-program = Program
+settings-agent-command = Command
+settings-agent-command-about = What runs when you type { $command } in a session. molf adds its hooks for that run and changes no file of yours.
+settings-agent-not-on-path = Not on the daemon’s PATH
+settings-agent-state = State
+settings-names = Names
+settings-follow-title = Follow Claude’s own title
+settings-follow-title-about = When Claude names the conversation, the session takes that name and keeps up with it.
+settings-codex-names = From your first prompt only
+settings-codex-names-about = Codex gives its conversations no title, so there is nothing more to follow.
+settings-agent-note = What holds for every agent — tracking, names from the first prompt — is set once, on the Agents page.
+
+settings-dictation = Dictation
+settings-dictation-about = Speech to text, done by the daemon for every window and device.
+settings-dictation-switch-about = Off: the dictation key does nothing and connected devices show no microphone.
+settings-speech-model = Speech model
+settings-model = Model
+settings-model-google = Google · cloud
+settings-model-google-about = Recordings go to Google and come back as text.
+settings-provider-google = Google
+settings-model-options = options of this model
+settings-google-key = Google API key
+settings-google-key-about = Empty: read from GEMINI_API_KEY in the daemon’s environment.
+settings-key-placeholder = From GEMINI_API_KEY
+settings-key-show = Show
+settings-key-hide = Hide
+settings-clean-up = Clean up
+settings-clean-up-about = Smart drops fillers and self-corrections and writes numbers as numbers. Verbatim keeps every word.
+settings-mode-smart = Smart
+settings-mode-verbatim = Verbatim
+settings-languages = Languages you speak
+settings-languages-about = A hint, several allowed, as tags such as ru-RU. None: Gemini detects the language itself.
+settings-language-add = Add a language, Enter
+settings-vocabulary = Vocabulary
+settings-vocabulary-gemini = Gemini reads your whole list with every recording.
+settings-uses-words = { $count ->
+    [0] No words yet
+    [one] Uses one word
+   *[other] Uses { $count } words
+}
+settings-your-vocabulary = Your vocabulary
+settings-words = { $count ->
+    [one] one word
+   *[other] { $count } words
+}
+settings-vocabulary-about = Names and jargon, written the way they should come out. One list for every model: switching models keeps it.
+settings-word-add = Add a word, Enter
+settings-try-title = Say a sentence and see what comes out.
+settings-try-listening = Listening… press Stop when done.
+settings-try-waiting = Turning it into text…
+settings-try-start = Start
+settings-try-stop = Stop
+settings-try-again = Again
+settings-try-microphone = Through this computer’s microphone: { $microphone }.
+settings-try-took = { $model } · { $seconds } s
+
+settings-remote = Remote access
+settings-remote-about = Reaching this computer’s sessions from another device.
+settings-listen = Listen on the network
+settings-listen-about = Opens a TCP port on the interfaces below. Only paired devices get past the encrypted handshake. While on, the daemon keeps running with no window open.
+settings-remote-off = No port is open. Paired devices cannot reach this computer.
+settings-remote-listening = Listening on { $entries }. { $devices ->
+    [0] No device connected.
+    [one] One device connected.
+   *[other] { $devices } devices connected.
+}
+settings-remote-nothing-bound = On, but nothing is listened on yet: none of the interfaces below has an address, or the port is taken. { $devices ->
+    [0] No device connected.
+    [one] One device connected.
+   *[other] { $devices } devices connected.
+}
+settings-interfaces = Interfaces
+settings-listen-bound = Listening
+settings-listen-not-bound = Not listening
+settings-listen-off = Off
+settings-listen-remove = Stop listening here
+settings-listen-pick = Interfaces of this computer
+settings-listen-add = Add
+settings-listen-add-about = Pick one this computer has, or type an interface or an address with a port. Never every interface at once.
+settings-paired-devices = Paired devices
+settings-pair-phone = Pair a phone
+settings-copy-fingerprint = Copy fingerprint
+settings-revoke = Revoke…
+settings-revoke-title = Revoke { $name }?
+settings-revoke-body = It loses this computer and its connection ends now. To come back it scans a new code.
+settings-revoke-note = Revoke forgets the device and drops its connection; to come back it scans a new code.
+
+settings-background = Background
+settings-background-about = What the daemon does when no window is open.
+settings-tray = Tray icon
+settings-tray-about = Open a window, stop the daemon, see which agents wait. On Linux it needs a tray host: KDE, waybar, quickshell; GNOME with AppIndicator.
+settings-idle = Stop when idle
+settings-idle-about = Seconds after the last window closes with no terminal left.
+settings-idle-remote = Not used while Remote access listens: the daemon stays up for your devices.

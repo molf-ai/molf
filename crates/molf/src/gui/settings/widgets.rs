@@ -1,0 +1,384 @@
+//! The pieces every page of the settings window is made of (C13): a card of
+//! rows, a row with its label, description and control, a caption over a
+//! card, a note under it, a segmented choice, a select, a stepper.
+//!
+//! Colours come from the theme on screen, not from the mock-up: the page
+//! has to look right in every one of the built-in themes, light ones too.
+//! Where the design wants a shade no theme names — the grey of a
+//! description — it is mixed from two that every theme has.
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    div, prelude::*, px,
+};
+use gpui_component::{
+    ActiveTheme as _, Icon, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    switch::Switch,
+    v_flex,
+};
+
+use crate::assets::Glyph;
+
+/// The shades a page is drawn with, taken from the theme once a frame.
+#[derive(Clone, Copy)]
+pub struct Colors {
+    pub background: Hsla,
+    pub card: Hsla,
+    pub border: Hsla,
+    /// The line between two rows of a card: quieter than the card's edge.
+    pub line: Hsla,
+    pub text: Hsla,
+    pub strong: Hsla,
+    /// A row's description: between the text and the faintest grey.
+    pub description: Hsla,
+    pub faint: Hsla,
+    pub accent: Hsla,
+    pub danger: Hsla,
+    pub warning: Hsla,
+    pub success: Hsla,
+    pub control: Hsla,
+    pub selected: Hsla,
+    pub input: Hsla,
+}
+
+pub fn colors(cx: &App) -> Colors {
+    let theme = cx.theme();
+    let mix = |a: Hsla, b: Hsla, t: f32| {
+        let (a, b) = (gpui::Rgba::from(a), gpui::Rgba::from(b));
+        let lerp = |x: f32, y: f32| x + (y - x) * t;
+        Hsla::from(gpui::Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: 1.0 })
+    };
+    Colors {
+        background: theme.background,
+        card: theme.sidebar,
+        border: theme.border,
+        line: theme.secondary,
+        text: theme.foreground,
+        strong: theme.foreground,
+        description: mix(theme.foreground, theme.muted_foreground, 0.45),
+        faint: theme.muted_foreground,
+        accent: theme.primary,
+        danger: theme.danger,
+        warning: theme.warning,
+        success: theme.success,
+        control: theme.secondary,
+        selected: theme.accent,
+        input: theme.input,
+    }
+}
+
+/// A card: rows on one surface, a line between each two.
+pub fn card(colors: Colors, rows: impl IntoIterator<Item = AnyElement>) -> gpui::Div {
+    let mut out = v_flex().border_1().border_color(colors.border).rounded(px(8.)).bg(colors.card);
+    for (index, row) in rows.into_iter().enumerate() {
+        out = out.child(if index == 0 {
+            div().child(row)
+        } else {
+            div().border_t_1().border_color(colors.line).child(row)
+        });
+    }
+    out
+}
+
+/// A caption above what follows it.
+pub fn section(colors: Colors, caption: impl Into<SharedString>, body: impl IntoElement) -> gpui::Div {
+    v_flex().gap_2().child(caption_text(colors, caption)).child(body)
+}
+
+pub fn caption_text(colors: Colors, caption: impl Into<SharedString>) -> gpui::Div {
+    div().px_1().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(colors.description).child(caption.into())
+}
+
+/// A line of small print under a card.
+pub fn note(colors: Colors, text: impl Into<SharedString>) -> gpui::Div {
+    div().px_1().text_xs().line_height(px(17.)).text_color(colors.description).child(text.into())
+}
+
+/// A setting: what it is called and what it does on the left, how it is
+/// changed on the right.
+pub fn row(
+    colors: Colors,
+    label: impl IntoElement,
+    description: Option<SharedString>,
+    control: impl IntoElement,
+) -> AnyElement {
+    h_flex()
+        .min_h(px(56.))
+        .px_4()
+        .py(px(10.))
+        .gap_4()
+        .items_center()
+        .child(label_block(colors, label, description))
+        .child(div().flex_none().child(control))
+        .into_any_element()
+}
+
+/// A row whose control goes under the text, full width: lists of chips,
+/// a text field.
+pub fn stacked_row(
+    colors: Colors,
+    label: impl IntoElement,
+    description: Option<SharedString>,
+    body: impl IntoElement,
+) -> AnyElement {
+    v_flex()
+        .min_h(px(56.))
+        .px_4()
+        .py(px(10.))
+        .gap(px(10.))
+        .child(label_block(colors, label, description))
+        .child(body)
+        .into_any_element()
+}
+
+fn label_block(colors: Colors, label: impl IntoElement, description: Option<SharedString>) -> gpui::Div {
+    v_flex().flex_1().min_w_0().gap(px(2.)).child(div().text_sm().text_color(colors.text).child(label)).children(
+        description.map(|text| div().text_xs().line_height(px(17.)).text_color(colors.description).child(text)),
+    )
+}
+
+/// A row that is only text: what cannot be changed here, said.
+pub fn text_row(colors: Colors, label: impl IntoElement, description: Option<SharedString>) -> AnyElement {
+    div()
+        .min_h(px(56.))
+        .px_4()
+        .py(px(10.))
+        .flex()
+        .items_center()
+        .child(label_block(colors, label, description))
+        .into_any_element()
+}
+
+pub type Pick<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+
+/// One of a few, all on view: the mode, the cursor, the bell.
+pub fn segmented<T: Copy + PartialEq + 'static>(
+    colors: Colors,
+    id: &'static str,
+    options: Vec<(T, SharedString)>,
+    current: T,
+    pick: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    let pick: Pick<T> = Rc::new(pick);
+    h_flex().flex_none().p(px(2.)).gap(px(2.)).rounded(px(6.)).bg(colors.control).children(
+        options.into_iter().enumerate().map(|(index, (value, label))| {
+            let on = value == current;
+            let pick = pick.clone();
+            div()
+                .id(ElementId::NamedInteger(id.into(), index as u64))
+                .debug_selector(move || format!("{id}-{index}"))
+                .h(px(26.))
+                .px_3()
+                .flex()
+                .items_center()
+                .rounded(px(4.))
+                .text_size(px(13.))
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .when(on, |this| this.bg(colors.background).text_color(colors.strong))
+                .when(!on, |this| this.text_color(colors.description).hover(|this| this.text_color(colors.text)))
+                .on_click(move |_, window, cx| pick(value, window, cx))
+                .child(label)
+        }),
+    )
+}
+
+/// A switch that says what it turns.
+pub fn switch(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    on: bool,
+    toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div().debug_selector(move || id.into()).child(
+        Switch::new(id)
+            .checked(on)
+            .accessibility_label(label)
+            .on_click(move |checked, window, cx| toggle(*checked, window, cx)),
+    )
+}
+
+/// A choice from a list that does not fit on the row: a button that shows
+/// the current one and opens the list.
+pub fn select(
+    colors: Colors,
+    id: impl Into<ElementId>,
+    width: f32,
+    current: impl IntoElement,
+    menu: impl Fn(PopupMenu, &mut Window, &mut gpui::Context<PopupMenu>) -> PopupMenu + 'static,
+) -> impl IntoElement {
+    select_tall(colors, id, width, 32., current, menu)
+}
+
+/// [`select`] of a given height: two lines of a model and its provider.
+pub fn select_tall(
+    colors: Colors,
+    id: impl Into<ElementId>,
+    width: f32,
+    height: f32,
+    current: impl IntoElement,
+    menu: impl Fn(PopupMenu, &mut Window, &mut gpui::Context<PopupMenu>) -> PopupMenu + 'static,
+) -> impl IntoElement {
+    let content = h_flex()
+        .w(px(width - 22.))
+        .gap_2()
+        .items_center()
+        .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(current))
+        .child(Icon::new(Glyph::ChevronDown).size_3p5().text_color(colors.text));
+    Button::new(id)
+        .outline()
+        .small()
+        .w(px(width))
+        .h(px(height))
+        .child(content)
+        .dropdown_menu(move |popup, window, cx| menu(popup.max_h(px(420.)).scrollable(true), window, cx))
+}
+
+/// A menu entry with a mark when it is the current one.
+pub fn choice(
+    label: impl Into<SharedString>,
+    checked: bool,
+    pick: impl Fn(&mut Window, &mut App) + 'static,
+) -> PopupMenuItem {
+    PopupMenuItem::new(label).checked(checked).on_click(move |_, window, cx| pick(window, cx))
+}
+
+/// `−`, the value, `+`.
+pub fn stepper(
+    colors: Colors,
+    id: &'static str,
+    value: impl Into<SharedString>,
+    width: f32,
+    minus: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    plus: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    font: SharedString,
+) -> impl IntoElement {
+    let button = |suffix: &'static str, text: &'static str| {
+        div()
+            .id(ElementId::Name(format!("{id}-{suffix}").into()))
+            .debug_selector(move || format!("{id}-{suffix}"))
+            .w(px(30.))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_color(colors.text)
+            .hover(|this| this.bg(colors.control))
+            .child(text)
+    };
+    h_flex()
+        .h(px(32.))
+        .flex_none()
+        .border_1()
+        .border_color(colors.input)
+        .rounded(px(6.))
+        .overflow_hidden()
+        .child(button("minus", "−").on_click(minus))
+        .child(
+            div()
+                .w(px(width))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .border_l_1()
+                .border_r_1()
+                .border_color(colors.input)
+                .font_family(font)
+                .text_sm()
+                .debug_selector(move || format!("{id}-value"))
+                .child(value.into()),
+        )
+        .child(button("plus", "+").on_click(plus))
+}
+
+/// A key cap, as keys are shown in a menu.
+pub fn key_cap(colors: Colors, text: impl Into<SharedString>, font: SharedString) -> impl IntoElement {
+    div()
+        .h(px(22.))
+        .min_w(px(22.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_b_2()
+        .border_color(colors.input)
+        .rounded(px(4.))
+        .bg(colors.control)
+        .font_family(font)
+        .text_xs()
+        .text_color(colors.text)
+        .child(text.into())
+}
+
+/// A small word in a frame beside a label: "new sessions".
+pub fn tag(colors: Colors, text: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .px(px(6.))
+        .border_1()
+        .border_color(colors.border)
+        .rounded(px(4.))
+        .text_size(px(11.))
+        .line_height(px(16.))
+        .text_color(colors.description)
+        .child(text.into())
+}
+
+/// A removable word: a language, a vocabulary entry.
+pub fn chip(
+    colors: Colors,
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    font: Option<SharedString>,
+    remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    remove_label: SharedString,
+) -> impl IntoElement {
+    h_flex()
+        .h(px(26.))
+        .pl(px(10.))
+        .pr_1()
+        .gap_1()
+        .items_center()
+        .rounded(px(4.))
+        .bg(colors.control)
+        .text_size(px(13.))
+        .when_some(font, |this, font| this.font_family(font))
+        .child(text.into())
+        .child(
+            Button::new(id)
+                .icon(Icon::new(Glyph::X).size_2p5())
+                .ghost()
+                .xsmall()
+                .tooltip(remove_label.clone())
+                .accessibility_label(remove_label)
+                .on_click(remove),
+        )
+}
+
+/// A tile with a letter, standing for an agent or a provider.
+pub fn letter(colors: Colors, text: impl Into<SharedString>, side: f32) -> impl IntoElement {
+    div()
+        .size(px(side))
+        .flex_none()
+        .rounded(px(6.))
+        .bg(colors.control)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(side * 0.46))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(colors.strong)
+        .child(text.into())
+}
+
+/// A button that ends something and asks first: tinted, not filled.
+pub fn danger_button(colors: Colors, id: &'static str, label: impl Into<SharedString>) -> Button {
+    Button::new(id).label(label).small().h(px(32.)).bg(colors.danger.opacity(0.2)).text_color(colors.danger).border_0()
+}

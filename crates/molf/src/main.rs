@@ -16,6 +16,7 @@
 //! it speaks JSON to the daemon instead of MessagePack (PR1), so a captured
 //! conversation can be read by eye.
 
+mod assets;
 mod cli;
 mod devices;
 mod errors;

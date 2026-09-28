@@ -380,6 +380,7 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &appearance::SelectModeDark, _, cx| {
             this.act(cx, |shell, _, cx| shell.select_mode(Mode::Dark, cx))
         }))
+        .on_action(cx.listener(|_, _: &settings_actions::Open, _, cx| super::settings::open(None, cx)))
         .on_action(cx.listener(|this, _: &settings_actions::OpenFile, _, cx| {
             this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs().settings_file(), id, cx))
         }))

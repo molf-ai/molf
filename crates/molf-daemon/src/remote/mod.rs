@@ -182,6 +182,35 @@ impl Remote {
         addrs
     }
 
+    /// Each `remote.listen` entry and what it is bound to now, with the
+    /// interfaces there are to choose from (C13). Read from the listeners
+    /// the thread keeps, not worked out again: a port that is taken shows
+    /// as bound to nothing, which is the truth.
+    pub fn status(&self, connected: u32) -> molf_proto::RemoteStatus {
+        let state = self.state.lock().unwrap();
+        let bound: Vec<SocketAddr> = state.listeners.keys().copied().collect();
+        let listening = state
+            .listen
+            .iter()
+            .map(|entry| {
+                let wanted =
+                    ListenSpec::parse(entry).map(|spec| spec.resolve(self.addresses.as_ref())).unwrap_or_default();
+                molf_proto::ListenStatus {
+                    entry: entry.clone(),
+                    bound: wanted.iter().filter(|addr| bound.contains(addr)).map(ToString::to_string).collect(),
+                }
+            })
+            .collect();
+        let listening = if state.enabled { listening } else { Vec::new() };
+        let interfaces = self
+            .addresses
+            .interfaces()
+            .into_iter()
+            .map(|(name, addrs)| molf_proto::Interface { name, addrs: addrs.iter().map(ToString::to_string).collect() })
+            .collect();
+        molf_proto::RemoteStatus { listening, connected, interfaces }
+    }
+
     pub fn problems(&self) -> Vec<DaemonProblem> {
         let state = self.state.lock().unwrap();
         state.identity_problem.iter().chain(&state.listen_problems).cloned().collect()

@@ -71,7 +71,7 @@ impl Content {
 }
 
 #[derive(Debug)]
-pub(crate) enum ReplaceError<E> {
+pub enum ReplaceError<E> {
     /// The file is not what the edit was made against. Carries what it is now.
     Conflict(Content),
     /// The transformation refused; nothing was written.
@@ -89,7 +89,7 @@ pub(crate) enum ReplaceError<E> {
 /// Between the re-read and the rename there is still a window a few
 /// microseconds wide in which an editor's save would be lost; closing it needs
 /// a lock every editor honours, and none exists.
-pub(crate) fn replace<E>(
+pub fn replace<E>(
     path: &Path,
     expected: Revision,
     transform: impl FnOnce(Option<&str>) -> Result<String, E>,

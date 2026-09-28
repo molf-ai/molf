@@ -353,6 +353,8 @@ commands! {
     }
 
     settings {
+        /// The settings window (C13), or the open one brought forward.
+        Open () => "cmd-settings-open";
         OpenFile () => "cmd-settings-open-file";
     }
 

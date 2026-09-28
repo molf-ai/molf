@@ -1306,7 +1306,7 @@ fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             // No microphone here: a recording nobody feeds stays open.
-            shell.voice.open_with(|ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
+            shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
             let window = shell.model().windows()[0].id;
             shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
         })
@@ -1342,7 +1342,7 @@ fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppConte
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             // No microphone here: a recording nobody feeds stays open.
-            shell.voice.open_with(|ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
+            shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
             let window = shell.model().windows()[0].id;
             shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
         })
@@ -1378,7 +1378,7 @@ fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppCo
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             // No microphone here: a recording nobody feeds stays open.
-            shell.voice.open_with(|ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
+            shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
             let window = shell.model().windows()[0].id;
             shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
         })

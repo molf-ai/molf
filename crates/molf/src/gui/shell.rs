@@ -29,12 +29,12 @@ use molf_platform::{
     persist::{self, Loaded, Versioned, Writer},
 };
 use molf_proto::{
-    Call, CallResult, DaemonProblem, Encoding, PairingClosedReason, RefusedReason, SessionId, SessionInfo, Spawn,
-    Update, WirePath,
+    Call, CallResult, DaemonProblem, DaemonSettingsState, Encoding, PairingClosedReason, RefusedReason, SessionId,
+    SessionInfo, SettingEdit, Spawn, Update, WirePath,
 };
 use molf_settings::{
-    ApplyError, Edit, GuiSettings, Problem, Store,
-    gui::{Bell, Mode},
+    ApplyError, DaemonSettings, Edit, GuiSettings, Problem, Store,
+    gui::{Bell, Mode, Sound},
 };
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +44,7 @@ use super::{
     link::{self, Backend, Link, LinkEvent, RECONNECT_AFTER},
     look::{self, TerminalLook},
     notify::{self, Desktop},
+    settings::SettingsView,
     table::{Attention, SessionTable},
     terminal::{TerminalEvent, TerminalView},
     voice,
@@ -124,6 +125,11 @@ const BATCH: Duration = Duration::from_millis(4);
 
 type Reply = Box<dyn FnOnce(&mut Shell, CallResult, &mut Context<Shell>)>;
 
+/// A change of `keymap.json`: the file's text, `None` when there is none,
+/// and the layers as loaded, into the new text.
+pub type KeymapChange =
+    Arc<dyn Fn(Option<&str>, &molf_keymap::Loaded) -> Result<String, molf_keymap::edit::EditError> + Send + Sync>;
+
 /// `settings.json`, `keymap.json` and what is wrong with them (C1–C4).
 struct Config {
     settings: Store<GuiSettings>,
@@ -156,6 +162,26 @@ struct Line {
     /// Windows other `molf` asked for (A4) while this connection's list of
     /// sessions was still on its way: honoured once it is in.
     opens_waiting: Vec<(String, Option<PathBuf>)>,
+    /// `daemon.json` as the daemon last said it (C13). Asked for when the
+    /// settings window first opens on this connection, and kept up to date
+    /// by the daemon from then on.
+    daemon_settings: Option<DaemonView>,
+    /// Counts the daemon's word on `daemon.json`: a page that asks the
+    /// daemon more after a change can tell one happened.
+    daemon_settings_revision: u64,
+    settings_asked: bool,
+    /// The daemon is being restarted from the settings window: its end is
+    /// not the end of molf, and a new one is started (C13).
+    restarting: bool,
+    /// Attempts left at starting the next daemon after a restart. The old
+    /// one holds its lock until its process is gone, and a new one started
+    /// before that steps aside; a failed attempt is tried again.
+    restart_tries: u8,
+}
+
+/// `daemon.json`, typed.
+pub struct DaemonView {
+    pub settings: DaemonSettings,
 }
 
 /// The model of every window and the GPUI windows that draw it.
@@ -200,6 +226,8 @@ pub struct Shell {
     /// The desktop's notification server; without it, GPUI's notifications
     /// stand in.
     desktop: Option<Desktop>,
+    /// The settings window, while it is open (C13): one at a time.
+    settings_window: Option<(AnyWindowHandle, Entity<SettingsView>)>,
     quitting: bool,
 }
 
@@ -317,6 +345,11 @@ impl Shell {
                     problems: Vec::new(),
                     told_register_lost: false,
                     opens_waiting: Vec::new(),
+                    daemon_settings: None,
+                    daemon_settings_revision: 0,
+                    settings_asked: false,
+                    restarting: false,
+                    restart_tries: 0,
                 },
                 layout: Layout {
                     model: Workspace::new(),
@@ -331,6 +364,7 @@ impl Shell {
                 launch,
                 voice: voice::Voice::default(),
                 desktop: None,
+                settings_window: None,
                 quitting: false,
             }
         });
@@ -365,6 +399,10 @@ impl Shell {
 
     pub fn settings(&self) -> &GuiSettings {
         self.config.settings.settings()
+    }
+
+    pub fn keymap(&self) -> &molf_keymap::Keymap {
+        &self.config.keymap
     }
 
     pub fn config_problems(&self) -> &[Problem] {
@@ -528,7 +566,7 @@ impl Shell {
 
     /// Written off this thread (A5), one write at a time: edits made while
     /// one is out go into the next, against what that one left.
-    fn edit_settings(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
+    pub fn edit_settings(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
         self.config.queued.extend(edits);
         if self.config.writing.is_none() {
             self.write_settings(false, cx);
@@ -569,6 +607,54 @@ impl Shell {
         .detach();
     }
 
+    /// A change of `keymap.json` from the settings window (C13): `change`
+    /// makes the new text from the file as it is and the layers as loaded.
+    /// Off this thread (A5), against the revision the keymap was read at; a
+    /// save the watch has not delivered yet is taken in and the change made
+    /// again over it, once.
+    pub fn edit_keymap(&mut self, change: KeymapChange, cx: &mut Context<Self>) {
+        self.write_keymap(change, false, cx);
+    }
+
+    fn write_keymap(&mut self, change: KeymapChange, retry: bool, cx: &mut Context<Self>) {
+        let path = self.config.keymap.path().to_path_buf();
+        let expected = self.config.keymap.revision();
+        let loaded = self.config.keymap.loaded().clone();
+        let job = change.clone();
+        let written = cx
+            .background_executor()
+            .spawn(async move { molf_settings::replace(&path, expected, |current| job(current, &loaded)) });
+        cx.spawn(async move |this, cx| {
+            let written = written.await;
+            let _ = this.update(cx, |shell, cx| match written {
+                Ok(content) => {
+                    if shell.config.keymap.ingest(content) {
+                        shell.apply_config(false, cx);
+                    }
+                }
+                Err(molf_settings::ReplaceError::Conflict(content)) => {
+                    if shell.config.keymap.ingest(content) {
+                        shell.apply_config(false, cx);
+                    }
+                    if !retry {
+                        shell.write_keymap(change, true, cx);
+                    }
+                }
+                Err(molf_settings::ReplaceError::Rejected(error)) => {
+                    let reason = match error {
+                        molf_keymap::edit::EditError::Syntax(detail) => t!("settings-keymap-broken", detail = detail),
+                        molf_keymap::edit::EditError::NotAKeymap => t!("settings-keymap-not-a-keymap"),
+                    };
+                    shell.notice(t!("settings-not-saved", reason = reason), cx);
+                }
+                Err(molf_settings::ReplaceError::Io(error)) => {
+                    shell.notice(t!("settings-not-saved", reason = error.to_string()), cx)
+                }
+            });
+        })
+        .detach();
+    }
+
     /// `settings::OpenFile` and the two others (C5): the file in a new tab,
     /// in the person's editor; without one, in the desktop's handler.
     pub fn open_config_file(&mut self, path: PathBuf, window: WindowId, cx: &mut Context<Self>) {
@@ -588,6 +674,108 @@ impl Shell {
         // takes it apart the way the person wrote it.
         let command = format!("{editor} {}", shell_quote(&path.display().to_string()));
         self.spawn(folder, Some("/bin/sh".into()), vec!["-c".into(), command], Place::Window(window), cx);
+    }
+
+    // ── The settings window (C13) ───────────────────────────────────────
+
+    pub fn settings_window(&self) -> Option<(AnyWindowHandle, Entity<SettingsView>)> {
+        self.settings_window.clone()
+    }
+
+    pub(super) fn set_settings_window(&mut self, window: Option<(AnyWindowHandle, Entity<SettingsView>)>) {
+        self.settings_window = window;
+    }
+
+    /// `daemon.json` as the daemon said it; `None` before it has, or without
+    /// a daemon.
+    pub fn daemon_settings(&self) -> Option<&DaemonView> {
+        self.line.daemon_settings.as_ref()
+    }
+
+    pub fn daemon_settings_revision(&self) -> u64 {
+        self.line.daemon_settings_revision
+    }
+
+    /// Once per connection: the answer, and every change after it.
+    pub fn ask_daemon_settings(&mut self) {
+        if !self.connected() || self.line.settings_asked {
+            return;
+        }
+        self.line.settings_asked = true;
+        self.request(Call::SubscribeDaemonSettings, |shell, result, cx| match result {
+            CallResult::DaemonSettings(state) => shell.take_daemon_settings(state, cx),
+            CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
+            _ => {}
+        });
+    }
+
+    fn take_daemon_settings(&mut self, state: DaemonSettingsState, cx: &mut Context<Self>) {
+        match serde_json::from_value::<DaemonSettings>(state.values) {
+            Ok(settings) => {
+                self.line.daemon_settings = Some(DaemonView { settings });
+                self.line.daemon_settings_revision += 1;
+            }
+            // One build with the daemon (D99): a shape this side cannot read
+            // is a defect, said in the log rather than to the person.
+            Err(error) => tracing::error!("daemon.json values unreadable: {error}"),
+        }
+        cx.notify();
+    }
+
+    /// Changes of `daemon.json`, written by the daemon (C13). A refusal is
+    /// said; what is on screen follows the daemon's word either way.
+    pub fn edit_daemon(&mut self, edits: Vec<SettingEdit>, cx: &mut Context<Self>) {
+        if !self.connected() {
+            return self.notice(t!("settings-daemon-away"), cx);
+        }
+        self.request(Call::EditDaemonSettings { edits }, |shell, result, cx| {
+            if let CallResult::Error(error) = result {
+                shell.notice(t!("settings-not-saved", reason = crate::errors::describe(&error)), cx);
+            }
+        });
+    }
+
+    /// "Send test notification": one note now, the way an agent's would
+    /// come, with the sound the settings say.
+    pub fn test_notification(&mut self, cx: &mut Context<Self>) {
+        let note = notify::Note {
+            title: t!("notify-test-title"),
+            status: t!("notify-test-body"),
+            folder: self.dirs.home.as_deref().map(|_| "~".to_string()).unwrap_or_default(),
+            quiet: self.settings().agent.sound == Sound::None,
+        };
+        if let Some(desktop) = &self.desktop {
+            desktop.show(TEST_NOTE, note);
+            return;
+        }
+        let Some((handle, _)) = self.settings_window.clone() else { return };
+        let _ = handle.update(cx, |_, window, cx| {
+            use gpui_component::WindowExt as _;
+            let note =
+                gpui_component::notification::Notification::info(note.body()).title(note.title).in_app_and_system();
+            window.push_notification(note, cx);
+        });
+    }
+
+    /// "Restart the daemon": it stops with every session, and this window
+    /// starts the next one rather than leaving with it (C13).
+    pub fn restart_daemon(&mut self, cx: &mut Context<Self>) {
+        if !self.connected() {
+            return;
+        }
+        self.line.restarting = true;
+        self.line.restart_tries = 10;
+        self.save(cx);
+        self.flush();
+        self.request(Call::Shutdown, |_, _, _| {});
+    }
+
+    /// "Stop every session": each one, by the process on the row now.
+    pub fn stop_all(&mut self, cx: &mut Context<Self>) {
+        let all: Vec<(SessionId, u32)> = self.sessions().iter().map(|s| (s.id, s.incarnation)).collect();
+        for (session, incarnation) in all {
+            self.stop_incarnation(session, incarnation, cx);
+        }
     }
 
     // ── The layout ──────────────────────────────────────────────────────
@@ -776,6 +964,7 @@ impl Shell {
                 Attention::Done => t!("notify-done"),
             },
             folder: info.cwd.display_from(self.dirs.home.as_deref()),
+            quiet: self.settings().agent.sound == Sound::None,
         };
         if let Some(desktop) = &self.desktop {
             desktop.show(session, note);
@@ -1078,7 +1267,9 @@ impl Shell {
             self.apply(cx, |ws| drop(ws.close_tab(tab)));
             return;
         };
-        self.request(Call::Kill { session, incarnation, if_idle: true }, move |shell, result, cx| {
+        // Off in the settings, the tab closes whatever runs in it.
+        let if_idle = self.settings().terminal.confirm_close;
+        self.request(Call::Kill { session, incarnation, if_idle }, move |shell, result, cx| {
             let CallResult::Error(error) = result else { return };
             let program = error
                 .details
@@ -1227,6 +1418,15 @@ impl Shell {
         for event in batch {
             match event {
                 LinkEvent::Connected(client) => self.on_connected(client, cx),
+                LinkEvent::Failed(_) if self.line.restart_tries > 0 => {
+                    self.line.restart_tries -= 1;
+                    self.line.state = LinkState::Reconnecting;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(RECONNECT_AFTER).await;
+                        let _ = this.update(cx, |shell, _| shell.line.link.connect(true));
+                    })
+                    .detach();
+                }
                 LinkEvent::Failed(reason) => {
                     // The reason is a diagnostic; the sentence is ours.
                     tracing::warn!("daemon: {reason}");
@@ -1247,6 +1447,7 @@ impl Shell {
 
     fn on_connected(&mut self, client: Option<Arc<Client>>, cx: &mut Context<Self>) {
         cx.global_mut::<Connection>().set(client);
+        self.line.restart_tries = 0;
         // The seat first (A4): of two window processes started at the same
         // moment, one keeps the windows and the other hands its request over
         // and leaves.
@@ -1312,6 +1513,9 @@ impl Shell {
     fn on_snapshot(&mut self, sessions: Vec<SessionInfo>, cx: &mut Context<Self>) {
         self.table.replace(sessions);
         self.line.state = LinkState::Connected;
+        if self.settings_window.is_some() {
+            self.ask_daemon_settings();
+        }
         if !self.launch.restored {
             self.restore(cx);
         } else {
@@ -1388,6 +1592,10 @@ impl Shell {
         cx.global_mut::<Connection>().set(None);
         // Said by a daemon that is gone; the next one says its own.
         self.line.problems.clear();
+        self.line.settings_asked = false;
+        // A restart: the daemon's end was asked for, and the next one is
+        // started as after a crash.
+        let intended = intended && !std::mem::take(&mut self.line.restarting);
         for (view, _) in self.views.values() {
             view.update(cx, |view, cx| view.connection_changed(false, cx));
         }
@@ -1501,6 +1709,7 @@ impl Shell {
             // is molf switched off: every window closes with the daemon, the
             // layout written down for the next start (D105). Left open, a
             // window would only show terminals that are gone.
+            Update::ShuttingDown if self.line.restarting => {}
             Update::ShuttingDown => self.quit(cx),
             // Beside the configuration's problems, with the same badge.
             Update::Problems { problems } => {
@@ -1518,6 +1727,7 @@ impl Shell {
                 self.voice.enabled = enabled;
                 cx.notify();
             }
+            Update::DaemonSettings(state) => self.take_daemon_settings(state, cx),
         }
     }
 
@@ -1587,6 +1797,10 @@ impl Shell {
         }
     }
 }
+
+/// The session the test notification is shown for: none has this number,
+/// so a click on it opens nothing.
+const TEST_NOTE: SessionId = SessionId(u64::MAX);
 
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))

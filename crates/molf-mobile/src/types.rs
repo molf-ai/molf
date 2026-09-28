@@ -61,6 +61,22 @@ pub struct ScreenSnapshot {
     pub mouse: bool,
 }
 
+/// A selection by absolute rows: its first and last cell, inclusive, in
+/// reading order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SelectionSnapshot {
+    pub start_row: u64,
+    pub start_col: u16,
+    pub end_row: u64,
+    pub end_col: u16,
+}
+
+impl From<(molf_proto::Pos, molf_proto::Pos)> for SelectionSnapshot {
+    fn from((start, end): (molf_proto::Pos, molf_proto::Pos)) -> Self {
+        Self { start_row: start.row, start_col: start.col, end_row: end.row, end_col: end.col }
+    }
+}
+
 /// A key of the rows (MB6): its name as daemon.json writes it, what a
 /// swipe up types, and what a tap is — the interface draws it and holds the
 /// modifiers, and hands the rest to `Core::extra_key`.
@@ -202,13 +218,14 @@ impl From<AgentState> for AgentDot {
     }
 }
 
-impl From<&SessionInfo> for SessionRow {
-    fn from(s: &SessionInfo) -> Self {
+impl SessionRow {
+    /// `home` is the daemon's: the folder reads from `~` as on the desktop.
+    pub fn new(s: &SessionInfo, home: Option<&std::path::Path>) -> Self {
         SessionRow {
             id: s.id.0,
             incarnation: s.incarnation,
             name: s.name.clone(),
-            cwd: s.cwd.display(),
+            cwd: s.cwd.display_from(home),
             pinned: s.pinned,
             running: s.lifecycle.is_running(),
             agent: s.agent.as_ref().map(|a| AgentRow {

@@ -10,13 +10,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import molf.app.ui.HostsScreen
+import molf.app.ui.HomeScreen
 import molf.app.ui.MolfTheme
 import molf.app.ui.PairScreen
-import molf.app.ui.SessionsScreen
+import molf.app.ui.SessionMenu
 import molf.app.ui.DefaultExtraKeys
 import molf.app.ui.RenameDialog
-import molf.app.ui.SessionActionsSheet
 import molf.app.ui.StopDialog
 import molf.app.ui.TerminalScreen
 
@@ -42,31 +41,33 @@ fun App(bridge: CoreBridge) {
         }
     }
     MolfTheme {
-        BackHandler(enabled = state.screen != Screen.Hosts) { bridge.back() }
+        BackHandler(enabled = state.screen != Screen.Home) { bridge.back() }
         state.notice?.let { code -> Notice(code, onShown = bridge::noticeShown) }
         // Test tags reach uiautomator as resource ids: what the live layer
         // taps by (spec/mobile.md, layer 3).
         androidx.compose.foundation.layout.Box(
             Modifier.fillMaxSize().safeDrawingPadding().semantics { testTagsAsResourceId = true },
         ) {
+            val menu = SessionMenu(
+                onRename = { bridge.showRename(it.id) },
+                onPin = { row, pinned -> bridge.setPinned(row.id, pinned) },
+                onResetName = { bridge.rename(it.id, null) },
+                onStop = { bridge.askStop(it.id) },
+            )
             when (val screen = state.screen) {
-                Screen.Hosts -> HostsScreen(
-                    hosts = state.hosts,
-                    onOpen = bridge::open,
-                    onPair = { bridge.show(Screen.Pair) },
-                    onForget = bridge::forget,
-                )
-                is Screen.Sessions -> {
-                    val host = state.hosts.firstOrNull { it.id == screen.host }
-                    SessionsScreen(
-                        host = host,
-                        sessions = state.sessions[screen.host].orEmpty(),
-                        onBack = { bridge.back() },
-                        onOpen = { bridge.openTerminal(screen.host, it.id) },
+                Screen.Home -> {
+                    val current = state.hosts.firstOrNull { it.id == state.current }
+                    HomeScreen(
+                        hosts = state.hosts,
+                        current = current,
+                        sessions = current?.let { state.sessions[it.id] }.orEmpty(),
+                        onChoose = bridge::choose,
+                        onPair = { bridge.show(Screen.Pair) },
+                        onLink = bridge::pair,
+                        onForget = bridge::forget,
                         onNew = bridge::newSession,
-                        onActions = { bridge.showActions(it.id) },
-                        reordering = state.reordering,
-                        onReorderMode = bridge::reorderMode,
+                        onOpen = { row -> current?.let { bridge.openTerminal(it.id, row.id) } },
+                        menu = menu,
                         onReorder = { session, index, pinned -> bridge.reorder(session.id, index, pinned) },
                     )
                 }
@@ -82,7 +83,7 @@ fun App(bridge: CoreBridge) {
                         onBack = { bridge.back() },
                         textLine = state.textLine,
                         onTextLine = bridge::setTextLine,
-                        onActions = { bridge.showActions(screen.session) },
+                        menu = menu,
                         dictation = state.dictation,
                         voice = state.voice[screen.host] ?: false,
                         onMic = {
@@ -103,22 +104,11 @@ fun App(bridge: CoreBridge) {
                     onLink = bridge::pair,
                 )
             }
-            state.actions?.let(bridge::sessionRow)?.let { row ->
-                SessionActionsSheet(
-                    session = row,
-                    onDismiss = { bridge.showActions(null) },
-                    onRename = { bridge.showRename(row.id) },
-                    onPin = { bridge.setPinned(row.id, it) },
-                    onResetName = { bridge.rename(row.id, null); bridge.showActions(null) },
-                    onReorder = { bridge.reorderMode(true) },
-                    onStop = { bridge.askStop(row.id) },
-                )
-            }
             state.renaming?.let(bridge::sessionRow)?.let { row ->
-                RenameDialog(session = row, onDismiss = { bridge.showActions(null) }, onRename = { bridge.rename(row.id, it) })
+                RenameDialog(session = row, onDismiss = bridge::dismissDialog, onRename = { bridge.rename(row.id, it) })
             }
             state.stopping?.let(bridge::sessionRow)?.let { row ->
-                StopDialog(session = row, onDismiss = { bridge.showActions(null) }, onStop = { bridge.stop(row.id) })
+                StopDialog(session = row, onDismiss = bridge::dismissDialog, onStop = { bridge.stop(row.id) })
             }
         }
     }
@@ -132,6 +122,7 @@ private fun Notice(code: String, onShown: () -> Unit) {
     val text = when (code) {
         "no_such_session" -> androidx.compose.ui.res.stringResource(R.string.notice_no_such_session)
         "failed" -> androidx.compose.ui.res.stringResource(R.string.notice_failed)
+        "stale" -> androidx.compose.ui.res.stringResource(R.string.notice_stale)
         "voice_nothing_heard" -> androidx.compose.ui.res.stringResource(R.string.voice_nothing_heard)
         "voice_terminal_gone" -> androidx.compose.ui.res.stringResource(R.string.voice_terminal_gone)
         "voice_no_api_key" -> androidx.compose.ui.res.stringResource(R.string.voice_no_api_key)

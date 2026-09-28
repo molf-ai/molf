@@ -135,8 +135,10 @@ impl Core {
     }
 
     pub fn sessions(&self, host: String) -> Vec<SessionRow> {
-        self.with_link_value(&host, |link| link.sessions(|all| all.iter().map(SessionRow::from).collect()))
-            .unwrap_or_default()
+        self.with_link_value(&host, |link| {
+            link.sessions(|all, home| all.iter().map(|s| SessionRow::new(s, home)).collect())
+        })
+        .unwrap_or_default()
     }
 
     /// A pairing link, scanned or pasted (MB4). A known daemon's link only
@@ -396,8 +398,18 @@ impl Core {
         }
     }
 
+    /// Something to tell the person, by its code (D91).
+    pub(crate) fn notify(&self, host: String, code: String) {
+        self.inner.listener.notice(host, code);
+    }
+
+    /// What the person typed or pasted: it goes to the pty and ends a
+    /// selection, as on the desk (T5).
     pub(crate) fn input(&self, host: &str, session: u64, event: InputEvent) {
-        self.with_link(host, |link| link.input(SessionId(session), event));
+        self.with_link(host, |link| {
+            link.select(SessionId(session), |showing| showing.selection = None);
+            link.input(SessionId(session), event);
+        });
     }
 
     /// The phone's identity, made at the first pairing (D126).

@@ -1,6 +1,8 @@
 //! A showing, as Kotlin sees it (MB-3): attaching a session, its copy of
 //! the screen, keys and text into it, and the picture under the finger.
 
+use std::sync::Arc;
+
 use molf_proto::{
     Call, CallResult, InputEvent, KeyAction, KeyInput, Pos, SessionId,
     selection::{Granularity, Selection, Side},
@@ -9,8 +11,17 @@ use molf_proto::{
 use crate::{
     api::{Core, code_name},
     host::CONNECT_TIMEOUT,
-    types::{CellRange, ExtraKeyInfo, ExtraKeyRow, ScreenSnapshot, ScrollPosition, engine_key},
+    types::{CellRange, ExtraKeyInfo, ExtraKeyRow, ScreenSnapshot, ScrollPosition, SelectionSnapshot, engine_key},
 };
+
+/// A point under the finger as the core's selection takes it: `col` in
+/// cells, fractional, and which half of its cell it is over.
+fn point(col: f32, row: u64) -> (Pos, Side) {
+    let col = col.max(0.0);
+    let cell = col.floor();
+    let side = if col - cell >= 0.5 { Side::Right } else { Side::Left };
+    (Pos { row, col: cell.min(f32::from(u16::MAX)) as u16 }, side)
+}
 
 #[uniffi::export]
 impl Core {
@@ -81,6 +92,72 @@ impl Core {
         self.with_link_value(&host, |link| link.settle(SessionId(session)))?.map(Into::into)
     }
 
+    /// A long press at `col` cells from the left edge — fractional — on the
+    /// absolute row `row`: the word there, or the one blank cell (T5). The
+    /// answer is the selection now.
+    pub fn select_word(&self, host: String, session: u64, col: f32, row: u64) -> Option<SelectionSnapshot> {
+        let (at, side) = point(col, row);
+        self.with_link_value(&host, |link| link.select_word(SessionId(session), at, side))?.map(Into::into)
+    }
+
+    /// The finger that made the selection, or holds a handle, moved: the
+    /// moving end follows it — by words after a long press, by cells after
+    /// `select_hold`.
+    pub fn select_extend(&self, host: String, session: u64, col: f32, row: u64) -> Option<SelectionSnapshot> {
+        let (to, side) = point(col, row);
+        self.with_link_value(&host, |link| link.select_extend(SessionId(session), to, side))?.map(Into::into)
+    }
+
+    /// A handle is picked up: `end` is the later one in reading order. The
+    /// other end stays; this one moves by cells from now on.
+    pub fn select_hold(&self, host: String, session: u64, end: bool) -> Option<SelectionSnapshot> {
+        self.with_link_value(&host, |link| {
+            link.select(SessionId(session), |showing| {
+                if let Some(selection) = showing.selection.as_mut() {
+                    selection.hold(end);
+                }
+            })
+        })?
+        .map(Into::into)
+    }
+
+    /// The selection now. Not part of `screen`: a copy of the screen is
+    /// taken on the core's thread and may reach the view after a long press
+    /// it knew nothing of; the view asks for this as it draws the copy.
+    pub fn selection(&self, host: String, session: u64) -> Option<SelectionSnapshot> {
+        self.with_link_value(&host, |link| link.select(SessionId(session), |_| {}))?.map(Into::into)
+    }
+
+    pub fn select_clear(&self, host: String, session: u64) {
+        self.with_link(&host, |link| {
+            link.select(SessionId(session), |showing| showing.selection = None);
+        });
+    }
+
+    /// Copy: the selection ends now, and what the daemon needs to read it
+    /// is handed back, to be read by `selection_text` off the interface's
+    /// thread. `None` when nothing is selected.
+    pub fn selection_take(&self, host: String, session: u64) -> Option<Arc<SelectionRead>> {
+        self.with_link_value(&host, |link| link.take_selection(SessionId(session)))?
+            .map(|read| Arc::new(SelectionRead(read)))
+    }
+
+    /// The text of a taken selection, read by the daemon (T6): a line the
+    /// terminal wrapped comes back whole, and rows the phone does not hold
+    /// are there. Blocks for the answer. `None` when there is nothing to
+    /// copy; the reason, if the person should hear it, comes as a
+    /// `notice`.
+    pub fn selection_text(&self, host: String, session: u64, read: Arc<SelectionRead>) -> Option<String> {
+        let result = self.with_link_value(&host, |link| link.read_selection(SessionId(session), read.0.clone()))?;
+        match result {
+            Ok(text) => Some(text),
+            Err(code) => {
+                self.notify(host, code);
+                None
+            }
+        }
+    }
+
     /// Whether the host's daemon has voice input on (V8): `false` until it
     /// said, and without it the interface draws no microphone.
     pub fn voice_enabled(&self, host: String) -> bool {
@@ -142,3 +219,8 @@ impl Core {
         }
     }
 }
+
+/// A selection taken for copying (`Core::selection_take`): opaque to
+/// Kotlin, which only hands it back.
+#[derive(uniffi::Object)]
+pub struct SelectionRead(crate::host::SelectionRead);

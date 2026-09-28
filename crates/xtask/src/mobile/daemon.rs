@@ -54,14 +54,19 @@ impl Daemon {
             return Err("molf did not build".into());
         }
         let binary = super::target_dir(workspace).join("debug").join("molf");
+        // A second daemon in the same run — a second computer for the
+        // phone — gets directories of its own.
         static STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let which = STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let root = out.join(format!("daemon-{}-{which}", std::process::id()));
+        let tag = match STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+            0 => std::process::id().to_string(),
+            n => format!("{}-{n}", std::process::id()),
+        };
+        let root = out.join(format!("daemon-{tag}"));
         let _ = std::fs::remove_dir_all(&root);
         // The runtime directory under /tmp whatever `target` is: a unix
         // socket path is capped near 108 bytes, and a workspace under a deep
         // home does not fit.
-        let runtime = PathBuf::from(format!("/tmp/molf-mobile-{}-{which}", std::process::id()));
+        let runtime = PathBuf::from(format!("/tmp/molf-mobile-{tag}"));
         let _ = std::fs::remove_dir_all(&runtime);
         let dirs = Dirs::new(root.join("config"), root.join("state"), runtime);
         let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -194,6 +199,17 @@ impl Daemon {
             return Err("molf --stop failed".into());
         }
         Ok(())
+    }
+}
+
+/// A scenario that failed returns early, past its `stop`: the daemon is
+/// stopped here all the same. With `remote.enabled` it never leaves by
+/// itself (MB11), and every failed run left one behind — dozens of them
+/// were found running. A second `--stop` after the scenario's own finds no
+/// daemon and changes nothing.
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.stop();
     }
 }
 

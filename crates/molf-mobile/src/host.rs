@@ -21,8 +21,9 @@ use std::{
 
 use molf_client::{Client, Event};
 use molf_proto::{
-    AgentState, Attention, Call, CallResult, Encoding, ExtraKey, InputEvent, MouseButton, MouseInput, MouseKind,
-    ScreenReplica, Scroller, SessionId, SessionInfo, SessionList, Update, View, overscan,
+    AgentState, Attention, Call, CallResult, Encoding, ExtraKey, InputEvent, Line, MouseButton, MouseInput, MouseKind,
+    Pos, ScreenReplica, Scroller, SessionId, SessionInfo, SessionList, Update, View, overscan,
+    selection::{Granularity, Selection, Side},
 };
 use molf_tls::{Fingerprint, Identity};
 
@@ -57,6 +58,20 @@ pub struct Showing {
     /// `Detach` was sent for the background (MB7); the copy is kept for
     /// the return, which attaches again.
     detached: bool,
+    /// What the person selected (T5), by absolute row: it stays on its
+    /// text while the picture scrolls, and goes when that text changes.
+    pub selection: Option<Selection>,
+}
+
+/// What copying a selection needs once it has ended (`take_selection`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionRead {
+    pub start: Pos,
+    pub end: Pos,
+    pub revision: u64,
+    pub incarnation: Option<u32>,
+    /// The text from the rows the phone held, when it held them all.
+    pub here: Option<String>,
 }
 
 /// What a swipe comes to (`Showing::swipe`).
@@ -77,6 +92,53 @@ impl Showing {
             rows,
             attaching: false,
             detached: false,
+            selection: None,
+        }
+    }
+
+    /// A long press: the word under the finger. Over a blank — past the
+    /// end of a line, between words — the one cell, so that a press
+    /// always shows something to take the handles from.
+    fn select_word(&mut self, at: Pos, side: Side) {
+        let cols = self.replica.screen.cols;
+        let row = self.replica.line_at(at.row).cloned();
+        let blank = row.as_deref().is_none_or(|row| {
+            let text = molf_proto::grid::RowText::new(row);
+            text.index_at_col(at.col).is_none_or(|index| text.first_char(index).is_whitespace())
+        });
+        self.selection = Some(if blank {
+            let mut cell = Selection::start(at, Side::Left, Granularity::Cell, row.as_deref(), cols);
+            cell.extend(at, Side::Right, row.as_deref(), cols);
+            cell
+        } else {
+            Selection::start(at, side, Granularity::Word, row.as_deref(), cols)
+        });
+    }
+
+    fn select_extend(&mut self, to: Pos, side: Side) {
+        let cols = self.replica.screen.cols;
+        let row = self.replica.line_at(to.row).cloned();
+        if let Some(selection) = self.selection.as_mut() {
+            selection.extend(to, side, row.as_deref(), cols);
+        }
+    }
+
+    /// The rows of the selection, when the phone holds every one of them:
+    /// the text without the daemon, for when it cannot be asked.
+    fn selected_here(&self) -> Option<String> {
+        let selection = self.selection.as_ref().filter(|s| !s.is_empty())?;
+        let (first, last) = selection.rows();
+        let rows: Vec<Line> = (first..=last).map(|row| self.replica.line_at(row).cloned()).collect::<Option<_>>()?;
+        Some(molf_proto::selection::text_from_screen(selection, &rows, first, self.replica.screen.cols))
+    }
+
+    /// After the copy changed: a selection whose rows were renumbered or
+    /// rewritten goes rather than copy other text than it shows (T6).
+    fn keep_selection(&mut self, revision: u64, touched: impl FnOnce(u64, u64) -> bool) {
+        let Some(selection) = &self.selection else { return };
+        let (first, last) = selection.rows();
+        if revision != self.replica.screen.history_revision || touched(first, last) {
+            self.selection = None;
         }
     }
 
@@ -119,6 +181,8 @@ struct HostModel {
     voice: bool,
     /// The daemon's `run`, for telling a restart from a hiccup (PR7).
     run: Option<String>,
+    /// The daemon's home, what session folders are shown from.
+    home: Option<std::path::PathBuf>,
     /// The live connection, while there is one: what input goes through.
     client: Option<Arc<Client>>,
     showings: HashMap<SessionId, Showing>,
@@ -304,8 +368,10 @@ impl HostLink {
         (model.state, model.sessions.len(), waiting, needs_you)
     }
 
-    pub fn sessions<T>(&self, read: impl FnOnce(&[SessionInfo]) -> T) -> T {
-        read(self.model.lock().unwrap().sessions.all())
+    /// The sessions, and the home their folders are shown from.
+    pub fn sessions<T>(&self, read: impl FnOnce(&[SessionInfo], Option<&std::path::Path>) -> T) -> T {
+        let model = self.model.lock().unwrap();
+        read(model.sessions.all(), model.home.as_deref())
     }
 
     pub fn incarnation(&self, session: SessionId) -> Option<u32> {
@@ -385,6 +451,66 @@ impl HostLink {
                 }
                 None
             }
+        }
+    }
+
+    /// A selection made, grown or cleared by `change`, answered with where
+    /// it now is: first and last cell, inclusive.
+    pub fn select(&self, session: SessionId, change: impl FnOnce(&mut Showing)) -> Option<(Pos, Pos)> {
+        self.showing(session, |showing| {
+            change(showing);
+            showing.selection.as_ref().filter(|s| !s.is_empty()).map(Selection::range)
+        })?
+    }
+
+    pub fn select_word(&self, session: SessionId, at: Pos, side: Side) -> Option<(Pos, Pos)> {
+        self.select(session, |showing| showing.select_word(at, side))
+    }
+
+    pub fn select_extend(&self, session: SessionId, to: Pos, side: Side) -> Option<(Pos, Pos)> {
+        self.select(session, |showing| showing.select_extend(to, side))
+    }
+
+    /// Copy, first half: the selection ends, and what reading it needs is
+    /// kept — taken at once, under the lock, so that nothing the view
+    /// draws next can bring it back.
+    pub fn take_selection(&self, session: SessionId) -> Option<SelectionRead> {
+        let mut model = self.model.lock().unwrap();
+        let incarnation = model.sessions.incarnation(session);
+        let showing = model.showings.get_mut(&session)?;
+        let here = showing.selected_here();
+        let selection = showing.selection.take().filter(|s| !s.is_empty())?;
+        let (start, end) = selection.range();
+        Some(SelectionRead { start, end, revision: showing.replica.screen.history_revision, incarnation, here })
+    }
+
+    /// Copy, second half: the text, read by the daemon — soft-wrapped rows
+    /// come back as the one line they are, and rows the phone never held
+    /// are there (T6). Blocks for the answer. Without a connection, the rows
+    /// the phone held are the text; a history renumbered since is `Err`
+    /// with the notice's code — nothing is copied rather than other text.
+    pub fn read_selection(&self, session: SessionId, read: SelectionRead) -> Result<String, String> {
+        let SelectionRead { start, end, revision, incarnation, here } = read;
+        let (Some(client), Some(incarnation)) = (self.client(), incarnation) else {
+            return here.ok_or_else(|| "failed".into());
+        };
+        let call = Call::ReadSelection {
+            session,
+            incarnation,
+            history_revision: revision,
+            start: (start.row, start.col),
+            end: (end.row, end.col),
+        };
+        match client.call_blocking(call, ANSWER) {
+            CallResult::Text { text } => Ok(text),
+            CallResult::Error(error) if error.code == molf_proto::ErrorCode::Stale => {
+                Err(crate::api::code_name(&error))
+            }
+            CallResult::Error(error) => {
+                tracing::warn!(session = session.0, "selection not read: {error}");
+                here.ok_or_else(|| crate::api::code_name(&error))
+            }
+            _ => here.ok_or_else(|| "failed".into()),
         }
     }
 
@@ -503,6 +629,7 @@ impl Worker {
                 model.sessions.replace(Vec::new());
                 model.run = Some(hello.run.clone());
             }
+            model.home = hello.home.map(|home| home.0);
         }
         match client.call_blocking(Call::SubscribeSessions, ANSWER) {
             CallResult::Sessions { sessions } => {
@@ -605,8 +732,12 @@ impl Worker {
                     if showing.attaching {
                         return;
                     }
+                    let revision = showing.replica.screen.history_revision;
                     match showing.replica.apply(&delta) {
-                        Ok(_) => Ok(()),
+                        Ok(changes) => {
+                            showing.keep_selection(revision, |first, last| changes.touches(first, last));
+                            Ok(())
+                        }
                         Err(_) => Err((showing.cols, showing.rows)),
                     }
                 };
@@ -678,8 +809,22 @@ impl Worker {
             showing.attaching = false;
             match result {
                 CallResult::Screen { screen } => {
-                    showing.replica = ScreenReplica { overscan: overscan(showing.rows), ..ScreenReplica::default() };
+                    let old = std::mem::replace(
+                        &mut showing.replica,
+                        ScreenReplica { overscan: overscan(showing.rows), ..ScreenReplica::default() },
+                    );
                     let _ = showing.replica.apply(&screen);
+                    // A full screen again — the return from the background,
+                    // a copy out of step — keeps a selection whose rows it
+                    // brought back as they were.
+                    let replica = &showing.replica;
+                    let touched =
+                        |first: u64, last: u64| (first..=last).any(|row| old.line_at(row) != replica.line_at(row));
+                    let differs = showing.selection.as_ref().is_some_and(|s| {
+                        let (first, last) = s.rows();
+                        touched(first, last)
+                    });
+                    showing.keep_selection(old.screen.history_revision, |_, _| differs);
                 }
                 other => {
                     tracing::warn!(session = session.0, ?other, "attach refused");

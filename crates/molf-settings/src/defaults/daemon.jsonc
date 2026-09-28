@@ -8,7 +8,8 @@
   // icon needs a tray host (KDE, waybar, quickshell; GNOME with AppIndicator).
   "tray": true,
   "terminal": {
-    // null: the login shell from the password database. New sessions only.
+    // null: the login shell from the password database; on macOS it starts as
+    // a login shell and reads your profile. New sessions only.
     "shell": null,
     // Lines kept per session, in the daemon's memory only; never on disk.
     "scrollback": 10000,

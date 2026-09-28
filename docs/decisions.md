@@ -108,6 +108,9 @@
 | [D154](#d154--что-спрашивает-агент-и-с-каких-пор--говорит-демон) | Что спрашивает агент и с каких пор — говорит демон | принято |
 | [D155](#d155--ios-по-обновлённому-макету-системный-вид-без-свайпа-настройки-в-одну-страницу) | iOS по обновлённому макету: системный вид, без свайпа, настройки в одну страницу | принято владельцем |
 | [D156](#d156--live-activity-на-локальных-обновлениях-yes--намерением-в-приложении) | Live Activity на локальных обновлениях, Yes — намерением в приложении | принято владельцем |
+| [D157](#d157--на-macos-оболочка--login-шимы-первыми-на-каждом-приглашении) | На macOS оболочка — login, шимы первыми на каждом приглашении | принято владельцем |
+| [D158](#d158--метки-запуска-агента-не-доходят-до-терминалов) | Метки запуска агента не доходят до терминалов | принято по поручению владельца |
+| [D159](#d159--нет-molf-hook--нет-хуков-app-собирает-cargo-xtask-app) | Нет `molf-hook` — нет хуков; `.app` собирает `cargo xtask app` | принято по поручению владельца |
 
 ## D79 — Раскладка — своя модель без GPUI
 
@@ -3015,3 +3018,131 @@ opens the terminal». Yes для любого ожидания — одобри�
 `ios/Widget/`, цель `molf-iosWidgets` в `project.yml`,
 `NSSupportsLiveActivities`, `molf://open`; гейт строк принимает ключи
 литералами (метаданные `AppIntent`); сценарий `ios-live activity`.
+
+## D157 — На macOS оболочка — login, шимы первыми на каждом приглашении
+
+2026-09-27 · Статус: принято владельцем
+
+**Решение.** На macOS оболочка, которую выбирает демон (`pw_shell`, когда
+`terminal.shell` не задан), запускается как login: `argv[0]` — `-zsh`
+(`Launch::login`). bash с интеграцией сам login не становится — его
+`bashrc` читает профили по `MOLF_BASH_LOGIN`. Интеграция zsh, bash и fish на
+каждом приглашении ставит каталог шимов первым в `PATH` (DM9, T13, S7).
+
+**Почему.** Владелец: `zi` в терминале molf — «command not found: zoxide».
+Демон на macOS поднимает launchd, и его `PATH` — только
+`/usr/bin:/bin:/usr/sbin:/sbin`; не-login zsh не читает `/etc/zprofile` и
+`~/.zprofile`, где `path_helper` и Homebrew, — в сессии не было
+`/opt/homebrew/bin`: ни zoxide, ни bat, ни fd, ни fzf, ни brew, ни `npx`
+для MCP-серверов Claude Code. На Linux профиль читает сессия рабочего стола,
+и не-login оболочка, как в GNOME Terminal, получает готовый `PATH`; на macOS
+такого шага нет, поэтому login-оболочку запускают Terminal.app, iTerm2 и
+Ghostty. Там же нашлось, что шим не первый: `.zshrc` владельца ставит
+`~/.local/bin`, где `claude`, впереди, и Claude Code шёл мимо шима, без
+хуков. Login усугубил бы это: `path_helper` переносит пришедшие каталоги за
+системные.
+
+**Альтернативы.** Login для любой оболочки, и для `terminal.shell`, как у
+Ghostty: живые сценарии задают `/bin/sh`, чтобы профили и `path_helper` не
+переписали `PATH` демона (mobile.md, `actions`), а login-`sh` прочёл бы
+`/etc/profile`. Homebrew в `~/.zshenv` у пользователя — чужие файлы, и в
+login-оболочках Ghostty `path_helper` поставил бы `/usr/bin` раньше
+Homebrew. Настоящий login у bash — он молча бросил бы `--rcfile` с
+интеграцией. Шим первым один раз, после rc-файлов, — не пережил бы `PATH`,
+переписанный позже (nvm, direnv); на каждом приглашении это инвариант без
+флага.
+
+**Что тянет за собой.** `Launch::login` и `argv[0]` с дефисом в
+`molf-session`; в `launch.rs` — выбор login, `MOLF_BASH_LOGIN`,
+`MOLF_SHIM_DIR`; `shell/bashrc`, `molf.zsh`, `molf.fish`; тест
+`a_login_launch_names_the_program_with_a_leading_dash`. Явная
+`terminal.shell` на macOS login не получает.
+
+## D158 — Метки запуска агента не доходят до терминалов
+
+2026-09-28 · Статус: принято по поручению владельца
+
+**Решение.** Каждый адаптер называет переменные, которыми его CLI помечает
+детей одного своего запуска (`Agent::run_markers`), и демон убирает их из
+окружения всего, что запускает в pty (`Launch::unset`). У Claude Code это
+`CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_SESSION_ID`,
+`CLAUDE_CODE_SESSION_ATTENDED`, `CLAUDE_CODE_MESSAGING_SOCKET`,
+`CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_PID`, `CLAUDE_EFFORT`; у Codex —
+ничего (DM9).
+
+**Почему.** Владелец с телефона: Claude Code в терминале molf пишет
+«Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker», и
+`--resume` таких разговоров не находит. molf утром запустили из Bash-инструмента Claude Code; окно и демон унаследовали окружение того запуска,
+а от демона — каждый терминал. Эти переменные говорят «ты ребёнок запуска
+59274c3a, pid 74876» — запуска, которого давно нет; демон живёт дольше и
+раздаёт их чужим. Внутри pty Claude Code ставит их своим детям сам, и это
+верно: убираем только то, что пришло от демона.
+
+**Альтернативы.** Оставить как есть: «чужое окружение не трогаем» (шапка
+`launch.rs`) — про интеграцию терминала, в котором molf запущен, а метка
+запуска агента называет процесс, а не терминал. Убрать все `CLAUDE_*` —
+задело бы настройки пользователя (`CLAUDE_CODE_USE_BEDROCK` и прочие из
+`launchctl setenv`); тест держит, что они проходят. Поднимать демон всегда
+через launchd с чистым окружением — не спасает от `open` из агента (он
+передаёт окружение звавшего, окно `su.molf.app` получило его целиком) и
+завязано на macOS. `CLAUDE_CODE_ENTRYPOINT` оставлен: Claude Code читает его
+как вход, его ставит хозяин (Desktop). `AI_AGENT` и `TRACEPARENT` —
+общие имена, не Claude Code. Похожая практика: терминал VS Code вычищает из
+окружения `ELECTRON_*` и `VSCODE_*` своего запуска.
+
+**На чём держится.** Список прочитан из бандла Claude Code 2.1.283: функция,
+что собирает окружение детей (`CLAUDECODE:"1"`,
+`CLAUDE_CODE_CHILD_SESSION:"1"`, …), и `process.env.CLAUDE_CODE_MESSAGING_SOCKET=`; «Transcript saving
+is off» — `nested_marker`, его ставит любой из `CLAUDECODE`,
+`CLAUDE_CODE_CHILD_SESSION`. Перепроверить по бинарнику новой версии:
+`rg -a -o '.{0,300}CLAUDE_CODE_CHILD_SESSION:"1".{0,300}'`.
+
+**Что тянет за собой.** `Launch::unset` и `env_remove` в `molf-session`
+(тест `an_unset_variable_of_the_daemon_does_not_reach_the_program`);
+`Agent::run_markers`, `claude::RUN_MARKERS`; в `launch.rs` — сбор списка;
+тест `the_agent_run_that_started_the_daemon_does_not_reach_its_terminals`
+(отдельный бинарник: он меняет окружение процесса). Новая версия Claude Code
+с новой меткой — дописать в список.
+
+## D159 — Нет `molf-hook` — нет хуков; `.app` собирает `cargo xtask app`
+
+2026-09-28 · Статус: принято по поручению владельца
+
+**Решение.** Шим отдаёт CLI хуки, только если `molf-hook` исполним
+(`[ -x hook ] || attach=0`). `install` проверяет бинарник до ссылки на него:
+нет — убирает шимы и возвращает ошибку, демон пишет «agent adapters not
+installed». `target/molf.app` собирает `cargo xtask app`: debug `molf` и
+`molf-hook`, `Info.plist` из `assets/macos/`, иконка из `assets/icon/`
+через `sips`/`iconutil`, подпись ad hoc; новый bundle собирается рядом и
+встаёт на место переименованием (S7, A11).
+
+**Почему.** Там же у владельца на каждое событие «UserPromptSubmit hook
+error … non-blocking status code». Bundle собирали руками; вечером
+2026-09-27 `Contents/MacOS/` пересобрали с одним `molf`. Ссылка
+`$RUNTIME/molf-hook` указывала в пустоту, каждый хук выходил с 127, а журнал
+демона утром писал «hooks attached»: ссылка на несуществующий файл
+создаётся без ошибки. Шапка `install` уже обещала ошибку, если ссылки на хук
+нет, — это обещание стало правдой. Проверка в шиме нужна отдельно: бинарник
+пропал, пока демон работал (демон поднят в 22:21, bundle пересобран в
+22:24).
+
+**Альтернативы.** Только проверка в шиме — журнал продолжал бы врать. Только
+проверка при установке — не ловит пропажу на ходу, а старые шимы оставались
+бы. `molf` сам как хук (argv[0] `molf-hook`) — хук запускается на каждый
+вызов инструмента, а `molf` — 116 МБ с GPUI; `molf-hook` отдельным и без
+зависимостей держит D90. Шаг плана «Пакет для macOS» (`nix build`, подпись)
+этим не закрыт: `xtask app` — то, что владелец уже делал руками, одной
+командой.
+
+**На чём держится.** `sips` не пишет icns прямо из этого PNG (Error 13), а
+`iconutil` из набора `icon_NxN[@2x].png` — пишет, и ровно такого размера,
+как иконка ручного bundle. `current_exe()` на macOS — путь запуска, так что
+демон из нового bundle ищет `molf-hook` в нём же. Работающий molf не падает
+от замены bundle: переименование не трогает открытые файлы.
+
+**Что тянет за собой.** `Shim::hook` и строка шаблона; `is_executable` в
+`install_with_path`; тесты
+`a_hook_that_is_gone_means_a_bare_launch_not_a_broken_one` и
+`no_hook_to_run_leaves_no_shim_to_run_it`, мир шимов теперь с настоящим
+хуком. `crates/xtask/src/app.rs`, `assets/macos/Info.plist`.
+Когда появится `nix build` на darwin, он берёт тот же `Info.plist`.

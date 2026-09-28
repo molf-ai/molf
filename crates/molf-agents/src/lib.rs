@@ -194,6 +194,12 @@ pub fn install_with_path(
 ) -> io::Result<()> {
     std::fs::create_dir_all(shim_dir)?;
     std::fs::create_dir_all(runtime_dir)?;
+    if !is_executable(hook_bin) {
+        for agent in Agent::ALL {
+            remove(agent, &shim_dir.join(agent.name()), runtime_dir)?;
+        }
+        return Err(io::Error::new(io::ErrorKind::NotFound, format!("no molf-hook to run at {}", hook_bin.display())));
+    }
     let hook = runtime_dir.join(HOOK_LINK);
     files::link_if_changed(&hook, &std::path::absolute(hook_bin)?)?;
 
@@ -243,6 +249,7 @@ fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path) -> io:
         let script = shim::script(&shim::Shim {
             name: agent.name(),
             inject: &injection.words,
+            hook: adapter::utf8(hook)?,
             needs_file: needs_file.as_deref().map(adapter::utf8).transpose()?,
             stand_aside: injection.stand_aside,
         });
@@ -289,6 +296,10 @@ pub fn uninstall(shim_dir: &Path, runtime_dir: &Path) -> io::Result<()> {
 fn remove(agent: Agent, shim_path: &Path, runtime_dir: &Path) -> io::Result<()> {
     files::remove_if_present(shim_path)?;
     agent.file(runtime_dir).map_or(Ok(()), |file| files::remove_if_present(&file))
+}
+
+fn is_executable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
 }
 
 /// The first executable of that name on `path` that is not our own shim — the

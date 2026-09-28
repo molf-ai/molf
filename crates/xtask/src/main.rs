@@ -1,6 +1,7 @@
 //! `cargo xtask live [filter] [-- test args]`: build `molf` and `molf-hook`,
 //! then run the `live` tests against that build (TS5).
 //! `cargo xtask mobile-live [scenario…]`: the phone's layer 3, in `mobile.rs`.
+//! `cargo xtask app`: `target/molf.app` with both binaries, in `app.rs`.
 //!
 //! Only building and running. Each test starts its own display, buses and
 //! application and removes them itself, so a failed or interrupted run leaves
@@ -8,6 +9,7 @@
 //! way without it: the fixture then builds the application itself. What this
 //! task adds is a test process without the person's display and buses.
 
+mod app;
 mod ios;
 mod mobile;
 
@@ -22,9 +24,10 @@ fn main() -> ExitCode {
         Some((task, rest)) if task == "live" => live(rest),
         Some((task, rest)) if task == "mobile-live" => mobile::run(rest),
         Some((task, rest)) if task == "ios-live" => ios::run(rest),
+        Some((task, rest)) if task == "app" => app::run(rest),
         _ => {
             eprintln!(
-                "usage: cargo xtask live [filter] [-- test args] | cargo xtask mobile-live [scenario…] | cargo xtask ios-live [scenario…]"
+                "usage: cargo xtask live [filter] [-- test args] | cargo xtask mobile-live [scenario…] | cargo xtask ios-live [scenario…] | cargo xtask app"
             );
             ExitCode::from(2)
         }

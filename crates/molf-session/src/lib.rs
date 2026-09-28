@@ -93,8 +93,10 @@ pub type Listener = Arc<dyn Fn(SessionId, Event) + Send + Sync>;
 pub struct Launch {
     pub program: String,
     pub args: Vec<String>,
+    pub login: bool,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    pub unset: Vec<String>,
     pub cols: u16,
     pub rows: u16,
     pub scrollback: usize,
@@ -112,8 +114,10 @@ impl Launch {
         Self {
             program: login_shell(),
             args: Vec::new(),
+            login: false,
             cwd: cwd.into(),
             env: Vec::new(),
+            unset: Vec::new(),
             cols: 80,
             rows: 24,
             scrollback: 10_000,
@@ -932,6 +936,11 @@ fn default_env(id: SessionId) -> Vec<(String, String)> {
     ]
 }
 
+fn login_name(program: &str) -> String {
+    let name = std::path::Path::new(program).file_name().and_then(|name| name.to_str()).unwrap_or(program);
+    format!("-{name}")
+}
+
 /// Start the program on the slave side of a pty, as the leader of a new
 /// session with the pty as its controlling terminal — what `login_tty` does,
 /// without doing it by hand after a raw `fork`.
@@ -945,6 +954,12 @@ fn default_env(id: SessionId) -> Vec<(String, String)> {
 /// instead of a child that exits 127.
 fn start(id: SessionId, launch: &Launch, slave: File) -> io::Result<libc::pid_t> {
     let mut command = Command::new(&launch.program);
+    if launch.login {
+        command.arg0(login_name(&launch.program));
+    }
+    for name in &launch.unset {
+        command.env_remove(name);
+    }
     command
         .args(&launch.args)
         .current_dir(&launch.cwd)

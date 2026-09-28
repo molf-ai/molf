@@ -36,6 +36,13 @@ impl Agent {
         Agent::ALL.into_iter().find(|agent| agent.name() == name)
     }
 
+    pub fn run_markers(self) -> &'static [&'static str] {
+        match self {
+            Agent::Claude => claude::RUN_MARKERS,
+            Agent::Codex => &[],
+        }
+    }
+
     /// The oldest release that has everything `prepare` relies on. Below it
     /// the shim is not installed at all: a CLI handed flags it does not know
     /// is a CLI that does not start.

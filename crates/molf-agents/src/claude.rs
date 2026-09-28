@@ -50,6 +50,17 @@ use crate::{
 /// Where exec form arrived (see above).
 pub(crate) const MINIMUM: Version = Version([2, 1, 139]);
 
+pub(crate) const RUN_MARKERS: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_PID",
+    "CLAUDE_EFFORT",
+];
+
 pub(crate) fn settings_file(runtime_dir: &Path) -> PathBuf {
     runtime_dir.join("claude-hooks.json")
 }

@@ -59,7 +59,7 @@ workspace не входят — у каждого свой. **Всё, что м�
 | `molf-keymap` | да (типы действий) | загрузчик слоёв, реестр команд, схема | без `edit.rs`; умолчания — только команды C10 ([settings.md](settings.md#клавиши)) |
 | `molf` (bin) | да | окно, терминальный вид, полоса вкладок, список сессий, палитра, темы, i18n, диктовка; роли `[DIR]`, `--daemon`, `--tray` (модуль `tray`: `ksni` на Linux, `NSStatusItem` через `objc2` на macOS), `--status`, `--stop`, `--pair`, `--devices` | **написан заново**; куски из архива — по таблицам «Из архива» глав |
 | `live` | нет | живые тесты (слой 3) | фикстура `App` со своим окружением на тест, словарь ролей |
-| `xtask` | нет | запуск живых тестов; `mobile-live` — слой 3 телефона | только сборка `molf` и `molf-hook` и `cargo test -p live` |
+| `xtask` | нет | запуск живых тестов; `mobile-live` — слой 3 телефона; `app` — `target/molf.app` | только сборка `molf` и `molf-hook` и `cargo test -p live` |
 
 «Целиком» значило: перенести, прогнать его тесты, затем вычистить то, что
 осталось без потребителя. Перенесённый код считался проверенным только после
@@ -170,8 +170,11 @@ Alt, пока не попросят (`option_as_alt`, D133). Трей — `NSSta
 ноутбуке владельца по ssh, macOS 26.6, M1): `cargo build` в `nix develop`,
 `cargo test --workspace --exclude live` зелёный, `cargo clippy`, `cargo
 fmt --check`, `cargo xtask live` — сценарии macOS (TS9). Пакет
-`nix build` на darwin не делался: `.app`, подпись и `Info.plist` —
-отдельный вопрос ([план](../plan/README.md#пакет-для-macos)).
+`nix build` на darwin не делался: подпись и `nix build` — отдельный вопрос
+([план](../plan/README.md#пакет-для-macos)). Для работы `.app` собирает
+`cargo xtask app` (D159): debug `molf` и `molf-hook`, `Info.plist` из
+`assets/macos/`, иконка, подпись ad hoc; проверено 2026-09-28 — `codesign
+--verify --strict` доволен, хук из нового bundle отвечает 0.
 
 ## Из архива
 

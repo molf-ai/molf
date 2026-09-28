@@ -2,6 +2,7 @@
 # boundaries of prompt, input and output (OSC 133 A/B/C/D). The prompt itself
 # is not touched: marks are printed from hooks, never spliced into PS1.
 builtin typeset -g _molf_ran=""
+builtin typeset -g _molf_shims="${MOLF_SHIM_DIR-}"
 
 _molf_urlencode() {
   builtin emulate -L zsh
@@ -19,6 +20,9 @@ _molf_urlencode() {
 
 _molf_precmd() {
   builtin local code=$?
+  if [[ -n "$_molf_shims" ]]; then
+    path=("$_molf_shims" "${(@)path:#${(b)_molf_shims}}")
+  fi
   if [[ -n "$_molf_ran" ]]; then
     builtin printf '\e]133;D;%s\e\\' "$code"
     _molf_ran=""
@@ -42,4 +46,4 @@ add-zsh-hook preexec _molf_preexec
 if (( $+functions[add-zle-hook-widget] )); then
   add-zle-hook-widget line-init _molf_line_init 2>/dev/null
 fi
-builtin unset MOLF_SHELL_DIR
+builtin unset MOLF_SHELL_DIR MOLF_SHIM_DIR

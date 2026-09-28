@@ -51,8 +51,18 @@
 MB3).
 
 **DM9. Оболочка** (архив DM11, T16–T17). `terminal.shell` из `daemon.json`,
-иначе `pw_shell`, затем `SHELL`, затем `/bin/sh`. Окружение — демона плюс
-`TERM`/`COLORTERM`/`TERM_PROGRAM`, маркеры интеграции и хуков. `Spawn`
+иначе `pw_shell`, затем `SHELL`, затем `/bin/sh`. На macOS оболочка, которую
+выбрал демон (без `terminal.shell`), — login: `argv[0]` с дефисом, `-zsh`,
+как в Terminal.app, iTerm2 и Ghostty (D157). Демону, поднятому launchd,
+достаётся `PATH` из `/usr/bin:/bin:/usr/sbin:/sbin`, а Homebrew и остальное
+добавляют профили — `/etc/zprofile` с `path_helper` и `~/.zprofile`.
+Программа из `terminal.shell` и программа клиента запускаются как есть; на
+Linux login нет, как в GNOME Terminal и kitty. Окружение — демона плюс
+`TERM`/`COLORTERM`/`TERM_PROGRAM`, маркеры интеграции и хуков, но без меток
+запуска агента, которые демон мог унаследовать от того, кто его поднял:
+у Claude Code это `CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION` и ещё шесть, и
+иначе каждый Claude Code в molf считал бы себя ребёнком давно ушедшего
+запуска и не сохранял бы разговор (D158). `Spawn`
 получает явный cwd и проверяет его; пропавший каталог — ошибка, не запуск в
 `$HOME`.
 

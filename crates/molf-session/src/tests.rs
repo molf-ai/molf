@@ -148,6 +148,29 @@ mod events {
         assert!(Session::spawn(SessionId(1), nowhere, silent).is_err(), "a folder that cannot be entered");
     }
 
+    #[test]
+    fn a_login_launch_names_the_program_with_a_leading_dash() {
+        let mut login = launch("printf 'name=%s.\\n' \"$0\"; exit 0");
+        login.login = true;
+        let mut probe = Probe::spawn(login);
+        assert_eq!(probe.wait_exit(), Exit::Code(0));
+        assert!(probe.screen().contains("name=-sh."), "{}", probe.screen());
+
+        let mut plain = Probe::start("printf 'name=%s.\\n' \"$0\"; exit 0");
+        assert_eq!(plain.wait_exit(), Exit::Code(0));
+        assert!(plain.screen().contains("name=/bin/sh."), "{}", plain.screen());
+    }
+
+    #[test]
+    fn an_unset_variable_of_the_daemon_does_not_reach_the_program() {
+        let script = "printf 'home=%s path=%s.\\n' \"${HOME-gone}\" \"${PATH:+kept}\"; exit 0";
+        let mut unset = launch(script);
+        unset.unset = vec!["HOME".to_string()];
+        let mut probe = Probe::spawn(unset);
+        assert_eq!(probe.wait_exit(), Exit::Code(0));
+        assert!(probe.screen().contains("home=gone path=kept."), "{}", probe.screen());
+    }
+
     /// The daemon ignores SIGPIPE, as every Rust program does; a program
     /// started from it must not inherit that, or `yes | head -1` prints
     /// "Broken pipe" and loops where a terminal's `yes` would just die.

@@ -19,6 +19,7 @@ struct World {
     runtime: PathBuf,
     real: PathBuf,
     report: PathBuf,
+    hook: PathBuf,
 }
 
 /// A directory layout with spaces and a quote in it, because that is where
@@ -33,11 +34,13 @@ fn world() -> World {
         runtime: root.path().join("runtime"),
         real: base.join("real bin"),
         report: base.join("report"),
+        hook: base.join("molf bin").join("molf-hook"),
         _root: root,
     };
-    for dir in [&world.shims, &world.runtime, &world.real, &world.report] {
+    for dir in [&world.shims, &world.runtime, &world.real, &world.report, world.hook.parent().unwrap()] {
         fs::create_dir_all(dir).unwrap();
     }
+    executable(&world.hook, "#!/bin/sh\nexit 0\n");
     world
 }
 
@@ -71,7 +74,7 @@ impl World {
     /// Installs and waits until every version is known and every unsuitable
     /// shim is gone again.
     fn install(&self) -> Vec<Report> {
-        install_and_wait(&self.shims, &self.runtime, Path::new("/opt/molf/bin/molf-hook"), &self.real)
+        install_and_wait(&self.shims, &self.runtime, &self.hook, &self.real)
     }
 
     fn path(&self, dirs: &[&Path]) -> OsString {
@@ -268,6 +271,29 @@ fn a_missing_settings_file_means_a_bare_launch_not_a_broken_one() {
 }
 
 #[test]
+fn a_hook_that_is_gone_means_a_bare_launch_not_a_broken_one() {
+    let world = world();
+    stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
+    world.install();
+    fs::remove_file(&world.hook).unwrap();
+    world.run("claude", &world.path(&[&world.shims, &world.real]), true, &["-p"]);
+    assert_eq!(world.reported("claude")[1..], ["run=unset", "[-p]"]);
+}
+
+#[test]
+fn no_hook_to_run_leaves_no_shim_to_run_it() {
+    let world = world();
+    stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
+    world.install();
+    assert!(world.shims.join("claude").exists());
+    fs::remove_file(&world.hook).unwrap();
+    let installed = install_with_path(&world.shims, &world.runtime, &world.hook, world.real.clone().into(), |_| {});
+    assert_eq!(installed.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(fs::read_dir(&world.shims).unwrap().count(), 0);
+    assert!(!world.runtime.join("claude-hooks.json").exists());
+}
+
+#[test]
 fn somebody_elses_path_walking_wrapper_does_not_make_a_loop() {
     let world = world();
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
@@ -299,7 +325,7 @@ fn a_molf_started_inside_a_molf_terminal_still_finds_the_cli() {
     world.install();
     let base = world.real.parent().unwrap();
     let (outer, outer_runtime) = (base.join("outer shims"), base.join("outer runtime"));
-    install_and_wait(&outer, &outer_runtime, Path::new("/opt/molf/bin/molf-hook"), &world.real);
+    install_and_wait(&outer, &outer_runtime, &world.hook, &world.real);
     let out = world.run("claude", &world.path(&[&world.shims, &outer, &world.real]), true, &["-p"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let report = world.reported("claude");
@@ -367,13 +393,9 @@ fn a_cli_that_hangs_on_its_version_holds_nothing_up() {
     let world = world();
     executable(&world.real.join("claude"), "#!/bin/sh\n[ \"$1\" = --version ] && exec sleep 600\nexit 0\n");
     let (sender, reports) = std::sync::mpsc::channel();
-    install_with_path(
-        &world.shims,
-        &world.runtime,
-        Path::new("/opt/molf/bin/molf-hook"),
-        world.real.clone().into(),
-        move |reports| sender.send(reports).unwrap(),
-    )
+    install_with_path(&world.shims, &world.runtime, &world.hook, world.real.clone().into(), move |reports| {
+        sender.send(reports).unwrap()
+    })
     .unwrap();
     // Returned before anything was known, with every shim already in place.
     assert!(reports.try_recv().is_err());
@@ -399,13 +421,9 @@ fn a_late_check_of_an_earlier_install_leaves_the_later_ones_shim() {
         &format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ : > '{}'; exec sleep 600; }}\nexit 0\n", asked.display()),
     );
     let (sender, first) = std::sync::mpsc::channel();
-    install_with_path(
-        &world.shims,
-        &world.runtime,
-        Path::new("/opt/molf/bin/molf-hook"),
-        world.real.clone().into(),
-        move |reports| sender.send(reports).unwrap(),
-    )
+    install_with_path(&world.shims, &world.runtime, &world.hook, world.real.clone().into(), move |reports| {
+        sender.send(reports).unwrap()
+    })
     .unwrap();
     // The first check is waiting on the old CLI before the new one arrives.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -429,7 +447,7 @@ fn a_runtime_dir_that_needs_quoting_keeps_codex_out_and_claude_in() {
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
     stand_in(&world.real, "codex", "codex-cli 0.155.0");
     let hard = world.shims.parent().unwrap().join("run time");
-    let reports = install_and_wait(&world.shims, &hard, Path::new("/opt/molf/bin/molf-hook"), &world.real);
+    let reports = install_and_wait(&world.shims, &hard, &world.hook, &world.real);
 
     // One adapter failing is that adapter's business only.
     assert!(
@@ -484,7 +502,7 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     let link = world.runtime.join("molf-hook");
     let before: Vec<_> = files.iter().chain([&link]).map(identity).collect();
     assert_eq!(fs::metadata(&files[0]).unwrap().permissions().mode() & 0o777, 0o755);
-    assert_eq!(fs::read_link(&link).unwrap(), Path::new("/opt/molf/bin/molf-hook"));
+    assert_eq!(fs::read_link(&link).unwrap(), world.hook);
 
     world.install();
     let after: Vec<_> = files.iter().chain([&link]).map(identity).collect();
@@ -493,8 +511,11 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     // A new location of the hook binary moves the link and nothing else: the
     // hook definitions name the link, so their text — and Codex's trust in
     // it — stays as it was.
-    install_and_wait(&world.shims, &world.runtime, Path::new("/nix/store/new/bin/molf-hook"), &world.real);
-    assert_eq!(fs::read_link(&link).unwrap(), Path::new("/nix/store/new/bin/molf-hook"));
+    let moved = world.real.parent().unwrap().join("new bin").join("molf-hook");
+    fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    executable(&moved, "#!/bin/sh\nexit 0\n");
+    install_and_wait(&world.shims, &world.runtime, &moved, &world.real);
+    assert_eq!(fs::read_link(&link).unwrap(), moved);
     assert_eq!(files.iter().map(identity).collect::<Vec<_>>(), before[..3]);
 
     uninstall(&world.shims, &world.runtime).unwrap();

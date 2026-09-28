@@ -1,13 +1,33 @@
 # molf shell integration for bash — loaded through `--rcfile`.
 #
 # Nothing of yours is edited: this reads the files an interactive bash would
-# have read on its own, once, and then hooks the prompt. The shell is not a
-# login shell (`-i` without `-l`), as in GNOME Terminal and kitty, so the
-# profile files are not read.
-[ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
-[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+# have read on its own, once, and then hooks the prompt. A login bash ignores
+# `--rcfile`, so MOLF_BASH_LOGIN plays the login here.
+if [ -n "${MOLF_BASH_LOGIN-}" ]; then
+  unset MOLF_BASH_LOGIN
+  [ -r /etc/profile ] && . /etc/profile
+  for _molf_f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+    if [ -r "$_molf_f" ]; then . "$_molf_f"; break; fi
+  done
+  unset _molf_f
+else
+  [ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
+  [ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+fi
 
 _molf_ran=""
+_molf_shims="${MOLF_SHIM_DIR-}"
+
+_molf_shims_first() {
+  [ -n "$_molf_shims" ] || return 0
+  local rest=":$PATH:"
+  while [[ "$rest" == *":$_molf_shims:"* ]]; do
+    rest="${rest//":$_molf_shims:"/:}"
+  done
+  rest="${rest#:}"
+  rest="${rest%:}"
+  PATH="$_molf_shims${rest:+:$rest}"
+}
 
 _molf_urlencode() {
   local LC_ALL=C s="$1" out="" i c
@@ -23,6 +43,7 @@ _molf_urlencode() {
 
 _molf_prompt() {
   local code=$?
+  _molf_shims_first
   if [ -n "$_molf_ran" ]; then
     printf '\e]133;D;%s\e\\' "$code"
     _molf_ran=""
@@ -43,4 +64,4 @@ if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
 else
   PROMPT_COMMAND="_molf_prompt${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
 fi
-unset MOLF_SHELL_DIR
+unset MOLF_SHELL_DIR MOLF_SHIM_DIR

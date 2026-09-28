@@ -9,6 +9,36 @@
 
 ## Записи
 
+- **2026-09-28** — Claude Code в терминалах molf (владелец видел с
+  телефона): «Transcript saving is off» и на каждое событие «hook error …
+  non-blocking status code». Две причины. molf подняли из Bash-инструмента
+  Claude Code, и демон раздавал терминалам `CLAUDE_CODE_CHILD_SESSION` того
+  запуска — теперь метки запуска агента из окружения демона убираются
+  (D158). Bundle пересобрали руками без `molf-hook`, ссылка на хук вела в
+  пустоту — теперь шим без исполнимого хука идёт без хуков, `install` без
+  него шимов не ставит, а `target/molf.app` собирает `cargo xtask app`
+  (D159). Проверено: `cargo test -p molf-agents -p molf-session -p
+  molf-hook -p molf-daemon` и `--workspace --exclude live`, clippy, fmt.
+  Заодно давний флейк `events_are_delivered_in_the_order_the_hooks_ran`:
+  200 соединений разом переполняли очередь сокета на macOS (128) и
+  получали отказ — помощник теста повторяет отказанное соединение, 12
+  прогонов из 12;
+  новый тест демона без исправления падает с `child=1 code=1`; `cargo
+  xtask app` собрал bundle, `codesign --verify --strict` чист, хук старого
+  демона снова выходит с 0. `cargo xtask live` не зелёный: `two_at_once`,
+  `smoke`, `restore` прошли, `tray` и `agent` упали — экран был заблокирован
+  (`CGSSessionScreenIsLocked`), нет ни строки меню, ни фокуса; `agent` при
+  этом дошёл через шим и `molf-hook` до «работает» и «ждёт». Повтор у
+  экрана — в плане.
+- **2026-09-27** — Оболочка на macOS — login (D157): в терминале molf не
+  было Homebrew в `PATH` (`zi` — «command not found: zoxide»), потому что
+  демон от launchd запускал zsh без профилей. Теперь `-zsh`, bash читает
+  профили через `MOLF_BASH_LOGIN`, а интеграция на каждом приглашении
+  ставит шимы первыми — до этого `~/.local/bin` из `.zshrc` уводил
+  `claude` мимо шима. Проверено: `cargo test -p molf-session -p
+  molf-daemon`, clippy; zsh с настоящими файлами владельца и bash 3.2 —
+  вручную в pty (login, zoxide из Homebrew, `claude` — шим, повторы
+  убраны); fish на машине нет, `cargo xtask live` не запускался.
 - **2026-09-27** — Live Activity и Dynamic Island по макету (D156):
   одна активность, пока агент работает или нужен; фокус — ждущий раньше
   закончившего; вопрос «Run `cargo test`?» с Yes и Open на экране

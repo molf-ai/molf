@@ -21,6 +21,7 @@ pub(crate) struct Shim<'a> {
     pub(crate) name: &'a str,
     /// Words put in front of the user's own arguments when hooks are attached.
     pub(crate) inject: &'a [String],
+    pub(crate) hook: &'a str,
     /// A file the injected words point at. If it is gone — a wiped runtime
     /// directory — the CLI would fail on it, so the shim runs it bare instead.
     pub(crate) needs_file: Option<&'a str>,
@@ -32,6 +33,7 @@ pub(crate) struct Shim<'a> {
 
 pub(crate) fn script(shim: &Shim) -> String {
     let name = sh(shim.name);
+    let hook = sh(shim.hook);
     let inject = shim.inject.iter().map(|word| sh(word)).collect::<Vec<_>>().join(" ");
     let needs_file = match shim.needs_file {
         Some(path) => format!("[ -r {} ] || attach=0\n", sh(path)),
@@ -44,7 +46,16 @@ pub(crate) fn script(shim: &Shim) -> String {
         // Everything after `--` is the user's text, not flags.
         format!("for arg do\n  case $arg in\n    --) break ;;\n    {patterns}) attach=0 ;;\n  esac\ndone\n")
     };
-    fill(TEMPLATE, &[("NAME", &name), ("NEEDS_FILE", &needs_file), ("STAND_ASIDE", &stand_aside), ("INJECT", &inject)])
+    fill(
+        TEMPLATE,
+        &[
+            ("NAME", &name),
+            ("HOOK", &hook),
+            ("NEEDS_FILE", &needs_file),
+            ("STAND_ASIDE", &stand_aside),
+            ("INJECT", &inject),
+        ],
+    )
 }
 
 /// One pass over the template, so a path that happens to spell a placeholder
@@ -146,6 +157,7 @@ attach=1
 [ -n "${MOLF_SOCKET-}" ] && [ -n "${MOLF_SESSION-}" ] && [ -n "${MOLF_INCARNATION-}" ] || attach=0
 here="${MOLF_SOCKET-} ${MOLF_SESSION-} ${MOLF_INCARNATION-}"
 [ "${MOLF_AGENT_OF-}" != "$here" ] || attach=0
+[ -x @{HOOK} ] || attach=0
 @{NEEDS_FILE}@{STAND_ASIDE}
 if [ "$attach" = 1 ]; then
   stamp=${EPOCHSECONDS-}
@@ -167,11 +179,13 @@ mod tests {
         let text = script(&Shim {
             name: "claude",
             inject: &inject,
+            hook: "/run/my dir/molf-hook",
             needs_file: Some("/run/my dir/it's.json"),
             stand_aside: &["--settings"],
         });
         assert!(text.contains("exec \"$real\" --settings '/run/my dir/it'\\''s.json' \"$@\""), "{text}");
         assert!(text.contains("[ -r '/run/my dir/it'\\''s.json' ] || attach=0"), "{text}");
+        assert!(text.contains("[ -x '/run/my dir/molf-hook' ] || attach=0"), "{text}");
         assert!(text.contains("--settings|--settings=*) attach=0 ;;"), "{text}");
         assert!(!text.contains("@{"), "a placeholder was left in:\n{text}");
     }

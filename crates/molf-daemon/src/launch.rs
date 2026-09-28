@@ -6,7 +6,8 @@
 //! crate, compiled into the binary and written into the runtime directory when
 //! the daemon starts. Foreign integration already in the environment (kitty,
 //! VS Code) is left alone: what we fix is how we read other people's input,
-//! not other people's environment.
+//! not other people's environment. An agent run's markers are not
+//! integration: they name a process the daemon outlives (D158).
 
 use std::{
     os::unix::fs::PermissionsExt,
@@ -57,6 +58,7 @@ impl Launcher {
     ) -> Launch {
         let mut launch = Launch::shell(cwd);
         let is_shell = program.is_none();
+        launch.login = cfg!(target_os = "macos") && is_shell && config.shell.is_none();
         launch.program = program.or_else(|| config.shell.clone()).unwrap_or_else(molf_session::login_shell);
         launch.args = args;
         launch.cols = cols;
@@ -80,12 +82,18 @@ impl Launcher {
             self.integrate(&mut launch, &mut env);
         }
         launch.env = env;
+        launch.unset = molf_agents::Agent::ALL
+            .into_iter()
+            .flat_map(|agent| agent.run_markers())
+            .map(|name| name.to_string())
+            .collect();
         launch
     }
 
     fn integrate(&self, launch: &mut Launch, env: &mut Vec<(String, String)>) {
         let shell = Path::new(&launch.program).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
         let dir = self.shell_dir.to_string_lossy().into_owned();
+        let shims = self.shim_dir.to_string_lossy().into_owned();
         match shell.as_str() {
             "zsh" => {
                 if let Ok(original) = std::env::var("ZDOTDIR") {
@@ -93,10 +101,15 @@ impl Launcher {
                 }
                 env.push(("ZDOTDIR".into(), format!("{dir}/zsh")));
                 env.push(("MOLF_SHELL_DIR".into(), dir));
+                env.push(("MOLF_SHIM_DIR".into(), shims));
             }
             "bash" => {
                 launch.args = vec!["--rcfile".into(), format!("{dir}/bashrc"), "-i".into()];
+                if std::mem::take(&mut launch.login) {
+                    env.push(("MOLF_BASH_LOGIN".into(), "1".into()));
+                }
                 env.push(("MOLF_SHELL_DIR".into(), dir));
+                env.push(("MOLF_SHIM_DIR".into(), shims));
             }
             "fish" => {
                 let original = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
@@ -107,6 +120,7 @@ impl Launcher {
                 env.push(("MOLF_ORIG_XDG_DATA_DIRS".into(), original));
                 env.push(("XDG_DATA_DIRS".into(), format!("{dir}/fish-data:{rest}")));
                 env.push(("MOLF_SHELL_DIR".into(), dir));
+                env.push(("MOLF_SHIM_DIR".into(), shims));
             }
             // Any other shell runs clean; its folder comes from polling.
             _ => {}

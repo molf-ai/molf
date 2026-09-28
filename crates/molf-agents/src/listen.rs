@@ -371,6 +371,18 @@ mod tests {
         handle: ListenerHandle,
     }
 
+    fn connect_past_a_full_backlog(socket: &Path) -> UnixStream {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            match UnixStream::connect(socket) {
+                Err(error) if error.kind() == io::ErrorKind::ConnectionRefused && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                connected => return connected.unwrap(),
+            }
+        }
+    }
+
     fn bench(deadline: Duration) -> Bench {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("hooks.sock");
@@ -385,7 +397,7 @@ mod tests {
         /// would not do: a test next door that forks copies it into a child,
         /// and end of file then waits for that child's `exec`.
         fn send(&self, message: &str) {
-            let mut stream = UnixStream::connect(&self.socket).unwrap();
+            let mut stream = connect_past_a_full_backlog(&self.socket);
             stream.write_all(message.as_bytes()).unwrap();
             stream.shutdown(std::net::Shutdown::Write).unwrap();
         }

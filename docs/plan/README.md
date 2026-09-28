@@ -16,7 +16,7 @@
 
 | что | где | состояние |
 |---|---|---|
-| Пакет для macOS — `.app`, `Info.plist`, подпись, `nix build` на darwin | [ниже](#пакет-для-macos) | не начат; голый бинарник работает, но без bundle нет системных уведомлений |
+| Пакет для macOS — `.app`, `Info.plist`, подпись, `nix build` на darwin | [ниже](#пакет-для-macos) | `.app` для работы собирает `cargo xtask app` (D159); подписи и `nix build` нет |
 | Релизная сборка Android — strip, релизное ядро, одна ABI, R8 | [ниже](#релизная-сборка-android) | отложено владельцем 2026-09-26 |
 | Что ещё взять у Termux для ввода на телефоне | [ниже](#ввод-на-телефоне-что-ещё-взять-у-termux) | допущение, решать с владельцем |
 | Доступ к демону из любой сети без VPN | [ниже](#на-будущее-iroh) | на будущее, не начат |
@@ -28,8 +28,9 @@
 
 ## Пакет для macOS
 
-Сейчас molf на macOS — голый бинарник из `cargo build`: окно, демон,
-трей и командная строка работают ([architecture.md](../spec/architecture.md)
+Сейчас molf на macOS — голый бинарник из `cargo build` или
+`target/molf.app` из `cargo xtask app` (D159, debug-сборка, подпись ad hoc):
+окно, демон, трей и командная строка работают ([architecture.md](../spec/architecture.md)
 A11, [testing.md](../spec/testing.md) TS9). Чего нет: `.app` с
 `Info.plist` — без bundle `UNUserNotificationCenter` падает, и GPUI
 отключает системные уведомления («system notifications disabled: not
@@ -112,6 +113,10 @@ QUIC, пробой NAT и релей, который видит только з�
 
 - Приёмка [sessions.md](../spec/sessions.md) 7–9 на настоящих `claude` и
   `codex`: запуск тратит квоту, без разрешения не делался.
+- D158, D159 у экрана: `cargo xtask live` целиком — 2026-09-28 экран был
+  заблокирован, и `macos::tray` и `macos::agent` не дождались строки меню и
+  фокуса окна; и настоящий `claude` в терминале molf, поднятого из агента, —
+  без «Transcript saving is off» и без «hook error».
 - Голос включаемый (V8, D142): в `~/.config/molf/daemon.json` владельца
   рядом с ключом нужно `"voice": { "enabled": true, … }`, иначе `ctrl-q`
   молчит и микрофона на телефоне нет. Потом — приёмка

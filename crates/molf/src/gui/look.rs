@@ -20,6 +20,8 @@ pub struct TerminalLook {
     pub font_family: SharedString,
     pub font_size: f32,
     pub confirm_multiline_paste: bool,
+    /// A finished selection goes to the clipboard as `Copy` would put it.
+    pub copy_on_select: bool,
     pub primary_selection: bool,
     pub visual_bell: bool,
     /// The shape when the program asks for none (T13).
@@ -70,6 +72,7 @@ pub fn terminal_look(settings: &Settings, cx: &App) -> TerminalLook {
         font_family: SharedString::from(settings.font_family.clone()),
         font_size: settings.font_size.get(),
         confirm_multiline_paste: settings.confirm_multiline_paste,
+        copy_on_select: settings.copy_on_select,
         primary_selection: settings.primary_selection,
         visual_bell: settings.bell == Bell::Visual,
         cursor: match settings.cursor {

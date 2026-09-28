@@ -477,6 +477,18 @@ impl Render for SettingsView {
     }
 }
 
+/// The window's own close button, for the tests.
+#[cfg(test)]
+pub fn close_for_tests(window: &mut Window, cx: &mut App) {
+    close(window, cx);
+}
+
+/// The keys of a command without arguments, as the Keyboard page shows them.
+#[cfg(test)]
+pub fn keys_for_tests(loaded: &molf_keymap::Loaded, command: &str) -> Vec<String> {
+    keyboard::keys_for(loaded, command, None)
+}
+
 /// The terminal's face, for what is a name in a file, a key or a path.
 fn mono(cx: &App) -> SharedString {
     shell::shell(cx).read(cx).settings().terminal.font_family.clone().into()

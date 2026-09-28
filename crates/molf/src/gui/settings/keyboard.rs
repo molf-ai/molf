@@ -320,13 +320,16 @@ impl SettingsView {
             };
             let reset = changed.then(|| {
                 let row = row.clone();
-                Button::new(("reset-keys", index))
-                    .icon(Icon::new(Glyph::RotateCcw).size_3())
-                    .ghost()
-                    .xsmall()
-                    .tooltip(t!("settings-keys-reset"))
-                    .accessibility_label(t!("settings-keys-reset"))
-                    .on_click(move |_, _, cx| SettingsView::reset_row(row.clone(), cx))
+                let selector = format!("keys-reset-{index}");
+                div().debug_selector(move || selector.clone()).child(
+                    Button::new(("reset-keys", index))
+                        .icon(Icon::new(Glyph::RotateCcw).size_3())
+                        .ghost()
+                        .xsmall()
+                        .tooltip(t!("settings-keys-reset"))
+                        .accessibility_label(t!("settings-keys-reset"))
+                        .on_click(move |_, _, cx| SettingsView::reset_row(row.clone(), cx)),
+                )
             });
             let edit = Button::new(("change-keys", index))
                 .icon(Icon::new(Glyph::Pencil).size_3())
@@ -355,7 +358,13 @@ impl SettingsView {
                     .child(div().flex_1().min_w_0().child(row.label.clone()))
                     .child(div().w(px(190.)).child(keys_cell))
                     .child(div().w(px(130.)).text_xs().text_color(colors.description).child(works))
-                    .child(h_flex().w(px(56.)).justify_end().children(reset).child(edit)),
+                    .child(
+                        h_flex()
+                            .w(px(56.))
+                            .justify_end()
+                            .children(reset)
+                            .child(div().debug_selector(move || format!("keys-change-{index}")).child(edit)),
+                    ),
             );
             if let Some(recording) = self.keyboard.recording.as_ref().filter(|_| is_recording) {
                 let message = match (&recording.refused, &recording.taken_from, &recording.keys) {
@@ -385,6 +394,7 @@ impl SettingsView {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .text_color(if conflict { colors.warning } else { colors.description })
                                     .child(SharedString::from(message)),
                             )
@@ -396,11 +406,13 @@ impl SettingsView {
                             )
                             .when(conflict, |this| {
                                 this.child(
-                                    Button::new("keys-save-anyway")
-                                        .label(t!("settings-keys-save-anyway"))
-                                        .primary()
-                                        .small()
-                                        .on_click(cx.listener(|view, _, _, cx| view.save_recording(cx))),
+                                    div().debug_selector(|| "keys-save-anyway".into()).child(
+                                        Button::new("keys-save-anyway")
+                                            .label(t!("settings-keys-save-anyway"))
+                                            .primary()
+                                            .small()
+                                            .on_click(cx.listener(|view, _, _, cx| view.save_recording(cx))),
+                                    ),
                                 )
                             }),
                     );

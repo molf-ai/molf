@@ -278,7 +278,7 @@ impl WindowView {
             .items_center()
             .gap(px(10.))
             .pl(px(pad))
-            .pr(px(4. + if left == 0.0 { INSET } else { 0.0 }))
+            .pr(px(4. + if docked(w.root()).is_some_and(|(_, list)| list != 0) { 0.0 } else { INSET }))
             .children(list_hidden.then(|| {
                 icon_button("show-sidebar", "molf/sidebar.svg", c, cx)
                     .tooltip(|window, cx| {

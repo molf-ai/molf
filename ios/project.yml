@@ -3,18 +3,21 @@ options:
   bundleIdPrefix: su.molf
   createIntermediateGroups: true
   developmentLanguage: en
+  xcodeVersion: "27.0"
   deploymentTarget:
     iOS: "26.0"
 settings:
   base:
     SWIFT_VERSION: "5.10"
     CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: PGCS4KCRJA
     LIBRARY_SEARCH_PATHS: "$(SRCROOT)/build/$(PLATFORM_NAME)"
     OTHER_LDFLAGS: "-lmolf_mobile"
     SWIFT_INCLUDE_PATHS: "$(SRCROOT)/build/headers"
     STRING_CATALOG_GENERATE_SYMBOLS: YES
     ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS: YES
     MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
     LOCALIZED_STRING_SWIFTUI_SUPPORT: NO
     SWIFT_EMIT_LOC_STRINGS: NO
 aggregateTargets:
@@ -54,6 +57,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios
+        PRODUCT_NAME: molf
+        PRODUCT_MODULE_NAME: molf_ios
+        TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MOLF_APP"
     info:
@@ -61,6 +67,7 @@ targets:
       properties:
         CFBundleDisplayName: molf
         CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSSupportsLiveActivities: true
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: molf connects to your own computer on the local network.
@@ -103,12 +110,14 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios.widgets
+        TARGETED_DEVICE_FAMILY: "1"
         OTHER_LDFLAGS: ""
     info:
       path: Widget/Info.plist
       properties:
         CFBundleDisplayName: molf
         CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
   molf-iosUITests:

@@ -227,7 +227,9 @@ pty на его размер, остальные показы получают �
   открывшему — `PairingClosed` `paired`, подписчикам — `DevicePaired`.
   Неверный — `PairingClosed` `failed`, ответ `refused` `pairing_closed` и
   соединение закрыто; окно спаривания закрыто, у гостя одна попытка.
-- `ListDevices` → `Devices`; `RevokeDevice { fingerprint }` удаляет
+- `ListDevices` → `Devices`: отпечаток, имя, даты и `connected` — на
+  связи ли телефон в эту минуту (для «Connected now» в окне настроек;
+  `tests/remote.rs`). `RevokeDevice { fingerprint }` удаляет
   запись и рвёт живые соединения этого сертификата; неизвестный —
   `refused` `no_such_device`.
 - Окно: телефоны живут на странице Remote access окна настроек

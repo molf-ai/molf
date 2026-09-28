@@ -200,6 +200,54 @@ pair-no-address = None of the interfaces on this page has an address right now.
 devices-none = No phone is paired with this computer.
 device-dates-seen = paired { $paired }, last seen { $seen }
 device-dates-never-seen = paired { $paired }, not seen since pairing
+device-paired-ago = { $unit ->
+    [now] Paired just now
+    [minute] { $count ->
+        [one] Paired a minute ago
+       *[other] Paired { $count } minutes ago
+    }
+    [hour] { $count ->
+        [one] Paired an hour ago
+       *[other] Paired { $count } hours ago
+    }
+    [day] { $count ->
+        [one] Paired yesterday
+       *[other] Paired { $count } days ago
+    }
+    [month] { $count ->
+        [one] Paired a month ago
+       *[other] Paired { $count } months ago
+    }
+   *[year] { $count ->
+        [one] Paired a year ago
+       *[other] Paired { $count } years ago
+    }
+}
+device-seen-ago = { $unit ->
+    [now] Last seen just now
+    [minute] { $count ->
+        [one] Last seen a minute ago
+       *[other] Last seen { $count } minutes ago
+    }
+    [hour] { $count ->
+        [one] Last seen an hour ago
+       *[other] Last seen { $count } hours ago
+    }
+    [day] { $count ->
+        [one] Last seen yesterday
+       *[other] Last seen { $count } days ago
+    }
+    [month] { $count ->
+        [one] Last seen a month ago
+       *[other] Last seen { $count } months ago
+    }
+   *[year] { $count ->
+        [one] Last seen a year ago
+       *[other] Last seen { $count } years ago
+    }
+}
+device-connected = Connected now
+device-never-seen = Not seen since pairing
 devices-revoke = Revoke
 
 sessions-title = Sessions
@@ -317,8 +365,6 @@ keymap-keystroke-no-key = “{ $written }” has no key after its modifiers.
 keymap-keystroke-not-a-key = “{ $written }”: “{ $key }” is not a key.
 keymap-bound-twice = “{ $keystrokes }” is bound twice in the same context: “{ $winner }” wins over “{ $loser }”.
 keymap-refused = This binding was not accepted: { $detail }
-appearance-menu = Appearance
-appearance-mode = Mode
 
 ## The settings window (C13)
 

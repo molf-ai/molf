@@ -25,8 +25,8 @@ use molf_platform::{
     persist::{self, Loaded, Writer},
 };
 use molf_proto::{
-    CallError, CallResult, DaemonProblem, DaemonSettingsState, ErrorCode, InstalledAgent, Lifecycle, RefusedReason,
-    RemoteStatus, SessionId, SessionInfo, SessionMeta, Spawn, Update, WirePath,
+    CallError, CallResult, DaemonProblem, DaemonSettingsState, DeviceInfo, ErrorCode, InstalledAgent, Lifecycle,
+    RefusedReason, RemoteStatus, SessionId, SessionInfo, SessionMeta, Spawn, Update, WirePath,
 };
 use molf_session::{Event, Session};
 
@@ -230,6 +230,17 @@ impl Hub {
     pub fn remote_status(&self) -> RemoteStatus {
         let connected = self.registry.lock().unwrap().devices_connected();
         self.remote.status(connected)
+    }
+
+    /// The paired phones, each marked with whether it is connected now.
+    pub fn devices(&self) -> Vec<DeviceInfo> {
+        let registry = self.registry.lock().unwrap();
+        let mut devices = self.remote.devices();
+        for device in &mut devices {
+            device.connected = molf_tls::Fingerprint::parse(&device.fingerprint)
+                .is_some_and(|fingerprint| registry.device_connected(fingerprint));
+        }
+        devices
     }
 
     /// Runs `job` on the clock's thread after `delay`.

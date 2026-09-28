@@ -176,22 +176,30 @@ impl SettingsView {
                 t!("settings-listen-bound")
             };
             let rest: Vec<String> = entries.iter().filter(|other| *other != entry).cloned().collect();
+            // A wired interface easily has an IPv4 and several IPv6
+            // addresses: they wrap under each other rather than push the
+            // state and the button out of the card.
             h_flex()
-                .h(px(48.))
+                .min_h(px(48.))
+                .py(px(8.))
                 .pl_4()
                 .pr_2()
                 .gap_3()
                 .items_center()
-                .child(div().w(px(150.)).font_family(font.clone()).text_sm().child(entry.clone()))
+                .child(div().flex_none().w(px(150.)).font_family(font.clone()).text_sm().child(entry.clone()))
                 .child(
-                    div()
+                    h_flex()
                         .flex_1()
+                        .min_w_0()
+                        .flex_wrap()
+                        .gap_x_3()
+                        .gap_y(px(2.))
                         .font_family(font.clone())
                         .text_size(px(13.))
                         .text_color(colors.description)
-                        .child(bound.join("  ")),
+                        .children(bound.into_iter().map(|address| div().child(address))),
                 )
-                .child(div().text_xs().text_color(colors.description).child(state))
+                .child(div().flex_none().text_xs().text_color(colors.description).child(state))
                 .child(
                     Button::new(("remove-listen", index))
                         .icon(Icon::new(Glyph::X).size_3())
@@ -305,6 +313,7 @@ impl SettingsView {
         let font = mono(cx);
         let fingerprint = device.fingerprint.clone();
         let name = device.name.clone();
+        let exact = SharedString::from(crate::devices::dates(device));
         let view = cx.entity();
         let menu = Button::new(SharedString::from(format!("device-more-{}", device.fingerprint)))
             .icon(Icon::new(Glyph::More).size_3p5())
@@ -347,7 +356,25 @@ impl SettingsView {
                                     .child(crate::devices::short(&device.fingerprint)),
                             ),
                     )
-                    .child(div().text_xs().text_color(colors.description).child(crate::devices::dates(device))),
+                    .child(
+                        h_flex()
+                            .id(SharedString::from(format!("device-dates-{}", device.fingerprint)))
+                            .flex_wrap()
+                            .gap_x(px(6.))
+                            .text_xs()
+                            .text_color(colors.description)
+                            .debug_selector(|| "device-dates".into())
+                            .tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(exact.clone()).build(window, cx)
+                            })
+                            .child(crate::devices::paired_ago(device))
+                            .child("·")
+                            .child(
+                                div()
+                                    .when(device.connected, |this| this.text_color(colors.success))
+                                    .child(crate::devices::seen_ago(device)),
+                            ),
+                    ),
             )
             .child(menu)
             .into_any_element()

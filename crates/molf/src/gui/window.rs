@@ -884,13 +884,12 @@ impl WindowView {
     }
 
     /// The window's own strip above the layout: what is wrong with the
-    /// configuration and with the daemon's files, and the appearance menu
-    /// (C3, C12, ST8).
+    /// configuration and with the daemon's files, and the way into the
+    /// settings window (C3, C12, C13).
     fn top_bar(&self, shell: &Shell, cx: &App) -> AnyElement {
         use gpui_component::{
             Sizable as _,
             button::{Button, ButtonVariants as _},
-            menu::DropdownMenu as _,
         };
         let theme = cx.theme();
         let problems: Vec<(SharedString, SharedString)> = shell
@@ -905,9 +904,6 @@ impl WindowView {
         let muted = theme.muted_foreground;
         // A place in a file reads best in the terminal's own face.
         let mono: SharedString = shell.settings().terminal.font_family.clone().into();
-        let shown = theme.theme_name().clone();
-        let mode = shell.settings().appearance.mode;
-        let themes = crate::themes::available(cx);
         let badge = (count > 0).then(|| {
             Button::new("config-problems")
                 .label(SharedString::from(t!("config-problems", count = count)))
@@ -936,45 +932,17 @@ impl WindowView {
                     });
                 })
         });
-        let menu = Button::new("appearance-menu")
-            .icon(IconName::Palette)
+        // The theme menu that used to sit here went once the settings window
+        // had an Appearance page: two places for one choice, and the palette
+        // icon hid the way to everything else.
+        let settings = Button::new("open-settings")
+            .icon(IconName::Settings)
             .ghost()
             .xsmall()
-            .accessibility_label(t!("appearance-menu"))
-            .tooltip(t!("appearance-menu"))
-            .dropdown_menu(move |menu, window, cx| {
-                // Everything else lives in the settings window; the themes
-                // stay a click away here.
-                let menu = menu.menu(t!("cmd-settings-open"), Box::new(settings_actions::Open)).separator();
-                let mut menu = menu.submenu(t!("appearance-mode"), window, cx, move |sub, _, _| {
-                    sub.menu_with_check(
-                        t!("cmd-appearance-select-mode-system"),
-                        mode == Mode::System,
-                        Box::new(appearance::SelectModeSystem),
-                    )
-                    .menu_with_check(
-                        t!("cmd-appearance-select-mode-light"),
-                        mode == Mode::Light,
-                        Box::new(appearance::SelectModeLight),
-                    )
-                    .menu_with_check(
-                        t!("cmd-appearance-select-mode-dark"),
-                        mode == Mode::Dark,
-                        Box::new(appearance::SelectModeDark),
-                    )
-                });
-                menu = menu.separator();
-                // The check marks the theme actually on screen, not the one
-                // configured for a mode that is not showing (F7 in the archive).
-                for (name, _) in &themes {
-                    menu = menu.menu_with_check(
-                        name.clone(),
-                        *name == shown,
-                        Box::new(appearance::SelectTheme { name: name.to_string() }),
-                    );
-                }
-                menu.scrollable(true).max_h(px(520.))
-            });
+            .accessibility_label(t!("cmd-settings-open"))
+            .tooltip_with_action(t!("cmd-settings-open"), &settings_actions::Open, None)
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(settings_actions::Open), cx));
+        let settings = div().flex_none().debug_selector(|| "open-settings".into()).child(settings);
         // The list has no key of its own to show it (W11), so without this
         // button a window whose list is folded — every moved-out window (W8)
         // — gives no hint that there is one.
@@ -1045,7 +1013,7 @@ impl WindowView {
             .children(reattach)
             .children(dictation)
             .children(badge)
-            .child(menu)
+            .child(settings)
             .children(last)
             .into_any_element()
     }

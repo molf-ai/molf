@@ -1609,6 +1609,7 @@ fn the_paired_phones_are_on_the_remote_page(cx: &mut TestAppContext) {
         name: "Pixel 8".into(),
         paired_at: 1_790_380_800,
         last_seen: None,
+        connected: false,
     });
     let window = start_with(cx, 1, daemon.clone());
     cx.dispatch_action(window, molf_keymap::actions::daemon::PairedDevices);
@@ -1641,6 +1642,16 @@ fn the_settings_window_is_one_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 1);
     assert!(cx.update(|cx| shell::shell(cx).read(cx).settings_window()).is_none());
+}
+
+/// The gear in the top bar is the way in for someone who knows no key.
+#[gpui::test]
+fn the_gear_opens_the_settings_window(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    press(cx, window, "open-settings");
+    assert_eq!(cx.windows().len(), 2);
+    let settings = settings_window(cx);
+    assert!(has(cx, settings, "settings-page-title"));
 }
 
 /// A switch of the window's own is a key of `settings.json`, written

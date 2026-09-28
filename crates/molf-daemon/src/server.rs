@@ -770,7 +770,7 @@ impl Connection {
                 Some(Peer::Device(fingerprint)) => ok(hub.remote().pair(fingerprint, &secret, name).map(drop)),
                 _ => CallResult::Error(CallError::refused(RefusedReason::PairingClosed)),
             },
-            Call::ListDevices => CallResult::Devices { devices: hub.remote().devices() },
+            Call::ListDevices => CallResult::Devices { devices: hub.devices() },
             Call::RevokeDevice { fingerprint } => ok(hub.remote().revoke(&fingerprint)),
             Call::SubscribeDaemonSettings => {
                 hub.subscribe_settings(self.client, id);

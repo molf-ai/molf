@@ -172,7 +172,7 @@ Alt, пока не попросят (`option_as_alt`, D133). Трей — `NSSta
 fmt --check`, `cargo xtask live` — сценарии macOS (TS9). Пакет
 `nix build` на darwin не делался: подпись и `nix build` — отдельный вопрос
 ([план](../plan/README.md#пакет-для-macos)). Для работы `.app` собирает
-`cargo xtask app` (D159): debug `molf` и `molf-hook`, `Info.plist` из
+`cargo xtask app` (D164): debug `molf` и `molf-hook`, `Info.plist` из
 `assets/macos/`, иконка, подпись ad hoc; проверено 2026-09-28 — `codesign
 --verify --strict` доволен, хук из нового bundle отвечает 0.
 

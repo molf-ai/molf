@@ -108,7 +108,7 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 
 | пространство | команды |
 |---|---|
-| `workspace` | из [windowing.md](windowing.md#клавиатура), плюс `CommandPalette`, `SwitchSession`, `NewWindow`, `ClearNotifications` (D149) |
+| `workspace` | из [windowing.md](windowing.md#клавиатура), плюс `CommandPalette`, `SwitchSession`, `NewWindow`, `ClearNotifications` (D155) |
 | `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `ShowNth(n)`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `TogglePin`, `LeaveList` |
 | `switcher` | `ShowHere` (S6) |
 | `terminal` | `SendKeystroke`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom` |

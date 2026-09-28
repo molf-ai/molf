@@ -7,7 +7,7 @@
 //! the daemon starts. Foreign integration already in the environment (kitty,
 //! VS Code) is left alone: what we fix is how we read other people's input,
 //! not other people's environment. An agent run's markers are not
-//! integration: they name a process the daemon outlives (D158).
+//! integration: they name a process the daemon outlives (D163).
 
 use std::{
     os::unix::fs::PermissionsExt,

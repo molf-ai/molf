@@ -175,6 +175,9 @@ fn pump(cx: &mut VisualTestAppContext, time: Duration) {
     let end = Instant::now() + time;
     while Instant::now() < end {
         cx.advance_clock(Duration::from_millis(16));
+        for window in cx.update(|cx| cx.windows()) {
+            let _ = cx.update_window(window, |_, window, _| window.refresh());
+        }
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(16));
     }
@@ -188,18 +191,20 @@ fn capture_last(cx: &mut VisualTestAppContext, out: &Path, name: &str) {
 
 fn save(cx: &mut VisualTestAppContext, window: AnyWindowHandle, path: &Path, name: &str) {
     match cx.capture_screenshot(window) {
-        Ok(image) => {
-            let file = std::fs::File::create(path).expect("snapshot file");
-            let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), image.width(), image.height());
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let written = encoder.write_header().and_then(|mut writer| writer.write_image_data(image.as_raw()));
-            match written {
-                Ok(()) => eprintln!("{}", path.display()),
-                Err(error) => eprintln!("{name}: {error}"),
-            }
-        }
+        Ok(image) => write_png(image.width(), image.height(), image.as_raw(), path),
         Err(error) => eprintln!("{name}: {error}"),
+    }
+}
+
+fn write_png(width: u32, height: u32, rgba: &[u8], path: &Path) {
+    let file = std::fs::File::create(path).expect("snapshot file");
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let written = encoder.write_header().and_then(|mut writer| writer.write_image_data(rgba));
+    match written {
+        Ok(()) => eprintln!("{}", path.display()),
+        Err(error) => eprintln!("{}: {error}", path.display()),
     }
 }
 
@@ -207,5 +212,239 @@ fn capture(cx: &mut VisualTestAppContext, out: &Path, name: &str) {
     let windows: Vec<AnyWindowHandle> = cx.update(|cx| cx.windows());
     for (index, window) in windows.into_iter().enumerate() {
         save(cx, window, &out.join(format!("{name}-{index}.png")), name);
+    }
+}
+
+/// `MOLF_WINDOW_SHOTS=DIR` in a running molf: the windows as the Mac shows
+/// them, title bar and all, driven by lines appended to `DIR/do` — one per
+/// 300 ms: `shot NAME`, `action NAME [JSON]`, `key KEYSTROKE`, `move X Y`,
+/// `click X Y [COUNT]`, `rclick X Y`, `drag X1 Y1 X2 Y2`, `resize W H`,
+/// `activate`; `@N` first picks the window. A process may read its own
+/// windows without the Screen Recording permission.
+#[cfg(target_os = "macos")]
+pub fn watch_windows(dir: PathBuf, cx: &mut gpui::App) {
+    let _ = std::fs::create_dir_all(&dir);
+    let user_initiated_latency_critical: u64 = 0x00FF_FFFF | 0xFF_0000_0000;
+    let reason = objc2_foundation::NSString::from_str("window shots");
+    let activity: *mut objc2::runtime::AnyObject = unsafe {
+        let info: *mut objc2::runtime::AnyObject = objc2::msg_send![objc2::class!(NSProcessInfo), processInfo];
+        objc2::msg_send![info, beginActivityWithOptions: user_initiated_latency_critical, reason: &*reason]
+    };
+    std::mem::forget(unsafe { objc2::rc::Retained::retain(activity) });
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            let script = dir.join("do");
+            let Ok(text) = std::fs::read_to_string(&script) else { continue };
+            let mut lines = text.lines();
+            let Some(line) = lines.next() else { continue };
+            let rest: Vec<&str> = lines.collect();
+            let _ = std::fs::write(&script, if rest.is_empty() { String::new() } else { rest.join("\n") + "\n" });
+            let line = line.trim().to_string();
+            let dir = dir.clone();
+            cx.update(move |cx| drive(&line, &dir, cx));
+        }
+    })
+    .detach();
+}
+
+#[cfg(target_os = "macos")]
+fn drive(line: &str, dir: &Path, cx: &mut gpui::App) {
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, px, size};
+    let (index, line) = match line.strip_prefix('@') {
+        Some(rest) => {
+            let (n, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+            (n.parse().unwrap_or(0), rest)
+        }
+        None => (0, line),
+    };
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let number = |i: usize| words.get(i).and_then(|w| w.parse::<f32>().ok()).unwrap_or(0.);
+    let at = |i: usize| point(px(number(i)), px(number(i + 1)));
+    if words.first() == Some(&"front") {
+        if let Some(mtm) = objc2::MainThreadMarker::new() {
+            for window in objc2_app_kit::NSApplication::sharedApplication(mtm).windows().iter().filter(|w| w.isVisible()) {
+                window.orderFrontRegardless();
+            }
+        }
+        for window in cx.windows() {
+            let _ = window.update(cx, |_, window, _| window.refresh());
+        }
+        return;
+    }
+    if words.first() == Some(&"shot") {
+        let name = words.get(1).copied().unwrap_or("shot");
+        let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+        let windows = objc2_app_kit::NSApplication::sharedApplication(mtm).orderedWindows();
+        for window in windows.iter().filter(|w| w.isVisible()) {
+            window.orderFrontRegardless();
+        }
+        let mut listing = String::new();
+        for (i, window) in windows.iter().enumerate() {
+            let frame = window.frame();
+            listing += &format!(
+                "{i} number={} visible={} key={} frame={:?}\n",
+                window.windowNumber(),
+                window.isVisible(),
+                window.isKeyWindow(),
+                frame
+            );
+            if window.isVisible() {
+                own_window::write(window.windowNumber() as u32, &dir.join(format!("{name}-{i}.png")));
+            }
+        }
+        listing += &format!("gpui windows: {}\n", cx.windows().len());
+        for (i, handle) in cx.windows().into_iter().enumerate() {
+            let path = dir.join(format!("{name}-gpui-{i}.png"));
+            let _ = handle.update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                if let Ok(image) = window.render_to_image() {
+                    write_png(image.width(), image.height(), image.as_raw(), &path);
+                }
+            });
+        }
+        let _ = std::fs::write(dir.join(format!("{name}.txt")), listing);
+        return;
+    }
+    let Some(window) = cx.windows().get(index).copied() else { return };
+    let words2 = words.clone();
+    let _ = window.update(cx, move |_, window, cx| {
+        let words = words2;
+        let down = |position, count| {
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: count,
+                first_mouse: false,
+            })
+        };
+        let up = |position, count| {
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: count,
+            })
+        };
+        let moved = |position, pressed_button| {
+            PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button, modifiers: Modifiers::default() })
+        };
+        match words.first().copied() {
+            Some("action") => {
+                let data = words.get(2).and_then(|json| serde_json::from_str(&words[2..].join(" ")).ok().or_else(|| serde_json::from_str(json).ok()));
+                match cx.build_action(words.get(1).copied().unwrap_or(""), data) {
+                    Ok(action) => window.dispatch_action(action, cx),
+                    Err(error) => eprintln!("{line}: {error}", line = words.join(" ")),
+                }
+            }
+            Some("key") => {
+                if let Ok(keystroke) = gpui::Keystroke::parse(words.get(1).copied().unwrap_or("")) {
+                    window.dispatch_keystroke(keystroke, cx);
+                }
+            }
+            Some("move") => {
+                window.dispatch_event(moved(at(1), None), cx);
+            }
+            Some("click") => {
+                let count = words.get(3).and_then(|w| w.parse().ok()).unwrap_or(1);
+                window.dispatch_event(moved(at(1), None), cx);
+                window.dispatch_event(down(at(1), count), cx);
+                window.dispatch_event(up(at(1), count), cx);
+            }
+            Some("rclick") => {
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Right,
+                        position: at(1),
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Right,
+                        position: at(1),
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+            }
+            Some("drag") => {
+                let (from, to) = (at(1), at(3));
+                window.dispatch_event(moved(from, None), cx);
+                window.dispatch_event(down(from, 1), cx);
+                for step in 1..=10 {
+                    let t = step as f32 / 10.;
+                    let position = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+                    window.dispatch_event(moved(position, Some(MouseButton::Left)), cx);
+                }
+                window.dispatch_event(up(to, 1), cx);
+            }
+            Some("resize") => window.resize(size(px(number(1)), px(number(2)))),
+            Some("activate") => window.activate_window(),
+            _ => eprintln!("unknown: {}", words.join(" ")),
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+mod own_window {
+    use std::{ffi::c_void, os::unix::ffi::OsStrExt, path::Path};
+
+    type Ref = *const c_void;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGWindowListCreateImage(bounds: Rect, list: u32, window: u32, image: u32) -> Ref;
+    }
+    #[link(name = "ImageIO", kind = "framework")]
+    unsafe extern "C" {
+        fn CGImageDestinationCreateWithURL(url: Ref, kind: Ref, count: usize, options: Ref) -> Ref;
+        fn CGImageDestinationAddImage(destination: Ref, image: Ref, properties: Ref);
+        fn CGImageDestinationFinalize(destination: Ref) -> bool;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFURLCreateFromFileSystemRepresentation(alloc: Ref, path: *const u8, len: isize, dir: bool) -> Ref;
+        fn CFStringCreateWithCString(alloc: Ref, text: *const u8, encoding: u32) -> Ref;
+        fn CFRelease(object: Ref);
+    }
+
+    const INCLUDING_WINDOW: u32 = 8;
+    const BOUNDS_IGNORE_FRAMING: u32 = 1;
+    const UTF8: u32 = 0x0800_0100;
+    #[repr(C)]
+    struct Rect {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    }
+
+    const NULL_RECT: Rect = Rect { x: f64::INFINITY, y: f64::INFINITY, width: 0., height: 0. };
+
+    pub fn write(number: u32, path: &Path) {
+        unsafe {
+            let image = CGWindowListCreateImage(NULL_RECT, INCLUDING_WINDOW, number, BOUNDS_IGNORE_FRAMING);
+            if image.is_null() {
+                return;
+            }
+            let bytes = path.as_os_str().as_bytes();
+            let url = CFURLCreateFromFileSystemRepresentation(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize, false);
+            let kind = CFStringCreateWithCString(std::ptr::null(), c"public.png".as_ptr().cast(), UTF8);
+            let destination = CGImageDestinationCreateWithURL(url, kind, 1, std::ptr::null());
+            if !destination.is_null() {
+                CGImageDestinationAddImage(destination, image, std::ptr::null());
+                CGImageDestinationFinalize(destination);
+                CFRelease(destination);
+            }
+            CFRelease(kind);
+            CFRelease(url);
+            CFRelease(image);
+        }
     }
 }

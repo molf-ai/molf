@@ -402,6 +402,7 @@ impl Render for Palette {
         div()
             .key_context("CommandPalette SessionSwitcher")
             .text_size(px(14.))
+            .pb(px(6.))
             // Into this window rather than where it is (S6); a command of its
             // own, so the key is the person's to choose.
             .on_action(cx.listener(move |this, _: &ShowHere, window, cx| {

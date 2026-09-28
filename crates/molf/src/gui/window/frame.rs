@@ -29,7 +29,7 @@ const INSET: f32 = 8.0;
 const SIDEBAR_TOP: f32 = 44.0;
 /// Room the traffic lights take at the left of a toolbar that has no
 /// sidebar under them.
-const TRAFFIC_LIGHTS: f32 = 70.0;
+const TRAFFIC_LIGHTS: f32 = 84.0;
 
 /// The list docked at an edge: the root split across the window, with the
 /// list alone in a group at one of its ends.
@@ -508,10 +508,11 @@ impl WindowView {
                         .debug_selector(move || format!("line-{}", gid.0))
                         .flex_none()
                         .w(px(5.))
+                        .mx(px(-2.))
                         .h_full()
                         .flex()
                         .justify_center()
-                        .child(div().w(px(1.)).h_full().bg(c.secondary.opacity(0.4)))
+                        .child(div().w(px(1.)).h_full().bg(c.tab_selected))
                         .drag_over::<Dragged>(|style, _, _, cx| style.bg(cx.theme().drop_target))
                         .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
                             cx.stop_propagation();
@@ -519,9 +520,11 @@ impl WindowView {
                         }))
                         .into_any_element()
                 });
+                let divided = i > 0 && !boundary;
                 line.into_iter().chain(std::iter::once(self.tab(
                     gid,
                     i,
+                    divided,
                     tab,
                     group.selected_index() == i,
                     active,

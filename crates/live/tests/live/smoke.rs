@@ -99,7 +99,7 @@ fn smoke() {
     // Window 1's list offers to bring the session of window 2 here.
     let there = app.sessions().unwrap().into_iter().find(|s| s.id.0 == in_tmp.0).unwrap().name;
     app.wait_for(
-        &format!("{} {}", live::named(role::LIST_ITEM, &there), live::named(role::BUTTON, "Bring here")),
+        &format!("{} {}", live::named(role::LIST_ITEM, &there), live::named(role::BUTTON, "Bring Here")),
         SOON,
     );
 

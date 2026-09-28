@@ -44,6 +44,9 @@ impl Meta {
 }
 
 pub fn folder_name(path: &Path) -> String {
+    if crate::hub::home().is_some_and(|home| home == path) {
+        return "~".to_string();
+    }
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 

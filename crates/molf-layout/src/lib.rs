@@ -658,7 +658,17 @@ impl Workspace {
             let edge =
                 w.rects().into_iter().find(|(g, _)| *g == group).map(|(_, r)| r).filter(|r| r.h > 0.999 && r.w < 0.999);
             if let Some(rect) = edge {
-                ws.window_mut(window)?.list_share = rect.w;
+                let w = ws.window_mut(window)?;
+                w.list_share = rect.w;
+                // Showing wrapped the whole tree; hiding undoes that: with no
+                // share left to hand on, `normalize` scales every other child
+                // alike and the splits keep their proportions.
+                if let Node::Split(root) = &mut w.root
+                    && let Some(docked) =
+                        root.children.iter_mut().find(|c| matches!(&c.node, Node::Group(g) if g.id == group && g.tabs().len() == 1))
+                {
+                    docked.ratio = 0.0;
+                }
             }
             // The list is no terminal: taking it orphans nothing.
             ws.take(tab);

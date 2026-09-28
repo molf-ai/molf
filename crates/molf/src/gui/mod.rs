@@ -71,6 +71,10 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
         cx.set_global(connection::Connection::default());
         app::init(cx);
         shell::Shell::start(dirs.clone(), settings, keymap, cwd.clone(), json, cx);
+        #[cfg(all(feature = "snapshots", target_os = "macos"))]
+        if let Some(dir) = std::env::var_os("MOLF_WINDOW_SHOTS") {
+            snapshots::watch_windows(dir.into(), cx);
+        }
         #[cfg(target_os = "macos")]
         status_item::start(cx);
         cx.activate(true);

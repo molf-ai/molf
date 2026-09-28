@@ -356,7 +356,7 @@ fn popup(id: &'static str, shown: impl Into<SharedString>, choices: Vec<Choice>)
     Button::new(id)
         .label(shown)
         .small()
-        .dropdown_caret(true)
+        .child(gpui_component::Icon::default().path("molf/chevrons-up-down.svg").xsmall())
         .dropdown_menu(move |mut menu, _, _| {
             for (i, (label, checked, _)) in choices.iter().enumerate() {
                 let choices = choices.clone();

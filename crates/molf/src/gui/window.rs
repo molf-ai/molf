@@ -606,6 +606,7 @@ impl WindowView {
         &self,
         group: GroupId,
         i: usize,
+        divided: bool,
         tab: &molf_layout::Tab,
         selected: bool,
         active: bool,
@@ -659,7 +660,7 @@ impl WindowView {
             .text_color(if selected { c.text } else { c.secondary })
             .when(selected, |d| d.bg(c.tab_selected))
             .when(!selected, |d| d.hover(move |s| s.bg(hover)))
-            .when(i > 0, |d| d.border_l_1().border_color(c.tab_selected))
+            .when(divided, |d| d.border_l_1().border_color(c.tab_selected))
             .map(|tab| match dictating {
                 Some(dictating) => tab.child(dictating),
                 None => tab.children(dot),

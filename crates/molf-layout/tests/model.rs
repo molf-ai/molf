@@ -616,6 +616,26 @@ fn the_list_toggles() {
 }
 
 #[test]
+fn hiding_the_docked_list_keeps_the_splits_in_proportion() {
+    let (mut ws, tabs) = with_tabs(2);
+    let w = first_window(&ws);
+    let group = ws.windows()[0].active_group();
+    ws.move_tab(tabs[1], Place::Edge { group, side: Side::Right }).unwrap();
+    let shares = |ws: &Workspace| {
+        let Node::Split(split) = ws.windows()[0].root() else { panic!("a split") };
+        split.children.iter().map(|c| c.ratio).collect::<Vec<_>>()
+    };
+    ws.toggle_list(w, ListEdge::Left).unwrap();
+    ws.toggle_list(w, ListEdge::Left).unwrap();
+    let hidden = shares(&ws);
+    assert!((hidden[0] - 0.5).abs() < 1e-5 && (hidden[1] - 0.5).abs() < 1e-5, "{hidden:?}");
+    ws.toggle_list(w, ListEdge::Left).unwrap();
+    let shown = shares(&ws);
+    assert!((shown[1] - shown[2]).abs() < 1e-5, "{shown:?}");
+    ws.check().unwrap();
+}
+
+#[test]
 fn where_a_session_is_as_a_window_sees_it() {
     use molf_layout::Whereabouts;
     let (mut ws, tabs) = with_tabs(3);

@@ -25,6 +25,9 @@ pub struct StoredHost {
     pub fingerprint: String,
     pub name: String,
     pub addrs: Vec<String>,
+    /// Its iroh endpoint, the path from any network (D176).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 impl StoredHost {

@@ -230,8 +230,12 @@ private struct RemotePane: View {
         Form {
             Section {
                 Toggle(.settingsRemoteOn, isOn: preferences.binding(.daemon, "remote.enabled", false))
+                Toggle(.settingsIroh, isOn: preferences.binding(.daemon, "remote.iroh", true))
+                Text(.settingsIrohNote).font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
                 TextField(.settingsRemoteListen, text: listen)
-                Text(.settingsRemoteNote).font(.caption).foregroundStyle(.secondary)
+                Text(.settingsRemoteListenNote).font(.caption).foregroundStyle(.secondary)
             } footer: {
                 Text(.settingsScopeDaemon).font(.caption).foregroundStyle(.secondary)
             }

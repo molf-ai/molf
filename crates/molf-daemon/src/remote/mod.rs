@@ -17,7 +17,9 @@
 //! `admits` for that once.
 //!
 //! The connections themselves are `accept`'s up to the protocol, and the
-//! server's from there on.
+//! server's from there on. Besides the listeners, an iroh endpoint (D176)
+//! brings phones from any network to the same `accept`, under a key of its
+//! own kept beside the certificate: an address, not an identity.
 
 pub mod accept;
 pub mod devices;
@@ -83,7 +85,10 @@ impl Pairing {
 #[derive(Default)]
 struct State {
     enabled: bool,
+    iroh: bool,
     listen: Vec<String>,
+    /// The endpoint is being started on a thread of its own: binding waits for the network.
+    starting_tunnel: bool,
     identity: Option<Arc<Identity>>,
     server_config: Option<Arc<rustls::ServerConfig>>,
     identity_problem: Option<DaemonProblem>,
@@ -91,6 +96,7 @@ struct State {
     /// By the address asked for; the listener knows the one bound (`lo:0`
     /// asks for port 0 and gets one).
     listeners: HashMap<SocketAddr, Listener>,
+    tunnel: Option<molf_iroh::Tunnel>,
     pairing: Option<Pairing>,
     next_pairing: u64,
     guests: u32,
@@ -144,6 +150,7 @@ impl Remote {
     pub fn configure(&self, settings: &molf_settings::daemon::Remote) {
         let mut state = self.state.lock().unwrap();
         state.enabled = settings.enabled;
+        state.iroh = settings.iroh;
         state.listen = settings.listen.clone();
         drop(state);
         self.signal.raise();
@@ -160,11 +167,12 @@ impl Remote {
 
     /// Closes every listener and every phone's connection. For leaving.
     pub fn stop(&self) {
-        let listeners: Vec<Listener> = {
+        let (listeners, tunnel): (Vec<Listener>, _) = {
             let mut state = self.state.lock().unwrap();
             state.stopping = true;
-            state.listeners.drain().map(|(_, l)| l).collect()
+            (state.listeners.drain().map(|(_, l)| l).collect(), state.tunnel.take())
         };
+        drop(tunnel);
         self.signal.raise();
         for listener in listeners {
             listener.close();
@@ -192,11 +200,15 @@ impl Remote {
     fn reconcile(self: &Arc<Self>) {
         let before = self.problems();
         let mut to_close = Vec::new();
+        let mut tunnel_gone = None;
         let mut close_connections = false;
         {
             let mut state = self.state.lock().unwrap();
             if state.stopping {
                 return;
+            }
+            if !state.enabled || !state.iroh {
+                tunnel_gone = state.tunnel.take();
             }
             if !state.enabled {
                 to_close.extend(state.listeners.drain().map(|(_, l)| l));
@@ -215,12 +227,14 @@ impl Remote {
                     state.listen_problems.clear();
                 } else {
                     self.reconcile_listeners(&mut state, &mut to_close);
+                    self.ensure_tunnel(&mut state);
                 }
             }
         }
         for listener in to_close {
             listener.close();
         }
+        drop(tunnel_gone);
         if close_connections && let Some(hub) = self.hub.upgrade() {
             hub.close_remote_clients(|_| true);
         }
@@ -279,6 +293,53 @@ impl Remote {
                     detail: error.to_string(),
                 });
             }
+        }
+    }
+
+    /// The iroh endpoint, under the key made with the identity. Not there
+    /// yet — no network to bind — it is tried again at the next look.
+    fn ensure_tunnel(self: &Arc<Self>, state: &mut State) {
+        if !state.iroh || state.tunnel.is_some() || state.starting_tunnel {
+            return;
+        }
+        let path = self.dir.join("iroh.key");
+        let secret = match std::fs::read(&path).ok().and_then(|bytes| <[u8; 32]>::try_from(bytes).ok()) {
+            Some(secret) => secret,
+            None => {
+                let secret = molf_iroh::Tunnel::new_secret();
+                if let Err(error) = write_private(&path, &secret) {
+                    tracing::error!("iroh key not written: {error}");
+                    return;
+                }
+                secret
+            }
+        };
+        state.starting_tunnel = true;
+        let (hub, remote) = (self.hub.clone(), Arc::downgrade(self));
+        let accept = move |stream, from| {
+            if let Some(hub) = hub.upgrade() {
+                accept::accept(stream, from, hub);
+            }
+        };
+        let started = std::thread::Builder::new().name("iroh start".into()).spawn(move || {
+            let tunnel = molf_iroh::Tunnel::serve(secret, accept);
+            let Some(remote) = remote.upgrade() else { return };
+            let mut state = remote.state.lock().unwrap();
+            state.starting_tunnel = false;
+            match tunnel {
+                Ok(tunnel) if state.enabled && state.iroh && !state.stopping => {
+                    tracing::info!(node = %tunnel.id(), "reachable over iroh");
+                    state.tunnel = Some(tunnel);
+                }
+                Ok(tunnel) => {
+                    drop(state);
+                    drop(tunnel);
+                }
+                Err(error) => tracing::warn!("iroh endpoint not started: {error}"),
+            }
+        });
+        if started.is_err() {
+            state.starting_tunnel = false;
         }
     }
 
@@ -383,7 +444,8 @@ impl Remote {
         };
         let mut addrs: Vec<SocketAddr> = state.listeners.values().map(|l| l.local).collect();
         addrs.sort();
-        if addrs.is_empty() {
+        let node = state.tunnel.as_ref().map(molf_iroh::Tunnel::id);
+        if addrs.is_empty() && node.is_none() {
             return Err(CallError::refused(RefusedReason::NoAddress));
         }
         if let Some(previous) = state.pairing.take() {
@@ -404,7 +466,8 @@ impl Remote {
             });
         }
         let name = molf_platform::host::name().to_string();
-        let link = PairingLink { addrs: addrs.clone(), fingerprint: identity.fingerprint, secret, name: name.clone() };
+        let link =
+            PairingLink { addrs: addrs.clone(), node, fingerprint: identity.fingerprint, secret, name: name.clone() };
         tracing::info!("pairing window open for {PAIRING_LIFETIME:?}");
         Ok(CallResult::PairingOpened {
             id,
@@ -498,4 +561,13 @@ impl Remote {
         }
         Ok(())
     }
+}
+
+/// A key file only its owner reads.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?.write_all(bytes)
 }

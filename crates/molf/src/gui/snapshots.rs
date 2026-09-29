@@ -38,7 +38,7 @@ pub fn run(out: PathBuf) -> i32 {
         .expect("scratch settings");
     std::fs::write(
         dirs.daemon_file(),
-        r#"{ "remote": { "enabled": true, "listen": ["127.0.0.1:0"] }, "voice": { "enabled": true } }"#,
+        r#"{ "remote": { "enabled": true, "iroh": false, "listen": ["127.0.0.1:0"] }, "voice": { "enabled": true } }"#,
     )
     .expect("scratch daemon settings");
     let mut cx = VisualTestAppContext::with_asset_source(

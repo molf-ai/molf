@@ -31,6 +31,9 @@ pub struct Remote {
     /// `<interface>:<port>` or `<ip>:<port>`, each. A wildcard address is
     /// not an address here: the daemon reports it and does not listen.
     pub listen: Vec<String>,
+    /// The path from any network (D176): an iroh endpoint the phone dials by
+    /// its key, through NAT or n0's relay.
+    pub iroh: bool,
 }
 
 /// What the phone shows and the daemon decides (MB6): the extra key rows

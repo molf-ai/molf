@@ -114,6 +114,7 @@ fn the_pairing_link_round_trips_and_refuses_what_it_cannot_read() {
     let fingerprint = Identity::generate("molf").fingerprint;
     let link = PairingLink {
         addrs: vec!["192.168.1.5:7337".parse().unwrap(), "[fd7a:115c::1]:7337".parse().unwrap()],
+        node: None,
         fingerprint,
         secret: pairing_secret(),
         name: "my laptop ü".into(),
@@ -128,7 +129,16 @@ fn the_pairing_link_round_trips_and_refuses_what_it_cannot_read() {
     );
     assert_eq!(PairingLink::parse("molf://pair?addr=1.2.3.4:1&fp=zz&secret=00"), Err(LinkError::Bad("fp")));
     let with_unknown = format!("{text}&iroh=abc");
-    assert_eq!(PairingLink::parse(&with_unknown), Ok(link));
+    assert_eq!(PairingLink::parse(&with_unknown), Ok(link.clone()));
+
+    let far = PairingLink { addrs: Vec::new(), node: Some("4ba1d0e5f2c3".into()), ..link };
+    let text = far.to_string();
+    assert!(text.starts_with("molf://pair?node=4ba1d0e5f2c3&fp="), "{text}");
+    assert_eq!(PairingLink::parse(&text), Ok(far));
+    assert_eq!(
+        PairingLink::parse(&format!("molf://pair?node=a/b&fp={fingerprint}&secret={}", pairing_secret())),
+        Err(LinkError::Bad("node"))
+    );
 }
 
 #[test]

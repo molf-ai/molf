@@ -38,7 +38,7 @@ fn daemon_json(temp: &std::path::Path, body: &str) {
 /// `daemon.json` with the network on and the loopback interface at a port
 /// of the kernel's choosing, plus `more` — a `, "key": …` tail or nothing.
 fn loopback_json(more: &str) -> String {
-    format!(r#"{{ "remote": {{ "enabled": true, "listen": ["{LOOPBACK}:0"] }}{more} }}"#)
+    format!(r#"{{ "remote": {{ "enabled": true, "iroh": false, "listen": ["{LOOPBACK}:0"] }}{more} }}"#)
 }
 
 /// A daemon with the network on, listening on the loopback interface at a
@@ -439,8 +439,10 @@ fn socket_name(name: rustls::pki_types::ServerName<'static>) -> rustls::pki_type
 #[test]
 fn a_named_interface_is_listened_on_as_its_addresses_come_and_go() {
     let addresses = FakeAddresses::default();
-    let daemon =
-        start_remote_with(r#"{ "remote": { "enabled": true, "listen": ["fake0:0"] } }"#, Box::new(addresses.clone()));
+    let daemon = start_remote_with(
+        r#"{ "remote": { "enabled": true, "iroh": false, "listen": ["fake0:0"] } }"#,
+        Box::new(addresses.clone()),
+    );
     let desk = connect(&daemon);
     subscribe(&desk);
     let _ = problems(&desk);
@@ -465,7 +467,7 @@ fn a_named_interface_is_listened_on_as_its_addresses_come_and_go() {
 #[test]
 fn a_wildcard_is_a_problem_and_not_a_port() {
     let daemon = start_remote_with(
-        &format!(r#"{{ "remote": {{ "enabled": true, "listen": ["0.0.0.0:0", "{LOOPBACK}:0"] }} }}"#),
+        &format!(r#"{{ "remote": {{ "enabled": true, "iroh": false, "listen": ["0.0.0.0:0", "{LOOPBACK}:0"] }} }}"#),
         Box::new(molf_daemon::SystemAddresses),
     );
     let desk = connect(&daemon);
@@ -527,7 +529,9 @@ fn switching_the_network_off_closes_the_port_and_every_phone() {
 #[test]
 fn with_the_network_on_the_daemon_outlives_its_last_window() {
     let daemon = start_remote_with(
-        &format!(r#"{{ "idle_exit_seconds": 1, "remote": {{ "enabled": true, "listen": ["{LOOPBACK}:0"] }} }}"#),
+        &format!(
+            r#"{{ "idle_exit_seconds": 1, "remote": {{ "enabled": true, "iroh": false, "listen": ["{LOOPBACK}:0"] }} }}"#
+        ),
         Box::new(molf_daemon::SystemAddresses),
     );
     let addr = listening(&daemon);
@@ -653,7 +657,7 @@ fn transcribe_from_the_phone_reaches_the_daemons_service() {
     subscribe(&live);
     daemon_json(
         daemon.dirs.config.parent().unwrap(),
-        r#"{ "remote": { "enabled": true, "listen": ["lo:0"] }, "voice": { "enabled": true } }"#,
+        r#"{ "remote": { "enabled": true, "iroh": false, "listen": ["lo:0"] }, "voice": { "enabled": true } }"#,
     );
     assert_eq!(live.wait_for(|u| matches!(u, Update::Voice { enabled: true }).then_some(())), Some(()));
     let error = live.error(Call::Transcribe { audio: molf_voice::wav::wrap(&[0; 3200]) });

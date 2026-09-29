@@ -1276,6 +1276,17 @@
         }
       }
     },
+    "pairAnyNetwork" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A fresh code every five minutes. The phone reaches this Mac from any network — Wi‑Fi, mobile data, a VPN — as long as both are online."
+          }
+        }
+      }
+    },
     "pairFailedMessage" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1393,6 +1404,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Code Not Accepted"
+          }
+        }
+      }
+    },
+    "pairRemoteOffBody" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on remote access to let a paired phone connect, from home or from anywhere. Only phones you pair get in; the connection is encrypted end to end."
+          }
+        }
+      }
+    },
+    "pairRemoteOffTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phones can’t reach this Mac yet"
           }
         }
       }
@@ -2079,6 +2112,28 @@
         }
       }
     },
+    "settingsIroh" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reach from any network"
+          }
+        }
+      }
+    },
+    "settingsIrohNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone dials this Mac by its key, directly when it can and through a relay when it can’t. The relay only passes encrypted bytes."
+          }
+        }
+      }
+    },
     "settingsLightTheme" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2288,13 +2343,13 @@
         }
       }
     },
-    "settingsRemoteNote" : {
+    "settingsRemoteListenNote" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Interfaces and ports, such as tailscale0:7337, separated by commas. Phones pair with Pair a Phone."
+            "value" : "Also listen on these addresses, such as en0:7337 for the home network or tailscale0:7337 for a tailnet, separated by commas. Usually not needed."
           }
         }
       }
@@ -2603,6 +2658,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Transcribing…"
+          }
+        }
+      }
+    },
+    "turnOn" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn On"
           }
         }
       }

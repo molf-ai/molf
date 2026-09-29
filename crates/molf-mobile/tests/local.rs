@@ -143,7 +143,8 @@ fn what_is_wrong_with_the_daemon_reaches_the_window() {
     let temp = tempfile::Builder::new().prefix("molf-l").tempdir_in("/tmp").unwrap();
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     std::fs::create_dir_all(&dirs.config).unwrap();
-    std::fs::write(dirs.daemon_file(), r#"{ "remote": { "enabled": true, "listen": ["nowhere"] } }"#).unwrap();
+    std::fs::write(dirs.daemon_file(), r#"{ "remote": { "enabled": true, "iroh": false, "listen": ["nowhere"] } }"#)
+        .unwrap();
     let _daemon = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
     let core = Core::new(Arc::new(MemoryStorage::default()), Arc::new(Quiet::default()), "Mac".into());
     core.connect_local(dirs.as_args(), None);

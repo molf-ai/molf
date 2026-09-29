@@ -1,7 +1,8 @@
 //! The pairing link the QR carries (MB4):
-//! `molf://pair?addr=<ip:port>&addr=…&fp=<fingerprint>&secret=<32 hex>&name=<host>`.
-//! The addresses are the ones the daemon listens on right now; the secret
-//! lives five minutes and works once.
+//! `molf://pair?addr=<ip:port>&addr=…&node=<iroh id>&fp=<fingerprint>&secret=<32 hex>&name=<host>`.
+//! The addresses are the ones the daemon listens on right now, the node its
+//! iroh endpoint, the path from any network (D176); either may be absent,
+//! not both. The secret lives five minutes and works once.
 
 use std::{fmt, net::SocketAddr};
 
@@ -12,6 +13,7 @@ pub const SCHEME: &str = "molf://pair?";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairingLink {
     pub addrs: Vec<SocketAddr>,
+    pub node: Option<String>,
     pub fingerprint: Fingerprint,
     pub secret: String,
     pub name: String,
@@ -38,11 +40,15 @@ impl std::error::Error for LinkError {}
 impl PairingLink {
     pub fn parse(text: &str) -> Result<Self, LinkError> {
         let query = text.trim().strip_prefix(SCHEME).ok_or(LinkError::NotAPairingLink)?;
-        let (mut addrs, mut fingerprint, mut secret, mut name) = (Vec::new(), None, None, None);
+        let (mut addrs, mut node, mut fingerprint, mut secret, mut name) = (Vec::new(), None, None, None, None);
         for pair in query.split('&').filter(|p| !p.is_empty()) {
             let (key, value) = pair.split_once('=').ok_or(LinkError::Bad("parameter"))?;
             match key {
                 "addr" => addrs.push(value.parse().map_err(|_| LinkError::Bad("addr"))?),
+                "node" if !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+                    node = Some(value.to_string())
+                }
+                "node" => return Err(LinkError::Bad("node")),
                 "fp" => fingerprint = Some(Fingerprint::parse(value).ok_or(LinkError::Bad("fp"))?),
                 "secret" => {
                     if value.len() != 32 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -51,16 +57,15 @@ impl PairingLink {
                     secret = Some(value.to_ascii_lowercase());
                 }
                 "name" => name = Some(decode(value).ok_or(LinkError::Bad("name"))?),
-                // A parameter this build does not know is not an error: the
-                // link may grow a NAT path one day (plan/README.md, iroh).
                 _ => {}
             }
         }
-        if addrs.is_empty() {
+        if addrs.is_empty() && node.is_none() {
             return Err(LinkError::Bad("addr"));
         }
         Ok(Self {
             addrs,
+            node,
             fingerprint: fingerprint.ok_or(LinkError::Bad("fp"))?,
             secret: secret.ok_or(LinkError::Bad("secret"))?,
             name: name.unwrap_or_default(),
@@ -73,6 +78,9 @@ impl fmt::Display for PairingLink {
         f.write_str(SCHEME)?;
         for addr in &self.addrs {
             write!(f, "addr={addr}&")?;
+        }
+        if let Some(node) = &self.node {
+            write!(f, "node={node}&")?;
         }
         write!(f, "fp={}&secret={}&name={}", self.fingerprint, self.secret, encode(&self.name))
     }

@@ -33,8 +33,9 @@ use crate::{
     types::{AgentDot, HostState},
 };
 
-/// How long one address gets to answer: connect and both handshakes.
-pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long one address gets to answer: connect and both handshakes. The
+/// iroh path's first dial finds the daemon through n0's discovery first.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// How long `SubscribeSessions` may take to be answered.
@@ -196,7 +197,7 @@ impl Showing {
 /// this computer over its unix socket — started from `daemon` when nothing
 /// answers there (DM1), and taken as the window's seat (A4).
 pub enum Reach {
-    Remote { fingerprint: Fingerprint, addrs: Vec<SocketAddr>, identity: Identity },
+    Remote { fingerprint: Fingerprint, addrs: Vec<SocketAddr>, node: Option<String>, identity: Identity },
     Local { socket: PathBuf, daemon: Option<(PathBuf, Vec<String>)> },
 }
 
@@ -654,6 +655,13 @@ impl Worker {
         let name = client_name(&self.device_name);
         // A daemon stopped on purpose is not brought back (PR16): only one that starts by itself is joined.
         let mut may_start = true;
+        // One tunnel for the link's life: its address is one more to race (D176).
+        let tunnel = match &self.reach {
+            Reach::Remote { node: Some(node), .. } => {
+                molf_iroh::Tunnel::dial(node).inspect_err(|error| tracing::warn!("no iroh path: {error}")).ok()
+            }
+            _ => None,
+        };
         loop {
             if self.stopping() {
                 break;
@@ -671,9 +679,10 @@ impl Worker {
             }
             self.set_state(HostState::Connecting);
             let served = match &self.reach {
-                Reach::Remote { fingerprint, addrs, identity } => {
+                Reach::Remote { fingerprint, addrs, identity, .. } => {
                     let Some(config) = molf_tls::client_config(identity, *fingerprint).ok() else { break };
-                    connect_first(addrs, config, &name).map(|(framed, hello)| self.serve(framed, hello, false))
+                    let addrs: Vec<SocketAddr> = addrs.iter().copied().chain(tunnel.as_ref().map(|t| t.1)).collect();
+                    connect_first(&addrs, config, &name).map(|(framed, hello)| self.serve(framed, hello, false))
                 }
                 Reach::Local { socket, daemon } => {
                     let start = || match daemon.as_ref().filter(|_| may_start) {

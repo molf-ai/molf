@@ -53,16 +53,20 @@
     }
   },
   "remote": {
-    // Let a paired phone reach this daemon over the network. Off: no TCP
-    // port at all. On: the daemon also outlives its last window, so the
-    // phone can come at any time. Takes effect without a restart.
+    // Let a paired phone reach this daemon over the network. Off: nothing
+    // is reachable at all. On: the daemon also outlives its last window, so
+    // the phone can come at any time. Takes effect without a restart.
     "enabled": false,
-    // Where to listen: "<interface>:<port>" or "<ip>:<port>". Only these
-    // interfaces, never every one: "tailscale0:7337" is the tailnet alone,
-    // "wlan0:7337" the home network. An interface that has no address yet
-    // is listened on as soon as it gets one. "0.0.0.0", "::" and "*" are
-    // reported as a problem and not listened on.
-    "listen": ["tailscale0:7337"]
+    // Reach this daemon from any network: the phone dials it by its key over
+    // iroh, directly when it can, through n0's relay when it cannot. The
+    // relay sees only encrypted bytes; the phone is still checked by its
+    // certificate.
+    "iroh": true,
+    // Also listen for the phone on these addresses: "<interface>:<port>" or
+    // "<ip>:<port>", such as "tailscale0:7337" for a tailnet or "en0:7337"
+    // for the home network. Only these interfaces, never every one: "0.0.0.0",
+    // "::" and "*" are reported as a problem and not listened on.
+    "listen": []
   },
   "mobile": {
     // The two rows of extra keys above the phone's keyboard, as in Termux.

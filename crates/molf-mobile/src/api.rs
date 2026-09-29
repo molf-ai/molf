@@ -160,6 +160,7 @@ impl Core {
             match stored.hosts.iter_mut().find(|h| h.fingerprint == id) {
                 Some(host) => {
                     host.addrs = link.addrs.iter().map(ToString::to_string).collect();
+                    host.node = link.node.clone();
                     if !link.name.is_empty() {
                         host.name = link.name.clone();
                     }
@@ -179,7 +180,9 @@ impl Core {
         let identity = self.identity();
         let config = molf_tls::client_config(&identity, link.fingerprint).map_err(|_| CoreError::Failed)?;
         let name = crate::host::client_name(&self.inner.device_name);
-        let (framed, hello) = connect_first(&link.addrs, config, &name).map_err(|_| CoreError::Unreachable)?;
+        let tunnel = link.node.as_deref().and_then(|node| molf_iroh::Tunnel::dial(node).ok());
+        let addrs: Vec<SocketAddr> = link.addrs.iter().copied().chain(tunnel.as_ref().map(|t| t.1)).collect();
+        let (framed, hello) = connect_first(&addrs, config, &name).map_err(|_| CoreError::Unreachable)?;
         let client = Client::start(framed, hello, Box::new(|_| {})).map_err(|_| CoreError::Failed)?;
         let paired = client.call_blocking(
             Call::Pair { secret: link.secret.clone(), name: self.inner.device_name.clone() },
@@ -194,12 +197,14 @@ impl Core {
             _ => return Err(CoreError::Failed),
         }
         drop(client);
+        drop(tunnel);
         {
             let mut stored = self.inner.stored.lock().unwrap();
             stored.hosts.push(StoredHost {
                 fingerprint: id.clone(),
                 name: if link.name.is_empty() { id[..8].to_string() } else { link.name.clone() },
                 addrs: link.addrs.iter().map(ToString::to_string).collect(),
+                node: link.node.clone(),
             });
             stored.save(self.inner.storage.as_ref());
         }
@@ -476,12 +481,12 @@ impl Core {
         let result = match file {
             SettingsFile::Window => {
                 let mut store = molf_settings::Store::<molf_settings::GuiSettings>::open(path, platform);
-                let revision = store.snapshot().revision.clone();
+                let revision = store.snapshot().revision;
                 store.apply(revision, &edit).map(drop).map_err(|e| format!("{e:?}"))
             }
             SettingsFile::Daemon => {
                 let mut store = molf_settings::Store::<molf_settings::DaemonSettings>::open(path, platform);
-                let revision = store.snapshot().revision.clone();
+                let revision = store.snapshot().revision;
                 store.apply(revision, &edit).map(drop).map_err(|e| format!("{e:?}"))
             }
         };
@@ -598,10 +603,10 @@ impl Core {
         if self.inner.links.lock().unwrap().contains_key(&id) {
             return;
         }
-        let addrs: Vec<SocketAddr> = {
+        let (addrs, node): (Vec<SocketAddr>, Option<String>) = {
             let stored = self.inner.stored.lock().unwrap();
             let Some(host) = stored.hosts.iter().find(|h| h.fingerprint() == Some(fingerprint)) else { return };
-            host.addrs.iter().filter_map(|a| a.parse().ok()).collect()
+            (host.addrs.iter().filter_map(|a| a.parse().ok()).collect(), host.node.clone())
         };
         let identity = self.identity();
         let mut links = self.inner.links.lock().unwrap();
@@ -613,7 +618,7 @@ impl Core {
             id.clone(),
             HostLink::start(
                 id,
-                Reach::Remote { fingerprint, addrs, identity },
+                Reach::Remote { fingerprint, addrs, node, identity },
                 self.inner.listener.clone(),
                 self.inner.device_name.clone(),
                 self.inner.active.clone(),

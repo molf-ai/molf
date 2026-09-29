@@ -99,7 +99,7 @@ impl Daemon {
         std::fs::write(
             self.dirs.daemon_file(),
             format!(
-                r#"{{ "tray": false, "remote": {{ "enabled": true, "listen": ["127.0.0.1:{}"] }}, "voice": {{ "enabled": {voice} }}{mobile} }}"#,
+                r#"{{ "tray": false, "remote": {{ "enabled": true, "iroh": false, "listen": ["127.0.0.1:{}"] }}, "voice": {{ "enabled": {voice} }}{mobile} }}"#,
                 self.port
             ),
         )

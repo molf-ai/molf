@@ -53,6 +53,9 @@ struct WindowView: View {
                 Button(.splitRight, systemImage: "rectangle.split.2x1") { split(.across) }
                 Button(.splitDown, systemImage: "rectangle.split.1x2") { split(.down) }
             }
+            if !model.problems.isEmpty {
+                ToolbarItem(placement: .primaryAction) { ProblemsButton(problems: model.problems) }
+            }
             if model.voice {
                 ToolbarItem(placement: .primaryAction) {
                     Button(.dictate, systemImage: "mic") { model.toggleDictation() }
@@ -327,6 +330,39 @@ struct RecordingCapsule: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .glassEffect(in: .capsule)
+    }
+}
+
+struct ProblemsButton: View {
+    let problems: [DaemonIssue]
+    @State private var shown = false
+
+    var body: some View {
+        Button(.problems, systemImage: "exclamationmark.triangle.fill") { shown.toggle() }
+            .foregroundStyle(.orange)
+            .popover(isPresented: $shown, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(problems.enumerated()), id: \.offset) { _, problem in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(words(problem.kind))
+                            Text(verbatim: problem.place).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            Text(verbatim: problem.detail).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(16)
+                .frame(width: 380, alignment: .leading)
+            }
+    }
+
+    private func words(_ kind: String) -> LocalizedStringResource {
+        switch kind {
+        case "state_set_aside": .problemStateSetAside
+        case "state_unreadable": .problemStateUnreadable
+        case "state_not_written": .problemStateNotWritten
+        case "remote_listen": .problemRemoteListen
+        default: .problemRemoteIdentity
+        }
     }
 }
 

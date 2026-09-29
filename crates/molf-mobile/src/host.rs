@@ -218,6 +218,7 @@ struct HostModel {
     /// Sessions `molf <folder>` asked the window to open (A4), until the
     /// interface takes them.
     opened: Vec<u64>,
+    problems: Vec<molf_proto::DaemonProblem>,
 }
 
 /// What reaches the host's thread: the connection's events, the answers
@@ -413,6 +414,10 @@ impl HostLink {
 
     pub fn extra_keys(&self) -> Option<Vec<Vec<ExtraKey>>> {
         self.model.lock().unwrap().extra_keys.clone()
+    }
+
+    pub fn problems(&self) -> Vec<crate::types::DaemonIssue> {
+        self.model.lock().unwrap().problems.iter().map(Into::into).collect()
     }
 
     pub fn take_opened(&self) -> Vec<u64> {
@@ -890,7 +895,11 @@ impl Worker {
             Update::DevicePaired { .. } if matches!(self.reach, Reach::Local { .. }) => {
                 self.listener.notice(self.host(), "device_paired".into());
             }
-            Update::Meta(_) | Update::Problems { .. } | Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
+            Update::Problems { problems } => {
+                self.model.lock().unwrap().problems = problems;
+                self.listener.settings_changed(self.host());
+            }
+            Update::Meta(_) | Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
             Update::OpenWindow { request_id, cwd } if matches!(self.reach, Reach::Local { .. }) => {
                 self.open_window(client, request_id, cwd);
             }

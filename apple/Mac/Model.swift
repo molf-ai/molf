@@ -27,7 +27,12 @@ final class Bridge: Listener, @unchecked Sendable {
     func hostsChanged() { hop { $0.hostsChanged() } }
     func sessionsChanged(host: String) { hop { $0.sessionsChanged() } }
     func screenChanged(host: String, session: UInt64) { hop { $0.terminals[session]?.value?.refresh() } }
-    func settingsChanged(host: String) { hop { $0.voice = $0.core.voiceEnabled(host: local) } }
+    func settingsChanged(host: String) {
+        hop {
+            $0.voice = $0.core.voiceEnabled(host: local)
+            $0.problems = $0.core.problems(host: local)
+        }
+    }
     func notice(host: String, code: String) { hop { $0.notice = Notice(code: code) } }
     func attention(host: String, session: UInt64, name: String, state: AgentDot) {
         hop { $0.attention(session, name: name, state: state) }
@@ -96,6 +101,7 @@ final class Model {
     var palette: PaletteMode?
     var pairing = false
     var recording: Recording?
+    var problems: [DaemonIssue] = []
     var query = ""
     var found: Bool?
     var look = Look()

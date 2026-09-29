@@ -45,6 +45,30 @@ impl Colors {
     }
 }
 
+/// Something wrong with the daemon that no call caused (the window's
+/// problems badge): `kind` is the wire's name (`state_set_aside`, …),
+/// `place` the file or the listen entry, `detail` what the system said.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DaemonIssue {
+    pub kind: String,
+    pub place: String,
+    pub detail: String,
+}
+
+impl From<&molf_proto::DaemonProblem> for DaemonIssue {
+    fn from(problem: &molf_proto::DaemonProblem) -> Self {
+        use molf_proto::DaemonProblem as P;
+        let (kind, place, detail) = match problem {
+            P::StateSetAside { kept_as, detail } => ("state_set_aside", kept_as.display(), detail),
+            P::StateUnreadable { path, detail } => ("state_unreadable", path.display(), detail),
+            P::StateNotWritten { path, detail } => ("state_not_written", path.display(), detail),
+            P::RemoteListen { listen, detail } => ("remote_listen", listen.clone(), detail),
+            P::RemoteIdentity { path, detail } => ("remote_identity", path.display(), detail),
+        };
+        DaemonIssue { kind: kind.into(), place, detail: detail.clone() }
+    }
+}
+
 /// Which of the two files a setting lives in (S1): the window's
 /// `settings.json` or the daemon's `daemon.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

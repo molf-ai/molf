@@ -1595,6 +1595,72 @@
         }
       }
     },
+    "problemRemoteIdentity" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The daemon cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone."
+          }
+        }
+      }
+    },
+    "problemRemoteListen" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This entry of remote.listen in daemon.json is not listened on."
+          }
+        }
+      }
+    },
+    "problemStateNotWritten" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The daemon could not save its sessions; the file still holds what was saved before."
+          }
+        }
+      }
+    },
+    "problemStateSetAside" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The daemon could not read its saved sessions and started without them. The file was set aside, not deleted."
+          }
+        }
+      }
+    },
+    "problemStateUnreadable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The daemon could not read its saved sessions and left the file where it is; nothing is saved until the daemon starts again."
+          }
+        }
+      }
+    },
+    "problems" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Problems"
+          }
+        }
+      }
+    },
     "processFailed" : {
       "extractionState" : "manual",
       "localizations" : {

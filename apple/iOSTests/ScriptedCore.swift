@@ -42,6 +42,7 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
     func settings(file: SettingsFile) -> String { "{}" }
     func shutdown(host: String) {}
     func takeOpened(host: String) -> [UInt64] { [] }
+    func problems(host: String) -> [DaemonIssue] { [] }
     func restartSession(host: String, session: UInt64, folder: String?) {}
     func selectExtend(host: String, session: UInt64, col: Float, row: UInt64) -> SelectionSnapshot? { nil }
     func selectHold(host: String, session: UInt64, end: Bool) -> SelectionSnapshot? { nil }

@@ -137,3 +137,18 @@ fn settings_are_read_over_their_defaults_and_written_with_their_comments() {
     let daemon: serde_json::Value = serde_json::from_str(&core.settings(SettingsFile::Daemon)).unwrap();
     assert!(daemon["remote"].is_object(), "{daemon}");
 }
+
+#[test]
+fn what_is_wrong_with_the_daemon_reaches_the_window() {
+    let temp = tempfile::Builder::new().prefix("molf-l").tempdir_in("/tmp").unwrap();
+    let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    std::fs::create_dir_all(&dirs.config).unwrap();
+    std::fs::write(dirs.daemon_file(), r#"{ "remote": { "enabled": true, "listen": ["nowhere"] } }"#).unwrap();
+    let _daemon = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
+    let core = Core::new(Arc::new(MemoryStorage::default()), Arc::new(Quiet::default()), "Mac".into());
+    core.connect_local(dirs.as_args(), None);
+    assert!(until(|| core
+        .problems(LOCAL_HOST.into())
+        .iter()
+        .any(|p| p.kind == "remote_listen" && p.place == "nowhere")));
+}

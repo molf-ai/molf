@@ -506,6 +506,11 @@ impl Core {
         }
     }
 
+    /// What is wrong with the daemon now, whole; empty when nothing is.
+    pub fn problems(&self, host: String) -> Vec<DaemonIssue> {
+        self.with_link_value(&host, HostLink::problems).unwrap_or_default()
+    }
+
     /// Sessions `molf <folder>` asked this window to open (A4), each once.
     pub fn take_opened(&self, host: String) -> Vec<u64> {
         self.with_link_value(&host, HostLink::take_opened).unwrap_or_default()

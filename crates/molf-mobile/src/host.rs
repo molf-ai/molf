@@ -1030,7 +1030,11 @@ impl Worker {
 /// The daemon is started as the GUI starts it (A1): the executable given,
 /// `--daemon`, and the directories this core looks at.
 fn spawn_daemon(exe: &std::path::Path, args: &[String]) -> std::io::Result<()> {
-    std::process::Command::new(exe)
+    let mut command = std::process::Command::new(exe);
+    if let Some(path) = molf_platform::shell::login_path(Duration::from_secs(5)) {
+        command.env("PATH", path);
+    }
+    command
         .arg("--daemon")
         .args(args)
         .stdin(std::process::Stdio::null())

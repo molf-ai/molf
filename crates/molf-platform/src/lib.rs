@@ -9,6 +9,7 @@ pub mod fds;
 pub mod host;
 pub mod paths;
 pub mod persist;
+pub mod shell;
 pub mod wake;
 
 pub use paths::Dirs;

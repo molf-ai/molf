@@ -33,6 +33,14 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
     func spawnIn(host: String, folder: String, cols: UInt16, rows: UInt16, colors: Colors?) throws -> UInt64 { try spawn(host: host, cols: cols, rows: rows) }
     func selectStart(host: String, session: UInt64, col: Float, row: UInt64, clicks: UInt8) -> SelectionSnapshot? { nil }
     func selectClear(host: String, session: UInt64) {}
+    func linkAt(host: String, session: UInt64, col: Float, row: UInt64) -> String? { nil }
+    func mouse(host: String, session: UInt64, kind: UInt8, button: UInt8, mods: UInt8, x: Float, y: Float, cellWidth: Float, cellHeight: Float) {}
+    func openPairing(host: String) -> Pairing? { nil }
+    func search(host: String, session: UInt64, query: String, backward: Bool) {}
+    func searchClose(host: String, session: UInt64) {}
+    func setSetting(file: SettingsFile, key: [String], value: String) -> String? { nil }
+    func settings(file: SettingsFile) -> String { "{}" }
+    func shutdown(host: String) {}
     func selectExtend(host: String, session: UInt64, col: Float, row: UInt64) -> SelectionSnapshot? { nil }
     func selectHold(host: String, session: UInt64, end: Bool) -> SelectionSnapshot? { nil }
     func selection(host: String, session: UInt64) -> SelectionSnapshot? { nil }

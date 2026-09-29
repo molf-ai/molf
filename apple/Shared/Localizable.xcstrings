@@ -2486,6 +2486,17 @@
         }
       }
     },
+    "showTab" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Tab %(number)lld"
+          }
+        }
+      }
+    },
     "smallerText" : {
       "extractionState" : "manual",
       "localizations" : {

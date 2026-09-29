@@ -5,6 +5,11 @@ import SwiftUI
 struct MolfApp: App {
     @State private var model = Model.live()
 
+    init() {
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        UserDefaults.standard.setVolatileDomain(arguments.merging(["AppleWindowTabbingMode": "always"]) { given, _ in given }, forName: UserDefaults.argumentDomain)
+    }
+
     var body: some Scene {
         WindowGroup(for: UUID.self) { $id in
             WindowView(model: model, id: $id)
@@ -89,6 +94,13 @@ struct MolfCommands: Commands {
             Button(.biggerText) { model.zoom(1) }.keyboardShortcut("+")
             Button(.smallerText) { model.zoom(-1) }.keyboardShortcut("-")
             Button(.actualSize) { model.zoom(nil) }.keyboardShortcut("0")
+        }
+        CommandGroup(after: .windowArrangement) {
+            Divider()
+            ForEach(1...9, id: \.self) { number in
+                Button(.showTab(number: number)) { model.selectTab(number) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(number)")))
+            }
         }
         CommandGroup(before: .sidebar) {
             Button(.goToSession) { model.palette = .sessions }.keyboardShortcut("k")

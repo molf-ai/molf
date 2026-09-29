@@ -78,6 +78,11 @@ final class Rig {
                     window.sendEvent(event)
                 }
             }
+        case "tabs":
+            let text = NSApp.windows.filter { $0.canBecomeKey }.map { window in
+                "\(window.windowNumber) visible \(window.isVisible) key \(window.isKeyWindow) mode \(window.tabbingMode.rawValue) group \(window.tabGroup?.windows.map(\.windowNumber) ?? []) selected \(window.tabGroup?.selectedWindow === window) label \((window.tab.accessoryView as? NSTextField)?.stringValue ?? "-")"
+            }.joined(separator: "\n")
+            try? text.write(to: dir.appending(path: "tabs.txt"), atomically: true, encoding: .utf8)
         case "front": NSApp.activate()
         case "quit": NSApp.terminate(nil)
         case "query": model.query = argument

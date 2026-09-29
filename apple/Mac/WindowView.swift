@@ -130,7 +130,7 @@ struct WindowView: View {
     private func adopt() {
         guard model.state == .connected, let window else { return }
         if let id {
-            if let host = model.joins.removeValue(forKey: id)?.value, host !== window {
+            if let host = model.joins.removeValue(forKey: id)?.value, host.tabGroup?.windows.contains(window) != true {
                 host.addTabbedWindow(window, ordered: .above)
                 window.makeKeyAndOrderFront(nil)
             }

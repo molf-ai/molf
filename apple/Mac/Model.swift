@@ -74,6 +74,8 @@ final class Model {
     @ObservationIgnored var joins: [UUID: Weak<NSWindow>] = [:]
     @ObservationIgnored private var windows: [UUID: Weak<NSWindow>] = [:]
     @ObservationIgnored private var claimed: Set<UUID> = []
+    @ObservationIgnored private var apart: [NSWindow] = []
+    @ObservationIgnored private var groups: [ObjectIdentifier: NSKeyValueObservation] = [:]
     @ObservationIgnored private var spawningTab = false
     @ObservationIgnored private var quitting = false
     @ObservationIgnored var dictating: UInt64? { recording?.session }
@@ -121,11 +123,12 @@ final class Model {
         core.initLogging()
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "molf")
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        let model = Model(core: core, store: support.appending(path: "tabs.json"))
+        let rig = ProcessInfo.processInfo.environment["MOLF_RIG"].map { URL(fileURLWithPath: $0) }
+        let model = Model(core: core, store: (rig ?? support).appending(path: "tabs.json"))
         bridge.model = model
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return model }
         let daemon = Bundle.main.executableURL?.deletingLastPathComponent().appending(path: "molf-daemon").path
-        core.connectLocal(dirsArgs: [], daemon: daemon.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil })
+        core.connectLocal(dirsArgs: Array(CommandLine.arguments.dropFirst()), daemon: daemon.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil })
         model.follow(settings: support.appending(path: "settings.json"))
         model.notifier = Notifier(model: model)
         #if DEBUG
@@ -195,7 +198,35 @@ final class Model {
         let host = separate ? nil : current.flatMap(window)
         Task {
             guard let session = await spawn(near: near) else { return }
-            opener?(open(session, joining: host))
+            let tab = open(session, joining: host)
+            if separate { standApart() }
+            opener?(tab)
+        }
+    }
+
+    private func standApart() {
+        apart = NSApp.windows.filter { $0.tabbingMode == .automatic }
+        apart.forEach { $0.tabbingMode = .disallowed }
+    }
+
+    func selectTab(_ number: Int) {
+        guard let tabs = current.flatMap(window)?.tabGroup?.windows, tabs.indices.contains(number - 1) else { return }
+        tabs[number - 1].makeKeyAndOrderFront(nil)
+    }
+
+    func numberTabs() {
+        let shown = windows.values.compactMap(\.value)
+        let live = Dictionary(shown.compactMap(\.tabGroup).map { (ObjectIdentifier($0), $0) }, uniquingKeysWith: { first, _ in first })
+        groups = live.mapValues { group in
+            groups[ObjectIdentifier(group)] ?? group.observe(\.windows) { [weak self] _, _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.numberTabs() } }
+            }
+        }
+        for window in shown {
+            let index = window.tabGroup?.windows.firstIndex(of: window) ?? 9
+            let label = window.tab.accessoryView as? NSTextField ?? tabNumber()
+            label.stringValue = index < 9 ? "⌘\(index + 1)" : ""
+            window.tab.accessoryView = label
         }
     }
 
@@ -359,6 +390,9 @@ final class Model {
         if window.isKeyWindow || current == nil {
             current = id
         }
+        apart.forEach { $0.tabbingMode = .automatic }
+        apart = []
+        numberTabs()
     }
 
     func window(_ id: UUID) -> NSWindow? {
@@ -377,6 +411,7 @@ final class Model {
                 guard let self, !self.quitting, let id = self.windows.first(where: { $0.value.value === window })?.key else { return }
                 self.windows[id] = nil
                 self.claimed.remove(id)
+                DispatchQueue.main.async { self.numberTabs() }
                 self.tabs[id] = nil
                 if self.current == id {
                     self.current = self.windows.first { $0.value.value?.isVisible == true }?.key
@@ -557,4 +592,12 @@ final class Model {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
+}
+
+@MainActor
+private func tabNumber() -> NSTextField {
+    let label = NSTextField(labelWithString: "")
+    label.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+    label.textColor = .tertiaryLabelColor
+    return label
 }

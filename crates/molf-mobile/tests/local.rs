@@ -77,6 +77,10 @@ fn the_local_daemon_is_the_first_host_and_the_window_holds_its_seat() {
     let info = daemon.sessions().into_iter().find(|s| s.id.0 == session).unwrap();
     assert_eq!((info.cols, info.rows), (50, 10), "the window's size, not an observer's");
 
+    core.text(LOCAL_HOST.into(), session, "printf '\\a'".into());
+    core.key(LOCAL_HOST.into(), session, "enter".into(), 0, None);
+    assert!(until(|| core.screen(LOCAL_HOST.into(), session).is_some_and(|s| s.bells > 0)), "no bell");
+
     core.search(LOCAL_HOST.into(), session, "FROM-the".into(), true);
     let searched = || core.screen(LOCAL_HOST.into(), session).and_then(|s| s.search);
     assert!(until(|| searched().is_some_and(|s| s.found == Some(true))), "{:?}", searched());

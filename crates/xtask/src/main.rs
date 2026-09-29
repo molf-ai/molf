@@ -1,7 +1,7 @@
 //! `cargo xtask live [filter] [-- test args]`: build `molf` and `molf-hook`,
 //! then run the `live` tests against that build (TS5).
 //! `cargo xtask mobile-live [scenario…]`: the phone's layer 3, in `mobile.rs`.
-//! `cargo xtask app`: `target/molf.app` with both binaries, in `app.rs`.
+//! `cargo xtask app`: `target/molf.app`, the Mac window with the daemon inside, in `app.rs`.
 //!
 //! Only building and running. Each test starts its own display, buses and
 //! application and removes them itself, so a failed or interrupted run leaves

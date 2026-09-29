@@ -63,6 +63,8 @@ pub struct Showing {
     /// text while the picture scrolls, and goes when that text changes.
     pub selection: Option<Selection>,
     pub search: Option<Search>,
+    /// Bells rung since the showing began (T19): the view flashes when it grows.
+    pub bells: u64,
 }
 
 /// A search under way (T8): the query, which answer counts, and the match
@@ -105,6 +107,7 @@ impl Showing {
             detached: false,
             selection: None,
             search: None,
+            bells: 0,
         }
     }
 
@@ -864,6 +867,18 @@ impl Worker {
             Update::InputRejected { session, error, .. } => {
                 tracing::warn!(session = session.0, "input rejected: {error}");
                 self.listener.notice(self.host(), crate::api::code_name(&error));
+            }
+            Update::Meta(meta) if meta.bell => {
+                let rung = match self.model.lock().unwrap().showings.get_mut(&meta.session) {
+                    Some(showing) => {
+                        showing.bells += 1;
+                        true
+                    }
+                    None => false,
+                };
+                if rung {
+                    self.listener.screen_changed(self.host(), meta.session.0);
+                }
             }
             Update::Meta(_) | Update::Problems { .. } | Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
             Update::ShuttingDown | Update::OpenWindow { .. } => {}

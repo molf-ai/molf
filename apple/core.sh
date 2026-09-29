@@ -18,6 +18,7 @@ put() {
   cmp -s "$1" "$2" || cp "$1" "$2"
 }
 cargo_outside_xcode build -p molf-mobile --target $TARGET --profile $PROFILE
+cargo_outside_xcode build -p molf-mobile
 FRESH=$(mktemp -d)
 trap 'rm -rf "$FRESH"' EXIT
 cargo_outside_xcode run -q -p molf-mobile --features cli --bin uniffi-bindgen -- generate --library target/debug/libmolf_mobile.dylib --language swift --out-dir "$FRESH"

@@ -177,6 +177,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: su.molf.app
+        ARCHS: arm64
         PRODUCT_NAME: molf
         PRODUCT_MODULE_NAME: molf
         ENABLE_HARDENED_RUNTIME: YES
@@ -203,6 +204,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: su.molf.app.tests
+        ARCHS: arm64
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/molf.app/Contents/MacOS/molf"
         BUNDLE_LOADER: "$(TEST_HOST)"

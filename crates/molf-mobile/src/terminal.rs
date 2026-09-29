@@ -180,6 +180,53 @@ impl Core {
         }
     }
 
+    /// What a ⌘-click at `col` cells on the absolute row `row` opens: an
+    /// OSC 8 address or a URL in the text, only of the schemes a terminal
+    /// is expected to open (T8).
+    pub fn link_at(&self, host: String, session: u64, col: f32, row: u64) -> Option<String> {
+        let (at, _) = point(col, row);
+        self.with_link_value(&host, |link| {
+            link.showing(SessionId(session), |showing| {
+                let line = showing.replica.line_at(row)?;
+                molf_proto::links::link_at(line, at.col, molf_platform::host::name()).map(|found| found.url)
+            })
+        })
+        .flatten()
+        .flatten()
+    }
+
+    /// The pointer, for a program that asked for the mouse (D107): `kind`
+    /// 0 press, 1 release, 2 motion; `button` 0 none, 1 left, 2 middle, 3
+    /// right; `x`, `y` in pixels inside the grid, with the cell they are
+    /// measured in. The engine encodes it in the program's mode.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mouse(
+        &self,
+        host: String,
+        session: u64,
+        kind: u8,
+        button: u8,
+        mods: u8,
+        x: f32,
+        y: f32,
+        cell_width: f32,
+        cell_height: f32,
+    ) {
+        let kind = match kind {
+            0 => molf_proto::MouseKind::Press,
+            1 => molf_proto::MouseKind::Release,
+            _ => molf_proto::MouseKind::Motion,
+        };
+        let button = match button {
+            1 => molf_proto::MouseButton::Left,
+            2 => molf_proto::MouseButton::Middle,
+            3 => molf_proto::MouseButton::Right,
+            _ => molf_proto::MouseButton::None,
+        };
+        let event = molf_proto::MouseInput { kind, button, mods, x, y, cell_width, cell_height };
+        self.with_link(&host, |link| link.input(SessionId(session), InputEvent::Mouse(event)));
+    }
+
     /// Find the next match of `query`, older when `backward` (T8). The
     /// answer comes as `screen_changed`, with the matches in `search`.
     pub fn search(&self, host: String, session: u64, query: String, backward: bool) {

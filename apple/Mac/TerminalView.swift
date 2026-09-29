@@ -88,6 +88,9 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     private var position: ScrollPosition?
     private var scrolling = false
     private var marked = NSAttributedString()
+    private var bells: UInt64?
+    private var blink: Timer?
+    private var blinkedOff = false
     var onFocus: () -> Void = {}
     var wanted = false {
         didSet { if wanted, !oldValue { take() } }
@@ -146,12 +149,14 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
 
     override func becomeFirstResponder() -> Bool {
         needsDisplay = true
+        DispatchQueue.main.async { [weak self] in self?.keepBlinking() }
         onFocus()
         return true
     }
 
     override func resignFirstResponder() -> Bool {
         needsDisplay = true
+        DispatchQueue.main.async { [weak self] in self?.keepBlinking() }
         return true
     }
 
@@ -181,6 +186,11 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
         if !scrolling {
             position = screen?.position
         }
+        if let rung = screen?.bells, let heard = bells, rung > heard, model.look.visualBell {
+            flash()
+        }
+        bells = screen?.bells
+        keepBlinking()
         if model.finding == session, model.found != screen?.search?.found {
             model.found = screen?.search?.found
         }
@@ -221,6 +231,43 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
             tint(row: at.top + UInt64(line), top: top)
         }
         drawCursor(screen, at: at, shift: shift)
+    }
+
+    private func flash() {
+        wantsLayer = true
+        let veil = CALayer()
+        veil.frame = bounds
+        veil.backgroundColor = foreground.withAlphaComponent(0.12).cgColor
+        layer?.addSublayer(veil)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { veil.removeFromSuperlayer() }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.duration = 0.3
+        veil.opacity = 0
+        veil.add(fade, forKey: "fade")
+        CATransaction.commit()
+    }
+
+    private var focused: Bool {
+        window?.isKeyWindow == true && window?.firstResponder === self
+    }
+
+    private func keepBlinking() {
+        let wanted = screen?.cursor?.blink == true && focused
+        guard wanted != (blink != nil) else { return }
+        blink?.invalidate()
+        blink = nil
+        blinkedOff = false
+        guard wanted else { return }
+        blink = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.blinkedOff.toggle()
+                self.needsDisplay = true
+            }
+        }
     }
 
     func focusAgain() {
@@ -284,7 +331,9 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
 
     private func drawCursor(_ screen: ScreenSnapshot, at: ScrollPosition, shift: CGFloat) {
         guard let cursor = screen.cursor, let (left, top) = cursorCell else { return }
-        let focused = window?.isKeyWindow == true && window?.firstResponder === self
+        if blinkedOff, marked.length == 0 {
+            return
+        }
         let color = model.dictating == session ? NSColor.systemRed : foreground
         color.setFill()
         if marked.length > 0 {
@@ -344,17 +393,94 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
         return (UInt16(col), UInt16(row))
     }
 
+    private func programHasMouse(_ event: NSEvent) -> Bool {
+        screen?.mouse == true && !event.modifierFlags.contains(.shift)
+    }
+
+    private func report(_ event: NSEvent, kind: UInt8, button: UInt8) {
+        let point = convert(event.locationInWindow, from: nil)
+        let x = Float(max(0, min(point.x - pad.width, CGFloat(cols) * cellWidth - 1)))
+        let y = Float(max(0, min(point.y - pad.height, CGFloat(rows) * cellHeight - 1)))
+        model.core.mouse(
+            host: local, session: session, kind: kind, button: button, mods: modifierBits(event.modifierFlags),
+            x: x, y: y, cellWidth: Float(cellWidth), cellHeight: Float(cellHeight)
+        )
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect, .cursorUpdate], owner: self))
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.iBeam.set()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if programHasMouse(event) {
+            report(event, kind: 2, button: 0)
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        guard let (col, row) = cell(at: convert(event.locationInWindow, from: nil)) else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        if event.modifierFlags.contains(.command), let (col, row) = cell(at: point),
+           let url = model.core.linkAt(host: local, session: session, col: col, row: row).flatMap(URL.init(string:)) {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        if programHasMouse(event) {
+            return report(event, kind: 0, button: 1)
+        }
+        guard let (col, row) = cell(at: point) else { return }
         selection = model.core.selectStart(host: local, session: session, col: col, row: row, clicks: UInt8(min(event.clickCount, 3)))
         needsDisplay = true
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if programHasMouse(event) {
+            return report(event, kind: 2, button: 1)
+        }
         guard let (col, row) = cell(at: convert(event.locationInWindow, from: nil)) else { return }
         selection = model.core.selectExtend(host: local, session: session, col: col, row: row)
         needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if programHasMouse(event) {
+            report(event, kind: 1, button: 1)
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard programHasMouse(event) else { return super.rightMouseDown(with: event) }
+        report(event, kind: 0, button: 3)
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        guard programHasMouse(event) else { return super.rightMouseUp(with: event) }
+        report(event, kind: 1, button: 3)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        if programHasMouse(event) {
+            report(event, kind: 0, button: 2)
+        }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        if programHasMouse(event) {
+            report(event, kind: 1, button: 2)
+        }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(withTitle: String(localized: .copy), action: #selector(copy(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: String(localized: .paste), action: #selector(paste(_:)), keyEquivalent: "")
+        return menu
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -382,10 +508,11 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
             model.core.key(host: local, session: session, key: name, mods: mods, text: nil)
             return
         }
-        if !hasMarkedText(), event.modifierFlags.contains(.control), let char = event.charactersIgnoringModifiers?.first {
+        if !hasMarkedText(), !event.modifierFlags.isDisjoint(with: [.control, .option]), let char = event.charactersIgnoringModifiers?.first {
             clearSelection()
             let text = String(char)
-            model.core.key(host: local, session: session, key: text == " " ? "space" : text.lowercased(), mods: mods, text: text)
+            let typed = event.modifierFlags.contains(.control) ? text : event.characters ?? text
+            model.core.key(host: local, session: session, key: text == " " ? "space" : text.lowercased(), mods: mods, text: typed)
             return
         }
         interpretKeyEvents([event])
@@ -413,7 +540,19 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
 
     @objc func paste(_ sender: Any?) {
         guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
-        model.core.paste(host: local, session: session, text: text)
+        let lines = text.split(whereSeparator: \.isNewline).count
+        guard model.look.confirmPaste, lines > 1, let window else {
+            return model.core.paste(host: local, session: session, text: text)
+        }
+        let alert = NSAlert()
+        alert.messageText = String(localized: .pasteTitle)
+        alert.informativeText = String(localized: .pasteBody(lines: lines))
+        alert.addButton(withTitle: String(localized: .pasteConfirm))
+        alert.addButton(withTitle: String(localized: .cancel))
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .alertFirstButtonReturn, let self else { return }
+            MainActor.assumeIsolated { self.model.core.paste(host: local, session: self.session, text: text) }
+        }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {

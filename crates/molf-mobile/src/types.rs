@@ -77,6 +77,9 @@ pub struct ScreenSnapshot {
     /// A search under way (T8), with its matches on the rows held.
     #[uniffi(default = None)]
     pub search: Option<SearchSnapshot>,
+    /// Bells rung since the showing began: a flash when it grows (T19).
+    #[uniffi(default = 0)]
+    pub bells: u64,
 }
 
 /// A run of cells a search matched, by absolute row; `len` may run on
@@ -403,6 +406,7 @@ impl ScreenSnapshot {
                     found: search.found,
                 }
             }),
+            bells: showing.bells,
         }
     }
 }

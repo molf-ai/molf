@@ -151,12 +151,12 @@ nix-выражение самого Ghostty (input `ghostty` на том же к
 агента), `pipe` + `fcntl` вместо `pipe2`, канонизация путей; принятый
 TCP-сокет телефона возвращается в блокирующий режим — BSD наследует
 `O_NONBLOCK` слушателя, Linux нет; loopback зовётся `lo0`; Option — не
-Alt, пока не попросят (`option_as_alt`, D133). Значок в строке меню — `NSStatusItem` в процессе
-окна (TR1, TR7, D167). Приложение — `/Applications/molf.app` из `cargo
-xtask app --install`: release, подпись сертификатом разработчика с
-hardened runtime (D168); без `LANG` в окружении (запуск из Finder)
-процесс окна ставит его по региону системы до первого потока, иначе
-`en_US.UTF-8`. Код Darwin собирается только на macOS: проверяется на
+Alt, пока не попросят (`option_as_alt`, D133). Окно Mac — приложение
+SwiftUI `apple/Mac` над ядром телефона (D174); в бандле рядом с ним
+`molf-daemon` (этот бинарник, запускается окном как `--daemon`) и
+`molf-hook`. Приложение — `/Applications/molf.app` из `cargo xtask app
+--install`: `xcodebuild` цели `molf-mac`, release, подпись командой
+разработчика с hardened runtime (D168). Код Darwin собирается только на macOS: проверяется на
 ноутбуке владельца по ssh, не здесь.
 
 ## Проверено
@@ -176,13 +176,10 @@ hardened runtime (D168); без `LANG` в окружении (запуск из 
 `cargo test --workspace --exclude live` зелёный, `cargo clippy`, `cargo
 fmt --check`, `cargo xtask live` — сценарии macOS (TS9). Пакет
 `nix build` на darwin не делался: подпись и `nix build` — отдельный вопрос
-([план](../plan/README.md#macos-приложение-по-макету)). `.app` собирает
-`cargo xtask app` (D164, D168): release `molf` и `molf-hook`, `Info.plist`
-и права из `assets/macos/`, иконка, подпись сертификатом разработчика с
-hardened runtime; `--install` — в `/Applications`. Проверено 2026-09-28:
-`codesign --verify --strict` доволен, подпись — Apple Development; molf из
-Finder — два процесса, окно и демон, помощника трея нет; первый терминал
-в `~`; `tell application "molf" to quit` закрывает окно, демон живёт.
+([план](../plan/README.md#macos-нативное-приложение)). `.app` собирает
+`cargo xtask app` (D164, D168, D174): `xcodebuild` цели `molf-mac`,
+`apple/daemon.sh` кладёт release `molf` как `molf-daemon` и `molf-hook` и
+подписывает их; `--install` — в `/Applications`.
 
 ## Из архива
 

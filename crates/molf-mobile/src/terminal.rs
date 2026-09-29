@@ -180,6 +180,19 @@ impl Core {
         }
     }
 
+    /// Find the next match of `query`, older when `backward` (T8). The
+    /// answer comes as `screen_changed`, with the matches in `search`.
+    pub fn search(&self, host: String, session: u64, query: String, backward: bool) {
+        let direction =
+            if backward { molf_proto::SearchDirection::Backward } else { molf_proto::SearchDirection::Forward };
+        self.with_link(&host, |link| link.search(SessionId(session), query, direction));
+    }
+
+    /// The search ends; the daemon's viewport goes back to the bottom.
+    pub fn search_close(&self, host: String, session: u64) {
+        self.with_link(&host, |link| link.search_close(SessionId(session)));
+    }
+
     /// Whether the host's daemon has voice input on (V8): `false` until it
     /// said, and without it the interface draws no microphone.
     pub fn voice_enabled(&self, host: String) -> bool {

@@ -142,8 +142,13 @@ struct PaneView: View {
                 if split {
                     PaneHeader(row: model.row(session), focused: session == focus)
                 }
-                TerminalPane(model: model, session: session, focused: session == focus) {
+                TerminalPane(model: model, session: session, focused: session == focus && model.finding != session) {
                     model.focus(session, in: tab)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if model.finding == session {
+                        FindBar(model: model, session: session).padding(8)
+                    }
                 }
             }
         case .split(let axis, let parts):
@@ -201,6 +206,43 @@ struct Split<Content: View>: View {
         .onChange(of: parts.count) { shares = [] }
     }
 
+}
+
+struct FindBar: View {
+    @Bindable var model: Model
+    let session: UInt64
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(.findField, text: $model.query)
+                .textFieldStyle(.plain)
+                .frame(width: 180)
+                .focused($focused)
+                .onSubmit { model.findAgain(backward: true) }
+                .onChange(of: model.query) { model.findAgain(backward: true) }
+                .onKeyPress(.escape) {
+                    model.endFind()
+                    return .handled
+                }
+            if model.found == false, !model.query.isEmpty {
+                Text(.noMatches).font(.caption).foregroundStyle(.secondary)
+            }
+            Button(.findPrevious, systemImage: "chevron.up") { model.findAgain(backward: true) }
+                .labelStyle(.iconOnly).buttonStyle(.borderless)
+            Button(.findNext, systemImage: "chevron.down") { model.findAgain(backward: false) }
+                .labelStyle(.iconOnly).buttonStyle(.borderless)
+            Button(.done) { model.endFind() }.buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .glassEffect(in: .capsule)
+        .onAppear {
+            focused = true
+            if !model.query.isEmpty { model.findAgain(backward: true) }
+        }
+    }
 }
 
 struct PaneHeader: View {

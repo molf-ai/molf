@@ -76,6 +76,17 @@ fn the_local_daemon_is_the_first_host_and_the_window_holds_its_seat() {
     assert!(until(|| text(&core, session).contains("\nfrom-the-mac")), "{}", text(&core, session));
     let info = daemon.sessions().into_iter().find(|s| s.id.0 == session).unwrap();
     assert_eq!((info.cols, info.rows), (50, 10), "the window's size, not an observer's");
+
+    core.search(LOCAL_HOST.into(), session, "FROM-the".into(), true);
+    let searched = || core.screen(LOCAL_HOST.into(), session).and_then(|s| s.search);
+    assert!(until(|| searched().is_some_and(|s| s.found == Some(true))), "{:?}", searched());
+    let search = searched().unwrap();
+    assert!(search.matches.len() >= 2, "the echo and its output: {:?}", search.matches);
+    assert!(search.current.is_some_and(|c| search.matches.contains(&c)), "{search:?}");
+    core.search(LOCAL_HOST.into(), session, "nowhere-at-all".into(), true);
+    assert!(until(|| searched().is_some_and(|s| s.found == Some(false) && s.matches.is_empty())));
+    core.search_close(LOCAL_HOST.into(), session);
+    assert!(searched().is_none());
 }
 
 #[test]

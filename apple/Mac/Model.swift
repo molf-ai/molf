@@ -60,6 +60,9 @@ final class Model {
     @ObservationIgnored private var spawningTab = false
     @ObservationIgnored private var quitting = false
     @ObservationIgnored var dictating: UInt64?
+    @ObservationIgnored private var watcher: DispatchSourceFileSystemObject?
+    @ObservationIgnored private var appearance: NSKeyValueObservation?
+    @ObservationIgnored private var settings: URL?
 
     var state: HostState = .offline
     var sessions: [SessionRow] = []
@@ -73,6 +76,11 @@ final class Model {
     var closing: Closing?
     var asking: UUID?
     var current: UUID?
+    var finding: UInt64?
+    var query = ""
+    var found: Bool?
+    var look = Look()
+    var colors = Look().colors(NSAppearance(named: .darkAqua)!)
 
     init(core: any CoreProtocol, store: URL? = nil) {
         self.core = core
@@ -93,6 +101,7 @@ final class Model {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return model }
         let daemon = Bundle.main.executableURL?.deletingLastPathComponent().appending(path: "molf-daemon").path
         core.connectLocal(dirsArgs: [], daemon: daemon.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil })
+        model.follow(settings: support.appending(path: "settings.json"))
         #if DEBUG
         Rig.running = Rig(model: model)
         #endif
@@ -100,6 +109,37 @@ final class Model {
             MainActor.assumeIsolated { model.quitting = true }
         }
         return model
+    }
+
+    func follow(settings url: URL) {
+        settings = url
+        restyle()
+        let descriptor = Darwin.open(url.deletingLastPathComponent().path, O_EVTONLY)
+        if descriptor >= 0 {
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+            source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.restyle() } }
+            source.setCancelHandler { Darwin.close(descriptor) }
+            source.resume()
+            watcher = source
+        }
+        appearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.restyle() }
+        }
+    }
+
+    func restyle() {
+        let now = settings.map { Look(settings: $0) } ?? Look()
+        let painted = now.colors(NSApp.effectiveAppearance)
+        if now != look {
+            look = now
+            terminals.values.forEach { $0.value?.restyle() }
+        }
+        if painted != colors {
+            colors = painted
+            for session in terminals.keys {
+                core.setColors(host: local, session: session, colors: painted)
+            }
+        }
     }
 
     func newTab(showing session: UInt64) -> UUID {
@@ -230,7 +270,7 @@ final class Model {
     func spawn(near session: UInt64?) async -> UInt64? {
         let folder = session.flatMap(row).map { ($0.cwd as NSString).expandingTildeInPath } ?? "~"
         let core = core
-        let colors = Theme.current
+        let colors = colors
         let spawned = await Task.detached { try? core.spawnIn(host: local, folder: folder, cols: 80, rows: 24, colors: colors) }.value
         if spawned == nil {
             notice = .failed
@@ -320,6 +360,20 @@ final class Model {
         guard let at = rows.firstIndex(of: moved) else { return }
         let before = pinned ? 0 : sessions.count { $0.pinned && $0.id != moved.id }
         core.reorder(host: local, session: moved.id, index: UInt32(before + at), pinned: pinned)
+    }
+
+    func findAgain(backward: Bool) {
+        guard let finding else { return }
+        found = nil
+        core.search(host: local, session: finding, query: query, backward: backward)
+    }
+
+    func endFind() {
+        guard let finding else { return }
+        self.finding = nil
+        found = nil
+        core.searchClose(host: local, session: finding)
+        terminals[finding]?.value?.focusAgain()
     }
 
     func copy(_ text: String) {

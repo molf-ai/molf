@@ -62,6 +62,16 @@ pub struct Showing {
     /// What the person selected (T5), by absolute row: it stays on its
     /// text while the picture scrolls, and goes when that text changes.
     pub selection: Option<Selection>,
+    pub search: Option<Search>,
+}
+
+/// A search under way (T8): the query, which answer counts, and the match
+/// the daemon scrolled to, by absolute row.
+pub struct Search {
+    pub query: String,
+    revision: u64,
+    pub current: Option<molf_proto::search::Match>,
+    pub found: Option<bool>,
 }
 
 /// What copying a selection needs once it has ended (`take_selection`).
@@ -94,6 +104,7 @@ impl Showing {
             attaching: false,
             detached: false,
             selection: None,
+            search: None,
         }
     }
 
@@ -210,6 +221,9 @@ pub enum Msg {
     /// about the one that replaced it.
     Event(u64, Event),
     Attached(u64, SessionId, Box<CallResult>),
+    /// The answer to `Search`, in its place among the screens: the daemon
+    /// queues the screen it scrolled to ahead of it.
+    Found(u64, SessionId, Box<CallResult>),
     /// Drop this connection and make a new one now: the network changed,
     /// or a ping went unanswered (MB7).
     Reconnect,
@@ -537,6 +551,40 @@ impl HostLink {
         }
     }
 
+    /// The next match of `query` towards older output or newer (T8): the
+    /// daemon scrolls to it, and the showing marks it and every other one
+    /// on the rows it holds.
+    pub fn search(&self, session: SessionId, query: String, direction: molf_proto::SearchDirection) {
+        let (client, incarnation, revision) = {
+            let mut model = self.model.lock().unwrap();
+            let incarnation = model.sessions.incarnation(session);
+            let client = model.client.clone();
+            let Some(showing) = model.showings.get_mut(&session) else { return };
+            let revision = showing.search.as_ref().map_or(0, |s| s.revision) + 1;
+            showing.search = Some(Search { query: query.clone(), revision, current: None, found: None });
+            (client, incarnation, revision)
+        };
+        let (Some(client), Some(incarnation)) = (client, incarnation) else { return };
+        if query.is_empty() {
+            return;
+        }
+        let to_worker = self.to_worker.clone();
+        let generation = self.generation.load(Ordering::Acquire);
+        client.request_with(
+            Call::Search { session, incarnation, query, query_revision: revision, direction },
+            move |result| {
+                let _ = to_worker.send(Msg::Found(generation, session, Box::new(result)));
+            },
+        );
+    }
+
+    pub fn search_close(&self, session: SessionId) {
+        if let Some(showing) = self.model.lock().unwrap().showings.get_mut(&session) {
+            showing.search = None;
+        }
+        self.send(Call::SearchClose { session });
+    }
+
     /// The finger is off and no fling carries the picture: it comes to rest
     /// on a whole row.
     pub fn settle(&self, session: SessionId) -> Option<View> {
@@ -713,7 +761,9 @@ impl Worker {
             }
             match self.inbox.recv_timeout(Duration::from_millis(250)) {
                 // A connection that is over says nothing about this one.
-                Ok(Msg::Event(from, _)) | Ok(Msg::Attached(from, _, _)) if from != generation => {}
+                Ok(Msg::Event(from, _)) | Ok(Msg::Attached(from, _, _)) | Ok(Msg::Found(from, _, _))
+                    if from != generation => {}
+                Ok(Msg::Found(_, session, result)) => self.on_found(session, *result),
                 Ok(Msg::Event(_, Event::Update(update))) => self.on_update(&client, *update),
                 Ok(Msg::Attached(_, session, result)) => self.on_attached(session, *result),
                 Ok(Msg::Reconnect) => {
@@ -855,6 +905,20 @@ impl Worker {
                 }
             }
         }
+    }
+
+    fn on_found(&self, session: SessionId, result: CallResult) {
+        let CallResult::Match { query_revision, found } = result else { return };
+        {
+            let mut model = self.model.lock().unwrap();
+            let Some(showing) = model.showings.get_mut(&session) else { return };
+            let offset = showing.replica.screen.scrollback.offset;
+            let Some(search) = showing.search.as_mut().filter(|s| s.revision == query_revision) else { return };
+            search.found = Some(found.is_some());
+            search.current =
+                found.map(|m| molf_proto::search::Match { row: offset + u64::from(m.row), col: m.col, len: m.len });
+        }
+        self.listener.screen_changed(self.host(), session.0);
     }
 
     fn on_attached(&self, session: SessionId, result: CallResult) {

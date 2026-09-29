@@ -99,3 +99,44 @@ pub fn terminal_look(settings: &Settings, cx: &App) -> TerminalLook {
         colors: colors(settings, cx),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, WindowAppearance};
+    use gpui_component::ThemeMode;
+    use molf_settings::gui::{Appearance, Mode};
+
+    /// The Mac window has no theme library (D174): it reads each theme's
+    /// terminal colours from a table this derives, so both windows paint a
+    /// theme alike. `MOLF_WRITE_THEMES=1` rewrites the table.
+    #[gpui::test]
+    fn the_mac_window_carries_every_theme_s_terminal_colours(cx: &mut TestAppContext) {
+        let table = cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::themes::init(cx);
+            let mut table = serde_json::Map::new();
+            for (name, mode) in crate::themes::available(cx) {
+                let dark = mode == ThemeMode::Dark;
+                let appearance = Appearance {
+                    mode: if dark { Mode::Dark } else { Mode::Light },
+                    language: "system".into(),
+                    light: name.to_string(),
+                    dark: name.to_string(),
+                };
+                crate::themes::apply(&appearance, WindowAppearance::Dark, cx);
+                let colors = cx.global::<super::ThemeColors>().0.clone();
+                table.insert(
+                    name.to_string(),
+                    serde_json::json!({ "dark": dark, "fg": colors.foreground, "bg": colors.background, "palette": colors.palette }),
+                );
+            }
+            serde_json::to_string_pretty(&table).unwrap() + "\n"
+        });
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apple/Mac/Themes.json");
+        if std::env::var_os("MOLF_WRITE_THEMES").is_some() {
+            std::fs::write(&path, &table).unwrap();
+        }
+        let committed = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(committed == table, "apple/Mac/Themes.json is stale: run with MOLF_WRITE_THEMES=1");
+    }
+}

@@ -1,18 +1,71 @@
 import AppKit
 
-enum Theme {
-    static let dark = Colors(
-        fg: 0xB3B1AD, bg: 0x0D1016,
-        palette: [0x0D1016, 0xEF7177, 0xAAD84C, 0xFEB454, 0x5AC1FE, 0xD2A6FF, 0x5A728B, 0xB3B1AD,
-                  0x52514F, 0xF28B90, 0xBDE373, 0xFFC97A, 0x85D2FF, 0xE0C2FF, 0x7F94A8, 0xFFFFFF]
-    )
-    static let light = Colors(
-        fg: 0x5C6166, bg: 0xFCFCFC,
-        palette: [0x5C6166, 0xF07171, 0x85B304, 0xF1AD49, 0x55B4D3, 0x9371F0, 0x4DBF99, 0xF4F4F5,
-                  0x99A0A6, 0xE65050, 0x6C9200, 0xD89A2F, 0x399EE6, 0xA37ACC, 0x2FA07E, 0xFCFCFC]
-    )
+struct Look: Equatable {
+    var light = "Aurora Light"
+    var dark = "Ayu Dark"
+    var mode = "system"
+    var family = "Lilex"
+    var size: CGFloat = 13
+    var palette: [UInt32]?
+    var cursor: UInt8 = 1
+    var visualBell = true
+    var confirmPaste = true
 
-    static var current: Colors {
-        NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+    static let themes: [String: Colors] = {
+        guard let url = Bundle.main.url(forResource: "Themes", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let table = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Any]]
+        else { return [:] }
+        return table.compactMapValues { entry in
+            guard let fg = entry["fg"] as? UInt32, let bg = entry["bg"] as? UInt32, let palette = entry["palette"] as? [UInt32] else { return nil }
+            return Colors(fg: fg, bg: bg, palette: palette)
+        }
+    }()
+
+    init() {}
+
+    init(settings url: URL) {
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data, options: .json5Allowed) as? [String: Any]
+        else { return }
+        let appearance = root["appearance"] as? [String: Any] ?? [:]
+        let terminal = root["terminal"] as? [String: Any] ?? [:]
+        light = appearance["light"] as? String ?? light
+        dark = appearance["dark"] as? String ?? dark
+        mode = appearance["mode"] as? String ?? mode
+        family = terminal["font_family"] as? String ?? family
+        size = (terminal["font_size"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? size
+        palette = (terminal["palette"] as? [String]).flatMap { hex in
+            let colors = hex.compactMap { UInt32($0.trimmingPrefix("#"), radix: 16) }
+            return colors.count == 16 ? colors : nil
+        }
+        cursor = ["block": 1, "bar": 2, "underline": 3][terminal["cursor"] as? String ?? ""] ?? cursor
+        visualBell = (terminal["bell"] as? String).map { $0 == "visual" } ?? visualBell
+        confirmPaste = terminal["confirm_multiline_paste"] as? Bool ?? confirmPaste
+    }
+
+    func darkMode(_ appearance: NSAppearance) -> Bool {
+        switch mode {
+        case "dark": true
+        case "light": false
+        default: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        }
+    }
+
+    func colors(_ appearance: NSAppearance) -> Colors {
+        let dark = darkMode(appearance)
+        var colors = Look.themes[dark ? self.dark : light] ?? Look.themes[dark ? "Ayu Dark" : "Aurora Light"]
+            ?? Colors(fg: dark ? 0xB3B1AD : 0x333333, bg: dark ? 0x0D1016 : 0xFFFFFF, palette: [])
+        if let palette {
+            colors.palette = palette
+        }
+        return colors
+    }
+
+    func font(bold: Bool) -> NSFont {
+        let size = max(6, min(72, size))
+        let lilex = NSFont(name: bold ? "LilexNFM-Bold" : "LilexNFM-Regular", size: size)
+        let named = family == "Lilex" ? nil : NSFontManager.shared.font(withFamily: family, traits: bold ? .boldFontMask : [], weight: bold ? 9 : 5, size: size)
+        return named ?? lilex ?? .monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)
     }
 }

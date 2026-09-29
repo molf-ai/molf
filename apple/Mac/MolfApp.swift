@@ -31,6 +31,12 @@ struct MolfCommands: Commands {
             Button(.splitRight) { split(.across) }.keyboardShortcut("d")
             Button(.splitDown) { split(.down) }.keyboardShortcut("d", modifiers: [.command, .shift])
         }
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button(.find) { model.finding = focus }.keyboardShortcut("f")
+            Button(.findNext) { model.findAgain(backward: false) }.keyboardShortcut("g")
+            Button(.findPrevious) { model.findAgain(backward: true) }.keyboardShortcut("g", modifiers: [.command, .shift])
+        }
         CommandGroup(replacing: .saveItem) {
             Button(.closePane) {
                 guard let focus else { return NSApp.keyWindow?.performClose(nil) ?? () }

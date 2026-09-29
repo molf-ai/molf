@@ -75,11 +75,11 @@ struct TerminalPane: NSViewRepresentable {
 final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     private unowned let model: Model
     let session: UInt64
-    private let regular = NSFont(name: "LilexNFM-Regular", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
-    private let bold = NSFont(name: "LilexNFM-Bold", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .bold)
+    private var regular: NSFont
+    private var bold: NSFont
     private let pad = CGSize(width: 10, height: 8)
-    private lazy var cellWidth = ceil(("M" as NSString).size(withAttributes: [.font: regular]).width * 100) / 100
-    private lazy var cellHeight = ceil(regular.ascender - regular.descender + regular.leading) + 1
+    private var cellWidth: CGFloat = 8
+    private var cellHeight: CGFloat = 17
     private var cols: UInt16 = 0
     private var rows: UInt16 = 0
     private var attached = false
@@ -96,7 +96,10 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     init(model: Model, session: UInt64) {
         self.model = model
         self.session = session
+        regular = model.look.font(bold: false)
+        bold = model.look.font(bold: true)
         super.init(frame: .zero)
+        measure()
         clipsToBounds = true
         model.terminals[session] = Weak(value: self)
         setAccessibilityRole(.textArea)
@@ -108,6 +111,19 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override var isOpaque: Bool { true }
+
+    private func measure() {
+        cellWidth = ceil(("M" as NSString).size(withAttributes: [.font: regular]).width * 100) / 100
+        cellHeight = ceil(regular.ascender - regular.descender + regular.leading) + 1
+    }
+
+    func restyle() {
+        regular = model.look.font(bold: false)
+        bold = model.look.font(bold: true)
+        measure()
+        needsLayout = true
+        needsDisplay = true
+    }
 
     func leave() {
         if model.terminals[session]?.value === self {
@@ -150,6 +166,7 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
         } else {
             attached = true
             model.terminals[session] = Weak(value: self)
+            model.core.setColors(host: local, session: session, colors: model.colors)
             model.core.attach(host: local, session: session, cols: cols, rows: rows)
         }
     }
@@ -164,11 +181,14 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
         if !scrolling {
             position = screen?.position
         }
+        if model.finding == session, model.found != screen?.search?.found {
+            model.found = screen?.search?.found
+        }
         needsDisplay = true
     }
 
-    private var foreground: NSColor { NSColor(rgb: screen?.fg ?? 0xD5D2C8) }
-    private var background: NSColor { NSColor(rgb: screen?.bg ?? 0x0B0E14) }
+    private var foreground: NSColor { NSColor(rgb: screen?.fg ?? model.colors.fg) }
+    private var background: NSColor { NSColor(rgb: screen?.bg ?? model.colors.bg) }
 
     override func draw(_ dirtyRect: NSRect) {
         background.setFill()
@@ -203,7 +223,31 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
         drawCursor(screen, at: at, shift: shift)
     }
 
+    func focusAgain() {
+        window?.makeFirstResponder(self)
+    }
+
+    var search: SearchSnapshot? { screen?.search }
+
+    private func mark(_ found: CellMatch, top: CGFloat, row: UInt64, color: NSColor) {
+        let columns = max(Int(cols), 1)
+        let start = Int(found.row) * columns + Int(found.col)
+        let end = start + Int(found.len)
+        let from = max(start, Int(row) * columns)
+        let to = min(end, (Int(row) + 1) * columns)
+        guard from < to else { return }
+        color.setFill()
+        NSRect(x: pad.width + CGFloat(from - Int(row) * columns) * cellWidth, y: top, width: CGFloat(to - from) * cellWidth, height: cellHeight)
+            .fill(using: .sourceOver)
+    }
+
     private func tint(row: UInt64, top: CGFloat) {
+        if let search {
+            for found in search.matches where found.row <= row && row <= found.row + UInt64(found.len) / UInt64(max(cols, 1)) + 1 {
+                let current = found == search.current
+                mark(found, top: top, row: row, color: current ? NSColor.systemOrange.withAlphaComponent(0.6) : NSColor.systemYellow.withAlphaComponent(0.3))
+            }
+        }
         guard let selection, (selection.startRow...selection.endRow).contains(row) else { return }
         let from = row == selection.startRow ? Int(selection.startCol) : 0
         let to = row == selection.endRow ? Int(selection.endCol) : Int(cols) - 1

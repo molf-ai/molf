@@ -74,6 +74,34 @@ pub struct ScreenSnapshot {
     pub scroll_len: u64,
     /// The program has a mouse mode on: swipes are the program's (D107).
     pub mouse: bool,
+    /// A search under way (T8), with its matches on the rows held.
+    #[uniffi(default = None)]
+    pub search: Option<SearchSnapshot>,
+}
+
+/// A run of cells a search matched, by absolute row; `len` may run on
+/// into the next row, where a soft-wrapped line continues.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct CellMatch {
+    pub row: u64,
+    pub col: u16,
+    pub len: u16,
+}
+
+/// `found`: `None` while the daemon has not answered, then whether it
+/// found anything; `current` is where it scrolled to.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SearchSnapshot {
+    pub query: String,
+    pub matches: Vec<CellMatch>,
+    pub current: Option<CellMatch>,
+    pub found: Option<bool>,
+}
+
+impl From<molf_proto::search::Match> for CellMatch {
+    fn from(m: molf_proto::search::Match) -> Self {
+        Self { row: m.row, col: m.col, len: m.len }
+    }
 }
 
 /// A selection by absolute rows: its first and last cell, inclusive, in
@@ -362,6 +390,19 @@ impl ScreenSnapshot {
             scroll_offset: screen.scrollback.offset,
             scroll_len: screen.scrollback.len,
             mouse: screen.mouse,
+            search: showing.search.as_ref().map(|search| {
+                let rows: Vec<molf_proto::Line> =
+                    (first_row..last).map(|row| replica.line_at(row).cloned().unwrap_or_default()).collect();
+                SearchSnapshot {
+                    query: search.query.clone(),
+                    matches: molf_proto::search::visible_matches(&rows, first_row, &search.query)
+                        .into_iter()
+                        .map(Into::into)
+                        .collect(),
+                    current: search.current.map(Into::into),
+                    found: search.found,
+                }
+            }),
         }
     }
 }

@@ -253,3 +253,39 @@ fn connect(dirs: &Dirs) -> Option<(std::sync::Arc<Client>, std::sync::mpsc::Rece
     .ok()?;
     Some((client, gone))
 }
+
+/// `molf [DIR]` on macOS (D174): the window is the app, not this process.
+/// The app is opened or brought forward, and a folder is handed to it as
+/// `OpenWindow` once it holds the window's seat.
+#[cfg(target_os = "macos")]
+pub fn open_in_app(dirs: &Dirs, folder: Option<std::path::PathBuf>) -> i32 {
+    let opened = std::process::Command::new("/usr/bin/open").args(["-b", "su.molf.app"]).status();
+    if !opened.is_ok_and(|status| status.success()) {
+        eprintln!("{}", t!("cli-no-app"));
+        return 1;
+    }
+    let Some(folder) = folder else { return 0 };
+    let request_id = format!("cli-{}-{:?}", std::process::id(), Instant::now());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        if let Some((client, _)) = connect(dirs) {
+            let answer = client.call_blocking(
+                Call::OpenWindow { request_id: request_id.clone(), cwd: Some(molf_proto::WirePath::new(&folder)) },
+                ANSWER,
+            );
+            client.close(GOODBYE);
+            match answer {
+                CallResult::Ok => return 0,
+                CallResult::Error(error) if error.reason() == Some(RefusedReason::NoGui) => {}
+                other => {
+                    tracing::debug!(?other, "OpenWindow answered with something else");
+                    eprintln!("{}", t!("cli-daemon-no-answer"));
+                    return 2;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    eprintln!("{}", t!("cli-daemon-no-answer"));
+    2
+}

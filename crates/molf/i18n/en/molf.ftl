@@ -17,6 +17,7 @@ cli-daemon-running = { $count ->
 }
 cli-daemon-stopped = The daemon has stopped.
 cli-daemon-no-answer = The daemon is running but did not answer.
+cli-no-app = molf.app could not be opened. Is it in /Applications?
 cli-daemon-not-stopped = The daemon did not stop in time.
 cli-daemon-not-started = The daemon could not be started: { $error }
 cli-daemon-gone = The connection to the daemon was lost.
@@ -52,11 +53,6 @@ tray-agents-waiting = { $count ->
 tray-open-window = Open Window
 tray-stop-daemon = Stop Daemon
 
-## The menu bar extra on macOS
-
-status-item-needs-you = Needs You
-status-item-working = Working
-status-item-open = Open molf
 status-item-where = { $host } · { $folder }
 
 ## What a session is doing, the second line of a row

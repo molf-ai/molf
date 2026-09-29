@@ -2,7 +2,8 @@
 //!
 //!   molf [DIR]      the window: connect to the daemon (start one if none
 //!                   answers), restore the windows, and with DIR open one more
-//!                   with a terminal in that folder
+//!                   with a terminal in that folder. On macOS the window is
+//!                   the SwiftUI app (D174): this opens it and hands DIR over
 //!   molf --daemon   the service that owns the sessions
 //!   molf --tray     the icon in the system tray; the daemon starts it (TR2).
 //!                   Linux only: on macOS the icon is the app's own (TR7)
@@ -22,6 +23,7 @@ mod cli;
 mod devices;
 mod errors;
 mod fonts;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 mod gui;
 mod i18n;
 #[cfg(target_os = "macos")]
@@ -213,6 +215,9 @@ fn main() {
             }
         },
     };
+    #[cfg(target_os = "macos")]
+    std::process::exit(cli::open_in_app(&dirs, cwd));
+    #[cfg(not(target_os = "macos"))]
     std::process::exit(gui::run(dirs, cwd, cli.json));
 }
 

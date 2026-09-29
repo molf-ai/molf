@@ -20,8 +20,6 @@ mod shell;
 #[cfg(feature = "snapshots")]
 pub mod snapshots;
 mod status;
-#[cfg(target_os = "macos")]
-mod status_item;
 mod table;
 mod terminal;
 mod voice;
@@ -75,8 +73,6 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
         if let Some(dir) = std::env::var_os("MOLF_WINDOW_SHOTS") {
             snapshots::watch_windows(dir.into(), cx);
         }
-        #[cfg(target_os = "macos")]
-        status_item::start(cx);
         cx.activate(true);
     });
     0

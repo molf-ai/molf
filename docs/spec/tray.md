@@ -11,11 +11,11 @@
 **TR1. Кто держит иконку.** На Linux — помощник `molf --tray`: тот же
 исполняемый файл, без GPUI, StatusNotifierItem через `ksni` (D-Bus на
 `zbus`, уже в `Cargo.lock`; модуль `crates/molf/src/tray`, файл
-`linux.rs`). На macOS — сам процесс окна (D167): `NSStatusItem` через
-`objc2-app-kit` (`crates/molf/src/gui/status_item.rs`); он живёт, пока
-molf открыт, с окнами или без (D166), а демон помощника на macOS не
-запускает. Изменения значка — блоки на главной очереди, никогда изнутри
-вызова AppKit (TR7). Демон не тянет ни D-Bus, ни AppKit: он остаётся
+`linux.rs`). На macOS — само приложение (D167, D174): `MenuBarExtra`
+SwiftUI (`apple/Mac/MolfApp.swift`: разделы Needs You и Working, Open
+molf, Pair a Phone…, Stop Daemon, Quit molf) и бейдж Dock; он живёт,
+пока molf открыт, с окнами или без (D166), а демон помощника на macOS
+не запускает. Демон не тянет ни D-Bus, ни AppKit: он остаётся
 процессом без GUI, каким его описывает A2.
 
 **TR2. Linux: иконка живёт ровно столько, сколько демон.** Демон запускает

@@ -81,6 +81,7 @@ final class Model {
     var asking: UUID?
     var current: UUID?
     var finding: UInt64?
+    var palette: PaletteMode?
     var query = ""
     var found: Bool?
     var look = Look()
@@ -164,6 +165,61 @@ final class Model {
         guard admitted else { return }
         let said = row(session).map { status(of: $0) } ?? (state == .waiting ? .waiting : .finished(since: nil))
         notifier?.show(session, name: name, body: String(localized: headline(said)), waiting: state == .waiting)
+    }
+
+    var focused: UInt64? { current.flatMap { tabs[$0]?.focus } }
+
+    func newTab(separate: Bool) {
+        let near = focused
+        let host = separate ? nil : current.flatMap(window)
+        Task {
+            guard let session = await spawn(near: near) else { return }
+            opener?(open(session, joining: host))
+        }
+    }
+
+    func splitCurrent(_ axis: Axis) {
+        guard let current else { return }
+        Task { await split(current, axis) }
+    }
+
+    func closeFocused() {
+        guard let focused else { return NSApp.keyWindow?.performClose(nil) ?? () }
+        asking = current
+        close(focused)
+    }
+
+    func ask(_ question: ReferenceWritableKeyPath<Model, UInt64?>) {
+        guard let focused else { return }
+        asking = current
+        self[keyPath: question] = focused
+    }
+
+    var commands: [Command] {
+        var list = [
+            Command(title: .newTab, keys: "⌘T") { self.newTab(separate: false) },
+            Command(title: .newWindow, keys: "⌘N") { self.newTab(separate: true) },
+            Command(title: .splitRight, keys: "⌘D") { self.splitCurrent(.across) },
+            Command(title: .splitDown, keys: "⇧⌘D") { self.splitCurrent(.down) },
+            Command(title: .closePane, keys: "⌘W") { self.closeFocused() },
+            Command(title: .find, keys: "⌘F") { self.finding = self.focused },
+        ]
+        if focused != nil {
+            list += [
+                Command(title: .renameSessionEllipsis, keys: "") { self.ask(\.renaming) },
+                Command(title: .togglePin, keys: "") {
+                    if let focused = self.focused, let row = self.row(focused) { self.setPinned(focused, !row.pinned) }
+                },
+                Command(title: .resetName, keys: "") { if let focused = self.focused { self.rename(focused, to: nil) } },
+                Command(title: .stopSessionEllipsis, keys: "") {
+                    guard let focused = self.focused else { return }
+                    self.asking = self.current
+                    self.askStop(focused)
+                },
+            ]
+        }
+        list.append(Command(title: .stopDaemon, keys: "") { self.core.shutdown(host: local) })
+        return list
     }
 
     func openRequest(_ session: UInt64) {

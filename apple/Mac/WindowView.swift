@@ -64,6 +64,14 @@ struct WindowView: View {
                 window?.close()
             }
         }
+        .overlay(alignment: .top) {
+            if let mode = model.palette, id == model.current {
+                ZStack(alignment: .top) {
+                    Color.black.opacity(0.001).onTapGesture { model.palette = nil }
+                    PaletteView(model: model, mode: mode, commands: model.commands).padding(.top, 80)
+                }
+            }
+        }
         .modifier(Questions(model: model, tab: id))
     }
 

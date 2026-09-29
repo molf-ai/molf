@@ -64,6 +64,7 @@ final class Rig {
         case "front": NSApp.activate()
         case "quit": NSApp.terminate(nil)
         case "query": model.query = argument
+        case "palette": model.palette = argument == "commands" ? .commands : .sessions
         case "stop": argument.split(separator: " ").compactMap { UInt64($0) }.forEach { model.stop($0) }
         case "state":
             let text = "state \(model.state) sessions \(model.sessions.map(\.name)) tabs \(model.tabs.values.map(\.tree.sessions)) windows \(NSApp.windows.map { "\($0.title) \($0.isVisible) \(type(of: $0))" }) current \(String(describing: model.current))\n"

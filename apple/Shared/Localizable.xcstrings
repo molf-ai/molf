@@ -210,6 +210,28 @@
         }
       }
     },
+    "commandPalette" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command Palette"
+          }
+        }
+      }
+    },
+    "commands" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commands"
+          }
+        }
+      }
+    },
     "computer" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -438,6 +460,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Forget “%(computer)@”?"
+          }
+        }
+      }
+    },
+    "goToSession" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Go to Session"
           }
         }
       }
@@ -1243,6 +1276,17 @@
         }
       }
     },
+    "paletteField" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search sessions and commands"
+          }
+        }
+      }
+    },
     "paste" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1382,6 +1426,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rename Session"
+          }
+        }
+      }
+    },
+    "renameSessionEllipsis" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rename Session…"
           }
         }
       }
@@ -1617,6 +1672,17 @@
         }
       }
     },
+    "stopSessionEllipsis" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop Session…"
+          }
+        }
+      }
+    },
     "stopTitle" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1635,6 +1701,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Switch computer"
+          }
+        }
+      }
+    },
+    "togglePin" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin or Unpin Session"
           }
         }
       }

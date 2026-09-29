@@ -1,5 +1,14 @@
+import AppKit
 import AVFoundation
 import SwiftUI
+
+func monospacedFamilies() -> [String] {
+    let fixed = NSFontManager.shared.availableFontFamilies.filter { family in
+        !family.hasPrefix(".") && !family.hasPrefix("Lilex")
+            && NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: 13)?.isFixedPitch == true
+    }
+    return ["Lilex"] + fixed.sorted()
+}
 
 @Observable @MainActor
 final class Preferences {
@@ -51,7 +60,6 @@ struct SettingsView: View {
             SwiftUI.Tab(.settingsAppearance, systemImage: "paintpalette") { AppearancePane(preferences: preferences) }
             SwiftUI.Tab(.settingsTerminal, systemImage: "terminal") { TerminalSettings(preferences: preferences) }
             SwiftUI.Tab(.settingsNotifications, systemImage: "bell.badge") { NotificationsPane(preferences: preferences) }
-            SwiftUI.Tab(.settingsMicrophone, systemImage: "mic") { MicrophonePane() }
             SwiftUI.Tab(.settingsSessions, systemImage: "rectangle.stack") { SessionsPane(preferences: preferences) }
             SwiftUI.Tab(.settingsAgents, systemImage: "sparkles") { AgentsPane(preferences: preferences) }
             SwiftUI.Tab(.settingsDictation, systemImage: "mic") { DictationPane(preferences: preferences) }
@@ -95,7 +103,11 @@ private struct TerminalSettings: View {
     var body: some View {
         Form {
             Section {
-                TextField(.settingsFont, text: preferences.binding(.window, "terminal.font_family", "Lilex"))
+                Picker(.settingsFont, selection: preferences.binding(.window, "terminal.font_family", "Lilex")) {
+                    ForEach(monospacedFamilies(), id: \.self) { family in
+                        Text(verbatim: family).font(.custom(family == "Lilex" ? "LilexNFM-Regular" : family, size: 13)).tag(family)
+                    }
+                }
                 Stepper(value: preferences.binding(.window, "terminal.font_size", 13.0), in: 8...32) {
                     LabeledContent(.settingsSize) { Text(verbatim: "\(Int(preferences.value(.window, ["terminal", "font_size"]) as? Double ?? 13))") }
                 }
@@ -120,53 +132,6 @@ private struct TerminalSettings: View {
             }
         }
         .formStyle(.grouped)
-    }
-}
-
-private struct MicrophonePane: View {
-    @State private var devices = inputDevices()
-    @State private var chosen = Microphone.chosen ?? ""
-    @State private var level: Float = 0
-    @State private var stop: (() -> Void)?
-
-    var body: some View {
-        Form {
-            Picker(.settingsInput, selection: $chosen) {
-                Text(.settingsInputDefault).tag("")
-                ForEach(devices) { Text(verbatim: $0.name).tag($0.uid) }
-            }
-            LabeledContent(.settingsLevel) {
-                ProgressView(value: Double(min(level * 4, 1))).frame(width: 200)
-            }
-            Text(.settingsMicrophoneNote).font(.caption).foregroundStyle(.secondary)
-        }
-        .formStyle(.grouped)
-        .onChange(of: chosen) { _, uid in
-            Microphone.chosen = uid.isEmpty ? nil : uid
-            listen()
-        }
-        .onAppear {
-            devices = inputDevices()
-            listen()
-        }
-        .onDisappear {
-            stop?()
-            stop = nil
-        }
-    }
-
-    private func listen() {
-        stop?()
-        stop = nil
-        Task {
-            guard await AVCaptureDevice.requestAccess(for: .audio) else { return }
-            stop = microphone { chunk in
-                let samples = chunk.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
-                let power = samples.reduce(Float(0)) { $0 + Float($1) * Float($1) } / Float(max(samples.count, 1))
-                let rms = sqrt(power) / Float(Int16.max)
-                Task { @MainActor in level = rms }
-            }
-        }
     }
 }
 
@@ -239,6 +204,52 @@ private struct SessionsPane: View {
     }
 }
 
+private struct MicrophoneSection: View {
+    @State private var devices = inputDevices()
+    @State private var chosen = Microphone.chosen ?? ""
+    @State private var level: Float = 0
+    @State private var stop: (() -> Void)?
+
+    var body: some View {
+        Section(.settingsMicrophone) {
+            Picker(.settingsInput, selection: $chosen) {
+                Text(.settingsInputDefault).tag("")
+                ForEach(devices) { Text(verbatim: $0.name).tag($0.uid) }
+            }
+            LabeledContent(.settingsLevel) {
+                ProgressView(value: Double(min(level * 4, 1))).frame(width: 200)
+            }
+            Text(.settingsMicrophoneNote).font(.caption).foregroundStyle(.secondary)
+        }
+        .onChange(of: chosen) { _, uid in
+            Microphone.chosen = uid.isEmpty ? nil : uid
+            listen()
+        }
+        .onAppear {
+            devices = inputDevices()
+            listen()
+        }
+        .onDisappear {
+            stop?()
+            stop = nil
+        }
+    }
+
+    private func listen() {
+        stop?()
+        stop = nil
+        Task {
+            guard await AVCaptureDevice.requestAccess(for: .audio) else { return }
+            stop = microphone { chunk in
+                let samples = chunk.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+                let power = samples.reduce(Float(0)) { $0 + Float($1) * Float($1) } / Float(max(samples.count, 1))
+                let rms = sqrt(power) / Float(Int16.max)
+                Task { @MainActor in level = rms }
+            }
+        }
+    }
+}
+
 private struct DictationPane: View {
     let preferences: Preferences
 
@@ -248,6 +259,7 @@ private struct DictationPane: View {
                 Toggle(.settingsDictationOn, isOn: preferences.binding(.daemon, "voice.enabled", false))
                 Text(.settingsDictationNote).font(.caption).foregroundStyle(.secondary)
             }
+            MicrophoneSection()
             Section {
                 Picker(.settingsVoiceMode, selection: preferences.binding(.daemon, "voice.mode", "smart")) {
                     Text(.settingsSmart).tag("smart")

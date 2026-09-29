@@ -83,7 +83,7 @@ pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) 
     theme.font_family = SharedString::from(crate::fonts::UI_FAMILY);
     theme.mono_font_family = SharedString::from(crate::fonts::MONO_FAMILY);
     // The library's `Root` makes this the window's rem, so the zoom reaches
-    // every size given in rems (D158). Set outright each time: no theme
+    // every size given in rems (D159). Set outright each time: no theme
     // file carries a font size, so nothing else would put it back.
     let zoom = scale::clamp(settings.zoom.get());
     theme.font_size = px(scale::BASE_REM * zoom);

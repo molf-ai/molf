@@ -543,7 +543,7 @@ fn the_macos_defaults_drive_the_same_actions(cx: &mut TestAppContext) {
     assert!(!sessions(cx).contains(&shown.0), "and the unpinned session at its prompt ended (D115)");
 }
 
-/// D158: the zoom keys are edits of `appearance.zoom`, and the window follows
+/// D159: the zoom keys are edits of `appearance.zoom`, and the window follows
 /// the value — the rem of the interface and the font of every terminal. A
 /// held key steps from the last press, not from a file not yet written back;
 /// `ctrl-0` takes the key out of the file.

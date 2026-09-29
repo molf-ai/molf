@@ -1,4 +1,4 @@
-//! Zoom (D158): one factor, `appearance.zoom`, over the whole window — the
+//! Zoom (D159): one factor, `appearance.zoom`, over the whole window — the
 //! interface's rem and every terminal's font size.
 //!
 //! The interface scales through the rem: gpui-component's `Root` sets the

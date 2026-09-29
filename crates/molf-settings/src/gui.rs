@@ -34,7 +34,7 @@ pub struct Appearance {
     /// Name of the built-in theme used in dark mode.
     pub dark: String,
     /// One factor over the whole window: the interface and every terminal's
-    /// `font_size` (D158). The zoom keys write it, so it outlives a restart.
+    /// `font_size` (D159). The zoom keys write it, so it outlives a restart.
     pub zoom: PositiveF32,
 }
 

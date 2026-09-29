@@ -68,7 +68,7 @@ pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
 }
 
 /// `zoom` is `appearance.zoom`: the terminal grows with the rest of the
-/// window, while `font_size` stays the size at 100% (D158).
+/// window, while `font_size` stays the size at 100% (D159).
 pub fn terminal_look(settings: &Settings, zoom: f32, cx: &App) -> TerminalLook {
     TerminalLook {
         font_family: SharedString::from(settings.font_family.clone()),

@@ -99,7 +99,7 @@ impl SettingsView {
             menu
         });
         // The same steps as the keys, through the same call: the stepper is
-        // the zoom keys under a mouse (D158).
+        // the zoom keys under a mouse (D159).
         let percent = (scale::clamp(appearance.zoom.get()) * 100.0).round() as i64;
         let zoom = stepper(
             colors,

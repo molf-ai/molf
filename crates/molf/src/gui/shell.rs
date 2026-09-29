@@ -53,7 +53,7 @@ use super::{
 };
 use crate::t;
 
-/// Which way a zoom key moves `appearance.zoom` (D158).
+/// Which way a zoom key moves `appearance.zoom` (D159).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Zoom {
     In,
@@ -154,7 +154,7 @@ struct Config {
     queued: Vec<Edit>,
     /// The zoom last asked for while its write is still out: a held key
     /// repeats faster than the file comes back, and each press must step
-    /// from the one before it, not from what the store still says (D158).
+    /// from the one before it, not from what the store still says (D159).
     zoom_asked: Option<f32>,
 }
 
@@ -593,7 +593,7 @@ impl Shell {
 
     /// An edit of `settings.json` like the theme (C12), not a state of the
     /// window: the value survives a restart, reaches every window through
-    /// the watch, and the settings window shows it (D158). Reset removes the
+    /// the watch, and the settings window shows it (D159). Reset removes the
     /// key, so the file says nothing about a zoom nobody chose.
     pub fn zoom(&mut self, step: Zoom, cx: &mut Context<Self>) {
         let current = self.config.zoom_asked.unwrap_or_else(|| self.settings().appearance.zoom.get());

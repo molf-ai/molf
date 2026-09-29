@@ -65,6 +65,7 @@ final class Rig {
         case "quit": NSApp.terminate(nil)
         case "query": model.query = argument
         case "pair": model.pairing = true
+        case "settings": model.settingsOpener?()
         case "palette": model.palette = argument == "commands" ? .commands : .sessions
         case "stop": argument.split(separator: " ").compactMap { UInt64($0) }.forEach { model.stop($0) }
         case "state":
@@ -87,7 +88,7 @@ final class Rig {
 
     private func shot(_ name: String) {
         for (index, window) in NSApp.windows.filter({ $0.isVisible && $0.windowNumber > 0 }).enumerated() {
-            guard let image = createImage?(.null, 1 << 3, UInt32(window.windowNumber), 1 | 8)?.takeRetainedValue() else { continue }
+            guard let image = createImage?(.null, 1 << 3, UInt32(truncatingIfNeeded: window.windowNumber), 1 | 8)?.takeRetainedValue() else { continue }
             let url = dir.appending(path: "\(name)-\(index).png")
             guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { continue }
             CGImageDestinationAddImage(destination, image, nil)

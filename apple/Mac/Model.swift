@@ -64,6 +64,7 @@ final class Model {
     @ObservationIgnored var dictating: UInt64?
     @ObservationIgnored var notifier: Notifier?
     @ObservationIgnored var opener: ((UUID) -> Void)?
+    @ObservationIgnored var settingsOpener: (() -> Void)?
     @ObservationIgnored private var watcher: DispatchSourceFileSystemObject?
     @ObservationIgnored private var appearance: NSKeyValueObservation?
     @ObservationIgnored private var settings: URL?
@@ -135,7 +136,7 @@ final class Model {
     }
 
     func restyle() {
-        let now = settings.map { Look(settings: $0) } ?? Look()
+        let now = settings == nil ? Look() : Look(values: core.settings(file: .window))
         let painted = now.colors(NSApp.effectiveAppearance)
         if now != look {
             look = now
@@ -219,6 +220,7 @@ final class Model {
                 },
             ]
         }
+        list.append(Command(title: .settingsEllipsis, keys: "⌘,") { self.settingsOpener?() })
         list.append(Command(title: .pairAPhone, keys: "") { self.pairing = true })
         list.append(Command(title: .stopDaemon, keys: "") { self.core.shutdown(host: local) })
         return list

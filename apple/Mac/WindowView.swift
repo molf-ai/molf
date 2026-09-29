@@ -25,6 +25,7 @@ struct WindowView: View {
     let model: Model
     @Binding var id: UUID?
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var window: NSWindow?
 
     private var tab: Tab? { id.flatMap { model.tabs[$0] } }
@@ -58,7 +59,10 @@ struct WindowView: View {
         }
         .background(WindowReader { attach($0) })
         .task(id: model.state) { adopt() }
-        .onAppear { model.opener = { openWindow(value: $0) } }
+        .onAppear {
+            model.opener = { openWindow(value: $0) }
+            model.settingsOpener = { openSettings() }
+        }
         .onChange(of: tab == nil) { _, gone in
             if gone, id != nil, model.state == .connected {
                 window?.close()

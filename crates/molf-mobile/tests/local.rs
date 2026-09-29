@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use molf_mobile::{Core, HostState, LOCAL_HOST, Listener, MemoryStorage};
+use molf_mobile::{Core, HostState, LOCAL_HOST, Listener, MemoryStorage, SettingsFile};
 use molf_platform::Dirs;
 use molf_proto::*;
 
@@ -106,4 +106,25 @@ fn nothing_at_the_socket_starts_the_daemon_given() {
     assert!(until(|| started.exists()), "the daemon was not started");
     let args = std::fs::read_to_string(&started).unwrap();
     assert!(args.starts_with("--daemon ") && args.contains(&dirs.runtime.display().to_string()), "{args}");
+}
+
+#[test]
+fn settings_are_read_over_their_defaults_and_written_with_their_comments() {
+    let temp = tempfile::Builder::new().prefix("molf-l").tempdir_in("/tmp").unwrap();
+    let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    std::fs::create_dir_all(&dirs.config).unwrap();
+    std::fs::write(dirs.settings_file(), "{\n  // mine\n  \"terminal\": { \"font_size\": 15 }\n}\n").unwrap();
+    let core = Core::new(Arc::new(MemoryStorage::default()), Arc::new(Quiet::default()), "Mac".into());
+    core.connect_local(dirs.as_args(), None);
+    let values: serde_json::Value = serde_json::from_str(&core.settings(SettingsFile::Window)).unwrap();
+    assert_eq!(values["terminal"]["font_size"], 15);
+    assert_eq!(values["appearance"]["dark"], "Ayu Dark", "a default");
+    assert_eq!(
+        core.set_setting(SettingsFile::Window, vec!["appearance".into(), "mode".into()], "\"dark\"".into()),
+        None
+    );
+    let text = std::fs::read_to_string(dirs.settings_file()).unwrap();
+    assert!(text.contains("// mine") && text.contains("\"mode\": \"dark\""), "{text}");
+    let daemon: serde_json::Value = serde_json::from_str(&core.settings(SettingsFile::Daemon)).unwrap();
+    assert!(daemon["remote"].is_object(), "{daemon}");
 }

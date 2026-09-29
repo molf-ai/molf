@@ -45,6 +45,14 @@ impl Colors {
     }
 }
 
+/// Which of the two files a setting lives in (S1): the window's
+/// `settings.json` or the daemon's `daemon.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SettingsFile {
+    Window,
+    Daemon,
+}
+
 /// A pairing code the window shows (MB4): the link the QR carries, the
 /// addresses the phone has to reach, and how long the code lives.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

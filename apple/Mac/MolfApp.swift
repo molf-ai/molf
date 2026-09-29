@@ -13,6 +13,9 @@ struct MolfApp: App {
         .defaultLaunchBehavior(.presented)
         .defaultSize(width: 1100, height: 720)
         .commands { MolfCommands(model: model) }
+        Settings {
+            SettingsView(preferences: Preferences(core: model.core))
+        }
         MenuBarExtra {
             StatusMenu(model: model)
         } label: {

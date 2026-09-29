@@ -70,6 +70,8 @@ pub(crate) struct Inner {
     /// Counts the trips to the background, so a return cancels the
     /// closing that the last trip scheduled.
     background_trips: Mutex<u64>,
+    /// The directories of this computer's daemon, once `connect_local` named them.
+    local_dirs: Mutex<Option<molf_platform::Dirs>>,
 }
 
 /// The core. One per process, made by the interface with its storage and
@@ -100,6 +102,7 @@ impl Core {
                 dictation: Mutex::new(None),
                 discards: std::sync::atomic::AtomicU64::new(0),
                 background_trips: Mutex::new(0),
+                local_dirs: Mutex::new(None),
             }),
         })
     }
@@ -314,6 +317,7 @@ impl Core {
     pub fn connect_local(&self, dirs_args: Vec<String>, daemon: Option<String>) {
         self.inner.active.store(true, std::sync::atomic::Ordering::Release);
         let dirs = molf_platform::Dirs::resolve(&dirs_args);
+        *self.inner.local_dirs.lock().unwrap() = Some(dirs.clone());
         let reach = Reach::Local { socket: dirs.socket(), daemon: daemon.map(|exe| (exe.into(), dirs.as_args())) };
         let mut links = self.inner.links.lock().unwrap();
         if !links.contains_key(LOCAL_HOST) {
@@ -432,13 +436,56 @@ impl Core {
         self.call(&host, call);
     }
 
+    /// The file's values over its defaults, as JSON (S2): what the owner
+    /// reads, a key the file breaks replaced by its last valid value (S7).
+    /// For this computer's files, from the default directories.
+    pub fn settings(&self, file: SettingsFile) -> String {
+        let (path, platform) = self.settings_path(file);
+        let values = match file {
+            SettingsFile::Window => {
+                molf_settings::Store::<molf_settings::GuiSettings>::open(path, platform).snapshot().values.clone()
+            }
+            SettingsFile::Daemon => {
+                molf_settings::Store::<molf_settings::DaemonSettings>::open(path, platform).snapshot().values.clone()
+            }
+        };
+        values.to_string()
+    }
+
+    /// Sets one key, given as JSON, keeping the file's comments and order
+    /// (S8). The words of a refusal, or `None` when it was written.
+    pub fn set_setting(&self, file: SettingsFile, key: Vec<String>, value: String) -> Option<String> {
+        let value: serde_json::Value = match serde_json::from_str(&value) {
+            Ok(value) => value,
+            Err(error) => return Some(error.to_string()),
+        };
+        let (path, platform) = self.settings_path(file);
+        let key: Vec<&str> = key.iter().map(String::as_str).collect();
+        let edit = [molf_settings::Edit::set(&key, value)];
+        let result = match file {
+            SettingsFile::Window => {
+                let mut store = molf_settings::Store::<molf_settings::GuiSettings>::open(path, platform);
+                let revision = store.snapshot().revision.clone();
+                store.apply(revision, &edit).map(drop).map_err(|e| format!("{e:?}"))
+            }
+            SettingsFile::Daemon => {
+                let mut store = molf_settings::Store::<molf_settings::DaemonSettings>::open(path, platform);
+                let revision = store.snapshot().revision.clone();
+                store.apply(revision, &edit).map(drop).map_err(|e| format!("{e:?}"))
+            }
+        };
+        result.err()
+    }
+
     /// A fresh pairing code for a phone (MB4); the one before it is dead.
     /// Blocks for the answer. `None` when the daemon refused, with the
     /// reason as a `notice` (`remote_disabled`, …).
     pub fn open_pairing(&self, host: String) -> Option<Pairing> {
         let client = self.with_link_value(&host, HostLink::client)??;
         match client.call_blocking(Call::OpenPairing, crate::host::CONNECT_TIMEOUT) {
-            CallResult::PairingOpened { link, addrs, expires_in_secs, .. } => Some(Pairing { link, addrs, expires_in_secs }),
+            CallResult::PairingOpened { link, addrs, expires_in_secs, .. } => {
+                Some(Pairing { link, addrs, expires_in_secs })
+            }
             CallResult::Error(error) => {
                 let reason = error.reason().and_then(|r| serde_json::to_value(r).ok()?.as_str().map(str::to_string));
                 self.inner.listener.notice(host, reason.unwrap_or_else(|| code_name(&error)));
@@ -508,6 +555,15 @@ impl Core {
         stored.identity = Some((identity.key_pem().to_string(), identity.certificate_pem().to_string()));
         stored.save(self.inner.storage.as_ref());
         identity
+    }
+
+    fn settings_path(&self, file: SettingsFile) -> (std::path::PathBuf, molf_platform::Platform) {
+        let dirs = self.inner.local_dirs.lock().unwrap().clone().unwrap_or_else(|| molf_platform::Dirs::resolve(&[]));
+        let path = match file {
+            SettingsFile::Window => dirs.settings_file(),
+            SettingsFile::Daemon => dirs.daemon_file(),
+        };
+        (path, molf_platform::Platform::current())
     }
 
     /// Lock order: `stored` before `links`, and neither is held while

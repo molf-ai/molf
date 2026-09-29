@@ -1,0 +1,210 @@
+import SwiftUI
+
+@Observable @MainActor
+final class Preferences {
+    private let core: any CoreProtocol
+    var window: [String: Any] = [:]
+    var daemon: [String: Any] = [:]
+    var failure: String?
+
+    init(core: any CoreProtocol) {
+        self.core = core
+        reload()
+    }
+
+    func reload() {
+        window = parse(core.settings(file: .window))
+        daemon = parse(core.settings(file: .daemon))
+    }
+
+    private func parse(_ json: String) -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+    }
+
+    func value(_ file: SettingsFile, _ path: [String]) -> Any? {
+        path.reduce(Optional(file == .window ? window : daemon) as Any?) { ($0 as? [String: Any])?[$1] }
+    }
+
+    func set(_ file: SettingsFile, _ path: [String], _ value: Any) {
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        failure = core.setSetting(file: file, key: path, value: json)
+        reload()
+    }
+
+    func binding<T>(_ file: SettingsFile, _ path: String, _ fallback: T) -> Binding<T> {
+        let keys = path.split(separator: ".").map(String.init)
+        return Binding(
+            get: { self.value(file, keys) as? T ?? fallback },
+            set: { self.set(file, keys, $0) }
+        )
+    }
+}
+
+struct SettingsView: View {
+    @State var preferences: Preferences
+
+    var body: some View {
+        TabView {
+            SwiftUI.Tab(.settingsAppearance, systemImage: "paintpalette") { AppearancePane(preferences: preferences) }
+            SwiftUI.Tab(.settingsTerminal, systemImage: "terminal") { TerminalSettings(preferences: preferences) }
+            SwiftUI.Tab(.settingsNotifications, systemImage: "bell.badge") { NotificationsPane(preferences: preferences) }
+            SwiftUI.Tab(.settingsSessions, systemImage: "rectangle.stack") { SessionsPane(preferences: preferences) }
+            SwiftUI.Tab(.settingsDictation, systemImage: "mic") { DictationPane(preferences: preferences) }
+            SwiftUI.Tab(.settingsRemote, systemImage: "iphone.radiowaves.left.and.right") { RemotePane(preferences: preferences) }
+        }
+        .frame(width: 560)
+        .onAppear { preferences.reload() }
+    }
+}
+
+private struct AppearancePane: View {
+    let preferences: Preferences
+
+    private func themes(dark: Bool) -> [String] {
+        Look.themes.filter { Look.darkThemes.contains($0.key) == dark }.map(\.key).sorted()
+    }
+
+    var body: some View {
+        Form {
+            Picker(.settingsMode, selection: preferences.binding(.window, "appearance.mode", "system")) {
+                Text(.settingsModeSystem).tag("system")
+                Text(.settingsModeLight).tag("light")
+                Text(.settingsModeDark).tag("dark")
+            }
+            .pickerStyle(.segmented)
+            Picker(.settingsLightTheme, selection: preferences.binding(.window, "appearance.light", "Aurora Light")) {
+                ForEach(themes(dark: false), id: \.self) { Text(verbatim: $0).tag($0) }
+            }
+            Picker(.settingsDarkTheme, selection: preferences.binding(.window, "appearance.dark", "Ayu Dark")) {
+                ForEach(themes(dark: true), id: \.self) { Text(verbatim: $0).tag($0) }
+            }
+            Text(.settingsAppearanceNote).font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct TerminalSettings: View {
+    let preferences: Preferences
+
+    var body: some View {
+        Form {
+            Section {
+                TextField(.settingsFont, text: preferences.binding(.window, "terminal.font_family", "Lilex"))
+                Stepper(value: preferences.binding(.window, "terminal.font_size", 13.0), in: 8...32) {
+                    LabeledContent(.settingsSize) { Text(verbatim: "\(Int(preferences.value(.window, ["terminal", "font_size"]) as? Double ?? 13))") }
+                }
+            }
+            Section {
+                Picker(.settingsCursor, selection: preferences.binding(.window, "terminal.cursor", "block")) {
+                    Text(.settingsCursorBlock).tag("block")
+                    Text(.settingsCursorBar).tag("bar")
+                    Text(.settingsCursorUnderline).tag("underline")
+                }
+                Text(.settingsCursorNote).font(.caption).foregroundStyle(.secondary)
+                Picker(.settingsBell, selection: preferences.binding(.window, "terminal.bell", "visual")) {
+                    Text(.settingsBellFlash).tag("visual")
+                    Text(.settingsBellNothing).tag("none")
+                }
+            }
+            Section {
+                Toggle(.settingsPaste, isOn: preferences.binding(.window, "terminal.confirm_multiline_paste", true))
+                Text(.settingsPasteNote).font(.caption).foregroundStyle(.secondary)
+                Toggle(.settingsOptionAsAlt, isOn: preferences.binding(.daemon, "terminal.option_as_alt", false))
+                Text(.settingsOptionAsAltNote).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct NotificationsPane: View {
+    let preferences: Preferences
+
+    var body: some View {
+        Form {
+            Picker(selection: preferences.binding(.window, "agent.notify", "done")) {
+                Text(.settingsNotifyDone).tag("done")
+                Text(.settingsNotifyWaiting).tag("waiting")
+                Text(.settingsNotifyNever).tag("never")
+            } label: {
+                Text(.notifyMe)
+            }
+            .pickerStyle(.radioGroup)
+            Text(.settingsNotifyNote).font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct SessionsPane: View {
+    let preferences: Preferences
+
+    var body: some View {
+        Form {
+            Section {
+                TextField(.settingsScrollback, value: preferences.binding(.daemon, "terminal.scrollback", 10000), format: .number)
+                Text(.settingsScrollbackNote).font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle(.settingsNamesFromPrompt, isOn: preferences.binding(.daemon, "sessions.names_from_prompt", true))
+                Toggle(.settingsNamesFromAgent, isOn: preferences.binding(.daemon, "sessions.names_from_agent", true))
+            } footer: {
+                Text(.settingsScopeDaemon).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct DictationPane: View {
+    let preferences: Preferences
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(.settingsDictationOn, isOn: preferences.binding(.daemon, "voice.enabled", false))
+                Text(.settingsDictationNote).font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Picker(.settingsVoiceMode, selection: preferences.binding(.daemon, "voice.mode", "smart")) {
+                    Text(.settingsSmart).tag("smart")
+                    Text(.settingsVerbatim).tag("verbatim")
+                }
+                SecureField(.settingsApiKey, text: preferences.binding(.daemon, "voice.gemini.api_key", ""), prompt: Text(.settingsApiKeyPlaceholder))
+            } footer: {
+                Text(.settingsScopeDaemon).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct RemotePane: View {
+    let preferences: Preferences
+
+    private var listen: Binding<String> {
+        Binding(
+            get: { (preferences.value(.daemon, ["remote", "listen"]) as? [String] ?? []).joined(separator: ", ") },
+            set: { text in
+                let entries = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                preferences.set(.daemon, ["remote", "listen"], entries)
+            }
+        )
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(.settingsRemoteOn, isOn: preferences.binding(.daemon, "remote.enabled", false))
+                TextField(.settingsRemoteListen, text: listen)
+                Text(.settingsRemoteNote).font(.caption).foregroundStyle(.secondary)
+            } footer: {
+                Text(.settingsScopeDaemon).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}

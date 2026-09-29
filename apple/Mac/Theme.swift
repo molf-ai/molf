@@ -12,12 +12,17 @@ struct Look: Equatable {
     var confirmPaste = true
     var notify = "done"
 
-    static let themes: [String: Colors] = {
+    private static let table: [String: [String: Any]] = {
         guard let url = Bundle.main.url(forResource: "Themes", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let table = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Any]]
+              let data = try? Data(contentsOf: url)
         else { return [:] }
-        return table.compactMapValues { entry in
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: [String: Any]] ?? [:]
+    }()
+
+    static let darkThemes = Set(table.filter { $0.value["dark"] as? Bool == true }.map(\.key))
+
+    static let themes: [String: Colors] = {
+        table.compactMapValues { entry in
             guard let fg = entry["fg"] as? UInt32, let bg = entry["bg"] as? UInt32, let palette = entry["palette"] as? [UInt32] else { return nil }
             return Colors(fg: fg, bg: bg, palette: palette)
         }
@@ -25,10 +30,8 @@ struct Look: Equatable {
 
     init() {}
 
-    init(settings url: URL) {
-        guard let data = try? Data(contentsOf: url),
-              let root = try? JSONSerialization.jsonObject(with: data, options: .json5Allowed) as? [String: Any]
-        else { return }
+    init(values json: String) {
+        guard let root = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return }
         let appearance = root["appearance"] as? [String: Any] ?? [:]
         let terminal = root["terminal"] as? [String: Any] ?? [:]
         light = appearance["light"] as? String ?? light

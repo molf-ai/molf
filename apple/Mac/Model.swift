@@ -82,6 +82,7 @@ final class Model {
     var current: UUID?
     var finding: UInt64?
     var palette: PaletteMode?
+    var pairing = false
     var query = ""
     var found: Bool?
     var look = Look()
@@ -218,6 +219,7 @@ final class Model {
                 },
             ]
         }
+        list.append(Command(title: .pairAPhone, keys: "") { self.pairing = true })
         list.append(Command(title: .stopDaemon, keys: "") { self.core.shutdown(host: local) })
         return list
     }

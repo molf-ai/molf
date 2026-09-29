@@ -64,6 +64,7 @@ final class Rig {
         case "front": NSApp.activate()
         case "quit": NSApp.terminate(nil)
         case "query": model.query = argument
+        case "pair": model.pairing = true
         case "palette": model.palette = argument == "commands" ? .commands : .sessions
         case "stop": argument.split(separator: " ").compactMap { UInt64($0) }.forEach { model.stop($0) }
         case "state":

@@ -880,6 +880,9 @@ impl Worker {
                     self.listener.screen_changed(self.host(), meta.session.0);
                 }
             }
+            Update::DevicePaired { .. } if matches!(self.reach, Reach::Local { .. }) => {
+                self.listener.notice(self.host(), "device_paired".into());
+            }
             Update::Meta(_) | Update::Problems { .. } | Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
             Update::ShuttingDown | Update::OpenWindow { .. } => {}
             other => {

@@ -432,6 +432,22 @@ impl Core {
         self.call(&host, call);
     }
 
+    /// A fresh pairing code for a phone (MB4); the one before it is dead.
+    /// Blocks for the answer. `None` when the daemon refused, with the
+    /// reason as a `notice` (`remote_disabled`, …).
+    pub fn open_pairing(&self, host: String) -> Option<Pairing> {
+        let client = self.with_link_value(&host, HostLink::client)??;
+        match client.call_blocking(Call::OpenPairing, crate::host::CONNECT_TIMEOUT) {
+            CallResult::PairingOpened { link, addrs, expires_in_secs, .. } => Some(Pairing { link, addrs, expires_in_secs }),
+            CallResult::Error(error) => {
+                let reason = error.reason().and_then(|r| serde_json::to_value(r).ok()?.as_str().map(str::to_string));
+                self.inner.listener.notice(host, reason.unwrap_or_else(|| code_name(&error)));
+                None
+            }
+            _ => None,
+        }
+    }
+
     /// Stops the daemon and every session in it (DM5): the window's Stop
     /// Daemon. The local link does not start it again (PR16).
     pub fn shutdown(&self, host: String) {

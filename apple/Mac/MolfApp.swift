@@ -36,6 +36,10 @@ struct StatusMenu: View {
             NSApp.activate()
             if let first = model.sessions.first { model.openRequest(first.id) }
         }
+        Button(.pairAPhone) {
+            NSApp.activate()
+            model.pairing = true
+        }
         Button(.stopDaemon) { model.core.shutdown(host: local) }
         Divider()
         Button(.quitMolf) { NSApp.terminate(nil) }.keyboardShortcut("q")

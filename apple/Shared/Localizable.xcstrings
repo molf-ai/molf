@@ -299,6 +299,17 @@
         }
       }
     },
+    "copyLink" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Link"
+          }
+        }
+      }
+    },
     "details" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -748,6 +759,17 @@
         }
       }
     },
+    "newCode" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Code"
+          }
+        }
+      }
+    },
     "newSession" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -858,6 +880,17 @@
         }
       }
     },
+    "noticeNoAddress" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "None of the interfaces named in remote.listen has an address right now."
+          }
+        }
+      }
+    },
     "noticeNoApiKey" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -876,6 +909,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nothing was recognized."
+          }
+        }
+      }
+    },
+    "noticePaired" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paired."
+          }
+        }
+      }
+    },
+    "noticeRemoteDisabled" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The network is off. Turn on “remote” in daemon.json and name the interfaces to listen on."
           }
         }
       }
@@ -1144,6 +1199,17 @@
         }
       }
     },
+    "pairAPhone" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pair a Phone…"
+          }
+        }
+      }
+    },
     "pairFailedMessage" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1210,6 +1276,39 @@
         }
       }
     },
+    "pairOpening" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asking the daemon for a code…"
+          }
+        }
+      }
+    },
+    "pairPhoneTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pair a Phone"
+          }
+        }
+      }
+    },
+    "pairReach" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A fresh code every five minutes. The phone has to reach one of these addresses: %(addresses)@"
+          }
+        }
+      }
+    },
     "pairRefusedMessage" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1228,6 +1327,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Code Not Accepted"
+          }
+        }
+      }
+    },
+    "pairStepOpen" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open molf on your phone."
+          }
+        }
+      }
+    },
+    "pairStepPoint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Point the camera at this code."
+          }
+        }
+      }
+    },
+    "pairStepTap" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap Pair a Computer. With a computer already paired, it is in the computer list."
           }
         }
       }

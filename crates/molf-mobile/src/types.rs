@@ -45,6 +45,15 @@ impl Colors {
     }
 }
 
+/// A pairing code the window shows (MB4): the link the QR carries, the
+/// addresses the phone has to reach, and how long the code lives.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Pairing {
+    pub link: String,
+    pub addrs: Vec<String>,
+    pub expires_in_secs: u64,
+}
+
 /// Where the terminal view draws from (T7): the absolute row at its top
 /// edge, and the part of that row already scrolled past, `0.0..1.0`.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]

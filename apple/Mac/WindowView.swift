@@ -72,6 +72,23 @@ struct WindowView: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if let notice = model.notice, id == model.current {
+                Text(notice.text)
+                    .font(.callout)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .glassEffect(in: .capsule)
+                    .padding(.bottom, 20)
+                    .task(id: notice) {
+                        try? await Task.sleep(for: .seconds(4))
+                        if model.notice == notice { model.notice = nil }
+                    }
+            }
+        }
+        .sheet(isPresented: Binding(get: { model.pairing && id == model.current }, set: { model.pairing = $0 })) {
+            PairView(model: model)
+        }
         .modifier(Questions(model: model, tab: id))
     }
 

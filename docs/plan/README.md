@@ -53,20 +53,33 @@ SwiftUI/AppKit `apple/Mac` над ядром телефона; окно GPUI о�
    Pin & Hide / Stop), раскладка вкладок сохраняется и возвращается при
    запуске. Цвета новой сессии — Ayu, как тема окна GPUI по умолчанию.
 
-Впереди, каждый шаг — проверяемый срез:
+4. ~~**Паритет терминала.**~~ Поиск (⌘F, ⌘G, ⇧⌘G) с полосой поиска и
+   отметками совпадений — ответ демона идёт в очереди хоста после экрана,
+   на который он прокрутил; ссылки по ⌘-щелчку (`link_at`); мышь программы
+   (нажатия, перетаскивание, движение; Shift забирает мышь); звонок —
+   вспышка; мигание курсора; вопрос о вставке нескольких строк; Option —
+   через движок (`option_as_alt`); тема и шрифт из `settings.json` через
+   слияние ядра и таблицу `apple/Mac/Themes.json`, которую выводит тест
+   `the_mac_window_carries_every_theme_s_terminal_colours` из тем GPUI;
+   ⌘+ / ⌘− / ⌘0.
+5. ~~**Остальное окно.**~~ Палитра (⌘K, ⇧⌘P) с нечётким поиском GPUI;
+   Settings — Appearance, Terminal, Notifications, Sessions, Dictation,
+   Remote Access, правка через CST ядра; лист Pair a Phone с QR;
+   уведомления с Yes/Show; `MenuBarExtra` и бейдж Dock; диктовка с
+   капсулой и ⌃Q; `molf <папка>` открывает вкладку (`take_opened`);
+   заметки внизу окна.
+6. ~~**Замена.**~~ `cargo xtask app` собирает `molf-mac`; `molf [DIR]` на
+   macOS открывает приложение; `status_item.rs` удалён.
 
-4. **Паритет терминала.** Поиск (⌘F, `Search`/`SearchClose`), ссылки OSC 8
-   по ⌘-щелчку, мышь программы (нажатия, перетаскивание), тема и шрифт из
-   `settings.json` вместо встроенной Ayu (`set_colors` уже есть),
-   визуальный звонок, мигание курсора, вопрос о многострочной вставке.
-5. **Остальное окно.** Палитра (⌘K, ⇧⌘P) панелью в духе Spotlight,
-   Settings (`⌘,`) формой SwiftUI с правкой тех же файлов, лист Pair a
-   Phone с QR, уведомления с Yes/Show, значок в строке меню
-   (`MenuBarExtra`) и бейдж Dock, диктовка с капсулой, меню из
-   `keymap.json`, `OpenWindow` от `molf <папка>`.
-6. **Замена.** `cargo xtask app --install` собирает `molf-mac`; с Mac
-   уходят `status_item.rs`, `mac.rs` и меню GPUI; спеки windowing, tray,
-   settings, testing — на новое окно.
+Впереди:
+
+7. **Остатки паритета.** Панели Settings Keyboard, Microphone, Agents,
+   Background; Retry / Choose Folder для сессии, чья папка пропала
+   (`RestartSession`); значок проблем конфигурации (`Problems`); меню из
+   `keymap.json`; ширина боковой панели и доли сплитов в `tabs.json`.
+8. **Живая проверка на месте.** Диктовка вживую (на этой машине
+   `voice.enabled` выключен), спаривание телефона с включённой сетью,
+   уведомление агента с Yes.
 
 Не начато: `nix build` на darwin (пакет объявлен `platforms.linux`);
 нотаризация — нужен Developer ID, на машине только Apple Development.

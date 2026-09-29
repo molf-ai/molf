@@ -238,6 +238,12 @@ final class Model {
         return list
     }
 
+    func zoom(_ step: CGFloat?) {
+        let size = step.map { max(8, min(32, look.size + $0)) } ?? 13
+        _ = core.setSetting(file: .window, key: ["terminal", "font_size"], value: "\(Int(size))")
+        restyle()
+    }
+
     func toggleDictation() {
         guard let recording else { return startDictation() }
         guard !recording.transcribing else { return }

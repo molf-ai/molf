@@ -85,6 +85,11 @@ struct MolfCommands: Commands {
             Button(.closePane) { model.closeFocused() }.keyboardShortcut("w")
             Button(.closeWindow) { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w", modifiers: [.command, .shift])
         }
+        CommandGroup(after: .toolbar) {
+            Button(.biggerText) { model.zoom(1) }.keyboardShortcut("+")
+            Button(.smallerText) { model.zoom(-1) }.keyboardShortcut("-")
+            Button(.actualSize) { model.zoom(nil) }.keyboardShortcut("0")
+        }
         CommandGroup(before: .sidebar) {
             Button(.goToSession) { model.palette = .sessions }.keyboardShortcut("k")
             Button(.commandPalette) { model.palette = .commands }.keyboardShortcut("p", modifiers: [.command, .shift])

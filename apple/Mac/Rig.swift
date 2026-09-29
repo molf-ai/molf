@@ -61,6 +61,23 @@ final class Rig {
             }
             if let content = window?.contentView { walk(content) }
             try? lines.joined(separator: "\n").write(to: dir.appending(path: "views.txt"), atomically: true, encoding: .utf8)
+        case "keydown":
+            let parts = argument.split(separator: " ", maxSplits: 2).map(String.init)
+            guard parts.count >= 2, let code = UInt16(parts[0]), let window else { break }
+            var flags: NSEvent.ModifierFlags = []
+            if parts[1].contains("c") { flags.insert(.control) }
+            if parts[1].contains("o") { flags.insert(.option) }
+            if parts[1].contains("s") { flags.insert(.shift) }
+            let chars = parts.count > 2 ? parts[2] : ""
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                if let event = NSEvent.keyEvent(
+                    with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                    isARepeat: false, keyCode: code
+                ) {
+                    window.sendEvent(event)
+                }
+            }
         case "front": NSApp.activate()
         case "quit": NSApp.terminate(nil)
         case "query": model.query = argument

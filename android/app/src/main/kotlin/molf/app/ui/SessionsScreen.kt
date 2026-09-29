@@ -5,12 +5,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -18,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,7 +33,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -38,10 +48,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.flow.collectLatest
@@ -57,6 +69,13 @@ import molf.core.SessionRow
 /// sections too (S3), and `onReorder` says where it landed — its index in
 /// the whole list and the section. Near an edge the list scrolls on its
 /// own. TalkBack gets Move up and Move down on each row instead.
+///
+/// A section with nothing in it is not drawn at rest, but while a row is
+/// carried it opens as a dashed slot: Pinned above when nothing is
+/// pinned, Sessions below when everything is. The desktop keeps its empty
+/// Pinned slot in view all the time; a phone has no room to spare for a
+/// target used this rarely, so it shows up only when there is something
+/// to drop, the way a launcher's Remove shows up only during a drag.
 @Composable
 fun SessionList(
     sessions: List<SessionRow>,
@@ -93,6 +112,7 @@ fun SessionList(
     val shown = drag.shown()
     val pinned = shown.filter { it.pinned }
     val rest = shown.filter { !it.pinned }
+    val carrying = drag.id != null
     LazyColumn(
         state = listState,
         modifier = modifier.pointerInput(drag) {
@@ -128,18 +148,20 @@ fun SessionList(
             }
         },
     ) {
-        if (pinned.isNotEmpty()) {
+        if (pinned.isNotEmpty() || carrying) {
             item(key = DragState.PINNED) { Section(stringResource(R.string.pinned), pinned.size) }
+            if (pinned.isEmpty()) item(key = DragState.PIN_ZONE) { DropZone(stringResource(R.string.drop_to_pin)) }
             items(pinned, key = { it.id.toLong() }) { row ->
-                SessionRowView(row, shown, drag, onOpen = { onOpen(row) }, menu = menu, onReorder = onReorder)
+                SessionRowView(row, shown, drag, alone = pinned.size == 1, onOpen = { onOpen(row) }, menu = menu, onReorder = onReorder)
             }
             item(key = DragState.GAP) { Spacer(Modifier.height(10.dp)) }
         }
-        if (rest.isNotEmpty()) {
+        if (rest.isNotEmpty() || carrying) {
             item(key = DragState.SESSIONS) { Section(stringResource(R.string.sessions), rest.size) }
             items(rest, key = { it.id.toLong() }) { row ->
-                SessionRowView(row, shown, drag, onOpen = { onOpen(row) }, menu = menu, onReorder = onReorder)
+                SessionRowView(row, shown, drag, alone = rest.size == 1, onOpen = { onOpen(row) }, menu = menu, onReorder = onReorder)
             }
+            if (rest.isEmpty()) item(key = DragState.LOOSE_ZONE) { DropZone(stringResource(R.string.drop_to_unpin)) }
         }
     }
 }
@@ -169,6 +191,8 @@ private class DragState(private val listState: LazyListState) {
     private var travelled by mutableStateOf(0f)
     private var order by mutableStateOf<List<ULong>>(emptyList())
     private var pinned by mutableStateOf(false)
+    /// The section the row was picked up from.
+    private var pickedPinned = false
     /// Which section each of the others is in: as shown at the pickup.
     private var pinnedOf: Map<ULong, Boolean> = emptyMap()
     /// The list as dropped, until the daemon's own replaces it.
@@ -189,6 +213,14 @@ private class DragState(private val listState: LazyListState) {
         pinnedOf = base.associate { it.id to it.pinned }
         order = base.map { it.id }
         pinned = row.pinned
+        pickedPinned = row.pinned
+        // Nothing pinned, the list at its top: the empty Pinned slot about
+        // to open above would open out of sight, since a list keeps its
+        // first visible item in place. The held row stays under the
+        // finger; the rest moves down to make room.
+        if (!row.pinned && base.none { it.pinned } && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+            listState.requestScrollToItem(0)
+        }
         grabbedTop = item.offset.toFloat()
         fingerAt = y
         size = item.size
@@ -198,6 +230,10 @@ private class DragState(private val listState: LazyListState) {
     }
 
     fun lifted(row: SessionRow) = id == row.id
+
+    /// The held row sits where an empty section's slot was: let go, it
+    /// changes section.
+    fun inZone(row: SessionRow, alone: Boolean) = lifted(row) && alone && pinned != pickedPinned
 
     /// How far below its slot the dragged row is drawn: where the finger
     /// holds it, whatever the list did underneath.
@@ -251,7 +287,10 @@ private class DragState(private val listState: LazyListState) {
                     !above && middle > centre -> place(without.toMutableList().apply { add(at + 1, me) }, pinnedOf[other] ?: false, atTop)
                 }
             }
-            PINNED -> if (middle < centre) place(listOf(me) + without, true, atTop)
+            // The slot opens at the height of the row that was on top, so
+            // the row goes in only once it is carried up past the slot's
+            // middle, not at the first twitch of the finger.
+            PINNED, PIN_ZONE -> if (middle < centre) place(listOf(me) + without, true, atTop)
             else -> {
                 // The line between the sections — the gap and the Sessions
                 // heading — is crossed at the heading's middle.
@@ -294,6 +333,8 @@ private class DragState(private val listState: LazyListState) {
         const val PINNED = "pinned"
         const val GAP = "gap"
         const val SESSIONS = "sessions"
+        const val PIN_ZONE = "pin-zone"
+        const val LOOSE_ZONE = "loose-zone"
     }
 }
 
@@ -302,6 +343,7 @@ private fun LazyItemScope.SessionRowView(
     session: SessionRow,
     shown: List<SessionRow>,
     drag: DragState,
+    alone: Boolean,
     onOpen: () -> Unit,
     menu: SessionMenu,
     onReorder: (SessionRow, Int, Boolean) -> Unit,
@@ -324,6 +366,7 @@ private fun LazyItemScope.SessionRowView(
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .then(if (lifted) Modifier.shadow(10.dp, shape).background(Ayu.lifted, shape) else Modifier.background(Ayu.bg, shape))
+            .then(if (drag.inZone(session, alone)) Modifier.dashed(Ayu.accent, 6.dp) else Modifier)
             .clickable(onClick = onOpen)
             .semantics { customActions = moves(session, shown, moveUp, moveDown, onReorder) }
             .padding(start = 12.dp, top = 6.dp, bottom = 6.dp)
@@ -335,6 +378,39 @@ private fun LazyItemScope.SessionRowView(
         TwoLines(session.name, session.cwd)
         SessionMenuButton(session, menu)
     }
+}
+
+/// An empty section's slot, open only while a row is carried.
+@Composable
+private fun LazyItemScope.DropZone(text: String) {
+    Row(
+        Modifier
+            .animateItem()
+            .padding(horizontal = 8.dp)
+            .fillMaxWidth()
+            .height(56.dp)
+            .dashed(Ayu.zone, 6.dp)
+            .testTag("drop-zone"),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_pin), contentDescription = null, tint = Ayu.cwd, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = Ayu.cwd)
+    }
+}
+
+/// A dashed rounded edge, drawn inside the bounds.
+private fun Modifier.dashed(color: Color, radius: Dp) = drawBehind {
+    val width = 1.5.dp.toPx()
+    val inset = width / 2
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(inset, inset),
+        size = Size(size.width - width, size.height - width),
+        cornerRadius = CornerRadius(radius.toPx()),
+        style = Stroke(width = width, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))),
+    )
 }
 
 /// A row one step up or down without dragging, for TalkBack. The step

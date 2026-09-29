@@ -43,6 +43,13 @@ impl Agent {
         }
     }
 
+    pub fn run_choices(self) -> &'static [&'static str] {
+        match self {
+            Agent::Claude => claude::RUN_CHOICES,
+            Agent::Codex => &[],
+        }
+    }
+
     /// The oldest release that has everything `prepare` relies on. Below it
     /// the shim is not installed at all: a CLI handed flags it does not know
     /// is a CLI that does not start.

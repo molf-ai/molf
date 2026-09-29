@@ -82,11 +82,7 @@ impl Launcher {
             self.integrate(&mut launch, &mut env);
         }
         launch.env = env;
-        launch.unset = molf_agents::Agent::ALL
-            .into_iter()
-            .flat_map(|agent| agent.run_markers())
-            .map(|name| name.to_string())
-            .collect();
+        launch.unset = molf_agents::Agent::ALL.into_iter().flat_map(inherited_from_run).map(str::to_string).collect();
         launch
     }
 
@@ -147,4 +143,14 @@ fn write_scripts(dir: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// What the daemon carries from an agent run that started it: the run's
+/// markers always, and its choices (the account among them) when a marker
+/// shows the daemon was started inside that run.
+fn inherited_from_run(agent: molf_agents::Agent) -> Vec<&'static str> {
+    let markers = agent.run_markers();
+    let started_inside = markers.iter().any(|name| std::env::var_os(name).is_some());
+    let choices = if started_inside { agent.run_choices() } else { &[] };
+    markers.iter().chain(choices).copied().collect()
 }

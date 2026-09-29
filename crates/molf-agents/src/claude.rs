@@ -61,6 +61,11 @@ pub(crate) const RUN_MARKERS: &[&str] = &[
     "CLAUDE_EFFORT",
 ];
 
+/// What a run was started with. Beside a run marker they are that run's
+/// choice, not the owner's: a daemon started from a run on one account must
+/// not start every terminal on it (D177).
+pub(crate) const RUN_CHOICES: &[&str] = &["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "AI_AGENT"];
+
 pub(crate) fn settings_file(runtime_dir: &Path) -> PathBuf {
     runtime_dir.join("claude-hooks.json")
 }

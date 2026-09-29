@@ -188,6 +188,17 @@
         }
       }
     },
+    "chooseFolder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Folder…"
+          }
+        }
+      }
+    },
     "closeMessage" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -460,6 +471,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Finished · %(time)@"
+          }
+        }
+      }
+    },
+    "folderUnavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder unavailable: %(path)@"
           }
         }
       }
@@ -1573,6 +1595,17 @@
         }
       }
     },
+    "processFailed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The process could not be started."
+          }
+        }
+      }
+    },
     "quitMolf" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1635,6 +1668,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reset Name"
+          }
+        }
+      }
+    },
+    "retry" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry"
           }
         }
       }

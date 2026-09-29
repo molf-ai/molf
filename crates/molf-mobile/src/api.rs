@@ -400,6 +400,17 @@ impl Core {
         self.call(&host, Call::ReorderSession { session: SessionId(session), index, pinned });
     }
 
+    /// A clean shell for a session that has none (DM13): in its own folder
+    /// again, or in `folder` when that one is gone for good.
+    pub fn restart_session(&self, host: String, session: u64, folder: Option<String>) {
+        let Some(incarnation) = self.with_link_value(&host, |link| link.incarnation(SessionId(session))).flatten()
+        else {
+            return;
+        };
+        let cwd = folder.map(|folder| molf_proto::WirePath::new(std::path::Path::new(&folder)));
+        self.call(&host, Call::RestartSession { session: SessionId(session), incarnation, cwd });
+    }
+
     /// Ends the process and the session (DM10). The question about a
     /// living agent is the interface's to ask first.
     pub fn stop_session(&self, host: String, session: u64) {

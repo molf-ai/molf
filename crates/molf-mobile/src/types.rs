@@ -228,6 +228,12 @@ pub struct SessionRow {
     pub pinned: bool,
     pub running: bool,
     pub agent: Option<AgentRow>,
+    /// Not running because its folder is gone (DM13): Retry or another folder.
+    #[uniffi(default = false)]
+    pub folder_missing: bool,
+    /// Not running because the process could not start: why, verbatim.
+    #[uniffi(default = None)]
+    pub failed: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -291,6 +297,11 @@ impl SessionRow {
             cwd: s.cwd.display_from(home),
             pinned: s.pinned,
             running: s.lifecycle.is_running(),
+            folder_missing: s.lifecycle == molf_proto::Lifecycle::MissingCwd,
+            failed: match &s.lifecycle {
+                molf_proto::Lifecycle::Failed { reason } => Some(reason.clone()),
+                _ => None,
+            },
             agent: s.agent.as_ref().map(|a| AgentRow {
                 name: a.name.clone(),
                 state: a.state.into(),

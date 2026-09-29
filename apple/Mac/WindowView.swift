@@ -189,8 +189,14 @@ struct PaneView: View {
                 if split {
                     PaneHeader(row: model.row(session), focused: session == focus)
                 }
-                TerminalPane(model: model, session: session, focused: session == focus && model.finding != session) {
-                    model.focus(session, in: tab)
+                Group {
+                    if let row = model.row(session), !row.running {
+                        Stopped(model: model, row: row)
+                    } else {
+                        TerminalPane(model: model, session: session, focused: session == focus && model.finding != session) {
+                            model.focus(session, in: tab)
+                        }
+                    }
                 }
                 .overlay(alignment: .topTrailing) {
                     if model.finding == session {
@@ -321,6 +327,40 @@ struct RecordingCapsule: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .glassEffect(in: .capsule)
+    }
+}
+
+struct Stopped: View {
+    let model: Model
+    let row: SessionRow
+
+    var body: some View {
+        ContentUnavailableView {
+            Label {
+                row.folderMissing ? Text(.folderUnavailable(path: row.cwd)) : Text(.processFailed)
+            } icon: {
+                Image(systemName: row.folderMissing ? "folder.badge.questionmark" : "exclamationmark.triangle")
+            }
+        } description: {
+            if let failed = row.failed { Text(verbatim: failed) }
+        } actions: {
+            Button(.retry) { model.core.restartSession(host: local, session: row.id, folder: nil) }
+            if row.folderMissing {
+                Button(.chooseFolder) { choose() }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.begin { answer in
+            guard answer == .OK, let url = panel.url else { return }
+            MainActor.assumeIsolated { model.core.restartSession(host: local, session: row.id, folder: url.path) }
+        }
     }
 }
 

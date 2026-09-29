@@ -47,7 +47,7 @@ workspace не входят — у каждого свой. **Всё, что м�
 |---|---|---|---|
 | `ghostty-vt` | нет | FFI к `libghostty-vt`, `build.rs` с `zig build`, проверка раскладки структур | целиком |
 | `molf-session` | нет | pty, движок за фасадом, кадр, ввод, прокрутка, поиск, чтение диапазона | целиком |
-| `molf-proto` | нет | типы протокола, обе кодировки, дельта экрана и её реплика; что клиент делает с копией экрана, не рисуя её: колонки, выделение, ссылки, совпадения поиска | без `git.rs`, `document.rs`, `settings.rs`; из `messages.rs` — только вызовы из [daemon.md](daemon.md#протокол) |
+| `molf-proto` | нет | типы протокола, обе кодировки, дельта экрана и её реплика; копия списка сессий (`SessionList`, D147); что клиент делает с копией экрана, не рисуя её: колонки, выделение, ссылки, совпадения поиска | без `git.rs`, `document.rs`, `settings.rs`; из `messages.rs` — только вызовы из [daemon.md](daemon.md#протокол) |
 | `molf-client` | нет | соединение; как запустить демон, решает вызывающий | целиком |
 | `molf-daemon` | нет | реестр сессий, сервер, место окна, lifecycle, насос экранов, сжатие истории (D114), хуки, состояние, лестница имён, запуск трея, `Transcribe` | без `services.rs` (Git, документы, наблюдение файлов) и карты проектов |
 | `molf-agents` | нет | адаптеры Claude Code и Codex, шимы, слушатель хуков | целиком |
@@ -190,9 +190,11 @@ Alt, пока не попросят (`option_as_alt`, D133). Трей — `NSSta
 `molf.desktop`; владелец ставит его из `~/nixos`. macOS (2026-09-26, на
 ноутбуке владельца по ssh, macOS 26.6, M1): `cargo build` в `nix develop`,
 `cargo test --workspace --exclude live` зелёный, `cargo clippy`, `cargo
-fmt --check`, `cargo xtask live` — сценарии macOS (TS9). Пакет
-`nix build` на darwin не делался: `.app`, подпись и `Info.plist` —
-отдельный вопрос ([план](../plan/README.md#пакет-для-macos)).
+fmt --check`, `cargo xtask live` — сценарии macOS (TS9). `.app` (A10b,
+2026-09-28): `nix build .#molf` на aarch64-darwin, `plutil -lint` на
+`Info.plist`, `codesign -dv` — подпись `adhoc, linker-signed`, `molf
+--status` из пакета отвечает; уведомления агента, вопрос про микрофон и
+иконка в Dock вживую ждут владельца.
 
 ## Из архива
 

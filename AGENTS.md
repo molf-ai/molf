@@ -16,10 +16,10 @@ in behaviour changes the spec in the same commit. Where code and text
 disagree on purpose, the spot is marked «Расхождение» — and the question is
 settled soon, not kept: the owner does not want a backlog of open questions.
 
-**What does not exist yet is in [`docs/plan/`](docs/plan/README.md):** the
-Android release build, side panels on both edges, and what may come later; its
-«Ждут владельца» section lists the
-live checks only the owner can make. Each step ends in a verified vertical slice; the next step does
+**What does not exist yet is in [`docs/plan/`](docs/plan/README.md):** one
+file per step — notifications, the Android release build, side panels on both
+edges, and what may come later; its README lists them and, under «Ждут
+владельца», the live checks only the owner can make. Each step ends in a verified vertical slice; the next step does
 not start before the previous one is verified; a finished step moves from the
 plan into the spec. Every statement in spec and plan is either settled
 («решено») or an assumption («допущение»). An assumption that turns out wrong

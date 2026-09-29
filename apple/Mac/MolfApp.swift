@@ -13,6 +13,44 @@ struct MolfApp: App {
         .defaultLaunchBehavior(.presented)
         .defaultSize(width: 1100, height: 720)
         .commands { MolfCommands(model: model) }
+        MenuBarExtra {
+            StatusMenu(model: model)
+        } label: {
+            Image(systemName: model.needing.isEmpty ? "apple.terminal" : "apple.terminal.fill")
+        }
+    }
+}
+
+struct StatusMenu: View {
+    let model: Model
+
+    var body: some View {
+        if !model.needing.isEmpty {
+            Section(.needsYouSection) { rows(model.needing) }
+        }
+        if !model.working.isEmpty {
+            Section(.workingSection) { rows(model.working) }
+        }
+        Divider()
+        Button(.openMolf) {
+            NSApp.activate()
+            if let first = model.sessions.first { model.openRequest(first.id) }
+        }
+        Button(.stopDaemon) { model.core.shutdown(host: local) }
+        Divider()
+        Button(.quitMolf) { NSApp.terminate(nil) }.keyboardShortcut("q")
+    }
+
+    private func rows(_ rows: [SessionRow]) -> some View {
+        ForEach(rows, id: \.id) { row in
+            Button {
+                NSApp.activate()
+                model.openRequest(row.id)
+            } label: {
+                Text(verbatim: row.name)
+                line(status(of: row))
+            }
+        }
     }
 }
 

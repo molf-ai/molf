@@ -432,6 +432,12 @@ impl Core {
         self.call(&host, call);
     }
 
+    /// Stops the daemon and every session in it (DM5): the window's Stop
+    /// Daemon. The local link does not start it again (PR16).
+    pub fn shutdown(&self, host: String) {
+        self.with_link(&host, |link| link.send(Call::Shutdown));
+    }
+
     /// The person looked at this session (P36).
     pub fn mark_seen(&self, host: String, session: u64) {
         self.with_link(&host, |link| link.send(Call::MarkSeen { session: SessionId(session) }));

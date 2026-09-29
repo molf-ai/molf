@@ -1,6 +1,15 @@
 import AppKit
 import SwiftUI
 
+func headline(_ status: Status) -> LocalizedStringResource {
+    switch status {
+    case .asksToEdit(let file): .asksToEdit(file: file)
+    case .asksToRun(let command): .asksToRun(command: command)
+    case .finished: .agentFinished
+    case .waiting, .working, .folder: .agentWaiting
+    }
+}
+
 func line(_ status: Status) -> Text {
     switch status {
     case .asksToEdit(let file): Text(.asksToEdit(file: file))
@@ -49,6 +58,7 @@ struct WindowView: View {
         }
         .background(WindowReader { attach($0) })
         .task(id: model.state) { adopt() }
+        .onAppear { model.opener = { openWindow(value: $0) } }
         .onChange(of: tab == nil) { _, gone in
             if gone, id != nil, model.state == .connected {
                 window?.close()

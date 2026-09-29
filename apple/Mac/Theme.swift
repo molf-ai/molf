@@ -10,6 +10,7 @@ struct Look: Equatable {
     var cursor: UInt8 = 1
     var visualBell = true
     var confirmPaste = true
+    var notify = "done"
 
     static let themes: [String: Colors] = {
         guard let url = Bundle.main.url(forResource: "Themes", withExtension: "json"),
@@ -42,6 +43,7 @@ struct Look: Equatable {
         cursor = ["block": 1, "bar": 2, "underline": 3][terminal["cursor"] as? String ?? ""] ?? cursor
         visualBell = (terminal["bell"] as? String).map { $0 == "visual" } ?? visualBell
         confirmPaste = terminal["confirm_multiline_paste"] as? Bool ?? confirmPaste
+        notify = (root["agent"] as? [String: Any])?["notify"] as? String ?? notify
     }
 
     func darkMode(_ appearance: NSAppearance) -> Bool {

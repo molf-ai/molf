@@ -28,8 +28,10 @@ final class Bridge: Listener, @unchecked Sendable {
     func screenChanged(host: String, session: UInt64) { hop { $0.terminals[session]?.value?.refresh() } }
     func settingsChanged(host: String) { hop { $0.voice = $0.core.voiceEnabled(host: local) } }
     func notice(host: String, code: String) { hop { $0.notice = Notice(code: code) } }
-    func attention(host: String, session: UInt64, name: String, state: AgentDot) {}
-    func attentionGone(host: String, session: UInt64) {}
+    func attention(host: String, session: UInt64, name: String, state: AgentDot) {
+        hop { $0.attention(session, name: name, state: state) }
+    }
+    func attentionGone(host: String, session: UInt64) { hop { $0.notifier?.retract(session) } }
     func dictationDone(host: String, session: UInt64, text: String, delivered: Bool, notice: String) {}
 }
 
@@ -60,6 +62,8 @@ final class Model {
     @ObservationIgnored private var spawningTab = false
     @ObservationIgnored private var quitting = false
     @ObservationIgnored var dictating: UInt64?
+    @ObservationIgnored var notifier: Notifier?
+    @ObservationIgnored var opener: ((UUID) -> Void)?
     @ObservationIgnored private var watcher: DispatchSourceFileSystemObject?
     @ObservationIgnored private var appearance: NSKeyValueObservation?
     @ObservationIgnored private var settings: URL?
@@ -102,6 +106,7 @@ final class Model {
         let daemon = Bundle.main.executableURL?.deletingLastPathComponent().appending(path: "molf-daemon").path
         core.connectLocal(dirsArgs: [], daemon: daemon.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil })
         model.follow(settings: support.appending(path: "settings.json"))
+        model.notifier = Notifier(model: model)
         #if DEBUG
         Rig.running = Rig(model: model)
         #endif
@@ -140,6 +145,30 @@ final class Model {
                 core.setColors(host: local, session: session, colors: painted)
             }
         }
+    }
+
+    var needing: [SessionRow] { sessions.filter { needsYou($0.agent) } }
+    var working: [SessionRow] { sessions.filter { $0.agent?.state == .working } }
+
+    func looking(at session: UInt64) -> Bool {
+        guard NSApp.isActive, let current, let window = windows[current]?.value, window.isKeyWindow else { return false }
+        return tabs[current]?.focus == session
+    }
+
+    func attention(_ session: UInt64, name: String, state: AgentDot) {
+        let admitted = switch look.notify {
+        case "never": false
+        case "waiting": state == .waiting
+        default: state == .waiting || state == .done
+        }
+        guard admitted else { return }
+        let said = row(session).map { status(of: $0) } ?? (state == .waiting ? .waiting : .finished(since: nil))
+        notifier?.show(session, name: name, body: String(localized: headline(said)), waiting: state == .waiting)
+    }
+
+    func openRequest(_ session: UInt64) {
+        guard !reveal(session) else { return }
+        opener?(open(session, joining: current.flatMap(window)))
     }
 
     func newTab(showing session: UInt64) -> UUID {
@@ -247,6 +276,8 @@ final class Model {
             sessions = list
         }
         hostsChanged()
+        let needing = list.count { needsYou($0.agent) }
+        NSApp.dockTile.badgeLabel = needing > 0 ? "\(needing)" : nil
         let alive = Set(list.map(\.id))
         guard state == .connected else { return }
         for (id, tab) in tabs {

@@ -704,6 +704,17 @@
         }
       }
     },
+    "needsYouSection" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs You"
+          }
+        }
+      }
+    },
     "newSession" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1067,6 +1078,17 @@
         }
       }
     },
+    "openMolf" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open molf"
+          }
+        }
+      }
+    },
     "openSettings" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1331,6 +1353,17 @@
         }
       }
     },
+    "quitMolf" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit molf"
+          }
+        }
+      }
+    },
     "rename" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1463,6 +1496,17 @@
         }
       }
     },
+    "show" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show"
+          }
+        }
+      }
+    },
     "splitDown" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1536,6 +1580,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stop"
+          }
+        }
+      }
+    },
+    "stopDaemon" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop Daemon"
           }
         }
       }
@@ -1723,6 +1778,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Connect Your Computer"
+          }
+        }
+      }
+    },
+    "workingSection" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Working"
           }
         }
       }

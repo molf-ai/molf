@@ -39,6 +39,8 @@
     <string name="sessions">Sessions</string>
     <string name="move_up">Move up</string>
     <string name="move_down">Move down</string>
+    <string name="drop_to_pin">Drop here to pin</string>
+    <string name="drop_to_unpin">Drop here to unpin</string>
     <string name="no_sessions">No sessions on this computer.</string>
     <string name="no_sessions_yet">No sessions seen yet. They appear once the computer answers.</string>
 

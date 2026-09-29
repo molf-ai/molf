@@ -541,18 +541,22 @@ fn listed_shells() -> Vec<String> {
 /// store paths are too long for the menu. Two entries are one program when
 /// they lead to the same file under the same name: the name counts because
 /// `sh` and `bash` are one binary that behaves differently by `argv[0]`.
-/// The first entry wins, and `/etc/shells` puts the short one first.
+/// The shortest path of a program wins, whatever the order of the file: it
+/// fits the menu, and on NixOS it is the one that outlives a garbage
+/// collection. Programs keep the order of their first line.
 fn distinct_shells(text: &str, resolve: impl Fn(&str) -> Option<std::path::PathBuf>) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
-    text.lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with('/'))
-        .filter_map(|line| {
-            let target = resolve(line)?;
-            let name = std::path::Path::new(line).file_name()?.to_os_string();
-            seen.insert((target, name)).then(|| line.to_string())
-        })
-        .collect()
+    let mut programs: Vec<((std::path::PathBuf, std::ffi::OsString), &str)> = Vec::new();
+    for line in text.lines().map(str::trim).filter(|line| line.starts_with('/')) {
+        let Some(target) = resolve(line) else { continue };
+        let Some(name) = std::path::Path::new(line).file_name() else { continue };
+        let key = (target, name.to_os_string());
+        match programs.iter_mut().find(|(seen, _)| *seen == key) {
+            Some((_, path)) if line.len() < path.len() => *path = line,
+            Some(_) => {}
+            None => programs.push((key, line)),
+        }
+    }
+    programs.into_iter().map(|(_, path)| path.to_string()).collect()
 }
 
 #[cfg(test)]
@@ -560,29 +564,36 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    fn resolve(path: &str) -> Option<PathBuf> {
+        match path {
+            "/gone/fish" => None,
+            p if p.ends_with("zsh") => Some("/nix/store/npyxhaz89j3cj2lqnh01c36m1i3amahp-zsh-5.9.1/bin/zsh".into()),
+            _ => Some("/nix/store/bp3vb652rrh4jnxpnzy33pgwhv6ihr7i-bash-interactive-5.3p9/bin/bash".into()),
+        }
+    }
+
     #[test]
     fn a_shell_listed_twice_under_two_paths_is_offered_once() {
         let text = "\
 # comment
 /run/current-system/sw/bin/zsh
-/nix/store/aaa-zsh/bin/zsh
+/nix/store/npyxhaz89j3cj2lqnh01c36m1i3amahp-zsh-5.9.1/bin/zsh
 /run/current-system/sw/bin/bash
 /run/current-system/sw/bin/sh
-/nix/store/bbb-bash/bin/bash
-/nix/store/bbb-bash/bin/sh
+/nix/store/bp3vb652rrh4jnxpnzy33pgwhv6ihr7i-bash-interactive-5.3p9/bin/bash
+/nix/store/bp3vb652rrh4jnxpnzy33pgwhv6ihr7i-bash-interactive-5.3p9/bin/sh
 /bin/sh
 /gone/fish
 ";
-        let resolve = |path: &str| -> Option<PathBuf> {
-            match path {
-                "/gone/fish" => None,
-                p if p.ends_with("zsh") => Some("/nix/store/aaa-zsh/bin/zsh".into()),
-                _ => Some("/nix/store/bbb-bash/bin/bash".into()),
-            }
-        };
         assert_eq!(
             distinct_shells(text, resolve),
-            ["/run/current-system/sw/bin/zsh", "/run/current-system/sw/bin/bash", "/run/current-system/sw/bin/sh"],
+            ["/run/current-system/sw/bin/zsh", "/run/current-system/sw/bin/bash", "/bin/sh"],
         );
+    }
+
+    #[test]
+    fn the_short_path_wins_even_when_the_store_path_comes_first() {
+        let text = "/nix/store/npyxhaz89j3cj2lqnh01c36m1i3amahp-zsh-5.9.1/bin/zsh\n/run/current-system/sw/bin/zsh\n";
+        assert_eq!(distinct_shells(text, resolve), ["/run/current-system/sw/bin/zsh"]);
     }
 }

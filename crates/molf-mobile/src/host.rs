@@ -655,13 +655,6 @@ impl Worker {
         let name = client_name(&self.device_name);
         // A daemon stopped on purpose is not brought back (PR16): only one that starts by itself is joined.
         let mut may_start = true;
-        // One tunnel for the link's life: its address is one more to race (D176).
-        let tunnel = match &self.reach {
-            Reach::Remote { node: Some(node), .. } => {
-                molf_iroh::Tunnel::dial(node).inspect_err(|error| tracing::warn!("no iroh path: {error}")).ok()
-            }
-            _ => None,
-        };
         loop {
             if self.stopping() {
                 break;
@@ -679,8 +672,13 @@ impl Worker {
             }
             self.set_state(HostState::Connecting);
             let served = match &self.reach {
-                Reach::Remote { fingerprint, addrs, identity, .. } => {
+                Reach::Remote { fingerprint, addrs, node, identity } => {
                     let Some(config) = molf_tls::client_config(identity, *fingerprint).ok() else { break };
+                    // Bound to the network the phone is on now, and alive as long as the
+                    // connection it carries (D176): iroh does not see a phone change networks.
+                    let tunnel = node.as_deref().and_then(|node| {
+                        molf_iroh::Tunnel::dial(node).inspect_err(|error| tracing::warn!("no iroh path: {error}")).ok()
+                    });
                     let addrs: Vec<SocketAddr> = addrs.iter().copied().chain(tunnel.as_ref().map(|t| t.1)).collect();
                     connect_first(&addrs, config, &name).map(|(framed, hello)| self.serve(framed, hello, false))
                 }

@@ -1837,6 +1837,50 @@
         }
       }
     },
+    "settingsAgentClaude" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code"
+          }
+        }
+      }
+    },
+    "settingsAgentCodex" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex"
+          }
+        }
+      }
+    },
+    "settingsAgents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents"
+          }
+        }
+      }
+    },
+    "settingsAgentsNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Any other agent runs as an ordinary program: no state, no names, no notifications."
+          }
+        }
+      }
+    },
     "settingsApiKey" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2211,6 +2255,17 @@
         }
       }
     },
+    "settingsPerAgent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per agent"
+          }
+        }
+      }
+    },
     "settingsRemote" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2251,6 +2306,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Let phones connect"
+          }
+        }
+      }
+    },
+    "settingsSameAsAbove" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Same as above"
           }
         }
       }

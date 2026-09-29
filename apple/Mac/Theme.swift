@@ -11,6 +11,7 @@ struct Look: Equatable {
     var visualBell = true
     var confirmPaste = true
     var notify = "done"
+    var perAgent: [String: String] = [:]
 
     private static let table: [String: [String: Any]] = {
         guard let url = Bundle.main.url(forResource: "Themes", withExtension: "json"),
@@ -47,6 +48,7 @@ struct Look: Equatable {
         visualBell = (terminal["bell"] as? String).map { $0 == "visual" } ?? visualBell
         confirmPaste = terminal["confirm_multiline_paste"] as? Bool ?? confirmPaste
         notify = (root["agent"] as? [String: Any])?["notify"] as? String ?? notify
+        perAgent = ((root["agent"] as? [String: Any])?["per_agent"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
     }
 
     func darkMode(_ appearance: NSAppearance) -> Bool {

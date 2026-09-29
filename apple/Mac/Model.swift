@@ -177,7 +177,8 @@ final class Model {
     }
 
     func attention(_ session: UInt64, name: String, state: AgentDot) {
-        let admitted = switch look.notify {
+        let agent = row(session)?.agent?.name.lowercased() ?? ""
+        let admitted = switch look.perAgent[agent] ?? look.notify {
         case "never": false
         case "waiting": state == .waiting
         default: state == .waiting || state == .done

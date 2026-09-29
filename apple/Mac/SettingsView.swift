@@ -51,6 +51,7 @@ struct SettingsView: View {
             SwiftUI.Tab(.settingsTerminal, systemImage: "terminal") { TerminalSettings(preferences: preferences) }
             SwiftUI.Tab(.settingsNotifications, systemImage: "bell.badge") { NotificationsPane(preferences: preferences) }
             SwiftUI.Tab(.settingsSessions, systemImage: "rectangle.stack") { SessionsPane(preferences: preferences) }
+            SwiftUI.Tab(.settingsAgents, systemImage: "sparkles") { AgentsPane(preferences: preferences) }
             SwiftUI.Tab(.settingsDictation, systemImage: "mic") { DictationPane(preferences: preferences) }
             SwiftUI.Tab(.settingsRemote, systemImage: "iphone.radiowaves.left.and.right") { RemotePane(preferences: preferences) }
         }
@@ -134,6 +135,36 @@ private struct NotificationsPane: View {
             }
             .pickerStyle(.radioGroup)
             Text(.settingsNotifyNote).font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct AgentsPane: View {
+    let preferences: Preferences
+
+    private func mode(_ agent: String) -> Binding<String> {
+        Binding(
+            get: { preferences.value(.window, ["agent", "per_agent", agent]) as? String ?? "" },
+            set: { preferences.set(.window, ["agent", "per_agent", agent], $0.isEmpty ? NSNull() : $0) }
+        )
+    }
+
+    var body: some View {
+        Form {
+            Section(.settingsPerAgent) {
+                ForEach([("claude", LocalizedStringResource.settingsAgentClaude), ("codex", .settingsAgentCodex)], id: \.0) { agent, title in
+                    Picker(selection: mode(agent)) {
+                        Text(.settingsSameAsAbove).tag("")
+                        Text(.settingsNotifyDone).tag("done")
+                        Text(.settingsNotifyWaiting).tag("waiting")
+                        Text(.settingsNotifyNever).tag("never")
+                    } label: {
+                        Text(title)
+                    }
+                }
+            }
+            Text(.settingsAgentsNote).font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
     }

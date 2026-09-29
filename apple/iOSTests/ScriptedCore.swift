@@ -27,6 +27,18 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
     }
 
     func background() { record("background") }
+    func closeSession(host: String, session: UInt64) -> String? { record("close \(session)"); return nil }
+    func connectLocal(dirsArgs: [String], daemon: String?) { record("local") }
+    func setColors(host: String, session: UInt64, colors: Colors) { record("colors \(session)") }
+    func spawnIn(host: String, folder: String, cols: UInt16, rows: UInt16, colors: Colors?) throws -> UInt64 { try spawn(host: host, cols: cols, rows: rows) }
+    func selectStart(host: String, session: UInt64, col: Float, row: UInt64, clicks: UInt8) -> SelectionSnapshot? { nil }
+    func selectClear(host: String, session: UInt64) {}
+    func selectExtend(host: String, session: UInt64, col: Float, row: UInt64) -> SelectionSnapshot? { nil }
+    func selectHold(host: String, session: UInt64, end: Bool) -> SelectionSnapshot? { nil }
+    func selection(host: String, session: UInt64) -> SelectionSnapshot? { nil }
+    func selectionTake(host: String, session: UInt64) -> SelectionRead? { nil }
+    func selectionText(host: String, session: UInt64, read: SelectionRead) -> String? { nil }
+    func selectWord(host: String, session: UInt64, col: Float, row: UInt64) -> SelectionSnapshot? { nil }
     func fingerprint() -> String? { nil }
     func foreground() { record("foreground") }
     func forget(host: String) { record("forget \(host)") }

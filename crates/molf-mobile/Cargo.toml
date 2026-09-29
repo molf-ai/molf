@@ -29,6 +29,7 @@ uniffi = "0.32"
 molf-proto.workspace = true
 molf-client.workspace = true
 molf-tls.workspace = true
+molf-platform.workspace = true
 # The WAV around the phone's PCM and the ceiling of one request (V3, V6).
 molf-voice.workspace = true
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
@@ -47,5 +48,4 @@ tracing-android = "0.2"
 [dev-dependencies]
 molf-daemon.workspace = true
 molf-agents.workspace = true
-molf-platform.workspace = true
 tempfile = "3"

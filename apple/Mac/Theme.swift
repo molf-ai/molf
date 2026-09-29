@@ -1,0 +1,18 @@
+import AppKit
+
+enum Theme {
+    static let dark = Colors(
+        fg: 0xB3B1AD, bg: 0x0D1016,
+        palette: [0x0D1016, 0xEF7177, 0xAAD84C, 0xFEB454, 0x5AC1FE, 0xD2A6FF, 0x5A728B, 0xB3B1AD,
+                  0x52514F, 0xF28B90, 0xBDE373, 0xFFC97A, 0x85D2FF, 0xE0C2FF, 0x7F94A8, 0xFFFFFF]
+    )
+    static let light = Colors(
+        fg: 0x5C6166, bg: 0xFCFCFC,
+        palette: [0x5C6166, 0xF07171, 0x85B304, 0xF1AD49, 0x55B4D3, 0x9371F0, 0x4DBF99, 0xF4F4F5,
+                  0x99A0A6, 0xE65050, 0x6C9200, 0xD89A2F, 0x399EE6, 0xA37ACC, 0x2FA07E, 0xFCFCFC]
+    )
+
+    static var current: Colors {
+        NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+    }
+}

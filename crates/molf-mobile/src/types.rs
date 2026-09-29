@@ -30,6 +30,21 @@ pub struct CursorSnapshot {
     pub blink: bool,
 }
 
+/// A terminal's colours as the window's theme gives them (T12): `0xRRGGBB`,
+/// and sixteen ANSI colours or none for the engine's own.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Colors {
+    pub fg: u32,
+    pub bg: u32,
+    pub palette: Vec<u32>,
+}
+
+impl Colors {
+    pub(crate) fn palette(&self) -> Option<[u32; 16]> {
+        self.palette.as_slice().try_into().ok()
+    }
+}
+
 /// Where the terminal view draws from (T7): the absolute row at its top
 /// edge, and the part of that row already scrolled past, `0.0..1.0`.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]

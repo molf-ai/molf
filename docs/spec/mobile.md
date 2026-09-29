@@ -38,6 +38,16 @@
 ход и не увидены. Новые поля с умолчаниями UniFFI, так что записи в
 тестах Kotlin собираются без правок.
 
+**Ядро служит и окну Mac** (D174). `connect_local(dirs_args, daemon)` —
+хост с id `local`, первым в `hosts()`: unix-сокет демона этого
+компьютера, запуск `daemon --daemon <папки>`, когда сокет молчит, и не
+после остановки по просьбе (PR16); сразу после рукопожатия —
+`RegisterGui`, место окна (A4). Для окна у ядра есть `select_start`
+(щелчок: клетка, слово, строка), `close_session` (Kill `if_idle`,
+ответ — работающая программа для вопроса), `spawn_in` (папка и цвета
+темы) и `set_colors`. Связи хостов — по строковому id, отпечаток у
+спаренного, `local` у своего.
+
 **Экраны** (D149, прототипы 1 и 2 [холста](https://claude.ai/artifact/C8k6CWXerv5ZSLEsjBYwFN)).
 Экрана со списком компьютеров нет: приложение открывается на *сессиях
 текущего компьютера* — того, что смотрели последним (запомнен в
@@ -395,15 +405,15 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 — ветка `not(android)` (stderr). Swift-биндинги порождает `uniffi-bindgen
 --language swift` из хост-сборки ядра, тем же вызовом, что Kotlin. Ядро и
 биндинги собирает сам Xcode, как Gradle у Android: цель `molf-core`
-(`ios/core.sh`) идёт перед приложением и тестами при каждой сборке —
+(`apple/core.sh`) идёт перед приложением и тестами при каждой сборке —
 под ту платформу, которую Xcode собирает (`PLATFORM_NAME`), с
-библиотекой в `ios/build/<платформа>/`, заголовком в `ios/build/headers/`;
+библиотекой в `apple/build/<платформа>/`, заголовком в `apple/build/headers/`;
 файл пишется, только если изменился, так что пустая сборка стоит около
 трёх секунд, а не пересборки Swift. Библиотека и биндинги поэтому не
 расходятся: сборка на телефон из Xcode не линкуется со старым ядром.
 Cargo идёт в чистом окружении (`env -i`): Xcode выставляет `SDKROOT` iPhoneOS
 и `MACOSX_DEPLOYMENT_TARGET`, и хост-сборка `ring` для биндингов не
-находила SDK macOS. `ios/build.sh` — `xcodegen` из `ios/project.yml` и
+находила SDK macOS. `apple/build.sh` — `xcodegen` из `apple/project.yml` и
 режим: `sim` (собрать, поставить, запустить), `test` (слой 2),
 `for-testing` (для слоя 3), `device <UDID>`. Приложение `su.molf.ios`, iOS 26,
 светлое и тёмное — как телефон (D160): системные компоненты (панель,
@@ -413,8 +423,8 @@ Cargo идёт в чистом окружении (`env -i`): Xcode выстав
 у каждого светлое и тёмное значение (`Palette`). Экран спаривания —
 камера — всегда тёмный. Иконка — `assets/icon/molf.png` на своём же
 фоне `#0C0F14` (`AppIcon`: iOS сам скругляет углы и не берёт
-прозрачность; `swift ios/icon.swift assets/icon/molf.png
-ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png` заливает углы
+прозрачность; `swift apple/icon.swift assets/icon/molf.png
+apple/iOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png` заливает углы
 цветом фона самой иконки — повторить при смене исходника), та же картинка — `Logo` на первом
 экране; версия — `MARKETING_VERSION` (0.1.0, как у крейтов). Клиент называет себя
 демону `molf-ios/<версия> <имя устройства>` (`client_name` по
@@ -659,7 +669,7 @@ working: …» (список — на языке приложения); толь
 впереди, поэтому она появляется, когда приложение открыто, и сменяется,
 пока оно работает; `staleDate` — 15 минут, дальше карточка тускнеет.
 Виджет-расширение `molf-iosWidgets` — `@main` без текста в
-`ios/Widget/`, всё остальное — `App/LiveActivity.swift`, общий с
+`apple/Widget/`, всё остальное — `iOS/LiveActivity.swift`, общий с
 приложением файл (гейт строк его видит); тело намерения собирается только
 в приложении (`MOLF_APP`); ядро на Rust расширение не линкует. Иконка
 расширения — `Mark` на 102 px: исходник на 1024 в активности не
@@ -731,14 +741,14 @@ Compose через `AndroidView`.
 каждого свой гейт. Строки, которые сочиняет ядро (тексты отказов),
 приходят кодами (D91), а фразы из них собирает UI.
 
-На iOS каталог — `ios/App/Localizable.xcstrings` (D158): ключи в
+На iOS каталог — `apple/Shared/Localizable.xcstrings` (D158): ключи в
 lowerCamelCase, все «manual», и Xcode порождает из них символы
 (`STRING_CATALOG_GENERATE_SYMBOLS`): `Text(.pairTitle)`,
 `.hostWaiting(computer:)` — опечатка в ключе не собирается, как `t!`;
 именованные слоты (`%(computer)@`) дают метки аргументов, множественные
 формы — подстановки строкового каталога. Извлечение строк из кода
 выключено (`SWIFT_EMIT_LOC_STRINGS`, `LOCALIZED_STRING_SWIFTUI_SUPPORT`).
-Гейт — `ios/strings-gate.sh`, фаза сборки приложения перед компиляцией:
+Гейт — `apple/strings-gate.sh`, фаза сборки приложения перед компиляцией:
 `xcstringstool extract --SwiftUI` по исходникам не должен найти ни одной
 строки, кроме ключей каталога (литерал в `Text`, `Button`, `Label`,
 `TextField`, алерте — ошибка с файлом и строкой, аналог `HardcodedText`),
@@ -905,9 +915,9 @@ KVM; `rust-toolchain.toml` держит цели `aarch64-linux-android`
 
 **Слои проверок iOS.** Слой 1 — тот же `cargo test -p molf-mobile`: на
 симуляторную цель тесты ядра не собираются (вопрос владельцу — в
-[плане](../plan/ios.md)). Слой 2 — `ios/build.sh test`: `molf-iosTests`,
+[плане](../plan/ios.md)). Слой 2 — `apple/build.sh test`: `molf-iosTests`,
 пакет без приложения-хозяина (исходники приложения без `MolfApp` плюс
-`ios/Tests`), Swift Testing; `ScriptedCore` реализует `CoreProtocol`,
+`apple/iOSTests`), Swift Testing; `ScriptedCore` реализует `CoreProtocol`,
 записывает вызовы и отвечает по сценарию — как `CoreBridgeTest`:
 открытие — `MarkSeen` и `Attach 40×20`, назад — `Detach`, размер до
 первого экрана — `Attach`, после — `Resize`, экран только у сессии
@@ -917,7 +927,7 @@ Enter, пустая — только Enter, «+» — `spawn` последним
 открытие, отказ — `failed`, спаривание — хост текущий и экран закрыт,
 четыре вида отказа, коды сообщений, адрес без порта (и IPv6 в скобках),
 выбранный хост переживает новый `Model`. Слой 3 — `cargo xtask ios-live
-[сценарий…]` (`crates/xtask/src/ios.rs`): `ios/build.sh for-testing`,
+[сценарий…]` (`crates/xtask/src/ios.rs`): `apple/build.sh for-testing`,
 демон — тот же `Daemon`, что у `mobile-live` (свои каталоги, loopback,
 окно спаривания через `Desk`); перед сценарием приложение удалено с
 симулятора и Keychain симулятора сброшен; сценарий — XCUITest

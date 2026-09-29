@@ -15,10 +15,13 @@ use molf_proto::{Call, CallResult, InputEvent, SessionId};
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
 use crate::{
-    host::{HostLink, Msg, connect_first},
+    host::{HostLink, Msg, Reach, connect_first},
     store::{Storage, Stored, StoredHost},
     types::*,
 };
+
+/// The id of this computer's own daemon among the hosts (`connect_local`).
+pub const LOCAL_HOST: &str = "local";
 
 /// How long connections outlive the app's trip to the background (D126).
 pub const BACKGROUND_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -58,7 +61,7 @@ pub(crate) struct Inner {
     stored: Mutex<Stored>,
     /// Never held while `stored` is taken, nor while waiting for anything:
     /// a host's thread tells the interface, and the interface asks back.
-    links: Mutex<HashMap<Fingerprint, HostLink>>,
+    links: Mutex<HashMap<String, HostLink>>,
     /// Whether the app is in front: hosts are connected only then (MB7).
     active: Arc<std::sync::atomic::AtomicBool>,
     /// The recording under way: its target, and the PCM so far (MB12).
@@ -111,20 +114,22 @@ impl Core {
         self.inner.stored.lock().unwrap().identity().map(|i| i.fingerprint.to_string())
     }
 
+    /// This computer's daemon first, when there is a link to it, then the paired ones.
     pub fn hosts(&self) -> Vec<HostInfo> {
         let stored = self.inner.stored.lock().unwrap().hosts.clone();
         let links = self.inner.links.lock().unwrap();
-        stored
+        let local =
+            links.contains_key(LOCAL_HOST).then(|| (LOCAL_HOST.to_string(), self.inner.device_name.clone(), vec![]));
+        local
             .into_iter()
-            .map(|host| {
-                let (state, sessions, waiting, needs_you) = host
-                    .fingerprint()
-                    .and_then(|fp| links.get(&fp))
-                    .map_or((HostState::Offline, 0, 0, 0), HostLink::summary);
+            .chain(stored.into_iter().map(|host| (host.fingerprint, host.name, host.addrs)))
+            .map(|(id, name, addrs)| {
+                let (state, sessions, waiting, needs_you) =
+                    links.get(&id).map_or((HostState::Offline, 0, 0, 0), HostLink::summary);
                 HostInfo {
-                    id: host.fingerprint,
-                    name: host.name,
-                    addrs: host.addrs,
+                    id,
+                    name,
+                    addrs,
                     state,
                     sessions: sessions as u32,
                     waiting: waiting as u32,
@@ -300,20 +305,59 @@ impl Core {
         }
     }
 
+    /// This computer's daemon, as the window reaches it (A1): the unix
+    /// socket of the directories `dirs_args` name (`--config-dir DIR` and
+    /// the rest; none for the defaults), and `daemon` — the `molf`
+    /// executable — started there when nothing answers. The link takes the
+    /// window's seat and is the host `LOCAL_HOST`; it is kept for the life
+    /// of the core.
+    pub fn connect_local(&self, dirs_args: Vec<String>, daemon: Option<String>) {
+        self.inner.active.store(true, std::sync::atomic::Ordering::Release);
+        let dirs = molf_platform::Dirs::resolve(&dirs_args);
+        let reach = Reach::Local { socket: dirs.socket(), daemon: daemon.map(|exe| (exe.into(), dirs.as_args())) };
+        let mut links = self.inner.links.lock().unwrap();
+        if !links.contains_key(LOCAL_HOST) {
+            links.insert(
+                LOCAL_HOST.into(),
+                HostLink::start(
+                    LOCAL_HOST.into(),
+                    reach,
+                    self.inner.listener.clone(),
+                    self.inner.device_name.clone(),
+                    self.inner.active.clone(),
+                ),
+            );
+        }
+        drop(links);
+        self.inner.listener.hosts_changed();
+    }
+
     // ---------------------------------------------------------------- managing (MB-4)
 
     /// A new shell in the daemon's home, at this many cells (the phone's
     /// screen). Blocks for the answer; the session's id.
     pub fn spawn(&self, host: String, cols: u16, rows: u16) -> Result<u64, CoreError> {
+        self.spawn_in(host, "~".into(), cols, rows, None)
+    }
+
+    /// A new shell in `folder` — `~` or absolute — in the window's colours.
+    pub fn spawn_in(
+        &self,
+        host: String,
+        folder: String,
+        cols: u16,
+        rows: u16,
+        colors: Option<Colors>,
+    ) -> Result<u64, CoreError> {
         let spawn = molf_proto::Spawn {
-            cwd: molf_proto::WirePath::new(std::path::Path::new("~")),
+            cwd: molf_proto::WirePath::new(std::path::Path::new(&folder)),
             program: None,
             args: Vec::new(),
             cols,
             rows,
             name: None,
-            colors: None,
-            palette: None,
+            colors: colors.as_ref().map(|c| (c.fg, c.bg)),
+            palette: colors.as_ref().and_then(Colors::palette),
         };
         // The connection is taken out first: the answer is waited for with
         // no lock of the core held.
@@ -362,6 +406,32 @@ impl Core {
         });
     }
 
+    /// Closing the tab of an unpinned session (D115): only a shell at its
+    /// prompt ends without a question. Blocks for the answer: `None` when
+    /// the session ended, or the program that runs there, for the question.
+    pub fn close_session(&self, host: String, session: u64) -> Option<String> {
+        let id = SessionId(session);
+        let (client, incarnation) = self.with_link_value(&host, |link| link.client().zip(link.incarnation(id)))??;
+        match client.call_blocking(Call::Kill { session: id, incarnation, if_idle: true }, crate::host::CONNECT_TIMEOUT)
+        {
+            CallResult::Error(error) if error.reason() == Some(molf_proto::RefusedReason::ProgramRunning) => {
+                Some(error.details.and_then(|d| d.program.map(String::from)).unwrap_or_default())
+            }
+            CallResult::Error(error) => {
+                self.inner.listener.notice(host, code_name(&error));
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// The window's theme changed, or the session was made elsewhere (T12).
+    pub fn set_colors(&self, host: String, session: u64, colors: Colors) {
+        let call =
+            Call::SetColors { session: SessionId(session), fg: colors.fg, bg: colors.bg, palette: colors.palette() };
+        self.call(&host, call);
+    }
+
     /// The person looked at this session (P36).
     pub fn mark_seen(&self, host: String, session: u64) {
         self.with_link(&host, |link| link.send(Call::MarkSeen { session: SessionId(session) }));
@@ -371,9 +441,7 @@ impl Core {
 impl Core {
     /// Runs `f` on the host's link under `links`: `f` does not wait.
     pub(crate) fn with_link_value<T>(&self, host: &str, f: impl FnOnce(&HostLink) -> T) -> Option<T> {
-        let fingerprint = Fingerprint::parse(host)?;
-        let links = self.inner.links.lock().unwrap();
-        links.get(&fingerprint).map(f)
+        self.inner.links.lock().unwrap().get(host).map(f)
     }
 
     /// A call whose refusal is a notice; its success needs no answer.
@@ -391,11 +459,7 @@ impl Core {
     }
 
     pub(crate) fn with_link(&self, host: &str, f: impl FnOnce(&HostLink)) {
-        let Some(fingerprint) = Fingerprint::parse(host) else { return };
-        let links = self.inner.links.lock().unwrap();
-        if let Some(link) = links.get(&fingerprint) {
-            f(link);
-        }
+        self.with_link_value(host, f);
     }
 
     /// Something to tell the person, by its code (D91).
@@ -431,7 +495,8 @@ impl Core {
         if !self.inner.active.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
-        if self.inner.links.lock().unwrap().contains_key(&fingerprint) {
+        let id = fingerprint.to_string();
+        if self.inner.links.lock().unwrap().contains_key(&id) {
             return;
         }
         let addrs: Vec<SocketAddr> = {
@@ -442,15 +507,14 @@ impl Core {
         let identity = self.identity();
         let mut links = self.inner.links.lock().unwrap();
         // Made meanwhile by another caller: that one stands.
-        if links.contains_key(&fingerprint) {
+        if links.contains_key(&id) {
             return;
         }
         links.insert(
-            fingerprint,
+            id.clone(),
             HostLink::start(
-                fingerprint,
-                addrs,
-                identity,
+                id,
+                Reach::Remote { fingerprint, addrs, identity },
                 self.inner.listener.clone(),
                 self.inner.device_name.clone(),
                 self.inner.active.clone(),
@@ -459,7 +523,7 @@ impl Core {
     }
 
     fn disconnect_host(&self, fingerprint: Fingerprint) {
-        let link = self.inner.links.lock().unwrap().remove(&fingerprint);
+        let link = self.inner.links.lock().unwrap().remove(&fingerprint.to_string());
         if let Some(link) = link {
             link.stop();
         }

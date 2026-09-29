@@ -1,0 +1,269 @@
+import AppKit
+import SwiftUI
+
+func line(_ status: Status) -> Text {
+    switch status {
+    case .asksToEdit(let file): Text(.asksToEdit(file: file))
+    case .asksToRun(let command): Text(.asksToRun(command: command))
+    case .waiting: Text(.agentWaiting)
+    case .working: Text(.agentWorking)
+    case .finished: Text(.agentFinished)
+    case .folder(let path): Text(verbatim: path)
+    }
+}
+
+struct WindowView: View {
+    let model: Model
+    @Binding var id: UUID?
+    @Environment(\.openWindow) private var openWindow
+    @State private var window: NSWindow?
+
+    private var tab: Tab? { id.flatMap { model.tabs[$0] } }
+    private var focused: SessionRow? { tab.flatMap { model.row($0.focus) } }
+
+    var body: some View {
+        NavigationSplitView {
+            Sidebar(model: model, tab: id)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 380)
+        } detail: {
+            Group {
+                if let id, let tab {
+                    PaneView(model: model, tab: id, pane: tab.tree, focus: tab.focus, split: tab.tree.sessions.count > 1)
+                } else {
+                    ProgressView(.startingDaemon).controlSize(.small)
+                }
+            }
+            .frame(minWidth: 320, minHeight: 200)
+            .ignoresSafeArea(edges: .bottom)
+        }
+        .navigationTitle(focused?.name ?? "molf")
+        .navigationSubtitle(focused.map { line(status(of: $0)) } ?? Text(verbatim: ""))
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(.splitRight, systemImage: "rectangle.split.2x1") { split(.across) }
+                Button(.splitDown, systemImage: "rectangle.split.1x2") { split(.down) }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button(.newTab, systemImage: "plus") { newTab() }
+            }
+        }
+        .background(WindowReader { attach($0) })
+        .task(id: model.state) { adopt() }
+        .onChange(of: tab == nil) { _, gone in
+            if gone, id != nil, model.state == .connected {
+                window?.close()
+            }
+        }
+        .modifier(Questions(model: model, tab: id))
+    }
+
+    private func split(_ axis: Axis) {
+        guard let id else { return }
+        Task { await model.split(id, axis) }
+    }
+
+    private func newTab() {
+        let near = tab?.focus
+        Task {
+            guard let session = await model.spawn(near: near) else { return }
+            openWindow(value: model.open(session, joining: window))
+        }
+    }
+
+    private func attach(_ window: NSWindow) {
+        guard self.window !== window else { return }
+        self.window = window
+        model.watch(window)
+        adopt()
+    }
+
+    private func adopt() {
+        guard model.state == .connected, let window else { return }
+        if let id {
+            if let host = model.joins.removeValue(forKey: id)?.value, host !== window {
+                host.addTabbedWindow(window, ordered: .above)
+                window.makeKeyAndOrderFront(nil)
+            }
+            if model.tabs[id] != nil {
+                model.present(id, in: window)
+            }
+            return
+        }
+        if let claimed = model.claim() {
+            show(claimed, in: window)
+        } else {
+            Task {
+                if let first = await model.firstTab() {
+                    show(first, in: window)
+                }
+            }
+        }
+    }
+
+    private func show(_ tab: UUID, in window: NSWindow) {
+        id = tab
+        model.present(tab, in: window)
+        for other in model.claimAll() {
+            model.joins[other] = Weak(value: window)
+            openWindow(value: other)
+        }
+    }
+}
+
+struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { [weak view] in
+            if let window = view?.window { found(window) }
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        if let window = view.window {
+            DispatchQueue.main.async { found(window) }
+        }
+    }
+}
+
+struct PaneView: View {
+    let model: Model
+    let tab: UUID
+    let pane: Pane
+    let focus: UInt64
+    let split: Bool
+
+    var body: some View {
+        switch pane {
+        case .session(let session):
+            VStack(spacing: 0) {
+                if split {
+                    PaneHeader(row: model.row(session), focused: session == focus)
+                }
+                TerminalPane(model: model, session: session, focused: session == focus) {
+                    model.focus(session, in: tab)
+                }
+            }
+        case .split(let axis, let parts):
+            Split(axis: axis, parts: parts) { PaneView(model: model, tab: tab, pane: $0, focus: focus, split: split) }
+        }
+    }
+}
+
+struct Split<Content: View>: View {
+    let axis: Axis
+    let parts: [Pane]
+    @ViewBuilder let content: (Pane) -> Content
+    @State private var shares: [CGFloat] = []
+    @State private var base: [CGFloat]?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let across = axis == .across
+            let length = (across ? geometry.size.width : geometry.size.height) - CGFloat(parts.count - 1)
+            let current = shares.count == parts.count ? shares : Array(repeating: 1 / CGFloat(parts.count), count: parts.count)
+            let layout = across ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            layout {
+                ForEach(Array(parts.enumerated()), id: \.element.sessions.first) { index, part in
+                    content(part)
+                        .frame(
+                            width: across ? current[index] * length : geometry.size.width,
+                            height: across ? geometry.size.height : current[index] * length
+                        )
+                    if index < parts.count - 1 {
+                        Divider()
+                            .overlay {
+                                Color.clear
+                                    .frame(width: across ? 7 : nil, height: across ? nil : 7)
+                                    .contentShape(Rectangle())
+                                    .onHover { inside in
+                                        let cursor: NSCursor = across ? .resizeLeftRight : .resizeUpDown
+                                        inside ? cursor.push() : NSCursor.pop()
+                                    }
+                                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("split")).onChanged { drag in
+                                        let from = base ?? current
+                                        base = from
+                                        let moved = (across ? drag.translation.width : drag.translation.height) / max(length, 1)
+                                        let pair = from[index] + from[index + 1]
+                                        var next = from
+                                        next[index] = min(max(from[index] + moved, 0.1), pair - 0.1)
+                                        next[index + 1] = pair - next[index]
+                                        shares = next
+                                    }.onEnded { _ in base = nil })
+                            }
+                    }
+                }
+            }
+        }
+        .coordinateSpace(.named("split"))
+        .onChange(of: parts.count) { shares = [] }
+    }
+
+}
+
+struct PaneHeader: View {
+    let row: SessionRow?
+    let focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            NeedsYouDot(shown: needsYou(row?.agent)).scaleEffect(0.7)
+            Text(verbatim: row?.name ?? "").fontWeight(.semibold)
+            if let row {
+                line(status(of: row)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.caption)
+        .lineLimit(1)
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .opacity(focused ? 1 : 0.6)
+        .background(.bar)
+    }
+}
+
+struct Questions: ViewModifier {
+    let model: Model
+    let tab: UUID?
+    @State private var draft = ""
+
+    func body(content: Content) -> some View {
+        content
+            .alert(Text(.renameSession), isPresented: shown(\.renaming), presenting: model.renaming) { session in
+                TextField(.sessionName, text: $draft)
+                Button(role: .cancel) {}
+                Button(.save) { model.rename(session, to: draft) }
+            }
+            .alert(Text(.stopTitle(session: name(model.stopping))), isPresented: shown(\.stopping), presenting: model.stopping) { session in
+                Button(role: .cancel) {}
+                Button(.stop, role: .destructive) { model.stop(session) }
+            } message: { _ in
+                Text(.stopMessage)
+            }
+            .alert(Text(.closeTitle(session: name(model.closing?.session))), isPresented: shownClosing, presenting: model.closing) { closing in
+                Button(.pinAndHide) { model.pinAndHide(closing.session) }.keyboardShortcut(.defaultAction)
+                Button(.stop, role: .destructive) { model.stop(closing.session) }
+                Button(role: .cancel) {}
+            } message: { closing in
+                Text(.closeMessage(program: closing.program))
+            }
+            .onChange(of: model.renaming) { _, session in
+                draft = session.flatMap(model.row)?.name ?? ""
+            }
+    }
+
+    private func name(_ session: UInt64?) -> String {
+        session.flatMap(model.row)?.name ?? ""
+    }
+
+    private func shown(_ key: ReferenceWritableKeyPath<Model, UInt64?>) -> Binding<Bool> {
+        Binding(get: { model.asking == tab && model[keyPath: key] != nil }, set: { if !$0 { model[keyPath: key] = nil } })
+    }
+
+    private var shownClosing: Binding<Bool> {
+        Binding(get: { model.asking == tab && model.closing != nil }, set: { if !$0 { model.closing = nil } })
+    }
+}

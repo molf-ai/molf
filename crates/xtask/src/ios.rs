@@ -38,7 +38,7 @@ pub fn run(args: &[String]) -> ExitCode {
     };
 
     eprintln!("==> building the app and its UI tests");
-    let built = Command::new(workspace.join("ios/build.sh")).arg("for-testing").status();
+    let built = Command::new(workspace.join("apple/build.sh")).arg("for-testing").status();
     if !built.is_ok_and(|status| status.success()) {
         eprintln!("cargo xtask ios-live: the app did not build");
         return ExitCode::FAILURE;
@@ -115,9 +115,9 @@ impl Phone<'_> {
         command
             .current_dir(self.workspace)
             .args(["test-without-building", "-quiet", "-collect-test-diagnostics", "never"])
-            .args(["-project", "ios/molf-ios.xcodeproj", "-scheme", "molf-ios"])
+            .args(["-project", "apple/molf.xcodeproj", "-scheme", "molf-ios"])
             .args(["-destination", &format!("platform=iOS Simulator,name={PHONE}")])
-            .args(["-derivedDataPath", "ios/build/derived", "-resultBundlePath"])
+            .args(["-derivedDataPath", "apple/build/derived", "-resultBundlePath"])
             .arg(&result)
             .arg(format!("-only-testing:molf-iosUITests/LiveTests/{name}"))
             .env("TEST_RUNNER_MOLF_SHOTS", &shots);

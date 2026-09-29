@@ -122,6 +122,17 @@
         }
       }
     },
+    "bringHere" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bring Here"
+          }
+        }
+      }
+    },
     "cameraOffMessage" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -140,6 +151,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Camera Access Is Off"
+          }
+        }
+      }
+    },
+    "closeMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%(program)@” is running in this session. Closing the tab ends it. Pin the session to hide the tab and keep it running."
+          }
+        }
+      }
+    },
+    "closePane" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close"
+          }
+        }
+      }
+    },
+    "closeTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close “%(session)@”?"
+          }
+        }
+      }
+    },
+    "closeWindow" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Window"
           }
         }
       }
@@ -583,6 +638,28 @@
         }
       }
     },
+    "newTab" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Tab"
+          }
+        }
+      }
+    },
+    "newWindow" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Window"
+          }
+        }
+      }
+    },
     "noSessions" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -601,6 +678,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No sessions on this computer. Tap + to start one."
+          }
+        }
+      }
+    },
+    "notOpen" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not open"
           }
         }
       }
@@ -880,6 +968,17 @@
         }
       }
     },
+    "openInNewTab" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in New Tab"
+          }
+        }
+      }
+    },
     "openSettings" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1056,6 +1155,17 @@
         }
       }
     },
+    "pinAndHide" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin & Hide"
+          }
+        }
+      }
+    },
     "pinned" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1195,6 +1305,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Settings"
+          }
+        }
+      }
+    },
+    "splitDown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Split Down"
+          }
+        }
+      }
+    },
+    "splitRight" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Split Right"
+          }
+        }
+      }
+    },
+    "startingDaemon" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starting molf…"
           }
         }
       }

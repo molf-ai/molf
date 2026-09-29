@@ -13,11 +13,11 @@ android/.kotlin/
 android/build/
 android/app/build/
 android/local.properties
-# Xcode у iOS-клиента (ios/): проект порождает xcodegen, биндинги Swift и
+# Xcode у клиентов Apple (apple/): проект порождает xcodegen, биндинги Swift и
 # статическая библиотека — сборкой, как Kotlin у Android.
-ios/build/
-ios/App/Bindings/
-ios/*.xcodeproj
+apple/build/
+apple/Shared/Bindings/
+apple/*.xcodeproj
 
 # ── Окружение ─────────────────────────────────────────────────────────────
 .direnv/

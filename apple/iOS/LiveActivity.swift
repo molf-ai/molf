@@ -27,16 +27,6 @@ struct AgentsActivity: ActivityAttributes {
     }
 }
 
-let appLocale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
-
-func ago(_ date: Date, now: Date, style: RelativeDateTimeFormatter.UnitsStyle = .short) -> String {
-    let formatter = RelativeDateTimeFormatter()
-    formatter.locale = appLocale
-    formatter.dateTimeStyle = .named
-    formatter.unitsStyle = style
-    return formatter.localizedString(for: min(date, now), relativeTo: now)
-}
-
 func withCode(_ resource: LocalizedStringResource, size: CGFloat, color: Color? = nil) -> AttributedString {
     var text = AttributedString(localized: resource)
     for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {

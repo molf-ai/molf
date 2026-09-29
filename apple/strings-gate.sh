@@ -1,11 +1,11 @@
 #!/bin/sh
 set -eu
-app="$(cd "$(dirname "$0")/App" && pwd)"
-catalog="$app/Localizable.xcstrings"
+root="$(cd "$(dirname "$0")" && pwd)"
+catalog="$root/Shared/Localizable.xcstrings"
 work="${DERIVED_FILE_DIR:-${TMPDIR:-/tmp}}/strings-gate"
 rm -rf "$work"
 mkdir -p "$work"
-find "$app" -name '*.swift' -not -path "$app/Bindings/*" > "$work/sources"
+find "$root/Shared" "$root/iOS" "$root/Mac" -name '*.swift' -not -path "$root/Shared/Bindings/*" > "$work/sources"
 xargs xcrun xcstringstool extract --SwiftUI --modern-localizable-strings --legacy-localizable-strings -o "$work" < "$work/sources"
 failed=0
 xcrun xcstringstool print "$catalog" | sort -u > "$work/keys"

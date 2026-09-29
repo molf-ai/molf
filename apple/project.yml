@@ -1,4 +1,4 @@
-name: molf-ios
+name: molf
 options:
   bundleIdPrefix: su.molf
   createIntermediateGroups: true
@@ -6,6 +6,7 @@ options:
   xcodeVersion: "27.0"
   deploymentTarget:
     iOS: "26.0"
+    macOS: "26.0"
 settings:
   base:
     SWIFT_VERSION: "5.10"
@@ -30,7 +31,20 @@ aggregateTargets:
         script: '"$SRCROOT/core.sh"'
         basedOnDependencyAnalysis: false
         outputFiles:
-          - $(SRCROOT)/App/Bindings/molf_mobile.swift
+          - $(SRCROOT)/Shared/Bindings/molf_mobile.swift
+          - $(SRCROOT)/build/headers/molf_mobileFFI.h
+          - $(SRCROOT)/build/headers/module.modulemap
+          - $(SRCROOT)/build/$(PLATFORM_NAME)/libmolf_mobile.a
+  molf-core-mac:
+    settings:
+      SDKROOT: macosx
+      SUPPORTED_PLATFORMS: macosx
+    buildScripts:
+      - name: Rust core and bindings
+        script: '"$SRCROOT/core.sh"'
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/Shared/Bindings/molf_mobile.swift
           - $(SRCROOT)/build/headers/molf_mobileFFI.h
           - $(SRCROOT)/build/headers/module.modulemap
           - $(SRCROOT)/build/$(PLATFORM_NAME)/libmolf_mobile.a
@@ -42,13 +56,14 @@ targets:
       - target: molf-core
       - target: molf-iosWidgets
     sources:
-      - path: App
+      - path: iOS
+      - path: Shared
         excludes:
           - "Fonts/**"
           - "Bindings/**"
-      - path: App/Bindings/molf_mobile.swift
+      - path: Shared/Bindings/molf_mobile.swift
         optional: true
-      - path: App/Fonts
+      - path: Shared/Fonts
         buildPhase: resources
     preBuildScripts:
       - name: Strings gate
@@ -63,7 +78,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MOLF_APP"
     info:
-      path: App/Info.plist
+      path: iOS/Info.plist
       properties:
         CFBundleDisplayName: molf
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -85,15 +100,17 @@ targets:
     dependencies:
       - target: molf-core
     sources:
-      - path: App
+      - path: iOS
+        excludes:
+          - "MolfApp.swift"
+          - "Info.plist"
+      - path: Shared
         excludes:
           - "Fonts/**"
           - "Bindings/**"
-          - "MolfApp.swift"
-          - "Info.plist"
-      - path: App/Bindings/molf_mobile.swift
+      - path: Shared/Bindings/molf_mobile.swift
         optional: true
-      - path: Tests
+      - path: iOSTests
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios.tests
@@ -104,9 +121,10 @@ targets:
     platform: iOS
     sources:
       - path: Widget
-      - path: App/LiveActivity.swift
-      - path: App/Localizable.xcstrings
-      - path: App/Assets.xcassets
+      - path: iOS/LiveActivity.swift
+      - path: Shared/Ago.swift
+      - path: Shared/Localizable.xcstrings
+      - path: iOS/Assets.xcassets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios.widgets
@@ -124,7 +142,7 @@ targets:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: UITests
+      - path: iOSUITests
     dependencies:
       - target: molf-ios
     settings:
@@ -132,6 +150,62 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: su.molf.ios.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: molf-ios
+        OTHER_LDFLAGS: ""
+  molf-mac:
+    type: application
+    platform: macOS
+    dependencies:
+      - target: molf-core-mac
+    sources:
+      - path: Mac
+      - path: Shared
+        excludes:
+          - "Fonts/**"
+          - "Bindings/**"
+      - path: Shared/Bindings/molf_mobile.swift
+        optional: true
+      - path: Shared/Fonts
+        buildPhase: resources
+    preBuildScripts:
+      - name: Strings gate
+        script: '"$SRCROOT/strings-gate.sh"'
+        basedOnDependencyAnalysis: false
+    postBuildScripts:
+      - name: Daemon
+        script: '"$SRCROOT/daemon.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: su.molf.app
+        PRODUCT_NAME: molf
+        PRODUCT_MODULE_NAME: molf
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_ENTITLEMENTS: Mac/molf.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    info:
+      path: Mac/Info.plist
+      properties:
+        CFBundleDisplayName: molf
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSHumanReadableCopyright: © 2026 Alexey Popov
+        NSMicrophoneUsageDescription: molf records the microphone for dictation — the phrase you speak is transcribed and typed into the focused terminal.
+        ATSApplicationFontsPath: .
+  molf-macTests:
+    type: bundle.unit-test
+    platform: macOS
+    dependencies:
+      - target: molf-mac
+    sources:
+      - path: MacTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: su.molf.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/molf.app/Contents/MacOS/molf"
+        BUNDLE_LOADER: "$(TEST_HOST)"
         OTHER_LDFLAGS: ""
 schemes:
   molf-ios:
@@ -147,3 +221,14 @@ schemes:
       targets:
         - molf-iosTests
         - molf-iosUITests
+  molf-mac:
+    build:
+      targets:
+        molf-mac: all
+        molf-macTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - molf-macTests

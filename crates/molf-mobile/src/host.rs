@@ -11,6 +11,7 @@
 use std::{
     collections::HashMap,
     net::SocketAddr,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -115,6 +116,12 @@ impl Showing {
         });
     }
 
+    /// A click: the cell, the word or the line under the pointer, which a drag then extends by the same.
+    fn select_start(&mut self, at: Pos, side: Side, granularity: Granularity) {
+        let row = self.replica.line_at(at.row).cloned();
+        self.selection = Some(Selection::start(at, side, granularity, row.as_deref(), self.replica.screen.cols));
+    }
+
     fn select_extend(&mut self, to: Pos, side: Side) {
         let cols = self.replica.screen.cols;
         let row = self.replica.line_at(to.row).cloned();
@@ -171,6 +178,14 @@ impl Showing {
     }
 }
 
+/// How a host is reached: a paired daemon over TLS (MB5), or the daemon of
+/// this computer over its unix socket — started from `daemon` when nothing
+/// answers there (DM1), and taken as the window's seat (A4).
+pub enum Reach {
+    Remote { fingerprint: Fingerprint, addrs: Vec<SocketAddr>, identity: Identity },
+    Local { socket: PathBuf, daemon: Option<(PathBuf, Vec<String>)> },
+}
+
 /// What the interface reads of a host, under one lock.
 #[derive(Default)]
 struct HostModel {
@@ -220,9 +235,8 @@ pub struct HostLink {
 /// reconnect there would only be aborted again.
 impl HostLink {
     pub fn start(
-        fingerprint: Fingerprint,
-        addrs: Vec<SocketAddr>,
-        identity: Identity,
+        id: String,
+        reach: Reach,
         listener: Arc<dyn Listener>,
         device_name: String,
         active: Arc<AtomicBool>,
@@ -232,9 +246,8 @@ impl HostLink {
         let generation = Arc::new(AtomicU64::new(0));
         let (to_worker, inbox) = channel();
         let worker = Worker {
-            fingerprint,
-            addrs,
-            identity,
+            id: id.clone(),
+            reach,
             listener,
             model: model.clone(),
             stop: stop.clone(),
@@ -245,7 +258,7 @@ impl HostLink {
             device_name,
         };
         let thread = std::thread::Builder::new()
-            .name(format!("host {}", fingerprint.short()))
+            .name(format!("host {}", &id[..id.len().min(8)]))
             .spawn(move || worker.run())
             .expect("host thread");
         Self { model, to_worker, generation, stop, thread: Some(thread) }
@@ -467,6 +480,16 @@ impl HostLink {
         self.select(session, |showing| showing.select_word(at, side))
     }
 
+    pub fn select_start(
+        &self,
+        session: SessionId,
+        at: Pos,
+        side: Side,
+        granularity: Granularity,
+    ) -> Option<(Pos, Pos)> {
+        self.select(session, |showing| showing.select_start(at, side, granularity))
+    }
+
     pub fn select_extend(&self, session: SessionId, to: Pos, side: Side) -> Option<(Pos, Pos)> {
         self.select(session, |showing| showing.select_extend(to, side))
     }
@@ -526,9 +549,8 @@ impl HostLink {
 }
 
 struct Worker {
-    fingerprint: Fingerprint,
-    addrs: Vec<SocketAddr>,
-    identity: Identity,
+    id: String,
+    reach: Reach,
     listener: Arc<dyn Listener>,
     model: Arc<Mutex<HostModel>>,
     stop: Arc<AtomicBool>,
@@ -545,7 +567,11 @@ impl Worker {
     }
 
     fn host(&self) -> String {
-        self.fingerprint.to_string()
+        self.id.clone()
+    }
+
+    fn short(&self) -> &str {
+        &self.id[..self.id.len().min(8)]
     }
 
     fn set_state(&self, state: HostState) {
@@ -563,6 +589,8 @@ impl Worker {
     fn run(self) {
         let mut backoff = BACKOFF_START;
         let name = client_name(&self.device_name);
+        // A daemon stopped on purpose is not brought back (PR16): only one that starts by itself is joined.
+        let mut may_start = true;
         loop {
             if self.stopping() {
                 break;
@@ -579,11 +607,25 @@ impl Worker {
                 continue;
             }
             self.set_state(HostState::Connecting);
-            let Some(config) = molf_tls::client_config(&self.identity, self.fingerprint).ok() else { break };
-            match connect_first(&self.addrs, config, &name) {
-                Ok((framed, hello)) => {
+            let served = match &self.reach {
+                Reach::Remote { fingerprint, addrs, identity } => {
+                    let Some(config) = molf_tls::client_config(identity, *fingerprint).ok() else { break };
+                    connect_first(addrs, config, &name).map(|(framed, hello)| self.serve(framed, hello, false))
+                }
+                Reach::Local { socket, daemon } => {
+                    let start = || match daemon.as_ref().filter(|_| may_start) {
+                        Some((exe, args)) => spawn_daemon(exe, args),
+                        None => Err(std::io::ErrorKind::NotFound.into()),
+                    };
+                    molf_client::connect_or_start(socket, Encoding::MessagePack, &name, start, &self.stop)
+                        .map(|(framed, hello)| self.serve(framed, hello, true))
+                        .map_err(|error| error.to_string())
+                }
+            };
+            match served {
+                Ok(intended) => {
+                    may_start = !intended;
                     backoff = BACKOFF_START;
-                    self.serve(framed, hello);
                     if self.stopping() {
                         break;
                     }
@@ -591,7 +633,7 @@ impl Worker {
                     continue;
                 }
                 Err(error) => {
-                    tracing::info!(host = %self.fingerprint.short(), "unreachable: {error}");
+                    tracing::info!(host = self.short(), "unreachable: {error}");
                     self.set_state(HostState::Offline);
                     let deadline = std::time::Instant::now() + backoff;
                     while std::time::Instant::now() < deadline && !self.stopping() {
@@ -606,7 +648,12 @@ impl Worker {
     }
 
     /// One connection, from hello to close.
-    fn serve(&self, framed: molf_proto::Framed<molf_tls::ClientStream>, hello: molf_proto::ServerHello) {
+    fn serve<S: molf_proto::Transport>(
+        &self,
+        framed: molf_proto::Framed<S>,
+        hello: molf_proto::ServerHello,
+        window: bool,
+    ) -> bool {
         let events = self.to_self.clone();
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         let client = match Client::start(
@@ -619,7 +666,7 @@ impl Worker {
             Ok(client) => client,
             Err(error) => {
                 tracing::warn!("connection thread did not start: {error}");
-                return;
+                return false;
             }
         };
         // A new run of the daemon: what was held is void (PR7).
@@ -631,13 +678,17 @@ impl Worker {
             }
             model.home = hello.home.map(|home| home.0);
         }
+        // The seat comes before any attach: a local client without it only looks (DM8).
+        if window && let CallResult::Error(error) = client.call_blocking(Call::RegisterGui, ANSWER) {
+            tracing::warn!("the window's seat is taken: {error}");
+        }
         match client.call_blocking(Call::SubscribeSessions, ANSWER) {
             CallResult::Sessions { sessions } => {
                 self.model.lock().unwrap().sessions.replace(sessions);
             }
             other => {
                 tracing::warn!(?other, "no session list");
-                return;
+                return false;
             }
         }
         let showings: Vec<(SessionId, u16, u16)> = {
@@ -651,14 +702,14 @@ impl Worker {
         self.set_state(HostState::Connected);
         self.listener.sessions_changed(self.host());
         // Every screen the phone was looking at, again and whole.
-        tracing::info!(host = %self.fingerprint.short(), showings = showings.len(), "session list received");
+        tracing::info!(host = self.short(), showings = showings.len(), "session list received");
         for (session, cols, rows) in showings {
             self.reattach(&client, session, cols, rows);
         }
         loop {
             if self.stopping() {
                 self.model.lock().unwrap().client = None;
-                return;
+                return false;
             }
             match self.inbox.recv_timeout(Duration::from_millis(250)) {
                 // A connection that is over says nothing about this one.
@@ -666,19 +717,19 @@ impl Worker {
                 Ok(Msg::Event(_, Event::Update(update))) => self.on_update(&client, *update),
                 Ok(Msg::Attached(_, session, result)) => self.on_attached(session, *result),
                 Ok(Msg::Reconnect) => {
-                    tracing::info!(host = %self.fingerprint.short(), "reconnecting on request");
+                    tracing::info!(host = self.short(), "reconnecting on request");
                     self.model.lock().unwrap().client = None;
                     self.set_state(HostState::Connecting);
-                    return;
+                    return false;
                 }
                 // A half-open socket on Android says it is open and is not
                 // (MB7, orca's issue 5049): the answer is what proves it.
                 Ok(Msg::Return) => {
                     if matches!(client.call_blocking(Call::ConnectionStats, PING_WAIT), CallResult::Error(_)) {
-                        tracing::info!(host = %self.fingerprint.short(), "no answer on return, reconnecting");
+                        tracing::info!(host = self.short(), "no answer on return, reconnecting");
                         self.model.lock().unwrap().client = None;
                         self.set_state(HostState::Connecting);
-                        return;
+                        return false;
                     }
                     let showings: Vec<(SessionId, u16, u16)> = {
                         let model = self.model.lock().unwrap();
@@ -688,11 +739,16 @@ impl Worker {
                         self.reattach(&client, session, cols, rows);
                     }
                 }
-                Ok(Msg::Event(_, Event::Closed { .. })) | Err(RecvTimeoutError::Disconnected) => {
-                    tracing::info!(host = %self.fingerprint.short(), "connection lost");
+                Ok(Msg::Event(_, Event::Closed { intended })) => {
+                    tracing::info!(host = self.short(), intended, "connection lost");
                     self.model.lock().unwrap().client = None;
                     self.set_state(HostState::Connecting);
-                    return;
+                    return intended;
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.model.lock().unwrap().client = None;
+                    self.set_state(HostState::Connecting);
+                    return false;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -837,6 +893,18 @@ impl Worker {
         }
         self.listener.screen_changed(self.host(), session.0);
     }
+}
+
+/// The daemon is started as the GUI starts it (A1): the executable given,
+/// `--daemon`, and the directories this core looks at.
+fn spawn_daemon(exe: &std::path::Path, args: &[String]) -> std::io::Result<()> {
+    std::process::Command::new(exe)
+        .arg("--daemon")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .and_then(|mut child| child.wait())
+        .map(drop)
 }
 
 pub fn client_name(device: &str) -> String {

@@ -100,6 +100,28 @@ impl Core {
         self.with_link_value(&host, |link| link.select_word(SessionId(session), at, side))?.map(Into::into)
     }
 
+    /// A click of the pointer, the `clicks`th in a row: one starts at the
+    /// cell, two take the word, three the line; `select_extend` then grows
+    /// it by the same as the pointer drags (T5). `None` until the selection
+    /// covers a cell: a click alone selects nothing.
+    pub fn select_start(
+        &self,
+        host: String,
+        session: u64,
+        col: f32,
+        row: u64,
+        clicks: u8,
+    ) -> Option<SelectionSnapshot> {
+        let (at, side) = point(col, row);
+        let granularity = match clicks {
+            0 | 1 => Granularity::Cell,
+            2 => Granularity::Word,
+            _ => Granularity::Line,
+        };
+        self.with_link_value(&host, |link| link.select_start(SessionId(session), at, side, granularity))?
+            .map(Into::into)
+    }
+
     /// The finger that made the selection, or holds a handle, moved: the
     /// moving end follows it — by words after a long press, by cells after
     /// `select_hold`.

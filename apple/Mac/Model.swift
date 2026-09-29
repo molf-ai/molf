@@ -1,0 +1,329 @@
+import AppKit
+import Foundation
+import Observation
+
+let local = "local"
+
+struct Tab: Codable, Hashable {
+    var tree: Pane
+    var focus: UInt64
+    var since = Date.now
+}
+
+final class Bridge: Listener, @unchecked Sendable {
+    weak var model: Model?
+
+    private func hop(_ run: @escaping @MainActor (Model) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                if let model = self?.model {
+                    run(model)
+                }
+            }
+        }
+    }
+
+    func hostsChanged() { hop { $0.hostsChanged() } }
+    func sessionsChanged(host: String) { hop { $0.sessionsChanged() } }
+    func screenChanged(host: String, session: UInt64) { hop { $0.terminals[session]?.value?.refresh() } }
+    func settingsChanged(host: String) { hop { $0.voice = $0.core.voiceEnabled(host: local) } }
+    func notice(host: String, code: String) { hop { $0.notice = Notice(code: code) } }
+    func attention(host: String, session: UInt64, name: String, state: AgentDot) {}
+    func attentionGone(host: String, session: UInt64) {}
+    func dictationDone(host: String, session: UInt64, text: String, delivered: Bool, notice: String) {}
+}
+
+final class MemoryStore: Storage, @unchecked Sendable {
+    private var bytes: Data?
+    func load() -> Data? { bytes }
+    func save(bytes: Data) { self.bytes = bytes }
+}
+
+struct Weak<T: AnyObject> {
+    weak var value: T?
+}
+
+struct Closing: Identifiable {
+    let session: UInt64
+    let program: String
+    var id: UInt64 { session }
+}
+
+@Observable @MainActor
+final class Model {
+    @ObservationIgnored let core: any CoreProtocol
+    @ObservationIgnored var terminals: [UInt64: Weak<TerminalView>] = [:]
+    @ObservationIgnored private let store: URL?
+    @ObservationIgnored var joins: [UUID: Weak<NSWindow>] = [:]
+    @ObservationIgnored private var windows: [UUID: Weak<NSWindow>] = [:]
+    @ObservationIgnored private var claimed: Set<UUID> = []
+    @ObservationIgnored private var spawningTab = false
+    @ObservationIgnored private var quitting = false
+    @ObservationIgnored var dictating: UInt64?
+
+    var state: HostState = .offline
+    var sessions: [SessionRow] = []
+    var tabs: [UUID: Tab] = [:] {
+        didSet { save() }
+    }
+    var voice = false
+    var notice: Notice?
+    var renaming: UInt64?
+    var stopping: UInt64?
+    var closing: Closing?
+    var asking: UUID?
+    var current: UUID?
+
+    init(core: any CoreProtocol, store: URL? = nil) {
+        self.core = core
+        self.store = store
+        if let store, let data = try? Data(contentsOf: store), let saved = try? JSONDecoder().decode([UUID: Tab].self, from: data) {
+            tabs = saved
+        }
+    }
+
+    static func live() -> Model {
+        let bridge = Bridge()
+        let core = Core(storage: MemoryStore(), listener: bridge, deviceName: Host.current().localizedName ?? "Mac")
+        core.initLogging()
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "molf")
+        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        let model = Model(core: core, store: support.appending(path: "tabs.json"))
+        bridge.model = model
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return model }
+        let daemon = Bundle.main.executableURL?.deletingLastPathComponent().appending(path: "molf-daemon").path
+        core.connectLocal(dirsArgs: [], daemon: daemon.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil })
+        #if DEBUG
+        Rig.running = Rig(model: model)
+        #endif
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { model.quitting = true }
+        }
+        return model
+    }
+
+    func newTab(showing session: UInt64) -> UUID {
+        let id = UUID()
+        claimed.insert(id)
+        tabs[id] = Tab(tree: .session(session), focus: session)
+        return id
+    }
+
+    func claim() -> UUID? {
+        let free = tabs.filter { !claimed.contains($0.key) }.sorted { $0.value.since < $1.value.since }.map(\.key)
+        if let first = free.first {
+            claimed.insert(first)
+        }
+        return free.first
+    }
+
+    func claimAll() -> [UUID] {
+        var all: [UUID] = []
+        while let next = claim() {
+            all.append(next)
+        }
+        return all
+    }
+
+    func firstTab() async -> UUID? {
+        if let unshown = sessions.first(where: { tab(showing: $0.id) == nil })?.id {
+            return newTab(showing: unshown)
+        }
+        guard !spawningTab else { return nil }
+        spawningTab = true
+        defer { spawningTab = false }
+        return await spawn(near: nil).map(newTab)
+    }
+
+    func open(_ session: UInt64, joining window: NSWindow?) -> UUID {
+        let tab = newTab(showing: session)
+        joins[tab] = Weak(value: window)
+        return tab
+    }
+
+    func present(_ id: UUID, in window: NSWindow?) {
+        guard let window else { return }
+        claimed.insert(id)
+        windows[id] = Weak(value: window)
+        if window.isKeyWindow || current == nil {
+            current = id
+        }
+    }
+
+    func window(_ id: UUID) -> NSWindow? {
+        windows[id]?.value
+    }
+
+    func watch(_ window: NSWindow) {
+        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self, weak window] _ in
+            MainActor.assumeIsolated {
+                guard let self, let id = self.windows.first(where: { $0.value.value === window })?.key else { return }
+                self.current = id
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self, weak window] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.quitting, let id = self.windows.first(where: { $0.value.value === window })?.key else { return }
+                self.windows[id] = nil
+                self.claimed.remove(id)
+                self.tabs[id] = nil
+                if self.current == id {
+                    self.current = self.windows.first { $0.value.value?.isVisible == true }?.key
+                }
+            }
+        }
+    }
+
+    func reveal(_ session: UInt64) -> Bool {
+        guard let id = tab(showing: session), let window = windows[id]?.value else { return false }
+        focus(session, in: id)
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+
+    private func save() {
+        guard let store, let data = try? JSONEncoder().encode(tabs) else { return }
+        try? data.write(to: store, options: .atomic)
+    }
+
+    func row(_ session: UInt64) -> SessionRow? {
+        sessions.first { $0.id == session }
+    }
+
+    func tab(showing session: UInt64) -> UUID? {
+        tabs.first { $0.value.tree.contains(session) }?.key
+    }
+
+    func hostsChanged() {
+        let now = core.hosts().first { $0.id == local }?.state ?? .offline
+        if now != state {
+            state = now
+        }
+    }
+
+    func sessionsChanged() {
+        let list = core.sessions(host: local)
+        if list != sessions {
+            sessions = list
+        }
+        hostsChanged()
+        let alive = Set(list.map(\.id))
+        guard state == .connected else { return }
+        for (id, tab) in tabs {
+            let gone = tab.tree.sessions.filter { !alive.contains($0) }
+            guard !gone.isEmpty else { continue }
+            if let tree = gone.reduce(Optional(tab.tree), { $0?.removing($1) }) {
+                tabs[id] = Tab(tree: tree, focus: tree.contains(tab.focus) ? tab.focus : tree.sessions[0])
+            } else {
+                tabs[id] = nil
+            }
+        }
+    }
+
+    func focus(_ session: UInt64, in tab: UUID) {
+        guard var current = tabs[tab], current.tree.contains(session), current.focus != session else { return }
+        current.focus = session
+        tabs[tab] = current
+        core.markSeen(host: local, session: session)
+    }
+
+    func spawn(near session: UInt64?) async -> UInt64? {
+        let folder = session.flatMap(row).map { ($0.cwd as NSString).expandingTildeInPath } ?? "~"
+        let core = core
+        let colors = Theme.current
+        let spawned = await Task.detached { try? core.spawnIn(host: local, folder: folder, cols: 80, rows: 24, colors: colors) }.value
+        if spawned == nil {
+            notice = .failed
+        }
+        return spawned
+    }
+
+    func split(_ tab: UUID, _ axis: Axis) async {
+        guard let focus = tabs[tab]?.focus, let added = await spawn(near: focus), var current = tabs[tab] else { return }
+        current.tree = current.tree.splitting(focus, with: added, axis)
+        current.focus = added
+        tabs[tab] = current
+    }
+
+    func bring(_ session: UInt64, to tab: UUID) {
+        guard var target = tabs[tab], !target.tree.contains(session) else { return }
+        hide(session)
+        target = tabs[tab] ?? target
+        target.tree = target.tree.splitting(target.focus, with: session, .across)
+        target.focus = session
+        tabs[tab] = target
+    }
+
+    func hide(_ session: UInt64) {
+        guard let id = tab(showing: session), let current = tabs[id] else { return }
+        if let tree = current.tree.removing(session) {
+            tabs[id] = Tab(tree: tree, focus: current.focus == session ? tree.sessions[0] : current.focus)
+        } else {
+            tabs[id] = nil
+        }
+    }
+
+    func close(_ session: UInt64) {
+        guard let row = row(session) else {
+            hide(session)
+            return
+        }
+        if row.pinned {
+            hide(session)
+            return
+        }
+        let core = core
+        Task {
+            let program = await Task.detached { core.closeSession(host: local, session: session) }.value
+            if let program {
+                closing = Closing(session: session, program: program)
+            }
+        }
+    }
+
+    func pinAndHide(_ session: UInt64) {
+        closing = nil
+        core.setPinned(host: local, session: session, pinned: true)
+        hide(session)
+    }
+
+    func stop(_ session: UInt64) {
+        stopping = nil
+        closing = nil
+        core.stopSession(host: local, session: session)
+    }
+
+    func askStop(_ session: UInt64) {
+        if row(session)?.agent != nil {
+            stopping = session
+        } else {
+            stop(session)
+        }
+    }
+
+    func rename(_ session: UInt64, to name: String?) {
+        renaming = nil
+        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        core.rename(host: local, session: session, name: name?.isEmpty == false ? name : nil)
+    }
+
+    func setPinned(_ session: UInt64, _ pinned: Bool) {
+        core.setPinned(host: local, session: session, pinned: pinned)
+    }
+
+    func move(_ source: IndexSet, to destination: Int, pinned: Bool) {
+        let section = sessions.filter { $0.pinned == pinned }
+        guard let from = source.first, section.indices.contains(from) else { return }
+        let moved = section[from]
+        var rows = section
+        rows.move(fromOffsets: source, toOffset: destination)
+        guard let at = rows.firstIndex(of: moved) else { return }
+        let before = pinned ? 0 : sessions.count { $0.pinned && $0.id != moved.id }
+        core.reorder(host: local, session: moved.id, index: UInt32(before + at), pinned: pinned)
+    }
+
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}

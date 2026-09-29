@@ -1,0 +1,94 @@
+//! The Mac window's core against this computer's daemon over its unix
+//! socket: the local host, the window's seat, and the daemon started when
+//! nothing answers.
+
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use molf_mobile::{Core, HostState, LOCAL_HOST, Listener, MemoryStorage};
+use molf_platform::Dirs;
+use molf_proto::*;
+
+const WAIT: Duration = Duration::from_secs(15);
+
+fn until(mut check: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+#[derive(Default)]
+struct Quiet(Mutex<Vec<u64>>);
+
+impl Listener for Quiet {
+    fn hosts_changed(&self) {}
+    fn sessions_changed(&self, _host: String) {}
+    fn screen_changed(&self, _host: String, session: u64) {
+        self.0.lock().unwrap().push(session);
+    }
+    fn settings_changed(&self, _host: String) {}
+    fn notice(&self, _host: String, _code: String) {}
+    fn attention(&self, _host: String, _session: u64, _name: String, _state: molf_mobile::AgentDot) {}
+    fn attention_gone(&self, _host: String, _session: u64) {}
+    fn dictation_done(&self, _host: String, _session: u64, _text: String, _delivered: bool, _notice: String) {}
+}
+
+fn text(core: &Core, session: u64) -> String {
+    core.screen(LOCAL_HOST.into(), session)
+        .map(|s| {
+            s.rows
+                .iter()
+                .map(|r| r.spans.iter().map(|sp| sp.text.as_str()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_local_daemon_is_the_first_host_and_the_window_holds_its_seat() {
+    let temp = tempfile::Builder::new().prefix("molf-l").tempdir_in("/tmp").unwrap();
+    let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    let daemon = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
+    let core = Core::new(Arc::new(MemoryStorage::default()), Arc::new(Quiet::default()), "Mac".into());
+    core.connect_local(dirs.as_args(), None);
+    assert!(until(|| core.hosts().first().is_some_and(|h| h.id == LOCAL_HOST && h.state == HostState::Connected)));
+
+    let (framed, hello) = molf_client::connect(&dirs.socket(), Encoding::MessagePack, "other").unwrap();
+    let other = molf_client::Client::start(framed, hello, Box::new(|_| {})).unwrap();
+    assert!(
+        matches!(other.call_blocking(Call::RegisterGui, WAIT), CallResult::Error(_)),
+        "the seat is the Mac window's"
+    );
+
+    let session = core.spawn(LOCAL_HOST.into(), 50, 10).expect("spawned");
+    assert!(until(|| core.sessions(LOCAL_HOST.into()).iter().any(|s| s.id == session)));
+    core.attach(LOCAL_HOST.into(), session, 50, 10);
+    core.text(LOCAL_HOST.into(), session, "echo from-the-mac".into());
+    core.key(LOCAL_HOST.into(), session, "enter".into(), 0, None);
+    assert!(until(|| text(&core, session).contains("\nfrom-the-mac")), "{}", text(&core, session));
+    let info = daemon.sessions().into_iter().find(|s| s.id.0 == session).unwrap();
+    assert_eq!((info.cols, info.rows), (50, 10), "the window's size, not an observer's");
+}
+
+#[test]
+fn nothing_at_the_socket_starts_the_daemon_given() {
+    let temp = tempfile::Builder::new().prefix("molf-l").tempdir_in("/tmp").unwrap();
+    let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    let started = temp.path().join("started");
+    let fake = temp.path().join("fake-molf");
+    std::fs::write(&fake, format!("#!/bin/sh\necho \"$@\" > '{}'\n", started.display())).unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let core = Core::new(Arc::new(MemoryStorage::default()), Arc::new(Quiet::default()), "Mac".into());
+    core.connect_local(dirs.as_args(), Some(fake.display().to_string()));
+    assert!(until(|| started.exists()), "the daemon was not started");
+    let args = std::fs::read_to_string(&started).unwrap();
+    assert!(args.starts_with("--daemon ") && args.contains(&dirs.runtime.display().to_string()), "{args}");
+}

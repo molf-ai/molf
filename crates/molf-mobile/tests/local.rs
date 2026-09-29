@@ -81,6 +81,15 @@ fn the_local_daemon_is_the_first_host_and_the_window_holds_its_seat() {
     core.key(LOCAL_HOST.into(), session, "enter".into(), 0, None);
     assert!(until(|| core.screen(LOCAL_HOST.into(), session).is_some_and(|s| s.bells > 0)), "no bell");
 
+    let folder = temp.path().join("state");
+    let asked =
+        other.call_blocking(Call::OpenWindow { request_id: "r1".into(), cwd: Some(WirePath::new(&folder)) }, WAIT);
+    assert!(matches!(asked, CallResult::Ok), "the command line gets its answer: {asked:?}");
+    let opened = core.take_opened(LOCAL_HOST.into());
+    assert_eq!(opened.len(), 1, "one session to show");
+    assert!(core.take_opened(LOCAL_HOST.into()).is_empty(), "taken once");
+    assert!(until(|| core.sessions(LOCAL_HOST.into()).iter().any(|s| s.id == opened[0])));
+
     core.search(LOCAL_HOST.into(), session, "FROM-the".into(), true);
     let searched = || core.screen(LOCAL_HOST.into(), session).and_then(|s| s.search);
     assert!(until(|| searched().is_some_and(|s| s.found == Some(true))), "{:?}", searched());

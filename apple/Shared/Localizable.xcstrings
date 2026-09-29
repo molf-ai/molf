@@ -332,6 +332,17 @@
         }
       }
     },
+    "dictateCancel" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel Dictation"
+          }
+        }
+      }
+    },
     "dictateStop" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -339,6 +350,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stop and type the text into the terminal"
+          }
+        }
+      }
+    },
+    "dictateToggle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start or Stop Dictation"
           }
         }
       }
@@ -2438,6 +2460,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The shell, agents and dictation are set in molf on each computer."
+          }
+        }
+      }
+    },
+    "voiceToInsert" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌃Q to insert"
           }
         }
       }

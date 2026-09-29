@@ -77,6 +77,9 @@ struct MolfCommands: Commands {
             Button(.find) { model.finding = model.focused }.keyboardShortcut("f")
             Button(.findNext) { model.findAgain(backward: false) }.keyboardShortcut("g")
             Button(.findPrevious) { model.findAgain(backward: true) }.keyboardShortcut("g", modifiers: [.command, .shift])
+            Divider()
+            Button(.dictateToggle) { model.toggleDictation() }.keyboardShortcut("q", modifiers: .control).disabled(!model.voice)
+            Button(.dictateCancel) { model.discardDictation() }.disabled(model.recording == nil)
         }
         CommandGroup(replacing: .saveItem) {
             Button(.closePane) { model.closeFocused() }.keyboardShortcut("w")

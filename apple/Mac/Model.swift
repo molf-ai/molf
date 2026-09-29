@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Foundation
 import Observation
 
@@ -32,7 +33,9 @@ final class Bridge: Listener, @unchecked Sendable {
         hop { $0.attention(session, name: name, state: state) }
     }
     func attentionGone(host: String, session: UInt64) { hop { $0.notifier?.retract(session) } }
-    func dictationDone(host: String, session: UInt64, text: String, delivered: Bool, notice: String) {}
+    func dictationDone(host: String, session: UInt64, text: String, delivered: Bool, notice: String) {
+        hop { $0.dictationDone(text: text, delivered: delivered, notice: notice) }
+    }
 }
 
 final class MemoryStore: Storage, @unchecked Sendable {
@@ -43,6 +46,13 @@ final class MemoryStore: Storage, @unchecked Sendable {
 
 struct Weak<T: AnyObject> {
     weak var value: T?
+}
+
+struct Recording: Equatable {
+    let session: UInt64
+    var levels = [Float](repeating: 0, count: 24)
+    var seconds: Float = 0
+    var transcribing = false
 }
 
 struct Closing: Identifiable {
@@ -61,7 +71,8 @@ final class Model {
     @ObservationIgnored private var claimed: Set<UUID> = []
     @ObservationIgnored private var spawningTab = false
     @ObservationIgnored private var quitting = false
-    @ObservationIgnored var dictating: UInt64?
+    @ObservationIgnored var dictating: UInt64? { recording?.session }
+    @ObservationIgnored private var stopRecording: (() -> Void)?
     @ObservationIgnored var notifier: Notifier?
     @ObservationIgnored var opener: ((UUID) -> Void)?
     @ObservationIgnored var settingsOpener: (() -> Void)?
@@ -84,6 +95,7 @@ final class Model {
     var finding: UInt64?
     var palette: PaletteMode?
     var pairing = false
+    var recording: Recording?
     var query = ""
     var found: Bool?
     var look = Look()
@@ -226,6 +238,63 @@ final class Model {
         return list
     }
 
+    func toggleDictation() {
+        guard let recording else { return startDictation() }
+        guard !recording.transcribing else { return }
+        stopRecording?()
+        stopRecording = nil
+        self.recording?.transcribing = true
+        let core = core
+        Task.detached { core.dictationStop() }
+    }
+
+    private func startDictation() {
+        guard voice, let session = focused else { return }
+        Task {
+            guard await AVCaptureDevice.requestAccess(for: .audio), recording == nil else { return }
+            core.dictationStart(host: local, session: session)
+            recording = Recording(session: session)
+            let core = core
+            stopRecording = microphone { chunk in
+                let level = core.dictationFeed(pcm: chunk)
+                let seconds = core.dictationSeconds()
+                Task { @MainActor in self.heard(level: level, seconds: seconds) }
+            }
+            if stopRecording == nil {
+                core.dictationDiscard()
+                recording = nil
+                notice = .speechFailed
+            }
+            terminals[session]?.value?.needsDisplay = true
+        }
+    }
+
+    private func heard(level: Float, seconds: Float) {
+        guard var current = recording, !current.transcribing else { return }
+        current.levels = Array(current.levels.dropFirst()) + [level]
+        current.seconds = seconds
+        recording = current
+    }
+
+    func discardDictation() {
+        stopRecording?()
+        stopRecording = nil
+        core.dictationDiscard()
+        let session = recording?.session
+        recording = nil
+        session.flatMap { terminals[$0]?.value }?.needsDisplay = true
+    }
+
+    func dictationDone(text: String, delivered: Bool, notice code: String) {
+        if !delivered, !text.isEmpty {
+            copy(text)
+        }
+        let session = recording?.session
+        recording = nil
+        notice = Notice(code: code)
+        session.flatMap { terminals[$0]?.value }?.needsDisplay = true
+    }
+
     func openRequest(_ session: UInt64) {
         guard !reveal(session) else { return }
         opener?(open(session, joining: current.flatMap(window)))
@@ -336,6 +405,10 @@ final class Model {
             sessions = list
         }
         hostsChanged()
+        for asked in core.takeOpened(host: local) {
+            NSApp.activate()
+            openRequest(asked)
+        }
         let needing = list.count { needsYou($0.agent) }
         NSApp.dockTile.badgeLabel = needing > 0 ? "\(needing)" : nil
         let alive = Set(list.map(\.id))

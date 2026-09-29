@@ -53,6 +53,12 @@ struct WindowView: View {
                 Button(.splitRight, systemImage: "rectangle.split.2x1") { split(.across) }
                 Button(.splitDown, systemImage: "rectangle.split.1x2") { split(.down) }
             }
+            if model.voice {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(.dictate, systemImage: "mic") { model.toggleDictation() }
+                        .foregroundStyle(model.recording == nil ? Color.primary : .red)
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button(.newTab, systemImage: "plus") { newTab() }
             }
@@ -77,7 +83,9 @@ struct WindowView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let notice = model.notice, id == model.current {
+            if let recording = model.recording, tab?.tree.contains(recording.session) == true {
+                RecordingCapsule(model: model, recording: recording).padding(.bottom, 20)
+            } else if let notice = model.notice, id == model.current {
                 Text(notice.text)
                     .font(.callout)
                     .padding(.horizontal, 16)
@@ -281,6 +289,38 @@ struct FindBar: View {
             focused = true
             if !model.query.isEmpty { model.findAgain(backward: true) }
         }
+    }
+}
+
+struct RecordingCapsule: View {
+    let model: Model
+    let recording: Recording
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if recording.transcribing {
+                ProgressView().controlSize(.small)
+                Text(.transcribing)
+            } else {
+                Circle().fill(.red).frame(width: 8, height: 8)
+                Text(verbatim: String(format: "%d:%02d", Int(recording.seconds) / 60, Int(recording.seconds) % 60))
+                    .monospacedDigit()
+                HStack(spacing: 2) {
+                    ForEach(Array(recording.levels.suffix(12).enumerated()), id: \.offset) { _, level in
+                        Capsule().fill(.red).frame(width: 2, height: 3 + CGFloat(min(level, 1)) * 14)
+                    }
+                }
+                .frame(height: 18)
+                Text(.voiceToInsert).foregroundStyle(.secondary)
+            }
+            Button(.discardRecording, systemImage: "xmark") { model.discardDictation() }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+        }
+        .font(.callout)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .glassEffect(in: .capsule)
     }
 }
 

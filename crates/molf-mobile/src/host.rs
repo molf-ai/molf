@@ -215,6 +215,9 @@ struct HostModel {
     /// The live connection, while there is one: what input goes through.
     client: Option<Arc<Client>>,
     showings: HashMap<SessionId, Showing>,
+    /// Sessions `molf <folder>` asked the window to open (A4), until the
+    /// interface takes them.
+    opened: Vec<u64>,
 }
 
 /// What reaches the host's thread: the connection's events, the answers
@@ -410,6 +413,10 @@ impl HostLink {
 
     pub fn extra_keys(&self) -> Option<Vec<Vec<ExtraKey>>> {
         self.model.lock().unwrap().extra_keys.clone()
+    }
+
+    pub fn take_opened(&self) -> Vec<u64> {
+        std::mem::take(&mut self.model.lock().unwrap().opened)
     }
 
     pub fn voice(&self) -> bool {
@@ -884,6 +891,9 @@ impl Worker {
                 self.listener.notice(self.host(), "device_paired".into());
             }
             Update::Meta(_) | Update::Problems { .. } | Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
+            Update::OpenWindow { request_id, cwd } if matches!(self.reach, Reach::Local { .. }) => {
+                self.open_window(client, request_id, cwd);
+            }
             Update::ShuttingDown | Update::OpenWindow { .. } => {}
             other => {
                 // What the agent wants of the person, read before the list
@@ -923,6 +933,30 @@ impl Worker {
                 }
             }
         }
+    }
+
+    /// The window's half of `molf <folder>`: a session there, the answer
+    /// that lets the command line return, and the session queued for the
+    /// interface to show.
+    fn open_window(&self, client: &Arc<Client>, request_id: String, cwd: Option<molf_proto::WirePath>) {
+        let spawn = molf_proto::Spawn {
+            cwd: cwd.unwrap_or_else(|| molf_proto::WirePath::new(std::path::Path::new("~"))),
+            program: None,
+            args: Vec::new(),
+            cols: 80,
+            rows: 24,
+            name: None,
+            colors: None,
+            palette: None,
+        };
+        let (model, listener, host, answer) = (self.model.clone(), self.listener.clone(), self.host(), client.clone());
+        client.request_with(Call::Spawn(spawn), move |result| {
+            if let CallResult::Spawned { session } = result {
+                model.lock().unwrap().opened.push(session.id.0);
+                listener.sessions_changed(host);
+            }
+            answer.send(Call::WindowOpened { request_id });
+        });
     }
 
     fn on_found(&self, session: SessionId, result: CallResult) {

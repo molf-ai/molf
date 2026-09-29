@@ -495,6 +495,11 @@ impl Core {
         }
     }
 
+    /// Sessions `molf <folder>` asked this window to open (A4), each once.
+    pub fn take_opened(&self, host: String) -> Vec<u64> {
+        self.with_link_value(&host, HostLink::take_opened).unwrap_or_default()
+    }
+
     /// Stops the daemon and every session in it (DM5): the window's Stop
     /// Daemon. The local link does not start it again (PR16).
     pub fn shutdown(&self, host: String) {

@@ -34,6 +34,7 @@ use super::{
     shell::{self, Shell},
     terminal::TerminalView,
 };
+use crate::gui::scale::rems_from_px;
 use crate::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -375,7 +376,10 @@ fn beacon(id: &'static str, color: Hsla) -> Div {
         move |ring, delta| {
             let grown = 7.0 + 10.0 * gpui::ease_out_quint()(delta);
             let offset = (7.0 - grown) / 2.0;
-            ring.size(px(grown)).left(px(offset)).top(px(offset)).opacity(0.7 * (1.0 - delta))
+            ring.size(rems_from_px(grown))
+                .left(rems_from_px(offset))
+                .top(rems_from_px(offset))
+                .opacity(0.7 * (1.0 - delta))
         },
     );
     let dot = div().size_full().rounded_full().bg(color).with_animation(
@@ -386,7 +390,7 @@ fn beacon(id: &'static str, color: Hsla) -> Div {
             .with_max_fps(FPS),
         |dot, delta| dot.opacity(delta),
     );
-    div().relative().flex_none().size(px(7.)).child(ring).child(dot)
+    div().relative().flex_none().size(rems_from_px(7.)).child(ring).child(dot)
 }
 
 /// The loudness as four bars. Flat when nothing is heard — a muted
@@ -396,7 +400,7 @@ fn beacon(id: &'static str, color: Hsla) -> Div {
 fn meter(dictation: &Dictation, color: Hsla) -> impl IntoElement {
     const WOBBLE: [(f32, f32); 4] = [(1.7, 0.0), (2.3, 0.35), (1.3, 0.6), (2.9, 0.15)];
     let (level, shown, started) = (dictation.level.clone(), dictation.shown_level.clone(), dictation.started);
-    div().h(px(12.)).flex().items_center().gap(px(2.)).with_animation(
+    div().h(rems_from_px(12.)).flex().items_center().gap(rems_from_px(2.)).with_animation(
         "dictation-meter",
         Animation::new(Duration::from_secs(1)).repeat().with_max_fps(FPS),
         move |bars, _| {
@@ -411,7 +415,7 @@ fn meter(dictation: &Dictation, color: Hsla) -> impl IntoElement {
             let t = started.elapsed().as_secs_f32();
             bars.children(WOBBLE.map(|(speed, phase)| {
                 let wobble = 0.65 + 0.35 * (TAU * (t * speed + phase)).sin();
-                div().w(px(2.)).h(px(3.0 + 9.0 * now * wobble)).rounded(px(1.)).bg(color)
+                div().w(rems_from_px(2.)).h(rems_from_px(3.0 + 9.0 * now * wobble)).rounded(px(1.)).bg(color)
             }))
         },
     )
@@ -421,7 +425,7 @@ fn arrive<E: Styled + IntoElement + 'static>(id: &'static str, element: E) -> im
     element.with_animation(
         id,
         Animation::new(Duration::from_millis(180)).with_easing(gpui::ease_out_quint()),
-        |el, delta| el.opacity(delta).mb(px(6.0 * (1.0 - delta))),
+        |el, delta| el.opacity(delta).mb(rems_from_px(6.0 * (1.0 - delta))),
     )
 }
 
@@ -433,9 +437,9 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let place = |el: Stateful<Div>| {
         el.absolute()
-            .right(px(12.))
-            .bottom(px(12.))
-            .h(px(26.))
+            .right(rems_from_px(12.))
+            .bottom(rems_from_px(12.))
+            .h(rems_from_px(26.))
             .flex()
             .items_center()
             .rounded_full()
@@ -455,13 +459,13 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
                 .h_full()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .pl(px(10.))
-                .pr(px(6.))
+                .gap(rems_from_px(8.))
+                .pl(rems_from_px(10.))
+                .pr(rems_from_px(6.))
                 .rounded_l_full()
                 .hover(move |s| s.bg(hover))
                 .child(beacon("dictation-beacon", rec))
-                .child(div().min_w(px(26.)).font_weight(gpui::FontWeight::MEDIUM).with_animation(
+                .child(div().min_w(rems_from_px(26.)).font_weight(gpui::FontWeight::MEDIUM).with_animation(
                     "dictation-elapsed",
                     Animation::new(Duration::from_secs(1)).repeat().with_max_fps(4.0),
                     move |time, _| time.child(elapsed(started)),
@@ -472,7 +476,7 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
                 })
                 .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.stop_dictation(cx)));
             let discard = control(Role::Button, t!("voice-discard"))
-                .size(px(24.))
+                .size(rems_from_px(24.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -492,7 +496,7 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
                     .bg(rec.mix_oklab(theme.popover, 0.14))
                     .border_color(rec.opacity(0.4))
                     .child(stop)
-                    .child(div().w(px(1.)).h(px(14.)).flex_none().bg(rec.opacity(0.35)))
+                    .child(div().w(px(1.)).h(rems_from_px(14.)).flex_none().bg(rec.opacity(0.35)))
                     .child(discard),
             )
             .into_any_element()
@@ -504,9 +508,9 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
                 place(div().id("dictation-pill"))
                     .role(Role::Status)
                     .aria_label(said.clone())
-                    .gap(px(7.))
-                    .pl(px(10.))
-                    .pr(px(12.))
+                    .gap(rems_from_px(7.))
+                    .pl(rems_from_px(10.))
+                    .pr(rems_from_px(12.))
                     .text_color(theme.popover_foreground)
                     .bg(theme.popover)
                     .border_color(theme.border)
@@ -528,11 +532,11 @@ pub fn badge(dictation: &Dictation, cx: &App) -> AnyElement {
             let started = dictation.started;
             control(Role::Button, t!("voice-stop"))
                 .flex_none()
-                .h(px(20.))
-                .px(px(8.))
+                .h(rems_from_px(20.))
+                .px(rems_from_px(8.))
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(rems_from_px(6.))
                 .rounded_full()
                 .text_xs()
                 .text_color(text)
@@ -554,8 +558,8 @@ pub fn badge(dictation: &Dictation, cx: &App) -> AnyElement {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(6.))
+            .gap(rems_from_px(6.))
+            .px(rems_from_px(6.))
             .text_xs()
             .text_color(theme.muted_foreground)
             .child(Spinner::new().xsmall().color(theme.muted_foreground))
@@ -569,7 +573,7 @@ pub fn target_dot(dictation: &Dictation, cx: &App) -> AnyElement {
     match dictation.phase {
         Phase::Recording => beacon("dictation-target", recording_colors(cx).0).into_any_element(),
         Phase::Transcribing => {
-            div().flex_none().size(px(7.)).rounded_full().bg(cx.theme().muted_foreground).into_any_element()
+            div().flex_none().size(rems_from_px(7.)).rounded_full().bg(cx.theme().muted_foreground).into_any_element()
         }
     }
 }

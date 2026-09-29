@@ -5,7 +5,7 @@
 
 use gpui::{
     Action, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Global, SharedString, Window, div,
-    prelude::*, px,
+    prelude::*,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, WindowExt as _,
@@ -16,6 +16,7 @@ use molf_keymap::{COMMANDS, Need};
 use serde_json::Value;
 
 use super::shell::{self, Shell};
+use crate::gui::scale::{rems_from_px, scaled_px};
 use crate::{i18n, t, themes};
 
 /// A command with an argument, as the palette offers it and remembers it.
@@ -137,9 +138,13 @@ pub fn open(window_id: molf_layout::WindowId, fallback: FocusHandle, window: &mu
         cx.observe(&shell::shell(cx), |_, _, cx| cx.notify()).detach();
         Palette { window: window_id, origin, search: search.clone(), rows, visible: Vec::new() }
     });
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, window, _| {
         let view = view.clone();
-        dialog.w(px(660.)).p_0().close_button(false).content(move |content, _, _| content.child(view.clone()))
+        dialog
+            .w(scaled_px(660., window))
+            .p_0()
+            .close_button(false)
+            .content(move |content, _, _| content.child(view.clone()))
     });
     window.defer(cx, move |window, cx| {
         let handle = search.read(cx).focus_handle(cx);
@@ -203,36 +208,38 @@ impl Render for Palette {
         self.visible = matches.iter().map(|(index, _)| *index).collect();
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
-        let items: Vec<CommandItem> =
-            self.visible
-                .iter()
-                .map(|index| {
-                    let row = &self.rows[*index];
-                    let label = row.label.clone();
-                    let reason = self.reason(row, shell);
-                    let shortcut = row.shortcut.clone();
-                    let disabled = reason.is_some();
-                    let detail = SharedString::from(reason.unwrap_or_else(|| row.invocation.0.to_string()));
-                    CommandItem::new().label(label.clone()).disabled(disabled).child(move |_, cx| {
-                        v_flex()
-                            .w_full()
-                            .gap(px(3.))
-                            .child(
-                                h_flex().w_full().gap(px(16.)).child(div().flex_1().child(label.clone())).child(
-                                    div().text_xs().text_color(cx.theme().muted_foreground).child(shortcut.clone()),
-                                ),
-                            )
-                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(detail.clone()))
-                    })
+        let items: Vec<CommandItem> = self
+            .visible
+            .iter()
+            .map(|index| {
+                let row = &self.rows[*index];
+                let label = row.label.clone();
+                let reason = self.reason(row, shell);
+                let shortcut = row.shortcut.clone();
+                let disabled = reason.is_some();
+                let detail = SharedString::from(reason.unwrap_or_else(|| row.invocation.0.to_string()));
+                CommandItem::new().label(label.clone()).disabled(disabled).child(move |_, cx| {
+                    v_flex()
+                        .w_full()
+                        .gap(rems_from_px(3.))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .gap(rems_from_px(16.))
+                                .child(div().flex_1().child(label.clone()))
+                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(shortcut.clone())),
+                        )
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(detail.clone()))
                 })
-                .collect();
+            })
+            .collect();
         let owner = cx.weak_entity();
         div().key_context("CommandPalette").child(
             Command::new(&self.search)
                 .bordered(false)
                 .filterable(false)
                 .placeholder(t!("palette-placeholder"))
-                .max_h(px(420.))
+                .max_h(rems_from_px(420.))
                 .items(items)
                 .empty(|_, _, _| div().p_4().child(t!("palette-empty")))
                 .on_query(|_, window, _| window.refresh())

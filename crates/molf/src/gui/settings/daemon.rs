@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*, px,
+    Subscription, Window, div, prelude::*,
 };
 use gpui_component::{
     Disableable as _, Sizable as _, WindowExt as _,
@@ -22,6 +22,7 @@ use super::{
     widgets::{Colors, card, choice, danger_button, letter, note, row, section, select, switch, tag, text_row},
     with_shell,
 };
+use crate::gui::scale::rems_from_px;
 use crate::{assets::Glyph, gui::shell, t};
 
 pub struct State {
@@ -136,9 +137,11 @@ impl SettingsView {
                 .gap_1()
                 .child(t!("settings-shell-login"))
                 .child("·")
-                .child(div().font_family(font.clone()).text_size(px(13.)).child(login.clone()))
+                .child(div().font_family(font.clone()).text_size(rems_from_px(13.)).child(login.clone()))
                 .into_any_element(),
-            Some(path) => div().font_family(font.clone()).text_size(px(13.)).child(path.clone()).into_any_element(),
+            Some(path) => {
+                div().font_family(font.clone()).text_size(rems_from_px(13.)).child(path.clone()).into_any_element()
+            }
         };
         let shells = listed_shells();
         let view = cx.entity();
@@ -191,7 +194,7 @@ impl SettingsView {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(div().w(px(110.)).child(Input::new(&self.daemon.scrollback).font_family(font.clone())))
+                .child(div().w(rems_from_px(110.)).child(Input::new(&self.daemon.scrollback).font_family(font.clone())))
                 .child(div().text_xs().text_color(colors.description).child(t!("settings-lines"))),
         ));
 
@@ -273,9 +276,9 @@ impl SettingsView {
             h_flex()
                 .id(SharedString::from(format!("agent-row-{}", agent.command())))
                 .debug_selector(move || format!("agent-row-{}", agent.command()))
-                .min_h(px(56.))
+                .min_h(rems_from_px(56.))
                 .px_4()
-                .py(px(10.))
+                .py(rems_from_px(10.))
                 .gap_3()
                 .items_center()
                 .cursor_pointer()
@@ -285,9 +288,9 @@ impl SettingsView {
                 .child(
                     v_flex()
                         .flex_1()
-                        .gap(px(2.))
+                        .gap(rems_from_px(2.))
                         .child(
-                            h_flex().gap(px(6.)).items_center().text_sm().child(agent.name()).child(
+                            h_flex().gap(rems_from_px(6.)).items_center().text_sm().child(agent.name()).child(
                                 div()
                                     .font_family(font.clone())
                                     .text_xs()
@@ -298,7 +301,7 @@ impl SettingsView {
                         .child(
                             div()
                                 .text_xs()
-                                .line_height(px(17.))
+                                .line_height(rems_from_px(17.))
                                 .text_color(if warn { colors.warning } else { colors.description })
                                 .child(state),
                         ),
@@ -368,12 +371,12 @@ impl SettingsView {
         let (state, warn) = self.agent_state(agent, info.as_ref(), cx);
         let path: AnyElement = match info.as_ref().and_then(|info| info.path.as_ref()) {
             Some(path) => div()
-                .max_w(px(300.))
+                .max_w(rems_from_px(300.))
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
                 .font_family(font.clone())
-                .text_size(px(13.))
+                .text_size(rems_from_px(13.))
                 .child(path.display_from(shell.read(cx).dirs().home.as_deref()))
                 .into_any_element(),
             None => div()
@@ -393,9 +396,9 @@ impl SettingsView {
                     path,
                 ),
                 h_flex()
-                    .min_h(px(48.))
+                    .min_h(rems_from_px(48.))
                     .px_4()
-                    .py(px(10.))
+                    .py(rems_from_px(10.))
                     .gap_4()
                     .items_center()
                     .child(div().flex_1().text_sm().child(t!("settings-agent-state")))
@@ -405,7 +408,7 @@ impl SettingsView {
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(rems_from_px(13.))
                             .text_color(if warn { colors.warning } else { colors.description })
                             .child(state),
                     )
@@ -468,7 +471,7 @@ impl SettingsView {
                             .items_center()
                             .child(
                                 div()
-                                    .w(px(80.))
+                                    .w(rems_from_px(80.))
                                     .child(Input::new(&self.daemon.idle).font_family(font).disabled(remote)),
                             )
                             .child(div().text_xs().text_color(colors.description).child(t!("settings-seconds"))),

@@ -10,6 +10,7 @@ mod notify;
 mod pairing;
 mod palette;
 mod problems;
+pub(crate) mod scale;
 mod sessions;
 pub(crate) mod settings;
 mod shell;

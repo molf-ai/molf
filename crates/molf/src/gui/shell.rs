@@ -44,6 +44,7 @@ use super::{
     link::{self, Backend, Link, LinkEvent, RECONNECT_AFTER},
     look::{self, TerminalLook},
     notify::{self, Desktop},
+    scale,
     settings::SettingsView,
     table::{Attention, SessionTable},
     terminal::{TerminalEvent, TerminalView},
@@ -51,6 +52,14 @@ use super::{
     window::WindowView,
 };
 use crate::t;
+
+/// Which way a zoom key moves `appearance.zoom` (D158).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zoom {
+    In,
+    Out,
+    Reset,
+}
 
 /// What is being dragged into the layout: a tab, or a row of the session list
 /// — dropping a row is dropping its tab (S2). Carried by GPUI's drag and kept
@@ -143,6 +152,10 @@ struct Config {
     /// ones that wait for them: one write at a time, in order.
     writing: Option<Vec<Edit>>,
     queued: Vec<Edit>,
+    /// The zoom last asked for while its write is still out: a held key
+    /// repeats faster than the file comes back, and each press must step
+    /// from the one before it, not from what the store still says (D158).
+    zoom_asked: Option<f32>,
 }
 
 /// The line to the daemon.
@@ -336,6 +349,7 @@ impl Shell {
                     _watch: None,
                     writing: None,
                     queued: Vec::new(),
+                    zoom_asked: None,
                 },
                 line: Line {
                     link,
@@ -369,6 +383,18 @@ impl Shell {
             }
         });
         cx.set_global(GlobalShell(shell.clone()));
+        // Global, not on a window's root: the zoom is the same in every
+        // window, the settings window included, which has no workspace
+        // actions of its own.
+        cx.on_action(|_: &molf_keymap::actions::appearance::ZoomIn, cx| {
+            later(cx, |shell, cx| shell.zoom(Zoom::In, cx))
+        });
+        cx.on_action(|_: &molf_keymap::actions::appearance::ZoomOut, cx| {
+            later(cx, |shell, cx| shell.zoom(Zoom::Out, cx))
+        });
+        cx.on_action(|_: &molf_keymap::actions::appearance::ResetZoom, cx| {
+            later(cx, |shell, cx| shell.zoom(Zoom::Reset, cx))
+        });
         shell.update(cx, |shell, cx| {
             shell.apply_config(true, cx);
             shell.line.link.connect(true);
@@ -471,7 +497,8 @@ impl Shell {
     }
 
     pub fn look(&self, cx: &App) -> TerminalLook {
-        look::terminal_look(&self.settings().terminal, cx)
+        let settings = self.settings();
+        look::terminal_look(&settings.terminal, settings.appearance.zoom.get(), cx)
     }
 
     // ── Configuration (C2–C4) ───────────────────────────────────────────
@@ -564,6 +591,27 @@ impl Shell {
         self.edit_settings(vec![Edit::set(&["appearance", "mode"], mode)], cx);
     }
 
+    /// An edit of `settings.json` like the theme (C12), not a state of the
+    /// window: the value survives a restart, reaches every window through
+    /// the watch, and the settings window shows it (D158). Reset removes the
+    /// key, so the file says nothing about a zoom nobody chose.
+    pub fn zoom(&mut self, step: Zoom, cx: &mut Context<Self>) {
+        let current = self.config.zoom_asked.unwrap_or_else(|| self.settings().appearance.zoom.get());
+        let (next, edit) = match step {
+            Zoom::In => {
+                let next = scale::zoom_in(current);
+                (next, Edit::set(&["appearance", "zoom"], next))
+            }
+            Zoom::Out => {
+                let next = scale::zoom_out(current);
+                (next, Edit::set(&["appearance", "zoom"], next))
+            }
+            Zoom::Reset => (1.0, Edit::remove(&["appearance", "zoom"])),
+        };
+        self.config.zoom_asked = Some(next);
+        self.edit_settings(vec![edit], cx);
+    }
+
     /// Written off this thread (A5), one write at a time: edits made while
     /// one is out go into the next, against what that one left.
     pub fn edit_settings(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
@@ -599,6 +647,9 @@ impl Shell {
                     Ok(()) => {}
                 }
                 shell.config.writing = None;
+                if shell.config.queued.is_empty() {
+                    shell.config.zoom_asked = None;
+                }
                 // Even a refused edit may have brought the store up to date.
                 shell.apply_config(true, cx);
                 shell.write_settings(false, cx);

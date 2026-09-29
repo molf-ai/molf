@@ -9,7 +9,10 @@
     "light": "Default Light",
     "dark": "Default Dark",
     // "system" follows the locale of the session, otherwise a language tag.
-    "language": "system"
+    "language": "system",
+    // The whole window at once, interface and terminals: 1 is 100%, 1.25 is
+    // 125%. The zoom keys change it; kept between 0.5 and 3.
+    "zoom": 1
   },
   "terminal": {
     // Lilex travels inside the binary; any other name falls back to it.

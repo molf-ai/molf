@@ -127,7 +127,7 @@ OSC 7 (cwd) и OSC 133 (границы приглашения). `terminal.shell_
 
 | ключ | файл | умолчание |
 |---|---|---|
-| `font_family`, `font_size` | settings.json | `"Lilex"`, `13` |
+| `font_family`, `font_size` | settings.json | `"Lilex"`, `13` — размер при 100 %, на экране `× appearance.zoom` ([settings.md](settings.md) C18) |
 | `palette` | settings.json | `null` — из темы |
 | `cursor` | settings.json | `"block"` |
 | `bell` | settings.json | `"visual"` |

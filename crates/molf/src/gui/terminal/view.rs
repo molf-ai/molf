@@ -18,7 +18,7 @@ use std::{
 use gpui::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
-    ScrollWheelEvent, SharedString, Subscription, UTF16Selection, Window, div, prelude::*, px,
+    ScrollWheelEvent, SharedString, Subscription, UTF16Selection, Window, div, prelude::*,
 };
 use gpui_component::{
     ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
@@ -45,7 +45,7 @@ use super::{
 use molf_keymap::actions::{terminal::*, voice as voice_actions};
 
 use crate::{
-    gui::{connection, control::control, look::TerminalLook, shell, voice},
+    gui::{connection, control::control, look::TerminalLook, scale::rems_from_px, shell, voice},
     t,
 };
 
@@ -1131,8 +1131,8 @@ impl Render for TerminalView {
                 .on_action(cx.listener(Self::on_find_previous))
                 .on_action(cx.listener(Self::on_close_search))
                 .w_full()
-                .gap(px(6.))
-                .p(px(4.))
+                .gap(rems_from_px(6.))
+                .p(rems_from_px(4.))
                 .border_b_1()
                 .border_color(border)
                 .items_center()
@@ -1181,8 +1181,8 @@ impl Render for TerminalView {
                         .id("history-lost")
                         .role(gpui::Role::Label)
                         .aria_value(said.clone())
-                        .px(px(8.))
-                        .py(px(2.))
+                        .px(rems_from_px(8.))
+                        .py(rems_from_px(2.))
                         .text_xs()
                         .text_color(muted)
                         .child(said),
@@ -1243,12 +1243,12 @@ impl Render for TerminalView {
                         el.child(
                             div()
                                 .absolute()
-                                .left(px(4.))
-                                .bottom(px(4.))
+                                .left(rems_from_px(4.))
+                                .bottom(rems_from_px(4.))
                                 .max_w(gpui::relative(0.9))
-                                .px(px(6.))
-                                .py(px(2.))
-                                .rounded(px(3.))
+                                .px(rems_from_px(6.))
+                                .py(rems_from_px(2.))
+                                .rounded(rems_from_px(3.))
                                 .bg(popover)
                                 .border_1()
                                 .border_color(border)
@@ -1268,7 +1268,7 @@ impl Render for TerminalView {
                                 .top_0()
                                 .right_0()
                                 .bottom_0()
-                                .w(px(10.))
+                                .w(rems_from_px(10.))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -1292,11 +1292,11 @@ impl Render for TerminalView {
                                 .child(
                                     div()
                                         .absolute()
-                                        .right(px(2.))
-                                        .w(px(6.))
+                                        .right(rems_from_px(2.))
+                                        .w(rems_from_px(6.))
                                         .top(gpui::relative(start))
                                         .h(gpui::relative(length))
-                                        .rounded(px(3.))
+                                        .rounded(rems_from_px(3.))
                                         .bg(bar_color),
                                 ),
                         )
@@ -1307,9 +1307,9 @@ impl Render for TerminalView {
                 el.child(
                     h_flex()
                         .w_full()
-                        .gap(px(8.))
-                        .px(px(8.))
-                        .py(px(4.))
+                        .gap(rems_from_px(8.))
+                        .px(rems_from_px(8.))
+                        .py(rems_from_px(4.))
                         .border_t_1()
                         .border_color(border)
                         .items_center()

@@ -21,6 +21,7 @@ use gpui_component::{
 use molf_proto::{Call, CallResult, ErrorCode, PairingClosedReason};
 
 use super::shell::{self, ShellEvent};
+use crate::gui::scale::{rems_from_px, scaled_px};
 use crate::{assets::Glyph, t};
 
 /// The light card the code sits on and the modules' colour: a scanner wants
@@ -84,13 +85,16 @@ pub fn open_pairing(window: &mut Window, cx: &mut App) {
     });
     PairingView::ask(view.clone(), cx);
     let content = view.clone();
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let view = content.clone();
         let title = match view.read(cx).state {
             State::Paired { .. } => t!("pair-paired-title"),
             _ => t!("pair-title"),
         };
-        dialog.title(SharedString::from(title)).w(px(640.)).content(move |content, _, _| content.child(view.clone()))
+        dialog
+            .title(SharedString::from(title))
+            .w(scaled_px(640., window))
+            .content(move |content, _, _| content.child(view.clone()))
     });
 }
 
@@ -164,7 +168,7 @@ impl PairingView {
                 }
             },
         )
-        .size(px(QR_SIDE))
+        .size(rems_from_px(QR_SIDE))
         .rounded_md()
     }
 }
@@ -187,7 +191,7 @@ impl Render for PairingView {
                 .items_start()
                 .child(
                     div()
-                        .size(px(22.))
+                        .size(rems_from_px(22.))
                         .flex_none()
                         .rounded_full()
                         .bg(control)
@@ -224,11 +228,11 @@ impl Render for PairingView {
                                         this.child(
                                             div()
                                                 .px_3()
-                                                .py(px(10.))
-                                                .rounded(px(6.))
+                                                .py(rems_from_px(10.))
+                                                .rounded(rems_from_px(6.))
                                                 .bg(danger.opacity(0.12))
                                                 .text_color(danger)
-                                                .text_size(px(13.))
+                                                .text_size(rems_from_px(13.))
                                                 .debug_selector(|| "pair-failed".into())
                                                 .child(t!("pair-failed")),
                                         )
@@ -246,7 +250,7 @@ impl Render for PairingView {
                     .child(
                         v_flex()
                             .pt_3()
-                            .gap(px(10.))
+                            .gap(rems_from_px(10.))
                             .border_t_1()
                             .border_color(line)
                             .child(
@@ -254,10 +258,10 @@ impl Render for PairingView {
                                     h_flex()
                                         .id("pair-help")
                                         .debug_selector(|| "pair-help".into())
-                                        .gap(px(6.))
+                                        .gap(rems_from_px(6.))
                                         .items_center()
                                         .cursor_pointer()
-                                        .text_size(px(13.))
+                                        .text_size(rems_from_px(13.))
                                         .on_click(move |_, _, cx| {
                                             view.update(cx, |view, cx| {
                                                 view.help = !view.help;
@@ -274,9 +278,9 @@ impl Render for PairingView {
                             .when(help, |this| {
                                 this.child(
                                     v_flex()
-                                        .pl(px(18.))
+                                        .pl(rems_from_px(18.))
                                         .gap_2()
-                                        .text_size(px(13.))
+                                        .text_size(rems_from_px(13.))
                                         .text_color(muted)
                                         .child(t!("pair-reach"))
                                         .child(h_flex().gap_4().font_family(mono.clone()).text_color(strong).children(
@@ -315,7 +319,7 @@ impl Render for PairingView {
                 .items_center()
                 .child(
                     div()
-                        .size(px(48.))
+                        .size(rems_from_px(48.))
                         .rounded_full()
                         .bg(success.opacity(0.15))
                         .flex()
@@ -323,13 +327,17 @@ impl Render for PairingView {
                         .justify_center()
                         .child(Icon::new(Glyph::Check).size_6().text_color(success)),
                 )
-                .child(div().text_size(px(15.)).text_color(strong).debug_selector(|| "pair-paired".into()).child(
-                    match name {
-                        Some(name) => t!("pair-paired-name", name = name.as_str()),
-                        None => t!("pair-paired"),
-                    },
-                ))
-                .child(div().text_size(px(13.)).text_color(muted).child(t!("pair-paired-about")))
+                .child(
+                    div()
+                        .text_size(rems_from_px(15.))
+                        .text_color(strong)
+                        .debug_selector(|| "pair-paired".into())
+                        .child(match name {
+                            Some(name) => t!("pair-paired-name", name = name.as_str()),
+                            None => t!("pair-paired"),
+                        }),
+                )
+                .child(div().text_size(rems_from_px(13.)).text_color(muted).child(t!("pair-paired-about")))
                 .into_any_element(),
             State::Refused(text) => {
                 div().text_sm().debug_selector(|| "pair-refused".into()).child(text.clone()).into_any_element()

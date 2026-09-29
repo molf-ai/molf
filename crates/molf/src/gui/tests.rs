@@ -543,6 +543,48 @@ fn the_macos_defaults_drive_the_same_actions(cx: &mut TestAppContext) {
     assert!(!sessions(cx).contains(&shown.0), "and the unpinned session at its prompt ended (D115)");
 }
 
+/// D158: the zoom keys are edits of `appearance.zoom`, and the window follows
+/// the value — the rem of the interface and the font of every terminal. A
+/// held key steps from the last press, not from a file not yet written back;
+/// `ctrl-0` takes the key out of the file.
+#[gpui::test]
+fn the_zoom_keys_scale_the_interface_and_the_terminals(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let now = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let shell = shell::shell(cx).read(cx);
+            (shell.settings().appearance.zoom.get(), shell.look(cx).font_size)
+        })
+    };
+    let rem = |cx: &mut TestAppContext| {
+        gpui::AppContext::update_window(cx, window, |_, window, _| window.rem_size()).unwrap()
+    };
+    let file = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    assert_eq!(now(cx), (1.0, 13.0));
+    assert_eq!(rem(cx), px(16.));
+
+    cx.simulate_keystrokes(window, "ctrl-=");
+    assert_eq!(now(cx), (1.1, 13.0 * 1.1));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\"zoom\": 1.1"));
+    assert_eq!(rem(cx), px(16. * 1.1), "the interface grows with the terminal");
+
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.zoom(shell::Zoom::In, cx);
+            shell.zoom(shell::Zoom::In, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(now(cx).0, 1.5, "two presses before the file came back: two steps");
+
+    cx.simulate_keystrokes(window, "ctrl--");
+    assert_eq!(now(cx).0, 1.25);
+    cx.simulate_keystrokes(window, "ctrl-0");
+    assert_eq!(now(cx), (1.0, 13.0));
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("zoom"), "reset leaves no key behind");
+    assert_eq!(rem(cx), px(16.));
+}
+
 #[gpui::test]
 fn a_tab_released_outside_opens_a_window_and_comes_back(cx: &mut TestAppContext) {
     let window = start(cx, 2);

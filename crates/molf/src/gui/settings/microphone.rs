@@ -28,6 +28,7 @@ use super::{
     widgets::{Colors, caption_text, card, choice, key_cap, row, select},
     with_shell,
 };
+use crate::gui::scale::rems_from_px;
 use crate::{assets::Glyph, gui::shell, t};
 
 /// How long the check records.
@@ -180,10 +181,12 @@ impl SettingsView {
         let meter = {
             let filled = state.shown;
             let segments = 32;
-            h_flex().w(px(300.)).h(px(10.)).gap(px(2.)).children((0..segments).map(move |index| {
-                let on = (index as f32 + 0.5) / segments as f32 <= filled;
-                div().flex_1().h_full().rounded(px(1.)).bg(if on { colors.success } else { colors.control })
-            }))
+            h_flex().w(rems_from_px(300.)).h(rems_from_px(10.)).gap(rems_from_px(2.)).children((0..segments).map(
+                move |index| {
+                    let on = (index as f32 + 0.5) / segments as f32 <= filled;
+                    div().flex_1().h_full().rounded(px(1.)).bg(if on { colors.success } else { colors.control })
+                },
+            ))
         };
         let device_card = card(
             colors,
@@ -228,7 +231,7 @@ impl SettingsView {
                         Button::new("go-dictation")
                             .label(t!("settings-set-up"))
                             .small()
-                            .h(px(32.))
+                            .h(rems_from_px(32.))
                             .on_click(cx.listener(|view, _, _, cx| view.go(Section::Dictation, cx))),
                     ),
             )],
@@ -265,7 +268,7 @@ impl SettingsView {
                         .label(t!("settings-record-test"))
                         .primary()
                         .small()
-                        .h(px(32.))
+                        .h(rems_from_px(32.))
                         .on_click(cx.listener(|view, _, _, cx| view.start_check(cx))),
                 )
                 .into_any_element(),
@@ -274,13 +277,13 @@ impl SettingsView {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().size(px(8.)).rounded_full().bg(colors.danger))
+                    .child(div().size(rems_from_px(8.)).rounded_full().bg(colors.danger))
                     .child(div().text_sm().text_color(colors.danger).child(t!("settings-recording")))
                     .child(
                         div()
                             .flex_1()
                             .font_family(font)
-                            .text_size(px(13.))
+                            .text_size(rems_from_px(13.))
                             .text_color(colors.description)
                             .child(format!("0:{seconds:02} / 0:{:02}", CHECK.as_secs())),
                     )
@@ -288,7 +291,7 @@ impl SettingsView {
                         Button::new("stop-test")
                             .label(t!("settings-try-stop"))
                             .small()
-                            .h(px(32.))
+                            .h(rems_from_px(32.))
                             .on_click(cx.listener(|view, _, _, cx| view.stop_check(cx))),
                     )
                     .into_any_element()
@@ -313,20 +316,21 @@ impl SettingsView {
                             .disabled(playing.is_some())
                             .on_click(cx.listener(|view, _, _, cx| view.play_check(cx))),
                     )
-                    .child(h_flex().flex_1().h(px(28.)).gap(px(2.)).items_center().children(
+                    .child(h_flex().flex_1().h(rems_from_px(28.)).gap(rems_from_px(2.)).items_center().children(
                         bars.iter().enumerate().map(|(index, height)| {
                             let heard = playing.is_some() && (index as f32 / BARS as f32) < played;
-                            div().w(px(3.)).flex_none().rounded(px(1.)).h(px((height * 26.0).max(3.0))).bg(if heard {
-                                colors.accent
-                            } else {
-                                colors.input
-                            })
+                            div()
+                                .w(rems_from_px(3.))
+                                .flex_none()
+                                .rounded(px(1.))
+                                .h(rems_from_px((height * 26.0).max(3.0)))
+                                .bg(if heard { colors.accent } else { colors.input })
                         }),
                     ))
                     .child(
                         div()
                             .font_family(font)
-                            .text_size(px(13.))
+                            .text_size(rems_from_px(13.))
                             .text_color(colors.description)
                             .child(format!("0:{:02}", seconds.round() as u64)),
                     )
@@ -334,7 +338,7 @@ impl SettingsView {
                         Button::new("again-test")
                             .label(t!("settings-again"))
                             .small()
-                            .h(px(32.))
+                            .h(rems_from_px(32.))
                             .on_click(cx.listener(|view, _, _, cx| view.start_check(cx))),
                     )
                     .into_any_element()
@@ -359,7 +363,7 @@ impl SettingsView {
                         Button::new("again-test")
                             .label(t!("settings-again"))
                             .small()
-                            .h(px(32.))
+                            .h(rems_from_px(32.))
                             .on_click(cx.listener(|view, _, _, cx| view.start_check(cx))),
                     )
                     .into_any_element()
@@ -369,7 +373,7 @@ impl SettingsView {
             .p_4()
             .border_1()
             .border_color(colors.border)
-            .rounded(px(8.))
+            .rounded(rems_from_px(8.))
             .bg(colors.card)
             .child(body)
             .into_any_element()

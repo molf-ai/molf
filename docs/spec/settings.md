@@ -46,7 +46,7 @@
 ```jsonc
 {
   "$schema": "./schemas/settings.json",
-  "appearance": { "mode": "system", "light": "…", "dark": "…", "language": "system" },
+  "appearance": { "mode": "system", "light": "…", "dark": "…", "language": "system", "zoom": 1 },
   "terminal": {
     "font_family": "Lilex", "font_size": 13, "palette": null, "cursor": "block",
     "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true,
@@ -76,7 +76,7 @@
 }
 ```
 
-`confirm_close: false` закрывает вкладку с работающей программой без
+`appearance.zoom` — масштаб всего окна (C18); `confirm_close: false` закрывает вкладку с работающей программой без
 вопроса (D115); `copy_on_select` кладёт законченное выделение в буфер, как
 `Copy`; `agent.sound: "none"` — уведомление без звука рабочего стола
 (подсказка `suppress-sound`); `microphone.device` — вход по имени, которое
@@ -107,7 +107,9 @@ V3); `agents.track: false` — новые сессии без шимов аге�
 Умолчания — в зоне `ctrl-shift-*` на Linux и `cmd-*` на macOS; исключения ради
 привычки GNOME Terminal и kitty — `ctrl-pageup/pagedown` и `alt-1..9`;
 по просьбе владельца — `ctrl-1..5` на строки списка сессий (D109, только
-Linux: на macOS `ctrl-цифра` занята Mission Control, там не привязаны). В контексте `Terminal` у программы забраны ещё `ctrl-q` (диктовка,
+Linux: на macOS `ctrl-цифра` занята Mission Control, там не привязаны);
+масштаб — `ctrl-=`, `ctrl-+`, `ctrl--`, `ctrl-0`, где его держат Ghostty,
+VS Code и браузеры (D158): ни одна из них не управляющий байт. В контексте `Terminal` у программы забраны ещё `ctrl-q` (диктовка,
 V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на время
 записи (V5); простые клавиши есть только в контекстах, у которых фокус свой
 (`SessionList`, `SearchBar`, `Dragging`, `SessionSwitcher`).
@@ -130,7 +132,7 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 | `switcher` | `ShowHere` (S6) |
 | `terminal` | `SendKeystroke`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom` |
 | `voice` | `Dictate`, `Cancel` ([voice.md](voice.md)) |
-| `appearance` | `SelectTheme { name }`, `SelectModeSystem`, `SelectModeLight`, `SelectModeDark` |
+| `appearance` | `SelectTheme { name }`, `SelectModeSystem`, `SelectModeLight`, `SelectModeDark`; `ZoomIn` (`ctrl-=` и `ctrl-+` / `cmd-=` и `cmd-+`), `ZoomOut` (`ctrl--` / `cmd--`), `ResetZoom` (`ctrl-0` / `cmd-0`) — C18 |
 | `settings`, `keymap`, `daemon` | `OpenFile` |
 | `settings` | `Open` — окно настроек (C13): `ctrl-,` на Linux (вне зоны `ctrl-shift-*`, как у Ghostty и VS Code: `ctrl-,` не управляющий байт), `cmd-,` на macOS |
 | `daemon` | `PairPhone` — окно настроек на Remote access и диалог поверх; `PairedDevices` — та же страница ([mobile.md](mobile.md) MB4) |
@@ -155,6 +157,22 @@ gpui-component. Строка — имя команды и её клавиша; �
 настроек тёмная и светлая темы выбираются каждая своей строкой, без смены
 режима. Всё
 пишется правкой CST с сохранением комментариев.
+
+**C18. Масштаб** (решено D158). Один множитель `appearance.zoom` на всё:
+интерфейс и шрифт каждого терминала вместе, во всех окнах, окно настроек
+тоже. `terminal.font_size` — размер терминала при 100 %; на экране он
+`font_size × zoom`. `ZoomIn` и `ZoomOut` шагают по остановкам 50, 67, 75,
+80, 90, 100, 110, 125, 150, 175, 200, 250, 300 %, как браузер; значение
+между остановками, вписанное руками, идёт к ближайшей в сторону нажатия;
+за краями — край. Команды — правка `settings.json`, как выбор темы:
+масштаб переживает перезапуск, доходит до всех окон через вотч и виден на
+странице Appearance степпером, который зовёт те же команды. `ResetZoom`
+убирает ключ из файла. Зажатая клавиша шагает от прошлого нажатия, а не
+от ещё не вернувшегося файла. Интерфейс растёт через rem: размеры в нём
+заданы `rems_from_px` (как в Zed), в пикселях остались только волосяные
+линии, границы окна, отрисовка QR и проверка попадания. Доли раскладки —
+ширина списка сессий, сплиты — от масштаба не зависят: это доли окна, а
+не пиксели. Отдельного масштаба у окна или панели нет.
 
 ## Окно настроек
 
@@ -238,8 +256,10 @@ Microphone. **Daemon** — общее для всех окон и телефон
 ничего не тикает (D112). Ниже — «Used for»: диктовка, её клавиша из
 раскладки и переход на Dictation.
 
-Предложения макета с пометкой «proposal» — размер интерфейса и выбор
-команды агента — не сделаны: они ждут решения владельца. Проверка доверия
+Предложение макета с пометкой «proposal» — выбор команды агента — не
+сделано: оно ждёт решения владельца. Размер интерфейса из того же макета
+решён иначе, одним масштабом на всё (C18, D158): строка Zoom на
+Appearance. Проверка доверия
 Codex к хукам (плашка «has not trusted molf's hooks yet») не сделана:
 владелец разрешил её выкинуть.
 
@@ -279,6 +299,9 @@ Codex к хукам (плашка «has not trusted molf's hooks yet») не с�
     вернулись чистыми оболочками (DM13).
 17. Remote access: включить сеть, добавить `lo:7337` — итог «Listening on
     lo:7337»; Pair a phone — диалог с шагами и кодом.
+18. `ctrl-=` дважды — терминал и интерфейс крупнее, в `settings.json`
+    `"zoom": 1.25`, окно настроек показывает 125 %; `ctrl-0` — 100 %, ключа
+    в файле нет.
 
 Проверено (шаг 8). Слой 1: `molf-settings`
 (`tests/acceptance.rs` — этот список в той части, что проверяется без окна)
@@ -324,6 +347,16 @@ Remote access, `lo:7337` слушается, диалог спаривания, 
 телефонов словами (2026-09-28); Copy on select — выделение мышью в терминале оказалось в буфере
 (`xclip`, приёмка 13). Вживую на Wayland у владельца и на Mac — не смотрелось; проверка
 микрофона записью — только сборкой (у Xvfb нет микрофона).
+
+Масштаб (2026-09-29, приёмка 18). Слой 1: `molf-keymap` — клавиши обеих
+платформ в таблице (`the_linux_layer_is_table_w11`,
+`the_macos_layer_is_table_w11`); остановки и края — `gui::scale`. Слой 2:
+`ctrl-=` пишет `"zoom": 1.1`, шрифт терминала и rem окна растут вместе,
+два шага подряд до возврата файла — два шага, `ctrl--` и `ctrl-0`
+(`the_zoom_keys_scale_the_interface_and_the_terminals`). Вживую под Xvfb,
+снимками: `ctrl-=` дважды — терминал, вкладки, список сессий и окно
+настроек крупнее, в файле `1.25`, строка Zoom — 125 %; `ctrl-0` —
+прежний вид. На Wayland у владельца и на Mac — не смотрелось.
 
 ## Из архива
 

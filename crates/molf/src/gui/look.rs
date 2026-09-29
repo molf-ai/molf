@@ -67,10 +67,12 @@ pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
     TerminalColors { foreground, background, palette }
 }
 
-pub fn terminal_look(settings: &Settings, cx: &App) -> TerminalLook {
+/// `zoom` is `appearance.zoom`: the terminal grows with the rest of the
+/// window, while `font_size` stays the size at 100% (D158).
+pub fn terminal_look(settings: &Settings, zoom: f32, cx: &App) -> TerminalLook {
     TerminalLook {
         font_family: SharedString::from(settings.font_family.clone()),
-        font_size: settings.font_size.get(),
+        font_size: settings.font_size.get() * crate::gui::scale::clamp(zoom),
         confirm_multiline_paste: settings.confirm_multiline_paste,
         copy_on_select: settings.copy_on_select,
         primary_selection: settings.primary_selection,

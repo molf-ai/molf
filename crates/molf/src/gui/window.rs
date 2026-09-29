@@ -26,6 +26,7 @@ use super::{
     shell::{self, Dragged, LinkState, Shell, ShellEvent},
     voice,
 };
+use crate::gui::scale::{rems_from_px, scaled_px};
 use crate::t;
 
 /// A border between two children of a split, being dragged.
@@ -44,7 +45,7 @@ impl Render for DragGhost {
         div()
             .px_2()
             .py_1()
-            .rounded(px(4.))
+            .rounded(rems_from_px(4.))
             .bg(theme.secondary)
             .border_1()
             .border_color(theme.border)
@@ -686,7 +687,7 @@ impl WindowView {
         control_with_id(("tab", tab_id.0), Role::Tab, label.clone())
             .debug_selector(move || format!("tab-{}", tab_id.0))
             .flex_none()
-            .max_w(px(220.))
+            .max_w(rems_from_px(220.))
             .px_3()
             .h_full()
             .flex()
@@ -703,13 +704,13 @@ impl WindowView {
                 Some(dictating) => tab.child(dictating),
                 None => tab.children(dot),
             })
-            .when(bell, |d| d.child(div().size(px(7.)).rounded_full().bg(theme.warning)))
+            .when(bell, |d| d.child(div().size(rems_from_px(7.)).rounded_full().bg(theme.warning)))
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             .child(
                 control_with_id(("close", tab_id.0), Role::Button, close_label.clone())
                     .debug_selector(move || format!("close-{}", tab_id.0))
-                    .p(px(2.))
-                    .rounded(px(3.))
+                    .p(rems_from_px(2.))
+                    .rounded(rems_from_px(3.))
                     .text_color(theme.muted_foreground)
                     .hover(move |s| s.bg(hover))
                     .child(gpui_component::Icon::new(close_icon).xsmall())
@@ -773,7 +774,7 @@ impl WindowView {
         let strip = div()
             .id(("strip", gid.0))
             .debug_selector(move || format!("strip-{}", gid.0))
-            .h(px(STRIP))
+            .h(rems_from_px(STRIP))
             .flex_none()
             .flex()
             .flex_row()
@@ -807,7 +808,7 @@ impl WindowView {
                             cx.stop_propagation();
                             this.drop_on_strip(gid, i, true, drag, window, cx)
                         }))
-                        .child(div().w(px(1.)).h(px(STRIP / 2.)).bg(theme.border))
+                        .child(div().w(px(1.)).h(rems_from_px(STRIP / 2.)).bg(theme.border))
                         .into_any_element()
                 });
                 line.into_iter().chain(std::iter::once(self.tab(
@@ -912,8 +913,8 @@ impl WindowView {
                 .on_click(move |_, window, cx| {
                     let problems = problems.clone();
                     let mono = mono.clone();
-                    window.open_dialog(cx, move |dialog, _, _| {
-                        dialog.title(SharedString::from(t!("config-problems-title"))).w(px(720.)).child(
+                    window.open_dialog(cx, move |dialog, window, _| {
+                        dialog.title(SharedString::from(t!("config-problems-title"))).w(scaled_px(720., window)).child(
                             gpui_component::v_flex().gap_1().children(problems.iter().map(|(place, message)| {
                                 gpui_component::h_flex()
                                     .gap_2()
@@ -967,8 +968,8 @@ impl WindowView {
         let window_badge = badge_number.map(|n| {
             div()
                 .flex_none()
-                .px(px(6.))
-                .rounded(px(4.))
+                .px(rems_from_px(6.))
+                .rounded(rems_from_px(4.))
                 .border_1()
                 .border_color(theme.border)
                 .text_xs()
@@ -999,7 +1000,7 @@ impl WindowView {
         });
         h_flex()
             .w_full()
-            .h(px(28.))
+            .h(rems_from_px(28.))
             .flex_none()
             .px_2()
             .gap_2()

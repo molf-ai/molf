@@ -4648,6 +4648,7 @@ dependencies = [
  "molf-daemon",
  "molf-platform",
  "molf-proto",
+ "molf-settings",
  "molf-tls",
  "molf-voice",
  "rustls",

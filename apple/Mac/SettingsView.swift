@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 @Observable @MainActor
@@ -50,6 +51,7 @@ struct SettingsView: View {
             SwiftUI.Tab(.settingsAppearance, systemImage: "paintpalette") { AppearancePane(preferences: preferences) }
             SwiftUI.Tab(.settingsTerminal, systemImage: "terminal") { TerminalSettings(preferences: preferences) }
             SwiftUI.Tab(.settingsNotifications, systemImage: "bell.badge") { NotificationsPane(preferences: preferences) }
+            SwiftUI.Tab(.settingsMicrophone, systemImage: "mic") { MicrophonePane() }
             SwiftUI.Tab(.settingsSessions, systemImage: "rectangle.stack") { SessionsPane(preferences: preferences) }
             SwiftUI.Tab(.settingsAgents, systemImage: "sparkles") { AgentsPane(preferences: preferences) }
             SwiftUI.Tab(.settingsDictation, systemImage: "mic") { DictationPane(preferences: preferences) }
@@ -118,6 +120,53 @@ private struct TerminalSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct MicrophonePane: View {
+    @State private var devices = inputDevices()
+    @State private var chosen = Microphone.chosen ?? ""
+    @State private var level: Float = 0
+    @State private var stop: (() -> Void)?
+
+    var body: some View {
+        Form {
+            Picker(.settingsInput, selection: $chosen) {
+                Text(.settingsInputDefault).tag("")
+                ForEach(devices) { Text(verbatim: $0.name).tag($0.uid) }
+            }
+            LabeledContent(.settingsLevel) {
+                ProgressView(value: Double(min(level * 4, 1))).frame(width: 200)
+            }
+            Text(.settingsMicrophoneNote).font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+        .onChange(of: chosen) { _, uid in
+            Microphone.chosen = uid.isEmpty ? nil : uid
+            listen()
+        }
+        .onAppear {
+            devices = inputDevices()
+            listen()
+        }
+        .onDisappear {
+            stop?()
+            stop = nil
+        }
+    }
+
+    private func listen() {
+        stop?()
+        stop = nil
+        Task {
+            guard await AVCaptureDevice.requestAccess(for: .audio) else { return }
+            stop = microphone { chunk in
+                let samples = chunk.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+                let power = samples.reduce(Float(0)) { $0 + Float($1) * Float($1) } / Float(max(samples.count, 1))
+                let rms = sqrt(power) / Float(Int16.max)
+                Task { @MainActor in level = rms }
+            }
+        }
     }
 }
 

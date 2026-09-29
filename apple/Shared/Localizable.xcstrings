@@ -2112,6 +2112,28 @@
         }
       }
     },
+    "settingsInput" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Input"
+          }
+        }
+      }
+    },
+    "settingsInputDefault" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System Default"
+          }
+        }
+      }
+    },
     "settingsIroh" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2134,6 +2156,17 @@
         }
       }
     },
+    "settingsLevel" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Level"
+          }
+        }
+      }
+    },
     "settingsLightTheme" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2141,6 +2174,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Light theme"
+          }
+        }
+      }
+    },
+    "settingsMicrophone" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microphone"
+          }
+        }
+      }
+    },
+    "settingsMicrophoneNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "molf records from this input when you dictate. Speak and watch the level: if it stays still, pick another input, or allow molf in System Settings › Privacy & Security › Microphone."
           }
         }
       }

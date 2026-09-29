@@ -3,6 +3,9 @@ import AVFoundation
 func microphone(feed: @escaping @Sendable (Data) -> Void) -> (() -> Void)? {
     let engine = AVAudioEngine()
     let input = engine.inputNode
+    if var device = Microphone.device, let unit = input.audioUnit {
+        AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, UInt32(MemoryLayout<AudioDeviceID>.size))
+    }
     let format = input.outputFormat(forBus: 0)
     guard format.sampleRate > 0,
           let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),

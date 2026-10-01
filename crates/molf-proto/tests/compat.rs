@@ -26,6 +26,7 @@ fn session() -> SessionInfo {
         }),
         history_lost: false,
         pinned: false,
+        resume: None,
     }
 }
 

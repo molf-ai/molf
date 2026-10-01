@@ -311,6 +311,8 @@ pub struct SessionRow {
     /// Not running because the process could not start: why, verbatim.
     #[uniffi(default = None)]
     pub failed: Option<String>,
+    #[uniffi(default = None)]
+    pub resume: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -382,6 +384,7 @@ impl SessionRow {
             pinned: s.pinned,
             running: s.lifecycle.is_running(),
             folder_missing: s.lifecycle == molf_proto::Lifecycle::MissingCwd,
+            resume: s.resume.clone(),
             failed: match &s.lifecycle {
                 molf_proto::Lifecycle::Failed { reason } => Some(reason.clone()),
                 _ => None,

@@ -43,6 +43,7 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
     func settings(file: SettingsFile) -> String { "{}" }
     func customTheme(text: String) -> CustomTheme? { nil }
     func shutdown(host: String) {}
+    func shutdownAndWait(host: String) -> Bool { true }
     func takeOpened(host: String) -> [UInt64] { [] }
     func problems(host: String) -> [DaemonIssue] { [] }
     func restartSession(host: String, session: UInt64, folder: String?) {}

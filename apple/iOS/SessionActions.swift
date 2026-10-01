@@ -6,6 +6,10 @@ struct SessionActions: View {
 
     var body: some View {
         let pinned = model.row(ref)?.pinned ?? false
+        if let command = model.row(ref)?.resume {
+            Button(.resume, systemImage: "arrow.uturn.forward") { model.resume(ref, command) }
+            Divider()
+        }
         Button(.rename, systemImage: "pencil") { model.renaming = ref }
         Button(pinned ? .unpin : .pin, systemImage: pinned ? "pin.slash" : "pin") { model.setPinned(ref, !pinned) }
         Button(.resetName, systemImage: "arrow.counterclockwise") { model.rename(ref, to: nil) }

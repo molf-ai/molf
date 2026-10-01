@@ -34,6 +34,7 @@ pub struct Meta {
     pub colors: Option<(u32, u32)>,
     pub palette: Option<[u32; 16]>,
     pub accents: molf_proto::Accents,
+    pub resume: Option<crate::state::Resume>,
 }
 
 impl Meta {
@@ -269,6 +270,7 @@ impl Entry {
             agent: meta.agent.info().cloned(),
             history_lost: meta.history_lost,
             pinned: meta.pinned,
+            resume: meta.resume.as_ref().filter(|_| meta.agent.info().is_none()).map(crate::state::Resume::command),
         }
     }
 
@@ -282,6 +284,7 @@ impl Entry {
             user_name: meta.user_name.clone(),
             agent_name: meta.agent_name.clone(),
             pinned: meta.pinned,
+            resume: meta.agent.resume().or_else(|| meta.resume.clone()),
         }
     }
 }

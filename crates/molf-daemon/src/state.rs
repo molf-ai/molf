@@ -51,6 +51,21 @@ pub struct SessionState {
     pub agent_name: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<Resume>,
     // No size: the window that shows a restored session sets it on attach,
     // and a size written down would only be a second opinion (DM12).
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resume {
+    pub agent: String,
+    pub conversation: String,
+}
+
+impl Resume {
+    pub fn command(&self) -> String {
+        format!("{} --resume {}", self.agent, self.conversation)
+    }
+}
+

@@ -83,6 +83,7 @@ impl StandIn {
                     agent: None,
                     history_lost: false,
                     pinned: false,
+                    resume: None,
                 };
                 if self.exit_at_once.get() {
                     return (CallResult::Spawned { session: info }, Vec::new());

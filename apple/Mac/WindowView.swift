@@ -224,6 +224,11 @@ struct PaneView: View {
                         FindBar(model: model, session: session).padding(8)
                     }
                 }
+                .overlay(alignment: .bottom) {
+                    if let row = model.row(session), row.running, let command = row.resume {
+                        ResumeBar(command: command) { model.resume(session, command) }.padding(12)
+                    }
+                }
             }
         case .split(let axis, let parts):
             Split(axis: axis, parts: parts) { PaneView(model: model, tab: tab, pane: $0, focus: focus, split: split) }
@@ -382,6 +387,24 @@ struct ProblemsButton: View {
         case "rolled_back": .problemRolledBack
         default: .problemRemoteIdentity
         }
+    }
+}
+
+struct ResumeBar: View {
+    let command: String
+    let resume: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(.resumeNote)
+                Text(verbatim: command).font(.caption.monospaced()).foregroundStyle(.secondary)
+            }
+            Button(.resume, action: resume).keyboardShortcut(.defaultAction)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .glassEffect(in: .rect(cornerRadius: 14))
     }
 }
 

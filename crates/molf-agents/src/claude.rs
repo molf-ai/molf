@@ -114,7 +114,10 @@ pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
         // Compaction restarts the "session" in the middle of a turn; the
         // agent did not go anywhere and is not idle.
         "SessionStart" if text(payload, "source") == "compact" => vec![],
-        "SessionStart" => vec![Signal::Started],
+        "SessionStart" => {
+            let id = text(payload, "session_id");
+            [Signal::Started].into_iter().chain((!id.is_empty()).then(|| Signal::Conversation { id: id.to_string() })).collect()
+        }
         "UserPromptSubmit" => prompt(payload).into_iter().chain([Signal::Working]).collect(),
         "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "ElicitationResult" => vec![Signal::Working],
         // Fires the moment a permission dialog is needed. Questions to the

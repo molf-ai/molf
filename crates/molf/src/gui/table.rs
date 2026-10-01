@@ -181,6 +181,7 @@ mod tests {
             agent: None,
             history_lost: false,
             pinned: false,
+            resume: None,
         }
     }
 

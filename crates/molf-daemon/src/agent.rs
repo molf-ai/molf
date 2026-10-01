@@ -27,6 +27,7 @@ pub struct AgentTrack {
     /// The first prompt of a run names the session once (S4), unless the
     /// agent's own name for the conversation got there first (D106).
     named_this_run: bool,
+    conversation: Option<String>,
 }
 
 /// What an event changed.
@@ -39,9 +40,15 @@ pub struct Changed {
     /// The run is new: the process with this pid is to be watched, and the
     /// watch handed back through [`AgentTrack::adopt_watch`].
     pub watch: Option<u32>,
+    pub conversation: bool,
 }
 
 impl AgentTrack {
+    pub fn resume(&self) -> Option<crate::state::Resume> {
+        let agent = self.agent.as_ref()?.name.clone();
+        Some(crate::state::Resume { agent, conversation: self.conversation.clone()? })
+    }
+
     pub fn info(&self) -> Option<&AgentInfo> {
         self.agent.as_ref()
     }
@@ -57,6 +64,7 @@ impl AgentTrack {
         self.agent = None;
         self.run = None;
         self.watch = None;
+        self.conversation = None;
     }
 
     /// One hook of an agent adapter, already translated into our terms.
@@ -71,6 +79,11 @@ impl AgentTrack {
         if !matches!(event.signal, Signal::Started) && self.run.as_ref().is_some_and(|run| *run != event.run) {
             return Changed::default();
         }
+        if let Signal::Conversation { id } = &event.signal {
+            let changed = self.conversation.as_deref() != Some(id.as_str());
+            self.conversation = Some(id.clone());
+            return Changed { conversation: changed, ..Default::default() };
+        }
         let before_run = self.run.clone();
         let before = self.agent.clone();
         let mut name = None;
@@ -83,6 +96,7 @@ impl AgentTrack {
                     self.closed_runs.insert(previous);
                 }
                 self.named_this_run = false;
+                self.conversation = None;
                 agent.state = AgentState::Present;
                 agent.what = None;
                 agent.ask = None;
@@ -144,10 +158,12 @@ impl AgentTrack {
                 }
             }
             Signal::Ended => {
+                let had = self.conversation.is_some();
                 self.closed_runs.insert(event.run.clone());
                 self.exited();
-                return Changed { shown: before.is_some(), ..Default::default() };
+                return Changed { shown: before.is_some(), conversation: had, ..Default::default() };
             }
+            Signal::Conversation { .. } => {}
         }
         if agent.since.is_none() || before.as_ref().map(|b| b.state) != Some(agent.state) {
             agent.since = Some(now);
@@ -158,7 +174,7 @@ impl AgentTrack {
             watch = self.run.as_deref().and_then(molf_agents::run_pid);
         }
         self.agent = Some(agent);
-        Changed { shown: self.agent != before, name, watch }
+        Changed { shown: self.agent != before, name, watch, conversation: false }
     }
 
     /// The CLI whose run is current: its hooks are what we listen to, so the
@@ -192,6 +208,7 @@ impl AgentTrack {
             return false;
         }
         self.watch = None;
+        self.conversation = None;
         if let Some(run) = self.run.take() {
             self.closed_runs.insert(run);
         }

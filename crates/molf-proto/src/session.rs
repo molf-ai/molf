@@ -98,6 +98,10 @@ pub struct SessionInfo {
     /// tab hides it instead of ending it.
     #[serde(default)]
     pub pinned: bool,
+    /// What resumes the agent conversation that ran here before the machine
+    /// restarted: its command line, offered while no agent runs here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<String>,
 }
 
 /// Total rows of scrollable area, where the viewport starts, and how tall it

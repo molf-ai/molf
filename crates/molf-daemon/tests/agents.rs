@@ -69,3 +69,32 @@ fn silent_agent_exit_is_observed_without_terminal_output() {
     assert!(daemon.hub.sessions()[0].agent.is_none());
     peer.ok(Call::Shutdown);
 }
+
+#[test]
+fn after_a_reboot_the_conversation_that_ran_is_offered_to_resume_until_an_agent_starts() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let hook = |daemon: &Daemon, session: &molf_proto::SessionInfo, run: &str, signal: Signal| {
+        daemon.hub.agent_event(HookEvent {
+            session: session.id.0,
+            incarnation: session.incarnation,
+            agent: molf_agents::Agent::Claude,
+            run: run.into(),
+            signal,
+        })
+    };
+    hook(&daemon, &session, "1-a", Signal::Started);
+    hook(&daemon, &session, "1-a", Signal::Conversation { id: "4f1c".into() });
+    peer.ok(Call::Shutdown);
+    assert!(until(|| daemon.hub.has_left()));
+    drop(peer);
+
+    let next = start_in(daemon.into_temp());
+    let back = next.hub.sessions().into_iter().find(|s| s.id == session.id).expect("restored");
+    assert!(back.history_lost);
+    assert_eq!(back.resume.as_deref(), Some("claude --resume 4f1c"));
+
+    hook(&next, &back, "2-b", Signal::Started);
+    assert!(until(|| next.hub.sessions().into_iter().find(|s| s.id == session.id).is_some_and(|s| s.resume.is_none())));
+}

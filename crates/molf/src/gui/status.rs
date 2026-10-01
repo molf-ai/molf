@@ -80,6 +80,7 @@ mod tests {
             agent: Some(AgentInfo { name: "claude".into(), state, what: None, seen, ask, since }),
             history_lost: false,
             pinned: false,
+            resume: None,
         }
     }
 

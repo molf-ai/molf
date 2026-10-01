@@ -453,3 +453,8 @@ fn open_slave(master: &File) -> io::Result<File> {
     }
     Ok(unsafe { File::from_raw_fd(slave) })
 }
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn open_slave(_: &File) -> io::Result<File> {
+    Err(io::ErrorKind::Unsupported.into())
+}

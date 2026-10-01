@@ -75,6 +75,7 @@ pub enum Signal {
     Idle,
     /// The agent is exiting. Not the shell's exit: the pty lives on (DM15).
     Ended,
+    Conversation { id: String },
 }
 
 /// What the agent sent: never log it.

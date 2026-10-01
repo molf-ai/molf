@@ -431,6 +431,11 @@ final class Model {
         windows[id]?.value
     }
 
+    func resume(_ session: UInt64, _ command: String) {
+        core.text(host: local, session: session, text: command)
+        core.key(host: local, session: session, key: "enter", mods: 0, text: nil)
+    }
+
     func busyAgents(in id: UUID) -> Int {
         countBusyAgents(tabs[id]?.tree.sessions ?? [], rows: row)
     }

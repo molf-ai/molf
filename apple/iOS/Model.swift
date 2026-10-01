@@ -249,6 +249,11 @@ final class Model {
         activities?.show(activityState(hosts: hosts, sessions: sessions), alert: alert)
     }
 
+    func resume(_ ref: SessionRef, _ command: String) {
+        core.text(host: ref.host, session: ref.session, text: command)
+        core.key(host: ref.host, session: ref.session, key: "enter", mods: 0, text: nil)
+    }
+
     func answer(_ ref: SessionRef) async {
         let away = inFront != true
         if away {

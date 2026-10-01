@@ -346,6 +346,7 @@ impl Hub {
                         cols: 80,
                         rows: 24,
                         history_lost: holding.is_none(),
+                        resume: saved.as_ref().and_then(|saved| saved.resume.clone()).filter(|_| holding.is_none()),
                         colors: document.theme.colors,
                         palette: document.theme.palette,
                         accents: document.theme.accents,
@@ -847,6 +848,7 @@ impl Hub {
                 return;
             }
             let changed = meta.agent.apply(&event, config.names_from_prompt, now_secs());
+            let resumed = matches!(event.signal, molf_agents::Signal::Started) && meta.resume.take().is_some();
             let mut renamed = changed.name.is_some() && changed.name != meta.agent_name;
             if renamed {
                 meta.agent_name = changed.name.clone();
@@ -856,9 +858,12 @@ impl Hub {
             // delivered — is looked at again now that there is a run it can
             // belong to.
             renamed |= name_from_agent(&mut meta, config.names_from_agent);
-            (changed.shown || renamed, changed.watch)
+            (changed.shown || renamed || resumed, changed.watch, changed.conversation || resumed)
         };
-        let (shown, watch) = changed;
+        let (shown, watch, conversation) = changed;
+        if conversation {
+            self.persist.save(self.registry.lock().unwrap());
+        }
         if let Some(pid) = watch {
             self.watch_agent(&entry, &event, pid);
         }

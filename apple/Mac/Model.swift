@@ -107,7 +107,9 @@ final class Model {
     var renaming: UInt64?
     var stopping: UInt64?
     var closing: Closing?
+    var leaving: UUID?
     var asking: UUID?
+    @ObservationIgnored private var guards: [ObjectIdentifier: CloseGuard] = [:]
     var current: UUID?
     var finding: UInt64?
     var palette: PaletteMode?
@@ -423,16 +425,41 @@ final class Model {
         windows[id]?.value
     }
 
+    func busyAgents(in id: UUID) -> Int {
+        countBusyAgents(tabs[id]?.tree.sessions ?? [], rows: row)
+    }
+
+    func leave(_ id: UUID) {
+        leaving = nil
+        windows[id]?.value?.close()
+    }
+
+    private func guardClosing(_ window: NSWindow) {
+        guard !(window.delegate is CloseGuard) else { return }
+        let closeGuard = CloseGuard(inner: window.delegate) { [weak self] window in
+            guard let self, let id = self.windows.first(where: { $0.value.value === window })?.key, self.busyAgents(in: id) > 0 else { return true }
+            self.leaving = id
+            self.asking = id
+            return false
+        }
+        guards[ObjectIdentifier(window)] = closeGuard
+        window.delegate = closeGuard
+    }
+
     func watch(_ window: NSWindow) {
+        guardClosing(window)
         NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated {
-                guard let self, let id = self.windows.first(where: { $0.value.value === window })?.key else { return }
+                guard let self, let window, let id = self.windows.first(where: { $0.value.value === window })?.key else { return }
+                self.guardClosing(window)
                 self.current = id
             }
         }
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.quitting, let id = self.windows.first(where: { $0.value.value === window })?.key else { return }
+                guard let self, let window else { return }
+                self.guards[ObjectIdentifier(window)] = nil
+                guard !self.quitting, let id = self.windows.first(where: { $0.value.value === window })?.key else { return }
                 self.windows[id] = nil
                 self.claimed.remove(id)
                 DispatchQueue.main.async { self.numberTabs() }

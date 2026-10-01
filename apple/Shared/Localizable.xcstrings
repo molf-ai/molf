@@ -89,6 +89,29 @@
         }
       }
     },
+    "agentsKeepRunning" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%(count)lld agent is still working — it keeps running in molf."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%(count)lld agents are still working — they keep running in molf."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "alsoWorking" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -199,6 +222,17 @@
         }
       }
     },
+    "close" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close"
+          }
+        }
+      }
+    },
     "closeMessage" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -239,6 +273,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Close Window"
+          }
+        }
+      }
+    },
+    "closeWindowTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close window?"
           }
         }
       }
@@ -1716,6 +1761,51 @@
         }
       }
     },
+    "quit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit"
+          }
+        }
+      }
+    },
+    "quitAndStopSessions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit and Stop Sessions"
+          }
+        }
+      }
+    },
+    "quitMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%(count)lld session keeps running in the background."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%(count)lld sessions keep running in the background."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "quitMolf" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1723,6 +1813,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quit molf"
+          }
+        }
+      }
+    },
+    "quitTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit molf?"
           }
         }
       }

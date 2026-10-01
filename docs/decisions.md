@@ -4065,3 +4065,46 @@ the_whole_theme_reaches_the_screen_and_the_next_session_starts_in_it`,
 `SettingsView.swift`, `TerminalView.swift` обеих платформ, iOS `Model`,
 `TerminalScreen`, каталог строк; `spec/terminal.md` T11, `spec/settings.md`
 C12, `spec/mobile.md` «Цвета»; D160 — телефон теперь в теме окна.
+
+## D183 — Mac: вопрос при закрытии окна с работающим агентом и при выходе
+
+2026-10-01 · Статус: принято по поручению владельца
+
+**Решение.** Окно или вкладка, где у какой-нибудь сессии агент работает
+или ждёт ответа, не закрывается сразу: «Close window? N agents are still
+working — they keep running in molf.», Close / Cancel. Закрытие, как и
+прежде, ничего не останавливает (DM5). Перехват — `windowShouldClose` у
+`CloseGuard`, которым окно оборачивает делегат SwiftUI: всё остальное
+делегат пересылает (`forwardingTarget`). Красная кнопка, `⌘⇧W`, крестик
+вкладки и `⌘W` без фокуса в панели идут через него. Вопрос `⌘W`
+незакреплённой панели (D115, D171) — прежний. Выход при живых сессиях
+(`applicationShouldTerminate`): «Quit molf? N sessions keep running in the
+background.», Quit — по умолчанию, Quit and Stop Sessions — `Shutdown`
+демону с ожиданием ответа и выход, Cancel.
+
+**Почему.** Владелец: «add Confirmation when closing active tabs and
+confirm on quit»; из вариантов выбрал «спрашивать, когда агенты работают,
+и ничего не убивать» и выход с тремя кнопками. Окно с агентом — то, что
+человек не должен потерять из виду; выход говорит правду: сессии живут.
+
+**Альтернативы.** Закрытие вкладки останавливает сессии, как в Ghostty, и
+вопрос охраняет настоящую потерю — меняет модель DM5, владелец не выбрал.
+Спрашивать при любой программе на переднем плане — нужен новый запрос
+демону; «агент работает» уже есть в строке сессии. Подкласс `NSWindow` —
+окна создаёт SwiftUI.
+
+**На чём держится.** SwiftUI не меняет делегат окна после первого показа:
+снимок `tabs` стенда показывает `CloseGuard` у всех вкладок после
+открытия, смены вкладки и закрытия. Выход с живыми сессиями ждёт ответа
+диалога, проверено на стенде (`osascript … to quit` не завершает процесс).
+Стенд выходит мимо вопроса (`AppDelegate.bypass`). Проверено: MacTests
+`LeavingTests`, стенд с поддельным агентом (`crates/live/fixtures/fake-bin`,
+через `command claude`, чтобы не сработала функция `claude` из zsh
+владельца).
+
+**Что тянет за собой.** `apple/Mac/Leaving.swift` (`CloseGuard`,
+`AppDelegate`, `countBusyAgents`, `shouldAskQuit`), `Model.swift`
+(`leaving`, `busyAgents`, `guardClosing`), `WindowView.swift` (вопрос),
+`MolfApp.swift` (`NSApplicationDelegateAdaptor`), `Rig.swift` (`close`,
+делегат в `tabs`, выход мимо вопроса), `molf-mobile` (`shutdown_and_wait`),
+каталог строк, `spec/windowing.md` W9.

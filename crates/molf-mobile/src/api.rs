@@ -534,6 +534,11 @@ impl Core {
         self.with_link(&host, |link| link.send(Call::Shutdown));
     }
 
+    pub fn shutdown_and_wait(&self, host: String) -> bool {
+        let Some(client) = self.with_link_value(&host, HostLink::client).flatten() else { return false };
+        matches!(client.call_blocking(Call::Shutdown, crate::host::CONNECT_TIMEOUT), CallResult::Ok)
+    }
+
     /// The person looked at this session (P36).
     pub fn mark_seen(&self, host: String, session: u64) {
         self.with_link(&host, |link| link.send(Call::MarkSeen { session: SessionId(session) }));

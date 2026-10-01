@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct MolfApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = Model.live()
 
     init() {
@@ -13,6 +14,7 @@ struct MolfApp: App {
     var body: some Scene {
         WindowGroup(for: UUID.self) { $id in
             WindowView(model: model, id: $id)
+                .onAppear { delegate.model = model }
         }
         .restorationBehavior(.disabled)
         .defaultLaunchBehavior(.presented)

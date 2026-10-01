@@ -81,7 +81,7 @@ final class Rig {
             }
         case "tabs":
             let text = NSApp.windows.filter { $0.canBecomeKey }.map { window in
-                "\(window.windowNumber) visible \(window.isVisible) key \(window.isKeyWindow) mode \(window.tabbingMode.rawValue) group \(window.tabGroup?.windows.map(\.windowNumber) ?? []) selected \(window.tabGroup?.selectedWindow === window) number \((window.tab.accessoryView as? NSHostingView<TabBadge>)?.rootView.number.map(String.init) ?? "-") title \(window.title)"
+                "\(window.windowNumber) visible \(window.isVisible) key \(window.isKeyWindow) mode \(window.tabbingMode.rawValue) group \(window.tabGroup?.windows.map(\.windowNumber) ?? []) selected \(window.tabGroup?.selectedWindow === window) number \((window.tab.accessoryView as? NSHostingView<TabBadge>)?.rootView.number.map(String.init) ?? "-") delegate \(window.delegate.map { String(describing: type(of: $0)) } ?? "nil") title \(window.title)"
             }.joined(separator: "\n")
             try? text.write(to: dir.appending(path: "tabs.txt"), atomically: true, encoding: .utf8)
         case "drag":
@@ -95,9 +95,12 @@ final class Rig {
                 )
             }
             [event(.leftMouseDown, points[0]), event(.leftMouseDragged, points[1]), event(.leftMouseUp, points[1])].compactMap { $0 }.forEach(window.sendEvent)
+        case "close": window?.performClose(nil)
         case "sidebar": NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: nil)
         case "front": NSApp.activate()
-        case "quit": NSApp.terminate(nil)
+        case "quit":
+            AppDelegate.bypass = true
+            NSApp.terminate(nil)
         case "query": model.query = argument
         case "pair": model.pairing = true
         case "settings": model.settingsOpener?()

@@ -465,6 +465,12 @@ struct Questions: ViewModifier {
             } message: { closing in
                 Text(.closeMessage(program: closing.program))
             }
+            .alert(Text(.closeWindowTitle), isPresented: shownLeaving, presenting: model.leaving) { id in
+                Button(.close) { model.leave(id) }.keyboardShortcut(.defaultAction)
+                Button(role: .cancel) {}
+            } message: { id in
+                Text(.agentsKeepRunning(count: model.busyAgents(in: id)))
+            }
             .onChange(of: model.renaming) { _, session in
                 draft = session.flatMap(model.row)?.name ?? ""
             }
@@ -476,6 +482,10 @@ struct Questions: ViewModifier {
 
     private func shown(_ key: ReferenceWritableKeyPath<Model, UInt64?>) -> Binding<Bool> {
         Binding(get: { model.asking == tab && model[keyPath: key] != nil }, set: { if !$0 { model[keyPath: key] = nil } })
+    }
+
+    private var shownLeaving: Binding<Bool> {
+        Binding(get: { model.asking == tab && model.leaving != nil }, set: { if !$0 { model.leaving = nil } })
     }
 
     private var shownClosing: Binding<Bool> {

@@ -21,9 +21,11 @@ use std::ptr::NonNull;
 
 mod grid;
 mod input;
+mod snapshot;
 
 pub use grid::{Direction, Pos, SearchAnchor, SearchMatch};
 pub use input::{KeyAction, KeyEvent, MouseAction, MouseButton, MouseEvent, OptionAsAlt, mods};
+pub use snapshot::SnapshotError;
 
 pub(crate) type Terminal = *mut c_void;
 pub(crate) type Result_ = c_int;
@@ -224,7 +226,15 @@ impl Term {
         let mut raw: Terminal = std::ptr::null_mut();
         let rc = unsafe { ghostty_terminal_new(std::ptr::null(), &mut raw, cols, rows) };
         assert_eq!(rc, SUCCESS, "ghostty_terminal_new");
+        let limit = snapshot::CONTINUATION_LIMIT;
+        let rc = unsafe {
+            ghostty_terminal_set(raw, snapshot::OPT_CONTINUATION_MAX_BYTES, &limit as *const usize as *const c_void)
+        };
+        assert_eq!(rc, SUCCESS, "track continuation");
+        Self::from_raw(raw, scrollback_lines)
+    }
 
+    fn from_raw(raw: Terminal, scrollback_lines: usize) -> Self {
         // Both limits are live by default; the byte limit would cut history
         // long before the line limit we are comparing against, so it is lifted
         // and only the line limit stays.

@@ -1033,3 +1033,105 @@ fn measure_rows_at() {
     }
     eprintln!("rows_at 100×120: {per:?}; a full 50-row frame: {:?}", start.elapsed() / runs);
 }
+
+mod snapshot {
+    use super::*;
+
+    fn round_trip(term: &Term) -> Term {
+        Term::restore(&term.snapshot().expect("encode"), 1000).expect("decode")
+    }
+
+    #[test]
+    fn the_screen_and_its_history_come_back_whole() {
+        let mut term = term();
+        for line in 0..3000 {
+            term.feed(format!("line {line}\r\n").as_bytes());
+        }
+        term.feed(b"\x1b[31mred\x1b[0m tail");
+        let back = round_trip(&term);
+        assert_eq!(text_of(&frame_of(&back)), text_of(&frame_of(&term)));
+        assert_eq!(back.scrollbar(), term.scrollbar());
+        assert_eq!(frame_of(&back).rows, frame_of(&term).rows);
+    }
+
+    #[test]
+    fn the_alternate_screen_comes_back_and_the_primary_waits_behind_it() {
+        let mut term = term();
+        term.feed(b"shell prompt $ vim\r\n");
+        term.feed(b"\x1b[?1049h\x1b[2J\x1b[Hvim buffer");
+        let mut back = round_trip(&term);
+        assert_eq!(text_of(&frame_of(&back))[0], "vim buffer");
+        back.feed(b"\x1b[?1049l");
+        assert_eq!(text_of(&frame_of(&back))[0], "shell prompt $ vim");
+    }
+
+    #[test]
+    fn an_escape_cut_in_half_finishes_after_the_restore() {
+        let mut whole = term();
+        whole.feed(b"\x1b[31mred");
+        let mut cut = term();
+        cut.feed(b"\x1b[3");
+        let mut back = round_trip(&cut);
+        back.feed(b"1mred");
+        assert_eq!(frame_of(&back).rows, frame_of(&whole).rows);
+    }
+
+    #[test]
+    fn modes_a_program_set_survive() {
+        let mut term = term();
+        term.feed(b"\x1b[?1000h\x1b[?1006h\x1b[?2004h");
+        let back = round_trip(&term);
+        assert!(back.mouse_reporting());
+        assert!(back.mode(2004));
+    }
+
+    #[test]
+    fn a_snapshot_survives_another_snapshot() {
+        let mut term = term();
+        term.feed(b"one\r\n");
+        let mut back = round_trip(&term);
+        back.feed(b"two\r\n\x1b[3");
+        let mut again = round_trip(&back);
+        again.feed(b"2mgreen");
+        term.feed(b"two\r\n\x1b[32mgreen");
+        assert_eq!(frame_of(&again).rows, frame_of(&term).rows);
+    }
+
+    #[test]
+    fn compressed_history_comes_back_whole() {
+        let mut term = Term::new(80, 24, 5000);
+        for line in 0..4000 {
+            term.feed(format!("compressed line {line}\r\n").as_bytes());
+        }
+        while term.compress_step() == Compression::Pending {}
+        let mut back = Term::restore(&term.snapshot().unwrap(), 5000).unwrap();
+        back.scroll(Scroll::Top);
+        term.scroll(Scroll::Top);
+        assert_eq!(text_of(&frame_of(&back)), text_of(&frame_of(&term)));
+        assert_eq!(text_of(&frame_of(&back))[0], "compressed line 0");
+    }
+
+    #[test]
+    fn garbage_is_refused_not_a_crash() {
+        assert!(Term::restore(b"not a snapshot", 1000).is_err());
+        let mut bytes = term().snapshot().unwrap();
+        bytes.truncate(bytes.len() / 2);
+        assert!(Term::restore(&bytes, 1000).is_err());
+    }
+
+    #[test]
+    #[ignore = "measurement"]
+    fn measure_ten_thousand_lines() {
+        let mut term = Term::new(200, 50, 10_000);
+        for line in 0..10_000 {
+            term.feed(format!("\x1b[3{}mline {line} with some text to make it look like a build log\x1b[0m\r\n", line % 8).as_bytes());
+        }
+        let start = std::time::Instant::now();
+        let bytes = term.snapshot().unwrap();
+        let encoded = start.elapsed();
+        let start = std::time::Instant::now();
+        let back = Term::restore(&bytes, 10_000).unwrap();
+        eprintln!("10k lines: {} KiB, encode {encoded:?}, decode {:?}", bytes.len() / 1024, start.elapsed());
+        assert_eq!(back.scrollbar(), term.scrollbar());
+    }
+}

@@ -288,33 +288,52 @@ impl Hub {
         self.registry.lock().unwrap().listed().cloned().collect()
     }
 
-    /// Brings back what the last daemon knew, one rule for a crash and for an
-    /// explicit stop (DM13): every saved session, with its id, folder and
-    /// names, gets a clean shell in that folder — without the output and
-    /// without the agent that were there (D62). A folder that is gone gets no
+    /// Brings back what the last daemon knew (D184): a session whose holder
+    /// still answers goes on with its program and its screen; every other
+    /// saved session gets a clean shell in its folder, without the output and
+    /// the agent that were there (DM13, D62). A folder that is gone gets no
     /// shell anywhere else: the session waits as `MissingCwd`.
     fn restore(self: &Arc<Self>, document: DaemonState) {
-        let mut respawn = Vec::new();
+        let mut held: std::collections::BTreeMap<u64, crate::launch::Holding> = std::collections::BTreeMap::new();
+        for holding in self.launcher.holdings() {
+            match held.get(&holding.id) {
+                Some(kept) if kept.incarnation > holding.incarnation => end_holder(&holding.socket),
+                Some(kept) => {
+                    end_holder(&kept.socket);
+                    held.insert(holding.id, holding);
+                }
+                None => {
+                    held.insert(holding.id, holding);
+                }
+            }
+        }
+        let mut restored = Vec::new();
         {
             let mut registry = self.registry.lock().unwrap();
             registry.theme = document.theme;
-            for saved in document.sessions {
-                let id = SessionId(saved.id);
+            let saved = document.sessions.into_iter().map(|saved| (saved.id, Some(saved)));
+            let orphans: Vec<(u64, Option<crate::state::SessionState>)> =
+                held.keys().copied().map(|id| (id, None)).collect();
+            for (id, saved) in saved.chain(orphans) {
+                let id = SessionId(id);
                 if id.0 == 0 || registry.contains(id) {
                     continue;
                 }
+                let holding = held.remove(&id.0);
+                if saved.is_none() && holding.is_none() {
+                    continue;
+                }
+                let cwd = saved.as_ref().map(|saved| PathBuf::from(saved.cwd.clone())).unwrap_or_else(|| PathBuf::from("/"));
                 let entry = Entry::new(
                     id,
                     Meta {
-                        user_name: saved.user_name,
-                        agent_name: saved.agent_name,
-                        pinned: saved.pinned,
-                        cwd: crate::cwd::CwdTrack::new(saved.cwd.into()),
+                        user_name: saved.as_ref().and_then(|saved| saved.user_name.clone()),
+                        agent_name: saved.as_ref().and_then(|saved| saved.agent_name.clone()),
+                        pinned: saved.as_ref().is_some_and(|saved| saved.pinned),
+                        cwd: crate::cwd::CwdTrack::new(cwd),
                         cols: 80,
                         rows: 24,
-                        // Said, not hidden: whatever was on this screen
-                        // before is gone with the daemon that held it.
-                        history_lost: true,
+                        history_lost: holding.is_none(),
                         colors: document.theme.colors,
                         palette: document.theme.palette,
                         accents: document.theme.accents,
@@ -323,16 +342,70 @@ impl Hub {
                 );
                 registry.register(entry.clone());
                 registry.list(id);
-                respawn.push(entry);
+                restored.push((entry, holding));
             }
         }
-        for entry in respawn {
+        for (entry, holding) in restored {
+            if let Some(holding) = holding
+                && self.adopt_process(&entry, &holding).is_ok()
+            {
+                continue;
+            }
+            entry.meta.lock().unwrap().history_lost = true;
             let cwd = entry.meta.lock().unwrap().cwd.cwd().to_path_buf();
             if let Err(error) = self.start_process(&entry, cwd, None, Vec::new()) {
                 tracing::error!(session = entry.id.0, "not restored: {error}");
             }
         }
         self.persist.save(self.registry.lock().unwrap());
+    }
+
+    fn adopt_process(self: &Arc<Self>, entry: &Arc<Entry>, holding: &crate::launch::Holding) -> std::io::Result<()> {
+        let config = self.config();
+        let (cwd, cols, rows, colors, palette) = {
+            let mut meta = entry.meta.lock().unwrap();
+            entry.adopt_incarnation(&mut meta, holding.incarnation);
+            meta.lifecycle = Lifecycle::Running;
+            (meta.cwd.cwd().to_path_buf(), meta.cols, meta.rows, meta.colors, meta.palette)
+        };
+        let palette = palette.map(|colors| colors.map(crate::convert::to_rgb));
+        let launch = self.launcher.launch(&config, entry.id, holding.incarnation, cwd, None, Vec::new(), cols, rows, colors, palette);
+        let listener = self.listener_for(entry, holding.incarnation);
+        match Session::adopt(molf_session::SessionId(entry.id.0), &holding.socket, &launch, listener) {
+            Ok(session) => {
+                {
+                    let mut meta = entry.meta.lock().unwrap();
+                    let size = session.size();
+                    (meta.cols, meta.rows) = (size.cols, size.rows);
+                    meta.history_lost = session.history_lost();
+                    meta.cwd.restart(session.cwd());
+                }
+                tracing::info!(session = entry.id.0, incarnation = holding.incarnation, "adopted from its holder");
+                entry.set_live(Arc::new(session), holding.incarnation);
+                self.request_pump();
+                self.arm_proc_poll();
+                Ok(())
+            }
+            Err(error) => {
+                tracing::warn!(session = entry.id.0, "its holder does not answer: {error}");
+                let _ = std::fs::remove_file(&holding.socket);
+                Err(error)
+            }
+        }
+    }
+
+    fn listener_for(self: &Arc<Self>, entry: &Arc<Entry>, incarnation: u32) -> molf_session::Listener {
+        let (hub, weak_entry) = (Arc::downgrade(self), Arc::downgrade(entry));
+        // Holds neither the hub nor the entry: a session that is gone must
+        // not be kept by the reader of its dying pty.
+        Arc::new(move |_, event| {
+            let (Some(hub), Some(entry)) = (hub.upgrade(), weak_entry.upgrade()) else { return };
+            // A reader thread of the process that was here before a restart
+            // may still be finishing; nothing it says concerns the new one.
+            if entry.incarnation() == incarnation {
+                hub.on_session_event(&entry, incarnation, event);
+            }
+        })
     }
 
     pub fn spawn(self: &Arc<Self>, request: Spawn) -> Result<SessionInfo, CallError> {
@@ -413,17 +486,7 @@ impl Hub {
         let palette = palette.map(|colors| colors.map(crate::convert::to_rgb));
         let launch =
             self.launcher.launch(&config, entry.id, incarnation, cwd, program, args, cols, rows, colors, palette);
-        let (hub, weak_entry) = (Arc::downgrade(self), Arc::downgrade(entry));
-        // Holds neither the hub nor the entry: a session that is gone must
-        // not be kept by the reader of its dying pty.
-        let listener: molf_session::Listener = Arc::new(move |_, event| {
-            let (Some(hub), Some(entry)) = (hub.upgrade(), weak_entry.upgrade()) else { return };
-            // A reader thread of the process that was here before a restart
-            // may still be finishing; nothing it says concerns the new one.
-            if entry.incarnation() == incarnation {
-                hub.on_session_event(&entry, incarnation, event);
-            }
-        });
+        let listener = self.listener_for(entry, incarnation);
         match Session::spawn(molf_session::SessionId(entry.id.0), launch, listener) {
             Ok(session) => {
                 entry.set_live(Arc::new(session), incarnation);
@@ -937,6 +1000,13 @@ impl Hub {
         });
     }
 
+    pub(crate) fn each_live(&self, act: impl Fn(&Session)) {
+        let entries: Vec<Arc<Entry>> = self.registry.lock().unwrap().all().cloned().collect();
+        for session in entries.iter().filter_map(|entry| entry.live()) {
+            act(&session);
+        }
+    }
+
     /// Asks the owner of the daemon to end it (see `Daemon::close`).
     fn leave(&self) {
         let _ = self.leaving.send(());
@@ -1038,6 +1108,18 @@ fn name_from_agent(meta: &mut Meta, enabled: bool) -> bool {
     }
     meta.agent_name = Some(name);
     true
+}
+
+fn end_holder(socket: &std::path::Path) {
+    match molf_hold::client::connect(socket) {
+        Ok(held) => {
+            let _ = held.control.hang_up();
+            let _ = held.control.release();
+        }
+        Err(_) => {
+            let _ = std::fs::remove_file(socket);
+        }
+    }
 }
 
 #[cfg(test)]

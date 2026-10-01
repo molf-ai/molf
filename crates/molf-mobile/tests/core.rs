@@ -53,6 +53,7 @@ fn start(port: u16) -> Daemon {
 fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     daemon_json(&dirs.config, port);
+    molf_daemon::use_holder(env!("CARGO_BIN_EXE_molf-mobile-hold"));
     let hub = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
     assert!(until(|| !hub.remote_addrs().is_empty()), "no listener");
     Daemon { hub, dirs, _temp: temp }

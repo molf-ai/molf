@@ -18,7 +18,13 @@ struct Probe {
     seen: Vec<Event>,
 }
 
+fn hold_here() {
+    let exe = std::env::current_exe().unwrap();
+    use_holder(exe.parent().and_then(Path::parent).unwrap().join("molf-session-hold"));
+}
+
 fn launch(script: &str) -> Launch {
+    hold_here();
     // Canonical, because on Darwin the temp dir is a symlink and the kernel
     // reports the target.
     let mut launch = Launch::shell(std::env::temp_dir().canonicalize().expect("a temp dir"));

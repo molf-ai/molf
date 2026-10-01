@@ -1,0 +1,70 @@
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use common::*;
+use molf_platform::Dirs;
+use molf_proto::*;
+
+fn daemons(runtime: &Path) -> Vec<i32> {
+    let listing = Command::new("ps").args(["-axo", "pid=,command="]).output().expect("ps");
+    String::from_utf8_lossy(&listing.stdout)
+        .lines()
+        .filter(|line| line.contains("--daemon") && line.contains(runtime.to_str().unwrap()))
+        .filter_map(|line| line.split_whitespace().next()?.parse().ok())
+        .collect()
+}
+
+fn start_daemon(bin: &Path, dirs: &Dirs) -> Peer {
+    Command::new(bin).arg("--daemon").args(dirs.as_args()).status().expect("molf --daemon");
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Ok(connected) = molf_client::connect(&dirs.socket(), Encoding::MessagePack, "survive") {
+            return peer(connected);
+        }
+        assert!(Instant::now() < deadline, "the daemon never answered");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+#[ignore = "runs the built binary: MOLF_BIN=target/debug/molf"]
+fn a_daemon_killed_with_sigkill_loses_no_program_and_no_screen() {
+    let bin = PathBuf::from(std::env::var("MOLF_BIN").expect("MOLF_BIN names a built molf"));
+    let temp = tempfile::Builder::new().prefix("molf-s").tempdir_in("/tmp").expect("temp dir");
+    let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+
+    let peer = start_daemon(&bin, &dirs);
+    peer.ok(Call::RegisterGui);
+    let session = peer.spawn_program(Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let mut replica = peer.attach(session.id);
+    peer.type_line(&session, "echo mark-$((40+2)); vi_mode=off");
+    assert!(peer.wait_for_text(session.id, &mut replica, "mark-42"));
+    let [daemon] = daemons(&dirs.runtime)[..] else { panic!("one daemon") };
+    drop(peer);
+
+    unsafe { libc::kill(daemon, libc::SIGKILL) };
+    let deadline = Instant::now() + WAIT;
+    while daemons(&dirs.runtime).contains(&daemon) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let peer = start_daemon(&bin, &dirs);
+    peer.ok(Call::RegisterGui);
+    let CallResult::Sessions { sessions } = peer.call(Call::ListSessions) else { panic!() };
+    let found = sessions.iter().find(|s| s.id == session.id).expect("the session came back");
+    assert_eq!(found.incarnation, session.incarnation, "the same program, not a new one");
+    assert!(!found.history_lost);
+    let mut replica = peer.attach(session.id);
+    assert!(peer.wait_for_text(session.id, &mut replica, "mark-42"), "the screen came back");
+    peer.type_line(found, "echo after-$((6*7))");
+    assert!(peer.wait_for_text(session.id, &mut replica, "after-42"), "the shell still answers");
+
+    peer.ok(Call::Shutdown);
+    let deadline = Instant::now() + WAIT;
+    while !daemons(&dirs.runtime).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

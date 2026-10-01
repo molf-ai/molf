@@ -6,7 +6,13 @@ publish.workspace = true
 
 [dependencies]
 ghostty-vt.workspace = true
+molf-hold.workspace = true
 libc.workspace = true
 # `wake`: the reader hears of the program's exit while it waits on the pty.
 molf-platform.workspace = true
 tracing.workspace = true
+
+[[bin]]
+name = "molf-session-hold"
+path = "src/bin/hold.rs"
+

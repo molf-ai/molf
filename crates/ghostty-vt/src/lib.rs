@@ -332,13 +332,21 @@ impl Term {
     }
 
     /// Columns and rows, as the engine has them.
-    pub(crate) fn size(&self) -> (u16, u16) {
+    pub fn size(&self) -> (u16, u16) {
         let (mut cols, mut rows) = (0u16, 0u16);
         unsafe {
             ghostty_terminal_get(self.raw, DATA_COLS, &mut cols as *mut u16 as *mut c_void);
             ghostty_terminal_get(self.raw, DATA_ROWS, &mut rows as *mut u16 as *mut c_void);
         }
         (cols, rows)
+    }
+
+    pub fn title(&self) -> String {
+        read_string(self.raw, DATA_TITLE)
+    }
+
+    pub fn pwd(&self) -> Vec<u8> {
+        unsafe { borrow_string(self.raw, DATA_PWD) }.to_vec()
     }
 
     /// True when semantic prompt marks (OSC 133) say the cursor sits at a

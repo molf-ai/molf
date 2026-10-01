@@ -23,7 +23,7 @@ fn temp() -> tempfile::TempDir {
 fn listen(mut reader: client::Reader) -> mpsc::Receiver<Message> {
     let (send, receive) = mpsc::channel();
     std::thread::spawn(move || {
-        while let Ok(Some(message)) = reader.next() {
+        while let Ok(client::Next::Message(message)) = reader.next(None) {
             if send.send(message).is_err() {
                 return;
             }

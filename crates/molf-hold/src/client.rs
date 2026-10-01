@@ -6,6 +6,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use crate::wire::{self, Hello};
 
@@ -24,19 +25,40 @@ pub enum Message {
     Exit(i32),
 }
 
-pub struct Reader(UnixStream);
+pub enum Next {
+    Message(Message),
+    Idle,
+    Closed,
+}
+
+pub struct Reader {
+    stream: UnixStream,
+    buffer: Vec<u8>,
+}
 
 impl Reader {
-    pub fn next(&mut self) -> io::Result<Option<Message>> {
+    pub fn next(&mut self, idle: Option<Duration>) -> io::Result<Next> {
         loop {
-            match wire::read_frame(&mut self.0)? {
-                None => return Ok(None),
-                Some((wire::OUT, bytes)) => return Ok(Some(Message::Out(bytes))),
-                Some((wire::EXIT, status)) => {
-                    let status = status.first_chunk::<4>().map(|bytes| i32::from_le_bytes(*bytes)).unwrap_or(0);
-                    return Ok(Some(Message::Exit(status)));
+            if let Some((tag, payload, used)) = wire::parse(&self.buffer) {
+                let message = match tag {
+                    wire::OUT => Some(Message::Out(payload.to_vec())),
+                    wire::EXIT => Some(Message::Exit(payload.first_chunk::<4>().map(|bytes| i32::from_le_bytes(*bytes)).unwrap_or(0))),
+                    _ => None,
+                };
+                self.buffer.drain(..used);
+                match message {
+                    Some(message) => return Ok(Next::Message(message)),
+                    None => continue,
                 }
-                Some(_) => {}
+            }
+            self.stream.set_read_timeout(idle)?;
+            let mut chunk = [0u8; 64 * 1024];
+            match self.stream.read(&mut chunk) {
+                Ok(0) => return Ok(Next::Closed),
+                Ok(count) => self.buffer.extend_from_slice(&chunk[..count]),
+                Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return Ok(Next::Idle),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
             }
         }
     }
@@ -47,6 +69,17 @@ pub struct Control(Mutex<UnixStream>);
 impl Control {
     pub fn checkpoint(&self, offset: u64, blob: &[u8]) -> io::Result<()> {
         self.send(&wire::checkpoint(offset, blob))
+    }
+
+    pub fn checkpoint_with(&self, take: impl FnOnce() -> Option<(u64, Vec<u8>)>) -> io::Result<Option<u64>> {
+        let mut stream = self.0.lock().unwrap();
+        let Some((offset, blob)) = take() else { return Ok(None) };
+        stream.write_all(&wire::checkpoint(offset, &blob))?;
+        Ok(Some(offset))
+    }
+
+    pub fn abandon(&self) {
+        let _ = self.0.lock().unwrap().shutdown(std::net::Shutdown::Both);
     }
 
     pub fn hang_up(&self) -> io::Result<()> {
@@ -150,7 +183,7 @@ fn handshake(stream: UnixStream) -> io::Result<Held> {
     let mut reader = stream.try_clone()?;
     let snapshot = expect(&mut reader, wire::SNAPSHOT)?;
     let tail = expect(&mut reader, wire::OUT)?;
-    Ok(Held { hello, master, snapshot, tail, reader: Reader(reader), control: Control(Mutex::new(stream)) })
+    Ok(Held { hello, master, snapshot, tail, reader: Reader { stream: reader, buffer: Vec::new() }, control: Control(Mutex::new(stream)) })
 }
 
 fn expect(stream: &mut UnixStream, tag: u8) -> io::Result<Vec<u8>> {

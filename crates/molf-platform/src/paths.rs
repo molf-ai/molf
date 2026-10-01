@@ -142,6 +142,10 @@ impl Dirs {
         self.runtime.join("bin")
     }
 
+    pub fn holders_dir(&self) -> PathBuf {
+        self.runtime.join("h")
+    }
+
     /// Shell integration scripts.
     pub fn shell_dir(&self) -> PathBuf {
         self.runtime.join("shell")

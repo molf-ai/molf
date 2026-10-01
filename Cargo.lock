@@ -5149,6 +5149,7 @@ dependencies = [
  "libc",
  "molf-agents",
  "molf-client",
+ "molf-hold",
  "molf-iroh",
  "molf-platform",
  "molf-proto",
@@ -5222,6 +5223,7 @@ dependencies = [
  "molf-agents",
  "molf-client",
  "molf-daemon",
+ "molf-hold",
  "molf-iroh",
  "molf-platform",
  "molf-proto",
@@ -5267,6 +5269,7 @@ version = "0.1.0"
 dependencies = [
  "ghostty-vt",
  "libc",
+ "molf-hold",
  "molf-platform",
  "tracing",
 ]

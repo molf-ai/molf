@@ -33,6 +33,7 @@ pub fn start() -> Daemon {
 }
 
 pub fn start_in(temp: tempfile::TempDir) -> Daemon {
+    molf_session::use_holder(env!("CARGO_BIN_EXE_molf-daemon-hold"));
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     let hub = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
     Daemon { hub, dirs, _temp: temp }
@@ -40,6 +41,11 @@ pub fn start_in(temp: tempfile::TempDir) -> Daemon {
 
 impl Daemon {
     pub fn into_temp(self) -> tempfile::TempDir {
+        self._temp
+    }
+
+    pub fn crash(self) -> tempfile::TempDir {
+        self.hub.crash();
         self._temp
     }
 }

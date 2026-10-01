@@ -45,6 +45,7 @@ fn a_phone_pairs_and_connects_by_the_node_alone() {
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     std::fs::create_dir_all(&dirs.config).unwrap();
     std::fs::write(dirs.daemon_file(), r#"{ "remote": { "enabled": true, "listen": [] } }"#).unwrap();
+    molf_daemon::use_holder(env!("CARGO_BIN_EXE_molf-mobile-hold"));
     let daemon = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
     let (framed, hello) = molf_client::connect(&dirs.socket(), Encoding::MessagePack, "desk").unwrap();
     let desk = molf_client::Client::start(framed, hello, Box::new(|_| {})).unwrap();

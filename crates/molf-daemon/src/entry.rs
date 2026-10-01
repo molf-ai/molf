@@ -137,6 +137,10 @@ impl Entry {
         self.incarnation.load(Ordering::Acquire)
     }
 
+    pub fn adopt_incarnation(&self, _meta: &mut Meta, incarnation: u32) {
+        self.incarnation.store(incarnation, Ordering::Release);
+    }
+
     /// The next incarnation, counted with `meta` held (see `incarnation`).
     pub fn next_incarnation(&self, _meta: &mut Meta) -> u32 {
         self.incarnation.fetch_add(1, Ordering::AcqRel) + 1

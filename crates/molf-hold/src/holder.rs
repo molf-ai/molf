@@ -318,7 +318,7 @@ impl Holder {
     }
 
     fn checkpoint(&mut self, offset: u64, blob: &[u8]) {
-        if offset <= self.base || offset > self.end() {
+        if offset < self.base || offset > self.end() {
             return;
         }
         self.tail.drain(..(offset - self.base) as usize);

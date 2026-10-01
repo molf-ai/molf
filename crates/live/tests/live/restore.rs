@@ -1,8 +1,8 @@
 //! What survives what (DM13, ST, W12). A crashed window leaves the daemon
 //! and its processes untouched, and a new window puts back exactly the
-//! layout that was written. A crashed daemon loses the processes but not the
-//! sessions: same tabs, names, folders and order, new processes that say
-//! their history is gone. Quit-and-stop-all ends the daemon for good.
+//! layout that was written. A crashed daemon loses nothing: each session's
+//! holder kept its program and what it printed, and the next daemon adopts
+//! them (D184). Quit-and-stop-all ends the daemon and the programs for good.
 
 use std::time::Duration;
 
@@ -52,8 +52,8 @@ fn restore() {
     app.wait_terminal_line(&mark);
 
     // The daemon crashes with the window. A new window starts a new daemon,
-    // which brings the sessions back as clean shells in the same folders,
-    // under the same names and in the same order, and says what was lost.
+    // which adopts every session from its holder: the same processes, the
+    // same screens, under the same names and in the same order.
     let daemon = app.daemons();
     assert_eq!(daemon.len(), 1);
     let run = app.observer().run();
@@ -66,19 +66,14 @@ fn restore() {
         app.sessions().filter(|s| s.len() == before.len() && s.iter().all(|s| s.lifecycle.is_running()))
     });
     assert_ne!(app.daemons(), daemon, "a new daemon");
-    // Incarnations count within one run of the daemon and start over with
-    // the next; the run is what tells the old processes from the new (PR16).
     assert_ne!(app.observer().run(), run, "a new run");
-    let described = |sessions: &[SessionInfo]| {
-        sessions.iter().map(|s| (s.id, s.name.clone(), s.user_name.clone(), s.cwd.clone())).collect::<Vec<_>>()
-    };
-    assert_eq!(described(&after), described(&before), "same sessions, names, folders, order");
+    assert_eq!(identities(&after), identities(&before), "same sessions, same processes");
     for session in &after {
-        assert!(session.history_lost, "{} says its history is gone", session.name);
+        assert!(!session.history_lost, "{} kept its history", session.name);
     }
+    assert!(procs::alive(sleeper), "the sleep outlives the daemon");
+    app.wait_screen(marked, "the mark still on the screen", |s| s.contains(&mark));
     assert_eq!(app.layout_since(written), layout);
-    // And the window says so, where a person — or a screen reader — reads it.
-    app.wait_for(&live::named(live::role::LABEL, "Earlier output was lost when the daemon restarted."), SOON);
     let restored = app.x.geometry(app.main_window()).unwrap();
     assert_eq!(restored, geometry, "the window where it was");
 
@@ -90,6 +85,7 @@ fn restore() {
     let status = app.wait_window_exit(SOON);
     assert!(status.success(), "the window exits with {status:?}");
     wait_until("the daemon gone", SOON, || app.daemons().is_empty().then_some(()));
+    wait_until("the sleep ended with its session", SOON, || (!procs::alive(sleeper)).then_some(()));
     holds("no daemon comes back", Duration::from_secs(2), || {
         !app.observer().answers() && app.daemons().is_empty() && !app.dirs.socket().exists()
     });

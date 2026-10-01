@@ -322,6 +322,45 @@ fn after_shutdown_the_next_daemon_brings_the_sessions_back() {
 }
 
 #[test]
+fn after_a_crash_the_next_daemon_adopts_the_program_and_its_screen() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.ok(Call::RegisterGui);
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let mut replica = peer.attach(session.id);
+    peer.type_line(&session, "echo before-the-crash; echo pid=$$");
+    assert!(peer.wait_for_text(session.id, &mut replica, "pid="));
+    let before = replica.screen.rows.iter().map(|row| row.iter().map(|span| span.text.as_str()).collect::<String>()).collect::<Vec<_>>();
+    drop(peer);
+    let next = start_in(daemon.crash());
+    let peer = connect(&next);
+    peer.ok(Call::RegisterGui);
+    let CallResult::Sessions { sessions } = peer.call(Call::ListSessions) else { panic!() };
+    assert_eq!(sessions.len(), 1);
+    assert_eq!((sessions[0].id, sessions[0].incarnation), (session.id, session.incarnation));
+    assert!(!sessions[0].history_lost, "the screen came back with the program");
+    let mut replica = peer.attach(session.id);
+    assert!(peer.wait_for_text(session.id, &mut replica, "before-the-crash"));
+    let after = replica.screen.rows.iter().map(|row| row.iter().map(|span| span.text.as_str()).collect::<String>()).collect::<Vec<_>>();
+    assert_eq!(after, before);
+    peer.type_line(&sessions[0], "echo still-the-same-shell");
+    assert!(peer.wait_for_text(session.id, &mut replica, "still-the-same-shell"));
+}
+
+#[test]
+fn a_program_that_ended_while_no_daemon_ran_is_gone_from_the_next() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "sleep 0.5"]);
+    drop(peer);
+    let temp = daemon.crash();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let next = start_in(temp);
+    let peer = connect(&next);
+    assert!(until(|| matches!(peer.call(Call::ListSessions), CallResult::Sessions { sessions } if sessions.iter().all(|s| s.id != session.id))));
+}
+
+#[test]
 fn connection_queue_stats_are_available_in_both_encodings() {
     let daemon = start();
     for encoding in [Encoding::Json, Encoding::MessagePack] {

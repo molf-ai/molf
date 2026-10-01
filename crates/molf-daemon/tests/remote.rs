@@ -51,6 +51,7 @@ fn start_remote_with(json: &str, addresses: Box<dyn AddressSource>) -> Daemon {
     let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
     daemon_json(temp.path(), json);
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    molf_daemon::use_holder(env!("CARGO_BIN_EXE_molf-daemon-hold"));
     let hub = molf_daemon::run_in_process_with(dirs.clone(), addresses).expect("daemon");
     Daemon { hub, dirs, _temp: temp }
 }
@@ -491,6 +492,7 @@ fn an_unreadable_key_is_a_problem_and_never_a_new_key() {
     std::fs::write(remote_dir.join("cert.pem"), "garbage").unwrap();
     daemon_json(temp.path(), &loopback_json(""));
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    molf_daemon::use_holder(env!("CARGO_BIN_EXE_molf-daemon-hold"));
     let hub = molf_daemon::run_in_process_with(dirs.clone(), Box::new(FakeAddresses::default())).expect("daemon");
     let daemon = Daemon { hub, dirs, _temp: temp };
     let desk = connect(&daemon);

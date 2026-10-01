@@ -10,7 +10,7 @@
 //! integration: they name a process the daemon outlives (D163).
 
 use std::{
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -29,7 +29,14 @@ pub struct Launcher {
     shell_dir: PathBuf,
     shim_dir: PathBuf,
     hooks_socket: PathBuf,
+    holders_dir: PathBuf,
     installed: bool,
+}
+
+pub struct Holding {
+    pub id: u64,
+    pub incarnation: u32,
+    pub socket: PathBuf,
 }
 
 impl Launcher {
@@ -39,7 +46,23 @@ impl Launcher {
         let shell_dir = dirs.shell_dir();
         let installed =
             write_scripts(&shell_dir).map_err(|e| tracing::warn!("shell integration not installed: {e}")).is_ok();
-        Self { shell_dir, shim_dir: dirs.shim_dir(), hooks_socket: dirs.hooks_socket(), installed }
+        let holders_dir = dirs.holders_dir();
+        if let Err(error) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&holders_dir) {
+            tracing::warn!("no folder for holders: {error}");
+        }
+        Self { shell_dir, shim_dir: dirs.shim_dir(), hooks_socket: dirs.hooks_socket(), holders_dir, installed }
+    }
+
+    pub fn holdings(&self) -> Vec<Holding> {
+        let Ok(entries) = std::fs::read_dir(&self.holders_dir) else { return Vec::new() };
+        entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let (id, incarnation) = name.strip_suffix(".sock")?.split_once('-')?;
+                Some(Holding { id: id.parse().ok()?, incarnation: incarnation.parse().ok()?, socket: entry.path() })
+            })
+            .collect()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -67,6 +90,8 @@ impl Launcher {
         launch.option_as_alt = config.option_as_alt;
         launch.colors = colors.map(|(fg, bg)| (crate::convert::to_rgb(fg), crate::convert::to_rgb(bg)));
         launch.palette = palette;
+        launch.socket = self.holders_dir.join(format!("{}-{incarnation}.sock", session.0));
+        launch.incarnation = incarnation;
 
         // The environment is the daemon's own plus what identifies this
         // session to a hook (DM11). A client's PATH or env is never mixed in.

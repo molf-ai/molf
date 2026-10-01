@@ -15,6 +15,10 @@ name = "molf_mobile"
 crate-type = ["cdylib", "rlib", "staticlib"]
 
 [[bin]]
+name = "molf-mobile-hold"
+path = "src/bin/hold.rs"
+
+[[bin]]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 required-features = ["cli"]
@@ -25,6 +29,7 @@ required-features = ["cli"]
 cli = ["uniffi/cli"]
 
 [dependencies]
+molf-hold.workspace = true
 uniffi = "0.32"
 molf-proto.workspace = true
 molf-client.workspace = true

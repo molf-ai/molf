@@ -38,6 +38,7 @@ use molf_platform::Dirs;
 use molf_proto::{SessionId, SessionInfo};
 
 use crate::{hub::Hub, launch::Launcher, settings::DaemonConfigFile};
+pub use molf_session::use_holder;
 pub use crate::{
     remote::{
         accept::HANDSHAKES,
@@ -97,16 +98,32 @@ pub fn run_in_process_with(dirs: Dirs, addresses: Box<dyn AddressSource>) -> std
             flag.store(true, Ordering::Release);
         }
     });
-    Ok(InProcess { hub, left })
+    Ok(InProcess { hub, left, crashed: false })
 }
 
 /// A daemon running inside a test, and what the test may look at of it.
 pub struct InProcess {
     hub: Arc<Hub>,
     left: Arc<AtomicBool>,
+    crashed: bool,
+}
+
+impl Drop for InProcess {
+    fn drop(&mut self) {
+        if !self.crashed {
+            self.hub.each_live(|session| session.kill());
+        }
+    }
 }
 
 impl InProcess {
+    /// Goes the way a daemon that dies goes: its holders are let go, not
+    /// ended, and the next daemon on the same folders adopts them.
+    pub fn crash(mut self) {
+        self.hub.each_live(|session| session.abandon());
+        self.crashed = true;
+    }
+
     /// The list, as a window that asked for it would see it.
     pub fn sessions(&self) -> Vec<SessionInfo> {
         self.hub.snapshot()
@@ -155,12 +172,19 @@ struct Daemon {
     hub: Arc<Hub>,
     _config: DaemonConfigFile,
     hooks: Option<molf_agents::ListenerHandle>,
+    socket: Option<(u64, u64)>,
+}
+
+fn identity(path: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).ok().map(|meta| (meta.dev(), meta.ino()))
 }
 
 impl Daemon {
     /// The daemon's parts, and the channel on which the hub says it is time
     /// to leave.
     fn assemble(dirs: Dirs, tray: Option<StartTray>, addresses: Box<dyn AddressSource>) -> (Self, Receiver<()>) {
+        let socket = identity(&dirs.socket());
         let config = settings::open(&dirs);
         // The shim and the hook socket before any session: a pty started without
         // them would run an agent nobody hears from (DM15).
@@ -182,14 +206,17 @@ impl Daemon {
         // A daemon started by a command that then never connects must not stay
         // for ever; one started by a window is kept alive by its connection.
         hub.consider_idle_exit();
-        (Self { hub, _config: config, hooks }, leaving)
+        (Self { hub, _config: config, hooks, socket }, leaving)
     }
 
     /// The socket first, so that nobody new arrives; then the hooks, whose
     /// listener is taken out of the hub's reach before it is stopped; then
     /// what is still to be written, to disk and to the clients.
     fn close(self) {
-        let _ = std::fs::remove_file(self.hub.dirs.socket());
+        let path = self.hub.dirs.socket();
+        if self.socket.is_some() && identity(&path) == self.socket {
+            let _ = std::fs::remove_file(path);
+        }
         self.hub.remote().stop();
         if let Some(hooks) = self.hooks {
             hooks.shutdown();

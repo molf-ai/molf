@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 molf-proto.workspace = true
 molf-session.workspace = true
+molf-hold.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
 molf-agents.workspace = true
@@ -31,3 +32,7 @@ tracing.workspace = true
 serde_json.workspace = true
 tempfile = "3"
 molf-client.workspace = true
+
+[[bin]]
+name = "molf-daemon-hold"
+path = "src/bin/hold.rs"

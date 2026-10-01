@@ -227,10 +227,12 @@ impl Daemon {
         let config = settings::open(&dirs);
         // The shim and the hook socket before any session: a pty started without
         // them would run an agent nobody hears from (DM15).
-        adapters::install(&dirs);
+        let agents = Arc::new(std::sync::Mutex::new(Vec::new()));
+        adapters::install(&dirs, agents.clone(), |_| {});
         let launcher = Launcher::install(&dirs);
         let (leave, leaving) = channel();
-        let hub = Hub::new(dirs, config.config(), launcher, tray::Tray::new(tray), leave, addresses);
+        let hub =
+            Hub::new(dirs, config.config(), launcher, tray::Tray::new(tray), leave, addresses, config.file(), agents);
         config.attach(&hub);
         let hooks = adapters::listen(&hub);
         hub.remote().start();

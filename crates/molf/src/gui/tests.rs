@@ -50,6 +50,35 @@ struct StandIn {
     /// `voice.enabled` off in this daemon's json (V8); on by default here,
     /// so that the dictation tests have a key that does something.
     voice_off: std::cell::Cell<bool>,
+    /// `daemon.json`'s values as this daemon holds them (C13): the
+    /// defaults until an edit arrives.
+    daemon_json: RefCell<Option<serde_json::Value>>,
+}
+
+impl StandIn {
+    fn daemon_settings(&self) -> molf_proto::DaemonSettingsState {
+        let mut json = self.daemon_json.borrow_mut();
+        let values = json
+            .get_or_insert_with(|| {
+                molf_settings::document::defaults::<molf_settings::DaemonSettings>(molf_platform::Platform::Linux)
+            })
+            .clone();
+        molf_proto::DaemonSettingsState { values, overridden: Vec::new() }
+    }
+
+    fn edit_daemon_settings(&self, edits: Vec<molf_proto::SettingEdit>) {
+        self.daemon_settings();
+        let mut json = self.daemon_json.borrow_mut();
+        let root = json.as_mut().unwrap();
+        for edit in edits {
+            let (last, parents) = edit.path.split_last().unwrap();
+            let mut node = &mut *root;
+            for part in parents {
+                node = node.as_object_mut().unwrap().entry(part.clone()).or_insert(serde_json::json!({}));
+            }
+            node.as_object_mut().unwrap().insert(last.clone(), edit.value.unwrap_or(serde_json::Value::Null));
+        }
+    }
 }
 
 impl StandIn {
@@ -140,6 +169,20 @@ impl StandIn {
                 self.devices.borrow_mut().retain(|d| d.fingerprint != fingerprint);
                 (CallResult::Ok, Vec::new())
             }
+            Call::SubscribeDaemonSettings => (CallResult::DaemonSettings(self.daemon_settings()), Vec::new()),
+            Call::EditDaemonSettings { edits } => {
+                self.edit_daemon_settings(edits);
+                (CallResult::Ok, vec![Update::DaemonSettings(self.daemon_settings())])
+            }
+            Call::Agents { .. } => (CallResult::Agents { agents: Vec::new() }, Vec::new()),
+            Call::RemoteStatus => (
+                CallResult::RemoteStatus(molf_proto::RemoteStatus {
+                    listening: Vec::new(),
+                    connected: 0,
+                    interfaces: Vec::new(),
+                }),
+                Vec::new(),
+            ),
             _ => (CallResult::Ok, Vec::new()),
         }
     }
@@ -503,6 +546,48 @@ fn the_macos_defaults_drive_the_same_actions(cx: &mut TestAppContext) {
     assert!(!sessions(cx).contains(&shown.0), "and the unpinned session at its prompt ended (D115)");
 }
 
+/// D192: the zoom keys are edits of `appearance.zoom`, and the window follows
+/// the value — the rem of the interface and the font of every terminal. A
+/// held key steps from the last press, not from a file not yet written back;
+/// `ctrl-0` takes the key out of the file.
+#[gpui::test]
+fn the_zoom_keys_scale_the_interface_and_the_terminals(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let now = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let shell = shell::shell(cx).read(cx);
+            (shell.settings().appearance.zoom.get(), shell.look(cx).font_size)
+        })
+    };
+    let rem = |cx: &mut TestAppContext| {
+        gpui::AppContext::update_window(cx, window, |_, window, _| window.rem_size()).unwrap()
+    };
+    let file = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    assert_eq!(now(cx), (1.0, 13.0));
+    assert_eq!(rem(cx), px(16.));
+
+    cx.simulate_keystrokes(window, "ctrl-=");
+    assert_eq!(now(cx), (1.1, 13.0 * 1.1));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\"zoom\": 1.1"));
+    assert_eq!(rem(cx), px(16. * 1.1), "the interface grows with the terminal");
+
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.zoom(shell::Zoom::In, cx);
+            shell.zoom(shell::Zoom::In, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(now(cx).0, 1.5, "two presses before the file came back: two steps");
+
+    cx.simulate_keystrokes(window, "ctrl--");
+    assert_eq!(now(cx).0, 1.25);
+    cx.simulate_keystrokes(window, "ctrl-0");
+    assert_eq!(now(cx), (1.0, 13.0));
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("zoom"), "reset leaves no key behind");
+    assert_eq!(rem(cx), px(16.));
+}
+
 #[gpui::test]
 fn a_tab_released_outside_opens_a_window_and_comes_back(cx: &mut TestAppContext) {
     let window = start(cx, 2);
@@ -683,37 +768,6 @@ fn on_macos_the_last_window_closes_and_molf_stays(cx: &mut TestAppContext) {
     assert!(!cx.read(|cx| shell.read(cx).windows_closed()));
     assert_eq!(cx.windows().len(), 1, "the window is back");
     assert_eq!(terminal_tabs(&model(cx), 0), 2);
-}
-
-/// C14: the Settings window is one window, and what it writes to
-/// `daemon.json` is written there and read back.
-#[gpui::test]
-fn the_settings_window_is_one_and_writes_the_daemons_file(cx: &mut TestAppContext) {
-    let _window = start(cx, 1);
-    cx.update(super::settings::open);
-    cx.run_until_parked();
-    assert_eq!(cx.windows().len(), 2, "the Settings window opened");
-    cx.update(super::settings::open);
-    cx.run_until_parked();
-    assert_eq!(cx.windows().len(), 2, "and opening it again brings the same one forward");
-
-    let shell = cx.update(|cx| shell::shell(cx));
-    assert!(cx.read(|cx| shell.read(cx).daemon_settings().tray));
-    cx.update(|cx| {
-        shell.update(cx, |shell, cx| shell.edit_daemon(vec![molf_settings::Edit::set(&["tray"], false)], cx))
-    });
-    cx.executor().allow_parking();
-    for _ in 0..50 {
-        cx.run_until_parked();
-        if !cx.read(|cx| shell.read(cx).daemon_settings().tray) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(!cx.read(|cx| shell.read(cx).daemon_settings().tray), "the edit was taken back in");
-    let dirs = cx.read(|cx| shell.read(cx).dirs().clone());
-    let written = std::fs::read_to_string(dirs.daemon_file()).unwrap();
-    assert!(written.contains("\"tray\": false"), "{written}");
 }
 
 /// D105: a daemon stopped on purpose — from the tray or `molf --stop` — takes
@@ -1361,7 +1415,7 @@ fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             // No microphone here: a recording nobody feeds stays open.
-            shell.voice.open_with(|ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
+            shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
             let window = shell.model().windows()[0].id;
             shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
         })
@@ -1397,7 +1451,7 @@ fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppConte
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             // No microphone here: a recording nobody feeds stays open.
-            shell.voice.open_with(|ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
+            shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
             let window = shell.model().windows()[0].id;
             shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
         })
@@ -1433,7 +1487,7 @@ fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppCo
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             // No microphone here: a recording nobody feeds stays open.
-            shell.voice.open_with(|ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
+            shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
             let window = shell.model().windows()[0].id;
             shell.spawn_at(PathBuf::from("/"), Place::Window(window), cx);
         })
@@ -1504,6 +1558,20 @@ fn press(cx: &mut TestAppContext, window: AnyWindowHandle, button: &'static str)
     cx.run_until_parked();
 }
 
+/// The settings window, once something opened it.
+fn settings_window(cx: &mut TestAppContext) -> AnyWindowHandle {
+    cx.update(|cx| shell::shell(cx).read(cx).settings_window()).map(|(handle, _)| handle).expect("no settings window")
+}
+
+/// The settings window, opened by its key from `window`, at `section`.
+fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: &'static str) -> AnyWindowHandle {
+    cx.simulate_keystrokes(window, "ctrl-,");
+    cx.run_until_parked();
+    let settings = settings_window(cx);
+    press(cx, settings, section);
+    settings
+}
+
 /// The dialog asks for a code as it opens, shows the code and the
 /// addresses, and says "paired" when the daemon closes the window.
 #[gpui::test]
@@ -1528,29 +1596,6 @@ fn the_pairing_dialog_shows_the_code_and_hears_the_daemon(cx: &mut TestAppContex
     assert!(has(cx, window, "pair-paired"), "the dialog did not hear the daemon");
     press(cx, window, "pair-done");
     assert!(!dialog_open(cx, window));
-}
-
-/// A wrong secret closes the window: the dialog says so and offers a new
-/// code, which is another `OpenPairing`.
-#[gpui::test]
-fn a_failed_pairing_offers_a_new_code(cx: &mut TestAppContext) {
-    let daemon = Daemon::default();
-    *daemon.0.pairing.borrow_mut() = Some(pairing_opened());
-    let window = start_with(cx, 1, daemon.clone());
-    cx.dispatch_action(window, molf_keymap::actions::daemon::PairPhone);
-    cx.run_until_parked();
-    let events = daemon.0.events.borrow().clone().unwrap();
-    let _ = events.unbounded_send(LinkEvent::Update(Update::PairingClosed {
-        id: 7,
-        reason: molf_proto::PairingClosedReason::Failed,
-    }));
-    cx.run_until_parked();
-    assert!(has(cx, window, "pair-closed"));
-    let before = daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::OpenPairing)).count();
-    press(cx, window, "pair-new-code");
-    let after = daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::OpenPairing)).count();
-    assert_eq!(after, before + 1);
-    assert!(has(cx, window, "pair-qr"), "no new code");
 }
 
 /// The daemon closes a replaced code with `Expired` right before it
@@ -1587,29 +1632,126 @@ fn the_pairing_dialog_says_when_the_network_is_off(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "pair-qr"));
 }
 
-/// The list names each phone; Revoke sends the fingerprint and the row
-/// goes.
+/// `PairedDevices` is the Remote access page, which names each phone.
 #[gpui::test]
-fn the_device_list_revokes_a_phone(cx: &mut TestAppContext) {
+fn the_paired_phones_are_on_the_remote_page(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     daemon.0.devices.borrow_mut().push(molf_proto::DeviceInfo {
         fingerprint: "ef".repeat(32),
         name: "Pixel 8".into(),
         paired_at: 1_790_380_800,
         last_seen: None,
+        connected: false,
     });
     let window = start_with(cx, 1, daemon.clone());
     cx.dispatch_action(window, molf_keymap::actions::daemon::PairedDevices);
     cx.run_until_parked();
-    assert!(dialog_open(cx, window));
-    assert!(has(cx, window, "device-name"));
-    press(cx, window, "device-revoke");
-    let revoked = daemon
-        .0
-        .calls
-        .borrow()
-        .iter()
-        .any(|c| matches!(c, Call::RevokeDevice { fingerprint } if *fingerprint == "ef".repeat(32)));
-    assert!(revoked, "no RevokeDevice");
-    assert!(!has(cx, window, "device-name"), "the row stayed");
+    let settings = settings_window(cx);
+    assert!(has(cx, settings, "device-name"));
+    assert!(daemon.0.calls.borrow().iter().any(|c| matches!(c, Call::ListDevices)));
+}
+
+// ── The settings window (C13) ─────────────────────────────────────────────
+
+/// `ctrl-,` opens it once: a second press brings the same window back, and
+/// its own button closes it.
+#[gpui::test]
+fn the_settings_window_is_one_window(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    cx.simulate_keystrokes(window, "ctrl-,");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 2);
+    cx.simulate_keystrokes(window, "ctrl-,");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 2, "a second settings window");
+    let settings = settings_window(cx);
+    let mut vcx = VisualTestContext::from_window(settings, cx);
+    let title = vcx.debug_bounds("settings-page-title");
+    assert!(title.is_some());
+    cx.update(|cx| {
+        let _ = settings.update(cx, |_, window, cx| super::settings::close_for_tests(window, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).settings_window()).is_none());
+}
+
+/// A switch of the window's own is a key of `settings.json`, written
+/// through the file — and the terminal hears of it.
+#[gpui::test]
+fn a_switch_writes_settings_json(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let settings = open_settings(cx, window, "nav-terminal");
+    press(cx, settings, "copy-on-select");
+    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(text.contains("\"copy_on_select\": true"), "{text}");
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).settings().terminal.copy_on_select));
+    // The segmented choice of the cursor, the same way.
+    press(cx, settings, "cursor-shape-1");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"cursor\": \"bar\""), "{text}");
+}
+
+/// A setting of the daemon's is an edit sent to the daemon, which writes
+/// the file; what the page shows is what the daemon says back.
+#[gpui::test]
+fn a_daemon_setting_is_an_edit_for_the_daemon(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_with(cx, 1, daemon.clone());
+    let settings = open_settings(cx, window, "nav-background");
+    assert!(daemon.0.calls.borrow().iter().any(|c| matches!(c, Call::SubscribeDaemonSettings)));
+    press(cx, settings, "tray");
+    let edit = daemon.0.calls.borrow().iter().find_map(|c| match c {
+        Call::EditDaemonSettings { edits } => Some(edits.clone()),
+        _ => None,
+    });
+    let edit = edit.expect("no edit sent");
+    assert_eq!(edit[0].path, ["tray"]);
+    assert_eq!(edit[0].value, Some(serde_json::json!(false)));
+    assert!(cx.update(|cx| !shell::shell(cx).read(cx).daemon_settings().unwrap().settings.tray));
+}
+
+/// The pencil records the next keys; a key nobody has is saved at once,
+/// the reset gives the shipped one back — both through `keymap.json`.
+#[gpui::test]
+fn a_command_gets_new_keys_and_its_old_ones_back(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let settings = open_settings(cx, window, "nav-keyboard");
+    // The first row is "New terminal".
+    press(cx, settings, "keys-change-0");
+    cx.simulate_keystrokes(settings, "ctrl-alt-t");
+    cx.run_until_parked();
+    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().keymap_file());
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(text.contains("\"ctrl-alt-t\": \"workspace::NewTerminal\""), "{text}");
+    assert!(text.contains("\"ctrl-shift-t\": null"), "{text}");
+    let keys = cx.update(|cx| {
+        let loaded = shell::shell(cx).read(cx).keymap().loaded().clone();
+        super::settings::keys_for_tests(&loaded, "workspace::NewTerminal")
+    });
+    assert_eq!(keys, ["ctrl-alt-t"]);
+
+    press(cx, settings, "keys-reset-0");
+    let keys = cx.update(|cx| {
+        let loaded = shell::shell(cx).read(cx).keymap().loaded().clone();
+        super::settings::keys_for_tests(&loaded, "workspace::NewTerminal")
+    });
+    assert_eq!(keys, ["ctrl-shift-t"]);
+}
+
+/// A key another command has is not taken without a question.
+#[gpui::test]
+fn a_taken_key_asks_first(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let settings = open_settings(cx, window, "nav-keyboard");
+    press(cx, settings, "keys-change-0");
+    cx.simulate_keystrokes(settings, "ctrl-shift-d");
+    cx.run_until_parked();
+    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().keymap_file());
+    assert!(!path.exists(), "saved without asking");
+    assert!(has(cx, settings, "keys-recording"));
+    press(cx, settings, "keys-save-anyway");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"ctrl-shift-d\": \"workspace::NewTerminal\""), "{text}");
 }

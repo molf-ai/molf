@@ -776,8 +776,22 @@ impl Connection {
                 Some(Peer::Device(fingerprint)) => ok(hub.remote().pair(fingerprint, &secret, name).map(drop)),
                 _ => CallResult::Error(CallError::refused(RefusedReason::PairingClosed)),
             },
-            Call::ListDevices => CallResult::Devices { devices: hub.remote().devices() },
+            Call::ListDevices => CallResult::Devices { devices: hub.devices() },
             Call::RevokeDevice { fingerprint } => ok(hub.remote().revoke(&fingerprint)),
+            Call::SubscribeDaemonSettings => {
+                hub.subscribe_settings(self.client, id);
+                return None;
+            }
+            Call::EditDaemonSettings { edits } => ok(hub.settings().edit(edits)),
+            Call::Agents { rescan: false } => CallResult::Agents { agents: hub.agents() },
+            Call::Agents { rescan: true } => {
+                // `--version` of a node CLI takes a while: answered from the
+                // thread that asks it.
+                let outbox = self.outbox.clone();
+                hub.rescan_agents(move |agents| outbox.reply(id, CallResult::Agents { agents }));
+                return None;
+            }
+            Call::RemoteStatus => CallResult::RemoteStatus(hub.remote_status()),
             Call::Shutdown => {
                 tracing::info!("shutting down on request");
                 // The answer means "heard"; the end itself is announced to

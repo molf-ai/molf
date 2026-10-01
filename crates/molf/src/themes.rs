@@ -6,10 +6,12 @@
 //! desktop's light/dark choice comes from GPUI (the portal on Linux); the
 //! palettes come from the JSON files here. Nothing is read from GTK or Qt.
 
-use gpui::{App, SharedString, WindowAppearance};
+use gpui::{App, SharedString, WindowAppearance, px};
 use gpui_component::{Theme, ThemeMode, ThemeRegistry};
 
 use molf_settings::gui::{Appearance, Mode};
+
+use crate::gui::scale;
 
 /// Every theme file from gpui-component, verbatim (see `themes/NOTICE`).
 const EMBEDDED: &[(&str, &str)] = &[
@@ -82,5 +84,11 @@ pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) 
     crate::gui::chrome::dress(theme);
     theme.font_family = SharedString::from(crate::fonts::ui_family());
     theme.mono_font_family = SharedString::from(crate::fonts::MONO_FAMILY);
+    // The library's `Root` makes this the window's rem, so the zoom reaches
+    // every size given in rems (D192). Set outright each time: no theme
+    // file carries a font size, so nothing else would put it back.
+    let zoom = scale::clamp(settings.zoom.get());
+    theme.font_size = px(scale::BASE_REM * zoom);
+    theme.mono_font_size = px(scale::BASE_MONO * zoom);
     Theme::sync_base(cx);
 }

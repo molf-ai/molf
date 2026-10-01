@@ -26,6 +26,7 @@ use super::{
     shell::{self, Dragged, LinkState, Shell, ShellEvent},
     voice,
 };
+use crate::gui::scale::rems_from_px;
 use crate::t;
 
 mod frame;
@@ -46,7 +47,7 @@ impl Render for DragGhost {
         div()
             .px_2()
             .py_1()
-            .rounded(px(4.))
+            .rounded(rems_from_px(4.))
             .bg(theme.secondary)
             .border_1()
             .border_color(theme.border)
@@ -378,6 +379,7 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &appearance::SelectModeDark, _, cx| {
             this.act(cx, |shell, _, cx| shell.select_mode(Mode::Dark, cx))
         }))
+        .on_action(cx.listener(|_, _: &settings_actions::Open, _, cx| super::settings::open(None, cx)))
         .on_action(cx.listener(|this, _: &settings_actions::OpenFile, _, cx| {
             this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs().settings_file(), id, cx))
         }))
@@ -387,10 +389,12 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &daemon_actions::OpenFile, _, cx| {
             this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs().daemon_file(), id, cx))
         }))
-        .on_action(cx.listener(|_, _: &daemon_actions::PairPhone, window, cx| super::pairing::open_pairing(window, cx)))
-        .on_action(
-            cx.listener(|_, _: &daemon_actions::PairedDevices, window, cx| super::pairing::open_devices(window, cx)),
-        )
+        // The phones live on the settings window's Remote access page (C13):
+        // the list there, and the pairing dialog over it.
+        .on_action(cx.listener(|_, _: &daemon_actions::PairPhone, _, cx| shell::later(cx, |shell, cx| shell.pair_phone(cx))))
+        .on_action(cx.listener(|_, _: &daemon_actions::PairedDevices, _, cx| {
+            super::settings::open(Some(super::settings::Section::Remote), cx)
+        }))
         .on_action(cx.listener(|this, _: &ws_actions::Quit, _, cx| this.act(cx, |shell, _, cx| shell.quit(cx))))
         .on_action(cx.listener(|this, _: &ws_actions::QuitAndStopSessions, _, cx| {
             this.act(cx, |shell, _, cx| shell.quit_and_stop(cx))

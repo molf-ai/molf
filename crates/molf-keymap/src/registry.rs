@@ -372,9 +372,17 @@ commands! {
         SelectModeSystem () => "cmd-appearance-select-mode-system";
         SelectModeLight () => "cmd-appearance-select-mode-light";
         SelectModeDark () => "cmd-appearance-select-mode-dark";
+        /// The whole window, interface and terminals, one stop up or down;
+        /// written to `appearance.zoom` (D192).
+        ZoomIn () => "cmd-appearance-zoom-in";
+        ZoomOut () => "cmd-appearance-zoom-out";
+        /// Back to 100%: the key leaves `settings.json`.
+        ResetZoom () => "cmd-appearance-reset-zoom";
     }
 
     settings {
+        /// The settings window (C13), or the open one brought forward.
+        Open () => "cmd-settings-open";
         OpenFile () => "cmd-settings-open-file";
     }
 

@@ -28,6 +28,8 @@ molf-proto.workspace = true
 molf-client.workspace = true
 molf-daemon.workspace = true
 molf-hold.workspace = true
+# The login shell as the daemon finds it, for the settings window.
+molf-session.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
 molf-keymap.workspace = true
@@ -44,6 +46,9 @@ unic-langid = "0.9"
 
 # The tray icon's PNG, decoded once into the pixmap the host wants (TR1).
 png = "0.18"
+# The paired phones' dates in the computer's own time zone; GPUI builds it
+# with the clock already.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # The pairing code for the phone (MB4): the window draws its modules, the
 # terminal prints them as half blocks.
 qrcode = { version = "0.14", default-features = false }

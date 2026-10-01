@@ -17,7 +17,7 @@ pub struct DaemonSettings {
     /// An icon in the system tray for as long as the daemon runs (TR1).
     pub tray: bool,
     pub terminal: TerminalService,
-    pub sessions: Sessions,
+    pub agents: Agents,
     pub voice: Voice,
     pub remote: Remote,
     pub mobile: Mobile,
@@ -114,8 +114,12 @@ pub enum OptionSide {
     Right,
 }
 
+/// The coding agents molf follows (DM15, S4).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
-pub struct Sessions {
+pub struct Agents {
+    /// New sessions get the shims that start an agent with molf's hooks.
+    /// Off: an agent runs as an ordinary program — no state, no names.
+    pub track: bool,
     /// The first prompt of an agent run names the session (S4).
     pub names_from_prompt: bool,
     /// The agent's own name for the conversation renames the session as it
@@ -125,8 +129,7 @@ pub struct Sessions {
 
 /// The speech service behind `Transcribe` (V6, D101): the daemon's, so that
 /// every client dictates through one configuration and one key. The
-/// microphone is the window's, and has no knobs yet: the system default
-/// (V3).
+/// microphone is the window's (`microphone` in settings.json).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Voice {
     /// Off until asked for (V8): no key, no microphone, no request. Told

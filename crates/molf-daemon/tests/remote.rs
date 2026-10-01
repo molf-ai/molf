@@ -168,6 +168,15 @@ fn the_right_secret_pairs_and_the_device_then_logs_in_on_its_own() {
     let back = connect_phone(addr, &identity, daemon_fingerprint(&daemon)).expect("paired certificate");
     assert!(matches!(back.call(Call::ListSessions), CallResult::Sessions { .. }));
     assert!(devices(&desk)[0].last_seen.is_some());
+    // The list says which phone is on the line now, for the settings
+    // window's "Connected now".
+    assert!(devices(&desk)[0].connected);
+    drop(back);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while devices(&desk)[0].connected {
+        assert!(std::time::Instant::now() < deadline, "still connected after the phone hung up");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// The phone forgot this computer and the computer still remembers the

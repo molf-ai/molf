@@ -5083,6 +5083,7 @@ dependencies = [
 name = "molf"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "dispatch2",
  "fluent-syntax",
  "futures",
@@ -5101,6 +5102,7 @@ dependencies = [
  "molf-layout",
  "molf-platform",
  "molf-proto",
+ "molf-session",
  "molf-settings",
  "molf-voice",
  "objc2 0.6.4",

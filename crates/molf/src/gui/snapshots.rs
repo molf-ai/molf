@@ -73,17 +73,29 @@ pub fn run(out: PathBuf) -> i32 {
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, _| {
             // No microphone here: a recording nobody feeds stays open.
-            shell.voice.open_with(|ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
+            shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
         })
     });
     dispatch(&mut cx, Box::new(molf_keymap::actions::voice::Dictate));
     pump(&mut cx, Duration::from_secs(2));
     capture(&mut cx, &out, "06-dictation");
     dispatch(&mut cx, Box::new(molf_keymap::actions::voice::Cancel));
-    cx.update(super::settings::open);
-    pump(&mut cx, Duration::from_secs(1));
-    for pane in 0..10 {
-        cx.update(|cx| super::settings::show_pane(pane, cx));
+    use super::settings::{Agent, Section};
+    let sections = [
+        Section::Appearance,
+        Section::Terminal,
+        Section::Notifications,
+        Section::Keyboard,
+        Section::Microphone,
+        Section::Sessions,
+        Section::Agents,
+        Section::Agent(Agent::Claude),
+        Section::Dictation,
+        Section::Remote,
+        Section::Background,
+    ];
+    for (pane, section) in sections.into_iter().enumerate() {
+        cx.update(|cx| super::settings::open(Some(section), cx));
         pump(&mut cx, Duration::from_millis(400));
         capture_last(&mut cx, &out, &format!("10-settings-{pane:02}"));
     }

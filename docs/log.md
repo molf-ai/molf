@@ -270,6 +270,37 @@
   прогона зелёные, гейт валит подброшенный литерал и лишний ключ,
   `cargo xtask ios-live home` — спаривание, сессии демона, перезапуск без
   ссылки, одно устройство.
+- **2026-09-29** — план разложен по файлам, по одному на шаг, с общей
+  шапкой («Состояние», «Зачем», «Шаги», «Допущения», «Проверка»); в
+  `plan/README.md` — таблица и «Ждут владельца». По слову владельца из
+  плана ушло допущение «что ещё взять у Termux» (громкость как `CTRL`,
+  щипок меняет шрифт). Спека сверена с кодом после D146–D193: номер решения
+  окна настроек (D188, не D189), «Проверено» у `.app` на macOS, `Ack` в
+  PR2, `~` от `home` демона — только у телефона, тесты `fds` покрывают
+  один путь, отказ `Disabled`, `agent.sound`, восьмая колонка клавиш на
+  телефоне, какой компьютер становится текущим после Forget.
+
+- **2026-09-28** — пакет для macOS (D189,
+  [architecture.md](spec/architecture.md) A10b). Тот же `nix build` на darwin
+  кладёт в пакет `Applications/molf.app`: `Info.plist` (идентификатор
+  `molf.app`, как у клиента на телефоне; свой `NSMicrophoneUsageDescription`),
+  иконка `.icns` из того же `assets/icon/molf.png` и оба бинарника в
+  `Contents/MacOS` — `molf-hook` демон ищет рядом с `current_exe()`, — а в
+  `bin/` остались симлинки на них. libghostty-vt на darwin собирает то же
+  nix-выражение Ghostty, что на Linux; `platforms` пакета — `linux ++
+  darwin`, patchelf в `postFixup` — только Linux. Bundle нужен ради
+  системных уведомлений: без `CFBundleIdentifier`
+  `UNUserNotificationCenter` роняет процесс, и GPUI их отключает (S11).
+  Поставлено на ноутбук владельца декларативно, из `~/nix-darwin`: вход
+  `molf` — `git+file:` на этот каталог, пакет в `packages-macbook`,
+  nix-darwin линкует `molf.app` в «/Applications/Nix Apps». Проверено:
+  `nix build .#molf` на aarch64-darwin собрал `molf` и `molf-hook` (GPUI
+  берёт Metal-шейдеры рантаймом, `xcrun metal` в песочнице не нужен);
+  `plutil -lint` на `Info.plist` — OK; `codesign -dv` на bundle — подпись
+  `adhoc, linker-signed`, `Info.plist=not bound`; `molf --status` из
+  пакета отвечает. Вживую — уведомления агента, вопрос про микрофон и
+  иконка в Dock — ждут владельца.
+
 - **2026-09-26** — ревью границ после телефона, macOS и прокрутки (три
   параллельных ревью: демон и протокол, ядро телефона и Android, окно и
   голос), исправлено по решению владельца «реши сам». Ядро телефона
@@ -331,7 +362,7 @@
   `cargo-ndk`, ни AGP без `ndkVersion` не срезают; release со strip —
   39,5 МБ на обе ABI), 92–97 МБ PSS на эмуляторе в сценарии `terminal`.
   Релизную сборку владелец отложил; причины и что сделать — в
-  [plan/README.md](plan/README.md#релизная-сборка-android).
+  [plan/android-release.md](plan/android-release.md).
 - **2026-09-26** — слой 2 телефона перестал быть только картинками: у
   Kotlin было 789 строк и один тест, сравнивающий снимки, а вся логика
   моста `CoreBridge` (состояние из обратных вызовов ядра, вызовы ядра на
@@ -557,3 +588,9 @@
 | iOS-клиент, спайк: ядро статической библиотекой под симулятор, Swift-биндинги, приложение спаривается по `molf://` и ведёт живой список и экран сессии; текст ходит в обе стороны | [mobile.md](spec/mobile.md) «Клиент iOS», D156 | 2026-09-27; на настоящем iPhone ждёт владельца (MBiOS3) |
 | iOS-приложение по макету: терминал на UIKit с клавиатурой прямо в pty, копирование через `ReadSelection`, действия с сессией, компьютеры, перенос, камера, голос, уведомления; каталог строк с символами и гейтом; слой 3 `cargo xtask ios-live` | [mobile.md](spec/mobile.md) «Клиент iOS» и далее, D157, D158 | 2026-09-27; на настоящем iPhone ждёт владельца (MBiOS3) |
 | Mac: знакомство при первом запуске, уровень микрофона без запаздывания, один «+» на вкладки | D187 | 2026-10-01 |
+| мышь для программ: клетка под указателем при дробной ширине клетки — выделение в Claude Code больше не уезжает вправо | [terminal.md](spec/terminal.md) T9 | 2026-09-28; вживую ждёт владельца |
+| окно настроек по макету: This app (Appearance, Terminal, Notifications, Keyboard, Microphone) и Daemon (Sessions, Agents, Dictation, Remote access, Background); `daemon.json` пишет демон по просьбе окна; клавиши переназначаются и сбрасываются; телефоны и спаривание — на Remote access; `copy_on_select`, `confirm_close`, звук уведомлений, выбор микрофона, `agents.track` | [settings.md](spec/settings.md) C13–C17, [daemon.md](spec/daemon.md) PR4, D188 | 2026-09-28; под Xvfb снимками; у владельца на Wayland и на Mac ждёт |
+| окно настроек, Remote access: адреса интерфейса переносятся, а не вылезают за карточку; у телефона «Paired 2 days ago · Last seen 3 hours ago» / «Connected now», точные даты в местном времени — в подсказке и `molf --devices` | [settings.md](spec/settings.md) C16, [mobile.md](spec/mobile.md) MB4 | 2026-09-28; под Xvfb снимком; «Connected now» — тестом демона, вживую с телефоном ждёт владельца |
+| пакет для macOS: `.app` с `Info.plist`, иконкой и обоими бинарниками внутри, ad-hoc подпись линковщика; ставится из `~/nix-darwin` | [architecture.md](spec/architecture.md) A10b, D189 | 2026-09-28; уведомления, микрофон и иконка в Dock вживую ждут владельца |
+| масштаб всего окна: `ctrl-=` / `ctrl--` / `ctrl-0` (`cmd-…` на Mac) пишут `appearance.zoom`, интерфейс и терминалы растут вместе, степпер Zoom на Appearance; размеры интерфейса — в rem | [settings.md](spec/settings.md) C18, D192 | 2026-09-29; под Xvfb снимками; на Wayland и Mac ждёт владельца |
+| телефон: пустая секция при зажатой строке открывается пунктиром «Drop here to pin» / «Drop here to unpin», закрепить можно перетаскиванием и при пустой Pinned | [mobile.md](spec/mobile.md) «Порядок — зажатием», D191 | 2026-09-29; Roborazzi; на стекле проверено владельцем |

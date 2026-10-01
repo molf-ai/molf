@@ -22,7 +22,12 @@
     // Not a knob on Linux, where Alt is Alt.
     "option_as_alt": false
   },
-  "sessions": {
+  "agents": {
+    // Claude Code and Codex started in a session get molf's hooks for that
+    // run, which is how the list learns working, waiting and done. No file
+    // of yours is changed. false: they run as ordinary programs. New
+    // sessions only.
+    "track": true,
     // The first prompt of an agent run names a session that has no name of
     // yours.
     "names_from_prompt": true,
@@ -35,7 +40,7 @@
     // (ctrl-q unless rebound) does nothing and the phone shows no microphone. Takes effect without a restart.
     "enabled": false,
     // Which speech service turns a dictated recording into text. Only
-    // "gemini" so far. The microphone is the system's default input.
+    // "gemini" so far. The microphone is the window's to choose.
     "provider": "gemini",
     // "smart" drops fillers and self-corrections and formats numbers and
     // dates; "verbatim" keeps every word as it was said.

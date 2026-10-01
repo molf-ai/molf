@@ -52,6 +52,7 @@
           vulkan-loader fontconfig freetype
         ];
         isLinux = pkgs.stdenv.hostPlatform.isLinux;
+        isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
         # The microphone (V3): cpal's PipeWire host links libpipewire and
         # generates its bindings with bindgen at build time; ALSA is cpal's
         # fallback host and is always linked on Linux. On macOS the backend
@@ -137,7 +138,7 @@
           inherit version src;
           strictDeps = true;
           nativeBuildInputs = [ pkgs.pkg-config pkgs.rustPlatform.bindgenHook ];
-          buildInputs = gpuiLibs ++ audioLibs;
+          buildInputs = lib.optionals isLinux gpuiLibs ++ audioLibs;
           # The window and the hook; `live` and `xtask` are development tools.
           cargoExtraArgs = "--locked -p molf -p molf-hook";
           # The tests need a display and a bus (TS3); the plan's test command
@@ -151,32 +152,86 @@
         # A change in our crates rebuilds only our crates.
         cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 
+        # macOS asks for the icon as one `.icns` with every size inside; the
+        # `.app` below takes it from the same 1024px source the desktops get.
+        icns = pkgs.runCommand "molf.icns" { nativeBuildInputs = [ pkgs.imagemagick pkgs.libicns ]; } ''
+          for size in 16 32 48 128 256 512; do
+            magick ${./assets/icon/molf.png} -resize "''${size}x''${size}" "icon-''${size}.png"
+          done
+          png2icns "$out" icon-16.png icon-32.png icon-48.png icon-128.png icon-256.png icon-512.png
+        '';
+
+        # What macOS reads before it runs anything (MC1): the identifier is the
+        # phone client's, one name for the product on both systems; without it
+        # `UNUserNotificationCenter` aborts the process and GPUI turns system
+        # notifications off, which is the whole reason the bundle exists. The
+        # microphone line is molf's own — until now the question went to the
+        # terminal molf was started from.
+        infoPlist = pkgs.writeText "Info.plist" ''
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>en</string>
+            <key>CFBundleExecutable</key><string>molf</string>
+            <key>CFBundleIdentifier</key><string>molf.app</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>molf</string>
+            <key>CFBundleDisplayName</key><string>molf</string>
+            <key>CFBundleIconFile</key><string>molf</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${version}</string>
+            <key>CFBundleVersion</key><string>${version}</string>
+            <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+            <key>NSMicrophoneUsageDescription</key><string>molf records while you hold the dictation key and sends what you said to the speech service named in your settings.</string>
+          </dict>
+          </plist>
+        '';
+
         molf = craneLib.buildPackage (commonArgs // {
           inherit cargoArtifacts;
-          nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ pkgs.imagemagick ];
+          nativeBuildInputs = commonArgs.nativeBuildInputs
+            ++ lib.optionals isLinux [ pkgs.imagemagick ];
 
-          # The icon is kept once, at 1024px; the sizes a desktop looks for
-          # are derived here rather than committed eight times.
-          postInstall = ''
+          # Linux: the icon is kept once, at 1024px; the sizes a desktop looks
+          # for are derived here rather than committed eight times.
+          # macOS (MC1): the same two binaries, inside an `.app` — the window,
+          # the daemon and the tray are one executable, and `molf-hook` must
+          # sit next to it (`current_exe`), so both move into `Contents/MacOS`
+          # and `bin/` keeps symlinks: `molf` on the command line is the same
+          # build, and a launch from the Dock is the one that has a bundle
+          # identifier.
+          postInstall = if isLinux then ''
             for size in 16 24 32 48 64 128 256 512; do
               dir="$out/share/icons/hicolor/''${size}x''${size}/apps"
               mkdir -p "$dir"
               magick ${./assets/icon/molf.png} -resize "''${size}x''${size}" "$dir/molf.png"
             done
             install -Dm644 ${./assets/molf.desktop} "$out/share/applications/molf.desktop"
+          '' else ''
+            app="$out/Applications/molf.app"
+            mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+            install -Dm644 ${infoPlist} "$app/Contents/Info.plist"
+            install -Dm644 ${icns} "$app/Contents/Resources/molf.icns"
+            mv "$out/bin/molf" "$out/bin/molf-hook" "$app/Contents/MacOS/"
+            ln -s "$app/Contents/MacOS/molf" "$out/bin/molf"
+            ln -s "$app/Contents/MacOS/molf-hook" "$out/bin/molf-hook"
           '';
 
           # After the fixup hooks: the shrink step would otherwise drop the
           # rpath of a library the binary does not link, which is exactly the
-          # dlopened ones.
-          postFixup = ''
+          # dlopened ones. Linux only — macOS links the frameworks by name.
+          postFixup = lib.optionalString isLinux ''
             patchelf --add-rpath "${lib.makeLibraryPath gpuiLibs}" "$out/bin/molf"
           '';
 
           meta = {
             description = "Native terminal workspace for coding agents";
             mainProgram = "molf";
-            platforms = lib.platforms.linux;
+            platforms = lib.platforms.linux ++ lib.platforms.darwin;
           };
         });
       in {

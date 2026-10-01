@@ -20,6 +20,8 @@ pub struct TerminalLook {
     pub font_family: SharedString,
     pub font_size: f32,
     pub confirm_multiline_paste: bool,
+    /// A finished selection goes to the clipboard as `Copy` would put it.
+    pub copy_on_select: bool,
     pub primary_selection: bool,
     pub visual_bell: bool,
     /// The shape when the program asks for none (T13).
@@ -84,11 +86,14 @@ fn from_theme(cx: &App) -> TerminalColors {
     TerminalColors { foreground, background, palette: derived }
 }
 
-pub fn terminal_look(settings: &Settings, cx: &App) -> TerminalLook {
+/// `zoom` is `appearance.zoom`: the terminal grows with the rest of the
+/// window, while `font_size` stays the size at 100% (D192).
+pub fn terminal_look(settings: &Settings, zoom: f32, cx: &App) -> TerminalLook {
     TerminalLook {
         font_family: SharedString::from(settings.font_family.clone()),
-        font_size: settings.font_size.get(),
+        font_size: settings.font_size.get() * crate::gui::scale::clamp(zoom),
         confirm_multiline_paste: settings.confirm_multiline_paste,
+        copy_on_select: settings.copy_on_select,
         primary_selection: settings.primary_selection,
         visual_bell: settings.bell == Bell::Visual,
         cursor: match settings.cursor {
@@ -123,6 +128,7 @@ mod tests {
                     light: name.to_string(),
                     dark: name.to_string(),
                     custom: None,
+                    zoom: molf_settings::values::PositiveF32::try_from(1.0).unwrap(),
                 };
                 crate::themes::apply(&appearance, WindowAppearance::Dark, cx);
                 let colors = cx.global::<super::ThemeColors>().0.clone();

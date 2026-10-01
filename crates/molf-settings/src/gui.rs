@@ -19,6 +19,7 @@ pub struct GuiSettings {
     pub terminal: TerminalLook,
     pub sidebar: Sidebar,
     pub agent: Agent,
+    pub microphone: Microphone,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -33,10 +34,12 @@ pub struct Appearance {
     /// Name of the built-in theme used in dark mode.
     pub dark: String,
     pub custom: Option<GhosttyTheme>,
+    /// One factor over the whole window: the interface and every terminal's
+    /// `font_size` (D192). The zoom keys write it, so it outlives a restart.
+    pub zoom: PositiveF32,
 }
 
-/// Also `Serialize`: the window writes it when the mode is chosen from the
-/// menu (C12).
+/// The enums are also `Serialize`: the settings window writes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -52,6 +55,11 @@ pub struct TerminalLook {
     pub font_family: String,
     pub font_size: PositiveF32,
     pub confirm_multiline_paste: bool,
+    /// Closing the tab of a terminal a program still runs in asks first
+    /// (D115); off, the tab closes and the program ends.
+    pub confirm_close: bool,
+    /// A selection goes to the clipboard the moment it is made.
+    pub copy_on_select: bool,
     /// Linux only. Absent on macOS, where there is no primary selection to
     /// switch off; absent reads as `false`.
     #[serde(default)]
@@ -99,6 +107,7 @@ pub struct Agent {
     /// One agent told apart from the rest (S11): its CLI's name, and
     /// `null` for "the same as `notify`".
     pub per_agent: std::collections::BTreeMap<String, Option<Notify>>,
+    pub sound: Sound,
 }
 
 impl Agent {
@@ -106,6 +115,24 @@ impl Agent {
     pub fn notify_for(&self, agent: Option<&str>) -> Notify {
         agent.and_then(|name| self.per_agent.get(name).copied().flatten()).unwrap_or(self.notify)
     }
+}
+
+/// What a notification sounds like. The desktop owns the sounds; molf only
+/// says whether to play its default one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Sound {
+    System,
+    None,
+}
+
+/// The input this window records dictation from (V3).
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Microphone {
+    /// A device by the name the sound system gives it; `null` follows the
+    /// system's default input as it changes. A device that is not there
+    /// falls back to the default.
+    pub device: Option<String>,
 }
 
 /// `Done` includes `Waiting` (S11).

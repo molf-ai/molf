@@ -1,6 +1,6 @@
 //! The person's `keymap.json` as the window holds it: what is loaded now and
-//! the reaction to the file changing. The window never writes it: there is no
-//! keymap window, and the file is edited by hand (C5).
+//! the reaction to the file changing. Written by hand (C5) or by the settings
+//! window's Keyboard page (`edit`), which goes through the same file.
 
 use std::path::{Path, PathBuf};
 

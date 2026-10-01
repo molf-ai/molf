@@ -55,7 +55,12 @@
         "cmd-m": "window::Minimize",
         "ctrl-cmd-f": "window::ToggleFullScreen",
         // Closes the windows; the sessions live on in the daemon.
-        "cmd-q": "workspace::Quit"
+        "cmd-q": "workspace::Quit",
+        // The zoom (D192), where every Mac application keeps it.
+        "cmd-=": "appearance::ZoomIn",
+        "cmd-+": "appearance::ZoomIn",
+        "cmd--": "appearance::ZoomOut",
+        "cmd-0": "appearance::ResetZoom"
       }
     },
     {

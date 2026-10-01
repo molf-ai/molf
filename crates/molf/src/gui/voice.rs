@@ -34,6 +34,7 @@ use super::{
     shell::{self, Shell},
     terminal::TerminalView,
 };
+use crate::gui::scale::rems_from_px;
 use crate::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,12 +87,17 @@ pub struct Voice {
     pub enabled: bool,
 }
 
-/// Opens a recording; the callback is told if the microphone goes away.
-pub type Open = fn(Box<dyn FnOnce() + Send>) -> Result<Recorder, Error>;
+/// Opens a recording from the named microphone, the default for `None`; the
+/// callback is told if the microphone goes away.
+pub type Open = fn(Option<String>, Box<dyn FnOnce() + Send>) -> Result<Recorder, Error>;
+
+fn open_named(name: Option<String>, ended: Box<dyn FnOnce() + Send>) -> Result<Recorder, Error> {
+    Recorder::open_named(name.as_deref(), ended)
+}
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice { active: None, generations: 0, open: Recorder::open, enabled: false }
+        Voice { active: None, generations: 0, open: open_named, enabled: false }
     }
 }
 
@@ -149,11 +155,15 @@ impl Shell {
         // stream (measured on the owner's Mac, 2026-09-26), PipeWire a few
         // milliseconds. The pill is up at once either way.
         let open = self.voice.open;
+        let device = self.settings().microphone.device.clone();
         let (sender, receiver) = oneshot::channel();
         let spawned = thread::Builder::new().name("molf-voice-open".into()).spawn(move || {
-            let _ = sender.send(open(Box::new(move || {
-                let _ = ended.send(());
-            })));
+            let _ = sender.send(open(
+                device,
+                Box::new(move || {
+                    let _ = ended.send(());
+                }),
+            ));
         });
         if let Err(error) = spawned {
             return self.notice(describe(&Error::MicrophoneOpen(error.to_string())), cx);
@@ -366,7 +376,10 @@ fn beacon(id: &'static str, color: Hsla) -> Div {
         move |ring, delta| {
             let grown = 7.0 + 10.0 * gpui::ease_out_quint()(delta);
             let offset = (7.0 - grown) / 2.0;
-            ring.size(px(grown)).left(px(offset)).top(px(offset)).opacity(0.7 * (1.0 - delta))
+            ring.size(rems_from_px(grown))
+                .left(rems_from_px(offset))
+                .top(rems_from_px(offset))
+                .opacity(0.7 * (1.0 - delta))
         },
     );
     let dot = div().size_full().rounded_full().bg(color).with_animation(
@@ -377,7 +390,7 @@ fn beacon(id: &'static str, color: Hsla) -> Div {
             .with_max_fps(FPS),
         |dot, delta| dot.opacity(delta),
     );
-    div().relative().flex_none().size(px(7.)).child(ring).child(dot)
+    div().relative().flex_none().size(rems_from_px(7.)).child(ring).child(dot)
 }
 
 /// The loudness as four bars. Flat when nothing is heard — a muted
@@ -387,7 +400,7 @@ fn beacon(id: &'static str, color: Hsla) -> Div {
 fn meter(dictation: &Dictation, color: Hsla) -> impl IntoElement {
     const WOBBLE: [(f32, f32); 4] = [(1.7, 0.0), (2.3, 0.35), (1.3, 0.6), (2.9, 0.15)];
     let (level, shown, started) = (dictation.level.clone(), dictation.shown_level.clone(), dictation.started);
-    div().h(px(12.)).flex().items_center().gap(px(2.)).with_animation(
+    div().h(rems_from_px(12.)).flex().items_center().gap(rems_from_px(2.)).with_animation(
         "dictation-meter",
         Animation::new(Duration::from_secs(1)).repeat().with_max_fps(FPS),
         move |bars, _| {
@@ -402,7 +415,7 @@ fn meter(dictation: &Dictation, color: Hsla) -> impl IntoElement {
             let t = started.elapsed().as_secs_f32();
             bars.children(WOBBLE.map(|(speed, phase)| {
                 let wobble = 0.65 + 0.35 * (TAU * (t * speed + phase)).sin();
-                div().w(px(2.)).h(px(3.0 + 9.0 * now * wobble)).rounded(px(1.)).bg(color)
+                div().w(rems_from_px(2.)).h(rems_from_px(3.0 + 9.0 * now * wobble)).rounded(px(1.)).bg(color)
             }))
         },
     )
@@ -412,7 +425,7 @@ fn arrive<E: Styled + IntoElement + 'static>(id: &'static str, element: E) -> im
     element.with_animation(
         id,
         Animation::new(Duration::from_millis(180)).with_easing(gpui::ease_out_quint()),
-        |el, delta| el.opacity(delta).mb(px(6.0 * (1.0 - delta))),
+        |el, delta| el.opacity(delta).mb(rems_from_px(6.0 * (1.0 - delta))),
     )
 }
 
@@ -424,9 +437,9 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
     let c = super::chrome::chrome(cx);
     let place = |el: Stateful<Div>| {
         el.absolute()
-            .right(px(12.))
-            .bottom(px(12.))
-            .h(px(32.))
+            .right(rems_from_px(12.))
+            .bottom(rems_from_px(12.))
+            .h(rems_from_px(32.))
             .flex()
             .items_center()
             .rounded(px(16.))
@@ -456,13 +469,13 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
                 .h_full()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .pl(px(12.))
-                .pr(px(4.))
-                .rounded_l(px(16.))
+                .gap(rems_from_px(10.))
+                .pl(rems_from_px(12.))
+                .pr(rems_from_px(4.))
+                .rounded_l(rems_from_px(16.))
                 .hover(move |s| s.bg(hover))
                 .child(beacon("dictation-beacon", rec))
-                .child(div().min_w(px(28.)).text_color(c.text).with_animation(
+                .child(div().min_w(rems_from_px(28.)).text_color(c.text).with_animation(
                     "dictation-elapsed",
                     Animation::new(Duration::from_secs(1)).repeat().with_max_fps(4.0),
                     move |time, _| time.child(elapsed(started)),
@@ -474,8 +487,8 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
                 })
                 .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.stop_dictation(cx)));
             let discard = control(Role::Button, t!("voice-discard"))
-                .size(px(24.))
-                .mx(px(4.))
+                .size(rems_from_px(24.))
+                .mx(rems_from_px(4.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -499,9 +512,9 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
                 place(div().id("dictation-pill"))
                     .role(Role::Status)
                     .aria_label(said.clone())
-                    .gap(px(8.))
-                    .pl(px(12.))
-                    .pr(px(14.))
+                    .gap(rems_from_px(8.))
+                    .pl(rems_from_px(12.))
+                    .pr(rems_from_px(14.))
                     .text_color(c.secondary)
                     .child(Spinner::new().xsmall().color(c.secondary))
                     .child(said),
@@ -521,11 +534,11 @@ pub fn badge(dictation: &Dictation, cx: &App) -> AnyElement {
             let started = dictation.started;
             control(Role::Button, t!("voice-stop"))
                 .flex_none()
-                .h(px(20.))
-                .px(px(8.))
+                .h(rems_from_px(20.))
+                .px(rems_from_px(8.))
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(rems_from_px(6.))
                 .rounded_full()
                 .text_xs()
                 .text_color(text)
@@ -547,8 +560,8 @@ pub fn badge(dictation: &Dictation, cx: &App) -> AnyElement {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(6.))
+            .gap(rems_from_px(6.))
+            .px(rems_from_px(6.))
             .text_xs()
             .text_color(theme.muted_foreground)
             .child(Spinner::new().xsmall().color(theme.muted_foreground))
@@ -562,7 +575,7 @@ pub fn target_dot(dictation: &Dictation, cx: &App) -> AnyElement {
     match dictation.phase {
         Phase::Recording => beacon("dictation-target", recording_colors(cx).0).into_any_element(),
         Phase::Transcribing => {
-            div().flex_none().size(px(7.)).rounded_full().bg(cx.theme().muted_foreground).into_any_element()
+            div().flex_none().size(rems_from_px(7.)).rounded_full().bg(cx.theme().muted_foreground).into_any_element()
         }
     }
 }
@@ -571,7 +584,7 @@ pub fn target_dot(dictation: &Dictation, cx: &App) -> AnyElement {
 /// The detail in the slot is the audio stack's: not ours to translate. The
 /// service's failures come back from the daemon as a `CallError` and are
 /// worded in `errors::describe`.
-fn describe(error: &Error) -> String {
+pub(crate) fn describe(error: &Error) -> String {
     match error {
         Error::NoMicrophone => t!("voice-no-microphone"),
         Error::MicrophoneOpen(detail) => t!("voice-microphone-failed", detail = detail.as_str()),

@@ -384,6 +384,23 @@ mod mouse {
     }
 
     #[test]
+    fn a_fractional_cell_reports_the_cell_under_the_pointer() {
+        let mut term = term();
+        term.feed(b"\x1b[?1000h\x1b[?1006h");
+        // Lilex at 13 px: the middle of column 60 is at 471.9 px.
+        let click = MouseEvent {
+            x: 60.5 * 7.8,
+            y: 1.5 * 17.0,
+            cell_width: 7.8,
+            cell_height: 17.0,
+            ..event(MouseAction::Press, MouseButton::Left, 0, 0)
+        };
+        assert_eq!(encode(&mut term, click), "\x1b[<0;61;2M");
+        let edge = MouseEvent { x: 79.9 * 7.8, ..click };
+        assert_eq!(encode(&mut term, edge), "\x1b[<0;80;2M");
+    }
+
+    #[test]
     fn motion_is_reported_once_per_cell() {
         let mut term = term();
         term.feed(b"\x1b[?1003h\x1b[?1006h");

@@ -14,15 +14,16 @@ mod notify;
 mod pairing;
 mod palette;
 mod problems;
+pub(crate) mod scale;
 mod sessions;
-mod settings;
+pub(crate) mod settings;
 mod shell;
 #[cfg(feature = "snapshots")]
 pub mod snapshots;
 mod status;
 mod table;
 mod terminal;
-mod voice;
+pub(crate) mod voice;
 mod window;
 
 #[cfg(test)]

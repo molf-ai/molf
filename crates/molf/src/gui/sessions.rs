@@ -23,6 +23,7 @@ use super::{
     control::control_with_id,
     shell::{self, Dragged, Shell},
 };
+use crate::gui::scale::rems_from_px;
 use crate::t;
 
 struct RowGhost(SharedString);
@@ -33,7 +34,7 @@ impl Render for RowGhost {
         div()
             .px_2()
             .py_1()
-            .rounded(px(4.))
+            .rounded(rems_from_px(4.))
             .bg(theme.secondary)
             .border_1()
             .border_color(theme.border)
@@ -270,12 +271,12 @@ impl SessionList {
             .debug_selector(move || if pinned { "head-pinned".into() } else { "head-others".into() })
             .flex()
             .items_end()
-            .pt(px(12.))
-            .pb(px(4.))
-            .px(px(10.))
-            .rounded(px(6.))
-            .text_size(px(11.))
-            .line_height(px(14.))
+            .pt(rems_from_px(12.))
+            .pb(rems_from_px(4.))
+            .px(rems_from_px(10.))
+            .rounded(rems_from_px(6.))
+            .text_size(rems_from_px(11.))
+            .line_height(rems_from_px(14.))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(c.secondary)
             .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
@@ -424,10 +425,10 @@ impl SessionList {
         let row = control_with_id(("session", id.0), Role::ListItem, label.clone())
             .debug_selector(move || format!("session-{}", id.0))
             .group("row")
-            .h(px(42.))
-            .pl(px(10.))
-            .pr(px(6.))
-            .gap(px(9.))
+            .h(rems_from_px(42.))
+            .pl(rems_from_px(10.))
+            .pr(rems_from_px(6.))
+            .gap(rems_from_px(9.))
             .flex()
             .items_center()
             .rounded(px(8.))
@@ -450,7 +451,7 @@ impl SessionList {
             .when_some(tooltip, |row, tooltip| {
                 row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             })
-            .child(div().w(px(8.)).flex_none().flex().justify_center().map(|slot| match dictating {
+            .child(div().w(rems_from_px(8.)).flex_none().flex().justify_center().map(|slot| match dictating {
                 Some(dictating) => slot.child(dictating),
                 None => slot.children(dot),
             }))
@@ -629,7 +630,7 @@ impl Render for SessionList {
                 this.cancel_rename(cx);
                 this.keyboard_to_terminal(cx);
             }))
-            .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().pb(px(8.)).gap(px(2.)).children(rows))
+            .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().pb(rems_from_px(8.)).gap(rems_from_px(2.)).children(rows))
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {
                 if !event.bounds.contains(&event.event.position) && this.drop_index.take().is_some() {
                     cx.notify();

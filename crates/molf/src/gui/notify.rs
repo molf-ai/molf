@@ -22,6 +22,8 @@ pub struct Note {
     pub folder: String,
     /// The agent asks for a permission: `Yes` can answer it from the note.
     pub answerable: bool,
+    /// Shown without the desktop's sound (`agent.sound`).
+    pub quiet: bool,
 }
 
 /// What the person did with a note.
@@ -237,7 +239,10 @@ mod linux {
                 Command::Show(session, note) => {
                     let replaces = shown.lock().unwrap_or_else(PoisonError::into_inner).0.get(&session).copied();
                     let body = if markup { escape(&note.body()) } else { note.body() };
-                    let hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from(APP))]);
+                    let mut hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from(APP))]);
+                    if note.quiet {
+                        hints.insert("suppress-sound", zbus::zvariant::Value::from(true));
+                    }
                     let show = t!("notify-show");
                     let actions = [DEFAULT_ACTION, show.as_str()];
                     let args = (

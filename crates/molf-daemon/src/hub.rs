@@ -25,8 +25,8 @@ use molf_platform::{
     persist::{self, Loaded, Writer},
 };
 use molf_proto::{
-    CallError, CallResult, DaemonProblem, ErrorCode, Lifecycle, RefusedReason, SessionId, SessionInfo, SessionMeta,
-    Spawn, Update, WirePath,
+    CallError, CallResult, DaemonProblem, DaemonSettingsState, DeviceInfo, ErrorCode, InstalledAgent, Lifecycle,
+    RefusedReason, RemoteStatus, SessionId, SessionInfo, SessionMeta, Spawn, Update, WirePath,
 };
 use molf_session::{Event, Session};
 
@@ -40,6 +40,7 @@ use crate::{
     registry::{Outbox, Persist, Registry, Removed},
     remote::{Remote, devices::now_secs, listen::AddressSource},
     seat::{Open, Pending},
+    settings::SettingsFile,
     signal::Signal,
     state::DaemonState,
     tray::Tray,
@@ -86,9 +87,17 @@ pub struct Hub {
     tray: Arc<Tray>,
     /// The network side (MB5): listeners, devices, pairing.
     remote: Arc<Remote>,
+    /// `daemon.json`, which the settings window reads and edits through
+    /// the daemon (C13).
+    settings: Arc<SettingsFile>,
+    /// What became of each agent adapter, as last looked at (DM15).
+    agents: Arc<Mutex<Vec<InstalledAgent>>>,
 }
 
 impl Hub {
+    // Everything the daemon's parts are, handed over once, by `Daemon::assemble`
+    // only: a struct for it would be this list again under another name.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         dirs: Dirs,
         config: Config,
@@ -96,6 +105,8 @@ impl Hub {
         tray: Arc<Tray>,
         leaving: Sender<()>,
         addresses: Box<dyn AddressSource>,
+        settings: Arc<SettingsFile>,
+        agents: Arc<Mutex<Vec<InstalledAgent>>>,
     ) -> Arc<Self> {
         let path = dirs.daemon_state_file();
         let clock = Clock::start();
@@ -149,6 +160,8 @@ impl Hub {
                 leaving,
                 tray,
                 dirs,
+                settings,
+                agents,
             }
         });
         if let Some(bad) = std::env::var_os(crate::probation::ROLLED_BACK) {
@@ -195,6 +208,51 @@ impl Hub {
 
     pub fn remote(&self) -> &Arc<Remote> {
         &self.remote
+    }
+
+    // ------------------------------------------------------------ settings (C13)
+
+    pub fn settings(&self) -> &Arc<SettingsFile> {
+        &self.settings
+    }
+
+    /// Answers `reply_id` with `daemon.json`'s values, and from then on
+    /// tells `client` every change. Under the store's lock: a change made
+    /// in between is either in the answer or comes after it.
+    pub fn subscribe_settings(&self, client: u64, reply_id: u32) {
+        self.settings.with_state(|state| self.registry.lock().unwrap().subscribe_settings(client, reply_id, state));
+    }
+
+    pub fn settings_changed(&self, state: DaemonSettingsState) {
+        self.registry.lock().unwrap().tell_settings(state);
+    }
+
+    /// The agent adapters as last looked at.
+    pub fn agents(&self) -> Vec<InstalledAgent> {
+        self.agents.lock().unwrap().clone()
+    }
+
+    /// Looks for the agents again — a CLI installed since the daemon
+    /// started — and hands `then` what was found, from another thread.
+    pub fn rescan_agents(&self, then: impl FnOnce(Vec<InstalledAgent>) + Send + 'static) {
+        crate::adapters::install(&self.dirs, self.agents.clone(), then);
+    }
+
+    /// What the network side does now (MB5), for the settings window.
+    pub fn remote_status(&self) -> RemoteStatus {
+        let connected = self.registry.lock().unwrap().devices_connected();
+        self.remote.status(connected)
+    }
+
+    /// The paired phones, each marked with whether it is connected now.
+    pub fn devices(&self) -> Vec<DeviceInfo> {
+        let registry = self.registry.lock().unwrap();
+        let mut devices = self.remote.devices();
+        for device in &mut devices {
+            device.connected = molf_tls::Fingerprint::parse(&device.fingerprint)
+                .is_some_and(|fingerprint| registry.device_connected(fingerprint));
+        }
+        devices
     }
 
     /// Runs `job` on the clock's thread after `delay`.

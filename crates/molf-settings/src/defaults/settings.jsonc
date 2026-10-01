@@ -13,7 +13,10 @@
     // Keys other than colours are skipped, so a whole Ghostty config pastes.
     "custom": null,
     // "system" follows the locale of the session, otherwise a language tag.
-    "language": "system"
+    "language": "system",
+    // The whole window at once, interface and terminals: 1 is 100%, 1.25 is
+    // 125%. The zoom keys change it; kept between 0.5 and 3.
+    "zoom": 1
   },
   "terminal": {
     // Lilex travels inside the binary; any other name falls back to it.
@@ -28,6 +31,11 @@
     "bell": "visual",
     // Ask before pasting text that contains a line break.
     "confirm_multiline_paste": true,
+    // Ask before closing the tab of a terminal a program still runs in;
+    // false closes it and the program ends.
+    "confirm_close": true,
+    // A selection goes to the clipboard at once, without a copy key.
+    "copy_on_select": false,
     // Linux only: a selection lands in the primary selection and the middle
     // button pastes it. The key does not exist on macOS.
     "primary_selection": true
@@ -42,6 +50,13 @@
     "notify": "done",
     // One agent otherwise than the rest, by its CLI's name:
     // { "codex": "waiting" }; null is the same as "notify".
-    "per_agent": {}
+    "per_agent": {},
+    // "system" plays the desktop's notification sound, "none" none.
+    "sound": "system"
+  },
+  "microphone": {
+    // The input dictation records from, by the name the sound system gives
+    // it; null follows the system's default input.
+    "device": null
   }
 }

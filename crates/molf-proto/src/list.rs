@@ -192,6 +192,7 @@ mod tests {
             history_lost: false,
             pinned: false,
             resume: None,
+            progress: None,
         }
     }
 

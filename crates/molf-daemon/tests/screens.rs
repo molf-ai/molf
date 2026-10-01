@@ -227,3 +227,28 @@ fn a_window_that_attaches_late_learns_the_mouse_mode() {
     assert!(late.attach(session.id).screen.mouse, "a window attaching now is told the mode");
     control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
+
+/// OSC 9;4 is the session's: a window or a phone that comes later sees the
+/// bar Claude Code put up, and its end takes it away.
+#[test]
+fn a_programs_progress_is_part_of_the_session() {
+    let daemon = start();
+    let control = connect(&daemon);
+    control.call(Call::SubscribeSessions);
+    let session = control.spawn_program(
+        std::path::Path::new("/tmp"),
+        Some("/bin/sh"),
+        &["-c", "printf '\\033]9;4;1;70\\007'; sleep 0.5; printf '\\033]9;4;0\\007'; sleep 60"],
+    );
+    let shown = control.wait_for(|update| match update {
+        Update::SessionChanged { session: info } if info.id == session.id && info.progress.is_some() => info.progress,
+        _ => None,
+    });
+    assert_eq!(shown, Some(Progress { state: ProgressState::Normal, percent: Some(70) }));
+    let gone = control.wait_for(|update| match update {
+        Update::SessionChanged { session: info } if info.id == session.id && info.progress.is_none() => Some(()),
+        _ => None,
+    });
+    assert!(gone.is_some());
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+}

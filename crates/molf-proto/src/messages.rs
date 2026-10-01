@@ -504,21 +504,39 @@ pub enum Update {
 pub enum DaemonProblem {
     /// The state file could not be read. It was moved aside to `kept_as` as
     /// evidence, and the daemon started without the sessions it named (ST8).
-    StateSetAside { kept_as: WirePath, detail: String },
+    StateSetAside {
+        kept_as: WirePath,
+        detail: String,
+    },
     /// The state file could not be read and could not be moved aside. It is
     /// left where it is, and nothing is saved in this run of the daemon.
-    StateUnreadable { path: WirePath, detail: String },
+    StateUnreadable {
+        path: WirePath,
+        detail: String,
+    },
     /// The last write of the state file failed; the file still holds what
     /// was written before it. Gone once a later write succeeds.
-    StateNotWritten { path: WirePath, detail: String },
+    StateNotWritten {
+        path: WirePath,
+        detail: String,
+    },
     /// An entry of `remote.listen` in daemon.json is not listened on: a
     /// wildcard, a spelling that is neither `<interface>:<port>` nor
     /// `<ip>:<port>`, or a port that is taken (MB5). The other entries
     /// are served.
-    RemoteListen { listen: String, detail: String },
+    RemoteListen {
+        listen: String,
+        detail: String,
+    },
     /// The daemon's own key or certificate under `remote/` cannot be read.
     /// It is not replaced — a new key would unpair every phone at once —
     /// and nothing is listened on until it is readable again.
-    RemoteIdentity { path: WirePath, detail: String },
-    RolledBack { path: WirePath, detail: String },
+    RemoteIdentity {
+        path: WirePath,
+        detail: String,
+    },
+    RolledBack {
+        path: WirePath,
+        detail: String,
+    },
 }

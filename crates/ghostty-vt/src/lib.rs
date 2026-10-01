@@ -45,6 +45,7 @@ const OPT_COLOR_PALETTE: c_int = 14;
 const OPT_SCROLLBACK_MAX_LINES: c_int = 28;
 const OPT_SCROLLBACK_MAX_BYTES: c_int = 27;
 const OPT_DESKTOP_NOTIFICATION: c_int = 29;
+const OPT_PROGRESS_REPORT: c_int = 30;
 
 // GhosttyTerminalData
 const DATA_COLS: c_int = 1;
@@ -75,6 +76,43 @@ struct DesktopNotification {
     size: usize,
     title: BorrowedString,
     body: BorrowedString,
+}
+
+#[repr(C)]
+struct ProgressReport {
+    size: usize,
+    state: c_int,
+    progress: i8,
+}
+
+/// What a program says of its own progress with OSC 9;4, the way Ghostty and
+/// Windows Terminal show it under the title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgressState {
+    Normal,
+    Error,
+    Indeterminate,
+    Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub state: ProgressState,
+    pub percent: Option<u8>,
+}
+
+impl Progress {
+    fn from_report(state: c_int, progress: i8) -> Option<Self> {
+        let state = match state {
+            1 => ProgressState::Normal,
+            2 => ProgressState::Error,
+            3 => ProgressState::Indeterminate,
+            4 => ProgressState::Paused,
+            _ => return None,
+        };
+        let percent = u8::try_from(progress).ok().map(|percent| percent.min(100));
+        Some(Self { state, percent })
+    }
 }
 
 unsafe extern "C" {
@@ -219,6 +257,8 @@ pub trait Hooks: Send {
     fn pwd_changed(&self, pwd: &[u8]);
     fn bell(&self);
     fn notification(&self, title: &str, body: &str);
+    /// OSC 9;4; `None` when the program took its progress away.
+    fn progress(&self, _progress: Option<Progress>) {}
 }
 
 impl Term {
@@ -260,6 +300,7 @@ impl Term {
         let title: unsafe extern "C" fn(Terminal, *mut c_void) = hook_title;
         let pwd: unsafe extern "C" fn(Terminal, *mut c_void) = hook_pwd;
         let notification: unsafe extern "C" fn(Terminal, *mut c_void, *const DesktopNotification) = hook_notification;
+        let progress: unsafe extern "C" fn(Terminal, *mut c_void, *const ProgressReport) = hook_progress;
         // Every one of these can only fail on a wrong option number, which
         // is our bug and the same on every run; a terminal missing its
         // write-back channel would leave a program waiting for replies
@@ -271,6 +312,7 @@ impl Term {
             (OPT_TITLE_CHANGED, title as *const () as *const c_void),
             (OPT_PWD_CHANGED, pwd as *const () as *const c_void),
             (OPT_DESKTOP_NOTIFICATION, notification as *const () as *const c_void),
+            (OPT_PROGRESS_REPORT, progress as *const () as *const c_void),
         ] {
             let rc = unsafe { ghostty_terminal_set(self.raw, option, value) };
             assert_eq!(rc, SUCCESS, "install hook option {option}");
@@ -490,6 +532,13 @@ unsafe extern "C" fn hook_notification(_: Terminal, userdata: *mut c_void, notif
     };
     let text = |s: &BorrowedString| String::from_utf8_lossy(unsafe { bytes(s.ptr, s.len) }).into_owned();
     hooks.notification(&text(&notification.title), &text(&notification.body));
+}
+
+unsafe extern "C" fn hook_progress(_: Terminal, userdata: *mut c_void, report: *const ProgressReport) {
+    let (Some(hooks), Some(report)) = (unsafe { hooks(userdata) }, unsafe { report.as_ref() }) else {
+        return;
+    };
+    hooks.progress(Progress::from_report(report.state, report.progress));
 }
 
 // The handle is an opaque pointer, so Rust refuses to move it across threads

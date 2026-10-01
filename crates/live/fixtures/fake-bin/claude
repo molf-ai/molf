@@ -1,7 +1,7 @@
 #!/bin/sh
 # A stand-in for Claude Code, for the `agent` live test. It honours
-# `--settings FILE` the way the real CLI does: by running the hook commands it
-# finds there, with the event's JSON on stdin, in the order a short turn fires
+# `--plugin-dir DIR` the way the real CLI does: by running the hook commands it
+# finds in DIR/hooks/hooks.json, with the event's JSON on stdin, in the order a short turn fires
 # them. It parses nothing else and talks to no network.
 #
 # The turn advances only when the test says so: before each beat it waits for
@@ -19,16 +19,16 @@ while [ $# -gt 0 ]; do
       echo "${FAKE_AGENT_VERSION:-2.1.278} (Claude Code)"
       exit 0
       ;;
-    --settings)
-      settings="$2"
+    --plugin-dir)
+      settings="$2/hooks/hooks.json"
       shift
       ;;
-    --settings=*) settings="${1#--settings=}" ;;
+    --plugin-dir=*) settings="${1#--plugin-dir=}/hooks/hooks.json" ;;
   esac
   shift
 done
 [ -n "$settings" ] || {
-  echo "fake claude: no --settings, so no hooks"
+  echo "fake claude: no --plugin-dir, so no hooks"
   exit 0
 }
 [ -n "${FAKE_AGENT_GATE:-}" ] || {

@@ -65,12 +65,20 @@ impl Agent {
         }
     }
 
-    /// The one file of this adapter's own in `runtime_dir`, if it has one.
-    /// `prepare` writes it, the shim runs the CLI bare when it is gone, and
-    /// uninstalling removes it — all three ask here.
+    /// The file of this adapter's own in `runtime_dir` that a launch needs, if
+    /// it has one: `prepare` writes it and the shim runs the CLI bare when it
+    /// is gone.
     pub(crate) fn file(self, runtime_dir: &Path) -> Option<PathBuf> {
         match self {
-            Agent::Claude => Some(claude::settings_file(runtime_dir)),
+            Agent::Claude => Some(claude::hooks_file(runtime_dir)),
+            Agent::Codex => None,
+        }
+    }
+
+    /// Everything of this adapter's own in `runtime_dir`, for uninstalling.
+    pub(crate) fn home(self, runtime_dir: &Path) -> Option<PathBuf> {
+        match self {
+            Agent::Claude => Some(claude::plugin_dir(runtime_dir)),
             Agent::Codex => None,
         }
     }
@@ -112,8 +120,6 @@ impl Agent {
 pub(crate) struct Injection {
     /// Words put in front of the user's own arguments.
     pub(crate) words: Vec<String>,
-    /// Flags of the user's that these words would fight with (see `shim`).
-    pub(crate) stand_aside: &'static [&'static str],
 }
 
 /// How much of a prompt is kept. The daemon only names the session after its

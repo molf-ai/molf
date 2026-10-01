@@ -10,6 +10,11 @@ struct TerminalScreen: View {
         VStack(spacing: 0) {
             TerminalRepresentable(model: model, red: model.dictation?.ref == ref)
                 .padding(EdgeInsets(top: 12, leading: 8, bottom: 8, trailing: 8))
+                .overlay(alignment: .top) {
+                    if let progress = model.row(ref)?.progress {
+                        ProgressStrip(progress: progress)
+                    }
+                }
             KeyPanel(model: model, host: ref.host)
                 .padding(.horizontal, 8)
                 .padding(.bottom, keyboard ? 8 : -8)

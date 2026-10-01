@@ -1058,8 +1058,15 @@ impl Worker {
 
 fn kickstart(label: &str) -> std::io::Result<()> {
     let target = format!("gui/{}/{label}", unsafe { libc::getuid() });
-    let status = std::process::Command::new("/bin/launchctl").args(["kickstart", &target]).stdin(std::process::Stdio::null()).status()?;
-    if status.success() { Ok(()) } else { Err(std::io::Error::other(format!("launchctl kickstart {target}: {status}"))) }
+    let status = std::process::Command::new("/bin/launchctl")
+        .args(["kickstart", &target])
+        .stdin(std::process::Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("launchctl kickstart {target}: {status}")))
+    }
 }
 
 /// The daemon is started as the GUI starts it (A1): the executable given,

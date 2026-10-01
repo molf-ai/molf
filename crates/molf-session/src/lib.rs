@@ -30,8 +30,8 @@ use std::{
 mod input;
 
 pub use ghostty_vt::{
-    Cells, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll, Scrollbar, SearchMatch, Span,
-    attrs,
+    Cells, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Progress, ProgressState, Rgb, Scroll,
+    Scrollbar, SearchMatch, Span, attrs,
 };
 use ghostty_vt::{Hooks, KeyEvent, NOMINAL_CELL_PIXELS, Renderer, SearchAnchor, Term};
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
@@ -68,6 +68,7 @@ pub enum Event {
         title: String,
         body: String,
     },
+    Progress(Option<Progress>),
     Exited(Exit),
 }
 
@@ -310,6 +311,7 @@ enum Reported {
     Pwd(Vec<u8>),
     Bell,
     Notification { title: String, body: String },
+    Progress(Option<Progress>),
 }
 
 impl Shared {
@@ -340,6 +342,7 @@ impl Shared {
                 }
                 Reported::Bell => Event::Bell,
                 Reported::Notification { title, body } => Event::Notification { title, body },
+                Reported::Progress(progress) => Event::Progress(progress),
             };
             self.emit(event);
         }
@@ -430,6 +433,10 @@ impl Hooks for EngineHooks {
 
     fn notification(&self, title: &str, body: &str) {
         self.report(Reported::Notification { title: title.to_string(), body: body.to_string() });
+    }
+
+    fn progress(&self, progress: Option<Progress>) {
+        self.report(Reported::Progress(progress));
     }
 }
 
@@ -1020,7 +1027,8 @@ fn read_from_holder(shared: &Shared, reader: &mut client::Reader) {
                 shared.last_output_ms.store(shared.started.elapsed().as_millis() as u64, Ordering::Relaxed);
                 shared.deliver_reported();
                 shared.emit(Event::Output);
-                if shared.fed.load(Ordering::Acquire) - shared.checkpointed.load(Ordering::Acquire) >= CHECKPOINT_BYTES {
+                if shared.fed.load(Ordering::Acquire) - shared.checkpointed.load(Ordering::Acquire) >= CHECKPOINT_BYTES
+                {
                     shared.checkpoint();
                 }
             }

@@ -100,6 +100,7 @@ mod layout {
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_LINES", OPT_SCROLLBACK_MAX_LINES),
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_BYTES", OPT_SCROLLBACK_MAX_BYTES),
             ("GhosttyTerminalOption", "DESKTOP_NOTIFICATION", OPT_DESKTOP_NOTIFICATION),
+            ("GhosttyTerminalOption", "PROGRESS_REPORT", OPT_PROGRESS_REPORT),
             ("GhosttyTerminalData", "COLS", DATA_COLS),
             ("GhosttyTerminalData", "ROWS", DATA_ROWS),
             ("GhosttyTerminalData", "ACTIVE_SCREEN", DATA_ACTIVE_SCREEN),
@@ -1141,7 +1142,10 @@ mod snapshot {
     fn measure_ten_thousand_lines() {
         let mut term = Term::new(200, 50, 10_000);
         for line in 0..10_000 {
-            term.feed(format!("\x1b[3{}mline {line} with some text to make it look like a build log\x1b[0m\r\n", line % 8).as_bytes());
+            term.feed(
+                format!("\x1b[3{}mline {line} with some text to make it look like a build log\x1b[0m\r\n", line % 8)
+                    .as_bytes(),
+            );
         }
         let start = std::time::Instant::now();
         let bytes = term.snapshot().unwrap();
@@ -1150,5 +1154,42 @@ mod snapshot {
         let back = Term::restore(&bytes, 10_000).unwrap();
         eprintln!("10k lines: {} KiB, encode {encoded:?}, decode {:?}", bytes.len() / 1024, start.elapsed());
         assert_eq!(back.scrollbar(), term.scrollbar());
+    }
+}
+
+mod progress {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    struct Recorder(Arc<Mutex<Vec<Option<Progress>>>>);
+
+    impl Hooks for Recorder {
+        fn write_pty(&self, _: &[u8]) {}
+        fn title_changed(&self, _: &str) {}
+        fn pwd_changed(&self, _: &[u8]) {}
+        fn bell(&self) {}
+        fn notification(&self, _: &str, _: &str) {}
+        fn progress(&self, progress: Option<Progress>) {
+            self.0.lock().unwrap().push(progress);
+        }
+    }
+
+    #[test]
+    fn osc_9_4_reaches_the_host_in_every_state() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut term = Term::new(80, 24, 100);
+        term.set_hooks(Box::new(Recorder(seen.clone())));
+        term.feed(b"\x1b]9;4;3\x07\x1b]9;4;1;70\x07\x1b]9;4;2;40\x07\x1b]9;4;4\x07\x1b]9;4;0\x07");
+        let normal = |state, percent| Some(Progress { state, percent });
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                normal(ProgressState::Indeterminate, None),
+                normal(ProgressState::Normal, Some(70)),
+                normal(ProgressState::Error, Some(40)),
+                normal(ProgressState::Paused, None),
+                None,
+            ]
+        );
     }
 }

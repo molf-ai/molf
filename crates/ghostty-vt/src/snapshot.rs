@@ -54,15 +54,25 @@ impl Term {
 
     pub fn restore(bytes: &[u8], scrollback_lines: usize) -> Result<Self, SnapshotError> {
         let mut decoder: Decoder = std::ptr::null_mut();
-        check(unsafe { ghostty_snapshot_decoder_new_buf(std::ptr::null(), &mut decoder, bytes.as_ptr(), bytes.len()) })?;
+        check(unsafe {
+            ghostty_snapshot_decoder_new_buf(std::ptr::null(), &mut decoder, bytes.as_ptr(), bytes.len())
+        })?;
         let (limit, retain) = (CONTINUATION_LIMIT, true);
         let mut raw: Terminal = std::ptr::null_mut();
         let decoded = check(unsafe {
-            ghostty_snapshot_decoder_set(decoder, DECODER_OPT_MAX_CONTINUATION_BYTES, &limit as *const usize as *const c_void)
+            ghostty_snapshot_decoder_set(
+                decoder,
+                DECODER_OPT_MAX_CONTINUATION_BYTES,
+                &limit as *const usize as *const c_void,
+            )
         })
         .and_then(|()| {
             check(unsafe {
-                ghostty_snapshot_decoder_set(decoder, DECODER_OPT_RETAIN_CONTINUATION, &retain as *const bool as *const c_void)
+                ghostty_snapshot_decoder_set(
+                    decoder,
+                    DECODER_OPT_RETAIN_CONTINUATION,
+                    &retain as *const bool as *const c_void,
+                )
             })
         })
         .and_then(|()| check(unsafe { ghostty_snapshot_decoder_decode(decoder, &mut raw) }));

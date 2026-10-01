@@ -35,6 +35,7 @@ pub struct Meta {
     pub palette: Option<[u32; 16]>,
     pub accents: molf_proto::Accents,
     pub resume: Option<crate::state::Resume>,
+    pub progress: Option<molf_proto::Progress>,
 }
 
 impl Meta {
@@ -271,6 +272,7 @@ impl Entry {
             history_lost: meta.history_lost,
             pinned: meta.pinned,
             resume: meta.resume.as_ref().filter(|_| meta.agent.info().is_none()).map(crate::state::Resume::command),
+            progress: meta.progress,
         }
     }
 

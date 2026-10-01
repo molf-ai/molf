@@ -6,8 +6,8 @@
 //! crosses the wire is codes and data (L3).
 
 mod adapters;
-mod awake;
 mod agent;
+mod awake;
 mod clock;
 mod compress;
 mod config;
@@ -44,7 +44,6 @@ use std::os::unix::process::CommandExt;
 
 const UPGRADE_LOOK: std::time::Duration = std::time::Duration::from_secs(10);
 const UPGRADE_EXIT: i32 = 75;
-pub use molf_session::use_holder;
 pub use crate::{
     remote::{
         accept::HANDSHAKES,
@@ -52,6 +51,7 @@ pub use crate::{
     },
     tray::StartTray,
 };
+pub use molf_session::use_holder;
 
 /// Runs as the daemon: detach, take the lock, bind, serve, and leave when
 /// the hub says so. Returns only when another daemon already holds the lock.
@@ -72,7 +72,10 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>, foreground: bool) -> std::io::Re
             tracing::error!(fallback = %good.display(), "this binary failed {} starts in a row", probation::TRIES);
             drop(lock);
             let bad = std::env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_default();
-            let error = std::process::Command::new(&good).args(std::env::args_os().skip(1)).env(probation::ROLLED_BACK, bad).exec();
+            let error = std::process::Command::new(&good)
+                .args(std::env::args_os().skip(1))
+                .env(probation::ROLLED_BACK, bad)
+                .exec();
             return Err(error);
         }
     };
@@ -93,14 +96,18 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>, foreground: bool) -> std::io::Re
         let (hub, upgraded) = (daemon.hub.clone(), upgraded.clone());
         let installed = std::env::current_exe()?;
         let me = probation::identity(&installed);
-        std::thread::Builder::new().name("upgrade".into()).spawn(move || loop {
-            std::thread::sleep(UPGRADE_LOOK);
-            let now = probation::identity(&installed);
-            if now.is_some() && now != me {
-                tracing::info!("the installed binary changed: leaving for the new one, sessions stay with their holders");
-                upgraded.store(true, Ordering::Release);
-                hub.leave();
-                return;
+        std::thread::Builder::new().name("upgrade".into()).spawn(move || {
+            loop {
+                std::thread::sleep(UPGRADE_LOOK);
+                let now = probation::identity(&installed);
+                if now.is_some() && now != me {
+                    tracing::info!(
+                        "the installed binary changed: leaving for the new one, sessions stay with their holders"
+                    );
+                    upgraded.store(true, Ordering::Release);
+                    hub.leave();
+                    return;
+                }
             }
         })?;
     }

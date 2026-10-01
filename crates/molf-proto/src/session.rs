@@ -102,6 +102,26 @@ pub struct SessionInfo {
     /// restarted: its command line, offered while no agent runs here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,
+    /// What the program says of its own progress (OSC 9;4), as Ghostty shows
+    /// it under the title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Progress>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    pub state: ProgressState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressState {
+    Normal,
+    Error,
+    Indeterminate,
+    Paused,
 }
 
 /// Total rows of scrollable area, where the viewport starts, and how tall it

@@ -111,11 +111,11 @@ fn the_real_cli_is_found_behind_the_shim_and_gets_the_hooks() {
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
 
-    let settings = world.runtime.join("claude-hooks.json");
+    let plugin = world.runtime.join("claude-plugin");
     let report = world.reported("claude");
     assert_eq!(
         report[2..],
-        ["[--settings]".to_string(), format!("[{}]", settings.display()), "[-p]".into(), "[hello]".into()]
+        ["[--plugin-dir]".to_string(), format!("[{}]", plugin.display()), "[-p]".into(), "[hello]".into()]
     );
 }
 
@@ -187,7 +187,7 @@ fn outside_molf_the_shim_is_a_plain_passthrough() {
 }
 
 #[test]
-fn the_users_own_settings_flag_wins() {
+fn the_users_own_settings_flag_keeps_the_hooks() {
     let world = world();
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
     world.install();
@@ -195,13 +195,10 @@ fn the_users_own_settings_flag_wins() {
     for typed in [&["--settings", "{}"][..], &["--settings={}", "-p"]] {
         world.run("claude", &path, true, typed);
         let report = world.reported("claude");
-        assert_eq!(report[1], "run=unset");
-        assert_eq!(report.len(), 2 + typed.len(), "{report:?}");
+        assert_ne!(report[1], "run=unset", "{report:?}");
+        assert_eq!(report[2], "[--plugin-dir]", "{report:?}");
+        assert_eq!(report[4..], typed.iter().map(|word| format!("[{word}]")).collect::<Vec<_>>()[..], "{report:?}");
     }
-    // After `--` it is a prompt that happens to mention the flag.
-    world.run("claude", &path, true, &["--", "--settings"]);
-    assert!(world.reported("claude").contains(&"[--settings]".to_string()));
-    assert_ne!(world.reported("claude")[1], "run=unset");
 }
 
 #[test]
@@ -256,16 +253,16 @@ fn an_agent_run_of_another_session_does_not_hold_hooks_back() {
         assert!(out.status.success(), "{why}");
         let report = world.reported("claude");
         assert_ne!(report[1], "run=41-9", "{why}: a run of its own: {report:?}");
-        assert!(report.contains(&"[--settings]".to_string()), "{why}: hooks attached: {report:?}");
+        assert!(report.contains(&"[--plugin-dir]".to_string()), "{why}: hooks attached: {report:?}");
     }
 }
 
 #[test]
-fn a_missing_settings_file_means_a_bare_launch_not_a_broken_one() {
+fn a_missing_hooks_file_means_a_bare_launch_not_a_broken_one() {
     let world = world();
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
     world.install();
-    fs::remove_file(world.runtime.join("claude-hooks.json")).unwrap();
+    fs::remove_file(world.runtime.join("claude-plugin/hooks/hooks.json")).unwrap();
     world.run("claude", &world.path(&[&world.shims, &world.real]), true, &["-p"]);
     assert_eq!(world.reported("claude")[1..], ["run=unset", "[-p]"]);
 }
@@ -290,7 +287,7 @@ fn no_hook_to_run_leaves_no_shim_to_run_it() {
     let installed = install_with_path(&world.shims, &world.runtime, &world.hook, world.real.clone().into(), |_| {});
     assert_eq!(installed.unwrap_err().kind(), std::io::ErrorKind::NotFound);
     assert_eq!(fs::read_dir(&world.shims).unwrap().count(), 0);
-    assert!(!world.runtime.join("claude-hooks.json").exists());
+    assert!(!world.runtime.join("claude-plugin").exists());
 }
 
 #[test]
@@ -311,7 +308,7 @@ fn somebody_elses_path_walking_wrapper_does_not_make_a_loop() {
     let report = world.reported("claude");
     // Through theirs exactly once, with our hooks added exactly once.
     assert_eq!(report.iter().filter(|line| *line == "[--theirs]").count(), 1, "{report:?}");
-    assert_eq!(report.iter().filter(|line| *line == "[--settings]").count(), 1, "{report:?}");
+    assert_eq!(report.iter().filter(|line| *line == "[--plugin-dir]").count(), 1, "{report:?}");
     assert_eq!(report.last().unwrap(), "[-p]");
 }
 
@@ -329,7 +326,7 @@ fn a_molf_started_inside_a_molf_terminal_still_finds_the_cli() {
     let out = world.run("claude", &world.path(&[&world.shims, &outer, &world.real]), true, &["-p"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let report = world.reported("claude");
-    assert_eq!(report.iter().filter(|line| *line == "[--settings]").count(), 1, "{report:?}");
+    assert_eq!(report.iter().filter(|line| *line == "[--plugin-dir]").count(), 1, "{report:?}");
     assert_eq!(report.last().unwrap(), "[-p]");
 }
 
@@ -364,7 +361,7 @@ fn versions_decide_what_is_installed() {
         "{reports:?}"
     );
     assert!(!world.shims.join("claude").exists(), "flags an old CLI does not know would stop it from starting");
-    assert!(!world.runtime.join("claude-hooks.json").exists());
+    assert!(!world.runtime.join("claude-plugin").exists());
     let line = reports.iter().find(|report| report.agent == Agent::Claude).unwrap().to_string();
     assert!(line.contains("older than 2.1.139"), "{line}");
 
@@ -457,12 +454,11 @@ fn a_runtime_dir_that_needs_quoting_keeps_codex_out_and_claude_in() {
     assert!(!world.shims.join("codex").exists());
     assert!(matches!(outcome(&reports, Agent::Claude), Outcome::Attached { .. }));
 
-    // Claude Code takes the path as a JSON string, and the shim hands it over
-    // intact through its own quoting.
+    // The shim hands the folder over intact through its own quoting.
     world.run("claude", &world.path(&[&world.shims, &world.real]), true, &[]);
     assert_eq!(
         world.reported("claude")[2..4],
-        ["[--settings]".to_string(), format!("[{}]", hard.join("claude-hooks.json").display())]
+        ["[--plugin-dir]".to_string(), format!("[{}]", hard.join("claude-plugin").display())]
     );
 }
 
@@ -494,7 +490,8 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
     stand_in(&world.real, "codex", "codex-cli 0.155.0");
     world.install();
-    let files = [world.shims.join("claude"), world.shims.join("codex"), world.runtime.join("claude-hooks.json")];
+    let files =
+        [world.shims.join("claude"), world.shims.join("codex"), world.runtime.join("claude-plugin/hooks/hooks.json")];
     let identity = |path: &PathBuf| {
         let meta = fs::symlink_metadata(path).unwrap();
         (meta.ino(), meta.mtime(), meta.mtime_nsec())

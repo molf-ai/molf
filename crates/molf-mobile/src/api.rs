@@ -445,14 +445,13 @@ impl Core {
 
     /// The window's theme changed, or the session was made elsewhere (T12).
     pub fn set_colors(&self, host: String, session: u64, colors: Colors) {
-        let call =
-            Call::SetColors {
-                session: SessionId(session),
-                fg: colors.fg,
-                bg: colors.bg,
-                palette: colors.palette(),
-                accents: colors.accents(),
-            };
+        let call = Call::SetColors {
+            session: SessionId(session),
+            fg: colors.fg,
+            bg: colors.bg,
+            palette: colors.palette(),
+            accents: colors.accents(),
+        };
         self.call(&host, call);
     }
 

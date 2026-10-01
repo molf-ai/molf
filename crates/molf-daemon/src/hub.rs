@@ -167,7 +167,11 @@ impl Hub {
         if let Some(bad) = std::env::var_os(crate::probation::ROLLED_BACK) {
             hub.registry.lock().unwrap().rolled_back = Some(DaemonProblem::RolledBack {
                 path: WirePath::new(std::path::Path::new(&bad)),
-                detail: format!("failed {} starts in a row; the last binary that ran for {} s serves instead", crate::probation::TRIES, crate::probation::PROVEN_AFTER.as_secs()),
+                detail: format!(
+                    "failed {} starts in a row; the last binary that ran for {} s serves instead",
+                    crate::probation::TRIES,
+                    crate::probation::PROVEN_AFTER.as_secs()
+                ),
             });
         }
         if let Some(document) = restored {
@@ -393,7 +397,8 @@ impl Hub {
                 if saved.is_none() && holding.is_none() {
                     continue;
                 }
-                let cwd = saved.as_ref().map(|saved| PathBuf::from(saved.cwd.clone())).unwrap_or_else(|| PathBuf::from("/"));
+                let cwd =
+                    saved.as_ref().map(|saved| PathBuf::from(saved.cwd.clone())).unwrap_or_else(|| PathBuf::from("/"));
                 let entry = Entry::new(
                     id,
                     Meta {
@@ -440,7 +445,18 @@ impl Hub {
             (meta.cwd.cwd().to_path_buf(), meta.cols, meta.rows, meta.colors, meta.palette)
         };
         let palette = palette.map(|colors| colors.map(crate::convert::to_rgb));
-        let launch = self.launcher.launch(&config, entry.id, holding.incarnation, cwd, None, Vec::new(), cols, rows, colors, palette);
+        let launch = self.launcher.launch(
+            &config,
+            entry.id,
+            holding.incarnation,
+            cwd,
+            None,
+            Vec::new(),
+            cols,
+            rows,
+            colors,
+            palette,
+        );
         let listener = self.listener_for(entry, holding.incarnation);
         match Session::adopt(molf_session::SessionId(entry.id.0), &holding.socket, &launch, listener) {
             Ok(session) => {
@@ -708,7 +724,14 @@ impl Hub {
 
     /// The theme of the window watching (T12). Kept so that a restart of the
     /// process starts in it; not written down.
-    pub fn set_colors(&self, entry: &Entry, fg: u32, bg: u32, palette: Option<[u32; 16]>, accents: molf_proto::Accents) {
+    pub fn set_colors(
+        &self,
+        entry: &Entry,
+        fg: u32,
+        bg: u32,
+        palette: Option<[u32; 16]>,
+        accents: molf_proto::Accents,
+    ) {
         {
             let mut meta = entry.meta.lock().unwrap();
             meta.colors = Some((fg, bg));
@@ -719,7 +742,8 @@ impl Hub {
         }
         {
             let mut registry = self.registry.lock().unwrap();
-            let theme = crate::state::Theme { colors: Some((fg, bg)), palette: palette.or(registry.theme.palette), accents };
+            let theme =
+                crate::state::Theme { colors: Some((fg, bg)), palette: palette.or(registry.theme.palette), accents };
             if registry.theme != theme {
                 registry.theme = theme;
                 self.persist.save(registry);
@@ -776,6 +800,13 @@ impl Hub {
                     bell: true,
                     ..Default::default()
                 }));
+            }
+            Event::Progress(progress) => {
+                let progress = progress.map(wire_progress);
+                let changed = std::mem::replace(&mut entry.meta.lock().unwrap().progress, progress) != progress;
+                if changed {
+                    self.changed(entry);
+                }
             }
             Event::Pwd(Some(path)) => self.cwd_reported(entry, path),
             Event::Pwd(None) | Event::Notification { .. } => {}
@@ -916,7 +947,8 @@ impl Hub {
             // delivered — is looked at again now that there is a run it can
             // belong to.
             renamed |= name_from_agent(&mut meta, config.names_from_agent);
-            (changed.shown || renamed || resumed, changed.watch, changed.conversation || resumed)
+            let unprogressed = matches!(event.signal, molf_agents::Signal::Ended) && meta.progress.take().is_some();
+            (changed.shown || renamed || resumed || unprogressed, changed.watch, changed.conversation || resumed)
         };
         let (shown, watch, conversation) = changed;
         if conversation {
@@ -1020,7 +1052,8 @@ impl Hub {
     /// Not while the network is on (MB11): a phone may come at any time,
     /// and there is no window to bring the daemon back for it.
     pub fn keep_awake(&self) {
-        let wanted = self.config().remote.enabled && self.registry.lock().unwrap().all().any(|entry| entry.has_process());
+        let wanted =
+            self.config().remote.enabled && self.registry.lock().unwrap().all().any(|entry| entry.has_process());
         self.awake.hold(wanted);
     }
 
@@ -1191,6 +1224,16 @@ fn name_from_agent(meta: &mut Meta, enabled: bool) -> bool {
     }
     meta.agent_name = Some(name);
     true
+}
+
+fn wire_progress(progress: molf_session::Progress) -> molf_proto::Progress {
+    let state = match progress.state {
+        molf_session::ProgressState::Normal => molf_proto::ProgressState::Normal,
+        molf_session::ProgressState::Error => molf_proto::ProgressState::Error,
+        molf_session::ProgressState::Indeterminate => molf_proto::ProgressState::Indeterminate,
+        molf_session::ProgressState::Paused => molf_proto::ProgressState::Paused,
+    };
+    molf_proto::Progress { state, percent: progress.percent }
 }
 
 fn end_holder(socket: &std::path::Path) {

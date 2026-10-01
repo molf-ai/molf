@@ -109,7 +109,7 @@ pub(crate) fn prepare(hook: &Path) -> std::io::Result<Injection> {
             format!("the hook path {hook:?} would need quoting, and Codex hands it to the user's $SHELL"),
         ));
     }
-    Ok(Injection { words: overrides(hook), stand_aside: &[] })
+    Ok(Injection { words: overrides(hook) })
 }
 
 pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {

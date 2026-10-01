@@ -117,11 +117,12 @@ impl Bench {
         address(&self.socket, &launch.run)
     }
 
-    /// Claude Code: the `--settings` file, hooks in exec form, all of an
-    /// event's hooks fed the same JSON on stdin.
+    /// Claude Code: the `--plugin-dir` folder's `hooks/hooks.json`, hooks in
+    /// exec form, all of an event's hooks fed the same JSON on stdin.
     fn claude_fires(&self, launch: &Launch, event: &str, payload: &Value) {
-        let at = launch.argv.iter().position(|word| word == "--settings").expect("the shim adds --settings");
-        let settings: Value = serde_json::from_str(&std::fs::read_to_string(&launch.argv[at + 1]).unwrap()).unwrap();
+        let at = launch.argv.iter().position(|word| word == "--plugin-dir").expect("the shim adds --plugin-dir");
+        let file = std::path::Path::new(&launch.argv[at + 1]).join("hooks/hooks.json");
+        let settings: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
         for group in settings["hooks"][event].as_array().into_iter().flatten() {
             assert!(group.get("matcher").is_none(), "no matcher means every tool");
             for hook in group["hooks"].as_array().unwrap() {
@@ -243,6 +244,7 @@ fn a_claude_code_turn_arrives_as_signals_in_order() {
         "Use your shell tool to run exactly this command: touch molf-probe.txt   Then reply with the single word ok.";
     let expected = [
         Signal::Started,
+        Signal::Conversation { id: "bde77d13-17d4-4614-a0a9-91babfc1b3d6".into() },
         Signal::Prompt { text: prompt.into() },
         Signal::Working,
         Signal::Working,

@@ -68,4 +68,3 @@ impl Resume {
         format!("{} --resume {}", self.agent, self.conversation)
     }
 }
-

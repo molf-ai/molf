@@ -28,12 +28,8 @@ pub fn identity(path: &Path) -> Option<String> {
 pub fn enter(dirs: &Dirs) -> Verdict {
     let exe = std::env::current_exe().unwrap_or_default();
     let me = identity(&exe).unwrap_or_default();
-    let probation = Probation {
-        file: dirs.state.join("probation"),
-        last_good: dirs.state.join("last-good").join("molf"),
-        exe,
-        me,
-    };
+    let probation =
+        Probation { file: dirs.state.join("probation"), last_good: dirs.state.join("last-good").join("molf"), exe, me };
     let unclean = probation.read();
     if unclean >= TRIES
         && std::env::var_os(ROLLED_BACK).is_none()

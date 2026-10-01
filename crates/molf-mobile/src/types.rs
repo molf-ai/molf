@@ -313,6 +313,35 @@ pub struct SessionRow {
     pub failed: Option<String>,
     #[uniffi(default = None)]
     pub resume: Option<String>,
+    #[uniffi(default = None)]
+    pub progress: Option<ProgressRow>,
+}
+
+/// OSC 9;4 of the program in the session: a bar under its title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ProgressRow {
+    pub state: ProgressKind,
+    pub percent: Option<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ProgressKind {
+    Normal,
+    Error,
+    Indeterminate,
+    Paused,
+}
+
+impl From<molf_proto::Progress> for ProgressRow {
+    fn from(progress: molf_proto::Progress) -> Self {
+        let state = match progress.state {
+            molf_proto::ProgressState::Normal => ProgressKind::Normal,
+            molf_proto::ProgressState::Error => ProgressKind::Error,
+            molf_proto::ProgressState::Indeterminate => ProgressKind::Indeterminate,
+            molf_proto::ProgressState::Paused => ProgressKind::Paused,
+        };
+        ProgressRow { state, percent: progress.percent }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -385,6 +414,7 @@ impl SessionRow {
             running: s.lifecycle.is_running(),
             folder_missing: s.lifecycle == molf_proto::Lifecycle::MissingCwd,
             resume: s.resume.clone(),
+            progress: s.progress.map(ProgressRow::from),
             failed: match &s.lifecycle {
                 molf_proto::Lifecycle::Failed { reason } => Some(reason.clone()),
                 _ => None,

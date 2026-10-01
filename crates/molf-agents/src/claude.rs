@@ -1,10 +1,13 @@
 //! Claude Code.
 //!
-//! **How hooks get in.** `claude --settings <file>` loads one more settings
-//! source for that run. Hooks of all sources are merged, not replaced, so the
-//! user's own hooks (`~/.claude/settings.json`, the project's) keep running
-//! next to ours; hooks matching one event are started in parallel, so neither
-//! side can delay or reorder the other. No file of the user's is touched.
+//! **How hooks get in.** `claude --plugin-dir <dir>` loads one more plugin for
+//! that run, and a plugin may carry hooks (`hooks/hooks.json`). Hooks of all
+//! sources are merged, not replaced, so the user's own hooks (their settings,
+//! the project's, other plugins') keep running next to ours; hooks matching
+//! one event are started in parallel, so neither side can delay or reorder the
+//! other. No file of the user's is touched. A plugin rather than `--settings`:
+//! Claude Code honours one `--settings`, and a launcher of the person's own
+//! may already pass one; `--plugin-dir` repeats.
 //!
 //! **How the hook is spelled.** In exec form — `command` plus an `args` array —
 //! which Claude Code spawns directly, without a shell. A path with spaces or
@@ -64,11 +67,21 @@ pub(crate) const RUN_MARKERS: &[&str] = &[
 /// What a run was started with. Beside a run marker they are that run's
 /// choice, not the owner's: a daemon started from a run on one account must
 /// not start every terminal on it (D177).
-pub(crate) const RUN_CHOICES: &[&str] = &["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "AI_AGENT"];
+pub(crate) const RUN_CHOICES: &[&str] =
+    &["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "AI_AGENT"];
 
-pub(crate) fn settings_file(runtime_dir: &Path) -> PathBuf {
-    runtime_dir.join("claude-hooks.json")
+/// The plugin's folder: `.claude-plugin/plugin.json` names it, `hooks/hooks.json`
+/// is what it brings.
+pub(crate) fn plugin_dir(runtime_dir: &Path) -> PathBuf {
+    runtime_dir.join("claude-plugin")
 }
+
+pub(crate) fn hooks_file(runtime_dir: &Path) -> PathBuf {
+    plugin_dir(runtime_dir).join("hooks").join("hooks.json")
+}
+
+/// Where the hooks were before the plugin; a daemon of this version clears it.
+const OLD_SETTINGS_FILE: &str = "claude-hooks.json";
 
 /// Seconds Claude Code waits for a hook before giving up on it. `molf-hook`
 /// limits itself to about one; this is the net under it.
@@ -98,14 +111,27 @@ const EVENTS: &[(&str, bool)] = &[
 ];
 
 pub(crate) fn prepare(runtime_dir: &Path, hook: &Path) -> std::io::Result<Injection> {
-    let file = settings_file(runtime_dir);
+    let dir = plugin_dir(runtime_dir);
+    let manifest = dir.join(".claude-plugin").join("plugin.json");
+    let hooks = hooks_file(runtime_dir);
+    for parent in [&manifest, &hooks].into_iter().filter_map(|file| file.parent()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    write_if_changed(
+        &manifest,
+        serde_json::to_string_pretty(&plugin()).map_err(std::io::Error::other)?.as_bytes(),
+        0o644,
+    )?;
     let text = serde_json::to_string_pretty(&settings(utf8(hook)?)).map_err(std::io::Error::other)?;
-    write_if_changed(&file, text.as_bytes(), 0o644)?;
-    Ok(Injection {
-        words: vec!["--settings".into(), utf8(&file)?.to_string()],
-        // A second `--settings` would fight with the user's over which one
-        // Claude Code honours. Theirs is a decision, ours is a convenience.
-        stand_aside: &["--settings"],
+    write_if_changed(&hooks, text.as_bytes(), 0o644)?;
+    crate::files::remove_if_present(&runtime_dir.join(OLD_SETTINGS_FILE))?;
+    Ok(Injection { words: vec!["--plugin-dir".into(), utf8(&dir)?.to_string()] })
+}
+
+fn plugin() -> Value {
+    json!({
+        "name": "molf",
+        "description": "Tells molf whether this agent is working, waiting for you or done. Added by molf's shim for this run only."
     })
 }
 
@@ -116,7 +142,10 @@ pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
         "SessionStart" if text(payload, "source") == "compact" => vec![],
         "SessionStart" => {
             let id = text(payload, "session_id");
-            [Signal::Started].into_iter().chain((!id.is_empty()).then(|| Signal::Conversation { id: id.to_string() })).collect()
+            [Signal::Started]
+                .into_iter()
+                .chain((!id.is_empty()).then(|| Signal::Conversation { id: id.to_string() }))
+                .collect()
         }
         "UserPromptSubmit" => prompt(payload).into_iter().chain([Signal::Working]).collect(),
         "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "ElicitationResult" => vec![Signal::Working],

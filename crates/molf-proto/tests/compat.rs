@@ -27,6 +27,7 @@ fn session() -> SessionInfo {
         history_lost: false,
         pinned: false,
         resume: None,
+        progress: Some(Progress { state: ProgressState::Normal, percent: Some(70) }),
     }
 }
 

@@ -60,13 +60,18 @@ pub enum Signal {
     /// The user submitted a prompt. `text` is its beginning only, kept so the
     /// daemon can name the session after the first words (DM16). It is what the
     /// user typed: never log it.
-    Prompt { text: String },
+    Prompt {
+        text: String,
+    },
     /// A turn is running.
     Working,
     /// The agent stopped for a human: a permission, a question. `what` is the
     /// CLI's own word for the reason — a tool name, a notification kind — and
     /// is data for diagnostics, not text to display.
-    Waiting { what: String, ask: Option<Ask> },
+    Waiting {
+        what: String,
+        ask: Option<Ask>,
+    },
     /// The turn ended by itself.
     Done,
     /// No turn is running and none has just finished: the turn was interrupted,
@@ -75,7 +80,9 @@ pub enum Signal {
     Idle,
     /// The agent is exiting. Not the shell's exit: the pty lives on (DM15).
     Ended,
-    Conversation { id: String },
+    Conversation {
+        id: String,
+    },
 }
 
 /// What the agent sent: never log it.
@@ -252,7 +259,6 @@ fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path) -> io:
             inject: &injection.words,
             hook: adapter::utf8(hook)?,
             needs_file: needs_file.as_deref().map(adapter::utf8).transpose()?,
-            stand_aside: injection.stand_aside,
         });
         files::write_if_changed(&shim_path, script.as_bytes(), 0o755)
     })();
@@ -296,7 +302,10 @@ pub fn uninstall(shim_dir: &Path, runtime_dir: &Path) -> io::Result<()> {
 
 fn remove(agent: Agent, shim_path: &Path, runtime_dir: &Path) -> io::Result<()> {
     files::remove_if_present(shim_path)?;
-    agent.file(runtime_dir).map_or(Ok(()), |file| files::remove_if_present(&file))
+    match agent.home(runtime_dir).map(std::fs::remove_dir_all) {
+        Some(Err(error)) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 fn is_executable(path: &Path) -> bool {

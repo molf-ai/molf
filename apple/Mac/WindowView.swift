@@ -225,6 +225,11 @@ struct PaneView: View {
                         FindBar(model: model, session: session).padding(8)
                     }
                 }
+                .overlay(alignment: .top) {
+                    if let progress = model.row(session)?.progress {
+                        ProgressStrip(progress: progress)
+                    }
+                }
                 .overlay(alignment: .bottom) {
                     if let row = model.row(session), row.running, let command = row.resume {
                         ResumeBar(command: command) { model.resume(session, command) }.padding(12)

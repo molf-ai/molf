@@ -37,6 +37,8 @@ pub fn install(
         }
     }
     let (reported, shims) = (found.clone(), shim_dir.clone());
+    let then = Arc::new(Mutex::new(Some(then)));
+    let answer = then.clone();
     let installed = molf_agents::install(&shim_dir, &dirs.runtime, &hook_bin, move |reports| {
         for report in &reports {
             match report.outcome {
@@ -46,14 +48,22 @@ pub fn install(
         }
         let agents: Vec<InstalledAgent> = reports.iter().map(|report| installed(report, &shims)).collect();
         *reported.lock().unwrap() = agents.clone();
-        then(agents);
+        if let Some(then) = answer.lock().unwrap().take() {
+            then(agents);
+        }
     });
     if let Err(error) = installed {
         tracing::warn!("agent adapters not installed: {error}");
         let detail = error.to_string();
-        let mut found = found.lock().unwrap();
-        for agent in found.iter_mut() {
-            agent.hooks = AgentHooks::Failed { detail: detail.clone() };
+        let agents = {
+            let mut found = found.lock().unwrap();
+            for agent in found.iter_mut() {
+                agent.hooks = AgentHooks::Failed { detail: detail.clone() };
+            }
+            found.clone()
+        };
+        if let Some(then) = then.lock().unwrap().take() {
+            then(agents);
         }
     }
 }

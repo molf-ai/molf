@@ -92,6 +92,7 @@ final class Model {
     @ObservationIgnored private var apart: [NSWindow] = []
     @ObservationIgnored private var groups: [ObjectIdentifier: NSKeyValueObservation] = [:]
     @ObservationIgnored private var spawningTab = false
+    @ObservationIgnored private var spawning = 0
     @ObservationIgnored private var quitting = false
     @ObservationIgnored var dictating: UInt64? { recording?.session }
     @ObservationIgnored private var stopRecording: (() -> Void)?
@@ -566,7 +567,7 @@ final class Model {
                 tabs[id] = nil
             }
         }
-        guard !quitting, opener != nil, windows.values.contains(where: { $0.value != nil }) else { return }
+        guard !quitting, spawning == 0, opener != nil, windows.values.contains(where: { $0.value != nil }) else { return }
         for row in list where tab(showing: row.id) == nil {
             opener?(open(row.id, joining: current.flatMap(window)))
         }
@@ -580,6 +581,8 @@ final class Model {
     }
 
     func spawn(near session: UInt64?) async -> UInt64? {
+        spawning += 1
+        defer { spawning -= 1 }
         let folder = session.flatMap(row).map { ($0.cwd as NSString).expandingTildeInPath } ?? "~"
         let core = core
         let colors = colors

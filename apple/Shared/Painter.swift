@@ -55,7 +55,8 @@ func cursorLine(_ screen: ScreenSnapshot, at: ScrollPosition) -> Int? {
 
 func changedLines(from old: ScreenSnapshot?, at oldAt: ScrollPosition?, to new: ScreenSnapshot?, at newAt: ScrollPosition?, lines: Int) -> IndexSet? {
     guard let old, let new, let oldAt, let newAt, oldAt == newAt, old.cols == new.cols, old.fg == new.fg, old.bg == new.bg,
-          old.search == new.search
+          old.search == new.search, old.cursorColor == new.cursorColor, old.cursorText == new.cursorText,
+          old.selectionBg == new.selectionBg, old.selectionFg == new.selectionFg
     else { return nil }
     var changed = IndexSet((0...lines).filter { row(old, newAt.top + UInt64($0)) != row(new, newAt.top + UInt64($0)) })
     if old.cursor != new.cursor || old.scrollOffset != new.scrollOffset {
@@ -107,16 +108,27 @@ final class Painter {
         return made
     }
 
-    func paint(_ row: RowSnapshot, left: CGFloat, top: CGFloat, foreground: CGColor, in context: CGContext) {
+    func paintSelection(_ row: RowSnapshot?, from: Int, to: Int, left: CGFloat, top: CGFloat, fill: CGColor, ink: CGColor?, in context: CGContext) {
+        let area = CGRect(x: left + CGFloat(from) * cellWidth, y: top, width: CGFloat(to - from + 1) * cellWidth, height: cellHeight)
+        context.setFillColor(fill)
+        context.fill(area)
+        guard let row, let ink else { return }
+        context.saveGState()
+        context.clip(to: area)
+        paint(row, left: left, top: top, foreground: ink, override: true, in: context)
+        context.restoreGState()
+    }
+
+    func paint(_ row: RowSnapshot, left: CGFloat, top: CGFloat, foreground: CGColor, override: Bool = false, in context: CGContext) {
         let runs = runs(of: row)
-        for run in runs {
+        for run in runs where !override {
             guard let bg = run.bg else { continue }
             context.setFillColor(color(bg))
             context.fill(CGRect(x: left + run.x, y: top, width: run.width, height: cellHeight))
         }
         let baseline = top + textTop + ascent
         for run in runs where !run.glyphs.isEmpty || run.attrs & (Attrs.underline | Attrs.strikethrough) != 0 {
-            let ink = run.fg.map { color($0) } ?? foreground
+            let ink = override ? foreground : run.fg.map { color($0) } ?? foreground
             context.setFillColor(run.attrs & Attrs.faint != 0 ? ink.copy(alpha: 0.55) ?? ink : ink)
             if !run.glyphs.isEmpty {
                 context.saveGState()

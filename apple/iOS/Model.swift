@@ -135,8 +135,14 @@ final class Model {
         }
     }
     @ObservationIgnored var screen: ScreenSnapshot? {
-        didSet { terminal?.show(screen) }
+        didSet {
+            terminal?.show(screen)
+            if let bg = screen?.bg, bg != terminalBackground {
+                terminalBackground = bg
+            }
+        }
     }
+    var terminalBackground: UInt32?
     @ObservationIgnored weak var terminal: TerminalView?
     var extraKeys: [String: [ExtraKeyRow]] = [:]
     var voice: [String: Bool] = [:]

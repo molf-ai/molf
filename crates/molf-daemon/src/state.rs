@@ -2,7 +2,7 @@
 //! screen, never scrollback, never a pid, never an agent's live status (D62).
 
 use molf_platform::persist::Versioned;
-use molf_proto::WirePath;
+use molf_proto::{Accents, WirePath};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -12,6 +12,24 @@ pub struct DaemonState {
     /// In the order of the list (S3).
     #[serde(default)]
     pub sessions: Vec<SessionState>,
+    #[serde(default, skip_serializing_if = "Theme::is_unset")]
+    pub theme: Theme,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Theme {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colors: Option<(u32, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette: Option<[u32; 16]>,
+    #[serde(default, skip_serializing_if = "Accents::is_empty")]
+    pub accents: Accents,
+}
+
+impl Theme {
+    pub fn is_unset(&self) -> bool {
+        *self == Theme::default()
+    }
 }
 
 impl Versioned for DaemonState {

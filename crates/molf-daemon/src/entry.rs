@@ -33,6 +33,7 @@ pub struct Meta {
     pub pinned: bool,
     pub colors: Option<(u32, u32)>,
     pub palette: Option<[u32; 16]>,
+    pub accents: molf_proto::Accents,
 }
 
 impl Meta {
@@ -202,6 +203,7 @@ impl Entry {
             return;
         };
         let mut screen = crate::convert::to_screen(session.frame_snapshot(self.overscan()));
+        screen.accents = self.meta.lock().unwrap().accents;
         {
             let mut published = self.published.lock().unwrap();
             screen.share_rows_with(&published.screen);

@@ -183,6 +183,7 @@ fn a_link_pairs_and_the_list_follows_the_daemon_live() {
             name: Some("from the desk".into()),
             colors: None,
             palette: None,
+            accents: Default::default(),
         }),
         WAIT,
     ) {
@@ -315,6 +316,7 @@ fn the_list_comes_back_by_itself_after_the_daemon_restarts() {
             name: Some("after".into()),
             colors: None,
             palette: None,
+            accents: Default::default(),
         }),
         WAIT,
     );
@@ -360,6 +362,7 @@ fn spawn(desk: &Client, folder: &Path, name: &str) -> SessionInfo {
             name: Some(name.into()),
             colors: None,
             palette: None,
+            accents: Default::default(),
         }),
         WAIT,
     ) {

@@ -20,7 +20,7 @@ use crate::{
     input::Input,
     path::WirePath,
     remote::{DeviceInfo, ExtraKey, PairingClosedReason},
-    screen::ScreenDelta,
+    screen::{Accents, ScreenDelta},
     session::{SessionId, SessionInfo, SessionMeta},
 };
 
@@ -172,6 +172,8 @@ pub enum Call {
         /// any other count is a malformed call, not a palette to ignore.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         palette: Option<[u32; 16]>,
+        #[serde(default, skip_serializing_if = "Accents::is_empty")]
+        accents: Accents,
     },
     Scroll {
         session: SessionId,
@@ -290,6 +292,8 @@ pub struct Spawn {
     /// As in `SetColors`: sixteen, or a malformed call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette: Option<[u32; 16]>,
+    #[serde(default, skip_serializing_if = "Accents::is_empty")]
+    pub accents: Accents,
 }
 
 fn is_zero(value: &u16) -> bool {

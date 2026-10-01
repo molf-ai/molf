@@ -611,7 +611,7 @@ fn a_phone_may_not_stop_the_daemon_take_the_seat_or_paint_the_palette() {
     for call in [
         Call::Shutdown,
         Call::RegisterGui,
-        Call::SetColors { session: SessionId(1), fg: 0, bg: 0, palette: None },
+        Call::SetColors { session: SessionId(1), fg: 0, bg: 0, palette: None, accents: Default::default() },
         Call::OpenPairing,
         Call::ListDevices,
         Call::RevokeDevice { fingerprint: "0".repeat(64) },
@@ -724,6 +724,7 @@ fn a_tilde_is_the_daemons_home_which_a_phone_cannot_know() {
         name: None,
         colors: None,
         palette: None,
+        accents: Default::default(),
     }));
     let CallResult::Spawned { session } = spawned else { panic!("{spawned:?}") };
     let home = std::fs::canonicalize(std::env::var("HOME").unwrap()).unwrap();

@@ -95,6 +95,7 @@ pub fn to_screen(snapshot: molf_session::Snapshot) -> Screen {
         cursor,
         fg: rgb(frame.fg),
         bg: rgb(frame.bg),
+        accents: Default::default(),
         scrollback: scrollbar(bar),
         history_revision,
         mouse: frame.mouse,

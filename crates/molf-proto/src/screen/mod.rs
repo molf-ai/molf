@@ -172,6 +172,7 @@ pub struct Screen {
     pub cursor: Cursor,
     pub fg: u32,
     pub bg: u32,
+    pub accents: Accents,
     pub scrollback: crate::Scrollbar,
     pub history_revision: u64,
     /// The program has a mouse mode on, and the wheel and clicks are its
@@ -245,6 +246,24 @@ fn share(row: &mut Line, old: Option<&&Line>) {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Accents {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_text: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_bg: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_fg: Option<u32>,
+}
+
+impl Accents {
+    pub fn is_empty(&self) -> bool {
+        *self == Accents::default()
+    }
+}
+
 /// What actually goes out.
 ///
 /// `full` is not an optimisation switch, it is the recovery path: any time the
@@ -295,6 +314,8 @@ pub struct ScreenDelta {
     pub fg: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bg: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accents: Option<Accents>,
     /// Where the viewport sits now. Sent only when it moved, which on a
     /// session nobody is scrolling is never.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -334,6 +355,7 @@ pub(crate) mod testing {
             mouse: false,
             above: Vec::new(),
             below: Vec::new(),
+            accents: Default::default(),
         }
     }
 }

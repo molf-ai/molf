@@ -111,6 +111,7 @@ impl Peer {
             name: None,
             colors: None,
             palette: None,
+            accents: Default::default(),
         };
         match self.call(Call::Spawn(request)) {
             CallResult::Spawned { session } => session,

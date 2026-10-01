@@ -49,6 +49,91 @@ impl JsonSchema for HexColor {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct GhosttyTheme {
+    pub background: u32,
+    pub foreground: u32,
+    pub cursor: Option<u32>,
+    pub cursor_text: Option<u32>,
+    pub selection_background: Option<u32>,
+    pub selection_foreground: Option<u32>,
+    pub palette: [Option<u32>; 16],
+}
+
+impl TryFrom<String> for GhosttyTheme {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        GhosttyTheme::parse(&text)
+    }
+}
+
+impl GhosttyTheme {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let (mut background, mut foreground) = (None, None);
+        let mut theme = GhosttyTheme {
+            background: 0,
+            foreground: 0,
+            cursor: None,
+            cursor_text: None,
+            selection_background: None,
+            selection_foreground: None,
+            palette: [None; 16],
+        };
+        for (number, line) in text.lines().enumerate().map(|(index, line)| (index + 1, line.trim())) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                return Err(format!("line {number}: `{line}` is not `key = value`"));
+            };
+            let value = value.trim();
+            let color = || ghostty_color(value).ok_or_else(|| format!("line {number}: `{value}` is not a colour"));
+            match key.trim() {
+                "background" => background = Some(color()?),
+                "foreground" => foreground = Some(color()?),
+                "cursor-color" => theme.cursor = Some(color()?),
+                "cursor-text" => theme.cursor_text = Some(color()?),
+                "selection-background" => theme.selection_background = Some(color()?),
+                "selection-foreground" => theme.selection_foreground = Some(color()?),
+                "palette" => {
+                    let entry = value.split_once('=').and_then(|(index, hex)| Some((index.trim().parse::<usize>().ok()?, ghostty_color(hex.trim())?)));
+                    let Some((index, rgb)) = entry else {
+                        return Err(format!("line {number}: `{value}` is not `N=#rrggbb`"));
+                    };
+                    if let Some(slot) = theme.palette.get_mut(index) {
+                        *slot = Some(rgb);
+                    }
+                }
+                _ => {}
+            }
+        }
+        theme.background = background.ok_or("a theme needs `background`")?;
+        theme.foreground = foreground.ok_or("a theme needs `foreground`")?;
+        Ok(theme)
+    }
+}
+
+fn ghostty_color(text: &str) -> Option<u32> {
+    let hex = text.strip_prefix('#').unwrap_or(text);
+    (hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())).then(|| u32::from_str_radix(hex, 16).ok()).flatten()
+}
+
+impl JsonSchema for GhosttyTheme {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "GhosttyTheme".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "string" })
+    }
+}
+
 /// A finite number above zero: a font size.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(try_from = "f32")]

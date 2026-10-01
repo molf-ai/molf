@@ -284,6 +284,7 @@ impl Desk {
             name: name.map(str::to_string),
             colors: None,
             palette: None,
+            accents: Default::default(),
         };
         match self.call(Call::Spawn(spawn))? {
             CallResult::Spawned { session } => Ok(session),

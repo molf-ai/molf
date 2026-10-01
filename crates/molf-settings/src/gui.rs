@@ -10,7 +10,7 @@ use molf_platform::Platform;
 
 use crate::{
     Document,
-    values::{HexColor, PositiveF32},
+    values::{GhosttyTheme, HexColor, PositiveF32},
 };
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -32,6 +32,7 @@ pub struct Appearance {
     pub light: String,
     /// Name of the built-in theme used in dark mode.
     pub dark: String,
+    pub custom: Option<GhosttyTheme>,
 }
 
 /// Also `Serialize`: the window writes it when the mode is chosen from the

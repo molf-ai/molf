@@ -363,6 +363,7 @@ impl Core {
             name: None,
             colors: colors.as_ref().map(|c| (c.fg, c.bg)),
             palette: colors.as_ref().and_then(Colors::palette),
+            accents: colors.as_ref().map(Colors::accents).unwrap_or_default(),
         };
         // The connection is taken out first: the answer is waited for with
         // no lock of the core held.
@@ -444,7 +445,13 @@ impl Core {
     /// The window's theme changed, or the session was made elsewhere (T12).
     pub fn set_colors(&self, host: String, session: u64, colors: Colors) {
         let call =
-            Call::SetColors { session: SessionId(session), fg: colors.fg, bg: colors.bg, palette: colors.palette() };
+            Call::SetColors {
+                session: SessionId(session),
+                fg: colors.fg,
+                bg: colors.bg,
+                palette: colors.palette(),
+                accents: colors.accents(),
+            };
         self.call(&host, call);
     }
 
@@ -462,6 +469,10 @@ impl Core {
             }
         };
         values.to_string()
+    }
+
+    pub fn custom_theme(&self, text: String) -> Option<CustomTheme> {
+        molf_settings::values::GhosttyTheme::parse(&text).ok().map(CustomTheme::from)
     }
 
     /// Sets one key, given as JSON, keeping the file's comments and order

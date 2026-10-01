@@ -122,6 +122,7 @@ mod tests {
                     language: "system".into(),
                     light: name.to_string(),
                     dark: name.to_string(),
+                    custom: None,
                 };
                 crate::themes::apply(&appearance, WindowAppearance::Dark, cx);
                 let colors = cx.global::<super::ThemeColors>().0.clone();

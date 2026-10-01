@@ -4019,3 +4019,49 @@ Android — только Copy и Paste — принято до того; для 
 `link_range_at`), `apple/iOS/TerminalView.swift`, `Model.swift`, каталог
 строк (`openLink`, `shareEllipsis`), `LiveTests.testCopy`,
 `spec/mobile.md`.
+
+## D182 — Своя тема в словах Ghostty, одна на Mac и iPhone
+
+2026-10-01 · Статус: принято по поручению владельца
+
+**Решение.** `appearance.custom` — строки конфига Ghostty как есть;
+«Custom» выбирается темой светлого или тёмного режима. Разбор один, в
+`molf-settings` (`GhosttyTheme`): цвета `background`, `foreground`,
+`cursor-color`, `cursor-text`, `palette = N=#rrggbb`,
+`selection-background`, `selection-foreground`; остальные ключи
+пропускаются, так что вставляется и весь конфиг. Цвет курсора, текста под
+ним и выделения (`Accents`) едут в `SetColors` рядом с фоном и палитрой,
+хранятся у сессии и выходят в `Screen.accents` дельтой «нет — значит
+прежние». Телефон рисует всё по экрану сессии — фон, текст, курсор,
+выделение — и `SetColors` по-прежнему не шлёт. Последнюю тему окна демон
+помнит (`state.json`, `theme`): сессия с телефона и поднятая после
+перезапуска начинают в ней.
+
+**Почему.** Владелец: «add theme handling (I use these colors in
+ghostty)», вставляя блок своего конфига; телефон — «uses Mac theme». Тема
+у сессии — один источник: телефон и Mac не могут разойтись, а телефону не
+нужны свои настройки (D160 снимал их ради простоты — так и остаётся).
+
+**Альтернативы.** Читать конфиг Ghostty живьём — зависимость от другой
+программы и её каталога тем; владелец выбрал свои настройки. Ключи JSON
+вместо строк Ghostty — блок не вставить как есть. Цвета выделения
+только на клиенте, без провода — телефон их не узнал бы. Цвет курсора в
+движок (`OPT_COLOR_CURSOR`, OSC 12) — не просили; `Accents` рисует клиент.
+
+**На чём держится.** Демон старше этой версии пропускает незнакомое поле
+`accents` (`SetColors` без `deny_unknown_fields`): фон и палитра работают
+сразу, курсор и выделение — после перезапуска демона. Проверено: `cargo
+test -p molf-settings --test ghostty` (блок владельца целиком, частичная
+палитра, плохой цвет), `cargo test -p molf-daemon --test sessions
+the_whole_theme_reaches_the_screen_and_the_next_session_starts_in_it`,
+тесты Swift Mac и iOS.
+
+**Что тянет за собой.** `molf-settings` (`values::GhosttyTheme`,
+`Appearance::custom`, `settings.jsonc`), `molf-proto` (`Accents`,
+`SetColors`, `Spawn`, `Screen`, `ScreenDelta`, трекер и реплика),
+`molf-daemon` (`Meta::accents`, `Registry::theme`, `state::Theme`),
+`molf-mobile` (`Colors`, `ScreenSnapshot`, `CustomTheme`, `custom_theme`),
+`apple/Shared/Painter.swift` (`paintSelection`), `apple/Mac/Theme.swift`,
+`SettingsView.swift`, `TerminalView.swift` обеих платформ, iOS `Model`,
+`TerminalScreen`, каталог строк; `spec/terminal.md` T11, `spec/settings.md`
+C12, `spec/mobile.md` «Цвета»; D160 — телефон теперь в теме окна.

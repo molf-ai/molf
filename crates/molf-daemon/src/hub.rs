@@ -297,6 +297,7 @@ impl Hub {
         let mut respawn = Vec::new();
         {
             let mut registry = self.registry.lock().unwrap();
+            registry.theme = document.theme;
             for saved in document.sessions {
                 let id = SessionId(saved.id);
                 if id.0 == 0 || registry.contains(id) {
@@ -314,6 +315,9 @@ impl Hub {
                         // Said, not hidden: whatever was on this screen
                         // before is gone with the daemon that held it.
                         history_lost: true,
+                        colors: document.theme.colors,
+                        palette: document.theme.palette,
+                        accents: document.theme.accents,
                         ..Default::default()
                     },
                 );
@@ -345,8 +349,9 @@ impl Hub {
                     cwd: crate::cwd::CwdTrack::new(cwd.clone()),
                     cols: request.cols,
                     rows: request.rows,
-                    colors: request.colors,
-                    palette: request.palette,
+                    colors: request.colors.or(registry.theme.colors),
+                    palette: request.palette.or(registry.theme.palette),
+                    accents: if request.accents.is_empty() { registry.theme.accents } else { request.accents },
                     ..Default::default()
                 },
             );
@@ -567,12 +572,21 @@ impl Hub {
 
     /// The theme of the window watching (T12). Kept so that a restart of the
     /// process starts in it; not written down.
-    pub fn set_colors(&self, entry: &Entry, fg: u32, bg: u32, palette: Option<[u32; 16]>) {
+    pub fn set_colors(&self, entry: &Entry, fg: u32, bg: u32, palette: Option<[u32; 16]>, accents: molf_proto::Accents) {
         {
             let mut meta = entry.meta.lock().unwrap();
             meta.colors = Some((fg, bg));
             if palette.is_some() {
                 meta.palette = palette;
+            }
+            meta.accents = accents;
+        }
+        {
+            let mut registry = self.registry.lock().unwrap();
+            let theme = crate::state::Theme { colors: Some((fg, bg)), palette: palette.or(registry.theme.palette), accents };
+            if registry.theme != theme {
+                registry.theme = theme;
+                self.persist.save(registry);
             }
         }
         if let Some(live) = entry.live() {

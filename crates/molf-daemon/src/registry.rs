@@ -137,6 +137,7 @@ pub struct Registry {
     /// What the network side reports: an entry of `remote.listen` not
     /// listened on, an unreadable key (MB5).
     remote_problems: Vec<DaemonProblem>,
+    pub theme: crate::state::Theme,
 }
 
 impl Registry {
@@ -380,6 +381,7 @@ impl Registry {
         DaemonState {
             version: <DaemonState as molf_platform::persist::Versioned>::VERSION,
             sessions: self.listed().map(|entry| entry.saved()).collect::<Vec<SessionState>>(),
+            theme: self.theme,
         }
     }
 }

@@ -37,11 +37,53 @@ pub struct Colors {
     pub fg: u32,
     pub bg: u32,
     pub palette: Vec<u32>,
+    #[uniffi(default = None)]
+    pub cursor: Option<u32>,
+    #[uniffi(default = None)]
+    pub cursor_text: Option<u32>,
+    #[uniffi(default = None)]
+    pub selection_bg: Option<u32>,
+    #[uniffi(default = None)]
+    pub selection_fg: Option<u32>,
 }
 
 impl Colors {
     pub(crate) fn palette(&self) -> Option<[u32; 16]> {
         self.palette.as_slice().try_into().ok()
+    }
+
+    pub(crate) fn accents(&self) -> molf_proto::Accents {
+        molf_proto::Accents {
+            cursor: self.cursor,
+            cursor_text: self.cursor_text,
+            selection_bg: self.selection_bg,
+            selection_fg: self.selection_fg,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CustomTheme {
+    pub fg: u32,
+    pub bg: u32,
+    pub palette: Vec<Option<u32>>,
+    pub cursor: Option<u32>,
+    pub cursor_text: Option<u32>,
+    pub selection_bg: Option<u32>,
+    pub selection_fg: Option<u32>,
+}
+
+impl From<molf_settings::values::GhosttyTheme> for CustomTheme {
+    fn from(theme: molf_settings::values::GhosttyTheme) -> Self {
+        Self {
+            fg: theme.foreground,
+            bg: theme.background,
+            palette: theme.palette.to_vec(),
+            cursor: theme.cursor,
+            cursor_text: theme.cursor_text,
+            selection_bg: theme.selection_background,
+            selection_fg: theme.selection_foreground,
+        }
     }
 }
 
@@ -121,6 +163,14 @@ pub struct ScreenSnapshot {
     /// Bells rung since the showing began: a flash when it grows (T19).
     #[uniffi(default = 0)]
     pub bells: u64,
+    #[uniffi(default = None)]
+    pub cursor_color: Option<u32>,
+    #[uniffi(default = None)]
+    pub cursor_text: Option<u32>,
+    #[uniffi(default = None)]
+    pub selection_bg: Option<u32>,
+    #[uniffi(default = None)]
+    pub selection_fg: Option<u32>,
 }
 
 /// A run of cells a search matched, by absolute row; `len` may run on
@@ -450,6 +500,10 @@ impl ScreenSnapshot {
             },
             fg: screen.fg,
             bg: screen.bg,
+            cursor_color: screen.accents.cursor,
+            cursor_text: screen.accents.cursor_text,
+            selection_bg: screen.accents.selection_bg,
+            selection_fg: screen.accents.selection_fg,
             scroll_total: screen.scrollback.total,
             scroll_offset: screen.scrollback.offset,
             scroll_len: screen.scrollback.len,

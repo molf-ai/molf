@@ -1969,6 +1969,17 @@
         }
       }
     },
+    "settingsApply" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apply"
+          }
+        }
+      }
+    },
     "settingsBell" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2053,6 +2064,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Underline"
+          }
+        }
+      }
+    },
+    "settingsCustomTheme" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom theme"
+          }
+        }
+      }
+    },
+    "settingsCustomThemeInvalid" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This theme needs background and foreground, and every color as #rrggbb."
+          }
+        }
+      }
+    },
+    "settingsCustomThemeNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paste colors in Ghostty’s format: background, foreground, cursor-color, cursor-text, palette, selection-background and selection-foreground. Other lines are skipped. Choose Custom as the light or dark theme to use it."
           }
         }
       }
@@ -2515,6 +2559,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Terminal"
+          }
+        }
+      }
+    },
+    "settingsThemeCustom" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom"
           }
         }
       }

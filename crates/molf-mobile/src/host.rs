@@ -987,6 +987,7 @@ impl Worker {
             name: None,
             colors: None,
             palette: None,
+            accents: Default::default(),
         };
         let (model, listener, host, answer) = (self.model.clone(), self.listener.clone(), self.host(), client.clone());
         client.request_with(Call::Spawn(spawn), move |result| {

@@ -143,6 +143,9 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
     func show(_ snapshot: ScreenSnapshot?) {
         let (before, beforeAt) = (screen, position)
         screen = snapshot
+        if let bg = snapshot?.bg, bg != before?.bg {
+            backgroundColor = UIColor(rgb: bg)
+        }
         if !panning, fling == nil {
             position = snapshot?.position
         }
@@ -172,7 +175,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         guard let screen, let context = UIGraphicsGetCurrentContext() else { return }
         let at = position ?? screen.position
         let shift = CGFloat(at.fraction) * cellHeight
-        let foreground = Palette.text.resolvedColor(with: traitCollection)
+        let foreground = UIColor(rgb: screen.fg)
         let ink = foreground.cgColor
         let first = max(0, Int(((rect.minY + shift) / cellHeight).rounded(.down)))
         let last = min(rows, Int(((rect.maxY + shift) / cellHeight).rounded(.up)))
@@ -186,10 +189,17 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         drawHandles(context: context)
     }
 
-    private func tint(row: UInt64, top: CGFloat, context: CGContext) {
-        guard let selection, (selection.startRow...selection.endRow).contains(row) else { return }
-        let from = row == selection.startRow ? Int(selection.startCol) : 0
-        let to = row == selection.endRow ? Int(selection.endCol) : Int(screen?.cols ?? UInt16(cols)) - 1
+    private func tint(row absolute: UInt64, top: CGFloat, context: CGContext) {
+        guard let selection, (selection.startRow...selection.endRow).contains(absolute) else { return }
+        let from = absolute == selection.startRow ? Int(selection.startCol) : 0
+        let to = absolute == selection.endRow ? Int(selection.endCol) : Int(screen?.cols ?? UInt16(cols)) - 1
+        if let screen, let fill = screen.selectionBg {
+            painter.paintSelection(
+                row(screen, absolute), from: from, to: to, left: 0, top: top,
+                fill: painter.color(fill), ink: screen.selectionFg.map(painter.color), in: context
+            )
+            return
+        }
         context.setFillColor(UIColor(red: 10 / 255, green: 132 / 255, blue: 1, alpha: 0.3).cgColor)
         context.fill(CGRect(x: CGFloat(from) * cellWidth, y: top, width: CGFloat(to - from + 1) * cellWidth, height: cellHeight))
     }
@@ -310,14 +320,14 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         guard (0...rows).contains(line) else { return }
         let left = CGFloat(cursor.col) * cellWidth
         let top = CGFloat(line) * cellHeight - shift
-        context.setFillColor((red ? Palette.cursorRecording.resolvedColor(with: traitCollection) : foreground).cgColor)
+        context.setFillColor((red ? Palette.cursorRecording.resolvedColor(with: traitCollection) : screen.cursorColor.map { UIColor(rgb: $0) } ?? foreground).cgColor)
         switch cursor.shape {
         case 2: context.fill(CGRect(x: left, y: top, width: 2, height: cellHeight))
         case 3: context.fill(CGRect(x: left, y: top + cellHeight - 2, width: cellWidth, height: 2))
         default:
             context.fill(CGRect(x: left, y: top, width: cellWidth, height: cellHeight))
             if let under = character(screen, col: Int(cursor.col), row: absolute - Int(screen.firstRow)) {
-                painter.paint(under, bold: false, x: left, top: top, color: Palette.terminal.resolvedColor(with: traitCollection).cgColor, in: context)
+                painter.paint(under, bold: false, x: left, top: top, color: painter.color(screen.cursorText ?? screen.bg), in: context)
             }
         }
     }

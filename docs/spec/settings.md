@@ -140,6 +140,14 @@ Light, как у iPhone. 36 тем gpui-component в бинарнике; на ma
 `settings.json`, выбор режима пишет `appearance.mode`. Это единственные записи
 окна в файл настроек — правкой CST с сохранением комментариев.
 
+Своя тема (D182) — `appearance.custom`: строки конфига Ghostty как есть
+(`background`, `foreground`, `cursor-color`, `cursor-text`, `palette = N=#…`,
+`selection-background`, `selection-foreground`; прочие ключи пропускаются).
+Выбирается именем «Custom» в `appearance.light` или `appearance.dark`.
+Без `background` и `foreground` или с цветом не в `#rrggbb` ключ
+отвергается целиком и держит прежнее значение (S7). Недостающие цвета
+палитры — из Ayu Dark или Aurora Light по яркости фона.
+
 ## Окно Settings
 
 **C14. Окно Settings** (D172). `app::Settings` (`⌘,`, меню molf, значок в

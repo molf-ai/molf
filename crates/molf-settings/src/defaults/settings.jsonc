@@ -8,6 +8,10 @@
     // The theme shown in each mode, by name.
     "light": "Aurora Light",
     "dark": "Ayu Dark",
+    // A theme in Ghostty's words, chosen as "Custom" in either mode:
+    // "background = #1d262a\nforeground = #e7ebed\npalette = 0=#435b67\n…"
+    // Keys other than colours are skipped, so a whole Ghostty config pastes.
+    "custom": null,
     // "system" follows the locale of the session, otherwise a language tag.
     "language": "system"
   },

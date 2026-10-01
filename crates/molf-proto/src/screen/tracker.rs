@@ -82,6 +82,7 @@ impl ScreenTracker {
         }
         let cursor_moved = known.is_none_or(|k| k.cursor != screen.cursor);
         let colours_moved = known.is_none_or(|k| (k.fg, k.bg) != (screen.fg, screen.bg));
+        let accents_moved = known.is_none_or(|k| k.accents != screen.accents);
         let scrollback_moved = known.is_none_or(|k| k.scrollback != screen.scrollback);
         let history_moved = known.is_none_or(|k| k.history_revision != screen.history_revision);
         let mouse_moved = known.is_none_or(|k| k.mouse != screen.mouse);
@@ -91,6 +92,7 @@ impl ScreenTracker {
             && scroll == 0
             && !cursor_moved
             && !colours_moved
+            && !accents_moved
             && !scrollback_moved
             && !history_moved
             && !mouse_moved
@@ -113,6 +115,7 @@ impl ScreenTracker {
             cursor: (cursor_moved || full).then_some(screen.cursor),
             fg: (colours_moved || full).then_some(screen.fg),
             bg: (colours_moved || full).then_some(screen.bg),
+            accents: (accents_moved || full).then_some(screen.accents),
             scrollback: (scrollback_moved || full).then_some(screen.scrollback),
             history_revision: (history_moved || full).then_some(screen.history_revision),
             mouse: (mouse_moved || full).then_some(screen.mouse),

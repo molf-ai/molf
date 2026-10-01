@@ -252,6 +252,7 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
         scrollback: Some(Scrollbar { total: 100, offset: 76, len: 24 }),
         history_revision: Some(7),
         mouse: Some(true),
+        accents: Default::default(),
     };
     for back in round_trip(&delta) {
         assert_eq!(back, delta);

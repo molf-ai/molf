@@ -93,6 +93,9 @@ impl ScreenReplica {
         if let Some(bg) = delta.bg {
             self.screen.bg = bg;
         }
+        if let Some(accents) = delta.accents {
+            self.screen.accents = accents;
+        }
         if let Some(cols) = delta.cols {
             self.screen.cols = cols;
         }

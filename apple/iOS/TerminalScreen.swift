@@ -14,7 +14,7 @@ struct TerminalScreen: View {
                 .padding(.horizontal, 8)
                 .padding(.bottom, keyboard ? 8 : -8)
         }
-        .background(Color(uiColor: Palette.terminal).ignoresSafeArea())
+        .background(Color(uiColor: model.terminalBackground.map { UIColor(rgb: $0) } ?? Palette.terminal).ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {

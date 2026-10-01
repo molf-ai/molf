@@ -138,6 +138,7 @@ fn a_missing_folder_is_an_error_and_never_a_shell_somewhere_else() {
         name: None,
         colors: None,
         palette: None,
+        accents: Default::default(),
     };
     assert_eq!(peer.error(Call::Spawn(request)).code, ErrorCode::Missing);
     let CallResult::Sessions { sessions, .. } = peer.call(Call::ListSessions) else { panic!() };
@@ -344,7 +345,7 @@ fn colours_set_later_reach_the_screen() {
     peer.ok(Call::RegisterGui);
     let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
     let mut replica = peer.attach(session.id);
-    peer.ok(Call::SetColors { session: session.id, fg: 0x102030, bg: 0xf0f1f2, palette: None });
+    peer.ok(Call::SetColors { session: session.id, fg: 0x102030, bg: 0xf0f1f2, palette: None, accents: Default::default() });
     let deadline = std::time::Instant::now() + WAIT;
     while replica.screen.bg != 0xf0f1f2 && std::time::Instant::now() < deadline {
         if let Some(delta) = peer.wait_for(|u| match u {
@@ -355,6 +356,40 @@ fn colours_set_later_reach_the_screen() {
         }
     }
     assert_eq!((replica.screen.fg, replica.screen.bg), (0x102030, 0xf0f1f2));
+}
+
+#[test]
+fn the_whole_theme_reaches_the_screen_and_the_next_session_starts_in_it() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.ok(Call::RegisterGui);
+    let accents = molf_proto::Accents {
+        cursor: Some(0xeaeaea),
+        cursor_text: Some(0x000000),
+        selection_bg: Some(0x4e6a78),
+        selection_fg: Some(0xe7ebed),
+    };
+    let first = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let mut replica = peer.attach(first.id);
+    peer.ok(Call::SetColors { session: first.id, fg: 0xe7ebed, bg: 0x1d262a, palette: None, accents });
+    let settle = |replica: &mut molf_proto::ScreenReplica, session| {
+        let deadline = std::time::Instant::now() + WAIT;
+        while replica.screen.accents != accents && std::time::Instant::now() < deadline {
+            if let Some(delta) = peer.wait_for(|u| match u {
+                Update::Screen { delta } if delta.session == session => Some(delta.clone()),
+                _ => None,
+            }) {
+                let _ = replica.apply(&delta);
+            }
+        }
+    };
+    settle(&mut replica, first.id);
+    assert_eq!(replica.screen.accents, accents);
+
+    let second = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let mut replica = peer.attach(second.id);
+    settle(&mut replica, second.id);
+    assert_eq!((replica.screen.bg, replica.screen.accents), (0x1d262a, accents));
 }
 
 /// DM1: nothing answers, so the client calls the launcher it was handed —

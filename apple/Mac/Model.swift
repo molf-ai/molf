@@ -167,7 +167,7 @@ final class Model {
     }
 
     func restyle() {
-        let now = settings == nil ? Look() : Look(values: core.settings(file: .window))
+        let now = settings == nil ? Look() : Look(values: core.settings(file: .window), custom: core.customTheme)
         let painted = now.colors(NSApp.effectiveAppearance)
         if now != look {
             look = now

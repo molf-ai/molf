@@ -650,8 +650,8 @@ impl Connection {
                 ok(hub.kill(session, incarnation))
             }
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
-            Call::SetColors { session, fg, bg, palette } => {
-                ok(hub.find(session).map(|entry| hub.set_colors(&entry, fg, bg, palette)))
+            Call::SetColors { session, fg, bg, palette, accents } => {
+                ok(hub.find(session).map(|entry| hub.set_colors(&entry, fg, bg, palette, accents)))
             }
             Call::Scroll { session, to } => ok(self.interactive(session).map(|attachment| {
                 if let Some(live) = attachment.entry.live() {

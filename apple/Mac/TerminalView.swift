@@ -265,19 +265,26 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
             .fill(using: .sourceOver)
     }
 
-    private func tint(row: UInt64, top: CGFloat) {
+    private func tint(row absolute: UInt64, top: CGFloat) {
         if let search {
-            for found in search.matches where found.row <= row && row <= found.row + UInt64(found.len) / UInt64(screenCols) + 1 {
+            for found in search.matches where found.row <= absolute && absolute <= found.row + UInt64(found.len) / UInt64(screenCols) + 1 {
                 let current = found == search.current
-                mark(found, top: top, row: row, color: current ? NSColor.systemOrange.withAlphaComponent(0.6) : NSColor.systemYellow.withAlphaComponent(0.3))
+                mark(found, top: top, row: absolute, color: current ? NSColor.systemOrange.withAlphaComponent(0.6) : NSColor.systemYellow.withAlphaComponent(0.3))
             }
         }
-        guard let selection, (selection.startRow...selection.endRow).contains(row) else { return }
-        let from = row == selection.startRow ? Int(selection.startCol) : 0
-        let to = row == selection.endRow ? Int(selection.endCol) : screenCols - 1
-        NSColor.selectedTextBackgroundColor.withAlphaComponent(0.6).setFill()
-        NSRect(x: pad.width + CGFloat(from) * cellWidth, y: top, width: CGFloat(to - from + 1) * cellWidth, height: cellHeight)
-            .fill(using: .plusLighter)
+        guard let selection, (selection.startRow...selection.endRow).contains(absolute) else { return }
+        let from = absolute == selection.startRow ? Int(selection.startCol) : 0
+        let to = absolute == selection.endRow ? Int(selection.endCol) : screenCols - 1
+        guard let screen, let fill = screen.selectionBg, let context = NSGraphicsContext.current?.cgContext else {
+            NSColor.selectedTextBackgroundColor.withAlphaComponent(0.6).setFill()
+            NSRect(x: pad.width + CGFloat(from) * cellWidth, y: top, width: CGFloat(to - from + 1) * cellWidth, height: cellHeight)
+                .fill(using: .plusLighter)
+            return
+        }
+        painter.paintSelection(
+            row(screen, absolute), from: from, to: to, left: pad.width, top: top,
+            fill: painter.color(fill), ink: screen.selectionFg.map(painter.color), in: context
+        )
     }
 
     private var cursorCell: (x: CGFloat, y: CGFloat)? {
@@ -293,7 +300,7 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
         if blinkedOff, marked.length == 0 {
             return
         }
-        let color = model.dictating == session ? NSColor.systemRed : foreground
+        let color = model.dictating == session ? NSColor.systemRed : screen.cursorColor.map { NSColor(rgb: $0) } ?? foreground
         color.setFill()
         if marked.length > 0 {
             let text = NSMutableAttributedString(attributedString: marked)
@@ -314,7 +321,7 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
             NSRect(x: left, y: top, width: cellWidth, height: cellHeight).fill()
             let absolute = Int(screen.scrollOffset) + Int(cursor.row) - Int(screen.firstRow)
             if let under = character(screen, col: Int(cursor.col), row: absolute) {
-                painter.paint(under, bold: false, x: left, top: top, color: background.cgColor, in: context)
+                painter.paint(under, bold: false, x: left, top: top, color: screen.cursorText.map(painter.color) ?? background.cgColor, in: context)
             }
         }
     }

@@ -1032,6 +1032,7 @@ impl Shell {
             name: None,
             colors: Some((look.colors.foreground, look.colors.background)),
             palette: Some(look.colors.palette),
+            accents: Default::default(),
         };
         // Answered in its place among the updates: a session that ends at
         // once is removed after it was shown, never shown after it was

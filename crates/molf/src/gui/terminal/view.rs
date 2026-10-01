@@ -382,6 +382,7 @@ impl TerminalView {
             fg: colors.foreground,
             bg: colors.background,
             palette: Some(colors.palette),
+            accents: Default::default(),
         });
     }
 

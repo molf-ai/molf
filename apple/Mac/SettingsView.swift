@@ -43,6 +43,10 @@ final class Preferences {
         reload()
     }
 
+    func customTheme(_ text: String) -> CustomTheme? {
+        core.customTheme(text: text)
+    }
+
     func binding<T>(_ file: SettingsFile, _ path: String, _ fallback: T) -> Binding<T> {
         let keys = path.split(separator: ".").map(String.init)
         return Binding(
@@ -72,10 +76,13 @@ struct SettingsView: View {
 
 private struct AppearancePane: View {
     let preferences: Preferences
+    @State private var draft = ""
 
     private func themes(dark: Bool) -> [String] {
         Look.themes.filter { Look.darkThemes.contains($0.key) == dark }.map(\.key).sorted()
     }
+
+    private var saved: String { preferences.value(.window, ["appearance", "custom"]) as? String ?? "" }
 
     var body: some View {
         Form {
@@ -86,14 +93,28 @@ private struct AppearancePane: View {
             }
             .pickerStyle(.segmented)
             Picker(.settingsLightTheme, selection: preferences.binding(.window, "appearance.light", "Aurora Light")) {
+                Text(.settingsThemeCustom).tag(Look.customName)
                 ForEach(themes(dark: false), id: \.self) { Text(verbatim: $0).tag($0) }
             }
             Picker(.settingsDarkTheme, selection: preferences.binding(.window, "appearance.dark", "Ayu Dark")) {
+                Text(.settingsThemeCustom).tag(Look.customName)
                 ForEach(themes(dark: true), id: \.self) { Text(verbatim: $0).tag($0) }
             }
             Text(.settingsAppearanceNote).font(.caption).foregroundStyle(.secondary)
+            Section(.settingsCustomTheme) {
+                TextEditor(text: $draft)
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(minHeight: 140)
+                Text(draft.isEmpty || preferences.customTheme(draft) != nil ? .settingsCustomThemeNote : .settingsCustomThemeInvalid)
+                    .font(.caption).foregroundStyle(.secondary)
+                Button(.settingsApply) {
+                    preferences.set(.window, ["appearance", "custom"], draft.isEmpty ? NSNull() : draft)
+                }
+                .disabled(draft == saved || (!draft.isEmpty && preferences.customTheme(draft) == nil))
+            }
         }
         .formStyle(.grouped)
+        .onAppear { draft = saved }
     }
 }
 

@@ -12,6 +12,9 @@ struct Look: Equatable {
     var confirmPaste = true
     var notify = "done"
     var perAgent: [String: String] = [:]
+    var custom: CustomTheme?
+
+    static let customName = "Custom"
 
     private static let table: [String: [String: Any]] = {
         guard let url = Bundle.main.url(forResource: "Themes", withExtension: "json"),
@@ -31,9 +34,10 @@ struct Look: Equatable {
 
     init() {}
 
-    init(values json: String) {
+    init(values json: String, custom parse: (String) -> CustomTheme? = { _ in nil }) {
         guard let root = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return }
         let appearance = root["appearance"] as? [String: Any] ?? [:]
+        custom = (appearance["custom"] as? String).flatMap(parse)
         let terminal = root["terminal"] as? [String: Any] ?? [:]
         light = appearance["light"] as? String ?? light
         dark = appearance["dark"] as? String ?? dark
@@ -61,8 +65,18 @@ struct Look: Equatable {
 
     func colors(_ appearance: NSAppearance) -> Colors {
         let dark = darkMode(appearance)
-        var colors = Look.themes[dark ? self.dark : light] ?? Look.themes[dark ? "Ayu Dark" : "Aurora Light"]
+        let name = dark ? self.dark : light
+        var colors = Look.themes[name] ?? Look.themes[dark ? "Ayu Dark" : "Aurora Light"]
             ?? Colors(fg: dark ? 0xB3B1AD : 0x333333, bg: dark ? 0x0D1016 : 0xFFFFFF, palette: [])
+        if name == Look.customName, let custom {
+            let base = Look.themes[isDark(custom.bg) ? "Ayu Dark" : "Aurora Light"]?.palette ?? []
+            colors = Colors(
+                fg: custom.fg, bg: custom.bg,
+                palette: base.count == 16 ? (0..<16).map { custom.palette[$0] ?? base[$0] } : custom.palette.compactMap { $0 },
+                cursor: custom.cursor, cursorText: custom.cursorText,
+                selectionBg: custom.selectionBg, selectionFg: custom.selectionFg
+            )
+        }
         if let palette {
             colors.palette = palette
         }
@@ -75,4 +89,9 @@ struct Look: Equatable {
         let named = family == "Lilex" ? nil : NSFontManager.shared.font(withFamily: family, traits: bold ? .boldFontMask : [], weight: bold ? 9 : 5, size: size)
         return named ?? lilex ?? .monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)
     }
+}
+
+func isDark(_ rgb: UInt32) -> Bool {
+    let (red, green, blue) = (Double((rgb >> 16) & 0xFF), Double((rgb >> 8) & 0xFF), Double(rgb & 0xFF))
+    return (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255 < 0.5
 }

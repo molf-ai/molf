@@ -781,3 +781,45 @@ mod colours {
         assert_eq!((after.fg, after.bg), (fg, bg));
     }
 }
+
+#[test]
+#[ignore = "measurement"]
+fn measure_spawn_and_end() {
+    hold_here();
+    let (tx, rx) = mpsc::channel();
+    let listener: Listener = Arc::new(move |_, event| {
+        let _ = tx.send(event);
+    });
+    let warm = Session::spawn(SessionId(8), launch("exec sleep 30"), Arc::new(|_, _| {})).unwrap();
+    drop(warm);
+    let mut launch = launch("echo hi; exec sleep 30");
+    launch.program = "/bin/sh".into();
+    let start = Instant::now();
+    let session = Session::spawn(SessionId(9), launch, listener).unwrap();
+    let spawned = start.elapsed();
+    while !frame_text(&session.frame()).contains("hi") {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let shown = start.elapsed();
+    let killed = Instant::now();
+    session.shared.silenced.store(false, Ordering::SeqCst);
+    let _ = session.shared.control.hang_up();
+    while !matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Event::Exited(_)) | Err(_)) {}
+    eprintln!("spawn {spawned:?}, first output {shown:?}, hangup to exit {:?}", killed.elapsed());
+}
+
+#[test]
+#[ignore = "measurement"]
+fn measure_login_shell_prompt() {
+    hold_here();
+    let warm = Session::spawn(SessionId(8), launch("exec sleep 30"), Arc::new(|_, _| {})).unwrap();
+    drop(warm);
+    let mut launch = Launch::shell(std::env::temp_dir().canonicalize().unwrap());
+    launch.login = true;
+    let start = Instant::now();
+    let session = Session::spawn(SessionId(9), launch, Arc::new(|_, _| {})).unwrap();
+    while session.meta().bytes == 0 && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    eprintln!("login shell first output after {:?}", start.elapsed());
+}

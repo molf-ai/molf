@@ -49,6 +49,7 @@ struct Cli {
     folder: Option<String>,
     /// `--revoke FINGERPRINT`, with `--devices`.
     revoke: Option<String>,
+    foreground: bool,
 }
 
 /// What this process is. The flags that choose one exclude each other.
@@ -99,6 +100,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, CliError> {
             cli.role = *role;
         } else if arg == "--json" {
             cli.json = true;
+        } else if arg == "--foreground" {
+            cli.foreground = true;
         } else if arg == "--revoke" {
             cli.revoke = Some(args.next().ok_or_else(|| CliError::MissingValue(arg.clone()))?);
         } else if let Some(value) = arg.strip_prefix("--revoke=") {
@@ -169,7 +172,12 @@ fn main() {
 
     match cli.role {
         Role::Daemon => {
-            if let Err(error) = molf_daemon::run(dirs.clone(), start_tray(&dirs)) {
+            if cli.foreground
+                && let Some(path) = molf_platform::shell::login_path(std::time::Duration::from_secs(5))
+            {
+                unsafe { std::env::set_var("PATH", path) };
+            }
+            if let Err(error) = molf_daemon::run(dirs.clone(), start_tray(&dirs), cli.foreground) {
                 tracing::error!("daemon did not start: {error}");
                 std::process::exit(1);
             }

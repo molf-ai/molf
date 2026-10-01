@@ -18,3 +18,6 @@ place() {
 }
 place target/$OUT/molf molf-daemon
 place target/$OUT/molf-hook molf-hook
+AGENTS="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents"
+mkdir -p "$AGENTS"
+cmp -s apple/Mac/su.molf.daemon.plist "$AGENTS/su.molf.daemon.plist" || cp apple/Mac/su.molf.daemon.plist "$AGENTS/su.molf.daemon.plist"

@@ -106,6 +106,7 @@ impl From<&molf_proto::DaemonProblem> for DaemonIssue {
             P::StateNotWritten { path, detail } => ("state_not_written", path.display(), detail),
             P::RemoteListen { listen, detail } => ("remote_listen", listen.clone(), detail),
             P::RemoteIdentity { path, detail } => ("remote_identity", path.display(), detail),
+            P::RolledBack { path, detail } => ("rolled_back", path.display(), detail),
         };
         DaemonIssue { kind: kind.into(), place, detail: detail.clone() }
     }

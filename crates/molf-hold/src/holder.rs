@@ -381,7 +381,16 @@ fn set_nonblocking(fd: RawFd) {
     }
 }
 
+fn cloexec_above_stderr() {
+    let Ok(entries) = std::fs::read_dir("/dev/fd") else { return };
+    let open: Vec<RawFd> = entries.flatten().filter_map(|entry| entry.file_name().to_str()?.parse().ok()).collect();
+    for fd in open.into_iter().filter(|fd| *fd > 2) {
+        set_cloexec(fd);
+    }
+}
+
 fn start_child(request: &Request, slave: File) -> io::Result<libc::pid_t> {
+    cloexec_above_stderr();
     let mut command = Command::new(&request.program);
     if request.login {
         let name = std::path::Path::new(&request.program).file_name().and_then(|name| name.to_str()).unwrap_or(&request.program);
@@ -398,9 +407,6 @@ fn start_child(request: &Request, slave: File) -> io::Result<libc::pid_t> {
             }
             libc::signal(libc::SIGHUP, libc::SIG_DFL);
             libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-            for fd in 3..libc::getdtablesize() {
-                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-            }
             Ok(())
         });
     }

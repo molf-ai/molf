@@ -379,6 +379,7 @@ struct ProblemsButton: View {
         case "state_unreadable": .problemStateUnreadable
         case "state_not_written": .problemStateNotWritten
         case "remote_listen": .problemRemoteListen
+        case "rolled_back": .problemRolledBack
         default: .problemRemoteIdentity
         }
     }

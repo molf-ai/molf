@@ -198,7 +198,7 @@ impl Showing {
 /// answers there (DM1), and taken as the window's seat (A4).
 pub enum Reach {
     Remote { fingerprint: Fingerprint, addrs: Vec<SocketAddr>, node: Option<String>, identity: Identity },
-    Local { socket: PathBuf, daemon: Option<(PathBuf, Vec<String>)> },
+    Local { socket: PathBuf, daemon: Option<(PathBuf, Vec<String>)>, launchd: Option<String> },
 }
 
 impl Reach {
@@ -694,10 +694,12 @@ impl Worker {
                     let addrs: Vec<SocketAddr> = addrs.iter().copied().chain(tunnel.as_ref().map(|t| t.1)).collect();
                     connect_first(&addrs, config, &name).map(|(framed, hello)| self.serve(framed, hello, false))
                 }
-                Reach::Local { socket, daemon } => {
-                    let start = || match daemon.as_ref().filter(|_| may_start) {
-                        Some((exe, args)) => spawn_daemon(exe, args),
-                        None => Err(std::io::ErrorKind::NotFound.into()),
+                Reach::Local { socket, daemon, launchd } => {
+                    let start = || match (launchd.as_ref(), daemon.as_ref()) {
+                        _ if !may_start => Err(std::io::ErrorKind::NotFound.into()),
+                        (Some(label), _) => kickstart(label),
+                        (None, Some((exe, args))) => spawn_daemon(exe, args),
+                        (None, None) => Err(std::io::ErrorKind::NotFound.into()),
                     };
                     molf_client::connect_or_start(socket, Encoding::MessagePack, &name, start, &self.stop)
                         .map(|(framed, hello)| self.serve(framed, hello, true))
@@ -1052,6 +1054,12 @@ impl Worker {
         }
         self.listener.screen_changed(self.host(), session.0);
     }
+}
+
+fn kickstart(label: &str) -> std::io::Result<()> {
+    let target = format!("gui/{}/{label}", unsafe { libc::getuid() });
+    let status = std::process::Command::new("/bin/launchctl").args(["kickstart", &target]).stdin(std::process::Stdio::null()).status()?;
+    if status.success() { Ok(()) } else { Err(std::io::Error::other(format!("launchctl kickstart {target}: {status}"))) }
 }
 
 /// The daemon is started as the GUI starts it (A1): the executable given,

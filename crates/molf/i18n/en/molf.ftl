@@ -81,6 +81,7 @@ daemon-state-unreadable = The daemon could not read its saved sessions and left 
 daemon-state-not-written = The daemon could not save its sessions; the file still holds what was saved before. { $detail }
 daemon-remote-listen = This entry of remote.listen in daemon.json is not listened on. { $detail }
 daemon-remote-identity = The daemon cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
+daemon-rolled-back = The new molf kept crashing, so the previous version is running. Your sessions are fine. { $detail }
 device-paired = { $name } paired.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
 

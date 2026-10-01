@@ -148,3 +148,15 @@ fn a_program_that_cannot_start_is_an_error_not_a_holder() {
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     assert!(!socket.exists());
 }
+
+#[test]
+#[ignore = "measurement"]
+fn measure_start() {
+    let dir = temp();
+    for program in ["/bin/sh", "/bin/zsh"] {
+        let start = std::time::Instant::now();
+        let (held, _) = spawn(dir.path(), 7 + program.len() as u64, program, &["-c", "sleep 5"]);
+        eprintln!("{program}: start {:?}", start.elapsed());
+        held.control.hang_up().unwrap();
+    }
+}

@@ -6,6 +6,7 @@
 //! crosses the wire is codes and data (L3).
 
 mod adapters;
+mod awake;
 mod agent;
 mod clock;
 mod compress;
@@ -17,6 +18,7 @@ mod hub;
 mod launch;
 mod lifecycle;
 mod names;
+mod probation;
 mod process_watch;
 mod pump;
 mod registry;
@@ -38,6 +40,10 @@ use molf_platform::Dirs;
 use molf_proto::{SessionId, SessionInfo};
 
 use crate::{hub::Hub, launch::Launcher, settings::DaemonConfigFile};
+use std::os::unix::process::CommandExt;
+
+const UPGRADE_LOOK: std::time::Duration = std::time::Duration::from_secs(10);
+const UPGRADE_EXIT: i32 = 75;
 pub use molf_session::use_holder;
 pub use crate::{
     remote::{
@@ -50,15 +56,25 @@ pub use crate::{
 /// Runs as the daemon: detach, take the lock, bind, serve, and leave when
 /// the hub says so. Returns only when another daemon already holds the lock.
 /// `tray` starts the tray's process (TR2); `None` runs without one.
-pub fn run(dirs: Dirs, tray: Option<StartTray>) -> std::io::Result<()> {
-    lifecycle::daemonise(&dirs)?;
+pub fn run(dirs: Dirs, tray: Option<StartTray>, foreground: bool) -> std::io::Result<()> {
+    lifecycle::daemonise(&dirs, foreground)?;
     abort_on_panic();
     // The lock decides which of several daemons started at the same moment
     // gets to be the daemon. Every loser must leave before touching the
     // socket file: unlinking a socket the winner just bound is how you end up
     // with two daemons serving two different sets of sessions (DM2).
-    let Some(lock) = lifecycle::try_lock(&dirs)? else {
+    let Some(lock) = lifecycle::try_lock(&dirs, foreground)? else {
         return Ok(());
+    };
+    let probation = match probation::enter(&dirs) {
+        probation::Verdict::Serve(probation) => probation,
+        probation::Verdict::RollBack(good) => {
+            tracing::error!(fallback = %good.display(), "this binary failed {} starts in a row", probation::TRIES);
+            drop(lock);
+            let bad = std::env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_default();
+            let error = std::process::Command::new(&good).args(std::env::args_os().skip(1)).env(probation::ROLLED_BACK, bad).exec();
+            return Err(error);
+        }
     };
     let listener = lifecycle::bind(&dirs, &lock)?;
     // After `bind`: the helper's first act is to connect.
@@ -66,10 +82,33 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>) -> std::io::Result<()> {
     let hub = daemon.hub.clone();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
     std::thread::Builder::new().name("accept".into()).spawn(move || server::listen(listener, hub))?;
+    let probation = Arc::new(probation);
+    let proving = probation.clone();
+    std::thread::Builder::new().name("probation".into()).spawn(move || {
+        std::thread::sleep(probation::PROVEN_AFTER);
+        proving.passed();
+    })?;
+    let upgraded = Arc::new(AtomicBool::new(false));
+    if foreground {
+        let (hub, upgraded) = (daemon.hub.clone(), upgraded.clone());
+        let installed = std::env::current_exe()?;
+        let me = probation::identity(&installed);
+        std::thread::Builder::new().name("upgrade".into()).spawn(move || loop {
+            std::thread::sleep(UPGRADE_LOOK);
+            let now = probation::identity(&installed);
+            if now.is_some() && now != me {
+                tracing::info!("the installed binary changed: leaving for the new one, sessions stay with their holders");
+                upgraded.store(true, Ordering::Release);
+                hub.leave();
+                return;
+            }
+        })?;
+    }
     let _ = leaving.recv();
     daemon.close();
+    probation.left_in_order();
     // The lock goes with the process; nothing after this needs it.
-    std::process::exit(0)
+    std::process::exit(if upgraded.load(Ordering::Acquire) { UPGRADE_EXIT } else { 0 })
 }
 
 /// The same daemon inside the calling process, without detaching and without

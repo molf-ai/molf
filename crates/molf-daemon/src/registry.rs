@@ -138,6 +138,7 @@ pub struct Registry {
     /// listened on, an unreadable key (MB5).
     remote_problems: Vec<DaemonProblem>,
     pub theme: crate::state::Theme,
+    pub rolled_back: Option<DaemonProblem>,
 }
 
 impl Registry {
@@ -356,7 +357,13 @@ impl Registry {
     // ------------------------------------------------------------ problems
 
     pub fn problems(&self) -> Vec<DaemonProblem> {
-        self.load_problem.iter().chain(&self.write_problem).chain(&self.remote_problems).cloned().collect()
+        self.load_problem
+            .iter()
+            .chain(&self.rolled_back)
+            .chain(&self.write_problem)
+            .chain(&self.remote_problems)
+            .cloned()
+            .collect()
     }
 
     /// Returns whether it changed.

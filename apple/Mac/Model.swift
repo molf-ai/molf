@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Foundation
 import Observation
+import ServiceManagement
 import SwiftUI
 import Synchronization
 
@@ -140,7 +141,12 @@ final class Model {
         bridge.model = model
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return model }
         let daemon = Bundle.main.executableURL?.deletingLastPathComponent().appending(path: "molf-daemon").path
-        core.connectLocal(dirsArgs: Array(CommandLine.arguments.dropFirst()), daemon: daemon.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil })
+        let dirsArgs = Array(CommandLine.arguments.dropFirst())
+        core.connectLocal(
+            dirsArgs: dirsArgs,
+            daemon: daemon.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil },
+            launchd: supervise(installed: Bundle.main.bundlePath.hasPrefix("/Applications/") && dirsArgs.isEmpty)
+        )
         model.follow(settings: support.appending(path: "settings.json"))
         model.notifier = Notifier(model: model)
         #if DEBUG
@@ -649,3 +655,19 @@ final class Model {
         NSPasteboard.general.setString(text, forType: .string)
     }
 }
+
+let daemonAgent = "su.molf.daemon"
+
+func supervise(installed: Bool) -> String? {
+    guard installed else { return nil }
+    let agent = SMAppService.agent(plistName: "\(daemonAgent).plist")
+    if agent.status == .notRegistered || agent.status == .notFound {
+        do {
+            try agent.register()
+        } catch {
+            NSLog("molf: the daemon is not under launchd: \(error.localizedDescription)")
+        }
+    }
+    return agent.status == .enabled ? daemonAgent : nil
+}
+

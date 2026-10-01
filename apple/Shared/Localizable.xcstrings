@@ -1706,6 +1706,17 @@
         }
       }
     },
+    "problemRolledBack" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The new molf kept crashing, so the previous version is running. Your sessions are fine."
+          }
+        }
+      }
+    },
     "problemStateNotWritten" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -59,7 +59,7 @@ fn the_local_daemon_is_the_first_host_and_the_window_holds_its_seat() {
     molf_daemon::use_holder(env!("CARGO_BIN_EXE_molf-mobile-hold"));
     let daemon = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
     let core = Core::new(Arc::new(MemoryStorage::default()), Arc::new(Quiet::default()), "Mac".into());
-    core.connect_local(dirs.as_args(), None);
+    core.connect_local(dirs.as_args(), None, None);
     assert!(until(|| core.hosts().first().is_some_and(|h| h.id == LOCAL_HOST && h.state == HostState::Connected)));
 
     let (framed, hello) = molf_client::connect(&dirs.socket(), Encoding::MessagePack, "other").unwrap();
@@ -117,7 +117,7 @@ fn nothing_at_the_socket_starts_the_daemon_given() {
     std::fs::write(&fake, format!("#!/bin/sh\necho \"$@\" > '{}'\n", started.display())).unwrap();
     std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let core = Core::new(Arc::new(MemoryStorage::default()), Arc::new(Quiet::default()), "Mac".into());
-    core.connect_local(dirs.as_args(), Some(fake.display().to_string()));
+    core.connect_local(dirs.as_args(), Some(fake.display().to_string()), None);
     assert!(until(|| started.exists()), "the daemon was not started");
     let args = std::fs::read_to_string(&started).unwrap();
     assert!(args.starts_with("--daemon ") && args.contains(&dirs.runtime.display().to_string()), "{args}");
@@ -130,7 +130,7 @@ fn settings_are_read_over_their_defaults_and_written_with_their_comments() {
     std::fs::create_dir_all(&dirs.config).unwrap();
     std::fs::write(dirs.settings_file(), "{\n  // mine\n  \"terminal\": { \"font_size\": 15 }\n}\n").unwrap();
     let core = Core::new(Arc::new(MemoryStorage::default()), Arc::new(Quiet::default()), "Mac".into());
-    core.connect_local(dirs.as_args(), None);
+    core.connect_local(dirs.as_args(), None, None);
     let values: serde_json::Value = serde_json::from_str(&core.settings(SettingsFile::Window)).unwrap();
     assert_eq!(values["terminal"]["font_size"], 15);
     assert_eq!(values["appearance"]["dark"], "Ayu Dark", "a default");
@@ -154,7 +154,7 @@ fn what_is_wrong_with_the_daemon_reaches_the_window() {
     molf_daemon::use_holder(env!("CARGO_BIN_EXE_molf-mobile-hold"));
     let _daemon = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
     let core = Core::new(Arc::new(MemoryStorage::default()), Arc::new(Quiet::default()), "Mac".into());
-    core.connect_local(dirs.as_args(), None);
+    core.connect_local(dirs.as_args(), None, None);
     assert!(until(|| core
         .problems(LOCAL_HOST.into())
         .iter()

@@ -494,4 +494,5 @@ pub enum DaemonProblem {
     /// It is not replaced — a new key would unpair every phone at once —
     /// and nothing is listened on until it is readable again.
     RemoteIdentity { path: WirePath, detail: String },
+    RolledBack { path: WirePath, detail: String },
 }

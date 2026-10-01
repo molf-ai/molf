@@ -68,3 +68,43 @@ fn a_daemon_killed_with_sigkill_loses_no_program_and_no_screen() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[test]
+#[ignore = "runs the built binary for over half a minute: MOLF_BIN=target/debug/molf"]
+fn a_binary_that_keeps_dying_hands_over_to_the_last_one_that_held() {
+    let built = PathBuf::from(std::env::var("MOLF_BIN").expect("MOLF_BIN names a built molf"));
+    let temp = tempfile::Builder::new().prefix("molf-r").tempdir_in("/tmp").expect("temp dir");
+    let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    let good = temp.path().join("good-molf");
+    let bad = temp.path().join("bad-molf");
+    std::fs::copy(&built, &good).unwrap();
+    std::fs::copy(&built, &bad).unwrap();
+
+    let peer = start_daemon(&good, &dirs);
+    std::thread::sleep(Duration::from_secs(32));
+    assert!(dirs.state.join("last-good").join("molf").exists(), "a daemon that held is kept");
+    peer.ok(Call::Shutdown);
+    let deadline = Instant::now() + WAIT;
+    while !daemons(&dirs.runtime).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    for _ in 0..3 {
+        let peer = start_daemon(&bad, &dirs);
+        let [daemon] = daemons(&dirs.runtime)[..] else { panic!("one daemon") };
+        drop(peer);
+        unsafe { libc::kill(daemon, libc::SIGKILL) };
+        while daemons(&dirs.runtime).contains(&daemon) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    let peer = start_daemon(&bad, &dirs);
+    assert!(matches!(peer.call(Call::SubscribeSessions), CallResult::Sessions { .. }));
+    let problems = peer.wait_for(|update| match update {
+        Update::Problems { problems } => Some(problems.clone()),
+        _ => None,
+    });
+    assert!(problems.iter().flatten().any(|p| matches!(p, DaemonProblem::RolledBack { .. })), "{problems:?}");
+    peer.ok(Call::Shutdown);
+}

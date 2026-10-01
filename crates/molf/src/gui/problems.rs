@@ -116,7 +116,8 @@ pub fn daemon_place(problem: &DaemonProblem) -> String {
         DaemonProblem::StateSetAside { kept_as: path, .. }
         | DaemonProblem::StateUnreadable { path, .. }
         | DaemonProblem::StateNotWritten { path, .. }
-        | DaemonProblem::RemoteIdentity { path, .. } => path.display(),
+        | DaemonProblem::RemoteIdentity { path, .. }
+        | DaemonProblem::RolledBack { path, .. } => path.display(),
         DaemonProblem::RemoteListen { listen, .. } => listen.clone(),
     }
 }
@@ -130,6 +131,7 @@ pub fn daemon_message(problem: &DaemonProblem) -> String {
         DaemonProblem::StateNotWritten { detail, .. } => t!("daemon-state-not-written", detail = detail.as_str()),
         DaemonProblem::RemoteListen { detail, .. } => t!("daemon-remote-listen", detail = detail.as_str()),
         DaemonProblem::RemoteIdentity { detail, .. } => t!("daemon-remote-identity", detail = detail.as_str()),
+        DaemonProblem::RolledBack { detail, .. } => t!("daemon-rolled-back", detail = detail.as_str()),
     }
 }
 

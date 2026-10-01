@@ -315,11 +315,12 @@ impl Core {
     /// executable — started there when nothing answers. The link takes the
     /// window's seat and is the host `LOCAL_HOST`; it is kept for the life
     /// of the core.
-    pub fn connect_local(&self, dirs_args: Vec<String>, daemon: Option<String>) {
+    pub fn connect_local(&self, dirs_args: Vec<String>, daemon: Option<String>, launchd: Option<String>) {
         self.inner.active.store(true, std::sync::atomic::Ordering::Release);
         let dirs = molf_platform::Dirs::resolve(&dirs_args);
         *self.inner.local_dirs.lock().unwrap() = Some(dirs.clone());
-        let reach = Reach::Local { socket: dirs.socket(), daemon: daemon.map(|exe| (exe.into(), dirs.as_args())) };
+        let reach =
+            Reach::Local { socket: dirs.socket(), daemon: daemon.map(|exe| (exe.into(), dirs.as_args())), launchd };
         let mut links = self.inner.links.lock().unwrap();
         if !links.contains_key(LOCAL_HOST) {
             links.insert(

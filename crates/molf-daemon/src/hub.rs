@@ -73,6 +73,7 @@ pub struct Hub {
     pub started: Instant,
     clock: Clock,
     launcher: Launcher,
+    awake: crate::awake::Awake,
     registry: Mutex<Registry>,
     persist: Persist,
     config: RwLock<Config>,
@@ -138,6 +139,7 @@ impl Hub {
                 started: Instant::now(),
                 clock,
                 launcher,
+                awake: Default::default(),
                 registry: Mutex::new(Registry::new(problem)),
                 persist: Persist::new(writer),
                 config: RwLock::new(config),
@@ -149,6 +151,12 @@ impl Hub {
                 dirs,
             }
         });
+        if let Some(bad) = std::env::var_os(crate::probation::ROLLED_BACK) {
+            hub.registry.lock().unwrap().rolled_back = Some(DaemonProblem::RolledBack {
+                path: WirePath::new(std::path::Path::new(&bad)),
+                detail: format!("failed {} starts in a row; the last binary that ran for {} s serves instead", crate::probation::TRIES, crate::probation::PROVEN_AFTER.as_secs()),
+            });
+        }
         if let Some(document) = restored {
             hub.restore(document);
         }
@@ -162,6 +170,7 @@ impl Hub {
     pub fn set_config(&self, config: Config) {
         self.tray.want(config.tray);
         self.remote.configure(&config.remote);
+        let remote_was = self.config().remote.enabled;
         let (extra_keys_changed, voice_changed) = {
             let mut current = self.config.write().unwrap();
             let changed = (current.extra_keys != config.extra_keys, current.voice.enabled != config.voice.enabled);
@@ -178,6 +187,9 @@ impl Hub {
         if voice_changed {
             let enabled = self.config().voice.enabled;
             self.registry.lock().unwrap().broadcast(Update::Voice { enabled });
+        }
+        if remote_was != self.config().remote.enabled {
+            self.keep_awake();
         }
     }
 
@@ -384,6 +396,7 @@ impl Hub {
                 entry.set_live(Arc::new(session), holding.incarnation);
                 self.request_pump();
                 self.arm_proc_poll();
+                self.keep_awake();
                 Ok(())
             }
             Err(error) => {
@@ -492,6 +505,7 @@ impl Hub {
                 entry.set_live(Arc::new(session), incarnation);
                 self.request_pump();
                 self.arm_proc_poll();
+                self.keep_awake();
                 Ok(())
             }
             Err(error) => {
@@ -942,7 +956,13 @@ impl Hub {
     /// client (DM3). Naturally exited sessions are already gone (DM10).
     /// Not while the network is on (MB11): a phone may come at any time,
     /// and there is no window to bring the daemon back for it.
+    pub fn keep_awake(&self) {
+        let wanted = self.config().remote.enabled && self.registry.lock().unwrap().all().any(|entry| entry.has_process());
+        self.awake.hold(wanted);
+    }
+
     pub fn consider_idle_exit(self: &Arc<Self>) {
+        self.keep_awake();
         let hub = Arc::downgrade(self);
         self.clock.after(self.config().idle_exit, move || {
             let Some(hub) = hub.upgrade() else { return };
@@ -1008,7 +1028,7 @@ impl Hub {
     }
 
     /// Asks the owner of the daemon to end it (see `Daemon::close`).
-    fn leave(&self) {
+    pub(crate) fn leave(&self) {
         let _ = self.leaving.send(());
     }
 

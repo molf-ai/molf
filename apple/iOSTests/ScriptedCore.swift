@@ -29,7 +29,7 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
 
     func background() { record("background") }
     func closeSession(host: String, session: UInt64) -> String? { record("close \(session)"); return nil }
-    func connectLocal(dirsArgs: [String], daemon: String?) { record("local") }
+    func connectLocal(dirsArgs: [String], daemon: String?, launchd: String?) { record("local") }
     func setColors(host: String, session: UInt64, colors: Colors) { record("colors \(session)") }
     func spawnIn(host: String, folder: String, cols: UInt16, rows: UInt16, colors: Colors?) throws -> UInt64 { try spawn(host: host, cols: cols, rows: rows) }
     func selectStart(host: String, session: UInt64, col: Float, row: UInt64, clicks: UInt8) -> SelectionSnapshot? { nil }

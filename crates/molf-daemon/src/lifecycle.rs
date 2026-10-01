@@ -25,10 +25,19 @@ pub struct DaemonLock {
 
 /// `Ok(None)` means somebody else holds it, which is the same as "a daemon is
 /// running", because nothing else ever takes this lock.
-pub fn try_lock(dirs: &Dirs) -> std::io::Result<Option<DaemonLock>> {
+pub fn try_lock(dirs: &Dirs, wait: bool) -> std::io::Result<Option<DaemonLock>> {
     dirs.ensure_runtime()?;
     let file = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dirs.lock())?;
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if wait && unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        tracing::info!("another daemon serves; standing by until it leaves");
+    }
+    let mode = if wait { libc::LOCK_EX } else { libc::LOCK_EX | libc::LOCK_NB };
+    let rc = loop {
+        let rc = unsafe { libc::flock(file.as_raw_fd(), mode) };
+        if rc == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            break rc;
+        }
+    };
     if rc == 0 {
         return Ok(Some(DaemonLock { _file: file }));
     }
@@ -39,7 +48,7 @@ pub fn try_lock(dirs: &Dirs) -> std::io::Result<Option<DaemonLock>> {
 /// Detaches from whoever started us: a new session so the daemon does not die
 /// with the terminal that launched the app, and no inherited standard streams
 /// so that terminal gets its prompt back.
-pub fn daemonise(dirs: &Dirs) -> std::io::Result<()> {
+pub fn daemonise(dirs: &Dirs, foreground: bool) -> std::io::Result<()> {
     // The log is opened before the lock, including on a first-ever launch,
     // so its directory has to exist first.
     let log_path = dirs.daemon_log();
@@ -47,13 +56,15 @@ pub fn daemonise(dirs: &Dirs) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     // Safe here and nowhere later: this runs before any thread exists.
-    match unsafe { libc::fork() } {
-        -1 => return Err(std::io::Error::last_os_error()),
-        0 => {}
-        _ => std::process::exit(0),
-    }
-    if unsafe { libc::setsid() } == -1 {
-        return Err(std::io::Error::last_os_error());
+    if !foreground {
+        match unsafe { libc::fork() } {
+            -1 => return Err(std::io::Error::last_os_error()),
+            0 => {}
+            _ => std::process::exit(0),
+        }
+        if unsafe { libc::setsid() } == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
     }
     let log = std::fs::OpenOptions::new().create(true).append(true).open(log_path)?;
     let null = std::fs::File::open("/dev/null")?;

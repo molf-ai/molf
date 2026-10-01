@@ -202,7 +202,7 @@ final class Model {
 
     func title(of session: UInt64) -> String? {
         let said = titles[session]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return row(session)?.name ?? (said.isEmpty ? nil : said)
+        return said.isEmpty ? row(session)?.name : said
     }
 
     func urgency(of tab: UUID) -> Signal {

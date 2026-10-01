@@ -11,7 +11,9 @@ use molf_proto::{
 use crate::{
     api::{Core, code_name},
     host::CONNECT_TIMEOUT,
-    types::{CellRange, ExtraKeyInfo, ExtraKeyRow, ScreenSnapshot, ScrollPosition, SelectionSnapshot, engine_key},
+    types::{
+        CellRange, ExtraKeyInfo, ExtraKeyRow, LinkRange, ScreenSnapshot, ScrollPosition, SelectionSnapshot, engine_key,
+    },
 };
 
 /// A point under the finger as the core's selection takes it: `col` in
@@ -251,6 +253,27 @@ impl Core {
     pub fn extra_keys(&self, host: String) -> Option<Vec<ExtraKeyRow>> {
         let rows = self.with_link_value(&host, |link| link.extra_keys())??;
         Some(rows.iter().map(|row| ExtraKeyRow { keys: row.iter().map(ExtraKeyInfo::from).collect() }).collect())
+    }
+
+    pub fn link_range_at(&self, host: String, session: u64, row: u64, col: u16) -> Option<LinkRange> {
+        self.with_link_value(&host, |link| {
+            link.showing(SessionId(session), |showing| {
+                let replica = &showing.replica;
+                let found = molf_proto::links::link_at(replica.line_at(row)?, col, molf_platform::host::name())?;
+                Some(LinkRange {
+                    url: found.url,
+                    range: CellRange {
+                        revision: replica.screen.history_revision,
+                        start_row: row,
+                        start_col: found.from,
+                        end_row: row,
+                        end_col: found.to,
+                    },
+                })
+            })
+        })
+        .flatten()
+        .flatten()
     }
 
     pub fn word_at(&self, host: String, session: u64, row: u64, col: u16) -> Option<CellRange> {

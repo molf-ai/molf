@@ -1,15 +1,6 @@
 import AppKit
 import SwiftUI
 
-func spanWidth(_ span: SpanSnapshot) -> Int {
-    switch span.cells {
-    case 0: span.text.unicodeScalars.count
-    case 1: span.text.unicodeScalars.count * 2
-    case 2: 1
-    default: 2
-    }
-}
-
 func engineName(_ keyCode: UInt16) -> String? {
     switch keyCode {
     case 36, 76: "enter"
@@ -32,13 +23,6 @@ func engineName(_ keyCode: UInt16) -> String? {
 
 func modifierBits(_ flags: NSEvent.ModifierFlags) -> UInt8 {
     (flags.contains(.shift) ? 1 : 0) | (flags.contains(.control) ? 2 : 0) | (flags.contains(.option) ? 4 : 0)
-}
-
-func viewportText(_ screen: ScreenSnapshot) -> String {
-    let start = Int(screen.scrollOffset) - Int(screen.firstRow)
-    return screen.rows.dropFirst(max(0, start)).prefix(Int(screen.scrollLen))
-        .map { $0.spans.map(\.text).joined().replacing(/\s+$/, with: "") }
-        .joined(separator: "\n")
 }
 
 extension NSColor {
@@ -76,10 +60,10 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     private unowned let model: Model
     let session: UInt64
     private var regular: NSFont
-    private var bold: NSFont
+    private var painter: Painter
     private let pad = CGSize(width: 10, height: 8)
-    private var cellWidth: CGFloat = 8
-    private var cellHeight: CGFloat = 17
+    private var cellWidth: CGFloat { painter.cellWidth }
+    private var cellHeight: CGFloat { painter.cellHeight }
     private var cols: UInt16 = 0
     private var rows: UInt16 = 0
     private var attached = false
@@ -100,9 +84,8 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
         self.model = model
         self.session = session
         regular = model.look.font(bold: false)
-        bold = model.look.font(bold: true)
+        painter = paint(with: model.look)
         super.init(frame: .zero)
-        measure()
         clipsToBounds = true
         model.terminals[session] = Weak(value: self)
         setAccessibilityRole(.textArea)
@@ -115,15 +98,9 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     override var acceptsFirstResponder: Bool { true }
     override var isOpaque: Bool { true }
 
-    private func measure() {
-        cellWidth = ceil(("M" as NSString).size(withAttributes: [.font: regular]).width * 100) / 100
-        cellHeight = ceil(regular.ascender - regular.descender + regular.leading) + 1
-    }
-
     func restyle() {
         regular = model.look.font(bold: false)
-        bold = model.look.font(bold: true)
-        measure()
+        painter = paint(with: model.look)
         needsLayout = true
         needsDisplay = true
     }
@@ -177,15 +154,17 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     }
 
     var debugState: String {
-        "cols \(cols) rows \(rows) screen \(screen.map { "\($0.cols)x\($0.scrollLen) rows \($0.rows.count)" } ?? "nil")"
+        "cols \(cols) rows \(rows) cell \(cellWidth)x\(cellHeight) screen \(screen.map { "\($0.cols)x\($0.scrollLen) rows \($0.rows.count) top \($0.position.top)" } ?? "nil") selection \(String(describing: selection))"
     }
 
     func refresh() {
+        let (before, beforeAt, selected) = (screen, position, selection)
         screen = model.core.screen(host: local, session: session)
         selection = model.core.selection(host: local, session: session)
         if !scrolling {
             position = screen?.position
         }
+        let changed = selection == selected ? changedLines(from: before, at: beforeAt, to: screen, at: position, lines: Int(rows)) : nil
         if let rung = screen?.bells, let heard = bells, rung > heard, model.look.visualBell {
             flash()
         }
@@ -194,7 +173,13 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
         if model.finding == session, model.found != screen?.search?.found {
             model.found = screen?.search?.found
         }
-        needsDisplay = true
+        guard let changed else { return needsDisplay = true }
+        changed.forEach { setNeedsDisplay(lineRect($0)) }
+    }
+
+    private func lineRect(_ line: Int) -> NSRect {
+        let shift = CGFloat((position ?? screen?.position)?.fraction ?? 0) * cellHeight
+        return NSRect(x: 0, y: pad.height + CGFloat(line) * cellHeight - shift - 1, width: bounds.width, height: cellHeight + 2)
     }
 
     private var foreground: NSColor { NSColor(rgb: screen?.fg ?? model.colors.fg) }
@@ -203,34 +188,19 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     override func draw(_ dirtyRect: NSRect) {
         background.setFill()
         dirtyRect.fill()
-        guard let screen else { return }
+        guard let screen, let context = NSGraphicsContext.current?.cgContext else { return }
         let at = position ?? screen.position
         let shift = CGFloat(at.fraction) * cellHeight
-        for line in 0...Int(rows) {
-            let index = Int(at.top) + line - Int(screen.firstRow)
-            guard screen.rows.indices.contains(index) else { continue }
+        let first = max(0, Int(((dirtyRect.minY - pad.height + shift) / cellHeight).rounded(.down)))
+        let last = min(Int(rows), Int(((dirtyRect.maxY - pad.height + shift) / cellHeight).rounded(.up)))
+        let ink = painter.color(screen.fg)
+        for line in first...max(first, last) {
+            guard let content = row(screen, at.top + UInt64(line)) else { continue }
             let top = pad.height + CGFloat(line) * cellHeight - shift
-            var col = 0
-            for span in screen.rows[index].spans {
-                let width = spanWidth(span)
-                let left = pad.width + CGFloat(col) * cellWidth
-                if let bg = span.bg {
-                    NSColor(rgb: bg).setFill()
-                    NSRect(x: left, y: top, width: CGFloat(width) * cellWidth, height: cellHeight).fill()
-                }
-                let attributes = attributes(span, color: span.fg.map { NSColor(rgb: $0) } ?? foreground)
-                if span.cells == 1 {
-                    for (offset, scalar) in span.text.unicodeScalars.enumerated() {
-                        draw(String(scalar), at: left + CGFloat(offset * 2) * cellWidth, top: top, attributes)
-                    }
-                } else {
-                    draw(span.text, at: left, top: top, attributes)
-                }
-                col += width
-            }
+            painter.paint(content, left: pad.width, top: top, foreground: ink, in: context)
             tint(row: at.top + UInt64(line), top: top)
         }
-        drawCursor(screen, at: at, shift: shift)
+        drawCursor(screen, at: at, shift: shift, in: context)
     }
 
     private func flash() {
@@ -265,9 +235,14 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.blinkedOff.toggle()
-                self.needsDisplay = true
+                self.invalidateCursor()
             }
         }
+    }
+
+    private func invalidateCursor() {
+        guard let screen, let line = cursorLine(screen, at: position ?? screen.position) else { return }
+        setNeedsDisplay(lineRect(line))
     }
 
     func focusAgain() {
@@ -276,8 +251,10 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
 
     var search: SearchSnapshot? { screen?.search }
 
+    private var screenCols: Int { max(Int(screen?.cols ?? cols), 1) }
+
     private func mark(_ found: CellMatch, top: CGFloat, row: UInt64, color: NSColor) {
-        let columns = max(Int(cols), 1)
+        let columns = screenCols
         let start = Int(found.row) * columns + Int(found.col)
         let end = start + Int(found.len)
         let from = max(start, Int(row) * columns)
@@ -290,35 +267,17 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
 
     private func tint(row: UInt64, top: CGFloat) {
         if let search {
-            for found in search.matches where found.row <= row && row <= found.row + UInt64(found.len) / UInt64(max(cols, 1)) + 1 {
+            for found in search.matches where found.row <= row && row <= found.row + UInt64(found.len) / UInt64(screenCols) + 1 {
                 let current = found == search.current
                 mark(found, top: top, row: row, color: current ? NSColor.systemOrange.withAlphaComponent(0.6) : NSColor.systemYellow.withAlphaComponent(0.3))
             }
         }
         guard let selection, (selection.startRow...selection.endRow).contains(row) else { return }
         let from = row == selection.startRow ? Int(selection.startCol) : 0
-        let to = row == selection.endRow ? Int(selection.endCol) : Int(cols) - 1
+        let to = row == selection.endRow ? Int(selection.endCol) : screenCols - 1
         NSColor.selectedTextBackgroundColor.withAlphaComponent(0.6).setFill()
         NSRect(x: pad.width + CGFloat(from) * cellWidth, y: top, width: CGFloat(to - from + 1) * cellWidth, height: cellHeight)
             .fill(using: .plusLighter)
-    }
-
-    private func attributes(_ span: SpanSnapshot, color: NSColor) -> [NSAttributedString.Key: Any] {
-        var attributes: [NSAttributedString.Key: Any] = [
-            .font: span.attrs & 1 != 0 ? bold : regular,
-            .foregroundColor: span.attrs & 16 != 0 ? color.withAlphaComponent(0.55) : color,
-        ]
-        if span.attrs & 4 != 0 {
-            attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
-        }
-        if span.attrs & 8 != 0 {
-            attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-        }
-        return attributes
-    }
-
-    private func draw(_ text: String, at left: CGFloat, top: CGFloat, _ attributes: [NSAttributedString.Key: Any]) {
-        (text as NSString).draw(at: CGPoint(x: left, y: top + (cellHeight - (regular.ascender - regular.descender)) / 2), withAttributes: attributes)
     }
 
     private var cursorCell: (x: CGFloat, y: CGFloat)? {
@@ -329,7 +288,7 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
         return (pad.width + CGFloat(cursor.col) * cellWidth, pad.height + CGFloat(line) * cellHeight - CGFloat(at.fraction) * cellHeight)
     }
 
-    private func drawCursor(_ screen: ScreenSnapshot, at: ScrollPosition, shift: CGFloat) {
+    private func drawCursor(_ screen: ScreenSnapshot, at: ScrollPosition, shift: CGFloat, in context: CGContext) {
         guard let cursor = screen.cursor, let (left, top) = cursorCell else { return }
         if blinkedOff, marked.length == 0 {
             return
@@ -341,7 +300,7 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
             text.addAttributes([.font: regular, .foregroundColor: foreground, .underlineStyle: NSUnderlineStyle.single.rawValue], range: NSRange(location: 0, length: text.length))
             background.setFill()
             NSRect(x: left, y: top, width: text.size().width, height: cellHeight).fill()
-            text.draw(at: CGPoint(x: left, y: top + (cellHeight - (regular.ascender - regular.descender)) / 2))
+            text.draw(at: CGPoint(x: left, y: top + painter.textTop))
             return
         }
         switch cursor.shape {
@@ -355,27 +314,9 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
             NSRect(x: left, y: top, width: cellWidth, height: cellHeight).fill()
             let absolute = Int(screen.scrollOffset) + Int(cursor.row) - Int(screen.firstRow)
             if let under = character(screen, col: Int(cursor.col), row: absolute) {
-                draw(under, at: left, top: top, [.font: regular, .foregroundColor: background])
+                painter.paint(under, bold: false, x: left, top: top, color: background.cgColor, in: context)
             }
         }
-    }
-
-    private func character(_ screen: ScreenSnapshot, col: Int, row: Int) -> String? {
-        guard screen.rows.indices.contains(row) else { return nil }
-        var at = 0
-        for span in screen.rows[row].spans {
-            let step = span.cells == 1 || span.cells == 3 ? 2 : 1
-            if span.cells >= 2 {
-                if col == at { return span.text }
-                at += step
-                continue
-            }
-            for scalar in span.text.unicodeScalars {
-                if col == at { return String(scalar) }
-                at += step
-            }
-        }
-        return nil
     }
 
     private func cell(at point: NSPoint) -> (col: Float, row: UInt64)? {
@@ -598,4 +539,15 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     override func accessibilityValue() -> Any? {
         screen.map(viewportText)
     }
+}
+
+@MainActor
+private func paint(with look: Look) -> Painter {
+    let regular = look.font(bold: false)
+    return Painter(
+        regular: regular,
+        bold: look.font(bold: true),
+        cellWidth: ceil(("M" as NSString).size(withAttributes: [.font: regular]).width * 100) / 100,
+        cellHeight: ceil(regular.ascender - regular.descender + regular.leading) + 1
+    )
 }

@@ -8,7 +8,7 @@
 //! against what was last *sent*, not against what was last produced (PR10).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     os::unix::net::UnixListener,
     sync::{
         Arc,
@@ -49,15 +49,15 @@ const GUEST_WAIT: Duration = Duration::from_secs(10);
 /// How long `serve` waits after a failed `accept` before the next one.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
+const SCREENS_IN_FLIGHT: usize = 4;
+
 /// One session watched by one client, at the pace that client asked for.
 struct Attachment {
     entry: Arc<Entry>,
     tracker: ScreenTracker,
     interval: Duration,
     last_sent: Instant,
-    /// The screen sent and not yet acknowledged (D144): until it is, the
-    /// next one waits, and then it is the newest.
-    awaiting: Option<u64>,
+    unacked: VecDeque<u64>,
     seen_generation: Option<u64>,
     incarnation: u32,
     observer: bool,
@@ -84,7 +84,7 @@ impl Attachment {
         self.seen_generation = Some(published.generation);
         let delta = self.tracker.delta(session, published.incarnation, &published.screen)?;
         self.last_sent = now;
-        self.awaiting = Some(delta.generation);
+        self.unacked.push_back(delta.generation);
         Some(delta)
     }
 }
@@ -398,8 +398,7 @@ impl Connection {
             if attachment.seen_generation == Some(attachment.entry.generation()) {
                 continue;
             }
-            // The last screen has not arrived yet: the ack wakes this loop.
-            if attachment.awaiting.is_some() {
+            if attachment.unacked.len() >= SCREENS_IN_FLIGHT {
                 continue;
             }
             let since = now.duration_since(attachment.last_sent);
@@ -442,10 +441,10 @@ impl Connection {
             }
             ClientMessage::Input { input } => self.input(input),
             ClientMessage::Ack { session, generation } => {
-                if let Some(attachment) = self.attachments.get_mut(&session)
-                    && attachment.awaiting.is_some_and(|awaiting| awaiting <= generation)
-                {
-                    attachment.awaiting = None;
+                if let Some(attachment) = self.attachments.get_mut(&session) {
+                    while attachment.unacked.front().is_some_and(|sent| *sent <= generation) {
+                        attachment.unacked.pop_front();
+                    }
                 }
             }
             ClientMessage::Request(request) => {
@@ -828,7 +827,7 @@ impl Connection {
                 tracker,
                 interval: Duration::from_millis(interval_ms.unwrap_or(0) as u64),
                 last_sent: Instant::now(),
-                awaiting: None,
+                unacked: VecDeque::new(),
                 seen_generation: Some(published.generation),
                 incarnation: published.incarnation,
                 observer,

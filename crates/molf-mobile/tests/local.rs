@@ -81,6 +81,11 @@ fn the_local_daemon_is_the_first_host_and_the_window_holds_its_seat() {
     core.key(LOCAL_HOST.into(), session, "enter".into(), 0, None);
     assert!(until(|| core.screen(LOCAL_HOST.into(), session).is_some_and(|s| s.bells > 0)), "no bell");
 
+    core.text(LOCAL_HOST.into(), session, "printf '\\033]2;titled by molf\\a'; sleep 5".into());
+    core.key(LOCAL_HOST.into(), session, "enter".into(), 0, None);
+    let title = || core.sessions(LOCAL_HOST.into()).into_iter().find(|s| s.id == session).map(|s| s.title);
+    assert!(until(|| title().as_deref() == Some("titled by molf")), "{:?}", title());
+
     let folder = temp.path().join("state");
     let asked =
         other.call_blocking(Call::OpenWindow { request_id: "r1".into(), cwd: Some(WirePath::new(&folder)) }, WAIT);

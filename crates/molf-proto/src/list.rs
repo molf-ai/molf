@@ -113,10 +113,14 @@ impl SessionList {
     }
 
     /// The terminal's title, from `Meta` between two changes of the session.
-    pub fn set_title(&mut self, id: SessionId, title: &str) {
-        if let Some(at) = self.position(id) {
-            self.sessions[at].title = title.to_string();
+    pub fn set_title(&mut self, id: SessionId, title: &str) -> bool {
+        let Some(at) = self.position(id) else { return false };
+        let held = &mut self.sessions[at].title;
+        if held == title {
+            return false;
         }
+        *held = title.to_string();
+        true
     }
 
     /// An update of the list, applied; whether it was one. Everything else

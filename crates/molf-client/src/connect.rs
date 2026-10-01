@@ -54,7 +54,7 @@ fn connect_with(
     watcher: bool,
 ) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
     let stream = UnixStream::connect(socket)?;
-    hello(handshake(stream, encoding)?, client, watcher)
+    hello(handshake(stream, &[encoding])?, client, watcher)
 }
 
 /// The phone's way in (MB5): TCP to one of the daemon's addresses, TLS with
@@ -81,7 +81,7 @@ pub fn connect_tls(
         rustls::ClientConnection::new(config, name).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let mut stream = ClientStream::new(connection, socket);
     stream.complete_handshake().map_err(|e| ProtocolError::Handshake(format!("tls: {e}")))?;
-    let framed = handshake(stream, encoding)?;
+    let framed = handshake(stream, &[Encoding::MessagePackDeflate, encoding])?;
     let (mut framed, hello) = hello(framed, client, false)?;
     framed.set_read_timeout(None)?;
     framed.get_mut().socket().set_write_timeout(None)?;
@@ -146,7 +146,8 @@ pub fn connect_or_start(
 /// The WebSocket handshake, carrying our version and encoding in the
 /// subprotocol. A daemon that cannot read this refuses here, before either
 /// side has sent a message it might half-understand (PR2).
-fn handshake<S: Transport>(stream: S, encoding: Encoding) -> Result<Framed<S>, ProtocolError> {
+fn handshake<S: Transport>(stream: S, offered: &[Encoding]) -> Result<Framed<S>, ProtocolError> {
+    let offer = offered.iter().map(|encoding| molf_proto::subprotocol(*encoding)).collect::<Vec<_>>().join(", ");
     let request = tungstenite::http::Request::builder()
         // A unix socket has no host; the header is required all the same.
         .uri("ws://molf/")
@@ -155,7 +156,7 @@ fn handshake<S: Transport>(stream: S, encoding: Encoding) -> Result<Framed<S>, P
         .header("Upgrade", "websocket")
         .header("Sec-WebSocket-Version", "13")
         .header("Sec-WebSocket-Key", tungstenite::handshake::client::generate_key())
-        .header("Sec-WebSocket-Protocol", molf_proto::subprotocol(encoding))
+        .header("Sec-WebSocket-Protocol", offer)
         .body(())
         .map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let (socket, response) =

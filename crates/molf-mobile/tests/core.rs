@@ -322,6 +322,33 @@ fn the_list_comes_back_by_itself_after_the_daemon_restarts() {
     assert!(until(|| names(&core, &host) == vec!["after".to_string()]), "{:?}", names(&core, &host));
 }
 
+#[test]
+fn a_return_cuts_the_wait_between_attempts_short() {
+    let port = free_port();
+    let daemon = start(port);
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+
+    desk.send(Call::Shutdown);
+    assert!(until(|| daemon.hub.has_left()));
+    let temp = daemon._temp;
+    drop(daemon.hub);
+    std::thread::sleep(Duration::from_secs(9));
+
+    let daemon = start_in(temp, port);
+    let back = Instant::now();
+    core.background();
+    core.foreground();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && core.hosts()[0].state != HostState::Connected {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(core.hosts()[0].state, HostState::Connected, "still waiting {:?} after the return", back.elapsed());
+    drop(daemon);
+}
+
 fn spawn(desk: &Client, folder: &Path, name: &str) -> SessionInfo {
     match desk.call_blocking(
         Call::Spawn(Spawn {
@@ -447,9 +474,11 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
         daemon_text(&desk, session.id)
     );
     let before = core.screen(host.clone(), session.id.0).unwrap();
-    // Attached at 12 rows and resized to 20: the rows above are the new
-    // screen's worth, not the first one's.
-    assert_eq!(before.first_row + 20, before.scroll_offset, "a screen's worth of rows above it");
+    assert_eq!(
+        before.first_row + 3 * 20,
+        before.scroll_offset,
+        "three of the resized screen's worth above it, over a network"
+    );
     let moved = core.scroll(host.clone(), session.id.0, -0.5, 0, 0).expect("a position");
     assert_eq!((moved.top, moved.fraction), (before.scroll_offset - 1, 0.5), "half a row, at once");
     core.scroll(host.clone(), session.id.0, -9.5, 0, 0);
@@ -520,6 +549,38 @@ fn a_word_is_taken_whole_and_copied_by_the_daemon_until_the_history_moves() {
     assert!(until(|| size_of(&daemon, session.id) == (30, 12)));
     assert_eq!(core.copy_selection(host.clone(), session.id.0, word), None, "the rows mean other text now");
     assert!(noted.notices.lock().unwrap().contains(&"stale".to_string()));
+}
+
+#[test]
+fn a_link_under_the_finger_is_taken_whole_with_its_address() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "link");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 70, 12);
+    core.paste(host.clone(), session.id.0, "echo see https://example.com/a/b?c=d. then".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    assert!(until(|| screen_text(&core, &host, session.id.0).contains("\nsee https://example.com")));
+
+    let screen = core.screen(host.clone(), session.id.0).unwrap();
+    let index = screen
+        .rows
+        .iter()
+        .position(|r| r.spans.iter().map(|s| s.text.as_str()).collect::<String>().starts_with("see https"))
+        .expect("the output row");
+    let row = screen.first_row + index as u64;
+    let link = core.link_range_at(host.clone(), session.id.0, row, 20).expect("a link under the finger");
+    assert_eq!(link.url, "https://example.com/a/b?c=d");
+    assert_eq!((link.range.start_col, link.range.end_col), (4, 30));
+    assert_eq!(
+        core.copy_selection(host.clone(), session.id.0, link.range).as_deref(),
+        Some("https://example.com/a/b?c=d")
+    );
+    assert!(core.link_range_at(host.clone(), session.id.0, row, 1).is_none(), "a plain word");
 }
 
 #[test]

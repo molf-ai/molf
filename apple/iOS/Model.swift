@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Network
 import Observation
+import Synchronization
 import SwiftUI
 import UIKit
 
@@ -67,6 +68,7 @@ enum PairFailure: Error, Equatable {
 
 final class CoreBridge: Listener, @unchecked Sendable {
     weak var model: Model?
+    private let pending = Mutex<Set<SessionRef>>([])
 
     private func hop(_ run: @escaping @MainActor (Model) -> Void) {
         DispatchQueue.main.async { [weak self] in
@@ -80,7 +82,14 @@ final class CoreBridge: Listener, @unchecked Sendable {
 
     func hostsChanged() { hop { $0.hostsChanged() } }
     func sessionsChanged(host: String) { hop { $0.sessionsChanged(host: host) } }
-    func screenChanged(host: String, session: UInt64) { hop { $0.screenChanged(host: host, session: session) } }
+    func screenChanged(host: String, session: UInt64) {
+        let ref = SessionRef(host: host, session: session)
+        guard pending.withLock({ $0.insert(ref).inserted }) else { return }
+        hop { model in
+            self.pending.withLock { _ = $0.remove(ref) }
+            model.screenChanged(host: host, session: session)
+        }
+    }
     func settingsChanged(host: String) { hop { $0.settingsChanged(host: host) } }
     func notice(host: String, code: String) { hop { $0.notice = Notice(code: code) } }
     func attention(host: String, session: UInt64, name: String, state: AgentDot) {
@@ -125,7 +134,10 @@ final class Model {
             }
         }
     }
-    var screen: ScreenSnapshot?
+    @ObservationIgnored var screen: ScreenSnapshot? {
+        didSet { terminal?.show(screen) }
+    }
+    @ObservationIgnored weak var terminal: TerminalView?
     var extraKeys: [String: [ExtraKeyRow]] = [:]
     var voice: [String: Bool] = [:]
     var sticky: UInt8 = 0
@@ -197,7 +209,8 @@ final class Model {
         }
     }
 
-    private func store(_ list: [SessionRow], for host: String) {
+    private func store(_ titled: [SessionRow], for host: String) {
+        let list = titled.map(untitled)
         if sessions[host] != list {
             sessions[host] = list
         }
@@ -478,16 +491,22 @@ final class Model {
         return core.wordAt(host: ref.host, session: ref.session, row: row, col: col)
     }
 
+    func linkAt(row: UInt64, col: UInt16) -> LinkRange? {
+        guard let ref = front else { return nil }
+        return core.linkRangeAt(host: ref.host, session: ref.session, row: row, col: col)
+    }
+
+    func text(of range: CellRange) async -> String? {
+        guard let ref = front else { return nil }
+        let core = core
+        return await Task.detached { core.copySelection(host: ref.host, session: ref.session, range: range) }.value
+    }
+
     @discardableResult
     func copy(_ range: CellRange) -> Task<Void, Never> {
-        guard let ref = front else { return Task {} }
-        let core = core
-        return Task.detached {
-            let text = core.copySelection(host: ref.host, session: ref.session, range: range)
-            await MainActor.run {
-                if let text {
-                    self.keep(text)
-                }
+        Task {
+            if let text = await text(of: range) {
+                keep(text)
             }
         }
     }

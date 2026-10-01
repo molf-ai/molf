@@ -71,6 +71,28 @@ struct ActionsTests {
         #expect(needsYou(AgentRow(name: "claude", state: state, seen: seen)) == dot)
     }
 
+    @Test(arguments: [
+        (AgentDot.waiting, false, Signal.waiting),
+        (.working, false, .working),
+        (.done, false, .finished),
+        (.done, true, .quiet),
+        (.present, false, .quiet),
+    ])
+    func eachStateOfAnAgentHasItsOwnBadge(state: AgentDot, seen: Bool, badge: Signal) {
+        #expect(signal(AgentRow(name: "claude", state: state, seen: seen)) == badge)
+    }
+
+    @Test func aTabShowsItsMostUrgentAgent() {
+        #expect([Signal.working, .waiting, .finished].max() == .waiting)
+        #expect([Signal.quiet, .working].max() == .working)
+    }
+
+    @Test func theTerminalTitleIsNotPartOfTheList() {
+        var row = sessionRow(1)
+        row.title = "✳ Fix the build"
+        #expect(untitled(row) == sessionRow(1))
+    }
+
     @Test func theLineUnderASessionSaysWhatItsAgentIsDoing() {
         let agent = { (state: AgentDot, ask: AgentAsk?) in AgentRow(name: "claude", state: state, seen: false, ask: ask, since: 100) }
         #expect(status(of: sessionRow(1, agent: agent(.waiting, .edit(path: "/p/molf-daemon/src/remote.rs")))) == .asksToEdit(file: "remote.rs"))

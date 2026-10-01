@@ -156,6 +156,18 @@ final class LiveTests: XCTestCase {
         stale.tap()
         appears(app.staticTexts["The text moved before it was copied. Select it again."], "the notice that the text moved")
         shot("moved")
+
+        let address = "https://example.com/molf-link"
+        app.typeText("clear; echo see \(address) now\n")
+        screenShows("see \(address) now")
+        longPress(row: row("see \(address) now"), x: 80)
+        appears(menu("Share…"), "Share in the edit menu")
+        let open = menu("Open Link")
+        appears(open, "Open Link in the edit menu of a link")
+        shot("link-menu")
+        open.tap()
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20), "the link did not open in Safari")
     }
 
     private func menuAction(on row: String, _ action: String) {

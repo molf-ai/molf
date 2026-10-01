@@ -151,7 +151,7 @@ struct SessionRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            NeedsYouDot(shown: needsYou(row.agent))
+            AgentBadge(signal: signal(row.agent), size: 16)
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: row.name)
                     .font(.system(size: 17))

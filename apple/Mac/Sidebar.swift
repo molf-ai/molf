@@ -38,7 +38,7 @@ struct Sidebar: View {
     private func row(_ row: SessionRow) -> some View {
         let open = model.tab(showing: row.id) != nil
         return HStack(spacing: 8) {
-            NeedsYouDot(shown: needsYou(row.agent)).scaleEffect(0.8)
+            AgentBadge(signal: signal(row.agent), size: 12)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: row.name).lineLimit(1)
                 StatusText(status: status(of: row)).font(.caption).foregroundStyle(.secondary).lineLimit(1)

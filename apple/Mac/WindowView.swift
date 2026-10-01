@@ -46,7 +46,7 @@ struct WindowView: View {
             .frame(minWidth: 320, minHeight: 200)
             .ignoresSafeArea(edges: .bottom)
         }
-        .navigationTitle(focused?.name ?? "molf")
+        .navigationTitle(focused.flatMap { model.title(of: $0.id) } ?? "molf")
         .navigationSubtitle(focused.map { line(status(of: $0)) } ?? Text(verbatim: ""))
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -157,6 +157,24 @@ struct WindowView: View {
             model.joins[other] = Weak(value: window)
             openWindow(value: other)
         }
+    }
+}
+
+struct TabBadge: View {
+    let model: Model
+    let tab: UUID?
+    let number: Int?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let tab, model.urgency(of: tab) != .quiet {
+                AgentBadge(signal: model.urgency(of: tab), size: 11)
+            }
+            if let number {
+                Text(verbatim: "⌘\(number)").font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+            }
+        }
+        .fixedSize()
     }
 }
 
@@ -406,7 +424,7 @@ struct PaneHeader: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            NeedsYouDot(shown: needsYou(row?.agent)).scaleEffect(0.7)
+            AgentBadge(signal: signal(row?.agent), size: 11)
             Text(verbatim: row?.name ?? "").fontWeight(.semibold)
             if let row {
                 line(status(of: row)).foregroundStyle(.secondary)

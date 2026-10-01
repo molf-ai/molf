@@ -56,6 +56,7 @@ pub enum Encoding {
     Json,
     /// Same types, fewer bytes. What a desktop client asks for.
     MessagePack,
+    MessagePackDeflate,
 }
 
 impl Encoding {
@@ -63,6 +64,7 @@ impl Encoding {
         match self {
             Encoding::Json => "json",
             Encoding::MessagePack => "msgpack",
+            Encoding::MessagePackDeflate => "msgpack-deflate",
         }
     }
 
@@ -70,6 +72,7 @@ impl Encoding {
         match name {
             "json" => Some(Encoding::Json),
             "msgpack" => Some(Encoding::MessagePack),
+            "msgpack-deflate" => Some(Encoding::MessagePackDeflate),
             _ => None,
         }
     }
@@ -82,7 +85,7 @@ impl Encoding {
             // adding a field a breaking change and turns an old daemon into a
             // liar rather than an error. Field names cost bytes; the hot path
             // avoids them by being tuples, not by dropping the names here.
-            Encoding::MessagePack => {
+            Encoding::MessagePack | Encoding::MessagePackDeflate => {
                 let mut out = Vec::new();
                 let mut ser = rmp_serde::Serializer::new(&mut out).with_struct_map();
                 value.serialize(&mut ser).map_err(|e| ProtocolError::Encode(e.to_string()))?;
@@ -94,7 +97,9 @@ impl Encoding {
     pub fn decode<T: DeserializeOwned>(self, bytes: &[u8]) -> Result<T, ProtocolError> {
         match self {
             Encoding::Json => serde_json::from_slice(bytes).map_err(|e| ProtocolError::Decode(e.to_string())),
-            Encoding::MessagePack => rmp_serde::from_slice(bytes).map_err(|e| ProtocolError::Decode(e.to_string())),
+            Encoding::MessagePack | Encoding::MessagePackDeflate => {
+                rmp_serde::from_slice(bytes).map_err(|e| ProtocolError::Decode(e.to_string()))
+            }
         }
     }
 
@@ -160,11 +165,13 @@ pub enum Recv<T> {
 pub struct Framed<S: std::io::Read + std::io::Write> {
     socket: tungstenite::WebSocket<S>,
     encoding: Encoding,
+    deflate: Option<Deflate>,
 }
 
 impl<S: std::io::Read + std::io::Write> Framed<S> {
     pub fn new(socket: tungstenite::WebSocket<S>, encoding: Encoding) -> Self {
-        Self { socket, encoding }
+        let deflate = (encoding == Encoding::MessagePackDeflate).then(Deflate::new);
+        Self { socket, encoding, deflate }
     }
 
     pub fn encoding(&self) -> Encoding {
@@ -172,7 +179,10 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
     }
 
     pub fn send<T: Serialize>(&mut self, value: &T) -> Result<(), ProtocolError> {
-        let bytes = self.encoding.encode(value)?;
+        let mut bytes = self.encoding.encode(value)?;
+        if let Some(deflate) = &mut self.deflate {
+            bytes = deflate.pack(&bytes)?;
+        }
         let message = if self.encoding.is_text() {
             tungstenite::Message::Text(
                 String::from_utf8(bytes).map_err(|e| ProtocolError::Encode(e.to_string()))?.into(),
@@ -198,7 +208,10 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
             };
             return match message {
                 tungstenite::Message::Text(text) => self.encoding.decode(text.as_bytes()).map(Recv::Message),
-                tungstenite::Message::Binary(bytes) => self.encoding.decode(&bytes).map(Recv::Message),
+                tungstenite::Message::Binary(bytes) => match &mut self.deflate {
+                    Some(deflate) => self.encoding.decode(&deflate.unpack(&bytes)?).map(Recv::Message),
+                    None => self.encoding.decode(&bytes).map(Recv::Message),
+                },
                 tungstenite::Message::Close(_) => Err(ProtocolError::Closed),
                 _ => continue,
             };
@@ -252,6 +265,52 @@ impl<S: Transport> Framed<S> {
     }
 }
 
+const UNPACKED_LIMIT: usize = 64 << 20;
+
+struct Deflate {
+    pack: flate2::Compress,
+    unpack: flate2::Decompress,
+}
+
+impl Deflate {
+    fn new() -> Self {
+        Self { pack: flate2::Compress::new(flate2::Compression::fast(), false), unpack: flate2::Decompress::new(false) }
+    }
+
+    fn pack(&mut self, input: &[u8]) -> Result<Vec<u8>, ProtocolError> {
+        let mut out = Vec::with_capacity(input.len() / 2 + 64);
+        let start = self.pack.total_in();
+        loop {
+            let taken = (self.pack.total_in() - start) as usize;
+            out.reserve(input.len() / 2 + 64);
+            self.pack
+                .compress_vec(&input[taken..], &mut out, flate2::FlushCompress::Sync)
+                .map_err(|e| ProtocolError::Encode(e.to_string()))?;
+            if (self.pack.total_in() - start) as usize == input.len() && out.len() < out.capacity() {
+                return Ok(out);
+            }
+        }
+    }
+
+    fn unpack(&mut self, input: &[u8]) -> Result<Vec<u8>, ProtocolError> {
+        let mut out = Vec::with_capacity(input.len() * 4 + 64);
+        let start = self.unpack.total_in();
+        loop {
+            let taken = (self.unpack.total_in() - start) as usize;
+            out.reserve(input.len() * 4 + 64);
+            self.unpack
+                .decompress_vec(&input[taken..], &mut out, flate2::FlushDecompress::Sync)
+                .map_err(|e| ProtocolError::Decode(e.to_string()))?;
+            if out.len() > UNPACKED_LIMIT {
+                return Err(ProtocolError::Decode("a compressed message unpacks past the limit".into()));
+            }
+            if (self.unpack.total_in() - start) as usize == input.len() && out.len() < out.capacity() {
+                return Ok(out);
+            }
+        }
+    }
+}
+
 fn map_ws_error(error: tungstenite::Error) -> ProtocolError {
     match error {
         tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed => ProtocolError::Closed,
@@ -301,5 +360,42 @@ mod tests {
                 started.elapsed() / runs
             );
         }
+    }
+
+    #[test]
+    fn deflated_messages_arrive_whole_and_repeats_cost_little() {
+        use tungstenite::protocol::{Role, WebSocket};
+        let (near, far) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut sender =
+            Framed::new(WebSocket::from_raw_socket(near, Role::Server, None), Encoding::MessagePackDeflate);
+        let mut receiver =
+            Framed::new(WebSocket::from_raw_socket(far, Role::Client, None), Encoding::MessagePackDeflate);
+        let mut picture = screen(&[""; 40]);
+        picture.rows = (0..40)
+            .map(|n| vec![Span::plain(format!("  ⎿  Read(src/file_{n}.rs) lines of the transcript"))].into())
+            .collect();
+        let delta = ScreenTracker::new().delta(SessionId(1), 1, &Arc::new(picture)).unwrap();
+        let message = ServerMessage::Update(Update::Screen { delta });
+        let plain = Encoding::MessagePack.encode(&message).unwrap().len();
+        for _ in 0..3 {
+            sender.send(&message).unwrap();
+            let ServerMessage::Update(Update::Screen { delta: got }) =
+                receiver.recv_message::<ServerMessage>().unwrap()
+            else {
+                panic!("not a screen")
+            };
+            let ServerMessage::Update(Update::Screen { delta: sent }) = &message else { unreachable!() };
+            assert_eq!(&got, sent);
+        }
+        let mut pack = Deflate::new();
+        let first = pack.pack(&Encoding::MessagePack.encode(&message).unwrap()).unwrap().len();
+        let again = pack.pack(&Encoding::MessagePack.encode(&message).unwrap()).unwrap().len();
+        assert!(first * 3 < plain, "{first} of {plain}");
+        assert!(again * 20 < plain, "{again} of {plain}");
+    }
+
+    #[test]
+    fn an_offer_of_deflate_reads_back() {
+        assert_eq!(Encoding::from_name(Encoding::MessagePackDeflate.name()), Some(Encoding::MessagePackDeflate));
     }
 }

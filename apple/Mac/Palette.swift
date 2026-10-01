@@ -124,7 +124,7 @@ struct PaletteView: View {
                     line(status(of: row)).font(.caption).foregroundStyle(on ? .white.opacity(0.8) : .secondary)
                 }
                 Spacer()
-                if needsYou(row.agent) { NeedsYouDot(shown: true).scaleEffect(0.8) }
+                AgentBadge(signal: signal(row.agent), size: 12)
             case .command(let command):
                 Image(systemName: "command").frame(width: 18)
                 Text(command.title)

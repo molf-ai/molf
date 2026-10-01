@@ -8,7 +8,7 @@ struct TerminalScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalRepresentable(model: model, screen: model.screen, red: model.dictation?.ref == ref)
+            TerminalRepresentable(model: model, red: model.dictation?.ref == ref)
                 .padding(EdgeInsets(top: 12, leading: 8, bottom: 8, trailing: 8))
             KeyPanel(model: model, host: ref.host)
                 .padding(.horizontal, 8)

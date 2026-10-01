@@ -125,6 +125,26 @@ struct TerminalTests {
         #expect(spanWidth(SpanSnapshot(text: "👍🏽", fg: nil, bg: nil, attrs: 0, cells: 3)) == 2)
     }
 
+    @Test func onlyRowsThatChangedAreRepainted() {
+        let row = { (text: String) in RowSnapshot(spans: [SpanSnapshot(text: text, fg: nil, bg: nil, attrs: 0, cells: 0)]) }
+        var before = snapshot()
+        before.rows = [row("a"), row("b"), row("c")]
+        before.cursor = CursorSnapshot(col: 0, row: 0, shape: 1, blink: false)
+        var after = before
+        after.rows[2] = row("C")
+        let at = before.position
+        #expect(changedLines(from: before, at: at, to: after, at: at, lines: 2) == IndexSet([2]))
+        after.cursor = CursorSnapshot(col: 1, row: 1, shape: 1, blink: false)
+        #expect(changedLines(from: before, at: at, to: after, at: at, lines: 2) == IndexSet([0, 1, 2]))
+        #expect(changedLines(from: before, at: at, to: before, at: at, lines: 2) == IndexSet())
+    }
+
+    @Test func aMovedPictureIsRepaintedWhole() {
+        let before = snapshot()
+        #expect(changedLines(from: before, at: before.position, to: before, at: ScrollPosition(top: 1, fraction: 0), lines: 2) == nil)
+        #expect(changedLines(from: nil, at: nil, to: before, at: before.position, lines: 2) == nil)
+    }
+
     @Test func theViewportIsReadWithoutTheRowsAroundIt() {
         let row = { (text: String) in RowSnapshot(spans: [SpanSnapshot(text: text, fg: nil, bg: nil, attrs: 0, cells: 0)]) }
         var screen = snapshot()
@@ -155,6 +175,13 @@ struct SelectionTests {
         core.word = word
         #expect(model.wordAt(row: 40, col: 9) == word)
         #expect(core.calls == ["wordAt h1 1 40 9"])
+    }
+
+    @Test func aLongPressAsksTheCoreForTheLinkUnderTheFinger() {
+        let model = open()
+        core.link = LinkRange(url: "https://example.com/a", range: word)
+        #expect(model.linkAt(row: 40, col: 9) == LinkRange(url: "https://example.com/a", range: word))
+        #expect(core.calls == ["linkRangeAt h1 1 40 9"])
     }
 
     @Test func copiedTextIsKept() async {

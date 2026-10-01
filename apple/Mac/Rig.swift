@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import SwiftUI
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -80,9 +81,21 @@ final class Rig {
             }
         case "tabs":
             let text = NSApp.windows.filter { $0.canBecomeKey }.map { window in
-                "\(window.windowNumber) visible \(window.isVisible) key \(window.isKeyWindow) mode \(window.tabbingMode.rawValue) group \(window.tabGroup?.windows.map(\.windowNumber) ?? []) selected \(window.tabGroup?.selectedWindow === window) label \((window.tab.accessoryView as? NSTextField)?.stringValue ?? "-")"
+                "\(window.windowNumber) visible \(window.isVisible) key \(window.isKeyWindow) mode \(window.tabbingMode.rawValue) group \(window.tabGroup?.windows.map(\.windowNumber) ?? []) selected \(window.tabGroup?.selectedWindow === window) number \((window.tab.accessoryView as? NSHostingView<TabBadge>)?.rootView.number.map(String.init) ?? "-") title \(window.title)"
             }.joined(separator: "\n")
             try? text.write(to: dir.appending(path: "tabs.txt"), atomically: true, encoding: .utf8)
+        case "drag":
+            let numbers = argument.split(separator: " ").compactMap { Double($0) }
+            guard numbers.count == 4, let view = window?.firstResponder as? TerminalView, let window else { break }
+            let points = [(numbers[0], numbers[1]), (numbers[2], numbers[3])].map { view.convert(NSPoint(x: $0.0, y: $0.1), to: nil) }
+            func event(_ type: NSEvent.EventType, _ at: NSPoint) -> NSEvent? {
+                NSEvent.mouseEvent(
+                    with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+                )
+            }
+            [event(.leftMouseDown, points[0]), event(.leftMouseDragged, points[1]), event(.leftMouseUp, points[1])].compactMap { $0 }.forEach(window.sendEvent)
+        case "sidebar": NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: nil)
         case "front": NSApp.activate()
         case "quit": NSApp.terminate(nil)
         case "query": model.query = argument
@@ -110,12 +123,27 @@ final class Rig {
 
     private func shot(_ name: String) {
         for (index, window) in NSApp.windows.filter({ $0.isVisible && $0.windowNumber > 0 }).enumerated() {
-            guard let image = createImage?(.null, 1 << 3, UInt32(truncatingIfNeeded: window.windowNumber), 1 | 8)?.takeRetainedValue() else { continue }
-            let url = dir.appending(path: "\(name)-\(index).png")
-            guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { continue }
-            CGImageDestinationAddImage(destination, image, nil)
-            CGImageDestinationFinalize(destination)
+            guard let image = createImage?(.null, 1 << 3, UInt32(truncatingIfNeeded: window.windowNumber), 1 | 8)?.takeRetainedValue() else {
+                window.contentView.map { render($0, "\(name)-\(index)") }
+                continue
+            }
+            write(image, "\(name)-\(index)")
         }
+    }
+
+    private func render(_ view: NSView, _ name: String) {
+        if let terminal = view as? TerminalView, let bitmap = terminal.bitmapImageRepForCachingDisplay(in: terminal.bounds) {
+            terminal.cacheDisplay(in: terminal.bounds, to: bitmap)
+            bitmap.cgImage.map { write($0, "\(name)-terminal\(terminal.session)") }
+        }
+        view.subviews.forEach { render($0, name) }
+    }
+
+    private func write(_ image: CGImage, _ name: String) {
+        let url = dir.appending(path: "\(name).png")
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(destination, image, nil)
+        CGImageDestinationFinalize(destination)
     }
 }
 #endif

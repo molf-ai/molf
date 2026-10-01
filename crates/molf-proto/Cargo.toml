@@ -14,3 +14,4 @@ serde_json.workspace = true
 rmp-serde.workspace = true
 serde_bytes.workspace = true
 tungstenite.workspace = true
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

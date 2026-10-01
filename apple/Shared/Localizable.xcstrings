@@ -1232,6 +1232,17 @@
         }
       }
     },
+    "openLink" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Link"
+          }
+        }
+      }
+    },
     "openMolf" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2526,6 +2537,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Transcription"
+          }
+        }
+      }
+    },
+    "shareEllipsis" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share…"
           }
         }
       }

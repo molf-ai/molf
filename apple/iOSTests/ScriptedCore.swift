@@ -12,6 +12,7 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
     var paired: Result<String, CoreError> = .success("h1")
     var scrolled: ScrollPosition?
     var word: CellRange?
+    var link: LinkRange?
     var copied: String?
 
     var calls: [String] {
@@ -111,6 +112,10 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
     func wordAt(host: String, session: UInt64, row: UInt64, col: UInt16) -> CellRange? {
         record("wordAt \(host) \(session) \(row) \(col)")
         return word
+    }
+    func linkRangeAt(host: String, session: UInt64, row: UInt64, col: UInt16) -> LinkRange? {
+        record("linkRangeAt \(host) \(session) \(row) \(col)")
+        return link
     }
     func copySelection(host: String, session: UInt64, range: CellRange) -> String? {
         record("copySelection \(host) \(session) \(range.startRow):\(range.startCol)-\(range.endRow):\(range.endCol)")

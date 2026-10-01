@@ -51,13 +51,54 @@ struct StatusText: View {
     }
 }
 
-struct NeedsYouDot: View {
-    let shown: Bool
+enum Signal: Int, Comparable {
+    case quiet
+    case working
+    case finished
+    case waiting
+
+    static func < (lhs: Signal, rhs: Signal) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+func signal(_ agent: AgentRow?) -> Signal {
+    switch agent?.state {
+    case .waiting: .waiting
+    case .working: .working
+    case .done where agent?.seen == false: .finished
+    default: .quiet
+    }
+}
+
+func untitled(_ row: SessionRow) -> SessionRow {
+    var row = row
+    row.title = ""
+    return row
+}
+
+struct AgentBadge: View {
+    let signal: Signal
+    var size: CGFloat = 14
 
     var body: some View {
-        Circle()
-            .fill(shown ? Palette.dot : .clear)
-            .frame(width: 10, height: 10)
-            .accessibilityHidden(true)
+        Group {
+            switch signal {
+            case .waiting:
+                Image(systemName: "exclamationmark.circle.fill")
+                    .resizable()
+                    .foregroundStyle(.white, .orange)
+                    .symbolEffect(.pulse, options: .repeating)
+            case .working:
+                Image(systemName: "progress.indicator")
+                    .resizable()
+                    .foregroundStyle(.secondary)
+                    .symbolEffect(.variableColor.iterative, options: .repeating)
+            case .finished:
+                Circle().fill(Palette.dot).padding(size / 6)
+            case .quiet:
+                Color.clear
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }

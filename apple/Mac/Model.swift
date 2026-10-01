@@ -2,6 +2,8 @@ import AppKit
 import AVFoundation
 import Foundation
 import Observation
+import SwiftUI
+import Synchronization
 
 let local = "local"
 
@@ -13,6 +15,7 @@ struct Tab: Codable, Hashable {
 
 final class Bridge: Listener, @unchecked Sendable {
     weak var model: Model?
+    private let pending = Mutex<Set<UInt64>>([])
 
     private func hop(_ run: @escaping @MainActor (Model) -> Void) {
         DispatchQueue.main.async { [weak self] in
@@ -26,7 +29,13 @@ final class Bridge: Listener, @unchecked Sendable {
 
     func hostsChanged() { hop { $0.hostsChanged() } }
     func sessionsChanged(host: String) { hop { $0.sessionsChanged() } }
-    func screenChanged(host: String, session: UInt64) { hop { $0.terminals[session]?.value?.refresh() } }
+    func screenChanged(host: String, session: UInt64) {
+        guard pending.withLock({ $0.insert(session).inserted }) else { return }
+        hop { model in
+            self.pending.withLock { _ = $0.remove(session) }
+            model.terminals[session]?.value?.refresh()
+        }
+    }
     func settingsChanged(host: String) {
         hop {
             $0.voice = $0.core.voiceEnabled(host: local)
@@ -89,6 +98,7 @@ final class Model {
 
     var state: HostState = .offline
     var sessions: [SessionRow] = []
+    var titles: [UInt64: String] = [:]
     var tabs: [UUID: Tab] = [:] {
         didSet { save() }
     }
@@ -172,6 +182,15 @@ final class Model {
     }
 
     var needing: [SessionRow] { sessions.filter { needsYou($0.agent) } }
+
+    func title(of session: UInt64) -> String? {
+        let said = titles[session]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return said.isEmpty ? row(session)?.name : said
+    }
+
+    func urgency(of tab: UUID) -> Signal {
+        tabs[tab]?.tree.sessions.map { signal(row($0)?.agent) }.max() ?? .quiet
+    }
     var working: [SessionRow] { sessions.filter { $0.agent?.state == .working } }
 
     func looking(at session: UInt64) -> Bool {
@@ -224,9 +243,14 @@ final class Model {
         }
         for window in shown {
             let index = window.tabGroup?.windows.firstIndex(of: window) ?? 9
-            let label = window.tab.accessoryView as? NSTextField ?? tabNumber()
-            label.stringValue = index < 9 ? "⌘\(index + 1)" : ""
-            window.tab.accessoryView = label
+            let badge = TabBadge(model: self, tab: windows.first { $0.value.value === window }?.key, number: index < 9 ? index + 1 : nil)
+            if let shown = window.tab.accessoryView as? NSHostingView<TabBadge> {
+                shown.rootView = badge
+            } else {
+                let host = NSHostingView(rootView: badge)
+                host.sizingOptions = .intrinsicContentSize
+                window.tab.accessoryView = host
+            }
         }
     }
 
@@ -448,7 +472,12 @@ final class Model {
     }
 
     func sessionsChanged() {
-        let list = core.sessions(host: local)
+        let titled = core.sessions(host: local)
+        let named = Dictionary(titled.map { ($0.id, $0.title) }) { first, _ in first }
+        if named != titles {
+            titles = named
+        }
+        let list = titled.map(untitled)
         if list != sessions {
             sessions = list
         }
@@ -592,12 +621,4 @@ final class Model {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
-}
-
-@MainActor
-private func tabNumber() -> NSTextField {
-    let label = NSTextField(labelWithString: "")
-    label.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-    label.textColor = .tertiaryLabelColor
-    return label
 }

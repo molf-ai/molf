@@ -54,15 +54,6 @@ let defaultExtraKeys: [ExtraKeyRow] = [
     ]),
 ]
 
-func spanWidth(_ span: SpanSnapshot) -> Int {
-    switch span.cells {
-    case 0: span.text.unicodeScalars.count
-    case 1: span.text.unicodeScalars.count * 2
-    case 2: 1
-    default: 2
-    }
-}
-
 enum Handle {
     case start
     case end
@@ -84,34 +75,31 @@ func extend(_ range: CellRange, moving handle: Handle, to cell: (UInt64, UInt16)
     return (moved, handle)
 }
 
-func viewportText(_ screen: ScreenSnapshot) -> String {
-    let start = Int(screen.scrollOffset) - Int(screen.firstRow)
-    return screen.rows.dropFirst(max(0, start)).prefix(Int(screen.scrollLen))
-        .map { $0.spans.map(\.text).joined().replacing(/\s+$/, with: "") }
-        .joined(separator: "\n")
-}
-
 struct TerminalRepresentable: UIViewRepresentable {
     let model: Model
-    let screen: ScreenSnapshot?
     let red: Bool
 
     func makeUIView(context: Context) -> TerminalView {
-        TerminalView(model: model)
+        let view = TerminalView(model: model)
+        model.terminal = view
+        view.show(model.screen)
+        return view
     }
 
     func updateUIView(_ view: TerminalView, context: Context) {
         view.red = red
-        view.show(screen)
     }
 }
 
 final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
     private unowned let model: Model
-    private let regular = UIFont(name: "LilexNFM-Regular", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
-    private let bold = UIFont(name: "LilexNFM-Bold", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .bold)
-    private let cellHeight: CGFloat = 18
-    private lazy var cellWidth = ("M" as NSString).size(withAttributes: [.font: regular]).width
+    private let painter: Painter = {
+        let regular = UIFont(name: "LilexNFM-Regular", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
+        let bold = UIFont(name: "LilexNFM-Bold", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .bold)
+        return Painter(regular: regular, bold: bold, cellWidth: ("M" as NSString).size(withAttributes: [.font: regular]).width, cellHeight: 18)
+    }()
+    private var cellHeight: CGFloat { painter.cellHeight }
+    private var cellWidth: CGFloat { painter.cellWidth }
     private var cols = 0
     private var rows = 0
     private var screen: ScreenSnapshot?
@@ -122,6 +110,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
     private var lastFrame: CFTimeInterval = 0
     private var finger = CGPoint.zero
     private var selection: CellRange?
+    private var link: URL?
     private var dragging: Handle?
     private lazy var editMenu = UIEditMenuInteraction(delegate: self)
 
@@ -152,12 +141,21 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
     required init?(coder: NSCoder) { nil }
 
     func show(_ snapshot: ScreenSnapshot?) {
+        let (before, beforeAt) = (screen, position)
         screen = snapshot
         if !panning, fling == nil {
             position = snapshot?.position
         }
-        accessibilityValue = snapshot.map(viewportText)
-        setNeedsDisplay()
+        guard let changed = changedLines(from: before, at: beforeAt, to: screen, at: position, lines: rows) else { return setNeedsDisplay() }
+        let shift = CGFloat(position?.fraction ?? 0) * cellHeight
+        for line in changed {
+            setNeedsDisplay(CGRect(x: 0, y: CGFloat(line) * cellHeight - shift - 1, width: bounds.width, height: cellHeight + 2))
+        }
+    }
+
+    override var accessibilityValue: String? {
+        get { screen.map(viewportText) }
+        set {}
     }
 
     override func layoutSubviews() {
@@ -175,28 +173,13 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         let at = position ?? screen.position
         let shift = CGFloat(at.fraction) * cellHeight
         let foreground = Palette.text.resolvedColor(with: traitCollection)
-        for line in 0...rows {
-            let index = Int(at.top) + line - Int(screen.firstRow)
-            guard screen.rows.indices.contains(index) else { continue }
+        let ink = foreground.cgColor
+        let first = max(0, Int(((rect.minY + shift) / cellHeight).rounded(.down)))
+        let last = min(rows, Int(((rect.maxY + shift) / cellHeight).rounded(.up)))
+        for line in first...max(first, last) {
+            guard let content = row(screen, at.top + UInt64(line)) else { continue }
             let top = CGFloat(line) * cellHeight - shift
-            var col = 0
-            for span in screen.rows[index].spans {
-                let width = spanWidth(span)
-                let left = CGFloat(col) * cellWidth
-                if let bg = span.bg {
-                    context.setFillColor(UIColor(rgb: bg).cgColor)
-                    context.fill(CGRect(x: left, y: top, width: CGFloat(width) * cellWidth, height: cellHeight))
-                }
-                let attributes = attributes(span, color: span.fg.map { UIColor(rgb: $0) } ?? foreground)
-                if span.cells == 1 {
-                    for (offset, scalar) in span.text.unicodeScalars.enumerated() {
-                        draw(String(scalar), at: left + CGFloat(offset * 2) * cellWidth, top: top, attributes)
-                    }
-                } else {
-                    draw(span.text, at: left, top: top, attributes)
-                }
-                col += width
-            }
+            painter.paint(content, left: 0, top: top, foreground: ink, in: context)
             tint(row: at.top + UInt64(line), top: top, context: context)
         }
         drawCursor(screen, at: at, shift: shift, context: context, foreground: foreground)
@@ -206,7 +189,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
     private func tint(row: UInt64, top: CGFloat, context: CGContext) {
         guard let selection, (selection.startRow...selection.endRow).contains(row) else { return }
         let from = row == selection.startRow ? Int(selection.startCol) : 0
-        let to = row == selection.endRow ? Int(selection.endCol) : cols - 1
+        let to = row == selection.endRow ? Int(selection.endCol) : Int(screen?.cols ?? UInt16(cols)) - 1
         context.setFillColor(UIColor(red: 10 / 255, green: 132 / 255, blue: 1, alpha: 0.3).cgColor)
         context.fill(CGRect(x: CGFloat(from) * cellWidth, y: top, width: CGFloat(to - from + 1) * cellWidth, height: cellHeight))
     }
@@ -259,10 +242,16 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
     }
 
     @objc private func pressed(_ press: UILongPressGestureRecognizer) {
-        guard press.state == .began, let cell = cell(at: press.location(in: self)),
-              let word = model.wordAt(row: cell.0, col: cell.1)
-        else { return }
-        selection = word
+        guard press.state == .began, let cell = cell(at: press.location(in: self)) else { return }
+        if let found = model.linkAt(row: cell.0, col: cell.1) {
+            selection = found.range
+            link = URL(string: found.url)
+        } else if let word = model.wordAt(row: cell.0, col: cell.1) {
+            selection = word
+            link = nil
+        } else {
+            return
+        }
         setNeedsDisplay()
         showMenu()
     }
@@ -274,6 +263,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
 
     private func clearSelection() {
         selection = nil
+        link = nil
         dragging = nil
         editMenu.dismissMenu()
         setNeedsDisplay()
@@ -283,22 +273,34 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         selectionRect ?? .zero
     }
 
-    private func attributes(_ span: SpanSnapshot, color: UIColor) -> [NSAttributedString.Key: Any] {
-        var attributes: [NSAttributedString.Key: Any] = [
-            .font: span.attrs & 1 != 0 ? bold : regular,
-            .foregroundColor: span.attrs & 16 != 0 ? color.withAlphaComponent(0.55) : color,
-        ]
-        if span.attrs & 4 != 0 {
-            attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard let selection else { return UIMenu(children: suggestedActions) }
+        var actions: [UIMenuElement] = []
+        if let link {
+            actions.append(UIAction(title: String(localized: .openLink), image: UIImage(systemName: "safari")) { [weak self] _ in
+                UIApplication.shared.open(link)
+                self?.clearSelection()
+            })
         }
-        if span.attrs & 8 != 0 {
-            attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-        }
-        return attributes
+        actions += suggestedActions
+        actions.append(UIAction(title: String(localized: .shareEllipsis), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+            self?.share(selection)
+        })
+        return UIMenu(children: actions)
     }
 
-    private func draw(_ text: String, at left: CGFloat, top: CGFloat, _ attributes: [NSAttributedString.Key: Any]) {
-        (text as NSString).draw(at: CGPoint(x: left, y: top + (cellHeight - regular.lineHeight) / 2), withAttributes: attributes)
+    private func share(_ range: CellRange) {
+        let anchor = selectionRect ?? bounds
+        let link = link
+        Task {
+            let item: Any? = if let link { link } else { await model.text(of: range) }
+            guard let item, let presenter = window?.rootViewController.map(topmost) else { return }
+            let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+            sheet.popoverPresentationController?.sourceView = self
+            sheet.popoverPresentationController?.sourceRect = anchor
+            presenter.present(sheet, animated: true)
+            clearSelection()
+        }
     }
 
     private func drawCursor(_ screen: ScreenSnapshot, at: ScrollPosition, shift: CGFloat, context: CGContext, foreground: UIColor) {
@@ -314,28 +316,10 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         case 3: context.fill(CGRect(x: left, y: top + cellHeight - 2, width: cellWidth, height: 2))
         default:
             context.fill(CGRect(x: left, y: top, width: cellWidth, height: cellHeight))
-            if let under = cell(screen, col: Int(cursor.col), row: absolute - Int(screen.firstRow)) {
-                draw(under, at: left, top: top, [.font: regular, .foregroundColor: Palette.terminal.resolvedColor(with: traitCollection)])
+            if let under = character(screen, col: Int(cursor.col), row: absolute - Int(screen.firstRow)) {
+                painter.paint(under, bold: false, x: left, top: top, color: Palette.terminal.resolvedColor(with: traitCollection).cgColor, in: context)
             }
         }
-    }
-
-    private func cell(_ screen: ScreenSnapshot, col: Int, row: Int) -> String? {
-        guard screen.rows.indices.contains(row) else { return nil }
-        var at = 0
-        for span in screen.rows[row].spans {
-            let step = span.cells == 1 || span.cells == 3 ? 2 : 1
-            if span.cells >= 2 {
-                if col == at { return span.text }
-                at += step
-                continue
-            }
-            for scalar in span.text.unicodeScalars {
-                if col == at { return String(scalar) }
-                at += step
-            }
-        }
-        return nil
     }
 
     @objc private func tapped() {
@@ -368,6 +352,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         if let handle = dragging, let selection {
             if let cell = cell(at: finger) {
                 (self.selection, dragging) = extend(selection, moving: handle, to: cell)
+                link = nil
                 setNeedsDisplay()
             }
             if pan.state == .ended || pan.state == .cancelled {
@@ -500,4 +485,9 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         model.paste(UIPasteboard.general.string ?? "")
         clearSelection()
     }
+}
+
+@MainActor
+private func topmost(_ controller: UIViewController) -> UIViewController {
+    controller.presentedViewController.map(topmost) ?? controller
 }

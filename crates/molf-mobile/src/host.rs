@@ -201,6 +201,15 @@ pub enum Reach {
     Local { socket: PathBuf, daemon: Option<(PathBuf, Vec<String>)> },
 }
 
+impl Reach {
+    fn screens_ahead(&self) -> u16 {
+        match self {
+            Reach::Remote { .. } => 3,
+            Reach::Local { .. } => 1,
+        }
+    }
+}
+
 /// What the interface reads of a host, under one lock.
 #[derive(Default)]
 struct HostModel {
@@ -249,6 +258,7 @@ pub struct HostLink {
     generation: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    ahead: u16,
 }
 
 /// Whether the app is in front, shared with every host's thread: a
@@ -267,6 +277,7 @@ impl HostLink {
         let stop = Arc::new(AtomicBool::new(false));
         let generation = Arc::new(AtomicU64::new(0));
         let (to_worker, inbox) = channel();
+        let ahead = reach.screens_ahead();
         let worker = Worker {
             id: id.clone(),
             reach,
@@ -283,7 +294,7 @@ impl HostLink {
             .name(format!("host {}", &id[..id.len().min(8)]))
             .spawn(move || worker.run())
             .expect("host thread");
-        Self { model, to_worker, generation, stop, thread: Some(thread) }
+        Self { model, to_worker, generation, stop, thread: Some(thread), ahead }
     }
 
     /// The showings let go for the background (MB7): the daemon stops
@@ -351,7 +362,7 @@ impl HostLink {
                 // last (MB8, D144).
                 interval_ms: None,
                 observer: false,
-                overscan: overscan(rows),
+                overscan: overscan(rows) * self.ahead,
             },
             move |result| {
                 let _ = to_worker.send(Msg::Attached(generation, session, Box::new(result)));
@@ -454,9 +465,9 @@ impl HostLink {
             showing.cols = cols;
             showing.rows = rows;
             // The full screen that answers comes with the new rows around it.
-            showing.replica.overscan = overscan(rows);
+            showing.replica.overscan = overscan(rows) * self.ahead;
         }
-        self.send(Call::Resize { session, cols, rows, overscan: overscan(rows) });
+        self.send(Call::Resize { session, cols, rows, overscan: overscan(rows) * self.ahead });
     }
 
     /// A swipe over the showing, with the finger over the cell (`col`,
@@ -670,6 +681,7 @@ impl Worker {
                 }
                 continue;
             }
+            while self.inbox.try_recv().is_ok() {}
             self.set_state(HostState::Connecting);
             let served = match &self.reach {
                 Reach::Remote { fingerprint, addrs, node, identity } => {
@@ -706,10 +718,17 @@ impl Worker {
                     tracing::info!(host = self.short(), "unreachable: {error}");
                     self.set_state(HostState::Offline);
                     let deadline = std::time::Instant::now() + backoff;
-                    while std::time::Instant::now() < deadline && !self.stopping() {
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
                     backoff = (backoff * 2).min(BACKOFF_MAX);
+                    while let Some(left) = deadline.checked_duration_since(std::time::Instant::now())
+                        && !self.stopping()
+                    {
+                        if let Ok(Msg::Return | Msg::Reconnect) =
+                            self.inbox.recv_timeout(left.min(Duration::from_millis(250)))
+                        {
+                            backoff = BACKOFF_START;
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -843,7 +862,7 @@ impl Worker {
                 // last (MB8, D144).
                 interval_ms: None,
                 observer: false,
-                overscan: overscan(rows),
+                overscan: overscan(rows) * self.reach.screens_ahead(),
             },
             move |result| {
                 let _ = to_worker.send(Msg::Attached(generation, session, Box::new(result)));
@@ -887,14 +906,18 @@ impl Worker {
                 tracing::warn!(session = session.0, "input rejected: {error}");
                 self.listener.notice(self.host(), crate::api::code_name(&error));
             }
-            Update::Meta(meta) if meta.bell => {
-                let rung = match self.model.lock().unwrap().showings.get_mut(&meta.session) {
-                    Some(showing) => {
-                        showing.bells += 1;
-                        true
-                    }
-                    None => false,
+            Update::Meta(meta) => {
+                let (retitled, rung) = {
+                    let mut model = self.model.lock().unwrap();
+                    let retitled =
+                        meta.title.as_deref().is_some_and(|title| model.sessions.set_title(meta.session, title));
+                    let rung =
+                        meta.bell && model.showings.get_mut(&meta.session).map(|showing| showing.bells += 1).is_some();
+                    (retitled, rung)
                 };
+                if retitled {
+                    self.listener.sessions_changed(self.host());
+                }
                 if rung {
                     self.listener.screen_changed(self.host(), meta.session.0);
                 }
@@ -906,7 +929,7 @@ impl Worker {
                 self.model.lock().unwrap().problems = problems;
                 self.listener.settings_changed(self.host());
             }
-            Update::Meta(_) | Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
+            Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
             Update::OpenWindow { request_id, cwd } if matches!(self.reach, Reach::Local { .. }) => {
                 self.open_window(client, request_id, cwd);
             }
@@ -999,7 +1022,10 @@ impl Worker {
                 CallResult::Screen { screen } => {
                     let old = std::mem::replace(
                         &mut showing.replica,
-                        ScreenReplica { overscan: overscan(showing.rows), ..ScreenReplica::default() },
+                        ScreenReplica {
+                            overscan: overscan(showing.rows) * self.reach.screens_ahead(),
+                            ..ScreenReplica::default()
+                        },
                     );
                     let _ = showing.replica.apply(&screen);
                     // A full screen again — the return from the background,

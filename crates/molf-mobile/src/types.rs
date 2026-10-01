@@ -252,12 +252,20 @@ pub struct SessionRow {
     pub pinned: bool,
     pub running: bool,
     pub agent: Option<AgentRow>,
+    #[uniffi(default = "")]
+    pub title: String,
     /// Not running because its folder is gone (DM13): Retry or another folder.
     #[uniffi(default = false)]
     pub folder_missing: bool,
     /// Not running because the process could not start: why, verbatim.
     #[uniffi(default = None)]
     pub failed: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinkRange {
+    pub url: String,
+    pub range: CellRange,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -318,6 +326,7 @@ impl SessionRow {
             id: s.id.0,
             incarnation: s.incarnation,
             name: s.name.clone(),
+            title: s.title.clone(),
             cwd: s.cwd.display_from(home),
             pinned: s.pinned,
             running: s.lifecycle.is_running(),

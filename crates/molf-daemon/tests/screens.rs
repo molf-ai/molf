@@ -129,12 +129,8 @@ fn rows_around_the_viewport_come_with_it() {
     control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 
-/// A client that has not acknowledged its last screen gets no other, however
-/// much the program prints; its ack brings the newest at once, not the ones
-/// in between (D144). What paces a phone on a slow link: nothing piles up
-/// behind it.
 #[test]
-fn the_next_screen_waits_for_the_ack_of_the_last_and_is_the_newest() {
+fn a_few_screens_fly_unacknowledged_and_the_next_after_an_ack_is_the_newest() {
     let daemon = start();
     let control = connect(&daemon);
     let script = "i=0; while :; do i=$((i+1)); printf 'tick-%d\\n' $i; sleep 0.01; done";
@@ -151,7 +147,7 @@ fn the_next_screen_waits_for_the_ack_of_the_last_and_is_the_newest() {
             screens.push(delta);
         }
     }
-    assert_eq!(screens.len(), 1, "one screen in flight until it is acknowledged");
+    assert_eq!(screens.len(), 4, "four screens in flight until one is acknowledged");
 
     let first = screens.pop().unwrap();
     framed.send(&ClientMessage::Ack { session: first.session, generation: first.generation }).unwrap();
@@ -163,8 +159,6 @@ fn the_next_screen_waits_for_the_ack_of_the_last_and_is_the_newest() {
         }
     };
     assert!(asked.elapsed() < Duration::from_millis(100), "the ack brings the next at once: {:?}", asked.elapsed());
-    // Half a second of ticks went by unsent; the screen after the ack shows
-    // where the program is now, not where it was.
     let last_tick = |delta: &ScreenDelta| {
         delta
             .rows

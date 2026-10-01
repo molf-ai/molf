@@ -26,6 +26,8 @@ pub const ALPN: &[u8] = b"molf/1";
 /// How long `serve` waits to be findable before it returns anyway.
 const ONLINE: std::time::Duration = std::time::Duration::from_secs(15);
 
+const CLOSING: std::time::Duration = std::time::Duration::from_millis(500);
+
 pub struct Tunnel {
     runtime: tokio::runtime::Runtime,
     endpoint: Endpoint,
@@ -91,6 +93,7 @@ impl Tunnel {
         let dialing = endpoint.clone();
         runtime.spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
+                let _ = socket.set_nodelay(true);
                 let dialing = dialing.clone();
                 tokio::spawn(async move {
                     let connection = match dialing.connect(daemon, ALPN).await {
@@ -120,7 +123,9 @@ impl Tunnel {
 impl Drop for Tunnel {
     fn drop(&mut self) {
         let endpoint = self.endpoint.clone();
-        self.runtime.block_on(async move { endpoint.close().await });
+        self.runtime.block_on(async move {
+            let _ = tokio::time::timeout(CLOSING, endpoint.close()).await;
+        });
     }
 }
 

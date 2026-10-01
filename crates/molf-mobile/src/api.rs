@@ -67,9 +67,7 @@ pub(crate) struct Inner {
     /// The recording under way: its target, and the PCM so far (MB12).
     pub(crate) dictation: Mutex<Option<crate::dictation::Dictation>>,
     pub(crate) discards: std::sync::atomic::AtomicU64,
-    /// Counts the trips to the background, so a return cancels the
-    /// closing that the last trip scheduled.
-    background_trips: Mutex<u64>,
+    backgrounded: Mutex<Option<std::time::SystemTime>>,
     /// The directories of this computer's daemon, once `connect_local` named them.
     local_dirs: Mutex<Option<molf_platform::Dirs>>,
 }
@@ -101,7 +99,7 @@ impl Core {
                 active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 dictation: Mutex::new(None),
                 discards: std::sync::atomic::AtomicU64::new(0),
-                background_trips: Mutex::new(0),
+                backgrounded: Mutex::new(None),
                 local_dirs: Mutex::new(None),
             }),
         })
@@ -253,11 +251,8 @@ impl Core {
     /// kills the sockets underneath.
     pub fn background(&self) {
         self.inner.active.store(false, std::sync::atomic::Ordering::Release);
-        let trip = {
-            let mut trips = self.inner.background_trips.lock().unwrap();
-            *trips += 1;
-            *trips
-        };
+        let trip = std::time::SystemTime::now();
+        *self.inner.backgrounded.lock().unwrap() = Some(trip);
         {
             let links = self.inner.links.lock().unwrap();
             for link in links.values() {
@@ -269,8 +264,7 @@ impl Core {
             .name("background grace".into())
             .spawn(move || {
                 std::thread::sleep(BACKGROUND_GRACE);
-                // Back meanwhile: this trip is over and nothing is closed.
-                if *inner.background_trips.lock().unwrap() != trip
+                if *inner.backgrounded.lock().unwrap() != Some(trip)
                     || inner.active.load(std::sync::atomic::Ordering::Acquire)
                 {
                     return;
@@ -294,10 +288,12 @@ impl Core {
     /// main thread.
     pub fn foreground(&self) {
         self.inner.active.store(true, std::sync::atomic::Ordering::Release);
+        let away = self.inner.backgrounded.lock().unwrap().take().and_then(|since| since.elapsed().ok());
+        let long = away.is_some_and(|away| away >= BACKGROUND_GRACE);
         {
             let links = self.inner.links.lock().unwrap();
             for link in links.values() {
-                link.order(Msg::Return);
+                link.order(if long { Msg::Reconnect } else { Msg::Return });
             }
         }
         // Hosts without a link yet.

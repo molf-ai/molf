@@ -358,8 +358,8 @@ impl Term {
     pub fn encode_mouse(&mut self, event: &MouseEvent) -> Vec<u8> {
         let encoders = &self.encoders;
         let (cols, rows) = self.size();
-        let cell_width = (event.cell_width.max(1.0)) as u32;
-        let cell_height = (event.cell_height.max(1.0)) as u32;
+        let (cell_width, x) = whole_pixels(event.cell_width, event.x);
+        let (cell_height, y) = whole_pixels(event.cell_height, event.y);
         let size = MouseEncoderSize {
             size: std::mem::size_of::<MouseEncoderSize>(),
             screen_width: cols as u32 * cell_width,
@@ -391,7 +391,7 @@ impl Term {
         let pressed = button.is_some() && event.action != MouseAction::Release;
 
         // Pixel reporting is the one format where a move inside a cell is news.
-        let cell = ((event.x.max(0.0) as u32) / cell_width, (event.y.max(0.0) as u32) / cell_height);
+        let cell = ((x as u32) / cell_width, (y as u32) / cell_height);
         if event.action == MouseAction::Motion
             && self.encoders.last_cell == Some(cell)
             && !self.mode(MODE_SGR_PIXELS_MOUSE)
@@ -417,7 +417,7 @@ impl Term {
                 None => ghostty_mouse_event_clear_button(encoders.mouse_event),
             }
             ghostty_mouse_event_set_mods(encoders.mouse_event, (event.mods & 0x0f) as u16);
-            ghostty_mouse_event_set_position(encoders.mouse_event, MousePosition { x: event.x, y: event.y });
+            ghostty_mouse_event_set_position(encoders.mouse_event, MousePosition { x, y });
             encode_with(|buf, cap, len| {
                 ghostty_mouse_encoder_encode(encoders.mouse, encoders.mouse_event, buf, cap, len)
             })
@@ -787,4 +787,10 @@ pub(crate) mod layout {
             ("GhosttyFocusEvent", "LOST", FOCUS_LOST),
         ]
     }
+}
+
+fn whole_pixels(cell: f32, at: f32) -> (u32, f32) {
+    let cell = cell.max(1.0);
+    let whole = cell.round();
+    (whole as u32, at.max(0.0) * whole / cell)
 }

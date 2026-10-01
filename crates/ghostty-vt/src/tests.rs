@@ -395,6 +395,22 @@ mod mouse {
     }
 
     #[test]
+    fn a_fractional_cell_reports_the_column_under_the_pointer() {
+        let mut term = term();
+        term.feed(b"\x1b[?1000h\x1b[?1006h");
+        let at_end_of_a_long_line = MouseEvent {
+            action: MouseAction::Press,
+            button: MouseButton::Left,
+            mods: 0,
+            x: 44.0 * 7.8 + 1.0,
+            y: 2.0 * 18.4 + 1.0,
+            cell_width: 7.8,
+            cell_height: 18.4,
+        };
+        assert_eq!(encode(&mut term, at_end_of_a_long_line), "\x1b[<0;45;3M");
+    }
+
+    #[test]
     fn modifiers_and_the_legacy_format() {
         let mut term = term();
         term.feed(b"\x1b[?1000h");

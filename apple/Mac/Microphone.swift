@@ -1,6 +1,7 @@
+import Accelerate
 import AVFoundation
 
-func microphone(feed: @escaping @Sendable (Data) -> Void) -> (() -> Void)? {
+func microphone(level: (@Sendable (Float) -> Void)? = nil, feed: @escaping @Sendable (Data) -> Void) -> (() -> Void)? {
     let engine = AVAudioEngine()
     let input = engine.inputNode
     if var device = Microphone.device, let unit = input.audioUnit {
@@ -12,7 +13,12 @@ func microphone(feed: @escaping @Sendable (Data) -> Void) -> (() -> Void)? {
           let converter = AVAudioConverter(from: format, to: target)
     else { return nil }
     let chunks = Chunks()
-    input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+    input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        if let level, let samples = buffer.floatChannelData?[0] {
+            var rms: Float = 0
+            vDSP_rmsqv(samples, 1, &rms, vDSP_Length(buffer.frameLength))
+            level(rms)
+        }
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * target.sampleRate / format.sampleRate) + 32
         guard let converted = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
         var given = false

@@ -115,6 +115,7 @@ final class Model {
     var finding: UInt64?
     var palette: PaletteMode?
     var pairing = false
+    var welcome: OnboardingStep?
     var recording: Recording?
     var problems: [DaemonIssue] = []
     var query = ""
@@ -147,6 +148,7 @@ final class Model {
             daemon: daemon.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil },
             launchd: supervise(installed: Bundle.main.bundlePath.hasPrefix("/Applications/") && dirsArgs.isEmpty)
         )
+        model.welcome = rig == nil && !UserDefaults.standard.bool(forKey: Model.welcomedKey) ? .welcome : nil
         model.follow(settings: support.appending(path: "settings.json"))
         model.notifier = Notifier(model: model)
         #if DEBUG
@@ -156,6 +158,13 @@ final class Model {
             MainActor.assumeIsolated { model.quitting = true }
         }
         return model
+    }
+
+    static let welcomedKey = "welcomed"
+
+    func welcomed() {
+        welcome = nil
+        UserDefaults.standard.set(true, forKey: Model.welcomedKey)
     }
 
     func follow(settings url: URL) {
@@ -304,6 +313,7 @@ final class Model {
         }
         list.append(Command(title: .settingsEllipsis, keys: "⌘,") { self.settingsOpener?() })
         list.append(Command(title: .pairAPhone, keys: "") { self.pairing = true })
+        list.append(Command(title: .showWelcome, keys: "") { self.welcome = .welcome })
         list.append(Command(title: .stopDaemon, keys: "") { self.core.shutdown(host: local) })
         return list
     }
@@ -459,6 +469,7 @@ final class Model {
 
     func watch(_ window: NSWindow) {
         guardClosing(window)
+        window.windowController.map(refuseNewWindowForTab)
         NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated {
                 guard let self, let window, let id = self.windows.first(where: { $0.value.value === window })?.key else { return }

@@ -104,6 +104,7 @@ struct WindowView: View {
         .sheet(isPresented: Binding(get: { model.pairing && id == model.current }, set: { model.pairing = $0 })) {
             PairView(model: model)
         }
+        .modifier(Welcome(model: model, shown: id == model.current))
         .modifier(Questions(model: model, tab: id))
     }
 

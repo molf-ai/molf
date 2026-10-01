@@ -1255,6 +1255,226 @@
         }
       }
     },
+    "onboardingAgentsDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "molf shows when Claude Code is working, waiting for you or done, and tells you when it needs you."
+          }
+        }
+      }
+    },
+    "onboardingAgentsTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents at a glance"
+          }
+        }
+      }
+    },
+    "onboardingBack" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back"
+          }
+        }
+      }
+    },
+    "onboardingContinue" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue"
+          }
+        }
+      }
+    },
+    "onboardingDictationDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press ⌃Q in a session and speak: molf types what you said. Dictation needs a Google API key."
+          }
+        }
+      }
+    },
+    "onboardingDictationTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Talk to your terminal"
+          }
+        }
+      }
+    },
+    "onboardingLookDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pick a theme for light and dark mode. Have a Ghostty theme? Paste it in Settings → Appearance."
+          }
+        }
+      }
+    },
+    "onboardingLookTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a look"
+          }
+        }
+      }
+    },
+    "onboardingPairDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install molf on your iPhone, then scan the code this Mac shows. While phones may connect and a session runs, the Mac stays awake."
+          }
+        }
+      }
+    },
+    "onboardingPairLater" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Or pair later from the menu bar or the command palette."
+          }
+        }
+      }
+    },
+    "onboardingPairNow" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pair iPhone…"
+          }
+        }
+      }
+    },
+    "onboardingPairTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pair your iPhone"
+          }
+        }
+      }
+    },
+    "onboardingPhoneDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pair your iPhone to follow and answer your sessions from anywhere."
+          }
+        }
+      }
+    },
+    "onboardingPhoneTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Mac in your pocket"
+          }
+        }
+      }
+    },
+    "onboardingSessionsDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close a window or quit molf: shells and agents keep running in the background and are there when you come back, even across a molf update."
+          }
+        }
+      }
+    },
+    "onboardingSessionsTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessions outlive windows"
+          }
+        }
+      }
+    },
+    "onboardingSkip" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skip"
+          }
+        }
+      }
+    },
+    "onboardingStart" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start Using molf"
+          }
+        }
+      }
+    },
+    "onboardingWelcomeSubtitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminals that keep running, on your Mac and in your pocket."
+          }
+        }
+      }
+    },
+    "onboardingWelcomeTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welcome to molf"
+          }
+        }
+      }
+    },
     "open" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2759,6 +2979,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show Tab %(number)lld"
+          }
+        }
+      }
+    },
+    "showWelcome" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Welcome"
           }
         }
       }

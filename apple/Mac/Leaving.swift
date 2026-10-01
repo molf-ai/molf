@@ -22,6 +22,25 @@ final class CloseGuard: NSObject, NSWindowDelegate {
     }
 }
 
+func refuseNewWindowForTab(_ object: NSObject) {
+    let base: AnyClass = type(of: object)
+    let name = "Refusing" + NSStringFromClass(base)
+    guard !NSStringFromClass(base).hasPrefix("Refusing") else { return }
+    let refusing: AnyClass = NSClassFromString(name) ?? {
+        let made: AnyClass = objc_allocateClassPair(base, name, 0)!
+        let responds = #selector(NSObject.responds(to:))
+        typealias Responds = @convention(c) (AnyObject, Selector, Selector) -> Bool
+        let inherited = unsafeBitCast(class_getMethodImplementation(base, responds), to: Responds.self)
+        let refuse: @convention(block) (AnyObject, Selector) -> Bool = { this, selector in
+            selector != #selector(NSResponder.newWindowForTab(_:)) && inherited(this, responds, selector)
+        }
+        class_addMethod(made, responds, imp_implementationWithBlock(refuse), "B@::")
+        objc_registerClassPair(made)
+        return made
+    }()
+    object_setClass(object, refusing)
+}
+
 enum QuitChoice {
     case quit
     case stopSessions

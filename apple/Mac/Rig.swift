@@ -64,7 +64,7 @@ final class Rig {
             try? lines.joined(separator: "\n").write(to: dir.appending(path: "views.txt"), atomically: true, encoding: .utf8)
         case "keydown":
             let parts = argument.split(separator: " ", maxSplits: 2).map(String.init)
-            guard parts.count >= 2, let code = UInt16(parts[0]), let window else { break }
+            guard parts.count >= 2, let code = UInt16(parts[0]), let window = window?.attachedSheet ?? window else { break }
             var flags: NSEvent.ModifierFlags = []
             if parts[1].contains("c") { flags.insert(.control) }
             if parts[1].contains("o") { flags.insert(.option) }
@@ -103,6 +103,7 @@ final class Rig {
             NSApp.terminate(nil)
         case "query": model.query = argument
         case "pair": model.pairing = true
+        case "welcome": model.welcome = OnboardingStep(rawValue: Int(argument) ?? 0)
         case "settings": model.settingsOpener?()
         case "palette": model.palette = argument == "commands" ? .commands : .sessions
         case "stop": argument.split(separator: " ").compactMap { UInt64($0) }.forEach { model.stop($0) }

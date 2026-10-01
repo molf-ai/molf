@@ -238,7 +238,7 @@ private struct MicrophoneSection: View {
                 ForEach(devices) { Text(verbatim: $0.name).tag($0.uid) }
             }
             LabeledContent(.settingsLevel) {
-                ProgressView(value: Double(min(level * 4, 1))).frame(width: 200)
+                LevelMeter(fraction: loudness(level)).frame(width: 200, height: 6)
             }
             Text(.settingsMicrophoneNote).font(.caption).foregroundStyle(.secondary)
         }
@@ -261,13 +261,30 @@ private struct MicrophoneSection: View {
         stop = nil
         Task {
             guard await AVCaptureDevice.requestAccess(for: .audio) else { return }
-            stop = microphone { chunk in
-                let samples = chunk.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
-                let power = samples.reduce(Float(0)) { $0 + Float($1) * Float($1) } / Float(max(samples.count, 1))
-                let rms = sqrt(power) / Float(Int16.max)
+            stop = microphone(level: { rms in
                 Task { @MainActor in level = rms }
-            }
+            }, feed: { _ in })
         }
+    }
+}
+
+func loudness(_ rms: Float) -> Double {
+    guard rms > 0 else { return 0 }
+    return min(max(1 + Double(log10(rms)) * 20 / 50, 0), 1)
+}
+
+private struct LevelMeter: View {
+    let fraction: Double
+
+    var body: some View {
+        Capsule()
+            .fill(.quaternary)
+            .overlay(alignment: .leading) {
+                GeometryReader { space in
+                    Capsule().fill(.tint).frame(width: space.size.width * fraction)
+                }
+            }
+            .transaction { $0.animation = nil }
     }
 }
 

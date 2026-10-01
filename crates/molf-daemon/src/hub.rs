@@ -1209,16 +1209,21 @@ fn process_is_gone(pid: u32) -> bool {
 }
 
 /// The name the session's current agent put into the terminal title, taken
-/// onto the ladder (S4, D106). Returns whether the name changed. Called for
+/// onto the ladder (S4, D106). Without a run that hooks announced, a title in
+/// Claude Code's own form names the session all the same: a Claude started
+/// past the shim still shows whose tab it is. Returns whether the name changed. Called for
 /// every title, and Claude Code redraws its glyph about once a second while
 /// it works: the same name again is no news.
 fn name_from_agent(meta: &mut Meta, enabled: bool) -> bool {
     if !enabled {
         return false;
     }
-    let Some(agent) = meta.agent.running() else { return false };
+    let running = meta.agent.running();
+    let agent = running.unwrap_or(molf_agents::Agent::Claude);
     let Some(name) = agent.name_from_title(&meta.title).and_then(names::from_title) else { return false };
-    meta.agent.titled();
+    if running.is_some() {
+        meta.agent.titled();
+    }
     if meta.agent_name.as_ref() == Some(&name) {
         return false;
     }

@@ -32,20 +32,15 @@ struct WindowView: View {
     private var focused: SessionRow? { tab.flatMap { model.row($0.focus) } }
 
     var body: some View {
-        NavigationSplitView {
-            Sidebar(model: model, tab: id)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 380)
-        } detail: {
-            Group {
-                if let id, let tab {
-                    PaneView(model: model, tab: id, pane: tab.tree, focus: tab.focus, split: tab.tree.sessions.count > 1)
-                } else {
-                    ProgressView(.startingDaemon).controlSize(.small)
-                }
+        Group {
+            if let id, let tab {
+                PaneView(model: model, tab: id, pane: tab.tree, focus: tab.focus, split: tab.tree.sessions.count > 1)
+            } else {
+                ProgressView(.startingDaemon).controlSize(.small)
             }
-            .frame(minWidth: 320, minHeight: 200)
-            .ignoresSafeArea(edges: .bottom)
         }
+        .frame(minWidth: 320, minHeight: 200)
+        .ignoresSafeArea(edges: .bottom)
         .navigationTitle(focused.flatMap { model.title(of: $0.id) } ?? "molf")
         .navigationSubtitle(focused.map { line(status(of: $0)) } ?? Text(verbatim: ""))
         .toolbar {
@@ -489,17 +484,16 @@ struct Questions: ViewModifier {
                 Text(.stopMessage)
             }
             .alert(Text(.closeTitle(session: name(model.closing?.session))), isPresented: shownClosing, presenting: model.closing) { closing in
-                Button(.pinAndHide) { model.pinAndHide(closing.session) }.keyboardShortcut(.defaultAction)
-                Button(.stop, role: .destructive) { model.stop(closing.session) }
+                Button(.stop, role: .destructive) { model.stop(closing.session) }.keyboardShortcut(.defaultAction)
                 Button(role: .cancel) {}
             } message: { closing in
                 Text(.closeMessage(program: closing.program))
             }
-            .alert(Text(.closeWindowTitle), isPresented: shownLeaving, presenting: model.leaving) { id in
-                Button(.close) { model.leave(id) }.keyboardShortcut(.defaultAction)
+            .alert(Text(.closeTabTitle), isPresented: shownLeaving, presenting: model.leaving) { leaving in
+                Button(.stop, role: .destructive) { model.leave(leaving.tab) }.keyboardShortcut(.defaultAction)
                 Button(role: .cancel) {}
-            } message: { id in
-                Text(.agentsKeepRunning(count: model.busyAgents(in: id)))
+            } message: { leaving in
+                Text(.closeTabMessage(programs: leaving.programs.joined(separator: ", ")))
             }
             .onChange(of: model.renaming) { _, session in
                 draft = session.flatMap(model.row)?.name ?? ""

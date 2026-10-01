@@ -96,7 +96,6 @@ final class Rig {
             }
             [event(.leftMouseDown, points[0]), event(.leftMouseDragged, points[1]), event(.leftMouseUp, points[1])].compactMap { $0 }.forEach(window.sendEvent)
         case "close": window?.performClose(nil)
-        case "sidebar": NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: nil)
         case "front": NSApp.activate()
         case "quit":
             AppDelegate.bypass = true

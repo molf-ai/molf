@@ -51,10 +51,6 @@ func shouldAskQuit(_ sessions: [SessionRow]) -> Bool {
     sessions.contains(where: \.running)
 }
 
-func countBusyAgents(_ sessions: [UInt64], rows: (UInt64) -> SessionRow?) -> Int {
-    sessions.filter { [.working, .waiting].contains(signal(rows($0)?.agent)) }.count
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: Model?

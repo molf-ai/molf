@@ -252,3 +252,23 @@ fn a_programs_progress_is_part_of_the_session() {
     assert!(gone.is_some());
     control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
+
+/// A Claude Code started past the shim has no hooks, and still says in the
+/// title whose conversation this is: the session takes the name.
+#[test]
+fn claude_codes_title_names_the_session_without_hooks() {
+    let daemon = start();
+    let control = connect(&daemon);
+    control.call(Call::SubscribeSessions);
+    let session = control.spawn_program(
+        std::path::Path::new("/tmp"),
+        Some("/bin/sh"),
+        &["-c", "printf '\\033]0;\u{2733} Fix the flaky tests\\007'; sleep 60"],
+    );
+    let named = control.wait_for(|update| match update {
+        Update::SessionChanged { session: info } if info.id == session.id && info.name != "tmp" => Some(info.name.clone()),
+        _ => None,
+    });
+    assert_eq!(named.as_deref(), Some("Fix the flaky tests"));
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+}

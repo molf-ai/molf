@@ -21,12 +21,6 @@ private final class Recorder: NSObject, NSWindowDelegate {
 
 @MainActor
 struct LeavingTests {
-    @Test func onlyWorkingAndWaitingAgentsHoldAWindow() {
-        let rows: [UInt64: SessionRow] = [1: row(1, .working), 2: row(2, .waiting), 3: row(3, .done), 4: row(4, nil), 5: row(5, .present)]
-        #expect(countBusyAgents([1, 2, 3, 4, 5], rows: { rows[$0] }) == 2)
-        #expect(countBusyAgents([3, 4], rows: { rows[$0] }) == 0)
-    }
-
     @Test func quitAsksOnlyWhileASessionRuns() {
         #expect(shouldAskQuit([row(1, nil), row(2, nil, running: false)]))
         #expect(!shouldAskQuit([row(1, nil, running: false)]))

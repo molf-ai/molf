@@ -89,29 +89,6 @@
         }
       }
     },
-    "agentsKeepRunning" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%(count)lld agent is still working — it keeps running in molf."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%(count)lld agents are still working — they keep running in molf."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "alsoWorking" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -163,17 +140,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bigger"
-          }
-        }
-      }
-    },
-    "bringHere" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bring Here"
           }
         }
       }
@@ -239,7 +205,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%(program)@” is running in this session. Closing the tab ends it. Pin the session to hide the tab and keep it running."
+            "value" : "“%(program)@” is running in this session. Closing the tab stops it."
           }
         }
       }
@@ -251,6 +217,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Close"
+          }
+        }
+      }
+    },
+    "closeTabMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Still running: %(programs)@. Closing the tab stops them."
+          }
+        }
+      }
+    },
+    "closeTabTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close tab?"
           }
         }
       }
@@ -273,17 +261,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Close Window"
-          }
-        }
-      }
-    },
-    "closeWindowTitle" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close window?"
           }
         }
       }
@@ -947,17 +924,6 @@
         }
       }
     },
-    "notOpen" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not open"
-          }
-        }
-      }
-    },
     "noticeDictationTargetGone" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1415,7 +1381,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Close a window or quit molf: shells and agents keep running in the background and are there when you come back, even across a molf update."
+            "value" : "Every session is a tab. Quit molf and your shells and agents keep running in the background, and come back as tabs, even across a molf update. Closing a tab stops its session."
           }
         }
       }
@@ -1426,7 +1392,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sessions outlive windows"
+            "value" : "Sessions outlive the app"
           }
         }
       }
@@ -1482,17 +1448,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open"
-          }
-        }
-      }
-    },
-    "openInNewTab" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open in New Tab"
           }
         }
       }
@@ -1878,17 +1833,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pin"
-          }
-        }
-      }
-    },
-    "pinAndHide" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pin & Hide"
           }
         }
       }

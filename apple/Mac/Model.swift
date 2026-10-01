@@ -76,6 +76,11 @@ struct Closing: Identifiable {
     var id: UInt64 { session }
 }
 
+struct Leaving: Equatable {
+    let tab: UUID
+    let programs: [String]
+}
+
 @Observable @MainActor
 final class Model {
     @ObservationIgnored let core: any CoreProtocol
@@ -108,7 +113,7 @@ final class Model {
     var renaming: UInt64?
     var stopping: UInt64?
     var closing: Closing?
-    var leaving: UUID?
+    var leaving: Leaving?
     var asking: UUID?
     @ObservationIgnored private var guards: [ObjectIdentifier: CloseGuard] = [:]
     var current: UUID?
@@ -446,21 +451,34 @@ final class Model {
         core.key(host: local, session: session, key: "enter", mods: 0, text: nil)
     }
 
-    func busyAgents(in id: UUID) -> Int {
-        countBusyAgents(tabs[id]?.tree.sessions ?? [], rows: row)
+    func endTab(_ id: UUID) {
+        let sessions = tabs[id]?.tree.sessions ?? []
+        let core = core
+        Task {
+            var programs: [String] = []
+            for session in sessions {
+                if let program = await Task.detached(operation: { core.closeSession(host: local, session: session) }).value {
+                    programs.append(program)
+                }
+            }
+            guard !programs.isEmpty else { return }
+            leaving = Leaving(tab: id, programs: programs)
+            asking = id
+        }
     }
 
     func leave(_ id: UUID) {
         leaving = nil
-        windows[id]?.value?.close()
+        tabs[id]?.tree.sessions.forEach(stop)
     }
 
     private func guardClosing(_ window: NSWindow) {
         guard !(window.delegate is CloseGuard) else { return }
         let closeGuard = CloseGuard(inner: window.delegate) { [weak self] window in
-            guard let self, let id = self.windows.first(where: { $0.value.value === window })?.key, self.busyAgents(in: id) > 0 else { return true }
-            self.leaving = id
-            self.asking = id
+            guard let self, !self.quitting, self.state == .connected,
+                  let id = self.windows.first(where: { $0.value.value === window })?.key, self.tabs[id] != nil
+            else { return true }
+            self.endTab(id)
             return false
         }
         guards[ObjectIdentifier(window)] = closeGuard
@@ -548,6 +566,10 @@ final class Model {
                 tabs[id] = nil
             }
         }
+        guard !quitting, opener != nil, windows.values.contains(where: { $0.value != nil }) else { return }
+        for row in list where tab(showing: row.id) == nil {
+            opener?(open(row.id, joining: current.flatMap(window)))
+        }
     }
 
     func focus(_ session: UInt64, in tab: UUID) {
@@ -575,15 +597,6 @@ final class Model {
         tabs[tab] = current
     }
 
-    func bring(_ session: UInt64, to tab: UUID) {
-        guard var target = tabs[tab], !target.tree.contains(session) else { return }
-        hide(session)
-        target = tabs[tab] ?? target
-        target.tree = target.tree.splitting(target.focus, with: session, .across)
-        target.focus = session
-        tabs[tab] = target
-    }
-
     func hide(_ session: UInt64) {
         guard let id = tab(showing: session), let current = tabs[id] else { return }
         if let tree = current.tree.removing(session) {
@@ -594,11 +607,7 @@ final class Model {
     }
 
     func close(_ session: UInt64) {
-        guard let row = row(session) else {
-            hide(session)
-            return
-        }
-        if row.pinned {
+        guard row(session) != nil else {
             hide(session)
             return
         }
@@ -609,12 +618,6 @@ final class Model {
                 closing = Closing(session: session, program: program)
             }
         }
-    }
-
-    func pinAndHide(_ session: UInt64) {
-        closing = nil
-        core.setPinned(host: local, session: session, pinned: true)
-        hide(session)
     }
 
     func stop(_ session: UInt64) {
@@ -639,17 +642,6 @@ final class Model {
 
     func setPinned(_ session: UInt64, _ pinned: Bool) {
         core.setPinned(host: local, session: session, pinned: pinned)
-    }
-
-    func move(_ source: IndexSet, to destination: Int, pinned: Bool) {
-        let section = sessions.filter { $0.pinned == pinned }
-        guard let from = source.first, section.indices.contains(from) else { return }
-        let moved = section[from]
-        var rows = section
-        rows.move(fromOffsets: source, toOffset: destination)
-        guard let at = rows.firstIndex(of: moved) else { return }
-        let before = pinned ? 0 : sessions.count { $0.pinned && $0.id != moved.id }
-        core.reorder(host: local, session: moved.id, index: UInt32(before + at), pinned: pinned)
     }
 
     func findAgain(backward: Bool) {

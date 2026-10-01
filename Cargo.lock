@@ -5096,6 +5096,7 @@ dependencies = [
  "libc",
  "molf-client",
  "molf-daemon",
+ "molf-hold",
  "molf-keymap",
  "molf-layout",
  "molf-platform",
@@ -5162,6 +5163,14 @@ dependencies = [
  "tempfile",
  "tracing",
  "tungstenite",
+]
+
+[[package]]
+name = "molf-hold"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
 ]
 
 [[package]]

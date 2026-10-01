@@ -27,6 +27,7 @@ molf-layout.workspace = true
 molf-proto.workspace = true
 molf-client.workspace = true
 molf-daemon.workspace = true
+molf-hold.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
 molf-keymap.workspace = true

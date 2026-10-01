@@ -137,6 +137,10 @@ fn positional(cli: &mut Cli, arg: String) -> Result<(), CliError> {
 }
 
 fn main() {
+    let held: Vec<String> = std::env::args().skip(1).take(1).collect();
+    if held.first().map(String::as_str) == Some(molf_hold::FLAG) {
+        molf_hold::run(&std::env::args().skip(1).collect::<Vec<_>>());
+    }
     #[cfg(target_os = "macos")]
     locale::ensure();
     let cli = match parse(std::env::args().skip(1)) {

@@ -1,0 +1,15 @@
+[package]
+name = "molf-hold"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc.workspace = true
+
+[[bin]]
+name = "molf-hold"
+path = "src/main.rs"
+
+[dev-dependencies]
+tempfile = "3"

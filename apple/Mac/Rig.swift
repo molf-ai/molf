@@ -108,7 +108,7 @@ final class Rig {
         case "palette": model.palette = argument == "commands" ? .commands : .sessions
         case "stop": argument.split(separator: " ").compactMap { UInt64($0) }.forEach { model.stop($0) }
         case "state":
-            let text = "state \(model.state) sessions \(model.sessions.map(\.name)) tabs \(model.tabs.values.map(\.tree.sessions)) windows \(NSApp.windows.map { "\($0.title) \($0.isVisible) \(type(of: $0))" }) current \(String(describing: model.current))\n"
+            let text = "state \(model.state) sessions \(model.sessions.map(\.name)) tabs \(model.tabs.values.map(\.tree.sessions)) windows \(NSApp.windows.map { "\($0.title) \($0.isVisible) \(type(of: $0))" }) current \(String(describing: model.current)) voice \(model.voice) recording \(model.recording != nil) welcome \(String(describing: model.welcome))\n"
             try? text.write(to: dir.appending(path: "state.txt"), atomically: true, encoding: .utf8)
         default: break
         }

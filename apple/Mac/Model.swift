@@ -201,7 +201,14 @@ final class Model {
             for session in terminals.keys {
                 core.setColors(host: local, session: session, colors: painted)
             }
+            windows.values.compactMap(\.value).forEach(paint)
         }
+    }
+
+    func paint(_ window: NSWindow) {
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = NSColor(rgb: colors.bg)
+        window.appearance = NSAppearance(named: isDark(colors.bg) ? .darkAqua : .aqua)
     }
 
     var needing: [SessionRow] { sessions.filter { needsYou($0.agent) } }
@@ -488,6 +495,7 @@ final class Model {
 
     func watch(_ window: NSWindow) {
         guardClosing(window)
+        paint(window)
         window.windowController.map(refuseNewWindowForTab)
         NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated {

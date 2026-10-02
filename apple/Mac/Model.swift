@@ -97,6 +97,7 @@ final class Model {
     @ObservationIgnored var dictating: UInt64? { recording?.session }
     @ObservationIgnored private var stopRecording: (() -> Void)?
     @ObservationIgnored var notifier: Notifier?
+    @ObservationIgnored var relaunch: Relaunch?
     @ObservationIgnored var opener: ((UUID) -> Void)?
     @ObservationIgnored var settingsOpener: (() -> Void)?
     @ObservationIgnored private var watcher: DispatchSourceFileSystemObject?
@@ -157,6 +158,7 @@ final class Model {
         model.welcome = rig == nil && !UserDefaults.standard.bool(forKey: Model.welcomedKey) ? .welcome : nil
         model.follow(settings: support.appending(path: "settings.json"))
         model.notifier = Notifier(model: model)
+        model.relaunch = Relaunch(model: model)
         #if DEBUG
         Rig.running = Rig(model: model)
         #endif

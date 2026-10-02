@@ -125,8 +125,13 @@ pub(crate) fn prepare(runtime_dir: &Path, hook: &Path) -> std::io::Result<Inject
     let text = serde_json::to_string_pretty(&settings(utf8(hook)?)).map_err(std::io::Error::other)?;
     write_if_changed(&hooks, text.as_bytes(), 0o644)?;
     crate::files::remove_if_present(&runtime_dir.join(OLD_SETTINGS_FILE))?;
-    Ok(Injection { words: vec!["--plugin-dir".into(), utf8(&dir)?.to_string()] })
+    Ok(Injection { words: vec!["--plugin-dir".into(), utf8(&dir)?.to_string()], env: TERMINAL })
 }
+
+/// Claude Code reports its progress with OSC 9;4 only to terminals it knows
+/// draw it: Ghostty from 1.2 among them. The terminal here is Ghostty's own
+/// engine, and the bar is drawn (D194); the run is told so, its shell is not.
+const TERMINAL: &[(&str, &str)] = &[("TERM_PROGRAM", "ghostty"), ("TERM_PROGRAM_VERSION", "1.2.0")];
 
 fn plugin() -> Value {
     json!({

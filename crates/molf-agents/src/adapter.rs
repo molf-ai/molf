@@ -120,6 +120,8 @@ impl Agent {
 pub(crate) struct Injection {
     /// Words put in front of the user's own arguments.
     pub(crate) words: Vec<String>,
+    /// Variables set for this run only.
+    pub(crate) env: &'static [(&'static str, &'static str)],
 }
 
 /// How much of a prompt is kept. The daemon only names the session after its

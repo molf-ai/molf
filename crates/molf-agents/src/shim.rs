@@ -21,6 +21,8 @@ pub(crate) struct Shim<'a> {
     pub(crate) name: &'a str,
     /// Words put in front of the user's own arguments when hooks are attached.
     pub(crate) inject: &'a [String],
+    /// Variables set for the run when hooks are attached.
+    pub(crate) env: &'a [(&'a str, &'a str)],
     pub(crate) hook: &'a str,
     /// A file the injected words point at. If it is gone — a wiped runtime
     /// directory — the CLI would fail on it, so the shim runs it bare instead.
@@ -31,11 +33,13 @@ pub(crate) fn script(shim: &Shim) -> String {
     let name = sh(shim.name);
     let hook = sh(shim.hook);
     let inject = shim.inject.iter().map(|word| sh(word)).collect::<Vec<_>>().join(" ");
+    let env =
+        shim.env.iter().map(|(name, value)| format!("  {name}={}\n  export {name}\n", sh(value))).collect::<String>();
     let needs_file = match shim.needs_file {
         Some(path) => format!("[ -r {} ] || attach=0\n", sh(path)),
         None => String::new(),
     };
-    fill(TEMPLATE, &[("NAME", &name), ("HOOK", &hook), ("NEEDS_FILE", &needs_file), ("INJECT", &inject)])
+    fill(TEMPLATE, &[("NAME", &name), ("HOOK", &hook), ("NEEDS_FILE", &needs_file), ("INJECT", &inject), ("ENV", &env)])
 }
 
 /// One pass over the template, so a path that happens to spell a placeholder
@@ -144,7 +148,7 @@ if [ "$attach" = 1 ]; then
   [ -n "$stamp" ] || stamp=$(date +%s 2>/dev/null)
   MOLF_AGENT_RUN=$$-$stamp MOLF_AGENT_OF=$here
   export MOLF_AGENT_RUN MOLF_AGENT_OF
-  exec "$real" @{INJECT} "$@"
+@{ENV}  exec "$real" @{INJECT} "$@"
 fi
 exec "$real" "$@"
 "#;
@@ -161,7 +165,9 @@ mod tests {
             inject: &inject,
             hook: "/run/my dir/molf-hook",
             needs_file: Some("/run/my dir/it's/hooks.json"),
+            env: &[("TERM_PROGRAM", "ghostty")],
         });
+        assert!(text.contains("  TERM_PROGRAM=ghostty\n  export TERM_PROGRAM\n  exec"), "{text}");
         assert!(text.contains("exec \"$real\" --plugin-dir '/run/my dir/it'\\''s' \"$@\""), "{text}");
         assert!(text.contains("[ -r '/run/my dir/it'\\''s/hooks.json' ] || attach=0"), "{text}");
         assert!(text.contains("[ -x '/run/my dir/molf-hook' ] || attach=0"), "{text}");

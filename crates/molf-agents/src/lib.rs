@@ -257,6 +257,7 @@ fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path) -> io:
         let script = shim::script(&shim::Shim {
             name: agent.name(),
             inject: &injection.words,
+            env: injection.env,
             hook: adapter::utf8(hook)?,
             needs_file: needs_file.as_deref().map(adapter::utf8).transpose()?,
         });

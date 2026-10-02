@@ -41,6 +41,7 @@ struct WindowView: View {
         }
         .frame(minWidth: 320, minHeight: 200)
         .ignoresSafeArea(edges: .bottom)
+        .preferredColorScheme(isDark(model.colors.bg) ? .dark : .light)
         .navigationTitle(focused.flatMap { model.title(of: $0.id) } ?? "molf")
         .navigationSubtitle(focused.map { line(status(of: $0)) } ?? Text(verbatim: ""))
         .toolbar {

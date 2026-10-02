@@ -66,6 +66,7 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>, foreground: bool) -> std::io::Re
     let Some(lock) = lifecycle::try_lock(&dirs, foreground)? else {
         return Ok(());
     };
+    lifecycle::move_legacy_runtime(&dirs);
     let probation = match probation::enter(&dirs) {
         probation::Verdict::Serve(probation) => probation,
         probation::Verdict::RollBack(good) => {

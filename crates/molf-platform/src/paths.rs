@@ -24,10 +24,14 @@ pub struct Dirs {
     pub config: PathBuf,
     /// Survives a reboot; written with the atomic ritual (D7).
     pub state: PathBuf,
-    /// Survives only the OS session. Sockets live here and nowhere else: a
-    /// unix socket path is capped at ~108 bytes, and a state directory under a
-    /// deep home would not fit.
+    /// Sockets, shims and the shell integration. Sockets live here and
+    /// nowhere else: a unix socket path is capped at ~104 bytes, and a state
+    /// directory under a deep home would not fit.
     pub runtime: PathBuf,
+    /// Where macOS kept `runtime` before it left `$TMPDIR`, which the system
+    /// empties of anything unread for three days. Only for the default
+    /// layout: the daemon moves what lives there.
+    pub legacy_runtime: Option<PathBuf>,
     /// The person's home, read once with the rest of the environment. `None`
     /// in an environment without one, and in tests, which must not depend on
     /// whose machine they run on.
@@ -79,7 +83,7 @@ impl Dirs {
 
     /// Explicit directories, for tests.
     pub fn new(config: impl Into<PathBuf>, state: impl Into<PathBuf>, runtime: impl Into<PathBuf>) -> Dirs {
-        Dirs { config: config.into(), state: state.into(), runtime: runtime.into(), home: None }
+        Dirs { config: config.into(), state: state.into(), runtime: runtime.into(), legacy_runtime: None, home: None }
     }
 
     /// The three flags that reproduce these directories in another process.
@@ -181,10 +185,13 @@ impl Dirs {
 }
 
 fn resolve_with(platform: Platform, env: &Env, args: &[String]) -> Dirs {
-    let runtime = flag(args, RUNTIME_FLAG).unwrap_or_else(|| default_runtime(platform, env));
+    let chosen = flag(args, RUNTIME_FLAG);
+    let legacy_runtime = (chosen.is_none() && platform == Platform::MacOs && env.home.is_some())
+        .then(|| temporary(env).join(format!("molf-{}", env.uid)));
+    let runtime = chosen.unwrap_or_else(|| default_runtime(platform, env));
     let config = flag(args, CONFIG_FLAG).unwrap_or_else(|| default_config(platform, env, &runtime));
     let state = flag(args, STATE_FLAG).unwrap_or_else(|| default_state(platform, env, &runtime));
-    Dirs { config, state, runtime, home: env.home.clone() }
+    Dirs { config, state, runtime, legacy_runtime, home: env.home.clone() }
 }
 
 // A process without a home is a broken environment, not a reason to scatter
@@ -217,8 +224,15 @@ fn default_runtime(platform: Platform, env: &Env) -> PathBuf {
             Some(base) => base.join("molf"),
             None => PathBuf::from("/tmp").join(per_user),
         },
-        Platform::MacOs => env.tmpdir.clone().unwrap_or_else(|| PathBuf::from("/tmp")).join(per_user),
+        Platform::MacOs => match &env.home {
+            Some(home) => home.join(".molf"),
+            None => temporary(env).join(per_user),
+        },
     }
+}
+
+fn temporary(env: &Env) -> PathBuf {
+    env.tmpdir.clone().unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
 /// macOS keeps logs where Console.app looks for them — but only in the default
@@ -291,7 +305,8 @@ mod tests {
         let dirs = resolve_with(Platform::MacOs, &env(), &[]);
         assert_eq!(dirs.config, PathBuf::from("/home/ada/Library/Application Support/molf"));
         assert_eq!(dirs.state, PathBuf::from("/home/ada/Library/Application Support/molf/state"));
-        assert_eq!(dirs.runtime, PathBuf::from("/var/folders/xy/T/molf-1000"));
+        assert_eq!(dirs.runtime, PathBuf::from("/home/ada/.molf"));
+        assert_eq!(dirs.legacy_runtime, Some(PathBuf::from("/var/folders/xy/T/molf-1000")));
         assert_eq!(
             daemon_log_with(Platform::MacOs, &env(), &dirs.state),
             PathBuf::from("/home/ada/Library/Logs/molf/daemon.log"),

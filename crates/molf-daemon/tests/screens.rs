@@ -266,7 +266,9 @@ fn claude_codes_title_names_the_session_without_hooks() {
         &["-c", "printf '\\033]0;\u{2733} Fix the flaky tests\\007'; sleep 60"],
     );
     let named = control.wait_for(|update| match update {
-        Update::SessionChanged { session: info } if info.id == session.id && info.name != "tmp" => Some(info.name.clone()),
+        Update::SessionChanged { session: info } if info.id == session.id && info.name != "tmp" => {
+            Some(info.name.clone())
+        }
         _ => None,
     });
     assert_eq!(named.as_deref(), Some("Fix the flaky tests"));

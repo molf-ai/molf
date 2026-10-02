@@ -30,6 +30,7 @@ pub struct Launcher {
     shim_dir: PathBuf,
     hooks_socket: PathBuf,
     holders_dir: PathBuf,
+    legacy_holders: Option<PathBuf>,
     installed: bool,
 }
 
@@ -50,12 +51,27 @@ impl Launcher {
         if let Err(error) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&holders_dir) {
             tracing::warn!("no folder for holders: {error}");
         }
-        Self { shell_dir, shim_dir: dirs.shim_dir(), hooks_socket: dirs.hooks_socket(), holders_dir, installed }
+        let legacy_holders = dirs.legacy_runtime.as_ref().map(|legacy| legacy.join("h"));
+        Self {
+            shell_dir,
+            shim_dir: dirs.shim_dir(),
+            hooks_socket: dirs.hooks_socket(),
+            holders_dir,
+            legacy_holders,
+            installed,
+        }
     }
 
     pub fn holdings(&self) -> Vec<Holding> {
-        let Ok(entries) = std::fs::read_dir(&self.holders_dir) else { return Vec::new() };
-        entries
+        let old = self
+            .legacy_holders
+            .as_ref()
+            .filter(|dir| std::fs::canonicalize(dir).ok() != std::fs::canonicalize(&self.holders_dir).ok());
+        [Some(&self.holders_dir), old]
+            .into_iter()
+            .flatten()
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flatten()
             .flatten()
             .filter_map(|entry| {
                 let name = entry.file_name().into_string().ok()?;
@@ -106,12 +122,19 @@ impl Launcher {
         let path = if config.track_agents { format!("{}:{path}", self.shim_dir.display()) } else { path };
         env.push(("PATH".to_string(), path));
 
-        if is_shell && config.shell_integration && self.installed {
+        if is_shell && config.shell_integration && self.ensure_scripts() {
             self.integrate(&mut launch, &mut env);
         }
         launch.env = env;
         launch.unset = molf_agents::Agent::ALL.into_iter().flat_map(inherited_from_run).map(str::to_string).collect();
         launch
+    }
+
+    /// Written again if anything took them since the daemon started: a shell
+    /// pointed at an integration that is not there starts without the
+    /// person's own configuration.
+    fn ensure_scripts(&self) -> bool {
+        self.installed && write_scripts(&self.shell_dir).map_err(|e| tracing::warn!("shell integration: {e}")).is_ok()
     }
 
     fn integrate(&self, launch: &mut Launch, env: &mut Vec<(String, String)>) {
@@ -181,4 +204,20 @@ fn inherited_from_run(agent: molf_agents::Agent) -> Vec<&'static str> {
     let started_inside = markers.iter().any(|name| std::env::var_os(name).is_some());
     let choices = if started_inside { agent.run_choices() } else { &[] };
     markers.iter().chain(choices).copied().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn integration_taken_away_is_written_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
+        let launcher = Launcher::install(&dirs);
+        let zshenv = dirs.shell_dir().join("zsh/.zshenv");
+        std::fs::remove_file(&zshenv).unwrap();
+        assert!(launcher.ensure_scripts());
+        assert_eq!(std::fs::read_to_string(&zshenv).unwrap(), ZSHENV);
+    }
 }

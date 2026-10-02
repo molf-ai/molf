@@ -11,7 +11,7 @@ use std::{
     os::{
         fd::AsRawFd,
         unix::{
-            fs::PermissionsExt,
+            fs::{DirBuilderExt, PermissionsExt},
             net::{UnixListener, UnixStream},
         },
     },
@@ -98,4 +98,62 @@ pub fn bind(dirs: &Dirs, _lock: &DaemonLock) -> std::io::Result<UnixListener> {
     // network surface.
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     Ok(listener)
+}
+
+/// The runtime folder left macOS's `$TMPDIR`, which loses anything unread for
+/// three days — the shell integration went first. The holders of running
+/// sessions are moved with their sockets (a renamed socket still connects),
+/// and the old folder becomes a link to the new one: the shells already
+/// running, and a window from before, still name their sockets and shims
+/// there. A holder that cannot be moved keeps the old folder as it is.
+pub fn move_legacy_runtime(dirs: &Dirs) {
+    let Some(legacy) = &dirs.legacy_runtime else { return };
+    let Ok(meta) = std::fs::symlink_metadata(legacy) else { return };
+    if !meta.is_dir() {
+        return;
+    }
+    let holders = dirs.holders_dir();
+    if let Err(error) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&holders) {
+        tracing::warn!("runtime not moved from {}: {error}", legacy.display());
+        return;
+    }
+    let mut stuck = false;
+    for entry in std::fs::read_dir(legacy.join("h")).into_iter().flatten().flatten() {
+        if let Err(error) = std::fs::rename(entry.path(), holders.join(entry.file_name())) {
+            tracing::warn!("holder {} not moved: {error}", entry.path().display());
+            stuck = true;
+        }
+    }
+    if stuck {
+        return;
+    }
+    match std::fs::remove_dir_all(legacy).and_then(|()| std::os::unix::fs::symlink(&dirs.runtime, legacy)) {
+        Ok(()) => tracing::info!(from = %legacy.display(), to = %dirs.runtime.display(), "runtime moved"),
+        Err(error) => tracing::warn!("runtime moved, the old folder stays: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_holder_moves_with_the_runtime_and_the_old_path_still_leads_there() {
+        let temp = tempfile::tempdir().unwrap();
+        let legacy = temp.path().join("T").join("molf-501");
+        std::fs::create_dir_all(legacy.join("h")).unwrap();
+        std::fs::write(legacy.join("daemon.lock"), b"").unwrap();
+        let listener = UnixListener::bind(legacy.join("h").join("7-1.sock")).unwrap();
+        let mut dirs = Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("home/.molf"));
+        dirs.legacy_runtime = Some(legacy.clone());
+
+        move_legacy_runtime(&dirs);
+
+        assert!(std::fs::symlink_metadata(&legacy).unwrap().file_type().is_symlink());
+        assert!(UnixStream::connect(dirs.holders_dir().join("7-1.sock")).is_ok(), "the moved socket still answers");
+        assert!(UnixStream::connect(legacy.join("h").join("7-1.sock")).is_ok(), "and so does its old name");
+        drop(listener);
+        move_legacy_runtime(&dirs);
+        assert!(std::fs::symlink_metadata(&legacy).unwrap().file_type().is_symlink(), "once is enough");
+    }
 }

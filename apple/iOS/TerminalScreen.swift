@@ -5,6 +5,7 @@ struct TerminalScreen: View {
     let model: Model
     let ref: SessionRef
     @State private var keyboard = false
+    @Environment(\.colorScheme) private var system
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,6 +21,8 @@ struct TerminalScreen: View {
                 .padding(.bottom, keyboard ? 8 : -8)
         }
         .background(Color(uiColor: model.terminalBackground.map { UIColor(rgb: $0) } ?? Palette.terminal).ignoresSafeArea())
+        .environment(\.colorScheme, model.terminalBackground.map(scheme(on:)) ?? system)
+        .toolbarColorScheme(model.terminalBackground.map(scheme(on:)), for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {

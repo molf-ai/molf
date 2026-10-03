@@ -652,6 +652,25 @@ fn a_phone_may_not_stop_the_daemon_take_the_seat_or_paint_the_palette() {
 }
 
 #[test]
+fn a_picture_from_the_phone_is_kept_beside_the_daemon_and_named_back() {
+    let daemon = start_remote();
+    listening(&daemon);
+    let desk = connect(&daemon);
+    let (live, result) = pair(&open_pairing(&desk), &phone(), "Pixel");
+    assert!(matches!(result, CallResult::Ok));
+    let picture = b"\xff\xd8\xff\xe0 a jpeg".to_vec();
+    let CallResult::Text { text } = live.call(Call::Upload { data: picture.clone(), extension: "JPG".into() }) else {
+        panic!("no path came back")
+    };
+    let path = std::path::PathBuf::from(text);
+    assert_eq!(path.parent(), Some(daemon.dirs.uploads_dir().as_path()));
+    assert_eq!(path.extension().unwrap(), "jpg");
+    assert_eq!(std::fs::read(&path).unwrap(), picture);
+    let error = live.error(Call::Upload { data: vec![0; 20 << 20 | 1], extension: "png".into() });
+    assert_eq!(error.code, ErrorCode::TooLarge);
+}
+
+#[test]
 fn transcribe_from_the_phone_reaches_the_daemons_service() {
     if std::env::var_os(molf_voice::gemini::API_KEY_VARIABLE).is_some() {
         eprintln!("skipped: GEMINI_API_KEY is set");

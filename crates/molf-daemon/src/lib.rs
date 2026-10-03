@@ -29,6 +29,7 @@ mod settings;
 mod signal;
 mod state;
 mod tray;
+mod uploads;
 
 use std::sync::{
     Arc,

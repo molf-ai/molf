@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -5,9 +6,11 @@ struct TerminalScreen: View {
     let model: Model
     let ref: SessionRef
     @State private var keyboard = false
+    @State private var picked: [PhotosPickerItem] = []
     @Environment(\.colorScheme) private var system
 
     var body: some View {
+        let attaching = model.attaching > 0
         VStack(spacing: 0) {
             TerminalRepresentable(model: model, red: model.dictation?.ref == ref)
                 .padding(EdgeInsets(top: 12, leading: 8, bottom: 8, trailing: 8))
@@ -29,12 +32,37 @@ struct TerminalScreen: View {
                 TerminalTitle(row: model.row(ref))
             }
             ToolbarItem(placement: .topBarTrailing) {
+                PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .compatible) {
+                    if attaching {
+                        ProgressView()
+                    } else {
+                        Label(.attachPhotos, systemImage: "photo.badge.plus")
+                    }
+                }
+                .disabled(attaching)
+                .tint(.primary)
+                .accessibilityIdentifier("attach")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     SessionActions(model: model, ref: ref)
                 } label: {
                     Label(.sessionActions, systemImage: "ellipsis")
                 }
                 .tint(.primary)
+            }
+        }
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            Task {
+                var images: [UIImage] = []
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+                        images.append(image)
+                    }
+                }
+                model.attach(images)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in

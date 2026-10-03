@@ -323,7 +323,32 @@ impl Core {
             }
         }
     }
+
+    pub fn attach_image(&self, host: String, session: u64, data: Vec<u8>, format: String) -> bool {
+        let id = SessionId(session);
+        let reached = self.with_link_value(&host, |link| link.client().zip(link.incarnation(id))).flatten();
+        let Some((client, incarnation)) = reached else {
+            self.inner.listener.notice(host, "failed".into());
+            return false;
+        };
+        match client.call_blocking(Call::Upload { data, extension: format }, UPLOAD_WAIT) {
+            CallResult::Text { text } => {
+                client.input(id, incarnation, InputEvent::Paste { data: text.into_bytes() });
+                true
+            }
+            CallResult::Error(error) => {
+                self.inner.listener.notice(host, code_name(&error));
+                false
+            }
+            _ => {
+                self.inner.listener.notice(host, "failed".into());
+                false
+            }
+        }
+    }
 }
+
+const UPLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// A selection taken for copying (`Core::selection_take`): opaque to
 /// Kotlin, which only hands it back.

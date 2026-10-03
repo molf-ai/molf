@@ -261,6 +261,7 @@ fn allowed_remotely(call: &Call) -> bool {
             | Call::Scroll { .. }
             | Call::ReadSelection { .. }
             | Call::Transcribe { .. }
+            | Call::Upload { .. }
             // A known phone that forgot this computer pairs again (D130);
             // with no window open the daemon refuses it like any code.
             | Call::Pair { .. }
@@ -762,6 +763,18 @@ impl Connection {
                 match spawned {
                     Ok(_) => return None,
                     Err(error) => CallResult::Error(CallError::failed(format!("no thread for the request: {error}"))),
+                }
+            }
+            Call::Upload { data, extension } => {
+                if data.len() > crate::uploads::MAX_UPLOAD_BYTES {
+                    return Some(CallResult::Error(CallError::new(ErrorCode::TooLarge)));
+                }
+                match crate::uploads::store(&hub.dirs.uploads_dir(), &data, &extension, std::time::SystemTime::now()) {
+                    Ok(path) => {
+                        tracing::info!(bytes = data.len(), path = %path.display(), "uploaded");
+                        CallResult::Text { text: path.display().to_string() }
+                    }
+                    Err(error) => CallResult::Error(CallError::failed(format!("the upload was not kept: {error}"))),
                 }
             }
             Call::OpenPairing => match hub.remote().open_pairing(self.client) {

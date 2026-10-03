@@ -119,6 +119,10 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
         record("linkRangeAt \(host) \(session) \(row) \(col)")
         return link
     }
+    func attachImage(host: String, session: UInt64, data: Data, format: String) -> Bool {
+        record("attachImage \(host) \(session) \(format)")
+        return true
+    }
     func copySelection(host: String, session: UInt64, range: CellRange) -> String? {
         record("copySelection \(host) \(session) \(range.startRow):\(range.startCol)-\(range.endRow):\(range.endCol)")
         return copied

@@ -265,6 +265,11 @@ pub enum Call {
         #[serde(with = "serde_bytes")]
         audio: Vec<u8>,
     },
+    Upload {
+        #[serde(with = "serde_bytes")]
+        data: Vec<u8>,
+        extension: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

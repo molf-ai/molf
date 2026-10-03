@@ -3,6 +3,7 @@ import Foundation
 import Network
 import Observation
 import Synchronization
+import UIKit
 import SwiftUI
 import UIKit
 
@@ -149,6 +150,7 @@ final class Model {
     var sticky: UInt8 = 0
     var textLine = false
     var dictation: Dictation?
+    var attaching = 0
     var renaming: SessionRef?
     var stopping: SessionRef?
     var notice: Notice?
@@ -485,6 +487,20 @@ final class Model {
     func paste(_ text: String) {
         guard let ref = front, !text.isEmpty else { return }
         core.paste(host: ref.host, session: ref.session, text: text)
+    }
+
+    @discardableResult
+    func attach(_ images: [UIImage]) -> Task<Void, Never> {
+        guard let ref = front, !images.isEmpty else { return Task {} }
+        let core = core
+        attaching += 1
+        return Task.detached {
+            for image in images {
+                guard let data = attachable(image) else { continue }
+                guard core.attachImage(host: ref.host, session: ref.session, data: data, format: "jpg") else { break }
+            }
+            await MainActor.run { self.attaching -= 1 }
+        }
     }
 
     func scroll(rows: Float, col: UInt16, row: UInt16) -> ScrollPosition? {

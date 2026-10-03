@@ -150,6 +150,10 @@ impl Dirs {
         self.runtime.join("h")
     }
 
+    pub fn uploads_dir(&self) -> PathBuf {
+        self.runtime.join("uploads")
+    }
+
     /// Shell integration scripts.
     pub fn shell_dir(&self) -> PathBuf {
         self.runtime.join("shell")

@@ -480,7 +480,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         switch action {
         case #selector(copy(_:)): selection != nil
-        case #selector(paste(_:)): UIPasteboard.general.hasStrings
+        case #selector(paste(_:)): UIPasteboard.general.hasStrings || UIPasteboard.general.hasImages
         default: false
         }
     }
@@ -492,7 +492,11 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
     }
 
     override func paste(_ sender: Any?) {
-        model.paste(UIPasteboard.general.string ?? "")
+        if let images = UIPasteboard.general.images, !images.isEmpty {
+            model.attach(images)
+        } else {
+            model.paste(UIPasteboard.general.string ?? "")
+        }
         clearSelection()
     }
 }

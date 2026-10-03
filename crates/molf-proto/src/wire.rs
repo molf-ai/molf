@@ -208,10 +208,20 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
             };
             return match message {
                 tungstenite::Message::Text(text) => self.encoding.decode(text.as_bytes()).map(Recv::Message),
-                tungstenite::Message::Binary(bytes) => match &mut self.deflate {
-                    Some(deflate) => self.encoding.decode(&deflate.unpack(&bytes)?).map(Recv::Message),
-                    None => self.encoding.decode(&bytes).map(Recv::Message),
-                },
+                tungstenite::Message::Binary(bytes) => {
+                    let unpacked: std::borrow::Cow<[u8]> = match &mut self.deflate {
+                        Some(deflate) => deflate.unpack(&bytes)?.into(),
+                        None => bytes.as_ref().into(),
+                    };
+                    self.encoding.decode(&unpacked).map(Recv::Message).map_err(|error| match error {
+                        ProtocolError::Decode(message) => ProtocolError::Decode(format!(
+                            "{message} ({} bytes on the wire, {} unpacked)",
+                            bytes.len(),
+                            unpacked.len()
+                        )),
+                        other => other,
+                    })
+                }
                 tungstenite::Message::Close(_) => Err(ProtocolError::Closed),
                 _ => continue,
             };

@@ -65,5 +65,11 @@ fn a_phone_pairs_and_connects_by_the_node_alone() {
     assert!(until(|| core.hosts()[0].state == HostState::Connected), "{:?}", core.hosts());
     let session = core.spawn(host.clone(), 40, 10).expect("spawned over iroh");
     assert!(until(|| core.sessions(host.clone()).iter().any(|s| s.id == session)));
+    core.attach(host.clone(), session, 40, 10);
+    assert!(until(|| core.screen(host.clone(), session).is_some()), "no screen");
+    let picture: Vec<u8> = (0..1_500_000u32).map(|i| (i.wrapping_mul(2654435761) >> 11) as u8).collect();
+    assert!(core.attach_image(host.clone(), session, picture.clone(), "jpg".into()), "the picture did not go over iroh");
+    let kept = std::fs::read_dir(dirs.uploads_dir()).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(std::fs::read(&kept).unwrap(), picture);
     drop(daemon);
 }

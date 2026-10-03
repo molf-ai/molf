@@ -1117,3 +1117,23 @@ fn a_held_handle_at_the_edge_keeps_the_selection_while_the_picture_scrolls() {
     let selection = core.selection(host.clone(), id).expect("still selected");
     assert!(selection.start_row < row - 50, "{selection:?}");
 }
+
+#[test]
+fn a_picture_from_the_phone_lands_in_the_prompt_as_its_path() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 60, 20);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some()), "no screen");
+    let picture: Vec<u8> = (0..1_500_000u32).map(|i| (i.wrapping_mul(2654435761) >> 11) as u8).collect();
+    assert!(core.attach_image(host.clone(), session.id.0, picture.clone(), "jpg".into()), "{:?}", noted.notices.lock().unwrap());
+    let kept = std::fs::read_dir(daemon.dirs.uploads_dir()).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(std::fs::read(&kept).unwrap(), picture);
+    let name = kept.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(until(|| screen_text(&core, &host, session.id.0).contains(&name[..8])), "{}", screen_text(&core, &host, session.id.0));
+}

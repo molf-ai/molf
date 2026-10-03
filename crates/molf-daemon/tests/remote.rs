@@ -658,7 +658,7 @@ fn a_picture_from_the_phone_is_kept_beside_the_daemon_and_named_back() {
     let desk = connect(&daemon);
     let (live, result) = pair(&open_pairing(&desk), &phone(), "Pixel");
     assert!(matches!(result, CallResult::Ok));
-    let picture = b"\xff\xd8\xff\xe0 a jpeg".to_vec();
+    let picture: Vec<u8> = (0..3u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
     let CallResult::Text { text } = live.call(Call::Upload { data: picture.clone(), extension: "JPG".into() }) else {
         panic!("no path came back")
     };

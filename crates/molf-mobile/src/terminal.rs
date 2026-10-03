@@ -337,6 +337,7 @@ impl Core {
                 true
             }
             CallResult::Error(error) => {
+                tracing::warn!("upload refused: {error}");
                 self.inner.listener.notice(host, code_name(&error));
                 false
             }

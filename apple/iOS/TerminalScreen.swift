@@ -7,6 +7,11 @@ struct TerminalScreen: View {
     let ref: SessionRef
     @State private var keyboard = false
     @State private var picked: [PhotosPickerItem] = []
+    @Environment(\.colorScheme) private var system
+
+    private var terminalScheme: ColorScheme {
+        model.terminalBackground.map(scheme(on:)) ?? system
+    }
 
     var body: some View {
         let attaching = model.attaching > 0
@@ -23,11 +28,12 @@ struct TerminalScreen: View {
                 .padding(.bottom, keyboard ? 8 : -8)
         }
         .background(Color(uiColor: model.terminalBackground.map { UIColor(rgb: $0) } ?? Palette.terminal).ignoresSafeArea())
-        .preferredColorScheme(model.terminalBackground.map(scheme(on:)))
+        .environment(\.colorScheme, terminalScheme)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 TerminalTitle(row: model.row(ref))
+                    .environment(\.colorScheme, terminalScheme)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .compatible) {
@@ -40,6 +46,7 @@ struct TerminalScreen: View {
                 .disabled(attaching)
                 .tint(.primary)
                 .accessibilityIdentifier("attach")
+                .environment(\.colorScheme, terminalScheme)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -48,6 +55,7 @@ struct TerminalScreen: View {
                     Label(.sessionActions, systemImage: "ellipsis")
                 }
                 .tint(.primary)
+                .environment(\.colorScheme, terminalScheme)
             }
         }
         .onChange(of: picked) { _, items in

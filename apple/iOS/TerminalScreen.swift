@@ -7,7 +7,6 @@ struct TerminalScreen: View {
     let ref: SessionRef
     @State private var keyboard = false
     @State private var picked: [PhotosPickerItem] = []
-    @Environment(\.colorScheme) private var system
 
     var body: some View {
         let attaching = model.attaching > 0
@@ -24,8 +23,7 @@ struct TerminalScreen: View {
                 .padding(.bottom, keyboard ? 8 : -8)
         }
         .background(Color(uiColor: model.terminalBackground.map { UIColor(rgb: $0) } ?? Palette.terminal).ignoresSafeArea())
-        .environment(\.colorScheme, model.terminalBackground.map(scheme(on:)) ?? system)
-        .toolbarColorScheme(model.terminalBackground.map(scheme(on:)), for: .navigationBar)
+        .preferredColorScheme(model.terminalBackground.map(scheme(on:)))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {

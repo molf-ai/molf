@@ -191,7 +191,7 @@ impl InputQueue {
 /// the pty alive with it, the same as it keeps the reader.
 pub(crate) fn write_queued(queue: &InputQueue, mut master: File) {
     while let Some(item) = queue.next() {
-        let result = master.write_all(&item);
+        let result = write_whole(&mut master, &item);
         queue.written(item.len());
         if result.is_err() {
             // EIO: nothing is on the other side any more.
@@ -199,4 +199,29 @@ pub(crate) fn write_queued(queue: &InputQueue, mut master: File) {
             break;
         }
     }
+}
+
+/// The holder keeps the master non-blocking for its own reads, and the flag
+/// belongs to the open file both share: a full pty answers `WouldBlock`
+/// here, which means "wait", never "gone".
+fn write_whole(master: &mut File, mut bytes: &[u8]) -> std::io::Result<()> {
+    use std::{io::ErrorKind, os::fd::AsRawFd};
+    while !bytes.is_empty() {
+        match master.write(bytes) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(written) => bytes = &bytes[written..],
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                let mut wanted = libc::pollfd { fd: master.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+                if unsafe { libc::poll(&mut wanted, 1, -1) } < 0 {
+                    let error = std::io::Error::last_os_error();
+                    if error.kind() != ErrorKind::Interrupted {
+                        return Err(error);
+                    }
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }

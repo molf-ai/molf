@@ -108,3 +108,22 @@ fn a_binary_that_keeps_dying_hands_over_to_the_last_one_that_held() {
     assert!(problems.iter().flatten().any(|p| matches!(p, DaemonProblem::RolledBack { .. })), "{problems:?}");
     peer.ok(Call::Shutdown);
 }
+
+#[test]
+fn a_paste_bigger_than_the_ptys_buffer_arrives_whole_and_input_goes_on() {
+    let daemon = start();
+    let desk = connect(&daemon);
+    let script = "stty raw -echo; echo ready; sleep 1; head -c 60000 | wc -c | tr -d ' '; stty sane; read x; echo \"after-$x\"; sleep 30";
+    let session = desk.spawn_program(daemon.dirs.state.parent().unwrap(), Some("/bin/sh"), &["-c", script]);
+    let mut screen = desk.attach(session.id);
+    assert!(desk.wait_for_text(session.id, &mut screen, "ready"), "{}", text_of(&screen));
+    let paste: String = (0..).map(|n| format!("line {n:05} of a long prompt\n")).take(60000 / 28 + 1).collect();
+    desk.client.input(
+        session.id,
+        session.incarnation,
+        InputEvent::Paste { data: paste.as_bytes()[..60000].to_vec() },
+    );
+    assert!(desk.wait_for_text(session.id, &mut screen, "60000"), "{}", text_of(&screen));
+    desk.type_line(&session, "ok");
+    assert!(desk.wait_for_text(session.id, &mut screen, "after-ok"), "{}", text_of(&screen));
+}

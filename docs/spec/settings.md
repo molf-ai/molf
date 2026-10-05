@@ -67,7 +67,7 @@
   "tray": true,
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true,
                 "option_as_alt": false },   // macOS only: true, "left", "right" — Option как Alt (D133)
-  "agents": { "track": true, "names_from_prompt": true, "names_from_agent": true },
+  "agents": { "track": true, "names_from_prompt": true, "names_from_agent": true, "chat": true },
   "voice": { "enabled": false, "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
              "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } },
   "remote": { "enabled": false, "listen": ["tailscale0:7337"] },
@@ -233,7 +233,7 @@ Microphone. **Daemon** — общее для всех окон и телефон
 `agents.names_from_prompt`), найденные на `PATH` демона (`Agents { rescan }`:
 путь мимо шимов любого molf, версия, что стало с адаптером; Refresh ищет
 заново); страница агента — путь и состояние, у Claude Code —
-`names_from_agent`. Dictation — выключатель, модель (выбор только из
+`names_from_agent` и вид чата (`agents.chat`, D161). Dictation — выключатель, модель (выбор только из
 построенного: пока одна модель Google), её параметры — ключ API скрытым
 полем с Show, Smart/Verbatim, языки фишками — общий словарь фишками и
 пробная запись: микрофон окна, `Transcribe`, текст и время ответа на

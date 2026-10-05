@@ -101,7 +101,7 @@ jiffy.
 | `daemon/state.json` — метаданные сессий | `$XDG_STATE_HOME/molf/` | `~/Library/Application Support/molf/state/` |
 | `windows.json` — раскладка | там же | там же |
 | журнал демона | `$XDG_STATE_HOME/molf/daemon.log` | `~/Library/Logs/molf/daemon.log` |
-| сокет и замок демона, сокет хуков, шимы, скрипты интеграции оболочки | `$XDG_RUNTIME_DIR/molf/` (`/tmp/molf-<uid>/` без переменной) | `$TMPDIR/molf-<uid>/` |
+| сокет и замок демона, сокет хуков, сокет плагина Claude Code (`chat.sock`, D161) и сам плагин, шимы, скрипты интеграции оболочки | `$XDG_RUNTIME_DIR/molf/` (`/tmp/molf-<uid>/` без переменной) | `$TMPDIR/molf-<uid>/` |
 
 Сокеты — только в runtime-каталоге: путь unix-сокета ограничен ~108 байтами.
 Флаги `--config-dir`, `--state-dir`, `--runtime-dir` у всех ролей `molf` — для

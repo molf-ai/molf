@@ -189,6 +189,7 @@ TR3). Демон в ответ называет свой запуск (`run`): �
 | `ConnectionStats` | очередь исходящих этого соединения — ради теста медленного клиента; в архиве не было, принят (D125) |
 | `OpenPairing` / `Pair { secret, name }` / `ListDevices` / `RevokeDevice { fingerprint }` | спаривание телефона и список устройств — **новые**, [mobile.md](mobile.md) MB4 |
 | `SubscribeDaemonSettings` / `EditDaemonSettings { edits }` | значения `daemon.json` сейчас и каждое изменение после — окну настроек; правки, которые пишет демон, единственный писатель своего файла (удаление ключа — умолчание) — **новые**, [settings.md](settings.md) C14, D155 |
+| `ChatAttach` / `ChatDetach` / `ChatSend { text }` / `ChatAnswer { ask, allow }` / `ChatCommand { command }` | сессия Claude Code как чат: подписка на разговор, сообщение, ответ на запрос разрешения, `/model`, `/effort`, прерывание хода — **новые**, [sessions.md](sessions.md) S12–S16, D161; телефону не открыты |
 | `Agents { rescan }` / `RemoteStatus` | найденные агенты (путь на `PATH` демона мимо шимов, версия, что с адаптером) и что слушает сеть (записи `remote.listen` и их адреса, число телефонов, интерфейсы компьютера) — **новые**, для окна настроек |
 
 **PR5. Ввод** (архив PR12). События клавиш, IME-текст, вставка, мышь, фокус;
@@ -201,6 +202,8 @@ TR3). Демон в ответ называет свой запуск (`run`): �
 `ShuttingDown`, `Problems` — что не так с файлом состояния (отложен как
 улика, не читается, не пишется) и с сетью (`remote_listen`,
 `remote_identity`), всем набором сразу, кодами и данными (D91);
+`Chat { session, reset, first, items, live }` — разговор подписавшемуся на
+чат: записи с номера `first`, живая часть целиком (S13);
 `DevicePaired`, `PairingClosed { reason }`, `MobileSettings { extra_keys }`
 — [mobile.md](mobile.md); `Voice { enabled }` подписчику вслед за `Problems` и
 при смене `voice.enabled` — [voice.md](voice.md) V8; `DaemonSettings` —

@@ -129,6 +129,7 @@ Xvfb; на niri — ждёт владельца.
 | `workspace::MoveTabToPane { dir }` | `ctrl-shift-alt-<стрелка>` | `cmd-alt-shift-<стрелка>` |
 | `workspace::MoveTabToWindow { window }` | палитра | палитра |
 | `workspace::ToggleSidebar` / `FocusSidebar` | — / `ctrl-shift-b` | — / `cmd-b` |
+| `workspace::ToggleChat` — вкладка агента чатом и обратно ([sessions.md](sessions.md) S12) | `ctrl-shift-j` | `cmd-shift-j` |
 | `workspace::CancelDrag` | `escape` во время жеста | то же |
 | `workspace::Quit` / `QuitAndStopSessions` | `ctrl-shift-q` / палитра | `cmd-q` / палитра |
 

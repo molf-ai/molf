@@ -54,6 +54,20 @@ pub(crate) fn settings_file(runtime_dir: &Path) -> PathBuf {
     runtime_dir.join("claude-hooks.json")
 }
 
+/// molf's plugin (D161): what lets the chat view exist. Written beside the
+/// hooks and loaded with `--plugin-dir` for the run alone, like them. It
+/// reports only where the session's environment names the daemon's chat
+/// socket, so loading it is harmless where that is off.
+pub(crate) fn plugin_dir(runtime_dir: &Path) -> PathBuf {
+    runtime_dir.join("claude-plugin")
+}
+
+const PLUGIN: [(&str, &str); 3] = [
+    (".claude-plugin/plugin.json", include_str!("claude_plugin/plugin.json")),
+    ("hooks/hooks.json", include_str!("claude_plugin/hooks.json")),
+    ("hooks/register.ts", include_str!("claude_plugin/register.ts")),
+];
+
 /// Seconds Claude Code waits for a hook before giving up on it. `molf-hook`
 /// limits itself to about one; this is the net under it.
 const TIMEOUT: u64 = 5;
@@ -85,8 +99,16 @@ pub(crate) fn prepare(runtime_dir: &Path, hook: &Path) -> std::io::Result<Inject
     let file = settings_file(runtime_dir);
     let text = serde_json::to_string_pretty(&settings(utf8(hook)?)).map_err(std::io::Error::other)?;
     write_if_changed(&file, text.as_bytes(), 0o644)?;
+    let plugin = plugin_dir(runtime_dir);
+    for (path, content) in PLUGIN {
+        let path = plugin.join(path);
+        std::fs::create_dir_all(path.parent().expect("a plugin file is in a folder"))?;
+        write_if_changed(&path, content.as_bytes(), 0o644)?;
+    }
     Ok(Injection {
-        words: vec!["--settings".into(), utf8(&file)?.to_string()],
+        // `--plugin-dir` may be given many times; the person's own stand
+        // beside ours.
+        words: vec!["--settings".into(), utf8(&file)?.to_string(), "--plugin-dir".into(), utf8(&plugin)?.to_string()],
         // A second `--settings` would fight with the user's over which one
         // Claude Code honours. Theirs is a decision, ours is a convenience.
         stand_aside: &["--settings"],

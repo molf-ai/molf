@@ -28,6 +28,7 @@ pub struct Launcher {
     shell_dir: PathBuf,
     shim_dir: PathBuf,
     hooks_socket: PathBuf,
+    chat_socket: PathBuf,
     installed: bool,
 }
 
@@ -38,7 +39,13 @@ impl Launcher {
         let shell_dir = dirs.shell_dir();
         let installed =
             write_scripts(&shell_dir).map_err(|e| tracing::warn!("shell integration not installed: {e}")).is_ok();
-        Self { shell_dir, shim_dir: dirs.shim_dir(), hooks_socket: dirs.hooks_socket(), installed }
+        Self {
+            shell_dir,
+            shim_dir: dirs.shim_dir(),
+            hooks_socket: dirs.hooks_socket(),
+            chat_socket: dirs.chat_socket(),
+            installed,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -78,6 +85,11 @@ impl Launcher {
         let path = std::env::var("PATH").unwrap_or_default();
         let path = if config.track_agents { format!("{}:{path}", self.shim_dir.display()) } else { path };
         env.push(("PATH".to_string(), path));
+        // What Claude Code's plugin looks for; without it the plugin stays
+        // silent and the tab has no chat view (`agents.chat`, D161).
+        if config.track_agents && config.chat {
+            env.push(("MOLF_CHAT_SOCKET".to_string(), self.chat_socket.to_string_lossy().into_owned()));
+        }
 
         if is_shell && config.shell_integration && self.installed {
             self.integrate(&mut launch, &mut env);

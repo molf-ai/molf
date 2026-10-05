@@ -1,0 +1,6 @@
+{
+  "name": "molf",
+  "version": "0.1.0",
+  "description": "Shows this Claude Code session as a chat in molf, next to its terminal.",
+  "author": { "name": "molf" }
+}

@@ -57,6 +57,10 @@ pub struct AgentInfo {
     pub what: Option<String>,
     /// Whether the person has looked since the state last changed (P36).
     pub seen: bool,
+    /// The run reports through molf's plugin, so it can be shown as a chat
+    /// (D161).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

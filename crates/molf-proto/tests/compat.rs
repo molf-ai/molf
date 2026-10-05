@@ -21,6 +21,7 @@ fn session() -> SessionInfo {
             state: AgentState::Waiting,
             what: Some("permission".into()),
             seen: false,
+            chat: true,
         }),
         history_lost: false,
         pinned: false,

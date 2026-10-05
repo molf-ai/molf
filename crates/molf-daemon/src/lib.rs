@@ -7,6 +7,8 @@
 
 mod adapters;
 mod agent;
+mod chat;
+mod chat_link;
 mod clock;
 mod compress;
 mod config;
@@ -155,6 +157,9 @@ struct Daemon {
     hub: Arc<Hub>,
     _config: DaemonConfigFile,
     hooks: Option<molf_agents::ListenerHandle>,
+    /// Claude Code's plugin's way in (D161). Without it there is no chat
+    /// view, and nothing else is the worse for it.
+    chat: Option<chat_link::ChatListener>,
 }
 
 impl Daemon {
@@ -172,6 +177,7 @@ impl Daemon {
             Hub::new(dirs, config.config(), launcher, tray::Tray::new(tray), leave, addresses, config.file(), agents);
         config.attach(&hub);
         let hooks = adapters::listen(&hub);
+        let chat = chat_link::listen(&hub).map_err(|error| tracing::warn!("chat view unavailable: {error}")).ok();
         hub.remote().start();
 
         let pumping = hub.clone();
@@ -184,7 +190,7 @@ impl Daemon {
         // A daemon started by a command that then never connects must not stay
         // for ever; one started by a window is kept alive by its connection.
         hub.consider_idle_exit();
-        (Self { hub, _config: config, hooks }, leaving)
+        (Self { hub, _config: config, hooks, chat }, leaving)
     }
 
     /// The socket first, so that nobody new arrives; then the hooks, whose
@@ -196,6 +202,7 @@ impl Daemon {
         if let Some(hooks) = self.hooks {
             hooks.shutdown();
         }
+        drop(self.chat);
         self.hub.flush();
         self.hub.drain_outboxes();
         tracing::info!("leaving");

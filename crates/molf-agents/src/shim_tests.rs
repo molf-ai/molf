@@ -109,11 +109,23 @@ fn the_real_cli_is_found_behind_the_shim_and_gets_the_hooks() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
 
     let settings = world.runtime.join("claude-hooks.json");
+    let plugin = world.runtime.join("claude-plugin");
     let report = world.reported("claude");
     assert_eq!(
         report[2..],
-        ["[--settings]".to_string(), format!("[{}]", settings.display()), "[-p]".into(), "[hello]".into()]
+        [
+            "[--settings]".to_string(),
+            format!("[{}]", settings.display()),
+            "[--plugin-dir]".into(),
+            format!("[{}]", plugin.display()),
+            "[-p]".into(),
+            "[hello]".into()
+        ]
     );
+    // The plugin the flag names is there, whole (D161).
+    for file in [".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.ts"] {
+        assert!(plugin.join(file).is_file(), "{file}");
+    }
 }
 
 #[test]
@@ -476,7 +488,12 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
     stand_in(&world.real, "codex", "codex-cli 0.155.0");
     world.install();
-    let files = [world.shims.join("claude"), world.shims.join("codex"), world.runtime.join("claude-hooks.json")];
+    let files = [
+        world.shims.join("claude"),
+        world.shims.join("codex"),
+        world.runtime.join("claude-hooks.json"),
+        world.runtime.join("claude-plugin/hooks/register.ts"),
+    ];
     let identity = |path: &PathBuf| {
         let meta = fs::symlink_metadata(path).unwrap();
         (meta.ino(), meta.mtime(), meta.mtime_nsec())
@@ -495,7 +512,7 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     // it — stays as it was.
     install_and_wait(&world.shims, &world.runtime, Path::new("/nix/store/new/bin/molf-hook"), &world.real);
     assert_eq!(fs::read_link(&link).unwrap(), Path::new("/nix/store/new/bin/molf-hook"));
-    assert_eq!(files.iter().map(identity).collect::<Vec<_>>(), before[..3]);
+    assert_eq!(files.iter().map(identity).collect::<Vec<_>>(), before[..4]);
 
     uninstall(&world.shims, &world.runtime).unwrap();
     assert_eq!(fs::read_dir(&world.shims).unwrap().count(), 0);

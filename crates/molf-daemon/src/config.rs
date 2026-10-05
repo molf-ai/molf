@@ -17,6 +17,9 @@ pub struct Config {
     pub track_agents: bool,
     pub names_from_prompt: bool,
     pub names_from_agent: bool,
+    /// Claude Code's plugin is told where the daemon's chat socket is (D161).
+    /// New sessions only.
+    pub chat: bool,
     /// How long a daemon with nothing to keep alive lingers (DM3).
     pub idle_exit: Duration,
     /// Whether the tray's process runs (TR2).

@@ -16,6 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    chat::{ChatCommand, ChatItem, ChatLive},
     error::CallError,
     input::Input,
     path::WirePath,
@@ -164,6 +165,34 @@ pub enum Call {
     /// only the window knows what is under focus.
     MarkSeen {
         session: SessionId,
+    },
+    // ---- the chat view (D161)
+    /// Shows the session's agent as a chat: the reply is `Done`, and
+    /// `Update::Chat` follows with the conversation so far, then with each
+    /// change, until `ChatDetach`. While some client shows it, a permission
+    /// request waits for `ChatAnswer`; while none does, the agent asks in its
+    /// terminal.
+    ChatAttach {
+        session: SessionId,
+    },
+    ChatDetach {
+        session: SessionId,
+    },
+    /// A message, as if typed into the agent and sent. The agent takes it
+    /// when it is free.
+    ChatSend {
+        session: SessionId,
+        text: String,
+    },
+    /// The answer to the permission request `ask` (`ChatAsk::id`).
+    ChatAnswer {
+        session: SessionId,
+        ask: String,
+        allow: bool,
+    },
+    ChatCommand {
+        session: SessionId,
+        command: ChatCommand,
     },
     SetColors {
         session: SessionId,
@@ -419,6 +448,17 @@ pub struct SearchMatch {
 pub enum Update {
     Screen {
         delta: ScreenDelta,
+    },
+    /// The chat of a session this client attached to (D161): the items from
+    /// number `first` on, and the live part whole. `reset` starts over — the
+    /// first answer to `ChatAttach`, or a new run of the agent.
+    Chat {
+        session: SessionId,
+        #[serde(default, skip_serializing_if = "is_false")]
+        reset: bool,
+        first: u64,
+        items: Vec<ChatItem>,
+        live: ChatLive,
     },
     /// Title and bell: what the engine noticed (T19). The mouse mode rides
     /// in the screen delta instead (D107), so a client that attaches later

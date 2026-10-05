@@ -195,7 +195,10 @@ mod tests {
     }
 
     fn with_agent(id: u64, state: AgentState, seen: bool) -> SessionInfo {
-        SessionInfo { agent: Some(AgentInfo { name: "claude".into(), state, what: None, seen }), ..info(id) }
+        SessionInfo {
+            agent: Some(AgentInfo { name: "claude".into(), state, what: None, seen, chat: false }),
+            ..info(id)
+        }
     }
 
     fn list(sessions: Vec<SessionInfo>) -> SessionList {

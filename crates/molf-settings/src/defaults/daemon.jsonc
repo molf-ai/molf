@@ -32,7 +32,12 @@
     "names_from_prompt": true,
     // The name the agent gives the conversation replaces the prompt's words
     // once there is one, and follows it when it changes. Claude Code only.
-    "names_from_agent": true
+    "names_from_agent": true,
+    // Claude Code also gets molf's plugin, which lets a tab show the
+    // conversation as a chat: answers as they are written, permission
+    // requests as buttons, a message field. The terminal stays as it was.
+    // false: no chat view. New sessions only.
+    "chat": true
   },
   "voice": {
     // Off until you say so: without true, the window's dictation key

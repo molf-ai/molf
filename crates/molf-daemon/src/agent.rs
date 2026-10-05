@@ -46,6 +46,11 @@ impl AgentTrack {
         self.agent.as_ref()
     }
 
+    /// The launch whose hooks are listened to (`MOLF_AGENT_RUN`).
+    pub fn run(&self) -> Option<&str> {
+        self.run.as_deref()
+    }
+
     /// A new process in the session: whatever agent ran in the old one is
     /// not in the new one (D62).
     pub fn reset(&mut self) {
@@ -218,6 +223,21 @@ impl AgentTrack {
         }
     }
 
+    /// The agent waits for an answer in the chat (D161). Its permission
+    /// request is answered there, before Claude Code would raise the hook
+    /// that says "waiting", so the chat says it instead.
+    pub fn asked(&mut self, what: &str) -> bool {
+        match self.agent.as_mut() {
+            Some(agent) if self.run.is_some() => {
+                agent.state = AgentState::Waiting;
+                agent.what = Some(what.to_string());
+                agent.seen = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The person looked (P36).
     pub fn mark_seen(&mut self) -> bool {
         match self.agent.as_mut() {
@@ -231,7 +251,7 @@ impl AgentTrack {
 }
 
 fn present(agent: Agent) -> AgentInfo {
-    AgentInfo { name: agent.name().to_string(), state: AgentState::Present, what: None, seen: true }
+    AgentInfo { name: agent.name().to_string(), state: AgentState::Present, what: None, seen: true, chat: false }
 }
 
 #[cfg(test)]

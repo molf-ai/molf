@@ -281,6 +281,12 @@ pub fn uninstall(shim_dir: &Path, runtime_dir: &Path) -> io::Result<()> {
 
 fn remove(agent: Agent, shim_path: &Path, runtime_dir: &Path) -> io::Result<()> {
     files::remove_if_present(shim_path)?;
+    if agent == Agent::Claude {
+        match std::fs::remove_dir_all(claude::plugin_dir(runtime_dir)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
     agent.file(runtime_dir).map_or(Ok(()), |file| files::remove_if_present(&file))
 }
 

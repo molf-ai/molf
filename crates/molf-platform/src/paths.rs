@@ -137,6 +137,11 @@ impl Dirs {
         self.runtime.join("hooks.sock")
     }
 
+    /// Where Claude Code's plugin talks to the daemon (D161).
+    pub fn chat_socket(&self) -> PathBuf {
+        self.runtime.join("chat.sock")
+    }
+
     /// The agent shim, put first on a session's `PATH`.
     pub fn shim_dir(&self) -> PathBuf {
         self.runtime.join("bin")

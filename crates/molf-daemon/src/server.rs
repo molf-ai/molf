@@ -644,6 +644,13 @@ impl Connection {
                 ok(hub.kill(session, incarnation))
             }
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
+            Call::ChatAttach { session } => ok(hub.chat_attach(client, session)),
+            Call::ChatDetach { session } => ok(hub.chat_detach(client, session)),
+            Call::ChatSend { session, text } => ok(hub.chat_order(session, crate::chat::Order::Prompt(text))),
+            Call::ChatAnswer { session, ask, allow } => ok(hub.chat_answer(session, &ask, allow)),
+            Call::ChatCommand { session, command } => {
+                ok(crate::chat::order_for(command).and_then(|order| hub.chat_order(session, order)))
+            }
             Call::SetColors { session, fg, bg, palette } => {
                 ok(hub.find(session).map(|entry| hub.set_colors(&entry, fg, bg, palette)))
             }

@@ -112,7 +112,7 @@
         # Only what cargo reads: the manifests, the Rust sources, and the
         # files the crates embed with `include_str!`, `include_bytes!` and
         # rust-embed (fonts, catalogues, themes, keymaps, shell rc files, the
-        # default settings). Tests, docs and research stay out, so editing
+        # default settings, Claude Code's plugin). Tests, docs and research stay out, so editing
         # them does not rebuild the package. A new embedded file that is not
         # listed here fails the build with "couldn't read", which is the
         # reminder to add it.
@@ -125,6 +125,7 @@
             ./crates/molf/assets
             ./crates/molf/i18n
             ./crates/molf/themes
+            ./crates/molf-agents/src/claude_plugin
             ./crates/molf-daemon/shell
             ./crates/molf-keymap/keymaps
             ./crates/molf-settings/src/defaults

@@ -262,6 +262,7 @@ fn allowed_remotely(call: &Call) -> bool {
             | Call::ReadSelection { .. }
             | Call::Transcribe { .. }
             | Call::Upload { .. }
+            | Call::Report { .. }
             // A known phone that forgot this computer pairs again (D130);
             // with no window open the daemon refuses it like any code.
             | Call::Pair { .. }
@@ -765,8 +766,17 @@ impl Connection {
                     Err(error) => CallResult::Error(CallError::failed(format!("no thread for the request: {error}"))),
                 }
             }
+            Call::Report { lines } => {
+                let reporter = match self.remote {
+                    Some(Peer::Device(fingerprint)) => fingerprint.short(),
+                    _ => "local".into(),
+                };
+                let log = hub.dirs.daemon_log().with_file_name(format!("phone-{reporter}.log"));
+                ok(crate::reports::append(&log, &lines).map_err(|e| CallError::failed(e.to_string())))
+            }
             Call::Upload { data, extension } => {
                 if data.len() > crate::uploads::MAX_UPLOAD_BYTES {
+                    tracing::warn!(bytes = data.len(), "upload refused: too large");
                     return Some(CallResult::Error(CallError::new(ErrorCode::TooLarge)));
                 }
                 match crate::uploads::store(&hub.dirs.uploads_dir(), &data, &extension, std::time::SystemTime::now()) {
@@ -774,7 +784,10 @@ impl Connection {
                         tracing::info!(bytes = data.len(), path = %path.display(), "uploaded");
                         CallResult::Text { text: path.display().to_string() }
                     }
-                    Err(error) => CallResult::Error(CallError::failed(format!("the upload was not kept: {error}"))),
+                    Err(error) => {
+                        tracing::warn!(bytes = data.len(), "upload not kept: {error}");
+                        CallResult::Error(CallError::failed(format!("the upload was not kept: {error}")))
+                    }
                 }
             }
             Call::OpenPairing => match hub.remote().open_pairing(self.client) {

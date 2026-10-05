@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Network
 import Observation
+import PhotosUI
 import Synchronization
 import UIKit
 import SwiftUI
@@ -489,14 +490,49 @@ final class Model {
         core.paste(host: ref.host, session: ref.session, text: text)
     }
 
+    func trace(_ message: String, level: String = "info") {
+        core.log(level: level, message: message)
+    }
+
+    func attach(_ items: [PhotosPickerItem]) async {
+        trace("attach: \(items.count) picked")
+        var images: [UIImage] = []
+        for (index, item) in items.enumerated() {
+            let started = ContinuousClock.now
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else {
+                    trace("attach: item \(index) gave no data, types \(item.supportedContentTypes.map(\.identifier))", level: "warn")
+                    continue
+                }
+                guard let image = UIImage(data: data) else {
+                    trace("attach: item \(index) is not an image, \(data.count) bytes", level: "warn")
+                    continue
+                }
+                trace("attach: item \(index) loaded \(data.count) bytes, \(pixels(image)) in \(started.duration(to: .now).milliseconds) ms")
+                images.append(image)
+            } catch {
+                trace("attach: item \(index) did not load: \(error)", level: "warn")
+            }
+        }
+        attach(images)
+    }
+
     @discardableResult
     func attach(_ images: [UIImage]) -> Task<Void, Never> {
-        guard let ref = front, !images.isEmpty else { return Task {} }
+        guard let ref = front, !images.isEmpty else {
+            trace("attach: nothing to send, front \(front == nil ? "none" : "set"), \(images.count) images", level: "warn")
+            return Task {}
+        }
         let core = core
         attaching += 1
         return Task.detached {
-            for image in images {
-                guard let data = attachable(image) else { continue }
+            for (index, image) in images.enumerated() {
+                let started = ContinuousClock.now
+                guard let data = attachable(image) else {
+                    core.log(level: "warn", message: "attach: image \(index) did not shrink, \(pixels(image))")
+                    continue
+                }
+                core.log(level: "info", message: "attach: image \(index) \(pixels(image)) shrunk to \(data.count) bytes in \(started.duration(to: .now).milliseconds) ms")
                 guard core.attachImage(host: ref.host, session: ref.session, data: data, format: "jpg") else { break }
             }
             await MainActor.run { self.attaching -= 1 }

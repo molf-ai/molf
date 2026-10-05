@@ -55,15 +55,7 @@ struct TerminalScreen: View {
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
-            Task {
-                var images: [UIImage] = []
-                for item in items {
-                    if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                        images.append(image)
-                    }
-                }
-                model.attach(images)
-            }
+            Task { await model.attach(items) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboard = true

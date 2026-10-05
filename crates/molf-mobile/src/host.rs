@@ -289,6 +289,7 @@ impl HostLink {
             inbox,
             to_self: to_worker.clone(),
             device_name,
+            reported: std::cell::Cell::new(0),
         };
         let thread = std::thread::Builder::new()
             .name(format!("host {}", &id[..id.len().min(8)]))
@@ -634,9 +635,21 @@ struct Worker {
     inbox: Receiver<Msg>,
     to_self: Sender<Msg>,
     device_name: String,
+    reported: std::cell::Cell<u64>,
 }
 
 impl Worker {
+    fn report(&self, client: &Client) {
+        if !matches!(self.reach, Reach::Remote { .. }) {
+            return;
+        }
+        let (lines, end) = crate::journal::JOURNAL.since(self.reported.get());
+        if !lines.is_empty() {
+            client.send(Call::Report { lines });
+        }
+        self.reported.set(end);
+    }
+
     fn stopping(&self) -> bool {
         self.stop.load(Ordering::Acquire)
     }
@@ -802,6 +815,7 @@ impl Worker {
                 self.model.lock().unwrap().client = None;
                 return false;
             }
+            self.report(&client);
             match self.inbox.recv_timeout(Duration::from_millis(250)) {
                 // A connection that is over says nothing about this one.
                 Ok(Msg::Event(from, _)) | Ok(Msg::Attached(from, _, _)) | Ok(Msg::Found(from, _, _))

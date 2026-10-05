@@ -493,6 +493,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
 
     override func paste(_ sender: Any?) {
         if let images = UIPasteboard.general.images, !images.isEmpty {
+            model.trace("attach: \(images.count) pasted")
             model.attach(images)
         } else {
             model.paste(UIPasteboard.general.string ?? "")

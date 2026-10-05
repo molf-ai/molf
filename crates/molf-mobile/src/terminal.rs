@@ -326,22 +326,30 @@ impl Core {
 
     pub fn attach_image(&self, host: String, session: u64, data: Vec<u8>, format: String) -> bool {
         let id = SessionId(session);
+        let bytes = data.len();
         let reached = self.with_link_value(&host, |link| link.client().zip(link.incarnation(id))).flatten();
         let Some((client, incarnation)) = reached else {
+            tracing::warn!(session, bytes, "upload: no connection to the session's computer");
             self.inner.listener.notice(host, "failed".into());
             return false;
         };
-        match client.call_blocking(Call::Upload { data, extension: format }, UPLOAD_WAIT) {
+        tracing::info!(session, bytes, format = %format, "upload: sending");
+        let started = std::time::Instant::now();
+        let answer = client.call_blocking(Call::Upload { data, extension: format }, UPLOAD_WAIT);
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        match answer {
             CallResult::Text { text } => {
+                tracing::info!(session, bytes, elapsed_ms, path = %text, "upload: kept, pasting the path");
                 client.input(id, incarnation, InputEvent::Paste { data: text.into_bytes() });
                 true
             }
             CallResult::Error(error) => {
-                tracing::warn!("upload refused: {error}");
+                tracing::warn!(session, bytes, elapsed_ms, code = %code_name(&error), "upload: refused: {error}");
                 self.inner.listener.notice(host, code_name(&error));
                 false
             }
-            _ => {
+            other => {
+                tracing::warn!(session, bytes, elapsed_ms, ?other, "upload: unexpected answer");
                 self.inner.listener.notice(host, "failed".into());
                 false
             }

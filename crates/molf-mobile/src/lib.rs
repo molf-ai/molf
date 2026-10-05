@@ -12,6 +12,7 @@
 mod api;
 mod dictation;
 mod host;
+mod journal;
 mod store;
 mod terminal;
 mod types;

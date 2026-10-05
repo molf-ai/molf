@@ -1137,3 +1137,21 @@ fn a_picture_from_the_phone_lands_in_the_prompt_as_its_path() {
     let name = kept.file_name().unwrap().to_string_lossy().into_owned();
     assert!(until(|| screen_text(&core, &host, session.id.0).contains(&name[..8])), "{}", screen_text(&core, &host, session.id.0));
 }
+
+#[test]
+fn what_the_phone_logs_reaches_a_file_beside_the_daemons_log() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    core.init_logging();
+    core.log("warn".into(), "attach: a line for the computer".into());
+    core.pair(link_of(&desk)).expect("paired");
+    let logs = daemon.dirs.daemon_log().parent().unwrap().to_path_buf();
+    let reported = || {
+        std::fs::read_dir(&logs).into_iter().flatten().flatten().any(|entry| {
+            entry.file_name().to_string_lossy().starts_with("phone-")
+                && std::fs::read_to_string(entry.path()).unwrap_or_default().contains("WARN molf::app: attach: a line for the computer")
+        })
+    };
+    assert!(until(reported), "no phone log beside {}", logs.display());
+}

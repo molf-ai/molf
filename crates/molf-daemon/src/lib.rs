@@ -23,6 +23,7 @@ mod process_watch;
 mod pump;
 mod registry;
 mod remote;
+mod reports;
 mod seat;
 mod server;
 mod settings;

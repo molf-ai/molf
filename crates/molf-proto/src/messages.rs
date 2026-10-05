@@ -270,6 +270,9 @@ pub enum Call {
         data: Vec<u8>,
         extension: String,
     },
+    Report {
+        lines: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

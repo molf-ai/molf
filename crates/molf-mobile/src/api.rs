@@ -110,6 +110,14 @@ impl Core {
         init_logging();
     }
 
+    pub fn log(&self, level: String, message: String) {
+        match level.as_str() {
+            "error" => tracing::error!(target: "molf::app", "{message}"),
+            "warn" => tracing::warn!(target: "molf::app", "{message}"),
+            _ => tracing::info!(target: "molf::app", "{message}"),
+        }
+    }
+
     /// The phone's own fingerprint, once it has an identity.
     pub fn fingerprint(&self) -> Option<String> {
         self.inner.stored.lock().unwrap().identity().map(|i| i.fingerprint.to_string())
@@ -654,18 +662,20 @@ pub(crate) fn code_name(error: &molf_proto::CallError) -> String {
 
 fn init_logging() {
     use std::sync::Once;
+    use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt as _};
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
+        let journal = crate::journal::JournalLayer;
         #[cfg(target_os = "android")]
-        {
-            use tracing_subscriber::layer::SubscriberExt as _;
-            let subscriber = tracing_subscriber::registry().with(tracing_android::layer("molf").expect("logcat"));
-            let _ = tracing::subscriber::set_global_default(subscriber);
-        }
+        let subscriber = tracing_subscriber::registry()
+            .with(LevelFilter::INFO)
+            .with(tracing_android::layer("molf").expect("logcat"))
+            .with(journal);
         #[cfg(not(target_os = "android"))]
-        {
-            let _ =
-                tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).with_writer(std::io::stderr).try_init();
-        }
+        let subscriber = tracing_subscriber::registry()
+            .with(LevelFilter::INFO)
+            .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+            .with(journal);
+        let _ = tracing::subscriber::set_global_default(subscriber);
     });
 }

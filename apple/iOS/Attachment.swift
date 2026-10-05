@@ -13,3 +13,13 @@ func attachable(_ image: UIImage, longest: CGFloat = 2000) -> Data? {
     }
     return drawn.jpegData(compressionQuality: 0.85)
 }
+
+func pixels(_ image: UIImage) -> String {
+    "\(Int(image.size.width * image.scale))x\(Int(image.size.height * image.scale))"
+}
+
+extension Duration {
+    var milliseconds: Int64 {
+        components.seconds * 1000 + components.attoseconds / 1_000_000_000_000_000
+    }
+}

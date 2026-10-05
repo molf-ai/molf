@@ -58,6 +58,7 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
     func forget(host: String) { record("forget \(host)") }
     func hosts() -> [HostInfo] { scriptedHosts }
     func initLogging() {}
+    func log(level: String, message: String) {}
     func markSeen(host: String, session: UInt64) { record("markSeen \(host) \(session)") }
     func networkChanged() { record("networkChanged") }
     func pair(link: String) throws -> String {

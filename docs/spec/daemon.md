@@ -230,6 +230,7 @@ TR3). Демон в ответ называет свой запуск (`run`): �
 | `Shutdown` | DM4 |
 | `Transcribe { audio }` | WAV в текст сервисом демона, ответ `Text` — **новый**, [voice.md](voice.md) V6, D101 |
 | `Upload { data, extension }` | файл клиента в `<runtime>/uploads/`, ответ `Text` с путём; до 20 МиБ, старше недели удаляются — **новый**, [mobile.md](mobile.md) MB14, D198 |
+| `Report { lines }` | строки журнала телефона в `phone-<отпечаток>.log` рядом с журналом демона — **новый**, [mobile.md](mobile.md) MB15, D199 |
 | `ConnectionStats` | очередь исходящих этого соединения — ради теста медленного клиента; в архиве не было, принят (D125) |
 | `OpenPairing` / `Pair { secret, name }` / `ListDevices` / `RevokeDevice { fingerprint }` | спаривание телефона и список устройств — **новые**, [mobile.md](mobile.md) MB4 |
 | `SubscribeDaemonSettings` / `EditDaemonSettings { edits }` | значения `daemon.json` сейчас и каждое изменение после — окну настроек; правки, которые пишет демон, единственный писатель своего файла (удаление ключа — умолчание) — **новые**, [settings.md](settings.md) C14, D188 |

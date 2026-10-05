@@ -204,7 +204,10 @@ impl WindowView {
         self.focused = target.map(|t| t.0);
         let to_terminal = std::mem::take(&mut self.to_terminal);
         let terminal = match target {
-            Some((_, Content::Session(session))) => shell.view(session).map(|view| view.focus_handle(cx)),
+            Some((_, Content::Session(session))) => match shell.chat_view(session) {
+                Some(chat) => Some(chat.focus_handle(cx)),
+                None => shell.view(session).map(|view| view.focus_handle(cx)),
+            },
             _ => None,
         };
         let list_focused = self.list.read(cx).has_focus(window, cx);
@@ -269,6 +272,14 @@ impl WindowView {
             this.act(cx, |shell, id, cx| {
                 if let Some(tab) = shell.model().selected_tab(id) {
                     shell.close_tab(tab, cx);
+                }
+            })
+        }))
+        .on_action(cx.listener(|this, _: &ws_actions::ToggleChat, _, cx| {
+            this.act(cx, |shell, id, cx| {
+                let model = shell.model();
+                if let Some(session) = model.selected_tab(id).and_then(|t| model.tab(t)).and_then(|t| t.session()) {
+                    shell.toggle_chat(shell::wire_id(session), cx);
                 }
             })
         }))
@@ -770,6 +781,11 @@ impl WindowView {
     ) -> AnyElement {
         let gid = group.id;
         let tab_count = group.tabs().len();
+        let chat_switch = group
+            .selected()
+            .and_then(|tab| tab.session())
+            .filter(|&session| shell.can_chat(shell::wire_id(session)))
+            .map(|session| chat_switch(gid, shell.chat_view(session).is_some()));
         let theme: &Theme = cx.theme();
         let strip = div()
             .id(("strip", gid.0))
@@ -837,11 +853,18 @@ impl WindowView {
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::NewTerminal), cx)),
                     ),
                 )
-            });
+            })
+            // Terminal or chat, for the selected tab's agent while it reports
+            // through molf's plugin (D161).
+            .children(chat_switch);
 
         let content = match group.selected().map(|tab| tab.content) {
             Some(Content::SessionList) => {
                 div().size_full().bg(theme.sidebar).child(self.list.clone()).into_any_element()
+            }
+            // The agent as a chat, where the person asked for it (D161).
+            Some(Content::Session(session)) if let Some(chat) = shell.chat_view(session) => {
+                chat.clone().into_any_element()
             }
             Some(Content::Session(session)) => shell
                 .view(session)
@@ -1149,4 +1172,33 @@ impl Render for WindowView {
             .children(Root::render_dialog_layer(window, cx))
             .into_any_element()
     }
+}
+
+/// Two halves, Terminal and Chat, the one on view selected. Either half
+/// toggles: there are two views, and the other one is the only place to go.
+fn chat_switch(group: GroupId, chat: bool) -> AnyElement {
+    use gpui_component::{
+        Selectable as _,
+        button::{Button, ButtonVariants as _},
+    };
+    let half = |id: &'static str, label: String, selected: bool| {
+        Button::new((id, group.0))
+            .label(label)
+            .ghost()
+            .xsmall()
+            .selected(selected)
+            .tooltip_with_action(t!("cmd-workspace-toggle-chat"), &ws_actions::ToggleChat, None)
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::ToggleChat), cx))
+    };
+    div()
+        .debug_selector(move || format!("chat-switch-{}", group.0))
+        .flex_none()
+        .h_full()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_1()
+        .child(half("view-terminal", t!("view-terminal"), !chat))
+        .child(half("view-chat", t!("view-chat"), chat))
+        .into_any_element()
 }

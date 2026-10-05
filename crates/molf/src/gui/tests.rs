@@ -1125,6 +1125,7 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
             state: molf_proto::AgentState::Working,
             what: None,
             seen: true,
+            chat: false,
         })
     });
     // Session 3 hidden: pinned, its tab closed, the session alive.
@@ -1299,7 +1300,7 @@ fn agent_changed(cx: &mut TestAppContext, daemon: &Daemon, id: u64, state: molf_
     let info = {
         let mut sessions = daemon.0.sessions.borrow_mut();
         let info = sessions.iter_mut().find(|s| s.id.0 == id).expect("a made-up session");
-        info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen: false });
+        info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen: false, chat: false });
         info.clone()
     };
     cx.update(|cx| {
@@ -1774,4 +1775,86 @@ fn a_taken_key_asks_first(cx: &mut TestAppContext) {
     press(cx, settings, "keys-save-anyway");
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("\"ctrl-shift-d\": \"workspace::NewTerminal\""), "{text}");
+}
+
+/// D161: a Claude Code session that reports through molf's plugin shows the
+/// switch; the chat takes the tab's place and the keyboard, shows what the
+/// daemon sends, answers a permission request with a button, and gives the
+/// tab back to the terminal when the agent stops reporting.
+#[gpui::test]
+fn an_agent_tab_turns_into_a_chat_and_back(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_with(cx, 1, daemon.clone());
+    let gid = model(cx).windows()[0].active_group().0;
+    let switch = leak(format!("chat-switch-{gid}"));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds(switch).is_none(), "a plain shell has no chat");
+
+    change(cx, 1, |info| {
+        info.agent = Some(molf_proto::AgentInfo {
+            name: "claude".into(),
+            state: molf_proto::AgentState::Waiting,
+            what: None,
+            seen: true,
+            chat: true,
+        })
+    });
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds(switch).is_some(), "the agent reports: the switch is there");
+
+    cx.simulate_keystrokes(window, "ctrl-shift-j");
+    cx.run_until_parked();
+    let session = molf_proto::SessionId(1);
+    assert!(daemon.0.calls.borrow().iter().any(|c| matches!(c, Call::ChatAttach { session: s } if *s == session)));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.on_update(
+                Update::Chat {
+                    session,
+                    reset: true,
+                    first: 0,
+                    items: vec![molf_proto::ChatItem::User { text: "fix the tests".into() }],
+                    live: molf_proto::ChatLive {
+                        ask: Some(molf_proto::ChatAsk {
+                            id: "t1".into(),
+                            tool: "Bash".into(),
+                            summary: "cargo test".into(),
+                            detail: vec![],
+                        }),
+                        ..Default::default()
+                    },
+                },
+                cx,
+            )
+        })
+    });
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("chat-user-0").is_some(), "the conversation is on view");
+    let allow = vcx.debug_bounds("chat-ask").expect("the question is on view");
+    // The keyboard is the chat's: typing goes into its field, not the pty.
+    let focused = vcx.update(|window, cx| {
+        let chat = shell::shell(cx).read(cx).chat_view(SessionId(1)).unwrap().clone();
+        gpui::Focusable::focus_handle(chat.read(cx), cx).contains_focused(window, cx)
+    });
+    assert!(focused, "the chat has the keyboard");
+    // Allow is the first button of the card's last row.
+    let at = point(allow.left() + px(30.), allow.bottom() - px(16.));
+    vcx.simulate_click(at, Modifiers::default());
+    vcx.run_until_parked();
+    let answered = daemon
+        .0
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| matches!(c, Call::ChatAnswer { session: s, ask, allow: true } if *s == session && ask == "t1"));
+    assert!(answered, "Allow answers the question it was shown with");
+
+    change(cx, 1, |info| info.agent.as_mut().unwrap().chat = false);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("chat").is_none(), "no plugin, no chat: the terminal is back");
+    assert!(daemon.0.calls.borrow().iter().any(|c| matches!(c, Call::ChatDetach { session: s } if *s == session)));
 }

@@ -39,7 +39,10 @@ impl std::fmt::Display for Version {
 
 /// A CLI that hangs on `--version` must not leave its adapter undecided for
 /// long: until the answer, a CLI too old for it is given its hooks anyway.
-const VERSION_DEADLINE: Duration = Duration::from_secs(3);
+/// The first run of a CLI that has just updated itself waits for macOS to
+/// scan the new binary, seconds at a time: a shorter wait took Claude's
+/// hooks away on such a start.
+const VERSION_DEADLINE: Duration = Duration::from_secs(15);
 
 /// Runs `<executable> --version` and returns its stdout, or `None` if it
 /// failed, printed nothing or did not finish in time.

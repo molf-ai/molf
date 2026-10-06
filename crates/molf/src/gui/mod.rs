@@ -2,6 +2,7 @@
 //! no pty, no engine.
 
 mod app;
+mod chat;
 pub(crate) mod chrome;
 mod connection;
 mod control;

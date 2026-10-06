@@ -200,6 +200,7 @@ mod tests {
                 seen,
                 ask: None,
                 since: None,
+                chat: false,
             }),
             history_lost: false,
             pinned: false,

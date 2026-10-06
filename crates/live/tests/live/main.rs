@@ -4,6 +4,8 @@
 #[cfg(target_os = "linux")]
 mod agent;
 #[cfg(target_os = "linux")]
+mod chat;
+#[cfg(target_os = "linux")]
 mod clipboard;
 #[cfg(target_os = "macos")]
 mod macos;

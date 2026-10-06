@@ -102,7 +102,7 @@ jiffy.
 | `daemon/state.json` — метаданные сессий | `$XDG_STATE_HOME/molf/` | `~/Library/Application Support/molf/state/` |
 | `windows.json` — раскладка | там же | там же |
 | журнал демона | `$XDG_STATE_HOME/molf/daemon.log` | `~/Library/Logs/molf/daemon.log` |
-| сокет и замок демона, сокет хуков, шимы, скрипты интеграции оболочки, сокеты держателей | `$XDG_RUNTIME_DIR/molf/` (`/tmp/molf-<uid>/` без переменной) | `~/.molf/` (D196) |
+| сокет и замок демона, сокет хуков, сокет плагина Claude Code (`chat.sock`, D200) и сам плагин, шимы, скрипты интеграции оболочки, сокеты держателей | `$XDG_RUNTIME_DIR/molf/` (`/tmp/molf-<uid>/` без переменной) | `~/.molf/` (D196) |
 
 Сокеты — только в runtime-каталоге: путь unix-сокета ограничен ~104 байтами.
 На macOS это не `$TMPDIR`: система чистит его от всего, что не читали три

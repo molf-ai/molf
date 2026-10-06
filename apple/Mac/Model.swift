@@ -51,6 +51,7 @@ final class Bridge: Listener, @unchecked Sendable {
     func dictationDone(host: String, session: UInt64, text: String, delivered: Bool, notice: String) {
         hop { $0.dictationDone(text: text, delivered: delivered, notice: notice) }
     }
+    func chatChanged(host: String, session: UInt64) {}
 }
 
 final class MemoryStore: Storage, @unchecked Sendable {

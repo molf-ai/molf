@@ -320,8 +320,76 @@ impl Hub {
         };
         for entry in entries {
             entry.remove_watcher(client);
+            // A permission request waiting for this window goes back to the
+            // terminal.
+            if entry.chat.lock().unwrap().remove_viewer(client) {
+                entry.chat_wake.notify_all();
+            }
         }
         self.consider_idle_exit();
+    }
+
+    // ------------------------------------------------------------ the chat view (D200)
+
+    /// Sends every window that shows this session's chat what it has not
+    /// seen of it.
+    pub fn chat_publish(&self, entry: &Entry) {
+        let _in_order = entry.chat_send.lock().unwrap();
+        let updates = entry.chat.lock().unwrap().updates(entry.id);
+        for (client, update) in updates {
+            self.send_to(client, update);
+        }
+    }
+
+    pub fn chat_attach(&self, client: u64, session: SessionId) -> Result<(), CallError> {
+        let entry = self.find(session)?;
+        entry.chat.lock().unwrap().add_viewer(client);
+        self.chat_publish(&entry);
+        Ok(())
+    }
+
+    pub fn chat_detach(&self, client: u64, session: SessionId) -> Result<(), CallError> {
+        let entry = self.find(session)?;
+        if entry.chat.lock().unwrap().remove_viewer(client) {
+            entry.chat_wake.notify_all();
+        }
+        Ok(())
+    }
+
+    /// Something for the plugin to do. Refused while no run reports: there
+    /// is nobody to take it.
+    pub fn chat_order(&self, session: SessionId, order: crate::chat::Order) -> Result<(), CallError> {
+        let entry = self.find(session)?;
+        let mut chat = entry.chat.lock().unwrap();
+        if chat.run().is_none() {
+            return Err(CallError::new(ErrorCode::Failed));
+        }
+        chat.order(order);
+        entry.chat_wake.notify_all();
+        Ok(())
+    }
+
+    /// The agent waits for the chat: the list says so, as for any wait.
+    pub fn chat_asked(&self, entry: &Entry, tool: &str) {
+        if entry.meta.lock().unwrap().agent.asked(tool) {
+            self.changed(entry);
+        }
+    }
+
+    /// Answered from the chat: the agent works again, as after an answer
+    /// typed into its terminal (S8).
+    pub fn chat_answered(&self, entry: &Entry) {
+        self.typed_into(entry);
+    }
+
+    pub fn chat_answer(&self, session: SessionId, ask: &str, allow: bool) -> Result<(), CallError> {
+        let entry = self.find(session)?;
+        if !entry.chat.lock().unwrap().answer(ask, allow) {
+            // Answered already, in the terminal or by another window.
+            return Err(CallError::new(ErrorCode::Stale));
+        }
+        entry.chat_wake.notify_all();
+        Ok(())
     }
 
     /// The client said it only watches (TR3). It may have been the last thing
@@ -340,6 +408,12 @@ impl Hub {
 
     pub fn snapshot(&self) -> Vec<SessionInfo> {
         self.registry.lock().unwrap().snapshot()
+    }
+
+    /// [`Hub::changed`], for the chat link: whether a session can be shown
+    /// as a chat is part of what the list says of it.
+    pub fn session_changed(&self, entry: &Entry) {
+        self.changed(entry);
     }
 
     /// Tells every window about one session, and writes the metadata down if

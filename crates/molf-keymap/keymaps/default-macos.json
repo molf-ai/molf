@@ -54,6 +54,7 @@
         "cmd-alt-h": "app::HideOthers",
         "cmd-m": "window::Minimize",
         "ctrl-cmd-f": "window::ToggleFullScreen",
+        "cmd-shift-j": "workspace::ToggleChat",
         // Closes the windows; the sessions live on in the daemon.
         "cmd-q": "workspace::Quit",
         // The zoom (D192), where every Mac application keeps it.

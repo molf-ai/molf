@@ -70,6 +70,48 @@ final class LiveTests: XCTestCase {
         terminal.tap()
     }
 
+    func testChat() {
+        let row = app.staticTexts[env["MOLF_SESSION"] ?? ""]
+        appears(row, "the agent's session")
+        row.tap()
+        appears(terminal, "the terminal")
+        let toggle = app.buttons["chat-toggle"]
+        appears(toggle, "the chat toggle")
+        toggle.tap()
+        let question = app.descendants(matching: .any).matching(identifier: "chat-question").firstMatch
+        appears(question, "the permission request")
+        shot("chat-question")
+        app.buttons["chat-allow"].tap()
+        XCTAssertTrue(question.waitForNonExistence(timeout: 20), "the answered question stayed")
+        let done = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "slow runner no longer fails")).firstMatch
+        appears(done, "the reply after Allow")
+        shot("chat-answered")
+        let failing = app.descendants(matching: .any).matching(identifier: "chat-tool-2").firstMatch
+        appears(failing, "the failing test's row")
+        failing.buttons.firstMatch.tap()
+        appears(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "still open after 200 ms")).firstMatch, "the tool's output")
+        shot("chat-output")
+        let field = app.textFields["chat-field"]
+        appears(field, "the message field")
+        field.tap()
+        field.typeText("update the docs too")
+        app.buttons["chat-send"].tap()
+        appears(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "docs/spec/sessions.md")).firstMatch, "the reply to the message")
+        shot("chat-reply")
+        field.tap()
+        field.typeText("/co")
+        let suggestion = app.buttons["chat-command-compact"]
+        appears(suggestion, "the command suggestion")
+        XCTAssertTrue(app.buttons["chat-command-context"].exists, "every command the prefix fits")
+        XCTAssertFalse(app.buttons["chat-command-review"].exists, "a command the prefix does not fit")
+        shot("chat-commands")
+        suggestion.tap()
+        XCTAssertEqual(field.value as? String, "/compact ")
+        toggle.tap()
+        appears(terminal, "the terminal again")
+        shot("chat-terminal")
+    }
+
     func testTerminal() {
         openSession()
         app.typeText("seq 1 200000\n")

@@ -239,10 +239,11 @@ impl WindowView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let c = chrome(cx);
-        let focused = strip_group(w).and_then(|group| group.selected()).and_then(|tab| match tab.content {
-            Content::Session(session) => shell.session(shell::wire_id(session)),
-            Content::SessionList => None,
-        });
+        let focused_session = strip_group(w).and_then(|group| group.selected()).and_then(|tab| tab.session());
+        let focused = focused_session.and_then(|session| shell.session(shell::wire_id(session)));
+        let chat_switch = focused_session
+            .filter(|&session| shell.can_chat(shell::wire_id(session)))
+            .map(|session| super::chat_switch(shell::wire_id(session), shell.chat_view(session).is_some()));
         let home = shell.dirs().home.as_deref();
         let (title, subtitle): (SharedString, SharedString) = match focused {
             Some(info) => (info.name.clone().into(), status::line(info, home).into()),
@@ -306,6 +307,7 @@ impl WindowView {
                             .child(subtitle),
                     ),
             )
+            .children(chat_switch)
             .children(badge)
             .children(reattach)
             .children(dictation_elsewhere)

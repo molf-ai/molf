@@ -52,6 +52,7 @@ pub trait Listener: Send + Sync {
     /// `voice_terminal_gone`, `voice_no_api_key`, `voice_too_long`,
     /// `voice_refused`, `voice_failed`), or empty when there is nothing to.
     fn dictation_done(&self, host: String, session: u64, text: String, delivered: bool, notice: String);
+    fn chat_changed(&self, host: String, session: u64);
 }
 
 pub(crate) struct Inner {
@@ -551,9 +552,53 @@ impl Core {
     pub fn mark_seen(&self, host: String, session: u64) {
         self.with_link(&host, |link| link.send(Call::MarkSeen { session: SessionId(session) }));
     }
+
+    pub fn chat_open(&self, host: String, session: u64) {
+        self.with_link(&host, |link| link.chat_attach(SessionId(session)));
+    }
+
+    pub fn chat_close(&self, host: String, session: u64) {
+        self.with_link(&host, |link| link.chat_detach(SessionId(session)));
+    }
+
+    pub fn chat(&self, host: String, session: u64) -> Option<ChatSnapshot> {
+        self.with_link_value(&host, |link| link.chat(SessionId(session), |conversation| conversation.snapshot()))
+            .flatten()
+    }
+
+    pub fn chat_commands(&self, host: String, session: u64) -> Vec<ChatCommandRow> {
+        self.with_link_value(&host, |link| link.chat(SessionId(session), |conversation| conversation.commands()))
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    pub fn chat_send(&self, host: String, session: u64, text: String) {
+        self.mark_seen(host.clone(), session);
+        self.call(&host, Call::ChatSend { session: SessionId(session), text });
+    }
+
+    pub fn chat_answer(&self, host: String, session: u64, ask: String, allow: bool) {
+        self.call(&host, Call::ChatAnswer { session: SessionId(session), ask, allow });
+    }
+
+    pub fn chat_model(&self, host: String, session: u64, name: String) {
+        self.chat_command(&host, session, molf_proto::ChatCommand::Model { name });
+    }
+
+    pub fn chat_effort(&self, host: String, session: u64, level: String) {
+        self.chat_command(&host, session, molf_proto::ChatCommand::Effort { level });
+    }
+
+    pub fn chat_interrupt(&self, host: String, session: u64) {
+        self.chat_command(&host, session, molf_proto::ChatCommand::Interrupt);
+    }
 }
 
 impl Core {
+    fn chat_command(&self, host: &str, session: u64, command: molf_proto::ChatCommand) {
+        self.call(host, Call::ChatCommand { session: SessionId(session), command });
+    }
+
     /// Runs `f` on the host's link under `links`: `f` does not wait.
     pub(crate) fn with_link_value<T>(&self, host: &str, f: impl FnOnce(&HostLink) -> T) -> Option<T> {
         self.inner.links.lock().unwrap().get(host).map(f)

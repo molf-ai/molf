@@ -38,6 +38,7 @@ impl Listener for Quiet {
     fn attention(&self, _host: String, _session: u64, _name: String, _state: molf_mobile::AgentDot) {}
     fn attention_gone(&self, _host: String, _session: u64) {}
     fn dictation_done(&self, _host: String, _session: u64, _text: String, _delivered: bool, _notice: String) {}
+    fn chat_changed(&self, _host: String, _session: u64) {}
 }
 
 fn text(core: &Core, session: u64) -> String {

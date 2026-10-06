@@ -32,6 +32,7 @@ pub fn run(args: &[String]) -> ExitCode {
             "notification",
             "light",
             "activity",
+            "chat",
         ]
     } else {
         args.iter().map(String::as_str).collect()
@@ -71,6 +72,7 @@ fn run_scenarios(phone: &Phone, scenarios: &[&str]) -> Result<(), ()> {
             "notification" => notification(phone),
             "light" => light(phone),
             "activity" => activity(phone),
+            "chat" => chat(phone),
             other => Err(format!("unknown scenario {other}")),
         };
         if let Err(error) = result {
@@ -415,5 +417,19 @@ fn activity(phone: &Phone) -> Result<(), String> {
             })
             .map(drop)
         })
+    })
+}
+
+fn chat(phone: &Phone) -> Result<(), String> {
+    let fake_bin = phone.workspace.join("crates/live/fixtures/fake-chat-bin");
+    let path = format!("{}:{}", fake_bin.display(), std::env::var("PATH").unwrap_or_default());
+    let daemon = Daemon::start_with(phone.workspace, phone.out, vec![("PATH".to_string(), path)]);
+    with_daemon(phone, daemon, |daemon, desk, link| {
+        let agent = start_agent(daemon, desk)?;
+        let name = "Flaky reconnect test";
+        desk.wait_for_sessions("the agent reporting through the plugin, named by its title", |list| {
+            list.iter().any(|s| s.id == agent.id && s.name == name && s.agent.as_ref().is_some_and(|a| a.chat))
+        })?;
+        phone.test("testChat", &[("MOLF_LINK", link), ("MOLF_SESSION", name)])
     })
 }

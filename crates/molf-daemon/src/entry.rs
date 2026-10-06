@@ -4,7 +4,7 @@
 use std::{
     path::Path,
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Condvar, Mutex, Weak,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Instant,
@@ -14,7 +14,7 @@ use molf_platform::wake::Waker;
 use molf_proto::{Lifecycle, Screen, SessionId, SessionInfo, WirePath};
 use molf_session::Session;
 
-use crate::{agent::AgentTrack, cwd::CwdTrack, state::SessionState};
+use crate::{agent::AgentTrack, chat::Chat, cwd::CwdTrack, state::SessionState};
 
 #[derive(Debug, Default)]
 pub struct Meta {
@@ -112,6 +112,14 @@ pub struct Entry {
     render: Mutex<Option<Instant>>,
     published: Mutex<Published>,
     watchers: Mutex<Vec<Watcher>>,
+    /// The conversation as a chat (D200). Taken after `meta` when both are
+    /// held, never before it.
+    pub chat: Mutex<Chat>,
+    /// Wakes the plugin's held requests: an answer, an order, a viewer gone.
+    pub chat_wake: Condvar,
+    /// Held from working out what each window has not seen to sending it,
+    /// so two changes in a row reach a window in that order.
+    pub chat_send: Mutex<()>,
 }
 
 impl Entry {
@@ -128,6 +136,9 @@ impl Entry {
             render: Mutex::new(None),
             published: Mutex::new(Published::default()),
             watchers: Mutex::new(Vec::new()),
+            chat: Mutex::new(Chat::default()),
+            chat_wake: Condvar::new(),
+            chat_send: Mutex::new(()),
         })
     }
 
@@ -268,7 +279,10 @@ impl Entry {
             cols: meta.cols,
             rows: meta.rows,
             lifecycle: meta.lifecycle.clone(),
-            agent: meta.agent.info().cloned(),
+            agent: meta.agent.info().cloned().map(|mut agent| {
+                agent.chat = meta.agent.run().is_some_and(|run| self.chat.lock().unwrap().is_run(run));
+                agent
+            }),
             history_lost: meta.history_lost,
             pinned: meta.pinned,
             resume: meta.resume.as_ref().filter(|_| meta.agent.info().is_none()).map(crate::state::Resume::command),

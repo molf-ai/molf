@@ -1,0 +1,72 @@
+#!/bin/sh
+plugin=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version | -v)
+      echo "2.1.290 (Claude Code)"
+      exit 0
+      ;;
+    --plugin-dir) plugin="$2"; shift ;;
+    --plugin-dir=*) plugin="${1#--plugin-dir=}" ;;
+  esac
+  shift
+done
+hooks="$plugin/hooks/hooks.json"
+
+hook() {
+  jq -r --arg event "$1" '.hooks[$event][]?.hooks[]? | if .args then ([.command] + .args | map(@sh) | join(" ")) else .command end' "$hooks" | while IFS= read -r command; do
+    printf '%s' "$2" | sh -c "$command"
+  done
+}
+
+post() {
+  jq -cn --argjson body "$2" --arg run "$MOLF_AGENT_RUN" --argjson session "$MOLF_SESSION" --argjson incarnation "$MOLF_INCARNATION" \
+    '$body + {session: $session, incarnation: $incarnation, run: $run}' |
+    curl -s -m 30 -H 'Expect:' --unix-socket "$MOLF_CHAT_SOCKET" --data-binary @- "http://molf/$1"
+}
+
+echo "fake claude, chat through $MOLF_CHAT_SOCKET"
+printf '\033]0;%s\007' "✳ Flaky reconnect test"
+hook SessionStart '{"session_id":"fake","source":"startup"}'
+post start '{"model":"claude-opus-5-5","items":[
+  {"kind":"user","text":"The reconnect test is flaky on CI, find out why"},
+  {"kind":"assistant","text":"Starting with **molf-session**: the flake is most likely in the reconnect path."},
+  {"kind":"tool","id":"t1","name":"Bash","input":{"command":"cargo test -p molf-session reconnect -- --nocapture"}},
+  {"kind":"result","id":"t1","text":"running 1 test\ntest reconnect_after_drop ... FAILED\n\nthread panicked: the socket was still open after 200 ms","error":true},
+  {"kind":"tool","id":"t2","name":"Read","input":{"file_path":"crates/molf-session/src/session.rs"}},
+  {"kind":"result","id":"t2","text":"fn reconnect(&mut self) {\n    std::thread::sleep(Duration::from_millis(200));\n    assert!(self.socket.is_closed());\n}","error":false},
+  {"kind":"assistant","text":"Found it: the test sleeps `200 ms` and hopes the socket is gone. On a busy runner it is not. I will wait for the close event instead."},
+  {"kind":"tool","id":"t3","name":"Edit","input":{"file_path":"crates/molf-session/src/session.rs","old_string":"    std::thread::sleep(Duration::from_millis(200));\n    assert!(self.socket.is_closed());","new_string":"    self.closed.recv_timeout(Duration::from_secs(5)).expect(\"closed\");"}}
+]}' >/dev/null
+post status '{"mode":"default"}' >/dev/null
+post commands '{"commands":[{"name":"compact","description":"Clear the conversation history but keep a summary"},{"name":"context","description":"Show what fills the context window"},{"name":"review","description":"Review a pull request"}]}' >/dev/null
+hook PreToolUse '{"session_id":"fake"}'
+
+answer=ask
+while [ "$answer" != allow ] && [ "$answer" != deny ]; do
+  answer=$(post ask '{"id":"t3","tool":"Edit","input":{"file_path":"crates/molf-session/src/session.rs","old_string":"    std::thread::sleep(Duration::from_millis(200));\n    assert!(self.socket.is_closed());","new_string":"    self.closed.recv_timeout(Duration::from_secs(5)).expect(\"closed\");"}}')
+  [ "$answer" = ask ] && sleep 0.3
+done
+echo "permission: $answer"
+post items '{"items":[
+  {"kind":"result","id":"t3","text":"The file has been updated.","error":false},
+  {"kind":"assistant","text":"Done. The test now waits up to 5 s for the close event, so a slow runner no longer fails it."}
+]}' >/dev/null
+hook Stop '{"session_id":"fake"}'
+
+while :; do
+  order=$(post poll '{}')
+  text=$(printf '%s' "$order" | jq -r 'select(.kind == "prompt") | .text' 2>/dev/null)
+  [ -n "$text" ] || continue
+  echo "prompt: $text"
+  hook UserPromptSubmit "$(jq -cn --arg prompt "$text" '{session_id: "fake", prompt: $prompt}')"
+  post turn '{}' >/dev/null
+  post items "$(jq -cn --arg text "$text" '{items: [{kind: "user", text: $text}]}')" >/dev/null
+  for piece in "Sure" ", updating" " the docs" " now."; do
+    post delta "$(jq -cn --arg text "$piece" '{text: $text}')" >/dev/null
+    sleep 0.3
+  done
+  post items '{"items":[{"kind":"assistant","text":"Sure, updating the docs now: `docs/spec/sessions.md` says the reconnect waits for the close event."}]}' >/dev/null
+  post turn '{}' >/dev/null
+  hook Stop '{"session_id":"fake"}'
+done

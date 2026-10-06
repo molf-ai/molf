@@ -285,12 +285,57 @@ pub struct AgentRow {
     /// Seconds since the Unix epoch, on the computer's clock.
     #[uniffi(default = None)]
     pub since: Option<u64>,
+    #[uniffi(default = false)]
+    pub chat: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum AgentAsk {
     Edit { path: String },
     Run { command: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatEntry {
+    User { number: u64, text: String },
+    Assistant { number: u64, text: String },
+    Tool { number: u64, name: String, summary: String, output: Option<String>, failed: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DiffMark {
+    Context,
+    Added,
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatDiffLine {
+    pub mark: DiffMark,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatQuestion {
+    pub id: String,
+    pub tool: String,
+    pub summary: String,
+    pub detail: Vec<ChatDiffLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatCommandRow {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatSnapshot {
+    pub entries: Vec<ChatEntry>,
+    pub streaming: String,
+    pub question: Option<ChatQuestion>,
+    pub model: Option<String>,
+    pub mode: Option<String>,
 }
 
 /// One row of the Sessions screen.
@@ -428,6 +473,7 @@ impl SessionRow {
                     Ask::Run(command) => AgentAsk::Run { command },
                 }),
                 since: a.since,
+                chat: a.chat,
             }),
         }
     }

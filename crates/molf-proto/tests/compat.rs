@@ -23,6 +23,7 @@ fn session() -> SessionInfo {
             seen: false,
             ask: Some(Ask::Edit("/home/user/project/src/remote.rs".into())),
             since: Some(1_790_520_591),
+            chat: true,
         }),
         history_lost: false,
         pinned: false,

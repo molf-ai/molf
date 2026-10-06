@@ -178,6 +178,8 @@ class CoreBridge(
             if (!delivered && text.isNotEmpty()) keep?.invoke(text)
             _state.update { it.copy(dictation = null, notice = notice.ifEmpty { null }) }
         }
+
+        override fun chatChanged(host: String, session: ULong) {}
     }
 
     /// Where an undelivered dictation goes: the clipboard (V4).

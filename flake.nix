@@ -112,7 +112,7 @@
         # Only what cargo reads: the manifests, the Rust sources, and the
         # files the crates embed with `include_str!`, `include_bytes!` and
         # rust-embed (fonts, catalogues, themes, keymaps, shell rc files, the
-        # default settings). Tests, docs and research stay out, so editing
+        # default settings, Claude Code's plugin). Tests, docs and research stay out, so editing
         # them does not rebuild the package. A new embedded file that is not
         # listed here fails the build with "couldn't read", which is the
         # reminder to add it.
@@ -125,6 +125,7 @@
             ./crates/molf/assets
             ./crates/molf/i18n
             ./crates/molf/themes
+            ./crates/molf-agents/src/claude_plugin
             ./crates/molf-daemon/shell
             ./crates/molf-keymap/keymaps
             ./crates/molf-settings/src/defaults
@@ -154,9 +155,13 @@
 
         # macOS asks for the icon as one `.icns` with every size inside; the
         # `.app` below takes it from the same 1024px source the desktops get.
+        # Unlike Linux and Android, macOS draws nothing around an icon: the
+        # rounded square must sit in an 824px box on the 1024px canvas, or the
+        # icon stands a fifth larger than every other one in the Dock.
         icns = pkgs.runCommand "molf.icns" { nativeBuildInputs = [ pkgs.imagemagick pkgs.libicns ]; } ''
           for size in 16 32 48 128 256 512; do
-            magick ${./assets/icon/molf.png} -resize "''${size}x''${size}" "icon-''${size}.png"
+            magick ${./assets/icon/molf.png} -resize 824x824 -background none \
+              -gravity center -extent 1024x1024 -resize "''${size}x''${size}" "icon-''${size}.png"
           done
           png2icns "$out" icon-16.png icon-32.png icon-48.png icon-128.png icon-256.png icon-512.png
         '';

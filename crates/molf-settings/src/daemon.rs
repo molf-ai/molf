@@ -125,6 +125,10 @@ pub struct Agents {
     /// The agent's own name for the conversation renames the session as it
     /// changes, over the prompt's (D106).
     pub names_from_agent: bool,
+    /// Claude Code runs with molf's plugin, and its tab can be shown as a
+    /// chat (D200). Off: the plugin is still loaded, but has nowhere to
+    /// report and does nothing.
+    pub chat: bool,
 }
 
 /// The speech service behind `Transcribe` (V6, D101): the daemon's, so that

@@ -39,6 +39,7 @@ use molf_settings::{
 use serde::{Deserialize, Serialize};
 
 use super::{
+    chat::ChatView,
     connection::Connection,
     folders::home_or_root,
     link::{self, Backend, Link, LinkEvent, RECONNECT_AFTER},
@@ -233,6 +234,10 @@ pub struct Shell {
     layout: Layout,
     table: SessionTable,
     views: HashMap<SessionId, (Entity<TerminalView>, Subscription)>,
+    /// Sessions shown as a chat rather than as their terminal (D200), each
+    /// attached to its chat in the daemon. Not written down: a restart shows
+    /// terminals.
+    chats: HashMap<SessionId, Entity<ChatView>>,
     /// What to say, waiting for a window to say it in.
     notices: Vec<Notice>,
     launch: Launch,
@@ -384,6 +389,7 @@ impl Shell {
                 },
                 table: SessionTable::default(),
                 views: HashMap::new(),
+                chats: HashMap::new(),
                 notices: Vec::new(),
                 launch,
                 voice: voice::Voice::default(),
@@ -483,6 +489,47 @@ impl Shell {
 
     pub fn view(&self, session: molf_layout::SessionId) -> Option<&Entity<TerminalView>> {
         self.views.get(&wire_id(session)).map(|(view, _)| view)
+    }
+
+    /// The session's chat, if it is shown as one (D200).
+    pub fn chat_view(&self, session: molf_layout::SessionId) -> Option<&Entity<ChatView>> {
+        self.chats.get(&wire_id(session))
+    }
+
+    /// Whether the session's agent reports through molf's plugin: only then
+    /// is there a chat to show (D200).
+    pub fn can_chat(&self, session: SessionId) -> bool {
+        self.session(session).and_then(|s| s.agent.as_ref()).is_some_and(|agent| agent.chat)
+    }
+
+    /// The session as a chat, or back as its terminal. The agent is the
+    /// same either way; the daemon is told who shows the chat, because a
+    /// permission request waits for the chat only while somebody does.
+    pub fn toggle_chat(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        if self.chats.remove(&session).is_some() {
+            self.call(Call::ChatDetach { session }, cx);
+        } else if self.can_chat(session) {
+            let view = cx.new(|cx| ChatView::new(session, cx));
+            self.chats.insert(session, view);
+            self.call(Call::ChatAttach { session }, cx);
+        } else {
+            return;
+        }
+        if let Some((window, _)) =
+            self.layout.model.tab_of(layout_id(session)).and_then(|tab| self.layout.model.find_tab(tab))
+        {
+            cx.emit(ShellEvent::FocusTerminal(window));
+        }
+        cx.notify();
+    }
+
+    /// What the chat sends: refusals are said like any call's.
+    pub fn chat_call(&mut self, call: Call, cx: &mut Context<Self>) {
+        if let Call::ChatSend { session, .. } = &call {
+            // Writing to it is looking at it (S10).
+            self.mark_seen(*session, cx);
+        }
+        self.call(call, cx);
     }
 
     pub fn handle(&self, window: WindowId) -> Option<AnyWindowHandle> {
@@ -1682,6 +1729,16 @@ impl Shell {
         } else {
             self.reconcile_after_reconnect(cx);
         }
+        // A new connection is a new client to the daemon: the chats shown
+        // here are asked for again, and any whose agent is gone go.
+        let chats: Vec<SessionId> = self.chats.keys().copied().collect();
+        for session in chats {
+            if self.can_chat(session) {
+                self.call(Call::ChatAttach { session }, cx);
+            } else {
+                self.chats.remove(&session);
+            }
+        }
         cx.notify();
     }
 
@@ -1815,6 +1872,14 @@ impl Shell {
                     view.update(cx, |view, cx| view.apply_delta(&delta, cx));
                 }
             }
+            Update::Chat { session, reset, first, items, live, .. } => {
+                if let Some(view) = self.chats.get(&session)
+                    && !view.update(cx, |view, cx| view.apply(reset, first, items, live, cx))
+                {
+                    // Items went past unseen: the conversation again, whole.
+                    self.call(Call::ChatAttach { session }, cx);
+                }
+            }
             Update::Meta(meta) => {
                 if let Some(title) = &meta.title {
                     self.table.set_title(meta.session, title);
@@ -1835,6 +1900,7 @@ impl Shell {
                 self.table.remove(session);
                 self.retract_stale_note(session);
                 self.views.remove(&session);
+                self.chats.remove(&session);
                 // The tab goes with it, in any window (DM10); the list loses
                 // its row whether or not there was a tab.
                 self.apply(cx, |ws| ws.remove_session(layout_id(session)));
@@ -1911,6 +1977,11 @@ impl Shell {
         self.retract_stale_note(id);
         if let Some((view, _)) = self.views.get(&id) {
             view.update(cx, |view, cx| view.set_info(session, cx));
+        }
+        // The agent stopped reporting — it exited, or a run without the
+        // plugin replaced it: there is no chat left, and the terminal shows.
+        if !self.can_chat(id) && self.chats.contains_key(&id) {
+            self.toggle_chat(id, cx);
         }
         // Pinned or unpinned elsewhere: its tab changes sides here too.
         if flipped {

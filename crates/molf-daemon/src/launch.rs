@@ -31,6 +31,7 @@ pub struct Launcher {
     hooks_socket: PathBuf,
     holders_dir: PathBuf,
     legacy_holders: Option<PathBuf>,
+    chat_socket: PathBuf,
     installed: bool,
 }
 
@@ -58,6 +59,7 @@ impl Launcher {
             hooks_socket: dirs.hooks_socket(),
             holders_dir,
             legacy_holders,
+            chat_socket: dirs.chat_socket(),
             installed,
         }
     }
@@ -121,6 +123,11 @@ impl Launcher {
         let path = std::env::var("PATH").unwrap_or_default();
         let path = if config.track_agents { format!("{}:{path}", self.shim_dir.display()) } else { path };
         env.push(("PATH".to_string(), path));
+        // What Claude Code's plugin looks for; without it the plugin stays
+        // silent and the tab has no chat view (`agents.chat`, D200).
+        if config.track_agents && config.chat {
+            env.push(("MOLF_CHAT_SOCKET".to_string(), self.chat_socket.to_string_lossy().into_owned()));
+        }
 
         if is_shell && config.shell_integration && self.ensure_scripts() {
             self.integrate(&mut launch, &mut env);

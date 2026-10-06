@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window exists before Compose draws its first frame, and on
+         Android 12+ the system splash takes its colour from the same
+         place. Without an explicit colour both show the platform default
+         instead of the app's background (Theme.kt, `bg`). -->
+    <color name="window_background">#0B0E14</color>
+
+    <style name="Theme.Molf" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:colorBackground">@color/window_background</item>
+    </style>
+</resources>

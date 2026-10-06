@@ -1,0 +1,1 @@
+{ "name": "molf-probe", "version": "0.1.0", "description": "Spike: does a function-hook plugin reach molf's daemon from an interactive session" }

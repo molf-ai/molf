@@ -162,6 +162,7 @@ fn to_config(settings: &DaemonSettings) -> Config {
         track_agents: settings.agents.track,
         names_from_prompt: settings.agents.names_from_prompt,
         names_from_agent: settings.agents.names_from_agent,
+        chat: settings.agents.chat,
         idle_exit: Duration::from_secs(settings.idle_exit_seconds),
         tray: settings.tray,
         voice: settings.voice.clone(),

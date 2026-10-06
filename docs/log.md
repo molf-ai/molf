@@ -598,3 +598,5 @@
 | Mac: вкладка — это сессия; списка сессий нет, закрытие вкладки завершает сессию с вопросом о работающей программе; имя от заголовка Claude и без хуков | W15, D195 | 2026-10-02 |
 | macOS: runtime-каталог в `~/.molf` — уборка `$TMPDIR` унесла интеграцию zsh; перенос держателей и ссылка на старом месте | D196 | 2026-10-02 |
 | окно Mac перезапускается само после установки новой сборки: процесс старого бандла терял микрофон | W16, D197 | 2026-10-02 |
+| чат для Claude Code поверх живого pty: `Terminal \| Chat` на вкладке, `ctrl-shift-j`, плагин molf в `claude`, разрешения кнопками, сообщения, `/model`, `/effort`, Interrupt; `agents.chat` | [sessions.md](spec/sessions.md) S12–S16, D200, [`research/claude-plugin`](../research/claude-plugin/README.md) | 2026-10-05; вживую под Xvfb с настоящим `claude` на haiku; на Wayland и Mac ждёт владельца |
+| чат агента на iPhone: «Show as Chat» на экране сессии, сообщения, Allow и Deny, модель и effort, Interrupt; в фоне запрос разрешения уходит в терминал | [mobile.md](spec/mobile.md) MB16, D201 | 2026-10-06 |

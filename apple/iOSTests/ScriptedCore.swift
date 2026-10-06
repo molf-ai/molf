@@ -60,6 +60,17 @@ final class ScriptedCore: CoreProtocol, @unchecked Sendable {
     func initLogging() {}
     func log(level: String, message: String) {}
     func markSeen(host: String, session: UInt64) { record("markSeen \(host) \(session)") }
+    var scriptedChat: ChatSnapshot?
+    func chatOpen(host: String, session: UInt64) { record("chatOpen \(host) \(session)") }
+    func chatClose(host: String, session: UInt64) { record("chatClose \(host) \(session)") }
+    func chat(host: String, session: UInt64) -> ChatSnapshot? { scriptedChat }
+    var scriptedCommands: [ChatCommandRow] = []
+    func chatCommands(host: String, session: UInt64) -> [ChatCommandRow] { scriptedCommands }
+    func chatSend(host: String, session: UInt64, text: String) { record("chatSend \(host) \(session) \(text)") }
+    func chatAnswer(host: String, session: UInt64, ask: String, allow: Bool) { record("chatAnswer \(host) \(session) \(ask) \(allow)") }
+    func chatModel(host: String, session: UInt64, name: String) { record("chatModel \(host) \(session) \(name)") }
+    func chatEffort(host: String, session: UInt64, level: String) { record("chatEffort \(host) \(session) \(level)") }
+    func chatInterrupt(host: String, session: UInt64) { record("chatInterrupt \(host) \(session)") }
     func networkChanged() { record("networkChanged") }
     func pair(link: String) throws -> String {
         record("pair \(link)")

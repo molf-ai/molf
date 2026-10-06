@@ -365,6 +365,7 @@ impl SettingsView {
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings() else { return self.waiting(colors, cx) };
         let names_from_agent = daemon.settings.agents.names_from_agent;
+        let chat_on = daemon.settings.agents.chat;
         let font = mono(cx);
         let info =
             self.daemon.agents.as_ref().and_then(|found| found.iter().find(|f| f.name == agent.command()).cloned());
@@ -428,10 +429,31 @@ impl SettingsView {
             ),
             Agent::Codex => text_row(colors, t!("settings-codex-names"), Some(t!("settings-codex-names-about").into())),
         };
+        // The chat view is Claude Code's alone: only its plugin reports (D200).
+        let chat = (agent == Agent::Claude).then(|| {
+            section(
+                colors,
+                t!("settings-chat-section"),
+                card(
+                    colors,
+                    [row(
+                        colors,
+                        t!("settings-chat"),
+                        Some(t!("settings-chat-about").into()),
+                        switch("chat-view", t!("settings-chat"), chat_on, |on, _, cx| {
+                            with_shell(cx, move |shell, cx| {
+                                shell.edit_daemon(vec![daemon_set(&["agents", "chat"], on)], cx)
+                            })
+                        }),
+                    )],
+                ),
+            )
+        });
         v_flex()
             .gap_6()
             .child(section(colors, t!("settings-program"), program))
             .child(section(colors, t!("settings-names"), card(colors, [names])))
+            .children(chat)
             .child(note(colors, t!("settings-agent-note")))
             .into_any_element()
     }

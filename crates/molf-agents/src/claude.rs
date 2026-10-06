@@ -80,6 +80,8 @@ pub(crate) fn hooks_file(runtime_dir: &Path) -> PathBuf {
     plugin_dir(runtime_dir).join("hooks").join("hooks.json")
 }
 
+const CHAT_MODULE: &str = include_str!("claude_plugin/register.ts");
+
 /// Where the hooks were before the plugin; a daemon of this version clears it.
 const OLD_SETTINGS_FILE: &str = "claude-hooks.json";
 
@@ -114,6 +116,7 @@ pub(crate) fn prepare(runtime_dir: &Path, hook: &Path) -> std::io::Result<Inject
     let dir = plugin_dir(runtime_dir);
     let manifest = dir.join(".claude-plugin").join("plugin.json");
     let hooks = hooks_file(runtime_dir);
+    let chat = hooks.with_file_name("register.ts");
     for parent in [&manifest, &hooks].into_iter().filter_map(|file| file.parent()) {
         std::fs::create_dir_all(parent)?;
     }
@@ -124,6 +127,7 @@ pub(crate) fn prepare(runtime_dir: &Path, hook: &Path) -> std::io::Result<Inject
     )?;
     let text = serde_json::to_string_pretty(&settings(utf8(hook)?)).map_err(std::io::Error::other)?;
     write_if_changed(&hooks, text.as_bytes(), 0o644)?;
+    write_if_changed(&chat, CHAT_MODULE.as_bytes(), 0o644)?;
     crate::files::remove_if_present(&runtime_dir.join(OLD_SETTINGS_FILE))?;
     Ok(Injection { words: vec!["--plugin-dir".into(), utf8(&dir)?.to_string()], env: TERMINAL })
 }
@@ -136,7 +140,7 @@ const TERMINAL: &[(&str, &str)] = &[("TERM_PROGRAM", "ghostty"), ("TERM_PROGRAM_
 fn plugin() -> Value {
     json!({
         "name": "molf",
-        "description": "Tells molf whether this agent is working, waiting for you or done. Added by molf's shim for this run only."
+        "description": "Tells molf whether this agent is working, waiting for you or done, and shows it as a chat in molf next to its terminal. Added by molf's shim for this run only."
     })
 }
 
@@ -213,7 +217,7 @@ fn settings(hook: &str) -> Value {
             (event.to_string(), entry)
         })
         .collect();
-    json!({ "hooks": hooks })
+    json!({ "modules": ["./register.ts"], "hooks": hooks })
 }
 
 #[cfg(test)]

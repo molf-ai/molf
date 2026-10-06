@@ -108,6 +108,7 @@ struct Noted {
     notices: Mutex<Vec<String>>,
     attention: Mutex<Vec<(u64, String, Option<molf_mobile::AgentDot>)>>,
     dictations: Mutex<Vec<(u64, String, bool, String)>>,
+    chats: Mutex<Vec<u64>>,
     discarded: std::sync::atomic::AtomicBool,
     late: std::sync::atomic::AtomicBool,
 }
@@ -139,6 +140,9 @@ impl Listener for Noted {
             self.late.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         self.dictations.lock().unwrap().push((session, text, delivered, failure));
+    }
+    fn chat_changed(&self, _host: String, session: u64) {
+        self.chats.lock().unwrap().push(session);
     }
 }
 
@@ -878,6 +882,7 @@ impl Listener for Echo {
     fn attention(&self, _host: String, _session: u64, _name: String, _state: molf_mobile::AgentDot) {}
     fn attention_gone(&self, _host: String, _session: u64) {}
     fn dictation_done(&self, _host: String, _session: u64, _text: String, _delivered: bool, _failure: String) {}
+    fn chat_changed(&self, _host: String, _session: u64) {}
 }
 
 #[test]
@@ -1154,4 +1159,122 @@ fn what_the_phone_logs_reaches_a_file_beside_the_daemons_log() {
         })
     };
     assert!(until(reported), "no phone log beside {}", logs.display());
+}
+
+fn plugin_run() -> String {
+    format!("{}-chat", std::process::id())
+}
+
+fn plugin(daemon: &Daemon, session: &SessionInfo, route: &str, mut body: serde_json::Value) -> String {
+    use std::io::{Read, Write};
+    body["session"] = serde_json::json!(session.id.0);
+    body["incarnation"] = serde_json::json!(session.incarnation);
+    body["run"] = serde_json::json!(plugin_run());
+    let body = body.to_string();
+    let mut stream = std::os::unix::net::UnixStream::connect(daemon.dirs.chat_socket()).unwrap();
+    write!(stream, "POST /{route} HTTP/1.1\r\nHost: molf\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer.split_once("\r\n\r\n").unwrap().1.to_string()
+}
+
+#[test]
+fn the_phone_shows_an_agent_as_a_chat_answers_it_and_gives_it_back_to_the_terminal_in_the_background() {
+    use molf_mobile::ChatEntry;
+    use serde_json::json;
+
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "agent");
+    daemon.hub.agent_event(molf_agents::HookEvent {
+        session: session.id.0,
+        incarnation: session.incarnation,
+        run: plugin_run(),
+        agent: molf_agents::Agent::Claude,
+        signal: molf_agents::Signal::Started,
+    });
+    plugin(&daemon, &session, "start", json!({ "model": "opus", "items": [{ "kind": "user", "text": "earlier" }] }));
+    let chat_flag = || {
+        core.sessions(host.clone())
+            .into_iter()
+            .find(|s| s.id == session.id.0)
+            .and_then(|s| s.agent)
+            .is_some_and(|a| a.chat)
+    };
+    assert!(until(chat_flag), "the row says the agent can be a chat");
+
+    let id = session.id.0;
+    core.chat_open(host.clone(), id);
+    let entries = || core.chat(host.clone(), id).map(|chat| chat.entries).unwrap_or_default();
+    assert!(until(|| entries() == [ChatEntry::User { number: 0, text: "earlier".into() }]));
+    assert_eq!(core.chat(host.clone(), id).unwrap().model.as_deref(), Some("opus"));
+    plugin(&daemon, &session, "commands", json!({ "commands": [{ "name": "compact", "description": "Clear the history" }] }));
+    assert!(until(|| core.chat_commands(host.clone(), id).iter().any(|c| c.name == "compact" && c.description == "Clear the history")));
+    assert!(!noted.chats.lock().unwrap().is_empty());
+
+    plugin(
+        &daemon,
+        &session,
+        "items",
+        json!({ "items": [
+            { "kind": "tool", "id": "t1", "name": "Bash", "input": { "command": "cargo test" } },
+            { "kind": "result", "id": "t1", "text": "ok", "error": false },
+        ] }),
+    );
+    let tool = ChatEntry::Tool {
+        number: 1,
+        name: "Bash".into(),
+        summary: "cargo test".into(),
+        output: Some("ok".into()),
+        failed: false,
+    };
+    assert!(until(|| entries().last() == Some(&tool)), "{:?}", entries());
+
+    let ask = json!({ "id": "t2", "tool": "Bash", "input": { "command": "rm -rf target" } });
+    let answered = std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| plugin(&daemon, &session, "ask", ask.clone()));
+        let question = || core.chat(host.clone(), id).and_then(|chat| chat.question);
+        assert!(until(|| question().is_some_and(|q| q.summary == "rm -rf target")));
+        core.chat_answer(host.clone(), id, "t2".into(), true);
+        waiting.join().unwrap()
+    });
+    assert_eq!(answered, "allow");
+
+    let order = std::thread::scope(|scope| {
+        let polling = scope.spawn(|| plugin(&daemon, &session, "poll", json!({})));
+        std::thread::sleep(Duration::from_millis(200));
+        core.chat_send(host.clone(), id, "now the docs".into());
+        polling.join().unwrap()
+    });
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&order).unwrap(),
+        json!({ "kind": "prompt", "text": "now the docs" })
+    );
+
+    core.background();
+    std::thread::sleep(Duration::from_millis(300));
+    let started = Instant::now();
+    assert_eq!(plugin(&daemon, &session, "ask", json!({ "id": "t3", "tool": "Bash", "input": {} })), "ask");
+    assert!(started.elapsed() < Duration::from_secs(2), "a pocketed phone held the agent's question");
+
+    let told = noted.chats.lock().unwrap().len();
+    core.foreground();
+    assert!(until(|| noted.chats.lock().unwrap().len() > told), "the return attaches the chat again");
+    let answered = std::thread::scope(|scope| {
+        let waiting =
+            scope.spawn(|| plugin(&daemon, &session, "ask", json!({ "id": "t4", "tool": "Bash", "input": {} })));
+        let question = || core.chat(host.clone(), id).and_then(|chat| chat.question);
+        assert!(until(|| question().is_some_and(|q| q.id == "t4")));
+        core.chat_answer(host.clone(), id, "t4".into(), false);
+        waiting.join().unwrap()
+    });
+    assert_eq!(answered, "deny");
+
+    core.chat_close(host.clone(), id);
+    assert!(core.chat(host.clone(), id).is_none());
+    assert!(until(|| plugin(&daemon, &session, "ask", json!({ "id": "t5", "tool": "Bash", "input": {} })) == "ask"));
 }

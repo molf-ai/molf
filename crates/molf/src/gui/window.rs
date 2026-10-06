@@ -202,7 +202,10 @@ impl WindowView {
         self.focused = target.map(|t| t.0);
         let to_terminal = std::mem::take(&mut self.to_terminal);
         let terminal = match target {
-            Some((_, Content::Session(session))) => shell.view(session).map(|view| view.focus_handle(cx)),
+            Some((_, Content::Session(session))) => match shell.chat_view(session) {
+                Some(chat) => Some(chat.focus_handle(cx)),
+                None => shell.view(session).map(|view| view.focus_handle(cx)),
+            },
             _ => None,
         };
         let list_focused = self.list.read(cx).has_focus(window, cx);
@@ -267,6 +270,14 @@ impl WindowView {
             this.act(cx, |shell, id, cx| {
                 if let Some(tab) = shell.model().selected_tab(id) {
                     shell.close_tab(tab, cx);
+                }
+            })
+        }))
+        .on_action(cx.listener(|this, _: &ws_actions::ToggleChat, _, cx| {
+            this.act(cx, |shell, id, cx| {
+                let model = shell.model();
+                if let Some(session) = model.selected_tab(id).and_then(|t| model.tab(t)).and_then(|t| t.session()) {
+                    shell.toggle_chat(shell::wire_id(session), cx);
                 }
             })
         }))
@@ -743,6 +754,9 @@ impl WindowView {
         let c = super::chrome::chrome(cx);
         let content = match group.selected().map(|tab| tab.content) {
             Some(Content::SessionList) => div().size_full().bg(c.sidebar).child(self.list.clone()).into_any_element(),
+            Some(Content::Session(session)) if let Some(chat) = shell.chat_view(session) => {
+                chat.clone().into_any_element()
+            }
             Some(Content::Session(session)) => shell
                 .view(session)
                 .cloned()
@@ -959,4 +973,29 @@ impl Render for WindowView {
             .children(Root::render_dialog_layer(window, cx))
             .into_any_element()
     }
+}
+
+pub(super) fn chat_switch(session: molf_proto::SessionId, chat: bool) -> AnyElement {
+    use gpui_component::{
+        Selectable as _,
+        button::{Button, ButtonVariants as _},
+    };
+    let half = |id: &'static str, label: String, selected: bool| {
+        Button::new((id, session.0))
+            .label(label)
+            .ghost()
+            .xsmall()
+            .selected(selected)
+            .tooltip_with_action(t!("cmd-workspace-toggle-chat"), &ws_actions::ToggleChat, None)
+            .on_click(move |_, _, cx| shell::later(cx, move |shell, cx| shell.toggle_chat(session, cx)))
+    };
+    div()
+        .debug_selector(|| "chat-switch".to_string())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(half("view-terminal", t!("view-terminal"), !chat))
+        .child(half("view-chat", t!("view-chat"), chat))
+        .into_any_element()
 }

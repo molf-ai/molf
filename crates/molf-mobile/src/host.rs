@@ -225,6 +225,7 @@ struct HostModel {
     /// The live connection, while there is one: what input goes through.
     client: Option<Arc<Client>>,
     showings: HashMap<SessionId, Showing>,
+    chats: HashMap<SessionId, crate::chat::Conversation>,
     /// Sessions `molf <folder>` asked the window to open (A4), until the
     /// interface takes them.
     opened: Vec<u64>,
@@ -301,8 +302,9 @@ impl HostLink {
     /// The showings let go for the background (MB7): the daemon stops
     /// sending screens; the copies stay for the return.
     pub fn detach_all(&self) {
-        let (client, sessions) = {
+        let (client, sessions, chats) = {
             let mut model = self.model.lock().unwrap();
+            let chats: Vec<SessionId> = model.chats.keys().copied().collect();
             let sessions: Vec<SessionId> = model
                 .showings
                 .iter_mut()
@@ -312,13 +314,41 @@ impl HostLink {
                     *id
                 })
                 .collect();
-            (model.client.clone(), sessions)
+            (model.client.clone(), sessions, chats)
         };
         if let Some(client) = client {
             for session in sessions {
                 client.send(Call::Detach { session });
             }
+            for session in chats {
+                client.send(Call::ChatDetach { session });
+            }
         }
+    }
+
+    pub fn chat_attach(&self, session: SessionId) {
+        let client = {
+            let mut model = self.model.lock().unwrap();
+            model.chats.entry(session).or_default();
+            model.client.clone()
+        };
+        if let Some(client) = client {
+            client.send(Call::ChatAttach { session });
+        }
+    }
+
+    pub fn chat_detach(&self, session: SessionId) {
+        let client = {
+            let mut model = self.model.lock().unwrap();
+            model.chats.remove(&session).and(model.client.clone())
+        };
+        if let Some(client) = client {
+            client.send(Call::ChatDetach { session });
+        }
+    }
+
+    pub fn chat<T>(&self, session: SessionId, read: impl FnOnce(&crate::chat::Conversation) -> T) -> Option<T> {
+        self.model.lock().unwrap().chats.get(&session).map(read)
     }
 
     pub fn order(&self, msg: Msg) {
@@ -795,13 +825,17 @@ impl Worker {
                 return false;
             }
         }
-        let showings: Vec<(SessionId, u16, u16)> = {
+        let (showings, chats): (Vec<(SessionId, u16, u16)>, Vec<SessionId>) = {
             let mut model = self.model.lock().unwrap();
             model.client = Some(client.clone());
             // A showing of a session the daemon no longer has is over.
-            let HostModel { sessions, showings, .. } = &mut *model;
+            let HostModel { sessions, showings, chats, .. } = &mut *model;
             showings.retain(|id, _| sessions.contains(*id));
-            model.showings.iter().map(|(id, s)| (*id, s.cols, s.rows)).collect()
+            chats.retain(|id, _| sessions.contains(*id));
+            (
+                model.showings.iter().map(|(id, s)| (*id, s.cols, s.rows)).collect(),
+                model.chats.keys().copied().collect(),
+            )
         };
         self.set_state(HostState::Connected);
         self.listener.sessions_changed(self.host());
@@ -809,6 +843,9 @@ impl Worker {
         tracing::info!(host = self.short(), showings = showings.len(), "session list received");
         for (session, cols, rows) in showings {
             self.reattach(&client, session, cols, rows);
+        }
+        for session in chats {
+            client.send(Call::ChatAttach { session });
         }
         loop {
             if self.stopping() {
@@ -838,12 +875,23 @@ impl Worker {
                         self.set_state(HostState::Connecting);
                         return false;
                     }
-                    let showings: Vec<(SessionId, u16, u16)> = {
+                    let (showings, chats): (Vec<(SessionId, u16, u16)>, Vec<SessionId>) = {
                         let model = self.model.lock().unwrap();
-                        model.showings.iter().filter(|(_, s)| s.detached).map(|(id, s)| (*id, s.cols, s.rows)).collect()
+                        (
+                            model
+                                .showings
+                                .iter()
+                                .filter(|(_, s)| s.detached)
+                                .map(|(id, s)| (*id, s.cols, s.rows))
+                                .collect(),
+                            model.chats.keys().copied().collect(),
+                        )
                     };
                     for (session, cols, rows) in showings {
                         self.reattach(&client, session, cols, rows);
+                    }
+                    for session in chats {
+                        client.send(Call::ChatAttach { session });
                     }
                 }
                 Ok(Msg::Event(_, Event::Closed { intended })) => {
@@ -941,6 +989,17 @@ impl Worker {
             Update::DevicePaired { .. } if matches!(self.reach, Reach::Local { .. }) => {
                 self.listener.notice(self.host(), "device_paired".into());
             }
+            Update::Chat { session, reset, first, items, live, commands } => {
+                let applied = self.model.lock().unwrap().chats.get_mut(&session).map(|conversation| {
+                    conversation.learn_commands(commands);
+                    conversation.apply(reset, first, items, live)
+                });
+                match applied {
+                    Some(true) => self.listener.chat_changed(self.host(), session.0),
+                    Some(false) => client.send(Call::ChatAttach { session }),
+                    None => {}
+                }
+            }
             Update::Problems { problems } => {
                 self.model.lock().unwrap().problems = problems;
                 self.listener.settings_changed(self.host());
@@ -971,6 +1030,7 @@ impl Worker {
                     let mut model = self.model.lock().unwrap();
                     if let Update::SessionRemoved { session } = &other {
                         model.showings.remove(session);
+                        model.chats.remove(session);
                     }
                     model.sessions.apply(&other)
                 };

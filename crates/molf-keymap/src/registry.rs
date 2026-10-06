@@ -284,6 +284,9 @@ commands! {
             "right" => "cmd-workspace-move-tab-to-pane-right",
         ];
         ToggleSidebar () => "cmd-workspace-toggle-sidebar";
+        /// The active tab's Claude Code session as a chat, or back as its
+        /// terminal (D200). Nothing where the agent does not report.
+        ToggleChat () needs [Tab] => "cmd-workspace-toggle-chat";
         /// Into the session list, opening it if hidden (W10, S2).
         FocusSidebar () => "cmd-workspace-focus-sidebar";
         CommandPalette () => "cmd-workspace-command-palette";

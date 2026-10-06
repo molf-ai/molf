@@ -17,6 +17,8 @@ import molf.core.KeyRole
 import molf.core.ExtraKeyRow
 import molf.core.HostInfo
 import molf.core.HostState
+import molf.core.ChatCommandRow
+import molf.core.ChatSnapshot
 import molf.core.Listener
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
@@ -576,6 +578,15 @@ private class ScriptedCore : CoreInterface {
         return null
     }
     override fun markSeen(host: String, session: ULong) { calls += "markSeen $host $session" }
+    override fun chatOpen(host: String, session: ULong) { calls += "chatOpen $host $session" }
+    override fun chatClose(host: String, session: ULong) { calls += "chatClose $host $session" }
+    override fun chat(host: String, session: ULong): ChatSnapshot? = null
+    override fun chatCommands(host: String, session: ULong): List<ChatCommandRow> = emptyList()
+    override fun chatSend(host: String, session: ULong, text: String) { calls += "chatSend $host $session $text" }
+    override fun chatAnswer(host: String, session: ULong, ask: String, allow: Boolean) { calls += "chatAnswer $host $session $ask $allow" }
+    override fun chatModel(host: String, session: ULong, name: String) { calls += "chatModel $host $session $name" }
+    override fun chatEffort(host: String, session: ULong, level: String) { calls += "chatEffort $host $session $level" }
+    override fun chatInterrupt(host: String, session: ULong) { calls += "chatInterrupt $host $session" }
     var selected: SelectionSnapshot? = null
     override fun selectWord(host: String, session: ULong, col: Float, row: ULong): SelectionSnapshot? {
         calls += "selectWord $host $session $col,$row"

@@ -10,6 +10,7 @@
 //! everything else returns at once and is fit for the main thread.
 
 mod api;
+mod chat;
 mod dictation;
 mod host;
 mod journal;

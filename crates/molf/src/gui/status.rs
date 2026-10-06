@@ -77,7 +77,7 @@ mod tests {
             cols: 80,
             rows: 24,
             lifecycle: Default::default(),
-            agent: Some(AgentInfo { name: "claude".into(), state, what: None, seen, ask, since }),
+            agent: Some(AgentInfo { name: "claude".into(), state, what: None, seen, ask, since, chat: false }),
             history_lost: false,
             pinned: false,
             resume: None,

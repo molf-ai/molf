@@ -71,6 +71,7 @@ enum PairFailure: Error, Equatable {
 final class CoreBridge: Listener, @unchecked Sendable {
     weak var model: Model?
     private let pending = Mutex<Set<SessionRef>>([])
+    private let pendingChats = Mutex<Set<SessionRef>>([])
 
     private func hop(_ run: @escaping @MainActor (Model) -> Void) {
         DispatchQueue.main.async { [weak self] in
@@ -103,6 +104,14 @@ final class CoreBridge: Listener, @unchecked Sendable {
     }
     func dictationDone(host: String, session: UInt64, text: String, delivered: Bool, notice: String) {
         hop { $0.dictationDone(text: text, delivered: delivered, notice: notice) }
+    }
+    func chatChanged(host: String, session: UInt64) {
+        let ref = SessionRef(host: host, session: session)
+        guard pendingChats.withLock({ $0.insert(ref).inserted }) else { return }
+        hop { model in
+            self.pendingChats.withLock { _ = $0.remove(ref) }
+            model.chatChanged(ref)
+        }
     }
 }
 
@@ -146,6 +155,9 @@ final class Model {
     }
     var terminalBackground: UInt32?
     @ObservationIgnored weak var terminal: TerminalView?
+    var asChat: Set<SessionRef> = []
+    var chat: ChatSnapshot?
+    var chatCommands: [ChatCommandRow] = []
     var extraKeys: [String: [ExtraKeyRow]] = [:]
     var voice: [String: Bool] = [:]
     var sticky: UInt8 = 0
@@ -242,6 +254,9 @@ final class Model {
         let list = core.sessions(host: host)
         store(list, for: host)
         refreshHosts()
+        for ref in asChat where ref.host == host && !canChat(ref) {
+            closeChat(ref)
+        }
         if let front, front.host == host, !list.contains(where: { $0.id == front.session }) {
             path = []
         }
@@ -302,14 +317,93 @@ final class Model {
     private func showing(from old: SessionRef?) {
         if let old {
             core.detach(host: old.host, session: old.session)
+            if asChat.contains(old) {
+                core.chatClose(host: old.host, session: old.session)
+            }
         }
+        chat = nil
         screen = nil
         sticky = 0
         textLine = false
         if let ref = front {
             core.markSeen(host: ref.host, session: ref.session)
             core.attach(host: ref.host, session: ref.session, cols: cells.cols, rows: cells.rows)
+            if asChat.contains(ref) {
+                openChat(ref)
+            }
         }
+    }
+
+    func canChat(_ ref: SessionRef) -> Bool {
+        row(ref)?.agent?.chat == true
+    }
+
+    var showsChat: Bool {
+        front.map { asChat.contains($0) && canChat($0) } ?? false
+    }
+
+    func toggleChat(_ ref: SessionRef) {
+        if asChat.contains(ref) {
+            closeChat(ref)
+        } else if canChat(ref) {
+            asChat.insert(ref)
+            openChat(ref)
+        }
+    }
+
+    private func openChat(_ ref: SessionRef) {
+        core.chatOpen(host: ref.host, session: ref.session)
+        chat = core.chat(host: ref.host, session: ref.session)
+        chatCommands = core.chatCommands(host: ref.host, session: ref.session)
+    }
+
+    private func closeChat(_ ref: SessionRef) {
+        asChat.remove(ref)
+        core.chatClose(host: ref.host, session: ref.session)
+        if front == ref {
+            chat = nil
+        }
+    }
+
+    func chatChanged(_ ref: SessionRef) {
+        guard front == ref, asChat.contains(ref) else { return }
+        chat = core.chat(host: ref.host, session: ref.session)
+        let commands = core.chatCommands(host: ref.host, session: ref.session)
+        if commands != chatCommands {
+            chatCommands = commands
+        }
+    }
+
+    func commands(matching draft: String) -> [ChatCommandRow] {
+        guard draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) else { return [] }
+        let typed = draft.dropFirst().lowercased()
+        return Array(chatCommands.filter { $0.name.lowercased().hasPrefix(typed) }.prefix(8))
+    }
+
+    func sendToChat(_ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let ref = front, !text.isEmpty else { return }
+        core.chatSend(host: ref.host, session: ref.session, text: text)
+    }
+
+    func answerChat(allow: Bool) {
+        guard let ref = front, let question = chat?.question else { return }
+        core.chatAnswer(host: ref.host, session: ref.session, ask: question.id, allow: allow)
+    }
+
+    func chooseModel(_ name: String) {
+        guard let ref = front else { return }
+        core.chatModel(host: ref.host, session: ref.session, name: name)
+    }
+
+    func chooseEffort(_ level: String) {
+        guard let ref = front else { return }
+        core.chatEffort(host: ref.host, session: ref.session, level: level)
+    }
+
+    func interruptChat() {
+        guard let ref = front else { return }
+        core.chatInterrupt(host: ref.host, session: ref.session)
     }
 
     func resize(cols: UInt16, rows: UInt16) {

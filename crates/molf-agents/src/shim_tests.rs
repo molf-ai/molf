@@ -117,6 +117,9 @@ fn the_real_cli_is_found_behind_the_shim_and_gets_the_hooks() {
         report[2..],
         ["[--plugin-dir]".to_string(), format!("[{}]", plugin.display()), "[-p]".into(), "[hello]".into()]
     );
+    for file in [".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.ts"] {
+        assert!(plugin.join(file).is_file(), "{file}");
+    }
 }
 
 #[test]
@@ -490,8 +493,12 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
     stand_in(&world.real, "codex", "codex-cli 0.155.0");
     world.install();
-    let files =
-        [world.shims.join("claude"), world.shims.join("codex"), world.runtime.join("claude-plugin/hooks/hooks.json")];
+    let files = [
+        world.shims.join("claude"),
+        world.shims.join("codex"),
+        world.runtime.join("claude-plugin/hooks/hooks.json"),
+        world.runtime.join("claude-plugin/hooks/register.ts"),
+    ];
     let identity = |path: &PathBuf| {
         let meta = fs::symlink_metadata(path).unwrap();
         (meta.ino(), meta.mtime(), meta.mtime_nsec())
@@ -513,7 +520,7 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     executable(&moved, "#!/bin/sh\nexit 0\n");
     install_and_wait(&world.shims, &world.runtime, &moved, &world.real);
     assert_eq!(fs::read_link(&link).unwrap(), moved);
-    assert_eq!(files.iter().map(identity).collect::<Vec<_>>(), before[..3]);
+    assert_eq!(files.iter().map(identity).collect::<Vec<_>>(), before[..4]);
 
     uninstall(&world.shims, &world.runtime).unwrap();
     assert_eq!(fs::read_dir(&world.shims).unwrap().count(), 0);

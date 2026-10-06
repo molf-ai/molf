@@ -15,17 +15,24 @@ struct TerminalScreen: View {
 
     var body: some View {
         let attaching = model.attaching > 0
-        VStack(spacing: 0) {
-            TerminalRepresentable(model: model, red: model.dictation?.ref == ref)
-                .padding(EdgeInsets(top: 12, leading: 8, bottom: 8, trailing: 8))
-                .overlay(alignment: .top) {
-                    if let progress = model.row(ref)?.progress {
-                        ProgressStrip(progress: progress)
-                    }
+        let chatting = model.showsChat
+        Group {
+            if chatting {
+                ChatScreen(model: model, ref: ref)
+            } else {
+                VStack(spacing: 0) {
+                    TerminalRepresentable(model: model, red: model.dictation?.ref == ref)
+                        .padding(EdgeInsets(top: 12, leading: 8, bottom: 8, trailing: 8))
+                        .overlay(alignment: .top) {
+                            if let progress = model.row(ref)?.progress {
+                                ProgressStrip(progress: progress)
+                            }
+                        }
+                    KeyPanel(model: model, host: ref.host)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, keyboard ? 8 : -8)
                 }
-            KeyPanel(model: model, host: ref.host)
-                .padding(.horizontal, 8)
-                .padding(.bottom, keyboard ? 8 : -8)
+            }
         }
         .background(Color(uiColor: model.terminalBackground.map { UIColor(rgb: $0) } ?? Palette.terminal).ignoresSafeArea())
         .environment(\.colorScheme, terminalScheme)
@@ -35,18 +42,34 @@ struct TerminalScreen: View {
                 TerminalTitle(row: model.row(ref))
                     .environment(\.colorScheme, terminalScheme)
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .compatible) {
-                    if attaching {
-                        ProgressView()
-                    } else {
-                        Label(.attachPhotos, systemImage: "photo.badge.plus")
+            if model.canChat(ref) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { model.toggleChat(ref) } label: {
+                        if chatting {
+                            Label(.viewTerminal, systemImage: "apple.terminal")
+                        } else {
+                            Label(.viewChat, systemImage: "bubble.left.and.text.bubble.right")
+                        }
                     }
+                    .tint(.primary)
+                    .accessibilityIdentifier("chat-toggle")
+                    .environment(\.colorScheme, terminalScheme)
                 }
-                .disabled(attaching)
-                .tint(.primary)
-                .accessibilityIdentifier("attach")
-                .environment(\.colorScheme, terminalScheme)
+            }
+            if !chatting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .compatible) {
+                        if attaching {
+                            ProgressView()
+                        } else {
+                            Label(.attachPhotos, systemImage: "photo.badge.plus")
+                        }
+                    }
+                    .disabled(attaching)
+                    .tint(.primary)
+                    .accessibilityIdentifier("attach")
+                    .environment(\.colorScheme, terminalScheme)
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

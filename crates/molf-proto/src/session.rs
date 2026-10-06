@@ -62,6 +62,10 @@ pub struct AgentInfo {
     /// Seconds since the Unix epoch, on the daemon's clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
+    /// The run reports through molf's plugin, so it can be shown as a chat
+    /// (D200).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
 }
 
 /// What the agent sent: never log it.

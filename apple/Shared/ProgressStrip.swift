@@ -16,12 +16,7 @@ struct ProgressStrip: View {
             ZStack(alignment: .leading) {
                 Rectangle().fill(tint.opacity(0.18))
                 if progress.state == .indeterminate {
-                    TimelineView(.animation) { context in
-                        let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-                        Rectangle().fill(tint)
-                            .frame(width: space.size.width * 0.3)
-                            .offset(x: (space.size.width * 1.3) * phase - space.size.width * 0.3)
-                    }
+                    Sweep(tint: tint, width: space.size.width)
                 } else {
                     Rectangle().fill(tint)
                         .frame(width: space.size.width * Double(progress.percent ?? 100) / 100)
@@ -33,5 +28,19 @@ struct ProgressStrip: View {
         .frame(height: 3)
         .accessibilityElement()
         .accessibilityValue(Text(verbatim: progress.percent.map { "\($0)%" } ?? ""))
+    }
+}
+
+private struct Sweep: View {
+    let tint: Color
+    let width: CGFloat
+    @State private var across = false
+
+    var body: some View {
+        Rectangle().fill(tint)
+            .frame(width: width * 0.3)
+            .offset(x: across ? width : -width * 0.3)
+            .animation(.linear(duration: 1.6).repeatForever(autoreverses: false), value: across)
+            .onAppear { across = true }
     }
 }

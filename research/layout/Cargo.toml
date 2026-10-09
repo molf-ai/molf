@@ -13,8 +13,8 @@ publish = false
 [workspace]
 
 [dependencies]
-# The spelling and the commit are the product's (A8); the commit is held by
-# this directory's Cargo.lock.
+# The spelling and the commit were the product's until D166 moved it to GPUI
+# Kit; the spike stays on them, its commit held by this directory's Cargo.lock.
 gpui = { version = "0.2.2", git = "https://github.com/zed-industries/zed" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 molf-layout = { path = "../../crates/molf-layout" }

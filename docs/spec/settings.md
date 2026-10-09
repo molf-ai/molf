@@ -115,7 +115,7 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 (`SessionList`, `SearchBar`, `Dragging`, `SessionSwitcher`).
 Аккордов на префиксах оболочки нет. Клавишу возвращают терминалу строкой
 `["terminal::SendKeystroke", "ctrl-shift-c"]` в контексте `Terminal`.
-Библиотечные биндинги gpui-component не очищаются — иначе мертвы поля ввода.
+Библиотечные биндинги GPUI Kit не очищаются — иначе мертвы поля ввода.
 
 **C9. Контексты:** `Workspace` (корень окна), `Terminal`, `SearchBar`,
 `SessionList`, `SessionSwitcher`, `CommandPalette`, `Dragging` (флаг корня во
@@ -143,7 +143,7 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 ## Палитра и темы
 
 **C11. Палитра** (архив K12). `ctrl-shift-p` / `cmd-shift-p`; `Command` из
-gpui-component. Строка — имя команды и её клавиша; нечёткий поиск по имени и
+GPUI Kit. Строка — имя команды и её клавиша; нечёткий поиск по имени и
 идентификатору; недоступная команда приглушена с причиной. `Enter` выполняет,
 `Esc` сначала чистит запрос.
 

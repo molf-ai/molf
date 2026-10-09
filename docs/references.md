@@ -45,7 +45,7 @@ molf: у нас другой план — минимальное ядро и п�
 | Восстановление сессий | `references/herdr/src/persist/`, `references/agent_resume.rs` |
 | Голосовой ввод, нарезка аудио, каталог моделей | `references/orca/src/main/speech/` |
 | Зрелые решения общего назначения: вкладки, плавающие окна, настройки, вклады расширений | `references/vscode/` — см. раздел ниже |
-| Готовые виджеты и примитивы для GPUI | `references/gpui-component/crates/{base,ui}/` |
+| Готовые виджеты и примитивы для GPUI | `references/gpui-component/crates/{base,ui}/` (в GPUI Kit — `crates/{base,component}/`) |
 | Скриптовый слой: плагин со своим UI без WebView | `references/gpui-component/crates/shell/`, `docs/gpui-shell.md` |
 
 ## Как получить клоны
@@ -365,7 +365,7 @@ molf быть не хочет. Ходят за поведением — за т�
   примитивов GPUI.
 
 **`crates/shell/` — `gpui-shell`, кандидат на скриптовый слой.**
-Документация: <https://longbridge.github.io/gpui-component/shell/> ·
+Документация: <https://gpui-kit.com/shell/> ·
 спецификация в клоне: `docs/gpui-shell.md`.
 
 Прямо заявленная цель — сделать GPUI-приложение расширяемым на JavaScript,

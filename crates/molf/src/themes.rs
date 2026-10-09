@@ -6,14 +6,14 @@
 //! desktop's light/dark choice comes from GPUI (the portal on Linux); the
 //! palettes come from the JSON files here. Nothing is read from GTK or Qt.
 
-use gpui::{App, SharedString, WindowAppearance, px};
-use gpui_component::{Theme, ThemeMode, ThemeRegistry};
+use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
+use gpui_kit::{App, SharedString, WindowAppearance, px};
 
 use molf_settings::gui::{Appearance, Mode};
 
 use crate::gui::scale;
 
-/// Every theme file from gpui-component, verbatim (see `themes/NOTICE`).
+/// Every theme file from GPUI Kit, verbatim (see `themes/NOTICE`).
 const EMBEDDED: &[(&str, &str)] = &[
     ("adventure", include_str!("../themes/adventure.json")),
     ("alduin", include_str!("../themes/alduin.json")),
@@ -78,15 +78,19 @@ pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) 
         Mode::Light => ThemeMode::Light,
         Mode::Dark => ThemeMode::Dark,
     };
+    // `change`, not a mode set inside `update`: the files of a mode that did
+    // not change may have been swapped above, and only `change` reloads them.
     Theme::change(mode, None, cx);
-    let theme = Theme::global_mut(cx);
-    theme.font_family = SharedString::from(crate::fonts::UI_FAMILY);
-    theme.mono_font_family = SharedString::from(crate::fonts::MONO_FAMILY);
-    // The library's `Root` makes this the window's rem, so the zoom reaches
-    // every size given in rems (D159). Set outright each time: no theme
-    // file carries a font size, so nothing else would put it back.
+    // `update` keeps the Base layer's copy of the theme in step and redraws
+    // every window; a bare `global_mut` edit would reach neither.
     let zoom = scale::clamp(settings.zoom.get());
-    theme.font_size = px(scale::BASE_REM * zoom);
-    theme.mono_font_size = px(scale::BASE_MONO * zoom);
-    Theme::sync_base(cx);
+    Theme::update(cx, |theme| {
+        theme.font_family = SharedString::from(crate::fonts::UI_FAMILY);
+        theme.mono_font_family = SharedString::from(crate::fonts::MONO_FAMILY);
+        // The Kit's `Root` makes this the window's rem, so the zoom reaches
+        // every size given in rems (D159). Set outright each time: no theme
+        // file carries a font size, so nothing else would put it back.
+        theme.font_size = px(scale::BASE_REM * zoom);
+        theme.mono_font_size = px(scale::BASE_MONO * zoom);
+    });
 }

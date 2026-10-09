@@ -10,16 +10,16 @@
 use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
-use gpui::{
-    AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*,
-};
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
+};
+use gpui_kit::{
+    AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div, prelude::*,
 };
 use molf_proto::{Call, CallResult};
 use molf_settings::daemon::VoiceMode;
@@ -119,7 +119,7 @@ impl SettingsView {
         with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["voice", key], list)], cx));
     }
 
-    fn remove_from_list(key: &'static str, word: String, cx: &mut gpui::App) {
+    fn remove_from_list(key: &'static str, word: String, cx: &mut gpui_kit::App) {
         with_shell(cx, move |shell, cx| {
             let Some(daemon) = shell.daemon_settings() else { return };
             let mut list = match key {

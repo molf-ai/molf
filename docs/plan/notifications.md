@@ -28,7 +28,7 @@
 4. **Трей:** две точки — ждёт и закончил. Проверка: тест выбора точки,
    снимок трея на Linux.
 5. **macOS: свой `UNUserNotificationCenter`** в `notify.rs` — `Desktop`
-   с тем же `connect/show/retract`, delegate после `gpui_component::init`,
+   с тем же `connect/show/retract`, delegate после `gpui_kit::init`,
    звук по `agent.sound`, проверка разрешения на Send test. Проверка: по
    `ssh laptop` собрать `molf.app`, уведомление ушло и снято, когда сессию
    показали; звук, клик и Focus — ждут владельца.

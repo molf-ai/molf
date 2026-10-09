@@ -25,20 +25,20 @@ mod tests;
 
 use std::path::PathBuf;
 
-use gpui::App;
+use gpui_kit::App;
 use molf_platform::{Dirs, Platform};
 use molf_settings::{GuiSettings, Store};
 
 use crate::{fonts, i18n, themes};
 
 pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
-    gpui_platform::application().with_assets(crate::assets::Assets).run(move |cx: &mut App| {
+    gpui_kit::application().with_assets(crate::assets::Assets).run(move |cx: &mut App| {
         // Before any window: a font that is always there costs nothing to
         // resolve, and a font that is missing costs a great deal (D2).
         fonts::register(cx);
         // The widget library first: it installs its own bindings and globals,
         // and ours go on top (C8).
-        gpui_component::init(cx);
+        gpui_kit::init(cx);
         themes::init(cx);
 
         let platform = Platform::current();

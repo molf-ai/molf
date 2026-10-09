@@ -1,8 +1,8 @@
 //! How a terminal looks, as one value handed to every terminal view: the font
 //! and behaviour from `settings.json`, the colours from the active theme (T12).
 
-use gpui::{App, Hsla, Rgba, SharedString};
-use gpui_component::ActiveTheme as _;
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{App, Hsla, Rgba, SharedString};
 use molf_proto::CursorShape;
 use molf_settings::gui::{Bell, Cursor, TerminalLook as Settings};
 
@@ -61,7 +61,7 @@ pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
         rgb(theme.blue_light),
         rgb(theme.magenta_light),
         rgb(theme.cyan_light),
-        if theme.is_dark() { rgb(gpui::white()) } else { background },
+        if theme.is_dark() { rgb(gpui_kit::white()) } else { background },
     ];
     let palette = settings.palette.map_or(derived, |colors| colors.map(|color| color.rgb()));
     TerminalColors { foreground, background, palette }

@@ -117,9 +117,12 @@ jiffy.
 
 ## Версии и сборка
 
-**A8. GPUI** — git-источник `zed-industries/zed` без `rev`, в том же написании,
-что у gpui-component; коммит держит `Cargo.lock` (сейчас `f66ed39`).
-gpui-component — `rev = 14ba786`. Обновляются только вместе (D14, архив A10).
+**A8. GPUI** — через GPUI Kit (бывший gpui-component): одна зависимость
+`gpui-kit = "=0.7.1"` с crates.io, GPUI внутри — снапшот `gpui-pre =0.3.8`,
+который кит закрепляет сам. Код зовёт GPUI `gpui_kit::…`, виджеты —
+`gpui_kit::component::…`; `extern crate gpui_kit as gpui` в корне крейта
+нужен только путям из макросов GPUI. Отдельно GPUI не подключается: это был
+бы второй GPUI без общих типов (D166).
 
 **A9. libghostty-vt** — дерево Ghostty в репозиторий не коммитится (D82).
 `vendor/fetch-ghostty.sh` клонирует его в `vendor/ghostty` на закреплённом

@@ -2,17 +2,17 @@
 //! each agent, Background (C13). Values come from the daemon and edits go
 //! to it; nothing here reads `daemon.json` itself.
 
-use gpui::{
-    AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*,
-};
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::DialogFooter,
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
+};
+use gpui_kit::{
+    AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div, prelude::*,
 };
 use molf_proto::{AgentHooks, AgentState, Call, CallResult, InstalledAgent};
 use serde_json::Value;
@@ -306,7 +306,7 @@ impl SettingsView {
                                 .child(state),
                         ),
                 )
-                .child(gpui_component::Icon::new(Glyph::ChevronRight).size_3p5().text_color(colors.description))
+                .child(gpui_kit::component::Icon::new(Glyph::ChevronRight).size_3p5().text_color(colors.description))
                 .into_any_element()
         });
         let refresh = Button::new("agents-refresh")

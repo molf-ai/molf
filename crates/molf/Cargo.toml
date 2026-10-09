@@ -9,10 +9,7 @@ name = "molf"
 path = "src/main.rs"
 
 [dependencies]
-gpui.workspace = true
-gpui_platform.workspace = true
-gpui-component.workspace = true
-gpui-component-assets.workspace = true
+gpui-kit = { workspace = true, features = ["component", "assets"] }
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -75,5 +72,5 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 
 [dev-dependencies]
 fluent-syntax = "0.12"
-gpui = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"

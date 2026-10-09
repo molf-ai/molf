@@ -3,11 +3,7 @@
 //! calls; the order and the names change only by a person or a reliable
 //! event of an agent.
 
-use gpui::{
-    AnyElement, App, ClickEvent, Context, DragMoveEvent, Entity, FocusHandle, Focusable, Role, SharedString,
-    Subscription, Window, div, prelude::*, px,
-};
-use gpui_component::{
+use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::{DialogButtonProps, DialogFooter},
@@ -15,6 +11,10 @@ use gpui_component::{
     menu::{ContextMenuExt as _, PopupMenuItem},
     tooltip::Tooltip,
     v_flex,
+};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, DragMoveEvent, Entity, FocusHandle, Focusable, Role, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use molf_keymap::actions::sessions::*;
 use molf_layout::Whereabouts;
@@ -48,7 +48,7 @@ impl Render for RowGhost {
 /// when there is no agent. Colour is never the only signal: waiting is a
 /// thick ring, a finished turn not yet seen a filled dot, working a filled
 /// dot of the accent, anything else a thin ring.
-pub fn agent_dot(info: &SessionInfo, theme: &gpui_component::Theme) -> Option<gpui::Div> {
+pub fn agent_dot(info: &SessionInfo, theme: &gpui_kit::component::Theme) -> Option<gpui_kit::Div> {
     let agent = info.agent.as_ref()?;
     let (color, hollow, thick) = match (agent.state, agent.seen) {
         (AgentState::Waiting, _) => (theme.warning, true, true),
@@ -129,7 +129,7 @@ pub struct SessionList {
     cursor: Option<SessionId>,
     editing: Option<Editing>,
     /// The window this list is in: a tab dropped on the list goes to it.
-    view: gpui::WeakEntity<super::window::WindowView>,
+    view: gpui_kit::WeakEntity<super::window::WindowView>,
     /// Where a row being moved would land: before this index, in the
     /// section `.1` says is pinned or not (D115).
     drop_index: Option<(usize, bool)>,
@@ -139,7 +139,7 @@ pub struct SessionList {
 impl SessionList {
     pub fn new(
         window: molf_layout::WindowId,
-        view: gpui::WeakEntity<super::window::WindowView>,
+        view: gpui_kit::WeakEntity<super::window::WindowView>,
         cx: &mut Context<Self>,
     ) -> Self {
         let shell = shell::shell(cx);
@@ -316,11 +316,11 @@ impl SessionList {
             .mt_1()
             .rounded(theme.radius)
             .text_xs()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(theme.muted_foreground)
             .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
             .child(SharedString::from(label))
-            .child(div().font_weight(gpui::FontWeight::NORMAL).child(SharedString::from(count.to_string())))
+            .child(div().font_weight(gpui_kit::FontWeight::NORMAL).child(SharedString::from(count.to_string())))
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
             )
@@ -572,7 +572,7 @@ impl SessionList {
         // The menu's commands act on the cursor: a right click puts it here.
         div()
             .on_mouse_down(
-                gpui::MouseButton::Right,
+                gpui_kit::MouseButton::Right,
                 cx.listener(move |this, _, _, cx| {
                     this.cursor = Some(id);
                     cx.notify();
@@ -627,7 +627,7 @@ impl Render for SessionList {
             .when(!editing, |list| list.key_context("SessionList"))
             // Escape in the name field: the field has nothing to do with it
             // and passes it up; here it means "never mind".
-            .on_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
+            .on_action(cx.listener(|this, _: &gpui_kit::component::input::Escape, window, cx| {
                 if this.editing.is_some() {
                     this.cancel_rename(cx);
                     window.focus(&this.focus, cx);

@@ -20,11 +20,13 @@ use std::{
 };
 
 use futures::channel::oneshot;
-use gpui::{
+use gpui_kit::component::{
+    ActiveTheme as _, Colorize as _, IconName, Sizable as _, spinner::Spinner, tooltip::Tooltip,
+};
+use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, ClipboardItem, Context, Div, Hsla, MouseButton, Role, SharedString,
     Stateful, Task, WeakEntity, div, prelude::*, px,
 };
-use gpui_component::{ActiveTheme as _, Colorize as _, IconName, Sizable as _, spinner::Spinner, tooltip::Tooltip};
 use molf_keymap::actions::voice as actions;
 use molf_proto::{Call, CallResult, SessionId};
 use molf_voice::{Error, Recorder, record::Level, wav};
@@ -338,7 +340,7 @@ impl Dictation {
     }
 
     /// Whether `view` is where the text goes.
-    pub fn is_for(&self, view: gpui::EntityId) -> bool {
+    pub fn is_for(&self, view: gpui_kit::EntityId) -> bool {
         self.target.view.entity_id() == view
     }
 }
@@ -374,7 +376,7 @@ fn beacon(id: &'static str, color: Hsla) -> Div {
         (id, 0u32),
         Animation::new(Duration::from_millis(1600)).repeat().with_max_fps(FPS),
         move |ring, delta| {
-            let grown = 7.0 + 10.0 * gpui::ease_out_quint()(delta);
+            let grown = 7.0 + 10.0 * gpui_kit::ease_out_quint()(delta);
             let offset = (7.0 - grown) / 2.0;
             ring.size(rems_from_px(grown))
                 .left(rems_from_px(offset))
@@ -386,7 +388,7 @@ fn beacon(id: &'static str, color: Hsla) -> Div {
         (id, 1u32),
         Animation::new(Duration::from_millis(1600))
             .repeat()
-            .with_easing(gpui::pulsating_between(0.45, 1.0))
+            .with_easing(gpui_kit::pulsating_between(0.45, 1.0))
             .with_max_fps(FPS),
         |dot, delta| dot.opacity(delta),
     );
@@ -424,7 +426,7 @@ fn meter(dictation: &Dictation, color: Hsla) -> impl IntoElement {
 fn arrive<E: Styled + IntoElement + 'static>(id: &'static str, element: E) -> impl IntoElement {
     element.with_animation(
         id,
-        Animation::new(Duration::from_millis(180)).with_easing(gpui::ease_out_quint()),
+        Animation::new(Duration::from_millis(180)).with_easing(gpui_kit::ease_out_quint()),
         |el, delta| el.opacity(delta).mb(rems_from_px(6.0 * (1.0 - delta))),
     )
 }
@@ -465,7 +467,7 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
                 .rounded_l_full()
                 .hover(move |s| s.bg(hover))
                 .child(beacon("dictation-beacon", rec))
-                .child(div().min_w(rems_from_px(26.)).font_weight(gpui::FontWeight::MEDIUM).with_animation(
+                .child(div().min_w(rems_from_px(26.)).font_weight(gpui_kit::FontWeight::MEDIUM).with_animation(
                     "dictation-elapsed",
                     Animation::new(Duration::from_secs(1)).repeat().with_max_fps(4.0),
                     move |time, _| time.child(elapsed(started)),
@@ -482,7 +484,7 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
                 .justify_center()
                 .rounded_r_full()
                 .hover(move |s| s.bg(hover))
-                .child(gpui_component::Icon::new(IconName::Close).xsmall())
+                .child(gpui_kit::component::Icon::new(IconName::Close).xsmall())
                 .tooltip(|window, cx| {
                     Tooltip::new(t!("voice-discard"))
                         .action(&actions::Cancel, Some("Terminal dictating"))

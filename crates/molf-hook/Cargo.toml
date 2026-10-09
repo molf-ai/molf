@@ -20,4 +20,4 @@ serde_json.workspace = true
 tempfile = "3"
 # What Codex itself parses `-c` values with; the tests read the generated
 # overrides the way the CLI will.
-toml = "0.9"
+toml = "1"

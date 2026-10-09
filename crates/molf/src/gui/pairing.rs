@@ -9,14 +9,14 @@
 //! Nothing here ticks: the code is replaced when the daemon says it is
 //! gone, not on a timer of the window's.
 
-use gpui::{
-    App, ClipboardItem, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Window, canvas, div, fill, prelude::*, px, rgb,
-};
-use gpui_component::{
+use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
+};
+use gpui_kit::{
+    App, ClipboardItem, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Window, canvas, div, fill, prelude::*, px, rgb,
 };
 use molf_proto::{Call, CallResult, ErrorCode, PairingClosedReason};
 
@@ -43,7 +43,7 @@ pub struct PairingView {
     failed: bool,
     /// "The phone cannot connect?" is open.
     help: bool,
-    _subscription: gpui::Subscription,
+    _subscription: gpui_kit::Subscription,
 }
 
 impl EventEmitter<()> for PairingView {}
@@ -154,15 +154,15 @@ impl PairingView {
                 }
                 // Four modules of quiet zone, as the standard asks.
                 let cell = bounds.size.width / (width as f32 + 8.);
-                let origin = bounds.origin + gpui::point(cell * 4., cell * 4.);
+                let origin = bounds.origin + gpui_kit::point(cell * 4., cell * 4.);
                 for (index, colour) in modules.iter().enumerate() {
                     if *colour != qrcode::Color::Dark {
                         continue;
                     }
                     let (x, y) = ((index % width) as f32, (index / width) as f32);
-                    let at = gpui::Bounds::new(
-                        origin + gpui::point(cell * x, cell * y),
-                        gpui::size(cell + px(0.5), cell + px(0.5)),
+                    let at = gpui_kit::Bounds::new(
+                        origin + gpui_kit::point(cell * x, cell * y),
+                        gpui_kit::size(cell + px(0.5), cell + px(0.5)),
                     );
                     window.paint_quad(fill(at, rgb(MODULE)));
                 }
@@ -199,12 +199,12 @@ impl Render for PairingView {
                         .items_center()
                         .justify_center()
                         .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(n),
                 )
                 .child(div().flex_1().min_w_0().text_sm().child(text))
         };
-        let body: gpui::AnyElement = match &self.state {
+        let body: gpui_kit::AnyElement = match &self.state {
             State::Opening => div().text_sm().child(t!("pair-opening")).into_any_element(),
             State::Open { link, addrs, .. } => {
                 let copied = link.clone();

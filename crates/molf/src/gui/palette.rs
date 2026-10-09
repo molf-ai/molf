@@ -3,14 +3,14 @@
 //! that cannot run here is shown dimmed, with why. A choice dispatches the
 //! same action a key would, into the focus the palette was opened from.
 
-use gpui::{
-    Action, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Global, SharedString, Window, div,
-    prelude::*,
-};
-use gpui_component::{
+use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, WindowExt as _,
     command::{Command, CommandItem, CommandState},
     h_flex, v_flex,
+};
+use gpui_kit::{
+    Action, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Global, SharedString, Window, div,
+    prelude::*,
 };
 use molf_keymap::{COMMANDS, Need};
 use serde_json::Value;

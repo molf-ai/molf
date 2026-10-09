@@ -2,7 +2,7 @@
 //! GPUI's own fallback chain starts with, so an unknown name from the settings
 //! costs one miss and one hit, never nine probes per text measurement.
 
-use gpui::App;
+use gpui_kit::App;
 
 pub const UI_FAMILY: &str = "IBM Plex Sans";
 pub const MONO_FAMILY: &str = "Lilex";

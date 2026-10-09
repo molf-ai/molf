@@ -21,13 +21,13 @@ mod microphone;
 mod remote;
 mod widgets;
 
-use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Subscription, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, size,
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, Sizable as _, button::Button, button::ButtonVariants as _, h_flex, v_flex,
 };
-use gpui_component::{
-    ActiveTheme as _, Icon, Root, Sizable as _, button::Button, button::ButtonVariants as _, h_flex, v_flex,
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Bounds, Context, FocusHandle, Focusable, IntoElement, ParentElement as _, Render,
+    ScrollHandle, SharedString, Styled as _, Subscription, Window, WindowBounds, WindowOptions, div, prelude::*, px,
+    size,
 };
 use molf_proto::SettingEdit;
 use serde::Serialize;
@@ -151,16 +151,12 @@ pub fn open(section: Option<Section>, cx: &mut App) {
         window_min_size: Some(size(px(760.), px(480.))),
         ..Default::default()
     };
-    let mut made = None;
-    let opened = cx.open_window(options, |window, cx| {
+    let opened = gpui_kit::open_window(options, cx, |window, cx| {
         window.set_window_title(&t!("settings-title"));
-        let view = cx.new(|cx| SettingsView::new(section.unwrap_or(Section::Appearance), window, cx));
-        made = Some(view.clone());
-        cx.new(|cx| Root::new(view, window, cx))
+        cx.new(|cx| SettingsView::new(section.unwrap_or(Section::Appearance), window, cx))
     });
-    match (opened, made) {
-        (Ok(handle), Some(view)) => {
-            let handle: AnyWindowHandle = handle.into();
+    match opened {
+        Ok((handle, view)) => {
             let _ = handle.update(cx, |_, window, cx| {
                 window.on_window_should_close(cx, |_, cx| {
                     shell::later(cx, |shell, _| shell.set_settings_window(None));
@@ -172,8 +168,7 @@ pub fn open(section: Option<Section>, cx: &mut App) {
                 shell.ask_daemon_settings();
             });
         }
-        (Err(error), _) => tracing::error!("the settings window did not open: {error}"),
-        _ => {}
+        Err(error) => tracing::error!("the settings window did not open: {error}"),
     }
 }
 
@@ -227,7 +222,7 @@ impl SettingsView {
         }
         self.left(cx);
         self.section = section;
-        self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
         self.entered(cx);
         cx.notify();
     }
@@ -279,7 +274,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(colors.description)
                 .child(label)
         };
@@ -375,7 +370,7 @@ impl SettingsView {
                     .child(
                         div()
                             .text_size(rems_from_px(20.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(colors.strong)
                             .debug_selector(|| "settings-page-title".into())
                             .child(title),
@@ -414,8 +409,6 @@ impl Render for SettingsView {
         let theme = cx.theme();
         let (title_bar, title_bar_border) = (theme.title_bar, theme.title_bar_border);
         let page = self.page(colors, window, cx);
-        let dialogs = Root::render_dialog_layer(window, cx);
-        let notifications = Root::render_notification_layer(window, cx);
         v_flex()
             .id("settings")
             .track_focus(&self.focus)
@@ -473,8 +466,6 @@ impl Render for SettingsView {
                         ),
                 ),
             )
-            .children(dialogs)
-            .children(notifications)
     }
 }
 

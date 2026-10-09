@@ -13,16 +13,16 @@
 
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window,
-    div, prelude::*,
-};
-use gpui_component::{
+use gpui_kit::component::{
     Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
+};
+use gpui_kit::{
+    AnyElement, App, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window,
+    div, prelude::*,
 };
 use molf_keymap::{
     COMMANDS, Loaded,
@@ -164,7 +164,7 @@ pub fn caps(written: &str) -> Vec<String> {
 
 /// Whether a person can type with this key held: then it is not a key for
 /// a command. A function key is fine alone.
-fn types(keystroke: &gpui::Keystroke) -> bool {
+fn types(keystroke: &gpui_kit::Keystroke) -> bool {
     let function_key = keystroke.key.strip_prefix('f').is_some_and(|n| n.parse::<u8>().is_ok());
     let m = &keystroke.modifiers;
     !(m.control || m.alt || m.platform || m.function || function_key)
@@ -191,7 +191,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn recorded(&mut self, keystroke: gpui::Keystroke, cx: &mut Context<Self>) {
+    fn recorded(&mut self, keystroke: gpui_kit::Keystroke, cx: &mut Context<Self>) {
         let Some(recording) = self.keyboard.recording.as_mut() else { return };
         if keystroke.key == "escape" && !keystroke.modifiers.modified() {
             return self.keyboard.cancel_recording(cx);
@@ -272,7 +272,7 @@ impl SettingsView {
             .gap_3()
             .items_center()
             .text_xs()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(colors.description)
             .border_b_1()
             .border_color(colors.border)

@@ -22,7 +22,7 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{
+use gpui_kit::{
     App, Bounds, Element, ElementId, ElementInputHandler, Entity, FocusHandle, Font, FontStyle, FontWeight,
     GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Point,
     ShapedLine, SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, outline,
@@ -53,7 +53,7 @@ pub struct Metrics {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Geometry {
     pub origin: Point<Pixels>,
-    pub size: gpui::Size<Pixels>,
+    pub size: gpui_kit::Size<Pixels>,
     pub cell_width: Pixels,
     pub line_height: Pixels,
 }
@@ -253,7 +253,7 @@ fn shape(batch: Batch, metrics: Metrics, font_size: Pixels, window: &Window) -> 
 }
 
 pub fn metrics(window: &Window, family: &SharedString, font_size: f32) -> Metrics {
-    let font = gpui::font(family.clone());
+    let font = gpui_kit::font(family.clone());
     let text_system = window.text_system();
     let font_id = text_system.resolve_font(&font);
     let size = px(font_size);
@@ -378,7 +378,7 @@ impl Element for TerminalElement {
         // A frame that arrived with another geometry than the panel has is
         // drawn as it came: what does not fit is clipped, what is missing is
         // background (T3).
-        let base = gpui::font(snapshot.font_family.clone());
+        let base = gpui_kit::font(snapshot.font_family.clone());
         let font_size = px(snapshot.font_size);
         let mut kept: HashMap<usize, Rc<RowLayout>> = HashMap::with_capacity(snapshot.rows.len());
         let mut laid_out = Vec::with_capacity(snapshot.rows.len());
@@ -513,9 +513,9 @@ impl Element for TerminalElement {
         });
         window.set_cursor_style(
             if self.snapshot.hovered_link.is_some() {
-                gpui::CursorStyle::PointingHand
+                gpui_kit::CursorStyle::PointingHand
             } else {
-                gpui::CursorStyle::IBeam
+                gpui_kit::CursorStyle::IBeam
             },
             &layout.hitbox,
         );
@@ -532,7 +532,7 @@ impl Element for TerminalElement {
             )
         };
         let fg = color(self.snapshot.fg);
-        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
             window.paint_quad(fill(bounds, color(self.snapshot.bg)));
             for (row, laid_out) in &layout.rows {
                 for background in &laid_out.backgrounds {
@@ -556,7 +556,7 @@ impl Element for TerminalElement {
             let paint = self.snapshot.cursor_color.unwrap_or(fg);
             if !self.snapshot.focused {
                 // Without the keyboard the cursor is hollow (T13).
-                window.paint_quad(outline(cursor.bounds, paint, gpui::BorderStyle::Solid));
+                window.paint_quad(outline(cursor.bounds, paint, gpui_kit::BorderStyle::Solid));
                 return;
             }
             window.paint_quad(fill(cursor.bounds, paint));
@@ -577,7 +577,7 @@ mod tests {
 
     #[test]
     fn backgrounds_merge_in_whole_columns_and_blanks_are_not_shaped() {
-        let base = gpui::font("Lilex");
+        let base = gpui_kit::font("Lilex");
         let row = [
             span("ab", Some(1), Cells::Narrow),
             span("  ", Some(1), Cells::Narrow),
@@ -595,7 +595,7 @@ mod tests {
 
     #[test]
     fn runs_of_one_width_share_a_batch_and_a_cluster_has_its_own() {
-        let base = gpui::font("Lilex");
+        let base = gpui_kit::font("Lilex");
         let bold = Span { text: "b".into(), attrs: attrs::BOLD, ..Span::default() };
         let row = [
             span("a", None, Cells::Narrow),
@@ -615,7 +615,7 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_layout_of_a_busy_screen() {
-        let base = gpui::font("Lilex");
+        let base = gpui_kit::font("Lilex");
         let rows: Vec<Vec<Span>> = (0..40)
             .map(|n| {
                 (0..12)

@@ -12,7 +12,7 @@ default = ["gpui"]
 # action types the window dispatches and the one function that puts loaded
 # bindings into an `App`; the tests of that seam live in `crates/molf`, which
 # has GPUI anyway.
-gpui = ["dep:gpui"]
+gpui = ["dep:gpui-kit"]
 
 [dependencies]
 molf-platform.workspace = true
@@ -20,7 +20,7 @@ molf-platform.workspace = true
 # and the revisions, not the directory watch, and a workspace dependency cannot
 # switch default features off.
 molf-settings = { path = "../molf-settings", default-features = false }
-gpui = { workspace = true, optional = true }
+gpui-kit = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true

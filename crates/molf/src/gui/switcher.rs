@@ -3,12 +3,12 @@
 //! it is; `switcher::ShowHere` opens it in this window. Choosing never
 //! changes a session's folder, process or place in the list.
 
-use gpui::{App, AppContext as _, Context, Entity, Focusable as _, SharedString, Window, div, prelude::*};
-use gpui_component::{
+use gpui_kit::component::{
     ActiveTheme as _, WindowExt as _,
     command::{Command, CommandItem, CommandState},
     h_flex, v_flex,
 };
+use gpui_kit::{App, AppContext as _, Context, Entity, Focusable as _, SharedString, Window, div, prelude::*};
 use molf_keymap::actions::switcher::ShowHere;
 use molf_layout::Place;
 use molf_proto::SessionId;

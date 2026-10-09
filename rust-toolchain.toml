@@ -1,5 +1,5 @@
 [toolchain]
-# GPUI at our pin needs a recent compiler; the same channel every other spike uses.
+# GPUI needs a recent compiler; the same channel every other spike uses.
 channel = "1.95.0"
 components = ["rust-src", "clippy", "rustfmt"]
 # The phone's core (plan/mobile.md, MB-0): the phone itself and the emulator.

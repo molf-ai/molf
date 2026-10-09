@@ -9,17 +9,17 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
-    div, prelude::*,
-};
-use gpui_component::{
+use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     switch::Switch,
     v_flex,
+};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    div, prelude::*,
 };
 
 use crate::assets::Glyph;
@@ -50,9 +50,9 @@ pub struct Colors {
 pub fn colors(cx: &App) -> Colors {
     let theme = cx.theme();
     let mix = |a: Hsla, b: Hsla, t: f32| {
-        let (a, b) = (gpui::Rgba::from(a), gpui::Rgba::from(b));
+        let (a, b) = (gpui_kit::Rgba::from(a), gpui_kit::Rgba::from(b));
         let lerp = |x: f32, y: f32| x + (y - x) * t;
-        Hsla::from(gpui::Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: 1.0 })
+        Hsla::from(gpui_kit::Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: 1.0 })
     };
     Colors {
         background: theme.background,
@@ -74,7 +74,7 @@ pub fn colors(cx: &App) -> Colors {
 }
 
 /// A card: rows on one surface, a line between each two.
-pub fn card(colors: Colors, rows: impl IntoIterator<Item = AnyElement>) -> gpui::Div {
+pub fn card(colors: Colors, rows: impl IntoIterator<Item = AnyElement>) -> gpui_kit::Div {
     let mut out = v_flex().border_1().border_color(colors.border).rounded(rems_from_px(8.)).bg(colors.card);
     for (index, row) in rows.into_iter().enumerate() {
         out = out.child(if index == 0 {
@@ -87,16 +87,21 @@ pub fn card(colors: Colors, rows: impl IntoIterator<Item = AnyElement>) -> gpui:
 }
 
 /// A caption above what follows it.
-pub fn section(colors: Colors, caption: impl Into<SharedString>, body: impl IntoElement) -> gpui::Div {
+pub fn section(colors: Colors, caption: impl Into<SharedString>, body: impl IntoElement) -> gpui_kit::Div {
     v_flex().gap_2().child(caption_text(colors, caption)).child(body)
 }
 
-pub fn caption_text(colors: Colors, caption: impl Into<SharedString>) -> gpui::Div {
-    div().px_1().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(colors.description).child(caption.into())
+pub fn caption_text(colors: Colors, caption: impl Into<SharedString>) -> gpui_kit::Div {
+    div()
+        .px_1()
+        .text_xs()
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .text_color(colors.description)
+        .child(caption.into())
 }
 
 /// A line of small print under a card.
-pub fn note(colors: Colors, text: impl Into<SharedString>) -> gpui::Div {
+pub fn note(colors: Colors, text: impl Into<SharedString>) -> gpui_kit::Div {
     div().px_1().text_xs().line_height(rems_from_px(17.)).text_color(colors.description).child(text.into())
 }
 
@@ -137,7 +142,7 @@ pub fn stacked_row(
         .into_any_element()
 }
 
-fn label_block(colors: Colors, label: impl IntoElement, description: Option<SharedString>) -> gpui::Div {
+fn label_block(colors: Colors, label: impl IntoElement, description: Option<SharedString>) -> gpui_kit::Div {
     v_flex()
         .flex_1()
         .min_w_0()
@@ -170,7 +175,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
     options: Vec<(T, SharedString)>,
     current: T,
     pick: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> gpui::Div {
+) -> gpui_kit::Div {
     let pick: Pick<T> = Rc::new(pick);
     h_flex()
         .flex_none()
@@ -221,7 +226,7 @@ pub fn select(
     id: impl Into<ElementId>,
     width: f32,
     current: impl IntoElement,
-    menu: impl Fn(PopupMenu, &mut Window, &mut gpui::Context<PopupMenu>) -> PopupMenu + 'static,
+    menu: impl Fn(PopupMenu, &mut Window, &mut gpui_kit::Context<PopupMenu>) -> PopupMenu + 'static,
 ) -> impl IntoElement {
     select_tall(colors, id, width, 32., current, menu)
 }
@@ -233,7 +238,7 @@ pub fn select_tall(
     width: f32,
     height: f32,
     current: impl IntoElement,
-    menu: impl Fn(PopupMenu, &mut Window, &mut gpui::Context<PopupMenu>) -> PopupMenu + 'static,
+    menu: impl Fn(PopupMenu, &mut Window, &mut gpui_kit::Context<PopupMenu>) -> PopupMenu + 'static,
 ) -> impl IntoElement {
     let content = h_flex()
         .w(rems_from_px(width - 22.))
@@ -384,7 +389,7 @@ pub fn letter(colors: Colors, text: impl Into<SharedString>, side: f32) -> impl 
         .items_center()
         .justify_center()
         .text_size(rems_from_px(side * 0.46))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
         .text_color(colors.strong)
         .child(text.into())
 }

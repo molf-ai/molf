@@ -14,12 +14,12 @@ use std::{
 };
 
 use futures::channel::oneshot;
-use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
+use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 use molf_settings::Edit;
 use molf_voice::{Recorder, record::Level};
 
@@ -249,7 +249,7 @@ impl SettingsView {
         &mut self,
         colors: Colors,
         none: bool,
-        font: gpui::SharedString,
+        font: gpui_kit::SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let body: AnyElement = match &self.microphone.check {

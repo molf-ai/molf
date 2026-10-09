@@ -1,20 +1,20 @@
 //! Zoom (D159): one factor, `appearance.zoom`, over the whole window — the
 //! interface's rem and every terminal's font size.
 //!
-//! The interface scales through the rem: gpui-component's `Root` sets the
+//! The interface scales through the rem: GPUI Kit's `Root` sets the
 //! window's rem size from the theme's font size on every frame, so the theme
 //! carries `BASE_REM × zoom` and anything sized in rems follows. A size
 //! written in pixels does not, which is why the interface names its sizes
 //! through `rems_from_px` — Zed's own spelling of the same idea — and keeps
 //! `px` for what must stay a pixel: hairlines, window bounds, hit tests.
 
-use gpui::{Pixels, Rems, Window, rems};
+use gpui_kit::{Pixels, Rems, Window, rems};
 
-/// gpui-component's default theme font size, which none of our themes
+/// GPUI Kit's default theme font size, which none of our themes
 /// overrides: the rem at 100%.
 pub const BASE_REM: f32 = 16.0;
 
-/// The mono size gpui-component's default theme carries, scaled the same way.
+/// The mono size GPUI Kit's default theme carries, scaled the same way.
 pub const BASE_MONO: f32 = 13.0;
 
 /// The stops the zoom keys walk, as in a browser: small steps near 100%,

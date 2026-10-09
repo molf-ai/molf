@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use gpui::{App, Global};
+use gpui_kit::{App, Global};
 use molf_client::Client;
 
 #[derive(Default)]

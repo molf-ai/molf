@@ -190,17 +190,17 @@ macro_rules! palette {
 #[cfg(feature = "gpui")]
 macro_rules! action {
     ($namespace:ident, $(#[$meta:meta])* $name:ident ()) => {
-        gpui::actions!($namespace, [$(#[$meta])* $name]);
+        gpui_kit::actions!($namespace, [$(#[$meta])* $name]);
     };
     ($namespace:ident, $(#[$meta:meta])* $name:ident ($slot:ident : $kind:ty)) => {
         $(#[$meta])*
-        #[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, gpui::Action)]
+        #[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, gpui_kit::Action)]
         #[action(namespace = $namespace)]
         pub struct $name(pub $kind);
     };
     ($namespace:ident, $(#[$meta:meta])* $name:ident { $($field:ident : $kind:ty),+ }) => {
         $(#[$meta])*
-        #[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, gpui::Action)]
+        #[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, gpui_kit::Action)]
         #[action(namespace = $namespace)]
         #[serde(deny_unknown_fields)]
         pub struct $name { $(pub $field: $kind),+ }

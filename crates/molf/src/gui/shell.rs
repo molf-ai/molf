@@ -17,11 +17,10 @@ use std::{
 };
 
 use futures::StreamExt as _;
-use gpui::{
+use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, Global, Subscription, WindowBounds,
     WindowOptions, point, px, size,
 };
-use gpui_component::Root;
 use molf_client::Client;
 use molf_layout::{GroupId, Place, Tab, WindowId, Workspace};
 use molf_platform::{
@@ -801,9 +800,10 @@ impl Shell {
         }
         let Some((handle, _)) = self.settings_window.clone() else { return };
         let _ = handle.update(cx, |_, window, cx| {
-            use gpui_component::WindowExt as _;
-            let note =
-                gpui_component::notification::Notification::info(note.body()).title(note.title).in_app_and_system();
+            use gpui_kit::component::WindowExt as _;
+            let note = gpui_kit::component::notification::Notification::info(note.body())
+                .title(note.title)
+                .in_app_and_system();
             window.push_notification(note, cx);
         });
     }
@@ -1023,8 +1023,8 @@ impl Shell {
         }
         let Some(handle) = self.handle(self.layout.model.active_window()) else { return };
         let _ = handle.update(cx, |_, window, cx| {
-            use gpui_component::WindowExt as _;
-            let note = gpui_component::notification::Notification::info(note.body())
+            use gpui_kit::component::WindowExt as _;
+            let note = gpui_kit::component::notification::Notification::info(note.body())
                 .title(note.title)
                 .in_app_and_system()
                 .on_click(move |_, _, cx| later(cx, move |shell, cx| shell.open_from_note(session, cx)));
@@ -1228,7 +1228,7 @@ impl Shell {
             TerminalEvent::Typed => self.mark_seen(session, cx),
             TerminalEvent::Retry => self.restart(session, None),
             TerminalEvent::ChooseFolder => {
-                let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+                let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
                     files: false,
                     directories: true,
                     multiple: false,
@@ -1874,7 +1874,7 @@ fn show_notices(cx: &mut App) {
         return;
     }
     let shown = handle.update(cx, |_, window, cx| {
-        use gpui_component::{WindowExt as _, notification::Notification};
+        use gpui_kit::component::{WindowExt as _, notification::Notification};
         for notice in &notices {
             let note = match notice {
                 // A problem stays until it is read and dismissed.
@@ -1921,20 +1921,13 @@ pub fn reconcile(cx: &mut App) {
             app_id: Some("molf".to_string()),
             ..Default::default()
         };
-        let mut view = None;
-        let opened = cx.open_window(options, |window, cx| {
-            let window_view = cx.new(|cx| WindowView::new(id, window, cx));
-            view = Some(window_view.clone());
-            // The widget library's layers — dialogs, menus, tooltips — hang
-            // off its `Root`, which must be the window's first view.
-            cx.new(|cx| Root::new(window_view, window, cx))
-        });
-        match (opened, view) {
-            (Ok(handle), Some(view)) => {
-                shell.update(cx, |s, _| s.layout.windows.insert(id, (handle.into(), view)));
+        // The Kit wraps the view in its `Root`, which hosts the widget
+        // library's layers — dialogs, notifications, menus, tooltips.
+        match gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| WindowView::new(id, window, cx))) {
+            Ok((handle, view)) => {
+                shell.update(cx, |s, _| s.layout.windows.insert(id, (handle, view)));
             }
-            (Err(error), _) => tracing::error!("window {id:?} did not open: {error}"),
-            _ => {}
+            Err(error) => tracing::error!("window {id:?} did not open: {error}"),
         }
     }
     let gone: Vec<AnyWindowHandle> = shell.update(cx, |s, _| {

@@ -3,10 +3,10 @@
 //! the theme — through the syntax tree, comments kept (C12) — except Option
 //! as Alt on a Mac, which the daemon's engine reads (D133).
 
-use gpui::{
+use gpui_kit::component::{Sizable as _, ThemeMode, ThemeRegistry, h_flex, v_flex};
+use gpui_kit::{
     AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, div, prelude::*, px,
 };
-use gpui_component::{Sizable as _, ThemeMode, ThemeRegistry, h_flex, v_flex};
 use molf_platform::Platform;
 use molf_settings::{
     Edit,
@@ -169,7 +169,7 @@ impl SettingsView {
             },
         );
         let set_size = |size: f32| {
-            move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut App| {
+            move |_: &gpui_kit::ClickEvent, _: &mut gpui_kit::Window, cx: &mut App| {
                 let size = size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
                 with_shell(cx, move |shell, cx| {
                     shell.edit_settings(vec![Edit::set(&["terminal", "font_size"], size)], cx)
@@ -340,7 +340,7 @@ impl SettingsView {
         cx: &App,
     ) -> impl IntoElement {
         let look = crate::gui::look::colors(terminal, cx);
-        let rgb = |value: u32| Hsla::from(gpui::rgb(value));
+        let rgb = |value: u32| Hsla::from(gpui_kit::rgb(value));
         let (fg, bg) = (rgb(look.foreground), rgb(look.background));
         let (green, blue, dim) = (rgb(look.palette[2]), rgb(look.palette[4]), rgb(look.palette[8]));
         let cursor = match terminal.cursor {
@@ -427,7 +427,7 @@ impl SettingsView {
             },
             move |menu, _, _| {
                 let pick = |sound: Sound| {
-                    move |_: &mut gpui::Window, cx: &mut App| {
+                    move |_: &mut gpui_kit::Window, cx: &mut App| {
                         with_shell(cx, move |shell, cx| {
                             shell.edit_settings(vec![Edit::set(&["agent", "sound"], sound)], cx)
                         })
@@ -438,7 +438,7 @@ impl SettingsView {
             },
         );
         let view = cx.entity();
-        let test = gpui_component::button::Button::new("send-test")
+        let test = gpui_kit::component::button::Button::new("send-test")
             .label(t!("settings-send-test"))
             .small()
             .h(rems_from_px(32.))
@@ -481,7 +481,7 @@ fn swatches(name: &str, colors: Colors, cx: &App) -> impl IntoElement {
     let registry = ThemeRegistry::global(cx);
     let config = registry.themes().get(name).cloned();
     let parse = |value: &Option<SharedString>| {
-        value.as_ref().and_then(|value| gpui_component::theme::try_parse_color(value).ok())
+        value.as_ref().and_then(|value| gpui_kit::component::theme::try_parse_color(value).ok())
     };
     let shades: Vec<Hsla> = config
         .map(|config| {

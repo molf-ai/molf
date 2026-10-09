@@ -59,7 +59,7 @@ git clone --depth 1 https://github.com/microsoft/vscode
 git clone --depth 1 https://github.com/ArthurDEV44/paneflow
 git clone --depth 1 https://github.com/stablyai/orca
 git clone --depth 1 https://github.com/herdrdev/herdr
-git clone --depth 1 https://github.com/longbridge/gpui-component
+git clone --depth 1 https://github.com/longbridge/gpui-kit gpui-component
 git clone --depth 1 https://github.com/ghostty-org/ghostty
 git clone --depth 1 https://github.com/alacritty/alacritty
 ```
@@ -346,6 +346,10 @@ molf быть не хочет. Ходят за поведением — за т�
 ---
 
 ## gpui-component — виджеты, база и скриптовый слой для GPUI
+
+> 2026-10-09: репозиторий переименован в `longbridge/gpui-kit` (GPUI Kit),
+> molf на нём с D166. Клон ниже описан на `14ba786`; `crates/ui/` там
+> теперь `crates/component/`, сверху — `crates/kit/`.
 
 `references/gpui-component/` · 0.58.0
 

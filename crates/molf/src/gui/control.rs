@@ -9,7 +9,7 @@
 //! `.role()` and `.aria_label()` make an element *visible* from outside. What
 //! makes it *pressable* is its own `on_click` — nothing is added for tests.
 
-use gpui::{Div, ElementId, Role, SharedString, Stateful, div, prelude::*};
+use gpui_kit::{Div, ElementId, Role, SharedString, Stateful, div, prelude::*};
 
 pub fn control(role: Role, label: impl Into<SharedString>) -> Stateful<Div> {
     let label = label.into();

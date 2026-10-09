@@ -6,11 +6,7 @@
 
 use std::time::Duration;
 
-use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*,
-};
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::DialogFooter,
@@ -18,6 +14,10 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
+};
+use gpui_kit::{
+    AnyElement, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div, prelude::*,
 };
 use molf_proto::{Call, CallResult, DeviceInfo, RemoteStatus};
 
@@ -366,7 +366,7 @@ impl SettingsView {
                             .text_color(colors.description)
                             .debug_selector(|| "device-dates".into())
                             .tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(exact.clone()).build(window, cx)
+                                gpui_kit::component::tooltip::Tooltip::new(exact.clone()).build(window, cx)
                             })
                             .child(crate::devices::paired_ago(device))
                             .child("·")
@@ -388,7 +388,7 @@ fn confirm_revoke(
     fingerprint: String,
     name: String,
     window: &mut Window,
-    cx: &mut gpui::App,
+    cx: &mut gpui_kit::App,
 ) {
     window.open_alert_dialog(cx, move |alert, _, _| {
         let (view, fingerprint) = (view.clone(), fingerprint.clone());

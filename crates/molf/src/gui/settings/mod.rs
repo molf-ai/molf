@@ -21,18 +21,19 @@ mod microphone;
 mod remote;
 mod widgets;
 
-use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Subscription, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, size,
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, Sizable as _, button::Button, button::ButtonVariants as _, h_flex, v_flex,
 };
-use gpui_component::{
-    ActiveTheme as _, Icon, Root, Sizable as _, button::Button, button::ButtonVariants as _, h_flex, v_flex,
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Bounds, Context, FocusHandle, Focusable, IntoElement, ParentElement as _, Render,
+    ScrollHandle, SharedString, Styled as _, Subscription, Window, WindowBounds, WindowOptions, div, prelude::*, px,
+    size,
 };
 use molf_proto::SettingEdit;
 use serde::Serialize;
 
 use super::shell::{self, Shell};
+use crate::gui::scale::rems_from_px;
 use crate::{assets::Glyph, t};
 
 pub use widgets::Colors;
@@ -150,16 +151,12 @@ pub fn open(section: Option<Section>, cx: &mut App) {
         window_min_size: Some(size(px(760.), px(480.))),
         ..Default::default()
     };
-    let mut made = None;
-    let opened = cx.open_window(options, |window, cx| {
+    let opened = gpui_kit::open_window(options, cx, |window, cx| {
         window.set_window_title(&t!("settings-title"));
-        let view = cx.new(|cx| SettingsView::new(section.unwrap_or(Section::Appearance), window, cx));
-        made = Some(view.clone());
-        cx.new(|cx| Root::new(view, window, cx))
+        cx.new(|cx| SettingsView::new(section.unwrap_or(Section::Appearance), window, cx))
     });
-    match (opened, made) {
-        (Ok(handle), Some(view)) => {
-            let handle: AnyWindowHandle = handle.into();
+    match opened {
+        Ok((handle, view)) => {
             let _ = handle.update(cx, |_, window, cx| {
                 window.on_window_should_close(cx, |_, cx| {
                     shell::later(cx, |shell, _| shell.set_settings_window(None));
@@ -171,8 +168,7 @@ pub fn open(section: Option<Section>, cx: &mut App) {
                 shell.ask_daemon_settings();
             });
         }
-        (Err(error), _) => tracing::error!("the settings window did not open: {error}"),
-        _ => {}
+        Err(error) => tracing::error!("the settings window did not open: {error}"),
     }
 }
 
@@ -226,7 +222,7 @@ impl SettingsView {
         }
         self.left(cx);
         self.section = section;
-        self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
         self.entered(cx);
         cx.notify();
     }
@@ -255,40 +251,40 @@ impl SettingsView {
             div()
                 .id(SharedString::from(format!("nav-{}", section.id())))
                 .debug_selector(move || format!("nav-{}", section.id()))
-                .h(px(if sub { 28. } else { 32. }))
+                .h(rems_from_px(if sub { 28. } else { 32. }))
                 .flex_none()
-                .pl(px(if sub { 37. } else { 12. }))
+                .pl(rems_from_px(if sub { 37. } else { 12. }))
                 .pr_3()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .rounded(px(6.))
+                .gap(rems_from_px(10.))
+                .rounded(rems_from_px(6.))
                 .cursor_pointer()
-                .text_size(px(if sub { 13. } else { 14. }))
+                .text_size(rems_from_px(if sub { 13. } else { 14. }))
                 .when(on, |this| this.bg(colors.selected).text_color(colors.strong))
                 .when(!on, |this| this.text_color(colors.text).hover(|this| this.bg(colors.selected.opacity(0.5))))
                 .on_click(move |_, _, cx| view.update(cx, |view, cx| view.go(section, cx)))
-                .children(icon.map(|icon| Icon::new(icon).size(px(15.))))
+                .children(icon.map(|icon| Icon::new(icon).size(rems_from_px(15.))))
                 .child(div().flex_1().child(label))
         };
         let group = |label: SharedString| {
             div()
-                .h(px(26.))
+                .h(rems_from_px(26.))
                 .px_3()
                 .flex()
                 .items_center()
                 .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(colors.description)
                 .child(label)
         };
         v_flex()
-            .w(px(232.))
+            .w(rems_from_px(232.))
             .flex_none()
             .h_full()
             .px_2()
             .py_3()
-            .gap(px(2.))
+            .gap(rems_from_px(2.))
             .bg(colors.card)
             .border_r_1()
             .border_color(colors.border)
@@ -309,9 +305,9 @@ impl SettingsView {
             .child(
                 div()
                     .px_3()
-                    .pt(px(6.))
+                    .pt(rems_from_px(6.))
                     .text_xs()
-                    .line_height(px(17.))
+                    .line_height(rems_from_px(17.))
                     .text_color(colors.faint)
                     .child(t!("settings-daemon-shared")),
             )
@@ -341,11 +337,11 @@ impl SettingsView {
             Button::new("open-file")
                 .outline()
                 .small()
-                .h(px(26.))
+                .h(rems_from_px(26.))
                 .tooltip(t!("settings-open-file", file = name))
                 .child(
                     h_flex()
-                        .gap(px(6.))
+                        .gap(rems_from_px(6.))
                         .items_center()
                         .font_family(font.clone())
                         .text_xs()
@@ -373,8 +369,8 @@ impl SettingsView {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(20.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(rems_from_px(20.))
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(colors.strong)
                             .debug_selector(|| "settings-page-title".into())
                             .child(title),
@@ -413,8 +409,6 @@ impl Render for SettingsView {
         let theme = cx.theme();
         let (title_bar, title_bar_border) = (theme.title_bar, theme.title_bar_border);
         let page = self.page(colors, window, cx);
-        let dialogs = Root::render_dialog_layer(window, cx);
-        let notifications = Root::render_notification_layer(window, cx);
         v_flex()
             .id("settings")
             .track_focus(&self.focus)
@@ -425,14 +419,14 @@ impl Render for SettingsView {
             .font_family(cx.theme().font_family.clone())
             .child(
                 h_flex()
-                    .h(px(28.))
+                    .h(rems_from_px(28.))
                     .flex_none()
                     .px_2()
                     .items_center()
                     .bg(title_bar)
                     .border_b_1()
                     .border_color(title_bar_border)
-                    .child(div().w(px(20.)))
+                    .child(div().w(rems_from_px(20.)))
                     .child(
                         div()
                             .flex_1()
@@ -462,18 +456,16 @@ impl Render for SettingsView {
                         .track_scroll(&self.scroll)
                         .child(
                             v_flex()
-                                .pt(px(28.))
-                                .px(px(40.))
-                                .pb(px(40.))
-                                .max_w(px(780.))
+                                .pt(rems_from_px(28.))
+                                .px(rems_from_px(40.))
+                                .pb(rems_from_px(40.))
+                                .max_w(rems_from_px(780.))
                                 .gap_6()
                                 .child(self.header(colors, cx))
                                 .child(page),
                         ),
                 ),
             )
-            .children(dialogs)
-            .children(notifications)
     }
 }
 

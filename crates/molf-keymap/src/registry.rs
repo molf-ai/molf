@@ -190,17 +190,17 @@ macro_rules! palette {
 #[cfg(feature = "gpui")]
 macro_rules! action {
     ($namespace:ident, $(#[$meta:meta])* $name:ident ()) => {
-        gpui::actions!($namespace, [$(#[$meta])* $name]);
+        gpui_kit::actions!($namespace, [$(#[$meta])* $name]);
     };
     ($namespace:ident, $(#[$meta:meta])* $name:ident ($slot:ident : $kind:ty)) => {
         $(#[$meta])*
-        #[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, gpui::Action)]
+        #[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, gpui_kit::Action)]
         #[action(namespace = $namespace)]
         pub struct $name(pub $kind);
     };
     ($namespace:ident, $(#[$meta:meta])* $name:ident { $($field:ident : $kind:ty),+ }) => {
         $(#[$meta])*
-        #[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, gpui::Action)]
+        #[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, gpui_kit::Action)]
         #[action(namespace = $namespace)]
         #[serde(deny_unknown_fields)]
         pub struct $name { $(pub $field: $kind),+ }
@@ -350,6 +350,12 @@ commands! {
         SelectModeSystem () => "cmd-appearance-select-mode-system";
         SelectModeLight () => "cmd-appearance-select-mode-light";
         SelectModeDark () => "cmd-appearance-select-mode-dark";
+        /// The whole window, interface and terminals, one stop up or down;
+        /// written to `appearance.zoom` (D159).
+        ZoomIn () => "cmd-appearance-zoom-in";
+        ZoomOut () => "cmd-appearance-zoom-out";
+        /// Back to 100%: the key leaves `settings.json`.
+        ResetZoom () => "cmd-appearance-reset-zoom";
     }
 
     settings {

@@ -4,8 +4,8 @@
 
 use std::borrow::Cow;
 
-use gpui::{AssetSource, Result, SharedString};
-use gpui_component::IconNamed;
+use gpui_kit::component::IconNamed;
+use gpui_kit::{AssetSource, Result, SharedString};
 use rust_embed::RustEmbed;
 
 #[derive(RustEmbed)]
@@ -19,12 +19,12 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         match Own::get(path) {
             Some(file) => Ok(Some(file.data)),
-            None => gpui_component_assets::Assets.load(path),
+            None => gpui_kit::assets::Assets.load(path),
         }
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        let mut all = gpui_component_assets::Assets.list(path)?;
+        let mut all = gpui_kit::assets::Assets.list(path)?;
         all.extend(Own::iter().filter(|p| p.starts_with(path)).map(|p| SharedString::from(p.to_string())));
         Ok(all)
     }
@@ -120,6 +120,6 @@ mod tests {
         ] {
             assert!(Assets.load(&glyph.path()).unwrap().is_some(), "{glyph:?}");
         }
-        assert!(Assets.load(&gpui_component::IconName::Bell.path()).unwrap().is_some(), "the library's own");
+        assert!(Assets.load(&gpui_kit::component::IconName::Bell.path()).unwrap().is_some(), "the library's own");
     }
 }

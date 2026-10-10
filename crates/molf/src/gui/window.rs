@@ -6,12 +6,12 @@
 
 use std::rc::Rc;
 
-use gpui::{
+use gpui_kit::component::{
+    ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _, h_flex, menu::ContextMenuExt as _,
+};
+use gpui_kit::{
     AnyElement, App, Context, DragMoveEvent, FocusHandle, Focusable, MouseButton, MouseUpEvent, Pixels, Point, Role,
     SharedString, Subscription, Window, div, prelude::*, px, relative,
-};
-use gpui_component::{
-    ActiveTheme as _, IconName, Root, Sizable as _, Theme, WindowExt as _, h_flex, menu::ContextMenuExt as _,
 };
 use molf_keymap::actions::{
     appearance, daemon as daemon_actions, keymap as keymap_actions, sessions as sessions_actions,
@@ -26,6 +26,7 @@ use super::{
     shell::{self, Dragged, LinkState, Shell, ShellEvent},
     voice,
 };
+use crate::gui::scale::{rems_from_px, scaled_px};
 use crate::t;
 
 /// A border between two children of a split, being dragged.
@@ -44,7 +45,7 @@ impl Render for DragGhost {
         div()
             .px_2()
             .py_1()
-            .rounded(px(4.))
+            .rounded(rems_from_px(4.))
             .bg(theme.secondary)
             .border_1()
             .border_color(theme.border)
@@ -90,7 +91,7 @@ pub struct WindowView {
     /// Where focus was when a drag began: `Escape` puts it back (D76).
     focus_before_drag: Option<FocusHandle>,
     root_focus: FocusHandle,
-    list: gpui::Entity<SessionList>,
+    list: gpui_kit::Entity<SessionList>,
     /// The next focus pass goes to the terminal even out of the list: the
     /// person showed a session from it, or left it with Escape.
     to_terminal: bool,
@@ -251,7 +252,11 @@ impl WindowView {
         });
     }
 
-    fn register_actions(&self, root: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn register_actions(
+        &self,
+        root: gpui_kit::Stateful<gpui_kit::Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
         root.on_action(
             cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| this.new_terminal(|w| Place::Window(w.id), cx)),
         )
@@ -686,7 +691,7 @@ impl WindowView {
         control_with_id(("tab", tab_id.0), Role::Tab, label.clone())
             .debug_selector(move || format!("tab-{}", tab_id.0))
             .flex_none()
-            .max_w(px(220.))
+            .max_w(rems_from_px(220.))
             .px_3()
             .h_full()
             .flex()
@@ -698,21 +703,21 @@ impl WindowView {
             // Where the keyboard goes: the selected tab of the active
             // group carries the accent.
             .border_t_2()
-            .border_color(if selected && active { theme.primary } else { gpui::transparent_black() })
+            .border_color(if selected && active { theme.primary } else { gpui_kit::transparent_black() })
             .map(|tab| match dictating {
                 Some(dictating) => tab.child(dictating),
                 None => tab.children(dot),
             })
-            .when(bell, |d| d.child(div().size(px(7.)).rounded_full().bg(theme.warning)))
+            .when(bell, |d| d.child(div().size(rems_from_px(7.)).rounded_full().bg(theme.warning)))
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             .child(
                 control_with_id(("close", tab_id.0), Role::Button, close_label.clone())
                     .debug_selector(move || format!("close-{}", tab_id.0))
-                    .p(px(2.))
-                    .rounded(px(3.))
+                    .p(rems_from_px(2.))
+                    .rounded(rems_from_px(3.))
                     .text_color(theme.muted_foreground)
                     .hover(move |s| s.bg(hover))
-                    .child(gpui_component::Icon::new(close_icon).xsmall())
+                    .child(gpui_kit::component::Icon::new(close_icon).xsmall())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.act(cx, move |shell, _, cx| shell.close_tab(tab_id, cx));
@@ -734,7 +739,7 @@ impl WindowView {
                 this.drop_on_strip(group, i, false, drag, window, cx)
             }))
             .context_menu(move |menu, _, _| {
-                use gpui_component::menu::PopupMenuItem;
+                use gpui_kit::component::menu::PopupMenuItem;
                 let mut menu = menu;
                 if let Some((session, pinned)) = pinned {
                     let label = if pinned { t!("session-unpin") } else { t!("session-pin") };
@@ -773,7 +778,7 @@ impl WindowView {
         let strip = div()
             .id(("strip", gid.0))
             .debug_selector(move || format!("strip-{}", gid.0))
-            .h(px(STRIP))
+            .h(rems_from_px(STRIP))
             .flex_none()
             .flex()
             .flex_row()
@@ -807,7 +812,7 @@ impl WindowView {
                             cx.stop_propagation();
                             this.drop_on_strip(gid, i, true, drag, window, cx)
                         }))
-                        .child(div().w(px(1.)).h(px(STRIP / 2.)).bg(theme.border))
+                        .child(div().w(px(1.)).h(rems_from_px(STRIP / 2.)).bg(theme.border))
                         .into_any_element()
                 });
                 line.into_iter().chain(std::iter::once(self.tab(
@@ -824,7 +829,7 @@ impl WindowView {
             // `+` above the list is a new terminal, as `NewTerminal` from
             // here (S2): it goes beside the list, not into its group.
             .when(group.tabs().iter().any(|t| t.is_list()), |strip| {
-                use gpui_component::button::{Button, ButtonVariants as _};
+                use gpui_kit::component::button::{Button, ButtonVariants as _};
                 strip.child(div().flex_1()).child(
                     div().h_full().flex().items_center().px_1().child(
                         Button::new(("new-terminal", gid.0))
@@ -884,13 +889,12 @@ impl WindowView {
     }
 
     /// The window's own strip above the layout: what is wrong with the
-    /// configuration and with the daemon's files, and the appearance menu
-    /// (C3, C12, ST8).
+    /// configuration and with the daemon's files, and the way into the
+    /// settings window (C3, C12, C13).
     fn top_bar(&self, shell: &Shell, cx: &App) -> AnyElement {
-        use gpui_component::{
+        use gpui_kit::component::{
             Sizable as _,
             button::{Button, ButtonVariants as _},
-            menu::DropdownMenu as _,
         };
         let theme = cx.theme();
         let problems: Vec<(SharedString, SharedString)> = shell
@@ -905,9 +909,6 @@ impl WindowView {
         let muted = theme.muted_foreground;
         // A place in a file reads best in the terminal's own face.
         let mono: SharedString = shell.settings().terminal.font_family.clone().into();
-        let shown = theme.theme_name().clone();
-        let mode = shell.settings().appearance.mode;
-        let themes = crate::themes::available(cx);
         let badge = (count > 0).then(|| {
             Button::new("config-problems")
                 .label(SharedString::from(t!("config-problems", count = count)))
@@ -916,10 +917,10 @@ impl WindowView {
                 .on_click(move |_, window, cx| {
                     let problems = problems.clone();
                     let mono = mono.clone();
-                    window.open_dialog(cx, move |dialog, _, _| {
-                        dialog.title(SharedString::from(t!("config-problems-title"))).w(px(720.)).child(
-                            gpui_component::v_flex().gap_1().children(problems.iter().map(|(place, message)| {
-                                gpui_component::h_flex()
+                    window.open_dialog(cx, move |dialog, window, _| {
+                        dialog.title(SharedString::from(t!("config-problems-title"))).w(scaled_px(720., window)).child(
+                            gpui_kit::component::v_flex().gap_1().children(problems.iter().map(|(place, message)| {
+                                gpui_kit::component::h_flex()
                                     .gap_2()
                                     .items_start()
                                     .text_sm()
@@ -936,45 +937,17 @@ impl WindowView {
                     });
                 })
         });
-        let menu = Button::new("appearance-menu")
-            .icon(IconName::Palette)
+        // The theme menu that used to sit here went once the settings window
+        // had an Appearance page: two places for one choice, and the palette
+        // icon hid the way to everything else.
+        let settings = Button::new("open-settings")
+            .icon(IconName::Settings)
             .ghost()
             .xsmall()
-            .accessibility_label(t!("appearance-menu"))
-            .tooltip(t!("appearance-menu"))
-            .dropdown_menu(move |menu, window, cx| {
-                // Everything else lives in the settings window; the themes
-                // stay a click away here.
-                let menu = menu.menu(t!("cmd-settings-open"), Box::new(settings_actions::Open)).separator();
-                let mut menu = menu.submenu(t!("appearance-mode"), window, cx, move |sub, _, _| {
-                    sub.menu_with_check(
-                        t!("cmd-appearance-select-mode-system"),
-                        mode == Mode::System,
-                        Box::new(appearance::SelectModeSystem),
-                    )
-                    .menu_with_check(
-                        t!("cmd-appearance-select-mode-light"),
-                        mode == Mode::Light,
-                        Box::new(appearance::SelectModeLight),
-                    )
-                    .menu_with_check(
-                        t!("cmd-appearance-select-mode-dark"),
-                        mode == Mode::Dark,
-                        Box::new(appearance::SelectModeDark),
-                    )
-                });
-                menu = menu.separator();
-                // The check marks the theme actually on screen, not the one
-                // configured for a mode that is not showing (F7 in the archive).
-                for (name, _) in &themes {
-                    menu = menu.menu_with_check(
-                        name.clone(),
-                        *name == shown,
-                        Box::new(appearance::SelectTheme { name: name.to_string() }),
-                    );
-                }
-                menu.scrollable(true).max_h(px(520.))
-            });
+            .accessibility_label(t!("cmd-settings-open"))
+            .tooltip_with_action(t!("cmd-settings-open"), &settings_actions::Open, None)
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(settings_actions::Open), cx));
+        let settings = div().flex_none().debug_selector(|| "open-settings".into()).child(settings);
         // The list has no key of its own to show it (W11), so without this
         // button a window whose list is folded — every moved-out window (W8)
         // — gives no hint that there is one.
@@ -999,8 +972,8 @@ impl WindowView {
         let window_badge = badge_number.map(|n| {
             div()
                 .flex_none()
-                .px(px(6.))
-                .rounded(px(4.))
+                .px(rems_from_px(6.))
+                .rounded(rems_from_px(4.))
                 .border_1()
                 .border_color(theme.border)
                 .text_xs()
@@ -1031,7 +1004,7 @@ impl WindowView {
         });
         h_flex()
             .w_full()
-            .h(px(28.))
+            .h(rems_from_px(28.))
             .flex_none()
             .px_2()
             .gap_2()
@@ -1045,7 +1018,7 @@ impl WindowView {
             .children(reattach)
             .children(dictation)
             .children(badge)
-            .child(menu)
+            .child(settings)
             .children(last)
             .into_any_element()
     }
@@ -1093,7 +1066,7 @@ const HOVER_CHECK_EVERY: std::time::Duration = std::time::Duration::from_millis(
 /// The one of our windows, other than `except`, that the pointer is over.
 fn hovered_window(except: WindowId, cx: &mut App) -> Option<WindowId> {
     let shell = shell::shell(cx);
-    let candidates: Vec<(WindowId, gpui::AnyWindowHandle)> = {
+    let candidates: Vec<(WindowId, gpui_kit::AnyWindowHandle)> = {
         let shell = shell.read(cx);
         shell
             .model()
@@ -1109,7 +1082,7 @@ fn hovered_window(except: WindowId, cx: &mut App) -> Option<WindowId> {
 }
 
 /// The part of a group a drop would take, tinted.
-fn zone_overlay(zone: Zone, color: gpui::Hsla) -> impl IntoElement {
+fn zone_overlay(zone: Zone, color: gpui_kit::Hsla) -> impl IntoElement {
     let base = div().absolute().bg(color);
     match zone {
         Zone::Center => base.inset_0(),
@@ -1173,11 +1146,6 @@ impl Render for WindowView {
         let root = self.register_actions(root, cx);
         let body =
             div().id("body").flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().flex().child(layout));
-        root.child(top_bar)
-            .children(status)
-            .child(body)
-            .children(Root::render_notification_layer(window, cx))
-            .children(Root::render_dialog_layer(window, cx))
-            .into_any_element()
+        root.child(top_bar).children(status).child(body).into_any_element()
     }
 }

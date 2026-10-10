@@ -3,10 +3,10 @@
 //! the theme — through the syntax tree, comments kept (C12) — except Option
 //! as Alt on a Mac, which the daemon's engine reads (D133).
 
-use gpui::{
+use gpui_kit::component::{Sizable as _, ThemeMode, ThemeRegistry, h_flex, v_flex};
+use gpui_kit::{
     AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, div, prelude::*, px,
 };
-use gpui_component::{Sizable as _, ThemeMode, ThemeRegistry, h_flex, v_flex};
 use molf_platform::Platform;
 use molf_settings::{
     Edit,
@@ -19,7 +19,13 @@ use super::{
     widgets::{self, Colors, card, choice, note, row, section, segmented, select, stepper, switch},
     with_shell,
 };
-use crate::{gui::shell, t};
+use crate::{
+    gui::{
+        scale::{self, rems_from_px},
+        shell::{self, Zoom},
+    },
+    t,
+};
 
 #[derive(Default)]
 pub struct State {
@@ -92,6 +98,18 @@ impl SettingsView {
             }
             menu
         });
+        // The same steps as the keys, through the same call: the stepper is
+        // the zoom keys under a mouse (D159).
+        let percent = (scale::clamp(appearance.zoom.get()) * 100.0).round() as i64;
+        let zoom = stepper(
+            colors,
+            "zoom",
+            t!("settings-zoom-value", percent = percent),
+            56.,
+            |_, _, cx| with_shell(cx, |shell, cx| shell.zoom(Zoom::Out, cx)),
+            |_, _, cx| with_shell(cx, |shell, cx| shell.zoom(Zoom::In, cx)),
+            mono(cx),
+        );
         v_flex()
             .gap_6()
             .child(card(
@@ -110,6 +128,7 @@ impl SettingsView {
                         Some(t!("settings-light-theme-about").into()),
                         theme_select("theme-light", false, appearance.light.clone(), cx),
                     ),
+                    row(colors, t!("settings-zoom"), Some(t!("settings-zoom-about").into()), zoom),
                 ],
             ))
             .child(card(
@@ -150,7 +169,7 @@ impl SettingsView {
             },
         );
         let set_size = |size: f32| {
-            move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut App| {
+            move |_: &gpui_kit::ClickEvent, _: &mut gpui_kit::Window, cx: &mut App| {
                 let size = size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
                 with_shell(cx, move |shell, cx| {
                     shell.edit_settings(vec![Edit::set(&["terminal", "font_size"], size)], cx)
@@ -167,49 +186,55 @@ impl SettingsView {
             font.clone(),
         );
 
-        let cursor = h_flex().flex_none().p(px(2.)).gap(px(2.)).rounded(px(6.)).bg(colors.control).children(
-            [
-                (Cursor::Block, t!("settings-cursor-block"), 7., 15.),
-                (Cursor::Bar, t!("settings-cursor-bar"), 2., 15.),
-                (Cursor::Underline, t!("settings-cursor-underline"), 7., 2.),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(index, (shape, label, w, h))| {
-                let on = terminal.cursor == shape;
-                let fg = if on { colors.strong } else { colors.description };
-                div()
-                    .id(("cursor-shape", index))
-                    .debug_selector(move || format!("cursor-shape-{index}"))
-                    .h(px(30.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .text_color(fg)
-                    .when(on, |this| this.bg(colors.background))
-                    .on_click(move |_, _, cx| {
-                        with_shell(cx, move |shell, cx| {
-                            shell.edit_settings(vec![Edit::set(&["terminal", "cursor"], shape)], cx)
+        let cursor = h_flex()
+            .flex_none()
+            .p(rems_from_px(2.))
+            .gap(rems_from_px(2.))
+            .rounded(rems_from_px(6.))
+            .bg(colors.control)
+            .children(
+                [
+                    (Cursor::Block, t!("settings-cursor-block"), 7., 15.),
+                    (Cursor::Bar, t!("settings-cursor-bar"), 2., 15.),
+                    (Cursor::Underline, t!("settings-cursor-underline"), 7., 2.),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, (shape, label, w, h))| {
+                    let on = terminal.cursor == shape;
+                    let fg = if on { colors.strong } else { colors.description };
+                    div()
+                        .id(("cursor-shape", index))
+                        .debug_selector(move || format!("cursor-shape-{index}"))
+                        .h(rems_from_px(30.))
+                        .px(rems_from_px(10.))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .rounded(rems_from_px(4.))
+                        .cursor_pointer()
+                        .text_size(rems_from_px(13.))
+                        .text_color(fg)
+                        .when(on, |this| this.bg(colors.background))
+                        .on_click(move |_, _, cx| {
+                            with_shell(cx, move |shell, cx| {
+                                shell.edit_settings(vec![Edit::set(&["terminal", "cursor"], shape)], cx)
+                            })
                         })
-                    })
-                    .child(
-                        h_flex()
-                            .h(px(16.))
-                            .items_end()
-                            .when(shape != Cursor::Underline, |this| this.items_center())
-                            .font_family(font.clone())
-                            .text_size(px(13.))
-                            .text_color(colors.text)
-                            .child("ls")
-                            .child(div().ml(px(1.)).w(px(w)).h(px(h)).bg(fg)),
-                    )
-                    .child(label)
-            }),
-        );
+                        .child(
+                            h_flex()
+                                .h(rems_from_px(16.))
+                                .items_end()
+                                .when(shape != Cursor::Underline, |this| this.items_center())
+                                .font_family(font.clone())
+                                .text_size(rems_from_px(13.))
+                                .text_color(colors.text)
+                                .child("ls")
+                                .child(div().ml(px(1.)).w(rems_from_px(w)).h(rems_from_px(h)).bg(fg)),
+                        )
+                        .child(label)
+                }),
+            );
 
         let preview = self.terminal_preview(colors, &terminal, cx);
 
@@ -234,6 +259,12 @@ impl SettingsView {
                 t!("settings-copy-on-select"),
                 Some(t!("settings-copy-on-select-about").into()),
                 toggle("copy-on-select", "copy_on_select", t!("settings-copy-on-select"), terminal.copy_on_select),
+            ),
+            row(
+                colors,
+                t!("settings-clipboard-write"),
+                Some(t!("settings-clipboard-write-about").into()),
+                toggle("clipboard-write", "clipboard_write", t!("settings-clipboard-write"), terminal.clipboard_write),
             ),
             row(
                 colors,
@@ -298,7 +329,7 @@ impl SettingsView {
                         row(colors, t!("settings-font"), Some(t!("settings-font-about").into()), font_select),
                         row(colors, t!("settings-font-size"), None, size_stepper),
                         row(colors, t!("settings-cursor"), Some(t!("settings-cursor-about").into()), cursor),
-                        div().px_4().pb(px(14.)).child(preview).into_any_element(),
+                        div().px_4().pb(rems_from_px(14.)).child(preview).into_any_element(),
                     ],
                 ),
             ))
@@ -315,7 +346,7 @@ impl SettingsView {
         cx: &App,
     ) -> impl IntoElement {
         let look = crate::gui::look::colors(terminal, cx);
-        let rgb = |value: u32| Hsla::from(gpui::rgb(value));
+        let rgb = |value: u32| Hsla::from(gpui_kit::rgb(value));
         let (fg, bg) = (rgb(look.foreground), rgb(look.background));
         let (green, blue, dim) = (rgb(look.palette[2]), rgb(look.palette[4]), rgb(look.palette[8]));
         let cursor = match terminal.cursor {
@@ -334,15 +365,15 @@ impl SettingsView {
                 .child(command)
         };
         v_flex()
-            .px(px(14.))
+            .px(rems_from_px(14.))
             .py_3()
-            .rounded(px(6.))
+            .rounded(rems_from_px(6.))
             .bg(bg)
             .border_1()
             .border_color(colors.line)
             .font_family(SharedString::from(terminal.font_family.clone()))
-            .text_size(px(terminal.font_size.get()))
-            .line_height(px(terminal.font_size.get() * 1.3))
+            .text_size(rems_from_px(terminal.font_size.get()))
+            .line_height(rems_from_px(terminal.font_size.get() * 1.3))
             .text_color(fg)
             .child(prompt("cargo test -p molf-settings"))
             .child(h_flex().child("test layers_merge_objects ... ").child(div().text_color(green).child("ok")))
@@ -357,44 +388,41 @@ impl SettingsView {
             (Notify::Waiting, t!("settings-notify-waiting"), t!("settings-notify-waiting-about")),
             (Notify::Never, t!("settings-notify-never"), t!("settings-notify-never-about")),
         ];
-        let radios = options.into_iter().enumerate().map(|(index, (value, label, about))| {
-            let on = agent.notify == value;
-            h_flex()
-                .id(("notify", index))
-                .debug_selector(move || format!("notify-{index}"))
-                .min_h(px(56.))
-                .px_4()
-                .py(px(10.))
-                .gap_3()
-                .items_center()
-                .cursor_pointer()
-                .on_click(move |_, _, cx| {
-                    with_shell(cx, move |shell, cx| {
-                        shell.edit_settings(vec![Edit::set(&["agent", "notify"], value)], cx)
+        let radios =
+            options.into_iter().enumerate().map(|(index, (value, label, about))| {
+                let on = agent.notify == value;
+                h_flex()
+                    .id(("notify", index))
+                    .debug_selector(move || format!("notify-{index}"))
+                    .min_h(rems_from_px(56.))
+                    .px_4()
+                    .py(rems_from_px(10.))
+                    .gap_3()
+                    .items_center()
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        with_shell(cx, move |shell, cx| {
+                            shell.edit_settings(vec![Edit::set(&["agent", "notify"], value)], cx)
+                        })
                     })
-                })
-                .child(
-                    div()
-                        .size(px(16.))
-                        .flex_none()
-                        .rounded_full()
-                        .border_color(if on { colors.accent } else { colors.faint })
-                        .when(on, |this| this.border_2())
-                        .when(!on, |this| this.border_1())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(div().size(px(6.)).rounded_full().when(on, |this| this.bg(colors.accent))),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .gap(px(2.))
-                        .child(div().text_sm().child(label))
-                        .child(div().text_xs().line_height(px(17.)).text_color(colors.description).child(about)),
-                )
-                .into_any_element()
-        });
+                    .child(
+                        div()
+                            .size(rems_from_px(16.))
+                            .flex_none()
+                            .rounded_full()
+                            .border_color(if on { colors.accent } else { colors.faint })
+                            .when(on, |this| this.border_2())
+                            .when(!on, |this| this.border_1())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(div().size(rems_from_px(6.)).rounded_full().when(on, |this| this.bg(colors.accent))),
+                    )
+                    .child(v_flex().flex_1().gap(rems_from_px(2.)).child(div().text_sm().child(label)).child(
+                        div().text_xs().line_height(rems_from_px(17.)).text_color(colors.description).child(about),
+                    ))
+                    .into_any_element()
+            });
         let sound = select(
             colors,
             "sound",
@@ -405,7 +433,7 @@ impl SettingsView {
             },
             move |menu, _, _| {
                 let pick = |sound: Sound| {
-                    move |_: &mut gpui::Window, cx: &mut App| {
+                    move |_: &mut gpui_kit::Window, cx: &mut App| {
                         with_shell(cx, move |shell, cx| {
                             shell.edit_settings(vec![Edit::set(&["agent", "sound"], sound)], cx)
                         })
@@ -416,10 +444,10 @@ impl SettingsView {
             },
         );
         let view = cx.entity();
-        let test = gpui_component::button::Button::new("send-test")
+        let test = gpui_kit::component::button::Button::new("send-test")
             .label(t!("settings-send-test"))
             .small()
-            .h(px(32.))
+            .h(rems_from_px(32.))
             .on_click(move |_, _, cx| {
                 view.update(cx, |view, cx| {
                     view.app.tested = true;
@@ -459,7 +487,7 @@ fn swatches(name: &str, colors: Colors, cx: &App) -> impl IntoElement {
     let registry = ThemeRegistry::global(cx);
     let config = registry.themes().get(name).cloned();
     let parse = |value: &Option<SharedString>| {
-        value.as_ref().and_then(|value| gpui_component::theme::try_parse_color(value).ok())
+        value.as_ref().and_then(|value| gpui_kit::component::theme::try_parse_color(value).ok())
     };
     let shades: Vec<Hsla> = config
         .map(|config| {
@@ -472,9 +500,9 @@ fn swatches(name: &str, colors: Colors, cx: &App) -> impl IntoElement {
         .unwrap_or_default();
     h_flex()
         .flex_none()
-        .rounded(px(3.))
+        .rounded(rems_from_px(3.))
         .overflow_hidden()
         .border_1()
         .border_color(colors.border)
-        .children(shades.into_iter().map(|shade| div().w(px(10.)).h(px(14.)).bg(shade)))
+        .children(shades.into_iter().map(|shade| div().w(rems_from_px(10.)).h(rems_from_px(14.)).bg(shade)))
 }

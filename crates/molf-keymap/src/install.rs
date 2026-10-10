@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, KeyBinding, KeyBindingContextPredicate, KeyBindingMetaIndex, NoAction, SharedString};
+use gpui_kit::{App, KeyBinding, KeyBindingContextPredicate, KeyBindingMetaIndex, NoAction, SharedString};
 use molf_settings::problem::{Problem, ProblemKind};
 
 use crate::load::{Binding, Loaded, Source};

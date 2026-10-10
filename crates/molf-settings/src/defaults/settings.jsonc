@@ -9,7 +9,10 @@
     "light": "Default Light",
     "dark": "Default Dark",
     // "system" follows the locale of the session, otherwise a language tag.
-    "language": "system"
+    "language": "system",
+    // The whole window at once, interface and terminals: 1 is 100%, 1.25 is
+    // 125%. The zoom keys change it; kept between 0.5 and 3.
+    "zoom": 1
   },
   "terminal": {
     // Lilex travels inside the binary; any other name falls back to it.
@@ -29,6 +32,9 @@
     "confirm_close": true,
     // A selection goes to the clipboard at once, without a copy key.
     "copy_on_select": false,
+    // A program may put text on the clipboard (OSC 52): how opencode, tmux
+    // and Neovim copy. Reading the clipboard is never allowed.
+    "clipboard_write": true,
     // Linux only: a selection lands in the primary selection and the middle
     // button pastes it. The key does not exist on macOS.
     "primary_selection": true

@@ -2,17 +2,17 @@
 //! each agent, Background (C13). Values come from the daemon and edits go
 //! to it; nothing here reads `daemon.json` itself.
 
-use gpui::{
-    AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*, px,
-};
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::DialogFooter,
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
+};
+use gpui_kit::{
+    AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div, prelude::*,
 };
 use molf_proto::{AgentHooks, AgentState, Call, CallResult, InstalledAgent};
 use serde_json::Value;
@@ -22,6 +22,7 @@ use super::{
     widgets::{Colors, card, choice, danger_button, letter, note, row, section, select, switch, tag, text_row},
     with_shell,
 };
+use crate::gui::scale::rems_from_px;
 use crate::{assets::Glyph, gui::shell, t};
 
 pub struct State {
@@ -136,9 +137,11 @@ impl SettingsView {
                 .gap_1()
                 .child(t!("settings-shell-login"))
                 .child("·")
-                .child(div().font_family(font.clone()).text_size(px(13.)).child(login.clone()))
+                .child(div().font_family(font.clone()).text_size(rems_from_px(13.)).child(login.clone()))
                 .into_any_element(),
-            Some(path) => div().font_family(font.clone()).text_size(px(13.)).child(path.clone()).into_any_element(),
+            Some(path) => {
+                div().font_family(font.clone()).text_size(rems_from_px(13.)).child(path.clone()).into_any_element()
+            }
         };
         let shells = listed_shells();
         let view = cx.entity();
@@ -191,7 +194,7 @@ impl SettingsView {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(div().w(px(110.)).child(Input::new(&self.daemon.scrollback).font_family(font.clone())))
+                .child(div().w(rems_from_px(110.)).child(Input::new(&self.daemon.scrollback).font_family(font.clone())))
                 .child(div().text_xs().text_color(colors.description).child(t!("settings-lines"))),
         ));
 
@@ -273,9 +276,9 @@ impl SettingsView {
             h_flex()
                 .id(SharedString::from(format!("agent-row-{}", agent.command())))
                 .debug_selector(move || format!("agent-row-{}", agent.command()))
-                .min_h(px(56.))
+                .min_h(rems_from_px(56.))
                 .px_4()
-                .py(px(10.))
+                .py(rems_from_px(10.))
                 .gap_3()
                 .items_center()
                 .cursor_pointer()
@@ -285,9 +288,9 @@ impl SettingsView {
                 .child(
                     v_flex()
                         .flex_1()
-                        .gap(px(2.))
+                        .gap(rems_from_px(2.))
                         .child(
-                            h_flex().gap(px(6.)).items_center().text_sm().child(agent.name()).child(
+                            h_flex().gap(rems_from_px(6.)).items_center().text_sm().child(agent.name()).child(
                                 div()
                                     .font_family(font.clone())
                                     .text_xs()
@@ -298,12 +301,12 @@ impl SettingsView {
                         .child(
                             div()
                                 .text_xs()
-                                .line_height(px(17.))
+                                .line_height(rems_from_px(17.))
                                 .text_color(if warn { colors.warning } else { colors.description })
                                 .child(state),
                         ),
                 )
-                .child(gpui_component::Icon::new(Glyph::ChevronRight).size_3p5().text_color(colors.description))
+                .child(gpui_kit::component::Icon::new(Glyph::ChevronRight).size_3p5().text_color(colors.description))
                 .into_any_element()
         });
         let refresh = Button::new("agents-refresh")
@@ -368,12 +371,12 @@ impl SettingsView {
         let (state, warn) = self.agent_state(agent, info.as_ref(), cx);
         let path: AnyElement = match info.as_ref().and_then(|info| info.path.as_ref()) {
             Some(path) => div()
-                .max_w(px(300.))
+                .max_w(rems_from_px(300.))
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
                 .font_family(font.clone())
-                .text_size(px(13.))
+                .text_size(rems_from_px(13.))
                 .child(path.display_from(shell.read(cx).dirs().home.as_deref()))
                 .into_any_element(),
             None => div()
@@ -393,9 +396,9 @@ impl SettingsView {
                     path,
                 ),
                 h_flex()
-                    .min_h(px(48.))
+                    .min_h(rems_from_px(48.))
                     .px_4()
-                    .py(px(10.))
+                    .py(rems_from_px(10.))
                     .gap_4()
                     .items_center()
                     .child(div().flex_1().text_sm().child(t!("settings-agent-state")))
@@ -405,7 +408,7 @@ impl SettingsView {
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(rems_from_px(13.))
                             .text_color(if warn { colors.warning } else { colors.description })
                             .child(state),
                     )
@@ -468,7 +471,7 @@ impl SettingsView {
                             .items_center()
                             .child(
                                 div()
-                                    .w(px(80.))
+                                    .w(rems_from_px(80.))
                                     .child(Input::new(&self.daemon.idle).font_family(font).disabled(remote)),
                             )
                             .child(div().text_xs().text_color(colors.description).child(t!("settings-seconds"))),
@@ -533,13 +536,67 @@ fn login_shell() -> String {
 /// on this computer, so the window can read it here.
 fn listed_shells() -> Vec<String> {
     let text = std::fs::read_to_string("/etc/shells").unwrap_or_default();
-    let mut shells: Vec<String> = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with('/'))
-        .filter(|line| std::path::Path::new(line).exists())
-        .map(str::to_string)
-        .collect();
-    shells.dedup();
-    shells
+    distinct_shells(&text, |path| std::fs::canonicalize(path).ok())
+}
+
+/// The listed shells, one entry per program. NixOS lists every shell twice,
+/// once under `/run/current-system` and once by its store path, and the
+/// store paths are too long for the menu. Two entries are one program when
+/// they lead to the same file under the same name: the name counts because
+/// `sh` and `bash` are one binary that behaves differently by `argv[0]`.
+/// The shortest path of a program wins, whatever the order of the file: it
+/// fits the menu, and on NixOS it is the one that outlives a garbage
+/// collection. Programs keep the order of their first line.
+fn distinct_shells(text: &str, resolve: impl Fn(&str) -> Option<std::path::PathBuf>) -> Vec<String> {
+    let mut programs: Vec<((std::path::PathBuf, std::ffi::OsString), &str)> = Vec::new();
+    for line in text.lines().map(str::trim).filter(|line| line.starts_with('/')) {
+        let Some(target) = resolve(line) else { continue };
+        let Some(name) = std::path::Path::new(line).file_name() else { continue };
+        let key = (target, name.to_os_string());
+        match programs.iter_mut().find(|(seen, _)| *seen == key) {
+            Some((_, path)) if line.len() < path.len() => *path = line,
+            Some(_) => {}
+            None => programs.push((key, line)),
+        }
+    }
+    programs.into_iter().map(|(_, path)| path.to_string()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn resolve(path: &str) -> Option<PathBuf> {
+        match path {
+            "/gone/fish" => None,
+            p if p.ends_with("zsh") => Some("/nix/store/npyxhaz89j3cj2lqnh01c36m1i3amahp-zsh-5.9.1/bin/zsh".into()),
+            _ => Some("/nix/store/bp3vb652rrh4jnxpnzy33pgwhv6ihr7i-bash-interactive-5.3p9/bin/bash".into()),
+        }
+    }
+
+    #[test]
+    fn a_shell_listed_twice_under_two_paths_is_offered_once() {
+        let text = "\
+# comment
+/run/current-system/sw/bin/zsh
+/nix/store/npyxhaz89j3cj2lqnh01c36m1i3amahp-zsh-5.9.1/bin/zsh
+/run/current-system/sw/bin/bash
+/run/current-system/sw/bin/sh
+/nix/store/bp3vb652rrh4jnxpnzy33pgwhv6ihr7i-bash-interactive-5.3p9/bin/bash
+/nix/store/bp3vb652rrh4jnxpnzy33pgwhv6ihr7i-bash-interactive-5.3p9/bin/sh
+/bin/sh
+/gone/fish
+";
+        assert_eq!(
+            distinct_shells(text, resolve),
+            ["/run/current-system/sw/bin/zsh", "/run/current-system/sw/bin/bash", "/bin/sh"],
+        );
+    }
+
+    #[test]
+    fn the_short_path_wins_even_when_the_store_path_comes_first() {
+        let text = "/nix/store/npyxhaz89j3cj2lqnh01c36m1i3amahp-zsh-5.9.1/bin/zsh\n/run/current-system/sw/bin/zsh\n";
+        assert_eq!(distinct_shells(text, resolve), ["/run/current-system/sw/bin/zsh"]);
+    }
 }

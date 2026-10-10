@@ -304,11 +304,61 @@ class ScreensTest {
         }
         compose.onRoot().captureRoboImage("screenshots/session-held-out-of-pinned.png")
         compose.onNodeWithText("beta").assertIsDisplayed()
+        compose.onNodeWithText("Drop here to unpin").assertDoesNotExist()
         compose.onNodeWithText("beta").performTouchInput { up() }
         compose.waitForIdle()
         assertEquals(listOf(Triple("beta", 1, false)), moves)
         compose.onNodeWithText("beta").assertIsDisplayed()
         compose.onNodeWithText("Sessions").assertIsDisplayed()
+    }
+
+    /// Nothing pinned: no Pinned at rest; held, a dashed Pinned slot opens
+    /// at the top, and "build" carried into it lands first and pinned.
+    @Test
+    fun homeRowHeldIntoEmptyPinned() {
+        val loose = reorderRows.map { it.copy(pinned = false) }
+        val moves = mutableListOf<Triple<String, Int, Boolean>>()
+        compose.setContent { Home(sessions = loose, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
+        compose.onNodeWithText("Pinned").assertDoesNotExist()
+        compose.onNodeWithText("Drop here to pin").assertDoesNotExist()
+        val rowHeight = compose.onAllNodesWithTag("session")[0].fetchSemanticsNode().size.height
+        compose.onNodeWithText("build").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, -2f))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Drop here to pin").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/session-held-empty-pinned.png")
+        // A frame between steps: the list judges the next slot only once
+        // the layout shows the last one.
+        repeat(8) {
+            compose.onNodeWithText("build").performTouchInput { moveBy(Offset(0f, -rowHeight * 0.5f)) }
+            compose.waitForIdle()
+        }
+        compose.onNodeWithText("Drop here to pin").assertDoesNotExist()
+        compose.onNodeWithText("build").performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf(Triple("build", 0, true)), moves)
+    }
+
+    /// Picked up at the top of the list with nothing pinned, the first row
+    /// stays loose until it is carried up: the slot opening above does
+    /// not swallow it.
+    @Test
+    fun homeTopRowHeldStaysLoose() {
+        val loose = reorderRows.map { it.copy(pinned = false) }
+        val moves = mutableListOf<Triple<String, Int, Boolean>>()
+        compose.setContent { Home(sessions = loose, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
+        compose.onNodeWithText("fix the tests").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, 4f))
+            moveBy(Offset(0f, 4f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<Triple<String, Int, Boolean>>(), moves)
     }
 
     /// A row held at the bottom edge scrolls the list and takes the slots

@@ -16,6 +16,11 @@
 //! it speaks JSON to the daemon instead of MessagePack (PR1), so a captured
 //! conversation can be read by eye.
 
+// GPUI's derives and macros expand to `gpui::…` paths; the Kit re-exports
+// GPUI and documents this alias as the way its output resolves without
+// GPUI as a dependency of its own.
+extern crate gpui_kit as gpui;
+
 mod assets;
 mod cli;
 mod devices;

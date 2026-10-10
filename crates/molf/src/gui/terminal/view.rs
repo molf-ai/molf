@@ -15,17 +15,17 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{
-    App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
-    ScrollWheelEvent, SharedString, Subscription, UTF16Selection, Window, div, prelude::*, px,
-};
-use gpui_component::{
+use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::DialogButtonProps,
     h_flex,
     input::{Input, InputEvent as FieldEvent, InputState},
+};
+use gpui_kit::{
+    App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
+    ScrollWheelEvent, SharedString, Subscription, UTF16Selection, Window, div, prelude::*,
 };
 use molf_client::Client;
 use molf_proto::{
@@ -45,7 +45,7 @@ use super::{
 use molf_keymap::actions::{terminal::*, voice as voice_actions};
 
 use crate::{
-    gui::{connection, control::control, look::TerminalLook, shell, voice},
+    gui::{connection, control::control, look::TerminalLook, scale::rems_from_px, shell, voice},
     t,
 };
 
@@ -58,7 +58,7 @@ const WHEEL_ROWS: f32 = 3.0;
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 
 struct Search {
-    field: gpui::Entity<InputState>,
+    field: gpui_kit::Entity<InputState>,
     revision: u64,
     /// `None` until the daemon has answered for the current query.
     found: Option<bool>,
@@ -113,7 +113,7 @@ pub struct TerminalView {
     scroller: Scroller,
     at: ScrollView,
     /// Brings the picture to rest on a whole row once the wheel is quiet.
-    settle: Option<gpui::Task<()>>,
+    settle: Option<gpui_kit::Task<()>>,
     /// Wheel travel not yet worth a notch for a program: a trackpad reports
     /// fractions, and rounding each one away loses slow scrolls entirely.
     wheel_debt: f32,
@@ -122,21 +122,21 @@ pub struct TerminalView {
     matches: Option<Matches>,
     /// The rows as text runs of the accessibility tree (TS5): built per
     /// screen, and only copied into the tree that GPUI rebuilds each frame.
-    spoken: Rc<[gpui::accesskit::Node]>,
+    spoken: Rc<[gpui_kit::accesskit::Node]>,
     /// The pane's frame flashes for a moment on a bell (T10).
     flash: bool,
     /// Whether this terminal has the keyboard, as its focus events said.
     has_focus: bool,
     /// Focus in and out of this terminal, in the window it is drawn in now;
     /// a tab carried to another window subscribes there anew.
-    focus_events: Option<(gpui::AnyWindowHandle, [Subscription; 2])>,
+    focus_events: Option<(gpui_kit::AnyWindowHandle, [Subscription; 2])>,
     /// IME composition in progress: shown nowhere in history, sent nowhere
     /// until committed (T2).
     marked: Option<String>,
     connected: bool,
 }
 
-impl gpui::EventEmitter<TerminalEvent> for TerminalView {}
+impl gpui_kit::EventEmitter<TerminalEvent> for TerminalView {}
 
 impl Focusable for TerminalView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -169,8 +169,8 @@ fn take_whole(debt: &mut f32, travel: f32) -> i32 {
 /// for a hard break). The lengths are what AccessKit indexes by; word starts
 /// are left out — optional, and a `u8` each, which a row wider than 255
 /// columns would overflow.
-fn text_run(text: &str, line_break: bool) -> gpui::accesskit::Node {
-    let mut run = gpui::accesskit::Node::new(gpui::Role::TextRun);
+fn text_run(text: &str, line_break: bool) -> gpui_kit::accesskit::Node {
+    let mut run = gpui_kit::accesskit::Node::new(gpui_kit::Role::TextRun);
     let mut value = String::with_capacity(text.len() + 1);
     value.push_str(text);
     if line_break {
@@ -598,21 +598,21 @@ impl TerminalView {
 
     /// The cell under a window position, in rows of the picture as it is
     /// drawn: from `at.top`, shifted up by the part of it scrolled past.
-    fn cell(&self, mut position: gpui::Point<Pixels>) -> Cell {
+    fn cell(&self, mut position: gpui_kit::Point<Pixels>) -> Cell {
         let rows = self.replica.screen.rows.len() as u16;
         let geometry = self.geometry.get();
         position.y += geometry.line_height * self.at.fraction;
         geometry.cell_at(position, self.cols(), rows.max(1))
     }
 
-    fn position(&self, position: gpui::Point<Pixels>) -> Pos {
+    fn position(&self, position: gpui_kit::Point<Pixels>) -> Pos {
         let cell = self.cell(position);
         Pos { row: self.at.top + cell.row as u64, col: cell.col }
     }
 
     /// The cell under a window position and the half of it the pointer is
     /// over: what a selection needs to end at the nearest edge.
-    fn pointer(&self, position: gpui::Point<Pixels>) -> (Pos, Side) {
+    fn pointer(&self, position: gpui_kit::Point<Pixels>) -> (Pos, Side) {
         let cell = self.cell(position);
         let at = Pos { row: self.at.top + cell.row as u64, col: cell.col };
         (at, self.geometry.get().side_at(position, cell))
@@ -622,7 +622,7 @@ impl TerminalView {
         self.replica.line_at(pos.row)
     }
 
-    fn link_at(&self, position: gpui::Point<Pixels>) -> Option<(u64, Link)> {
+    fn link_at(&self, position: gpui_kit::Point<Pixels>) -> Option<(u64, Link)> {
         let at = self.position(position);
         let link = links::link_at(self.row_at(at)?, at.col, molf_platform::host::name())?;
         Some((at.row, link))
@@ -638,8 +638,8 @@ impl TerminalView {
         &self,
         kind: MouseKind,
         button: WireButton,
-        modifiers: &gpui::Modifiers,
-        position: gpui::Point<Pixels>,
+        modifiers: &gpui_kit::Modifiers,
+        position: gpui_kit::Point<Pixels>,
         cx: &App,
     ) {
         let geometry = self.geometry.get();
@@ -723,7 +723,7 @@ impl TerminalView {
         self.hover(event.position, event.modifiers.secondary(), cx);
     }
 
-    fn hover(&mut self, position: gpui::Point<Pixels>, modifier: bool, cx: &mut Context<Self>) {
+    fn hover(&mut self, position: gpui_kit::Point<Pixels>, modifier: bool, cx: &mut Context<Self>) {
         let link = modifier.then(|| self.link_at(position)).flatten();
         if link != self.hovered_link {
             self.hovered_link = link;
@@ -1061,17 +1061,17 @@ impl EntityInputHandler for TerminalView {
         let geometry = self.geometry.get();
         let at = self.replica.screen.cursor.at().unwrap_or_default();
         Some(Bounds::new(
-            gpui::point(
+            gpui_kit::point(
                 element_bounds.origin.x + geometry.cell_width * at.col as f32,
                 element_bounds.origin.y + geometry.line_height * at.row as f32,
             ),
-            gpui::size(geometry.cell_width, geometry.line_height),
+            gpui_kit::size(geometry.cell_width, geometry.line_height),
         ))
     }
 
     fn character_index_for_point(
         &mut self,
-        _: gpui::Point<Pixels>,
+        _: gpui_kit::Point<Pixels>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
@@ -1131,8 +1131,8 @@ impl Render for TerminalView {
                 .on_action(cx.listener(Self::on_find_previous))
                 .on_action(cx.listener(Self::on_close_search))
                 .w_full()
-                .gap(px(6.))
-                .p(px(4.))
+                .gap(rems_from_px(6.))
+                .p(rems_from_px(4.))
                 .border_b_1()
                 .border_color(border)
                 .items_center()
@@ -1167,7 +1167,7 @@ impl Render for TerminalView {
             .flex()
             .flex_col()
             .border_1()
-            .border_color(if self.flash { warning } else { gpui::transparent_black() })
+            .border_color(if self.flash { warning } else { gpui_kit::transparent_black() })
             .children(search_bar)
             .when(history_lost, |el| {
                 // Said, not hidden: what was on this screen went with the
@@ -1179,17 +1179,17 @@ impl Render for TerminalView {
                 el.child(
                     div()
                         .id("history-lost")
-                        .role(gpui::Role::Label)
+                        .role(gpui_kit::Role::Label)
                         .aria_value(said.clone())
-                        .px(px(8.))
-                        .py(px(2.))
+                        .px(rems_from_px(8.))
+                        .py(rems_from_px(2.))
                         .text_xs()
                         .text_color(muted)
                         .child(said),
                 )
             })
             .child(
-                control(gpui::Role::Terminal, t!("terminal-screen"))
+                control(gpui_kit::Role::Terminal, t!("terminal-screen"))
                     // `dictating` while the microphone is open, in every
                     // terminal as `voice::Dictate` stops it from every one:
                     // Escape discards then, and only then (V5).
@@ -1243,12 +1243,12 @@ impl Render for TerminalView {
                         el.child(
                             div()
                                 .absolute()
-                                .left(px(4.))
-                                .bottom(px(4.))
-                                .max_w(gpui::relative(0.9))
-                                .px(px(6.))
-                                .py(px(2.))
-                                .rounded(px(3.))
+                                .left(rems_from_px(4.))
+                                .bottom(rems_from_px(4.))
+                                .max_w(gpui_kit::relative(0.9))
+                                .px(rems_from_px(6.))
+                                .py(rems_from_px(2.))
+                                .rounded(rems_from_px(3.))
                                 .bg(popover)
                                 .border_1()
                                 .border_color(border)
@@ -1268,7 +1268,7 @@ impl Render for TerminalView {
                                 .top_0()
                                 .right_0()
                                 .bottom_0()
-                                .w(px(10.))
+                                .w(rems_from_px(10.))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -1292,11 +1292,11 @@ impl Render for TerminalView {
                                 .child(
                                     div()
                                         .absolute()
-                                        .right(px(2.))
-                                        .w(px(6.))
-                                        .top(gpui::relative(start))
-                                        .h(gpui::relative(length))
-                                        .rounded(px(3.))
+                                        .right(rems_from_px(2.))
+                                        .w(rems_from_px(6.))
+                                        .top(gpui_kit::relative(start))
+                                        .h(gpui_kit::relative(length))
+                                        .rounded(rems_from_px(3.))
                                         .bg(bar_color),
                                 ),
                         )
@@ -1307,9 +1307,9 @@ impl Render for TerminalView {
                 el.child(
                     h_flex()
                         .w_full()
-                        .gap(px(8.))
-                        .px(px(8.))
-                        .py(px(4.))
+                        .gap(rems_from_px(8.))
+                        .px(rems_from_px(8.))
+                        .py(rems_from_px(4.))
                         .border_t_1()
                         .border_color(border)
                         .items_center()
@@ -1344,7 +1344,7 @@ mod tests {
     #[test]
     fn a_row_becomes_a_text_run_measured_in_characters() {
         let run = text_run("ok é", true);
-        assert_eq!(run.role(), gpui::Role::TextRun);
+        assert_eq!(run.role(), gpui_kit::Role::TextRun);
         assert_eq!(run.value(), Some("ok é\n"));
         assert_eq!(run.character_lengths(), [1, 1, 1, 2, 1]);
         let last = text_run("", false);
@@ -1370,6 +1370,6 @@ mod tests {
     fn only_the_three_buttons_of_a_mouse_are_buttons() {
         assert_eq!(wire_button(MouseButton::Left), Some(WireButton::Left));
         assert_eq!(wire_button(MouseButton::Right), Some(WireButton::Right));
-        assert_eq!(wire_button(MouseButton::Navigate(gpui::NavigationDirection::Back)), None);
+        assert_eq!(wire_button(MouseButton::Navigate(gpui_kit::NavigationDirection::Back)), None);
     }
 }

@@ -761,7 +761,7 @@ impl Worker {
                 self.listener.notice(self.host(), crate::api::code_name(&error));
             }
             Update::Meta(_) | Update::Problems { .. } | Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
-            Update::ShuttingDown | Update::OpenWindow { .. } => {}
+            Update::ShuttingDown | Update::OpenWindow { .. } | Update::Clipboard { .. } => {}
             other => {
                 // What the agent wants of the person, read before the list
                 // is rewritten (MB9, S11): news is posted, a request that is

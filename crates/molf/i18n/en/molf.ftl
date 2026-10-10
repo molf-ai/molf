@@ -168,6 +168,9 @@ cmd-appearance-select-theme = Theme: { $name }
 cmd-appearance-select-mode-system = Appearance: follow the system
 cmd-appearance-select-mode-light = Appearance: light
 cmd-appearance-select-mode-dark = Appearance: dark
+cmd-appearance-zoom-in = Zoom in
+cmd-appearance-zoom-out = Zoom out
+cmd-appearance-reset-zoom = Reset zoom
 
 cmd-settings-open = Settings
 cmd-settings-open-file = Open settings.json
@@ -200,6 +203,54 @@ pair-no-address = None of the interfaces on this page has an address right now.
 devices-none = No phone is paired with this computer.
 device-dates-seen = paired { $paired }, last seen { $seen }
 device-dates-never-seen = paired { $paired }, not seen since pairing
+device-paired-ago = { $unit ->
+    [now] Paired just now
+    [minute] { $count ->
+        [one] Paired a minute ago
+       *[other] Paired { $count } minutes ago
+    }
+    [hour] { $count ->
+        [one] Paired an hour ago
+       *[other] Paired { $count } hours ago
+    }
+    [day] { $count ->
+        [one] Paired yesterday
+       *[other] Paired { $count } days ago
+    }
+    [month] { $count ->
+        [one] Paired a month ago
+       *[other] Paired { $count } months ago
+    }
+   *[year] { $count ->
+        [one] Paired a year ago
+       *[other] Paired { $count } years ago
+    }
+}
+device-seen-ago = { $unit ->
+    [now] Last seen just now
+    [minute] { $count ->
+        [one] Last seen a minute ago
+       *[other] Last seen { $count } minutes ago
+    }
+    [hour] { $count ->
+        [one] Last seen an hour ago
+       *[other] Last seen { $count } hours ago
+    }
+    [day] { $count ->
+        [one] Last seen yesterday
+       *[other] Last seen { $count } days ago
+    }
+    [month] { $count ->
+        [one] Last seen a month ago
+       *[other] Last seen { $count } months ago
+    }
+   *[year] { $count ->
+        [one] Last seen a year ago
+       *[other] Last seen { $count } years ago
+    }
+}
+device-connected = Connected now
+device-never-seen = Not seen since pairing
 devices-revoke = Revoke
 
 sessions-title = Sessions
@@ -317,8 +368,6 @@ keymap-keystroke-no-key = “{ $written }” has no key after its modifiers.
 keymap-keystroke-not-a-key = “{ $written }”: “{ $key }” is not a key.
 keymap-bound-twice = “{ $keystrokes }” is bound twice in the same context: “{ $winner }” wins over “{ $loser }”.
 keymap-refused = This binding was not accepted: { $detail }
-appearance-menu = Appearance
-appearance-mode = Mode
 
 ## The settings window (C13)
 
@@ -353,6 +402,9 @@ settings-dark-theme = Dark theme
 settings-dark-theme-about = Used when the mode is dark. It also colours the terminal.
 settings-light-theme = Light theme
 settings-light-theme-about = Used when the mode is light.
+settings-zoom = Zoom
+settings-zoom-about = The interface and the terminals together. The terminal’s font size is its size at 100%.
+settings-zoom-value = { $percent }%
 settings-language = Language
 settings-language-about = Menus, dialogs and messages.
 settings-language-follow = Follow the system
@@ -376,6 +428,8 @@ settings-bell-flash = Flash
 settings-bell-off = Off
 settings-copy-on-select = Copy on select
 settings-copy-on-select-about = Selected text goes to the clipboard at once, without a copy key.
+settings-clipboard-write = Let programs copy to the clipboard
+settings-clipboard-write-about = How opencode, tmux and Neovim copy. Reading the clipboard is never allowed.
 settings-confirm-paste = Ask before pasting several lines
 settings-confirm-paste-about = In a shell each line runs as a command.
 settings-confirm-close = Ask before closing a running terminal

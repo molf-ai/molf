@@ -3,12 +3,12 @@
 //! it is; `switcher::ShowHere` opens it in this window. Choosing never
 //! changes a session's folder, process or place in the list.
 
-use gpui::{App, AppContext as _, Context, Entity, Focusable as _, SharedString, Window, div, prelude::*, px};
-use gpui_component::{
+use gpui_kit::component::{
     ActiveTheme as _, WindowExt as _,
     command::{Command, CommandItem, CommandState},
     h_flex, v_flex,
 };
+use gpui_kit::{App, AppContext as _, Context, Entity, Focusable as _, SharedString, Window, div, prelude::*};
 use molf_keymap::actions::switcher::ShowHere;
 use molf_layout::Place;
 use molf_proto::SessionId;
@@ -17,6 +17,7 @@ use super::{
     palette::{Needle, fuzzy_score, haystack},
     shell,
 };
+use crate::gui::scale::{rems_from_px, scaled_px};
 use crate::t;
 
 struct Switcher {
@@ -31,9 +32,13 @@ pub fn open(window_id: molf_layout::WindowId, window: &mut Window, cx: &mut App)
         cx.observe(&shell::shell(cx), |_, _, cx| cx.notify()).detach();
         Switcher { window: window_id, search: search.clone(), visible: Vec::new() }
     });
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, window, _| {
         let view = view.clone();
-        dialog.w(px(660.)).p_0().close_button(false).content(move |content, _, _| content.child(view.clone()))
+        dialog
+            .w(scaled_px(660., window))
+            .p_0()
+            .close_button(false)
+            .content(move |content, _, _| content.child(view.clone()))
     });
     window.defer(cx, move |window, cx| {
         let handle = search.read(cx).focus_handle(cx);
@@ -92,11 +97,11 @@ impl Render for Switcher {
                 Some(CommandItem::new().label(label.clone()).child(move |_, cx| {
                     v_flex()
                         .w_full()
-                        .gap(px(3.))
+                        .gap(rems_from_px(3.))
                         .child(
                             h_flex()
                                 .w_full()
-                                .gap(px(12.))
+                                .gap(rems_from_px(12.))
                                 .child(div().flex_1().child(label.clone()))
                                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(location.clone())),
                         )
@@ -119,7 +124,7 @@ impl Render for Switcher {
                     .bordered(false)
                     .filterable(false)
                     .placeholder(t!("switcher-placeholder"))
-                    .max_h(px(420.))
+                    .max_h(rems_from_px(420.))
                     .items(items)
                     .empty(|_, _, _| div().p_4().child(t!("switcher-empty")))
                     .footer(|_, window, cx| {

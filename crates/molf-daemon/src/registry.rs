@@ -241,6 +241,11 @@ impl Registry {
         self.clients.values().filter(|c| matches!(c.remote, Some(Peer::Device(_)))).count() as u32
     }
 
+    /// Whether a paired phone with this fingerprint is connected now.
+    pub fn device_connected(&self, fingerprint: Fingerprint) -> bool {
+        self.clients.values().any(|c| c.remote == Some(Peer::Device(fingerprint)))
+    }
+
     pub fn snapshot(&self) -> Vec<SessionInfo> {
         self.listed().map(|entry| entry.info()).collect()
     }

@@ -10,16 +10,16 @@
 use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
-use gpui::{
-    AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*, px,
-};
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
+};
+use gpui_kit::{
+    AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div, prelude::*,
 };
 use molf_proto::{Call, CallResult};
 use molf_settings::daemon::VoiceMode;
@@ -30,6 +30,7 @@ use super::{
     widgets::{Colors, caption_text, card, chip, choice, letter, row, segmented, select_tall, stacked_row, switch},
     with_shell,
 };
+use crate::gui::scale::rems_from_px;
 use crate::{gui::shell, t};
 
 /// The models there are, by the id `voice.gemini.model` takes. One so far.
@@ -118,7 +119,7 @@ impl SettingsView {
         with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["voice", key], list)], cx));
     }
 
-    fn remove_from_list(key: &'static str, word: String, cx: &mut gpui::App) {
+    fn remove_from_list(key: &'static str, word: String, cx: &mut gpui_kit::App) {
         with_shell(cx, move |shell, cx| {
             let Some(daemon) = shell.daemon_settings() else { return };
             let mut list = match key {
@@ -161,11 +162,10 @@ impl SettingsView {
         if !models.contains(&model) {
             models.push(model.clone());
         }
-        let shown = h_flex().gap(px(10.)).items_center().child(letter(colors, "G", 22.)).child(
-            v_flex()
-                .min_w_0()
-                .child(div().text_sm().child(model.clone()))
-                .child(div().text_size(px(11.)).text_color(colors.description).child(t!("settings-model-google"))),
+        let shown = h_flex().gap(rems_from_px(10.)).items_center().child(letter(colors, "G", 22.)).child(
+            v_flex().min_w_0().child(div().text_sm().child(model.clone())).child(
+                div().text_size(rems_from_px(11.)).text_color(colors.description).child(t!("settings-model-google")),
+            ),
         );
         let current = model.clone();
         let picker = select_tall(colors, "speech-model", 340., 40., shown, move |mut menu, _, _| {
@@ -185,7 +185,7 @@ impl SettingsView {
         let view = cx.entity();
         let show_key = self.dictation.show_key;
         let key_field = h_flex()
-            .w(px(300.))
+            .w(rems_from_px(300.))
             .gap_1()
             .child(div().flex_1().child(Input::new(&self.dictation.key).font_family(font.clone()).small()))
             .child(
@@ -203,7 +203,7 @@ impl SettingsView {
             );
         let languages = h_flex()
             .flex_wrap()
-            .gap(px(6.))
+            .gap(rems_from_px(6.))
             .children(voice.languages.iter().enumerate().map(|(index, tag)| {
                 let removed = tag.clone();
                 chip(
@@ -215,7 +215,7 @@ impl SettingsView {
                     t!("settings-remove").into(),
                 )
             }))
-            .child(div().w(px(180.)).child(Input::new(&self.dictation.language).small()));
+            .child(div().w(rems_from_px(180.)).child(Input::new(&self.dictation.language).small()));
         let mode = segmented(
             colors,
             "voice-mode",
@@ -253,23 +253,23 @@ impl SettingsView {
         let vocabulary = v_flex()
             .px_4()
             .pt_3()
-            .pb(px(14.))
-            .gap(px(10.))
+            .pb(rems_from_px(14.))
+            .gap(rems_from_px(10.))
             .border_1()
             .border_color(colors.border)
-            .rounded(px(8.))
+            .rounded(rems_from_px(8.))
             .bg(colors.card)
             .child(
                 div()
                     .text_xs()
-                    .line_height(px(17.))
+                    .line_height(rems_from_px(17.))
                     .text_color(colors.description)
                     .child(t!("settings-vocabulary-about")),
             )
             .child(
                 h_flex()
                     .flex_wrap()
-                    .gap(px(6.))
+                    .gap(rems_from_px(6.))
                     .children(voice.vocabulary.iter().enumerate().map(|(index, word)| {
                         let removed = word.clone();
                         chip(
@@ -281,7 +281,7 @@ impl SettingsView {
                             t!("settings-remove").into(),
                         )
                     }))
-                    .child(div().w(px(180.)).child(Input::new(&self.dictation.word).small())),
+                    .child(div().w(rems_from_px(180.)).child(Input::new(&self.dictation.word).small())),
             );
 
         let dimmed = !voice.enabled;
@@ -366,7 +366,7 @@ impl SettingsView {
         let action = Button::new("try-dictation")
             .label(button)
             .small()
-            .h(px(32.))
+            .h(rems_from_px(32.))
             .when(recording, |this| this.danger())
             .when(!recording, |this| this.primary())
             .disabled(!enabled || waiting)
@@ -376,7 +376,7 @@ impl SettingsView {
                 .gap_3()
                 .items_center()
                 .child(
-                    v_flex().flex_1().gap(px(2.)).child(div().text_sm().child(title)).child(
+                    v_flex().flex_1().gap(rems_from_px(2.)).child(div().text_sm().child(title)).child(
                         h_flex()
                             .gap_1()
                             .text_xs()
@@ -397,9 +397,9 @@ impl SettingsView {
                         .gap_2()
                         .items_center()
                         .font_family(font.clone())
-                        .text_size(px(13.))
+                        .text_size(rems_from_px(13.))
                         .text_color(colors.danger)
-                        .child(div().size(px(8.)).rounded_full().bg(colors.danger))
+                        .child(div().size(rems_from_px(8.)).rounded_full().bg(colors.danger))
                         .child(format!("{}:{:02}", seconds / 60, seconds % 60))
                 }))
                 .child(action),
@@ -408,10 +408,10 @@ impl SettingsView {
             Trial::Done { text, took } => {
                 body = body.child(
                     v_flex()
-                        .px(px(14.))
+                        .px(rems_from_px(14.))
                         .py_3()
-                        .gap(px(6.))
-                        .rounded(px(6.))
+                        .gap(rems_from_px(6.))
+                        .rounded(rems_from_px(6.))
                         .bg(colors.background)
                         .border_1()
                         .border_color(colors.line)
@@ -441,10 +441,10 @@ impl SettingsView {
             .child(
                 div()
                     .px_4()
-                    .py(px(14.))
+                    .py(rems_from_px(14.))
                     .border_1()
                     .border_color(colors.border)
-                    .rounded(px(8.))
+                    .rounded(rems_from_px(8.))
                     .bg(colors.card)
                     .child(body),
             )

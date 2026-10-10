@@ -64,8 +64,8 @@ mod tests {
         assert!(filter.would_enable("molf::gui::shell", &Level::INFO));
         assert!(filter.would_enable("molf_daemon::hub", &Level::INFO));
         assert!(!filter.would_enable("molf_session::pty", &Level::DEBUG));
-        assert!(filter.would_enable("gpui::platform", &Level::WARN));
-        assert!(!filter.would_enable("gpui::platform", &Level::INFO));
+        assert!(filter.would_enable("gpui_kit::platform", &Level::WARN));
+        assert!(!filter.would_enable("gpui_kit::platform", &Level::INFO));
     }
 
     #[test]

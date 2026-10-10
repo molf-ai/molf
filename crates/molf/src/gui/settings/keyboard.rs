@@ -13,16 +13,16 @@
 
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window,
-    div, prelude::*, px,
-};
-use gpui_component::{
+use gpui_kit::component::{
     Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
+};
+use gpui_kit::{
+    AnyElement, App, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window,
+    div, prelude::*,
 };
 use molf_keymap::{
     COMMANDS, Loaded,
@@ -36,6 +36,7 @@ use super::{
     widgets::{Colors, key_cap, note},
     with_shell,
 };
+use crate::gui::scale::rems_from_px;
 use crate::{assets::Glyph, gui::shell, t};
 
 pub struct State {
@@ -163,7 +164,7 @@ pub fn caps(written: &str) -> Vec<String> {
 
 /// Whether a person can type with this key held: then it is not a key for
 /// a command. A function key is fine alone.
-fn types(keystroke: &gpui::Keystroke) -> bool {
+fn types(keystroke: &gpui_kit::Keystroke) -> bool {
     let function_key = keystroke.key.strip_prefix('f').is_some_and(|n| n.parse::<u8>().is_ok());
     let m = &keystroke.modifiers;
     !(m.control || m.alt || m.platform || m.function || function_key)
@@ -190,7 +191,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn recorded(&mut self, keystroke: gpui::Keystroke, cx: &mut Context<Self>) {
+    fn recorded(&mut self, keystroke: gpui_kit::Keystroke, cx: &mut Context<Self>) {
         let Some(recording) = self.keyboard.recording.as_mut() else { return };
         if keystroke.key == "escape" && !keystroke.modifiers.modified() {
             return self.keyboard.cancel_recording(cx);
@@ -266,19 +267,19 @@ impl SettingsView {
             .collect();
 
         let header = h_flex()
-            .h(px(32.))
+            .h(rems_from_px(32.))
             .px_4()
             .gap_3()
             .items_center()
             .text_xs()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(colors.description)
             .border_b_1()
             .border_color(colors.border)
             .child(div().flex_1().child(t!("settings-keys-command")))
-            .child(div().w(px(190.)).child(t!("settings-keys-keys")))
-            .child(div().w(px(130.)).child(t!("settings-keys-works")))
-            .child(div().w(px(56.)));
+            .child(div().w(rems_from_px(190.)).child(t!("settings-keys-keys")))
+            .child(div().w(rems_from_px(130.)).child(t!("settings-keys-works")))
+            .child(div().w(rems_from_px(56.)));
         let recording = self.keyboard.recording.as_ref().map(|r| r.row);
         let mut body = v_flex();
         for (position, (index, row, keys, changed)) in shown.into_iter().enumerate() {
@@ -286,13 +287,13 @@ impl SettingsView {
             let keys_cell: AnyElement = if is_recording {
                 let pressed = self.keyboard.recording.as_ref().and_then(|r| r.keys.clone());
                 h_flex()
-                    .h(px(24.))
+                    .h(rems_from_px(24.))
                     .px_2()
-                    .gap(px(6.))
+                    .gap(rems_from_px(6.))
                     .items_center()
                     .border_1()
                     .border_color(colors.warning)
-                    .rounded(px(4.))
+                    .rounded(rems_from_px(4.))
                     .text_xs()
                     .text_color(colors.strong)
                     .debug_selector(|| "keys-recording".into())
@@ -347,7 +348,7 @@ impl SettingsView {
                 }));
             body = body.child(
                 h_flex()
-                    .min_h(px(36.))
+                    .min_h(rems_from_px(36.))
                     .px_4()
                     .gap_3()
                     .items_center()
@@ -356,11 +357,11 @@ impl SettingsView {
                     .when(is_recording, |this| this.bg(colors.accent.opacity(0.08)))
                     .debug_selector(move || format!("keys-row-{}", row.command))
                     .child(div().flex_1().min_w_0().child(row.label.clone()))
-                    .child(div().w(px(190.)).child(keys_cell))
-                    .child(div().w(px(130.)).text_xs().text_color(colors.description).child(works))
+                    .child(div().w(rems_from_px(190.)).child(keys_cell))
+                    .child(div().w(rems_from_px(130.)).text_xs().text_color(colors.description).child(works))
                     .child(
                         h_flex()
-                            .w(px(56.))
+                            .w(rems_from_px(56.))
                             .justify_end()
                             .children(reset)
                             .child(div().debug_selector(move || format!("keys-change-{index}")).child(edit)),
@@ -386,11 +387,11 @@ impl SettingsView {
                             .px_4()
                             .pt_2()
                             .pb_3()
-                            .gap(px(10.))
+                            .gap(rems_from_px(10.))
                             .items_center()
                             .bg(colors.accent.opacity(0.08))
                             .text_xs()
-                            .line_height(px(17.))
+                            .line_height(rems_from_px(17.))
                             .child(
                                 div()
                                     .flex_1()
@@ -426,7 +427,7 @@ impl SettingsView {
                 v_flex()
                     .border_1()
                     .border_color(colors.border)
-                    .rounded(px(8.))
+                    .rounded(rems_from_px(8.))
                     .bg(colors.card)
                     .overflow_hidden()
                     .child(header)

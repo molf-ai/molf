@@ -17,11 +17,10 @@ use std::{
 };
 
 use futures::StreamExt as _;
-use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, Global, Subscription, WindowBounds,
-    WindowOptions, point, px, size,
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EventEmitter, Global, Subscription,
+    WindowBounds, WindowOptions, point, px, size,
 };
-use gpui_component::Root;
 use molf_client::Client;
 use molf_layout::{GroupId, Place, Tab, WindowId, Workspace};
 use molf_platform::{
@@ -44,6 +43,7 @@ use super::{
     link::{self, Backend, Link, LinkEvent, RECONNECT_AFTER},
     look::{self, TerminalLook},
     notify::{self, Desktop},
+    scale,
     settings::SettingsView,
     table::{Attention, SessionTable},
     terminal::{TerminalEvent, TerminalView},
@@ -51,6 +51,14 @@ use super::{
     window::WindowView,
 };
 use crate::t;
+
+/// Which way a zoom key moves `appearance.zoom` (D159).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zoom {
+    In,
+    Out,
+    Reset,
+}
 
 /// What is being dragged into the layout: a tab, or a row of the session list
 /// — dropping a row is dropping its tab (S2). Carried by GPUI's drag and kept
@@ -143,6 +151,10 @@ struct Config {
     /// ones that wait for them: one write at a time, in order.
     writing: Option<Vec<Edit>>,
     queued: Vec<Edit>,
+    /// The zoom last asked for while its write is still out: a held key
+    /// repeats faster than the file comes back, and each press must step
+    /// from the one before it, not from what the store still says (D159).
+    zoom_asked: Option<f32>,
 }
 
 /// The line to the daemon.
@@ -336,6 +348,7 @@ impl Shell {
                     _watch: None,
                     writing: None,
                     queued: Vec::new(),
+                    zoom_asked: None,
                 },
                 line: Line {
                     link,
@@ -369,6 +382,18 @@ impl Shell {
             }
         });
         cx.set_global(GlobalShell(shell.clone()));
+        // Global, not on a window's root: the zoom is the same in every
+        // window, the settings window included, which has no workspace
+        // actions of its own.
+        cx.on_action(|_: &molf_keymap::actions::appearance::ZoomIn, cx| {
+            later(cx, |shell, cx| shell.zoom(Zoom::In, cx))
+        });
+        cx.on_action(|_: &molf_keymap::actions::appearance::ZoomOut, cx| {
+            later(cx, |shell, cx| shell.zoom(Zoom::Out, cx))
+        });
+        cx.on_action(|_: &molf_keymap::actions::appearance::ResetZoom, cx| {
+            later(cx, |shell, cx| shell.zoom(Zoom::Reset, cx))
+        });
         shell.update(cx, |shell, cx| {
             shell.apply_config(true, cx);
             shell.line.link.connect(true);
@@ -471,7 +496,8 @@ impl Shell {
     }
 
     pub fn look(&self, cx: &App) -> TerminalLook {
-        look::terminal_look(&self.settings().terminal, cx)
+        let settings = self.settings();
+        look::terminal_look(&settings.terminal, settings.appearance.zoom.get(), cx)
     }
 
     // ── Configuration (C2–C4) ───────────────────────────────────────────
@@ -564,6 +590,27 @@ impl Shell {
         self.edit_settings(vec![Edit::set(&["appearance", "mode"], mode)], cx);
     }
 
+    /// An edit of `settings.json` like the theme (C12), not a state of the
+    /// window: the value survives a restart, reaches every window through
+    /// the watch, and the settings window shows it (D159). Reset removes the
+    /// key, so the file says nothing about a zoom nobody chose.
+    pub fn zoom(&mut self, step: Zoom, cx: &mut Context<Self>) {
+        let current = self.config.zoom_asked.unwrap_or_else(|| self.settings().appearance.zoom.get());
+        let (next, edit) = match step {
+            Zoom::In => {
+                let next = scale::zoom_in(current);
+                (next, Edit::set(&["appearance", "zoom"], next))
+            }
+            Zoom::Out => {
+                let next = scale::zoom_out(current);
+                (next, Edit::set(&["appearance", "zoom"], next))
+            }
+            Zoom::Reset => (1.0, Edit::remove(&["appearance", "zoom"])),
+        };
+        self.config.zoom_asked = Some(next);
+        self.edit_settings(vec![edit], cx);
+    }
+
     /// Written off this thread (A5), one write at a time: edits made while
     /// one is out go into the next, against what that one left.
     pub fn edit_settings(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
@@ -599,6 +646,9 @@ impl Shell {
                     Ok(()) => {}
                 }
                 shell.config.writing = None;
+                if shell.config.queued.is_empty() {
+                    shell.config.zoom_asked = None;
+                }
                 // Even a refused edit may have brought the store up to date.
                 shell.apply_config(true, cx);
                 shell.write_settings(false, cx);
@@ -750,9 +800,10 @@ impl Shell {
         }
         let Some((handle, _)) = self.settings_window.clone() else { return };
         let _ = handle.update(cx, |_, window, cx| {
-            use gpui_component::WindowExt as _;
-            let note =
-                gpui_component::notification::Notification::info(note.body()).title(note.title).in_app_and_system();
+            use gpui_kit::component::WindowExt as _;
+            let note = gpui_kit::component::notification::Notification::info(note.body())
+                .title(note.title)
+                .in_app_and_system();
             window.push_notification(note, cx);
         });
     }
@@ -972,8 +1023,8 @@ impl Shell {
         }
         let Some(handle) = self.handle(self.layout.model.active_window()) else { return };
         let _ = handle.update(cx, |_, window, cx| {
-            use gpui_component::WindowExt as _;
-            let note = gpui_component::notification::Notification::info(note.body())
+            use gpui_kit::component::WindowExt as _;
+            let note = gpui_kit::component::notification::Notification::info(note.body())
                 .title(note.title)
                 .in_app_and_system()
                 .on_click(move |_, _, cx| later(cx, move |shell, cx| shell.open_from_note(session, cx)));
@@ -1177,7 +1228,7 @@ impl Shell {
             TerminalEvent::Typed => self.mark_seen(session, cx),
             TerminalEvent::Retry => self.restart(session, None),
             TerminalEvent::ChooseFolder => {
-                let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+                let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
                     files: false,
                     directories: true,
                     multiple: false,
@@ -1669,6 +1720,13 @@ impl Shell {
                     cx.notify();
                 }
             }
+            // Written as it comes, from any session, seen or not, as
+            // Ghostty does by default; `clipboard_write` is the way out.
+            Update::Clipboard { primary, text, .. } => {
+                if self.settings().terminal.clipboard_write {
+                    write_clipboard(primary, text, cx);
+                }
+            }
             Update::SessionAdded { session } | Update::SessionChanged { session } => self.upsert(session, cx),
             Update::SessionRemoved { session } => {
                 self.table.remove(session);
@@ -1802,6 +1860,19 @@ impl Shell {
 /// so a click on it opens nothing.
 const TEST_NOTE: SessionId = SessionId(u64::MAX);
 
+/// What a program copied (OSC 52). The primary selection exists only on
+/// Linux; elsewhere a write to it is dropped rather than moved to the
+/// clipboard, which the program did not ask to change.
+fn write_clipboard(primary: bool, text: String, cx: &mut App) {
+    let item = ClipboardItem::new_string(text);
+    if !primary {
+        cx.write_to_clipboard(item);
+        return;
+    }
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    cx.write_to_primary(item);
+}
+
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
@@ -1823,7 +1894,7 @@ fn show_notices(cx: &mut App) {
         return;
     }
     let shown = handle.update(cx, |_, window, cx| {
-        use gpui_component::{WindowExt as _, notification::Notification};
+        use gpui_kit::component::{WindowExt as _, notification::Notification};
         for notice in &notices {
             let note = match notice {
                 // A problem stays until it is read and dismissed.
@@ -1870,20 +1941,13 @@ pub fn reconcile(cx: &mut App) {
             app_id: Some("molf".to_string()),
             ..Default::default()
         };
-        let mut view = None;
-        let opened = cx.open_window(options, |window, cx| {
-            let window_view = cx.new(|cx| WindowView::new(id, window, cx));
-            view = Some(window_view.clone());
-            // The widget library's layers — dialogs, menus, tooltips — hang
-            // off its `Root`, which must be the window's first view.
-            cx.new(|cx| Root::new(window_view, window, cx))
-        });
-        match (opened, view) {
-            (Ok(handle), Some(view)) => {
-                shell.update(cx, |s, _| s.layout.windows.insert(id, (handle.into(), view)));
+        // The Kit wraps the view in its `Root`, which hosts the widget
+        // library's layers — dialogs, notifications, menus, tooltips.
+        match gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| WindowView::new(id, window, cx))) {
+            Ok((handle, view)) => {
+                shell.update(cx, |s, _| s.layout.windows.insert(id, (handle, view)));
             }
-            (Err(error), _) => tracing::error!("window {id:?} did not open: {error}"),
-            _ => {}
+            Err(error) => tracing::error!("window {id:?} did not open: {error}"),
         }
     }
     let gone: Vec<AnyWindowHandle> = shell.update(cx, |s, _| {

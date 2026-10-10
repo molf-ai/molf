@@ -16,6 +16,9 @@ pub struct DeviceInfo {
     /// ever came back after pairing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<u64>,
+    /// Connected to the daemon at the moment it answered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub connected: bool,
 }
 
 /// One key of the phone's extra rows (MB6): a name, and what a swipe up

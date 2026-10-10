@@ -6,11 +6,7 @@
 
 use std::time::Duration;
 
-use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*, px,
-};
-use gpui_component::{
+use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::DialogFooter,
@@ -19,6 +15,10 @@ use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
+use gpui_kit::{
+    AnyElement, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div, prelude::*,
+};
 use molf_proto::{Call, CallResult, DeviceInfo, RemoteStatus};
 
 use super::{
@@ -26,6 +26,7 @@ use super::{
     widgets::{Colors, caption_text, card, note, row, switch},
     with_shell,
 };
+use crate::gui::scale::rems_from_px;
 use crate::{
     assets::Glyph,
     gui::{pairing, shell},
@@ -151,9 +152,9 @@ impl SettingsView {
                 ),
                 div()
                     .px_4()
-                    .py(px(10.))
+                    .py(rems_from_px(10.))
                     .text_xs()
-                    .line_height(px(17.))
+                    .line_height(rems_from_px(17.))
                     .text_color(if remote.enabled { colors.text } else { colors.description })
                     .debug_selector(|| "remote-summary".into())
                     .child(summary)
@@ -176,22 +177,30 @@ impl SettingsView {
                 t!("settings-listen-bound")
             };
             let rest: Vec<String> = entries.iter().filter(|other| *other != entry).cloned().collect();
+            // A wired interface easily has an IPv4 and several IPv6
+            // addresses: they wrap under each other rather than push the
+            // state and the button out of the card.
             h_flex()
-                .h(px(48.))
+                .min_h(rems_from_px(48.))
+                .py(rems_from_px(8.))
                 .pl_4()
                 .pr_2()
                 .gap_3()
                 .items_center()
-                .child(div().w(px(150.)).font_family(font.clone()).text_sm().child(entry.clone()))
+                .child(div().flex_none().w(rems_from_px(150.)).font_family(font.clone()).text_sm().child(entry.clone()))
                 .child(
-                    div()
+                    h_flex()
                         .flex_1()
+                        .min_w_0()
+                        .flex_wrap()
+                        .gap_x_3()
+                        .gap_y(rems_from_px(2.))
                         .font_family(font.clone())
-                        .text_size(px(13.))
+                        .text_size(rems_from_px(13.))
                         .text_color(colors.description)
-                        .child(bound.join("  ")),
+                        .children(bound.into_iter().map(|address| div().child(address))),
                 )
-                .child(div().text_xs().text_color(colors.description).child(state))
+                .child(div().flex_none().text_xs().text_color(colors.description).child(state))
                 .child(
                     Button::new(("remove-listen", index))
                         .icon(Icon::new(Glyph::X).size_3())
@@ -231,11 +240,11 @@ impl SettingsView {
         let add = Button::new("add-listen")
             .label(t!("settings-listen-add"))
             .small()
-            .h(px(32.))
+            .h(rems_from_px(32.))
             .on_click(cx.listener(|view, _, window, cx| view.add_listen(window, cx)));
         let add_row = v_flex()
             .px_4()
-            .pt(px(10.))
+            .pt(rems_from_px(10.))
             .pb_3()
             .gap_2()
             .child(
@@ -247,7 +256,7 @@ impl SettingsView {
             .child(
                 div()
                     .text_xs()
-                    .line_height(px(17.))
+                    .line_height(rems_from_px(17.))
                     .text_color(colors.description)
                     .child(t!("settings-listen-add-about")),
             )
@@ -305,6 +314,7 @@ impl SettingsView {
         let font = mono(cx);
         let fingerprint = device.fingerprint.clone();
         let name = device.name.clone();
+        let exact = SharedString::from(crate::devices::dates(device));
         let view = cx.entity();
         let menu = Button::new(SharedString::from(format!("device-more-{}", device.fingerprint)))
             .icon(Icon::new(Glyph::More).size_3p5())
@@ -323,17 +333,17 @@ impl SettingsView {
                 }))
             });
         h_flex()
-            .min_h(px(56.))
+            .min_h(rems_from_px(56.))
             .pl_4()
             .pr_2()
-            .py(px(10.))
+            .py(rems_from_px(10.))
             .gap_3()
             .items_center()
             .child(Icon::new(Glyph::Smartphone).size_4().text_color(colors.description))
             .child(
                 v_flex()
                     .flex_1()
-                    .gap(px(2.))
+                    .gap(rems_from_px(2.))
                     .child(
                         h_flex()
                             .gap_2()
@@ -347,7 +357,25 @@ impl SettingsView {
                                     .child(crate::devices::short(&device.fingerprint)),
                             ),
                     )
-                    .child(div().text_xs().text_color(colors.description).child(crate::devices::dates(device))),
+                    .child(
+                        h_flex()
+                            .id(SharedString::from(format!("device-dates-{}", device.fingerprint)))
+                            .flex_wrap()
+                            .gap_x(rems_from_px(6.))
+                            .text_xs()
+                            .text_color(colors.description)
+                            .debug_selector(|| "device-dates".into())
+                            .tooltip(move |window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(exact.clone()).build(window, cx)
+                            })
+                            .child(crate::devices::paired_ago(device))
+                            .child("·")
+                            .child(
+                                div()
+                                    .when(device.connected, |this| this.text_color(colors.success))
+                                    .child(crate::devices::seen_ago(device)),
+                            ),
+                    ),
             )
             .child(menu)
             .into_any_element()
@@ -360,7 +388,7 @@ fn confirm_revoke(
     fingerprint: String,
     name: String,
     window: &mut Window,
-    cx: &mut gpui::App,
+    cx: &mut gpui_kit::App,
 ) {
     window.open_alert_dialog(cx, move |alert, _, _| {
         let (view, fingerprint) = (view.clone(), fingerprint.clone());

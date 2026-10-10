@@ -58,6 +58,9 @@ mod layout {
             ("GhosttyTerminalModeConfig", std::mem::size_of::<ModeConfig>()),
             ("GhosttyString", std::mem::size_of::<BorrowedString>()),
             ("GhosttyTerminalDesktopNotification", std::mem::size_of::<DesktopNotification>()),
+            ("GhosttyClipboardContent", std::mem::size_of::<ClipboardContent>()),
+            ("GhosttyClipboardWrite", std::mem::size_of::<ClipboardWrite>()),
+            ("GhosttyClipboardWriteReply", std::mem::size_of::<ClipboardWriteReply>()),
             ("GhosttyColorRgb", std::mem::size_of::<Rgb>()),
             ("GhosttyBuffer", std::mem::size_of::<Buffer>()),
             ("GhosttyStyleColor", std::mem::size_of::<StyleColor>()),
@@ -72,6 +75,17 @@ mod layout {
         let mut offsets = vec![
             ("GhosttyTerminalScrollViewport", "value", std::mem::offset_of!(ScrollViewport, value)),
             ("GhosttyTerminalModeConfig", "value", std::mem::offset_of!(ModeConfig, value)),
+            ("GhosttyClipboardContent", "data", std::mem::offset_of!(ClipboardContent, data)),
+            ("GhosttyClipboardWrite", "location", std::mem::offset_of!(ClipboardWrite, location)),
+            ("GhosttyClipboardWrite", "contents", std::mem::offset_of!(ClipboardWrite, contents)),
+            ("GhosttyClipboardWrite", "contents_len", std::mem::offset_of!(ClipboardWrite, contents_len)),
+            ("GhosttyClipboardWrite", "name", std::mem::offset_of!(ClipboardWrite, name)),
+            ("GhosttyClipboardWrite", "granted", std::mem::offset_of!(ClipboardWrite, granted)),
+            ("GhosttyClipboardWrite", "can_remember", std::mem::offset_of!(ClipboardWrite, can_remember)),
+            ("GhosttyClipboardWrite", "ctx", std::mem::offset_of!(ClipboardWrite, ctx)),
+            ("GhosttyClipboardWrite", "reply", std::mem::offset_of!(ClipboardWrite, reply)),
+            ("GhosttyClipboardWriteReply", "result", std::mem::offset_of!(ClipboardWriteReply, result)),
+            ("GhosttyClipboardWriteReply", "remember", std::mem::offset_of!(ClipboardWriteReply, remember)),
             ("GhosttyStyle", "bold", std::mem::offset_of!(Style, bold)),
             ("GhosttyStyle", "inverse", std::mem::offset_of!(Style, inverse)),
             ("GhosttyStyle", "invisible", std::mem::offset_of!(Style, invisible)),
@@ -100,6 +114,12 @@ mod layout {
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_LINES", OPT_SCROLLBACK_MAX_LINES),
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_BYTES", OPT_SCROLLBACK_MAX_BYTES),
             ("GhosttyTerminalOption", "DESKTOP_NOTIFICATION", OPT_DESKTOP_NOTIFICATION),
+            ("GhosttyTerminalOption", "CLIPBOARD_WRITE", OPT_CLIPBOARD_WRITE),
+            ("GhosttyClipboardLocation", "STANDARD", CLIPBOARD_STANDARD),
+            ("GhosttyClipboardLocation", "SELECTION", CLIPBOARD_SELECTION),
+            ("GhosttyClipboardLocation", "PRIMARY", CLIPBOARD_PRIMARY),
+            ("GhosttyClipboardWriteResult", "SUCCESS", CLIPBOARD_WRITE_SUCCESS),
+            ("GhosttyClipboardWriteResult", "UNSUPPORTED", CLIPBOARD_WRITE_UNSUPPORTED),
             ("GhosttyTerminalData", "COLS", DATA_COLS),
             ("GhosttyTerminalData", "ROWS", DATA_ROWS),
             ("GhosttyTerminalData", "ACTIVE_SCREEN", DATA_ACTIVE_SCREEN),
@@ -1033,4 +1053,100 @@ fn measure_rows_at() {
         std::hint::black_box(renderer.frame());
     }
     eprintln!("rows_at 100×120: {per:?}; a full 50-row frame: {:?}", start.elapsed() / runs);
+}
+
+mod clipboard {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Seen {
+        writes: Vec<(Clipboard, String)>,
+        replies: Vec<u8>,
+    }
+
+    struct Recorder(Arc<Mutex<Seen>>);
+
+    impl Hooks for Recorder {
+        fn write_pty(&self, bytes: &[u8]) {
+            self.0.lock().unwrap().replies.extend_from_slice(bytes);
+        }
+        fn title_changed(&self, _: &str) {}
+        fn pwd_changed(&self, _: &[u8]) {}
+        fn bell(&self) {}
+        fn notification(&self, _: &str, _: &str) {}
+        fn clipboard_write(&self, clipboard: Clipboard, text: &str) {
+            self.0.lock().unwrap().writes.push((clipboard, text.to_string()));
+        }
+    }
+
+    fn recording() -> (Term, Arc<Mutex<Seen>>) {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let mut term = term();
+        term.set_hooks(Box::new(Recorder(seen.clone())));
+        (term, seen)
+    }
+
+    fn osc52(target: &str, payload: &str) -> Vec<u8> {
+        format!("\x1b]52;{target};{payload}\x07").into_bytes()
+    }
+
+    /// The minimal encoder a test needs; the engine's decoder is the one
+    /// under test.
+    fn base64(data: &[u8]) -> String {
+        const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in data.chunks(3) {
+            let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | (b as u32) << (16 - 8 * i));
+            for i in 0..4 {
+                out.push(if i <= chunk.len() { ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn osc52_writes_reach_the_hook_decoded() {
+        let (mut term, seen) = recording();
+        term.feed(&osc52("c", &base64("héllo, world".as_bytes())));
+        term.feed(&osc52("p", &base64(b"primary")));
+        term.feed(&osc52("s", &base64(b"selection")));
+        assert_eq!(
+            seen.lock().unwrap().writes,
+            [
+                (Clipboard::Standard, "héllo, world".to_string()),
+                (Clipboard::Primary, "primary".to_string()),
+                (Clipboard::Primary, "selection".to_string()),
+            ]
+        );
+    }
+
+    /// opencode copies a whole message at once: far past the 2 KiB an
+    /// ordinary OSC is held to.
+    #[test]
+    fn a_long_write_arrives_whole() {
+        let (mut term, seen) = recording();
+        let text: String = (0..20_000).map(|n| char::from(b'a' + (n % 26) as u8)).collect();
+        term.feed(&osc52("c", &base64(text.as_bytes())));
+        assert_eq!(seen.lock().unwrap().writes, [(Clipboard::Standard, text)]);
+    }
+
+    #[test]
+    fn an_empty_payload_clears_and_bad_base64_is_dropped() {
+        let (mut term, seen) = recording();
+        term.feed(&osc52("c", ""));
+        term.feed(&osc52("c", "not base64!"));
+        assert_eq!(seen.lock().unwrap().writes, [(Clipboard::Standard, String::new())]);
+    }
+
+    /// Reading is not offered: the program hears nothing back, and nothing
+    /// of the clipboard leaves the machine through the pty.
+    #[test]
+    fn a_read_request_gets_no_answer() {
+        let (mut term, seen) = recording();
+        term.feed(&osc52("c", "?"));
+        let seen = seen.lock().unwrap();
+        assert!(seen.writes.is_empty());
+        assert!(seen.replies.is_empty(), "{:?}", String::from_utf8_lossy(&seen.replies));
+    }
 }

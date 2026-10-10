@@ -14,7 +14,7 @@ molf-settings = { path = "../molf-settings", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 # The inline form of the request carries the audio as base64 (D100).
-base64 = "0.22"
+base64 = "0.23"
 # One blocking POST from a thread of its own. Default features: rustls with
 # the webpki roots — the same on every platform, no system TLS to find.
 ureq = "3"

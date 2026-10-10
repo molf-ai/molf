@@ -439,7 +439,7 @@ impl App {
     /// The screen rectangle of the one element `selector` matches inside
     /// window `number`, once it has stopped moving.
     ///
-    /// A dialog of gpui-component slides in over 250 ms, and its buttons are
+    /// A dialog of GPUI Kit slides in over 250 ms, and its buttons are
     /// in the tree from the first frame: a click at where "Cancel" was a
     /// frame ago lands on the overlay. So the bounds are read until two
     /// readings agree — the live `agent` scenario failed on exactly this.

@@ -52,7 +52,7 @@ impl PairingLink {
                 }
                 "name" => name = Some(decode(value).ok_or(LinkError::Bad("name"))?),
                 // A parameter this build does not know is not an error: the
-                // link may grow a NAT path one day (plan/README.md, iroh).
+                // link may grow a NAT path one day (docs/plan/iroh.md).
                 _ => {}
             }
         }

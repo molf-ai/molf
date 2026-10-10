@@ -49,7 +49,12 @@
         "cmd-p": "workspace::SwitchSession",
         "cmd-b": "workspace::FocusSidebar",
         // Closes the windows; the sessions live on in the daemon.
-        "cmd-q": "workspace::Quit"
+        "cmd-q": "workspace::Quit",
+        // The zoom (D159), where every Mac application keeps it.
+        "cmd-=": "appearance::ZoomIn",
+        "cmd-+": "appearance::ZoomIn",
+        "cmd--": "appearance::ZoomOut",
+        "cmd-0": "appearance::ResetZoom"
       }
     },
     {

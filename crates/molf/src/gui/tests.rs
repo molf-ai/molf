@@ -5,7 +5,7 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use futures::channel::mpsc::UnboundedSender;
-use gpui::{AnyWindowHandle, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px};
+use gpui_kit::{AnyWindowHandle, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px};
 use molf_layout::{Node, Place, SessionId};
 use molf_proto::{Call, CallResult, SessionInfo, Update};
 
@@ -20,7 +20,7 @@ struct TestDirs {
     _dir: tempfile::TempDir,
 }
 
-impl gpui::Global for TestDirs {}
+impl gpui_kit::Global for TestDirs {}
 
 /// The daemon as the window sees it, in memory: sessions named by their
 /// number, and every call answered the daemon's way — the update it causes,
@@ -248,7 +248,7 @@ fn launch_with_settings(cx: &mut TestAppContext, daemon: Daemon, settings: Optio
     }
     cx.update(|cx| {
         cx.set_global(TestDirs { _dir: temp });
-        gpui_component::init(cx);
+        gpui_kit::init(cx);
         crate::themes::init(cx);
         cx.set_global(super::connection::Connection::default());
         molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
@@ -287,13 +287,13 @@ fn model(cx: &mut TestAppContext) -> molf_layout::Workspace {
     cx.update(|cx| shell::shell(cx).read(cx).model().clone())
 }
 
-fn center(cx: &mut VisualTestContext, selector: &'static str) -> Point<gpui::Pixels> {
+fn center(cx: &mut VisualTestContext, selector: &'static str) -> Point<gpui_kit::Pixels> {
     cx.run_until_parked();
     cx.debug_bounds(selector).unwrap_or_else(|| panic!("no element {selector}")).center()
 }
 
 /// Press on `from`, move through a few points to `to`, release there.
-fn drag(cx: &mut VisualTestContext, from: Point<gpui::Pixels>, to: Point<gpui::Pixels>) {
+fn drag(cx: &mut VisualTestContext, from: Point<gpui_kit::Pixels>, to: Point<gpui_kit::Pixels>) {
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
     for i in 1..=5 {
         let t = i as f32 / 5.0;
@@ -335,7 +335,7 @@ fn order(ws: &molf_layout::Workspace) -> Vec<u64> {
 
 /// Acceptance 1: a tab dragged onto the right edge of its group makes a
 /// second group, with the same session in it.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_tab_dragged_to_the_right_edge_makes_a_split(cx: &mut TestAppContext) {
     let window = start(cx, 3);
     let ws = model(cx);
@@ -353,7 +353,7 @@ fn a_tab_dragged_to_the_right_edge_makes_a_split(cx: &mut TestAppContext) {
 
 /// D123: a tab dropped before another takes that row's place in the list,
 /// and the strip follows the list.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_tab_dropped_on_another_tab_reorders(cx: &mut TestAppContext) {
     let window = start(cx, 3);
     let ws = model(cx);
@@ -369,7 +369,7 @@ fn a_tab_dropped_on_another_tab_reorders(cx: &mut TestAppContext) {
 /// changes section — by a drop before a pinned tab, by a keyboard step past
 /// a neighbour of the other section, by a drop on the line itself — and a
 /// row dropped on a tab lands where the tab is, in the list and the strip.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_tab_crossing_the_line_changes_section(cx: &mut TestAppContext) {
     let window = start(cx, 3);
     pin(cx, 1);
@@ -436,7 +436,7 @@ fn a_tab_crossing_the_line_changes_section(cx: &mut TestAppContext) {
 
 /// Acceptance 6: next round the strip, `alt-3`, moving the tab, the cross
 /// hides the tab and the session stays.
-#[gpui::test]
+#[gpui_kit::test]
 fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
     let window = start(cx, 4);
     let selected = |cx: &mut TestAppContext| {
@@ -476,7 +476,7 @@ fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
 
 /// Acceptance 7: three groups `[[a / b] | c]`; right from the bottom left
 /// goes to the right one.
-#[gpui::test]
+#[gpui_kit::test]
 fn focus_moves_by_geometry(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     cx.simulate_keystrokes(window, "ctrl-shift-d");
@@ -493,7 +493,7 @@ fn focus_moves_by_geometry(cx: &mut TestAppContext) {
 
 /// Acceptance 5, the first half: to the pane on the right with no pane there
 /// splits; back to the left joins again.
-#[gpui::test]
+#[gpui_kit::test]
 fn moving_a_tab_to_a_pane_by_keyboard(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-alt-right");
@@ -510,7 +510,7 @@ fn moving_a_tab_to_a_pane_by_keyboard(cx: &mut TestAppContext) {
 /// (`install` starts from scratch). That a Mac hands `cmd-t` to GPUI the
 /// owner saw with his own hands (2026-09-26); the rest of the map follows
 /// the same path as here.
-#[gpui::test]
+#[gpui_kit::test]
 fn the_macos_defaults_drive_the_same_actions(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.update(|cx| {
@@ -543,7 +543,49 @@ fn the_macos_defaults_drive_the_same_actions(cx: &mut TestAppContext) {
     assert!(!sessions(cx).contains(&shown.0), "and the unpinned session at its prompt ended (D115)");
 }
 
-#[gpui::test]
+/// D159: the zoom keys are edits of `appearance.zoom`, and the window follows
+/// the value — the rem of the interface and the font of every terminal. A
+/// held key steps from the last press, not from a file not yet written back;
+/// `ctrl-0` takes the key out of the file.
+#[gpui_kit::test]
+fn the_zoom_keys_scale_the_interface_and_the_terminals(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let now = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let shell = shell::shell(cx).read(cx);
+            (shell.settings().appearance.zoom.get(), shell.look(cx).font_size)
+        })
+    };
+    let rem = |cx: &mut TestAppContext| {
+        gpui_kit::AppContext::update_window(cx, window, |_, window, _| window.rem_size()).unwrap()
+    };
+    let file = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    assert_eq!(now(cx), (1.0, 13.0));
+    assert_eq!(rem(cx), px(16.));
+
+    cx.simulate_keystrokes(window, "ctrl-=");
+    assert_eq!(now(cx), (1.1, 13.0 * 1.1));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\"zoom\": 1.1"));
+    assert_eq!(rem(cx), px(16. * 1.1), "the interface grows with the terminal");
+
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.zoom(shell::Zoom::In, cx);
+            shell.zoom(shell::Zoom::In, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(now(cx).0, 1.5, "two presses before the file came back: two steps");
+
+    cx.simulate_keystrokes(window, "ctrl--");
+    assert_eq!(now(cx).0, 1.25);
+    cx.simulate_keystrokes(window, "ctrl-0");
+    assert_eq!(now(cx), (1.0, 13.0));
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("zoom"), "reset leaves no key behind");
+    assert_eq!(rem(cx), px(16.));
+}
+
+#[gpui_kit::test]
 fn a_tab_released_outside_opens_a_window_and_comes_back(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     let ws = model(cx);
@@ -572,7 +614,7 @@ fn a_tab_released_outside_opens_a_window_and_comes_back(cx: &mut TestAppContext)
 /// Acceptance 6, the last part: the only terminal of a window can be dragged
 /// out, and that moves the window — its session list goes along — rather
 /// than leaving one behind with nothing but the list (W25 in the archive).
-#[gpui::test]
+#[gpui_kit::test]
 fn the_last_tab_of_a_window_can_be_dragged_out(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     let ws = model(cx);
@@ -590,7 +632,7 @@ fn the_last_tab_of_a_window_can_be_dragged_out(cx: &mut TestAppContext) {
 
 /// The keyboard is in the terminal of the active tab after a move, not left
 /// on the window's root (the archive's focus defects, W11).
-#[gpui::test]
+#[gpui_kit::test]
 fn focus_follows_the_active_tab(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-alt-right");
@@ -598,12 +640,12 @@ fn focus_follows_the_active_tab(cx: &mut TestAppContext) {
     let session = model(cx).windows()[0].active().selected().unwrap().session().unwrap();
     let focused = VisualTestContext::from_window(window, cx).update(|window, cx| {
         let view = shell::shell(cx).read(cx).view(session).unwrap().clone();
-        gpui::Focusable::focus_handle(view.read(cx), cx).is_focused(window)
+        gpui_kit::Focusable::focus_handle(view.read(cx), cx).is_focused(window)
     });
     assert!(focused, "the moved tab has the keyboard");
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 fn escape_cancels_a_drag(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     let ws = model(cx);
@@ -624,7 +666,7 @@ fn escape_cancels_a_drag(cx: &mut TestAppContext) {
 
 /// A border dragged with the mouse moves by the pointer and stops at the
 /// minimum width of a group.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_border_follows_the_pointer(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-alt-right");
@@ -643,7 +685,7 @@ fn a_border_follows_the_pointer(cx: &mut TestAppContext) {
 /// Tabs with one name are still different tabs: the label was the element's
 /// id once, and a drag started on one tab carried another (found live on
 /// step 4, where every shell was named after the same folder).
-#[gpui::test]
+#[gpui_kit::test]
 fn tabs_with_one_name_are_told_apart(cx: &mut TestAppContext) {
     let window = start(cx, 3);
     for session in 1..=3 {
@@ -661,7 +703,7 @@ fn tabs_with_one_name_are_told_apart(cx: &mut TestAppContext) {
 
 /// Acceptance 8 and W9: closing a window while another is alive hides its
 /// tabs — the sessions live on — and the window goes.
-#[gpui::test]
+#[gpui_kit::test]
 fn closing_one_of_two_windows_hides_its_tabs(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-n");
@@ -683,7 +725,7 @@ fn closing_one_of_two_windows_hides_its_tabs(cx: &mut TestAppContext) {
 
 /// Two clicks on the close button of a window that is closing: the second
 /// finds the window gone, and that is not the last window being closed.
-#[gpui::test]
+#[gpui_kit::test]
 fn closing_a_window_twice_does_not_quit(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-n");
@@ -705,7 +747,7 @@ fn closing_a_window_twice_does_not_quit(cx: &mut TestAppContext) {
 
 /// D105: a daemon stopped on purpose — from the tray or `molf --stop` — takes
 /// every window with it.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_daemon_stopped_on_purpose_closes_the_windows(cx: &mut TestAppContext) {
     let _window = start(cx, 1);
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(Update::ShuttingDown, cx)));
@@ -715,7 +757,7 @@ fn a_daemon_stopped_on_purpose_closes_the_windows(cx: &mut TestAppContext) {
 
 /// Acceptance 8: the last tab of the only window hidden — the window stays,
 /// empty, and keyboard focus is not left on a hidden terminal.
-#[gpui::test]
+#[gpui_kit::test]
 fn hiding_the_last_tab_leaves_the_window_empty(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     pin(cx, 1);
@@ -727,7 +769,7 @@ fn hiding_the_last_tab_leaves_the_window_empty(cx: &mut TestAppContext) {
     assert_eq!(cx.windows().len(), 1);
     let terminal_focused = VisualTestContext::from_window(window, cx).update(|window, cx| {
         let view = shell::shell(cx).read(cx).view(SessionId(1)).unwrap().clone();
-        gpui::Focusable::focus_handle(view.read(cx), cx).contains_focused(window, cx)
+        gpui_kit::Focusable::focus_handle(view.read(cx), cx).contains_focused(window, cx)
     });
     assert!(!terminal_focused);
     // A new terminal from the empty window lands in it.
@@ -738,13 +780,13 @@ fn hiding_the_last_tab_leaves_the_window_empty(cx: &mut TestAppContext) {
 fn terminal_focused(window: AnyWindowHandle, session: u64, cx: &mut TestAppContext) -> bool {
     VisualTestContext::from_window(window, cx).update(|window, cx| {
         let view = shell::shell(cx).read(cx).view(SessionId(session)).unwrap().clone();
-        gpui::Focusable::focus_handle(view.read(cx), cx).is_focused(window)
+        gpui_kit::Focusable::focus_handle(view.read(cx), cx).is_focused(window)
     })
 }
 
 /// S2: into the list and out again with the keyboard; F2 renames in place and
 /// Escape gives the keyboard straight back to the terminal.
-#[gpui::test]
+#[gpui_kit::test]
 fn the_list_renames_and_hands_the_keyboard_back(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     assert!(terminal_focused(window, 2, cx));
@@ -762,7 +804,7 @@ fn the_list_renames_and_hands_the_keyboard_back(cx: &mut TestAppContext) {
 
 /// S2: a click on a hidden session's row opens it in the active group of
 /// this window, and the keyboard goes with it.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_hidden_session_comes_back_from_the_list(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     pin(cx, 2);
@@ -779,7 +821,7 @@ fn a_hidden_session_comes_back_from_the_list(cx: &mut TestAppContext) {
 /// D115: closing the tab of an unpinned session with a program running asks
 /// first. Cancel leaves everything, Pin & hide keeps the session out of
 /// sight, Stop ends exactly the process asked about.
-#[gpui::test]
+#[gpui_kit::test]
 fn closing_a_busy_session_asks_what_to_do(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     let window = start_with(cx, 3, daemon.clone());
@@ -788,7 +830,7 @@ fn closing_a_busy_session_asks_what_to_do(cx: &mut TestAppContext) {
     }
     let dialog = |cx: &mut TestAppContext| {
         VisualTestContext::from_window(window, cx).update(|window, cx| {
-            use gpui_component::WindowExt as _;
+            use gpui_kit::component::WindowExt as _;
             window.has_active_dialog(cx)
         })
     };
@@ -825,7 +867,7 @@ fn closing_a_busy_session_asks_what_to_do(cx: &mut TestAppContext) {
 
 /// D115: a row dropped on the empty pinned section is pinned and its tab
 /// moves to the front; the command on the active tab unpins it again.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_row_dropped_into_the_pinned_section_is_pinned(cx: &mut TestAppContext) {
     let window = start(cx, 3);
     let mut vcx = VisualTestContext::from_window(window, cx);
@@ -856,7 +898,7 @@ fn a_row_dropped_into_the_pinned_section_is_pinned(cx: &mut TestAppContext) {
 /// D115: both ways across the boundary by dragging — up onto the head of a
 /// pinned section that already has rows, down onto a row and onto the head
 /// of the others — and never a split of the layout on the way.
-#[gpui::test]
+#[gpui_kit::test]
 fn rows_dragged_across_the_boundary_pin_and_unpin(cx: &mut TestAppContext) {
     let window = start(cx, 3);
     pin(cx, 1);
@@ -891,7 +933,7 @@ fn rows_dragged_across_the_boundary_pin_and_unpin(cx: &mut TestAppContext) {
 
 /// Keys typed into the name field are the field's: Delete removes a
 /// character, it does not stop the session under the cursor.
-#[gpui::test]
+#[gpui_kit::test]
 fn delete_in_the_name_field_is_not_stop(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-b");
@@ -906,7 +948,7 @@ fn delete_in_the_name_field_is_not_stop(cx: &mut TestAppContext) {
 }
 
 /// S2, S3: a row dragged above another moves there.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
     let window = start(cx, 3);
     let mut vcx = VisualTestContext::from_window(window, cx);
@@ -934,7 +976,7 @@ fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
 
 /// S2: a row dropped on the right edge of a group splits with its session;
 /// a hidden one is opened there.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_row_dropped_on_an_edge_splits(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     pin(cx, 2);
@@ -952,7 +994,7 @@ fn a_row_dropped_on_an_edge_splits(cx: &mut TestAppContext) {
 
 /// Acceptance 2 of sessions.md, the last part: Reset name gives the automatic
 /// name back. The menu dispatches the same command.
-#[gpui::test]
+#[gpui_kit::test]
 fn reset_name_gives_the_folder_back(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     cx.simulate_keystrokes(window, "ctrl-shift-b");
@@ -969,7 +1011,7 @@ fn reset_name_gives_the_folder_back(cx: &mut TestAppContext) {
 
 /// Acceptance 10 of terminal.md: a bell in a tab that is not looked at puts
 /// a dot on it until the tab is activated.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     let bell = |session: u64, cx: &mut TestAppContext| {
@@ -995,9 +1037,32 @@ fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
     assert!(!bell(1, cx), "looked at, the dot goes");
 }
 
+/// T5: what a program copies (OSC 52) lands in the clipboard, unless
+/// `clipboard_write` is off.
+#[gpui_kit::test]
+fn a_program_copies_to_the_clipboard(cx: &mut TestAppContext) {
+    start(cx, 1);
+    let copy = |text: &str, cx: &mut TestAppContext| {
+        let update =
+            molf_proto::Update::Clipboard { session: molf_proto::SessionId(1), primary: false, text: text.into() };
+        cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(update, cx)));
+    };
+    copy("from opencode", cx);
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("from opencode"));
+
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.edit_settings(vec![molf_settings::Edit::set(&["terminal", "clipboard_write"], false)], cx)
+        })
+    });
+    cx.run_until_parked();
+    copy("refused", cx);
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("from opencode"));
+}
+
 /// Acceptance 4 of sessions.md: a session open in another window is shown
 /// there — the click makes that window the active one, and moves nothing.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_row_open_elsewhere_raises_that_window(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-n");
@@ -1016,7 +1081,7 @@ fn a_row_open_elsewhere_raises_that_window(cx: &mut TestAppContext) {
 
 /// D84: the session list is a tab — dragged by its tab to the right edge it
 /// stands there, and a terminal dropped on its group joins it.
-#[gpui::test]
+#[gpui_kit::test]
 fn the_list_moves_like_a_tab_and_takes_terminals(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     let ws = model(cx);
@@ -1045,7 +1110,7 @@ fn the_list_moves_like_a_tab_and_takes_terminals(cx: &mut TestAppContext) {
 
 /// P16, W22 in the archive: a session in another window is brought here from
 /// the list, and a window of one terminal puts it back with its button.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_session_is_brought_here_and_a_lone_window_goes_back(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-n");
@@ -1071,7 +1136,7 @@ fn a_session_is_brought_here_and_a_lone_window_goes_back(cx: &mut TestAppContext
 /// A question asked in a dialog keeps the keyboard while the layout changes
 /// behind it: here the Stop question about an agent, and another session
 /// ending — with a tab and without one.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext) {
     let window = start(cx, 4);
     // Session 1 pinned, so that it stays the first row; before the agent
@@ -1100,7 +1165,7 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
     cx.simulate_keystrokes(window, "delete");
     let focus = |cx: &mut TestAppContext| {
         VisualTestContext::from_window(window, cx).update(|window, cx| {
-            use gpui_component::WindowExt as _;
+            use gpui_kit::component::WindowExt as _;
             (window.has_active_dialog(cx), window.focused(cx))
         })
     };
@@ -1122,7 +1187,7 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
 
 /// Calls are answered in their place among the updates: a session that the
 /// daemon removes right after spawning it keeps no tab.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_session_stopped_before_its_spawn_is_answered_leaves_no_tab(cx: &mut TestAppContext) {
     let _window = start(cx, 1);
     cx.update(|cx| {
@@ -1145,7 +1210,7 @@ fn a_session_stopped_before_its_spawn_is_answered_leaves_no_tab(cx: &mut TestApp
 
 /// The daemon's problems are a whole set each time: a later set replaces the
 /// earlier one, an empty one clears it (ST8).
-#[gpui::test]
+#[gpui_kit::test]
 fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
     let _window = start(cx, 1);
     let problems = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).daemon_problems().to_vec());
@@ -1179,7 +1244,7 @@ fn link_state(cx: &mut TestAppContext) -> shell::LinkState {
 
 /// A registration that failed because the line went down is not a lost seat:
 /// the window keeps reconnecting, and the next connection takes the seat.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_line_lost_while_registering_is_reconnected(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     start_with(cx, 1, daemon.clone());
@@ -1192,7 +1257,7 @@ fn a_line_lost_while_registering_is_reconnected(cx: &mut TestAppContext) {
     assert_eq!(link_state(cx), shell::LinkState::Connected);
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 fn a_seat_held_by_another_window_process_is_said(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     start_with(cx, 1, daemon.clone());
@@ -1205,7 +1270,7 @@ fn a_seat_held_by_another_window_process_is_said(cx: &mut TestAppContext) {
 /// seat and receiving the list (A4): the window is opened once the layout is
 /// restored, and the daemon is told, which is what lets the other process
 /// leave. Found by the live layer, where `two_at_once` hung one run in five.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_window_asked_for_before_the_list_is_opened_after_it(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     *daemon.0.before_list.borrow_mut() = vec![
@@ -1234,7 +1299,7 @@ fn a_window_asked_for_before_the_list_is_opened_after_it(cx: &mut TestAppContext
 
 /// A program that exits before the daemon lists it is answered `Spawned`
 /// and never announced: the window shows no row and no tab for it.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_program_that_ended_before_it_was_listed_gets_no_tab(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     start_with(cx, 1, daemon.clone());
@@ -1282,7 +1347,7 @@ fn start_focused(cx: &mut TestAppContext, daemon: &Daemon) -> AnyWindowHandle {
 /// "finished" of a session out of sight, naming it; none for "working",
 /// none for a hook that repeats the state, none for the session in front of
 /// the focused window.
-#[gpui::test]
+#[gpui_kit::test]
 fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
     use molf_proto::AgentState;
     let daemon = Daemon::default();
@@ -1315,7 +1380,7 @@ fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
 
 /// S10: a finished turn out of sight is seen when its tab comes to the front
 /// of the focused window — said to the daemon once, not on every return.
-#[gpui::test]
+#[gpui_kit::test]
 fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     let window = start_focused(cx, &daemon);
@@ -1343,7 +1408,7 @@ fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
 /// another terminal, it is gone. Stopping is not tested here — it sends the
 /// recording to the service from a thread of its own, which the test
 /// scheduler cannot follow (TS2); the live layer does that end to end.
-#[gpui::test]
+#[gpui_kit::test]
 fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &mut TestAppContext) {
     launch(cx, Daemon::default());
     cx.update(|cx| {
@@ -1377,7 +1442,7 @@ fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &
 
 /// V8: with voice off in the daemon the key does nothing at all; the
 /// daemon turning it on, the same key records.
-#[gpui::test]
+#[gpui_kit::test]
 fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     daemon.0.voice_off.set(true);
@@ -1415,7 +1480,7 @@ fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppConte
 /// V5: the pill sits in the terminal the text will go to, and a window that
 /// does not show that terminal says so in its top bar instead. Escape
 /// discards while the microphone is open, and so does the pill's cross.
-#[gpui::test]
+#[gpui_kit::test]
 fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppContext) {
     launch(cx, Daemon::default());
     cx.update(|cx| {
@@ -1480,7 +1545,7 @@ fn has(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str)
 
 fn dialog_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
     VisualTestContext::from_window(window, cx).update(|window, cx| {
-        use gpui_component::WindowExt as _;
+        use gpui_kit::component::WindowExt as _;
         window.has_active_dialog(cx)
     })
 }
@@ -1509,7 +1574,7 @@ fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: &'st
 /// `PairPhone` opens the settings window at Remote access with the dialog
 /// over it; the dialog asks for a code as it opens, shows it, and says
 /// "paired" when the daemon closes the window.
-#[gpui::test]
+#[gpui_kit::test]
 fn the_pairing_dialog_shows_the_code_and_hears_the_daemon(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     *daemon.0.pairing.borrow_mut() = Some(pairing_opened());
@@ -1541,7 +1606,7 @@ fn the_pairing_dialog_shows_the_code_and_hears_the_daemon(cx: &mut TestAppContex
 }
 
 /// A wrong secret brings a new code at once, with a word on why.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_failed_pairing_brings_a_new_code(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     *daemon.0.pairing.borrow_mut() = Some(pairing_opened());
@@ -1565,7 +1630,7 @@ fn a_failed_pairing_brings_a_new_code(cx: &mut TestAppContext) {
 /// The daemon closes a replaced code with `Expired` right before it
 /// answers with the new one; the dialog keeps the code on screen unless the
 /// closing names it.
-#[gpui::test]
+#[gpui_kit::test]
 fn the_pairing_dialog_ignores_the_closing_of_another_code(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     *daemon.0.pairing.borrow_mut() = Some(pairing_opened());
@@ -1587,7 +1652,7 @@ fn the_pairing_dialog_ignores_the_closing_of_another_code(cx: &mut TestAppContex
 }
 
 /// With the network off the dialog says so instead of a code.
-#[gpui::test]
+#[gpui_kit::test]
 fn the_pairing_dialog_says_when_the_network_is_off(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     *daemon.0.pairing.borrow_mut() =
@@ -1601,7 +1666,7 @@ fn the_pairing_dialog_says_when_the_network_is_off(cx: &mut TestAppContext) {
 }
 
 /// `PairedDevices` is the Remote access page, which names each phone.
-#[gpui::test]
+#[gpui_kit::test]
 fn the_paired_phones_are_on_the_remote_page(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     daemon.0.devices.borrow_mut().push(molf_proto::DeviceInfo {
@@ -1609,6 +1674,7 @@ fn the_paired_phones_are_on_the_remote_page(cx: &mut TestAppContext) {
         name: "Pixel 8".into(),
         paired_at: 1_790_380_800,
         last_seen: None,
+        connected: false,
     });
     let window = start_with(cx, 1, daemon.clone());
     cx.dispatch_action(window, molf_keymap::actions::daemon::PairedDevices);
@@ -1622,7 +1688,7 @@ fn the_paired_phones_are_on_the_remote_page(cx: &mut TestAppContext) {
 
 /// `ctrl-,` opens it once: a second press brings the same window back, and
 /// its own button closes it.
-#[gpui::test]
+#[gpui_kit::test]
 fn the_settings_window_is_one_window(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     cx.simulate_keystrokes(window, "ctrl-,");
@@ -1643,9 +1709,19 @@ fn the_settings_window_is_one_window(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| shell::shell(cx).read(cx).settings_window()).is_none());
 }
 
+/// The gear in the top bar is the way in for someone who knows no key.
+#[gpui_kit::test]
+fn the_gear_opens_the_settings_window(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    press(cx, window, "open-settings");
+    assert_eq!(cx.windows().len(), 2);
+    let settings = settings_window(cx);
+    assert!(has(cx, settings, "settings-page-title"));
+}
+
 /// A switch of the window's own is a key of `settings.json`, written
 /// through the file — and the terminal hears of it.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_switch_writes_settings_json(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     let settings = open_settings(cx, window, "nav-terminal");
@@ -1662,7 +1738,7 @@ fn a_switch_writes_settings_json(cx: &mut TestAppContext) {
 
 /// A setting of the daemon's is an edit sent to the daemon, which writes
 /// the file; what the page shows is what the daemon says back.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_daemon_setting_is_an_edit_for_the_daemon(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     let window = start_with(cx, 1, daemon.clone());
@@ -1681,7 +1757,7 @@ fn a_daemon_setting_is_an_edit_for_the_daemon(cx: &mut TestAppContext) {
 
 /// The pencil records the next keys; a key nobody has is saved at once,
 /// the reset gives the shipped one back — both through `keymap.json`.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_command_gets_new_keys_and_its_old_ones_back(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     let settings = open_settings(cx, window, "nav-keyboard");
@@ -1708,7 +1784,7 @@ fn a_command_gets_new_keys_and_its_old_ones_back(cx: &mut TestAppContext) {
 }
 
 /// A key another command has is not taken without a question.
-#[gpui::test]
+#[gpui_kit::test]
 fn a_taken_key_asks_first(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     let settings = open_settings(cx, window, "nav-keyboard");

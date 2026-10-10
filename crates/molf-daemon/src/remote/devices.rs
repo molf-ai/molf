@@ -40,6 +40,7 @@ impl DeviceRecord {
             name: self.name.clone(),
             paired_at: self.paired_at,
             last_seen: self.last_seen,
+            connected: false,
         }
     }
 

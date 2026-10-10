@@ -9,10 +9,7 @@ name = "molf"
 path = "src/main.rs"
 
 [dependencies]
-gpui.workspace = true
-gpui_platform.workspace = true
-gpui-component.workspace = true
-gpui-component-assets.workspace = true
+gpui-kit = { workspace = true, features = ["component", "assets"] }
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -40,6 +37,9 @@ unic-langid = "0.9"
 
 # The tray icon's PNG, decoded once into the pixmap the host wants (TR1).
 png = "0.18"
+# The paired phones' dates in the computer's own time zone; GPUI builds it
+# with the clock already.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # The pairing code for the phone (MB4): the window draws its modules, the
 # terminal prints them as half blocks.
 qrcode = { version = "0.14", default-features = false }
@@ -72,5 +72,5 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 
 [dev-dependencies]
 fluent-syntax = "0.12"
-gpui = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"

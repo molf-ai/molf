@@ -35,7 +35,7 @@ molf-platform.workspace = true
 # the archive says why this and not atspi by hand. `testing` opens
 # `create_provider`: a provider per test, each on its own bus, instead of the
 # process-wide singleton that would tie every test to the first bus it saw.
-xa11y = { version = "0.13", features = ["testing"] }
+xa11y = { version = "0.15", features = ["testing"] }
 # The accessibility flags and the stand-in notification server, on the test's
 # own bus. The same major as xa11y's, so one copy is built.
 zbus = "5"

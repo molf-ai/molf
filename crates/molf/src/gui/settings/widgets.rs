@@ -9,11 +9,7 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
-    div, prelude::*, px,
-};
-use gpui_component::{
+use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
@@ -21,8 +17,13 @@ use gpui_component::{
     switch::Switch,
     v_flex,
 };
+use gpui_kit::{
+    AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    div, prelude::*,
+};
 
 use crate::assets::Glyph;
+use crate::gui::scale::{rems_from_px, scaled_px};
 
 /// The shades a page is drawn with, taken from the theme once a frame.
 #[derive(Clone, Copy)]
@@ -49,9 +50,9 @@ pub struct Colors {
 pub fn colors(cx: &App) -> Colors {
     let theme = cx.theme();
     let mix = |a: Hsla, b: Hsla, t: f32| {
-        let (a, b) = (gpui::Rgba::from(a), gpui::Rgba::from(b));
+        let (a, b) = (gpui_kit::Rgba::from(a), gpui_kit::Rgba::from(b));
         let lerp = |x: f32, y: f32| x + (y - x) * t;
-        Hsla::from(gpui::Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: 1.0 })
+        Hsla::from(gpui_kit::Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: 1.0 })
     };
     Colors {
         background: theme.background,
@@ -73,8 +74,8 @@ pub fn colors(cx: &App) -> Colors {
 }
 
 /// A card: rows on one surface, a line between each two.
-pub fn card(colors: Colors, rows: impl IntoIterator<Item = AnyElement>) -> gpui::Div {
-    let mut out = v_flex().border_1().border_color(colors.border).rounded(px(8.)).bg(colors.card);
+pub fn card(colors: Colors, rows: impl IntoIterator<Item = AnyElement>) -> gpui_kit::Div {
+    let mut out = v_flex().border_1().border_color(colors.border).rounded(rems_from_px(8.)).bg(colors.card);
     for (index, row) in rows.into_iter().enumerate() {
         out = out.child(if index == 0 {
             div().child(row)
@@ -86,17 +87,22 @@ pub fn card(colors: Colors, rows: impl IntoIterator<Item = AnyElement>) -> gpui:
 }
 
 /// A caption above what follows it.
-pub fn section(colors: Colors, caption: impl Into<SharedString>, body: impl IntoElement) -> gpui::Div {
+pub fn section(colors: Colors, caption: impl Into<SharedString>, body: impl IntoElement) -> gpui_kit::Div {
     v_flex().gap_2().child(caption_text(colors, caption)).child(body)
 }
 
-pub fn caption_text(colors: Colors, caption: impl Into<SharedString>) -> gpui::Div {
-    div().px_1().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(colors.description).child(caption.into())
+pub fn caption_text(colors: Colors, caption: impl Into<SharedString>) -> gpui_kit::Div {
+    div()
+        .px_1()
+        .text_xs()
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .text_color(colors.description)
+        .child(caption.into())
 }
 
 /// A line of small print under a card.
-pub fn note(colors: Colors, text: impl Into<SharedString>) -> gpui::Div {
-    div().px_1().text_xs().line_height(px(17.)).text_color(colors.description).child(text.into())
+pub fn note(colors: Colors, text: impl Into<SharedString>) -> gpui_kit::Div {
+    div().px_1().text_xs().line_height(rems_from_px(17.)).text_color(colors.description).child(text.into())
 }
 
 /// A setting: what it is called and what it does on the left, how it is
@@ -108,9 +114,9 @@ pub fn row(
     control: impl IntoElement,
 ) -> AnyElement {
     h_flex()
-        .min_h(px(56.))
+        .min_h(rems_from_px(56.))
         .px_4()
-        .py(px(10.))
+        .py(rems_from_px(10.))
         .gap_4()
         .items_center()
         .child(label_block(colors, label, description))
@@ -127,27 +133,33 @@ pub fn stacked_row(
     body: impl IntoElement,
 ) -> AnyElement {
     v_flex()
-        .min_h(px(56.))
+        .min_h(rems_from_px(56.))
         .px_4()
-        .py(px(10.))
-        .gap(px(10.))
+        .py(rems_from_px(10.))
+        .gap(rems_from_px(10.))
         .child(label_block(colors, label, description))
         .child(body)
         .into_any_element()
 }
 
-fn label_block(colors: Colors, label: impl IntoElement, description: Option<SharedString>) -> gpui::Div {
-    v_flex().flex_1().min_w_0().gap(px(2.)).child(div().text_sm().text_color(colors.text).child(label)).children(
-        description.map(|text| div().text_xs().line_height(px(17.)).text_color(colors.description).child(text)),
-    )
+fn label_block(colors: Colors, label: impl IntoElement, description: Option<SharedString>) -> gpui_kit::Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(rems_from_px(2.))
+        .child(div().text_sm().text_color(colors.text).child(label))
+        .children(
+            description
+                .map(|text| div().text_xs().line_height(rems_from_px(17.)).text_color(colors.description).child(text)),
+        )
 }
 
 /// A row that is only text: what cannot be changed here, said.
 pub fn text_row(colors: Colors, label: impl IntoElement, description: Option<SharedString>) -> AnyElement {
     div()
-        .min_h(px(56.))
+        .min_h(rems_from_px(56.))
         .px_4()
-        .py(px(10.))
+        .py(rems_from_px(10.))
         .flex()
         .items_center()
         .child(label_block(colors, label, description))
@@ -163,29 +175,33 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
     options: Vec<(T, SharedString)>,
     current: T,
     pick: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> gpui::Div {
+) -> gpui_kit::Div {
     let pick: Pick<T> = Rc::new(pick);
-    h_flex().flex_none().p(px(2.)).gap(px(2.)).rounded(px(6.)).bg(colors.control).children(
-        options.into_iter().enumerate().map(|(index, (value, label))| {
+    h_flex()
+        .flex_none()
+        .p(rems_from_px(2.))
+        .gap(rems_from_px(2.))
+        .rounded(rems_from_px(6.))
+        .bg(colors.control)
+        .children(options.into_iter().enumerate().map(|(index, (value, label))| {
             let on = value == current;
             let pick = pick.clone();
             div()
                 .id(ElementId::NamedInteger(id.into(), index as u64))
                 .debug_selector(move || format!("{id}-{index}"))
-                .h(px(26.))
+                .h(rems_from_px(26.))
                 .px_3()
                 .flex()
                 .items_center()
-                .rounded(px(4.))
-                .text_size(px(13.))
+                .rounded(rems_from_px(4.))
+                .text_size(rems_from_px(13.))
                 .whitespace_nowrap()
                 .cursor_pointer()
                 .when(on, |this| this.bg(colors.background).text_color(colors.strong))
                 .when(!on, |this| this.text_color(colors.description).hover(|this| this.text_color(colors.text)))
                 .on_click(move |_, window, cx| pick(value, window, cx))
                 .child(label)
-        }),
-    )
+        }))
 }
 
 /// A switch that says what it turns.
@@ -210,7 +226,7 @@ pub fn select(
     id: impl Into<ElementId>,
     width: f32,
     current: impl IntoElement,
-    menu: impl Fn(PopupMenu, &mut Window, &mut gpui::Context<PopupMenu>) -> PopupMenu + 'static,
+    menu: impl Fn(PopupMenu, &mut Window, &mut gpui_kit::Context<PopupMenu>) -> PopupMenu + 'static,
 ) -> impl IntoElement {
     select_tall(colors, id, width, 32., current, menu)
 }
@@ -222,10 +238,10 @@ pub fn select_tall(
     width: f32,
     height: f32,
     current: impl IntoElement,
-    menu: impl Fn(PopupMenu, &mut Window, &mut gpui::Context<PopupMenu>) -> PopupMenu + 'static,
+    menu: impl Fn(PopupMenu, &mut Window, &mut gpui_kit::Context<PopupMenu>) -> PopupMenu + 'static,
 ) -> impl IntoElement {
     let content = h_flex()
-        .w(px(width - 22.))
+        .w(rems_from_px(width - 22.))
         .gap_2()
         .items_center()
         .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(current))
@@ -233,10 +249,10 @@ pub fn select_tall(
     Button::new(id)
         .outline()
         .small()
-        .w(px(width))
-        .h(px(height))
+        .w(rems_from_px(width))
+        .h(rems_from_px(height))
         .child(content)
-        .dropdown_menu(move |popup, window, cx| menu(popup.max_h(px(420.)).scrollable(true), window, cx))
+        .dropdown_menu(move |popup, window, cx| menu(popup.max_h(scaled_px(420., window)).scrollable(true), window, cx))
 }
 
 /// A menu entry with a mark when it is the current one.
@@ -262,7 +278,7 @@ pub fn stepper(
         div()
             .id(ElementId::Name(format!("{id}-{suffix}").into()))
             .debug_selector(move || format!("{id}-{suffix}"))
-            .w(px(30.))
+            .w(rems_from_px(30.))
             .h_full()
             .flex()
             .items_center()
@@ -273,16 +289,16 @@ pub fn stepper(
             .child(text)
     };
     h_flex()
-        .h(px(32.))
+        .h(rems_from_px(32.))
         .flex_none()
         .border_1()
         .border_color(colors.input)
-        .rounded(px(6.))
+        .rounded(rems_from_px(6.))
         .overflow_hidden()
         .child(button("minus", "−").on_click(minus))
         .child(
             div()
-                .w(px(width))
+                .w(rems_from_px(width))
                 .h_full()
                 .flex()
                 .items_center()
@@ -301,16 +317,16 @@ pub fn stepper(
 /// A key cap, as keys are shown in a menu.
 pub fn key_cap(colors: Colors, text: impl Into<SharedString>, font: SharedString) -> impl IntoElement {
     div()
-        .h(px(22.))
-        .min_w(px(22.))
-        .px(px(6.))
+        .h(rems_from_px(22.))
+        .min_w(rems_from_px(22.))
+        .px(rems_from_px(6.))
         .flex()
         .items_center()
         .justify_center()
         .border_1()
         .border_b_2()
         .border_color(colors.input)
-        .rounded(px(4.))
+        .rounded(rems_from_px(4.))
         .bg(colors.control)
         .font_family(font)
         .text_xs()
@@ -321,12 +337,12 @@ pub fn key_cap(colors: Colors, text: impl Into<SharedString>, font: SharedString
 /// A small word in a frame beside a label: "new sessions".
 pub fn tag(colors: Colors, text: impl Into<SharedString>) -> impl IntoElement {
     div()
-        .px(px(6.))
+        .px(rems_from_px(6.))
         .border_1()
         .border_color(colors.border)
-        .rounded(px(4.))
-        .text_size(px(11.))
-        .line_height(px(16.))
+        .rounded(rems_from_px(4.))
+        .text_size(rems_from_px(11.))
+        .line_height(rems_from_px(16.))
         .text_color(colors.description)
         .child(text.into())
 }
@@ -341,14 +357,14 @@ pub fn chip(
     remove_label: SharedString,
 ) -> impl IntoElement {
     h_flex()
-        .h(px(26.))
-        .pl(px(10.))
+        .h(rems_from_px(26.))
+        .pl(rems_from_px(10.))
         .pr_1()
         .gap_1()
         .items_center()
-        .rounded(px(4.))
+        .rounded(rems_from_px(4.))
         .bg(colors.control)
-        .text_size(px(13.))
+        .text_size(rems_from_px(13.))
         .when_some(font, |this, font| this.font_family(font))
         .child(text.into())
         .child(
@@ -365,20 +381,26 @@ pub fn chip(
 /// A tile with a letter, standing for an agent or a provider.
 pub fn letter(colors: Colors, text: impl Into<SharedString>, side: f32) -> impl IntoElement {
     div()
-        .size(px(side))
+        .size(rems_from_px(side))
         .flex_none()
-        .rounded(px(6.))
+        .rounded(rems_from_px(6.))
         .bg(colors.control)
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(side * 0.46))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_size(rems_from_px(side * 0.46))
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
         .text_color(colors.strong)
         .child(text.into())
 }
 
 /// A button that ends something and asks first: tinted, not filled.
 pub fn danger_button(colors: Colors, id: &'static str, label: impl Into<SharedString>) -> Button {
-    Button::new(id).label(label).small().h(px(32.)).bg(colors.danger.opacity(0.2)).text_color(colors.danger).border_0()
+    Button::new(id)
+        .label(label)
+        .small()
+        .h(rems_from_px(32.))
+        .bg(colors.danger.opacity(0.2))
+        .text_color(colors.danger)
+        .border_0()
 }

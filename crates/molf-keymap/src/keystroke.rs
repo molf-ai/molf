@@ -1,7 +1,7 @@
 //! Keystrokes as data: enough of GPUI's grammar to validate a keymap file and
 //! to tell that `shift-ctrl-c` and `ctrl-shift-c` are one key, without GPUI.
 //!
-//! The grammar follows `gpui::Keystroke::parse` and is stricter in one place
+//! The grammar follows `gpui_kit::Keystroke::parse` and is stricter in one place
 //! on purpose: GPUI takes any word as a key name, so `ctrl-shfit-t` parses
 //! there as a key called `shfit` and then never fires. Here a key is one
 //! character or a name from the list below, and everything else is a problem

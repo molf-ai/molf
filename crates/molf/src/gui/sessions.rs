@@ -3,11 +3,7 @@
 //! calls; the order and the names change only by a person or a reliable
 //! event of an agent.
 
-use gpui::{
-    AnyElement, App, ClickEvent, Context, DragMoveEvent, Entity, FocusHandle, Focusable, Role, SharedString,
-    Subscription, Window, div, prelude::*, px,
-};
-use gpui_component::{
+use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::{DialogButtonProps, DialogFooter},
@@ -15,6 +11,10 @@ use gpui_component::{
     menu::{ContextMenuExt as _, PopupMenuItem},
     tooltip::Tooltip,
     v_flex,
+};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, DragMoveEvent, Entity, FocusHandle, Focusable, Role, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use molf_keymap::actions::sessions::*;
 use molf_layout::Whereabouts;
@@ -24,6 +24,7 @@ use super::{
     control::control_with_id,
     shell::{self, Dragged, Shell},
 };
+use crate::gui::scale::rems_from_px;
 use crate::t;
 
 struct RowGhost(SharedString);
@@ -34,7 +35,7 @@ impl Render for RowGhost {
         div()
             .px_2()
             .py_1()
-            .rounded(px(4.))
+            .rounded(rems_from_px(4.))
             .bg(theme.secondary)
             .border_1()
             .border_color(theme.border)
@@ -47,7 +48,7 @@ impl Render for RowGhost {
 /// when there is no agent. Colour is never the only signal: waiting is a
 /// thick ring, a finished turn not yet seen a filled dot, working a filled
 /// dot of the accent, anything else a thin ring.
-pub fn agent_dot(info: &SessionInfo, theme: &gpui_component::Theme) -> Option<gpui::Div> {
+pub fn agent_dot(info: &SessionInfo, theme: &gpui_kit::component::Theme) -> Option<gpui_kit::Div> {
     let agent = info.agent.as_ref()?;
     let (color, hollow, thick) = match (agent.state, agent.seen) {
         (AgentState::Waiting, _) => (theme.warning, true, true),
@@ -59,7 +60,7 @@ pub fn agent_dot(info: &SessionInfo, theme: &gpui_component::Theme) -> Option<gp
     };
     Some(
         div()
-            .size(px(8.))
+            .size(rems_from_px(8.))
             .rounded_full()
             .flex_none()
             .when(hollow && thick, |d| d.border_2().border_color(color))
@@ -128,7 +129,7 @@ pub struct SessionList {
     cursor: Option<SessionId>,
     editing: Option<Editing>,
     /// The window this list is in: a tab dropped on the list goes to it.
-    view: gpui::WeakEntity<super::window::WindowView>,
+    view: gpui_kit::WeakEntity<super::window::WindowView>,
     /// Where a row being moved would land: before this index, in the
     /// section `.1` says is pinned or not (D115).
     drop_index: Option<(usize, bool)>,
@@ -138,7 +139,7 @@ pub struct SessionList {
 impl SessionList {
     pub fn new(
         window: molf_layout::WindowId,
-        view: gpui::WeakEntity<super::window::WindowView>,
+        view: gpui_kit::WeakEntity<super::window::WindowView>,
         cx: &mut Context<Self>,
     ) -> Self {
         let shell = shell::shell(cx);
@@ -310,16 +311,16 @@ impl SessionList {
             .flex()
             .items_baseline()
             .gap_2()
-            .h(px(26.))
+            .h(rems_from_px(26.))
             .px_2()
             .mt_1()
             .rounded(theme.radius)
             .text_xs()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(theme.muted_foreground)
             .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
             .child(SharedString::from(label))
-            .child(div().font_weight(gpui::FontWeight::NORMAL).child(SharedString::from(count.to_string())))
+            .child(div().font_weight(gpui_kit::FontWeight::NORMAL).child(SharedString::from(count.to_string())))
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
             )
@@ -456,7 +457,7 @@ impl SessionList {
         let row = control_with_id(("session", id.0), Role::ListItem, label.clone())
             .debug_selector(move || format!("session-{}", id.0))
             .group("row")
-            .h(px(42.))
+            .h(rems_from_px(42.))
             .pl_2()
             .pr_1()
             .gap_2()
@@ -482,7 +483,7 @@ impl SessionList {
             .when_some(tooltip, |row, tooltip| {
                 row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             })
-            .child(div().w(px(10.)).flex_none().flex().justify_center().map(|slot| match dictating {
+            .child(div().w(rems_from_px(10.)).flex_none().flex().justify_center().map(|slot| match dictating {
                 Some(dictating) => slot.child(dictating),
                 None => slot.children(dot),
             }))
@@ -571,7 +572,7 @@ impl SessionList {
         // The menu's commands act on the cursor: a right click puts it here.
         div()
             .on_mouse_down(
-                gpui::MouseButton::Right,
+                gpui_kit::MouseButton::Right,
                 cx.listener(move |this, _, _, cx| {
                     this.cursor = Some(id);
                     cx.notify();
@@ -626,7 +627,7 @@ impl Render for SessionList {
             .when(!editing, |list| list.key_context("SessionList"))
             // Escape in the name field: the field has nothing to do with it
             // and passes it up; here it means "never mind".
-            .on_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
+            .on_action(cx.listener(|this, _: &gpui_kit::component::input::Escape, window, cx| {
                 if this.editing.is_some() {
                     this.cancel_rename(cx);
                     window.focus(&this.focus, cx);
@@ -663,7 +664,7 @@ impl Render for SessionList {
                 this.cancel_rename(cx);
                 this.keyboard_to_terminal(cx);
             }))
-            .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().p_1().gap(px(2.)).children(rows))
+            .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().p_1().gap(rems_from_px(2.)).children(rows))
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {
                 if !event.bounds.contains(&event.event.position) && this.drop_index.take().is_some() {
                     cx.notify();

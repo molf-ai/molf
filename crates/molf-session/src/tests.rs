@@ -116,6 +116,15 @@ mod events {
         assert_eq!(probe.session.exit(), Some(Exit::Code(3)));
     }
 
+    #[test]
+    fn a_clipboard_write_arrives_as_an_event() {
+        // "copied" in base64, as opencode and tmux send it.
+        let mut probe = Probe::start("printf '\\033]52;c;Y29waWVk\\007'; exit 0");
+        assert_eq!(probe.wait_exit(), Exit::Code(0));
+        let copied = Event::Clipboard { clipboard: Clipboard::Standard, text: "copied".into() };
+        assert!(probe.seen.contains(&copied), "{:?}", probe.seen);
+    }
+
     /// DM8: a program gone before anyone looked is still a program that
     /// exited, with its code, exactly once.
     #[test]

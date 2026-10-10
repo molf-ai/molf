@@ -5,7 +5,7 @@
 //! Here rather than in `molf-keymap` so that crate keeps no GPUI in its
 //! dev-dependencies and really tests without it.
 
-use gpui::{KeyBinding, KeyContext, Keystroke, TestAppContext, actions};
+use gpui_kit::{KeyBinding, KeyContext, Keystroke, TestAppContext, actions};
 use molf_keymap::{ArgType, Args, COMMANDS, install, load};
 use molf_platform::Platform;
 use serde_json::{Value, json};
@@ -28,7 +28,7 @@ fn example(args: &Args) -> Option<Value> {
     }
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 fn every_command_is_an_action_and_every_action_of_ours_is_a_command(cx: &mut TestAppContext) {
     cx.update(|cx| {
         for spec in COMMANDS {
@@ -50,7 +50,7 @@ fn every_command_is_an_action_and_every_action_of_ours_is_a_command(cx: &mut Tes
     });
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 fn gpui_reads_arguments_the_way_the_registry_describes_them(cx: &mut TestAppContext) {
     cx.update(|cx| {
         use molf_keymap::actions::{terminal::SendKeystroke, workspace};
@@ -71,7 +71,7 @@ fn gpui_reads_arguments_the_way_the_registry_describes_them(cx: &mut TestAppCont
     });
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 fn gpui_accepts_every_shipped_binding_of_both_platforms(cx: &mut TestAppContext) {
     cx.update(|cx| {
         for platform in Platform::ALL {
@@ -84,13 +84,13 @@ fn gpui_accepts_every_shipped_binding_of_both_platforms(cx: &mut TestAppContext)
     });
 }
 
-fn resolve(cx: &gpui::App, key: &str, path: &[&str]) -> Option<String> {
+fn resolve(cx: &gpui_kit::App, key: &str, path: &[&str]) -> Option<String> {
     let contexts: Vec<KeyContext> = path.iter().map(|name| KeyContext::parse(name).unwrap()).collect();
     let (bindings, _) = cx.key_bindings().borrow().bindings_for_input(&[Keystroke::parse(key).unwrap()], &contexts);
     bindings.first().map(|binding| binding.action().name().to_string())
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 fn gpui_resolves_the_way_the_loader_says(cx: &mut TestAppContext) {
     cx.update(|cx| {
         install(cx, &load(Platform::Linux, None));
@@ -127,10 +127,10 @@ fn gpui_resolves_the_way_the_loader_says(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 fn the_widget_librarys_bindings_survive_a_reinstall(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        // What gpui-component does at start: keys on the root, no meta.
+        // What GPUI Kit does at start: keys on the root, no meta.
         cx.bind_keys([KeyBinding::new("tab", FocusNext, None)]);
 
         for _ in 0..3 {

@@ -4,7 +4,7 @@
 //! what the key would type; the engine on the daemon turns that into bytes
 //! with the modes of the program that will read them (T20).
 
-use gpui::{Keystroke, Modifiers};
+use gpui_kit::{Keystroke, Modifiers};
 use molf_proto::{KeyAction, KeyInput, mods};
 
 pub fn modifiers(modifiers: &Modifiers) -> u8 {

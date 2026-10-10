@@ -112,11 +112,13 @@ SSH. Удалённые вкладки сохраняются в `windows.json`,
   `daemon.build` рядом с `daemon.lock`. `molf-server proxy` читает его и,
   если сборка другая, первой строкой говорит об этом окну, а с демоном не
   соединяет.
-- **Вопрос в окне:** «devbox runs an older molf-server. Restart it with
-  this build? 3 sessions will stop.» — Restart / Cancel. Restart —
-  `proxy --replace`: сигнал старому демону по pid из lock-файла, запуск
-  нового. Cancel — компьютер в списке с «Older molf-server», без
-  подключения.
+- **Вопрос в окне:** «devbox runs a different molf-server build
+  (a1b2c3d; this app: e4f5g6h). Restart it with this app's build? 3
+  sessions will stop.» — Restart / Cancel. Не «older»: по коммиту не
+  понять, кто новее, — старее может быть и клиент; сборки названы обе,
+  решает человек. Restart — `proxy --replace`: сигнал старому демону по
+  pid из lock-файла, запуск нового. Cancel — компьютер в списке с
+  «Different build», без подключения.
 - **Локально — то же.** Сейчас старого демона после обновления человек
   останавливает сам (`molf --stop`), а окно его не распознаёт (PR1);
   тот же файл и тот же вопрос закрывают и этот случай.

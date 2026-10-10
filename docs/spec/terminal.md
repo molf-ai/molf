@@ -46,6 +46,17 @@ ctrl+буквы (решено 2026-09-26, D125). На macOS Option печата�
 телефоне — долгим нажатием и каплями ([mobile.md](mobile.md) MB13), на
 тех же правилах слова и тем же `ReadSelection`.
 
+Программа кладёт текст в буфер сама — OSC 52, так копируют opencode, tmux,
+Neovim (D200). Движок разбирает последовательность и отдаёт текст хуку
+записи; демон шлёт `Update::Clipboard` только окну, держащему место GUI
+(A4), — буфер этой машины, телефон и CLI скопированного не видят; окно
+пишет в буфер, `p` и `s` — в primary (на macOS запись в primary
+отбрасывается). Пишет любая сессия, на виду она или нет, как Ghostty по
+умолчанию; `terminal.clipboard_write: false` выключает. Пустой OSC 52
+очищает буфер. Чтения буфера (`?`) нет совсем: хук чтения не установлен,
+и программа ответа не получает — вставка от этого не зависит, её делает
+окно (`Paste`). Без окна запись теряется.
+
 **T6. Прокрутка — вызов, картинка — впереди него** (архив T7, D143).
 Вьюпорт — у демона: полоса, `shift-pageup/pagedown/home/end`, поиск шлют
 `Scroll` и показывают то, что демон ответил. Колесо и трекпад двигают
@@ -134,6 +145,7 @@ OSC 7 (cwd) и OSC 133 (границы приглашения). `terminal.shell_
 | `confirm_multiline_paste` | settings.json | `true` |
 | `confirm_close` | settings.json | `true` ([sessions.md](sessions.md) S3a) |
 | `copy_on_select` | settings.json | `false` |
+| `clipboard_write` | settings.json | `true` (T5, D200) |
 | `primary_selection` | settings.json | `true` (Linux) |
 | `shell` | daemon.json | `null` — из `passwd` |
 | `scrollback` | daemon.json | `10000` |
@@ -161,6 +173,10 @@ OSC 7 (cwd) и OSC 133 (границы приглашения). `terminal.shell_
 10. `printf '\a'` в неактивной вкладке — точка на вкладке до активации.
 11. Тёмная → светлая → другая тёмная тема — фон, текст и 16 цветов сменились
     без остатков.
+12. В opencode скопировать сообщение — оно в буфере, `ctrl-v` в другой
+    программе вставляет его; `printf '\033]52;p;%s\007' "$(printf x | base64)"`
+    — `x` вставляется средней кнопкой; с `clipboard_write: false` буфер не
+    меняется.
 
 Проверено (шаги 2 и 6; D107 — 2026-09-24). Слой 1: `molf-session`
 и `ghostty-vt` (настоящий pty, раскладка структур C API); окно,
@@ -185,6 +201,19 @@ molf (8); `htop` получил клик, `shift`+drag выделил (9); зв�
 кириллицы с клавиатуры под Xvfb (`xdotool` не переключает группу раскладки;
 у движка есть тест), перетаскивание ползунка полосы прокрутки, отступы
 вставки в `vim` (часть приёмки 3).
+
+OSC 52 (D200, 2026-10-10). Слой 1: `ghostty-vt` — `c`, `p`, `s`
+раскодированы и дошли до хука, запись в 27 КБ base64 целиком (больше 2 КБ
+обычного OSC), пустая — очистка, битый base64 отброшен, `?` остался без
+ответа; раскладка `GhosttyClipboardWrite` и её ответа сверена с движком;
+`molf-session` — событие от настоящего pty. Демон —
+`a_clipboard_write_goes_to_the_gui_only`: окну — да, второму подписчику —
+нет. Окно — `a_program_copies_to_the_clipboard`, с выключенной настройкой
+буфер не тронут. Живой слой `clipboard` под Xvfb: `printf` OSC 52 из
+оболочки — текст в CLIPBOARD и в PRIMARY (`xclip -o`). opencode шлёт OSC 52
+всегда, пока терминал не ответил, что не умеет (`canWriteClipboard` в
+`opentui`, `packages/native/src/terminal.zig`). Не проверено: opencode
+вживую на Wayland у владельца (приёмка 12), macOS.
 
 Прокрутка картинкой (D143, 2026-09-26). Слой 1: `ghostty-vt`
 `rows_beyond_the_viewport_read_as_the_renderer_draws_them` — строки за

@@ -59,6 +59,9 @@ pub struct TerminalLook {
     pub confirm_close: bool,
     /// A selection goes to the clipboard the moment it is made.
     pub copy_on_select: bool,
+    /// A program may put text on the clipboard (OSC 52) — how opencode,
+    /// tmux and Neovim copy. Never reading it: that is not offered at all.
+    pub clipboard_write: bool,
     /// Linux only. Absent on macOS, where there is no primary selection to
     /// switch off; absent reads as `false`.
     #[serde(default)]

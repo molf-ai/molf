@@ -1,7 +1,8 @@
 //! The terminal and the X selections (T6): a double click selects a word
 //! and owns PRIMARY, `ctrl-shift-c` puts it on the clipboard, `ctrl-shift-v`
-//! pastes the clipboard, a middle click pastes PRIMARY. Layer 2 has no X
-//! server and no second program to read a selection back.
+//! pastes the clipboard, a middle click pastes PRIMARY; a program copies to
+//! either with OSC 52 (T5). Layer 2 has no X server and no second program to
+//! read a selection back.
 
 use live::{SOON, app::App, named, nonce, role, wait_until};
 
@@ -41,4 +42,15 @@ fn clipboard() {
     app.x.move_to(terminal.x + terminal.width as i32 / 2, terminal.y + terminal.height as i32 / 2);
     app.x.click(2, 1);
     app.wait_screen(session, "PRIMARY pasted", |s| s.contains(&middle));
+
+    // A program copies, the way opencode and tmux do: base64 in OSC 52,
+    // `c` for the clipboard and `p` for PRIMARY.
+    app.key("ctrl+c");
+    let copied = format!("copied{}", nonce());
+    let picked = format!("picked{}", nonce());
+    app.command(&format!(
+        "printf '\\033]52;c;%s\\007\\033]52;p;%s\\007' \"$(printf {copied} | base64)\" \"$(printf {picked} | base64)\""
+    ));
+    wait_until("the program's copy on the clipboard", SOON, || (app.x.selection("clipboard") == copied).then_some(()));
+    wait_until("the program's copy in PRIMARY", SOON, || (app.x.selection("primary") == picked).then_some(()));
 }

@@ -18,8 +18,8 @@ use std::{
 
 use futures::StreamExt as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, Global, Subscription, WindowBounds,
-    WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EventEmitter, Global, Subscription,
+    WindowBounds, WindowOptions, point, px, size,
 };
 use molf_client::Client;
 use molf_layout::{GroupId, Place, Tab, WindowId, Workspace};
@@ -1720,6 +1720,13 @@ impl Shell {
                     cx.notify();
                 }
             }
+            // Written as it comes, from any session, seen or not, as
+            // Ghostty does by default; `clipboard_write` is the way out.
+            Update::Clipboard { primary, text, .. } => {
+                if self.settings().terminal.clipboard_write {
+                    write_clipboard(primary, text, cx);
+                }
+            }
             Update::SessionAdded { session } | Update::SessionChanged { session } => self.upsert(session, cx),
             Update::SessionRemoved { session } => {
                 self.table.remove(session);
@@ -1852,6 +1859,19 @@ impl Shell {
 /// The session the test notification is shown for: none has this number,
 /// so a click on it opens nothing.
 const TEST_NOTE: SessionId = SessionId(u64::MAX);
+
+/// What a program copied (OSC 52). The primary selection exists only on
+/// Linux; elsewhere a write to it is dropped rather than moved to the
+/// clipboard, which the program did not ask to change.
+fn write_clipboard(primary: bool, text: String, cx: &mut App) {
+    let item = ClipboardItem::new_string(text);
+    if !primary {
+        cx.write_to_clipboard(item);
+        return;
+    }
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    cx.write_to_primary(item);
+}
 
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))

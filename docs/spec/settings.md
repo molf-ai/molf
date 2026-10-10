@@ -50,7 +50,7 @@
   "terminal": {
     "font_family": "Lilex", "font_size": 13, "palette": null, "cursor": "block",
     "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true,
-    "copy_on_select": false, "primary_selection": true
+    "copy_on_select": false, "clipboard_write": true, "primary_selection": true
   },
   "sidebar": { "side": "left" },
   "agent": { "notify": "done", "sound": "system" },
@@ -78,7 +78,8 @@
 
 `appearance.zoom` — масштаб всего окна (C18); `confirm_close: false` закрывает вкладку с работающей программой без
 вопроса (D115); `copy_on_select` кладёт законченное выделение в буфер, как
-`Copy`; `agent.sound: "none"` — уведомление без звука рабочего стола
+`Copy`; `clipboard_write: false` не даёт программам писать в буфер (OSC 52,
+[terminal.md](terminal.md) T5); `agent.sound: "none"` — уведомление без звука рабочего стола
 (подсказка `suppress-sound`); `microphone.device` — вход по имени, которое
 даёт звуковой стек, `null` — системный по умолчанию ([voice.md](voice.md)
 V3); `agents.track: false` — новые сессии без шимов агентов, агент

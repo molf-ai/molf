@@ -1037,6 +1037,29 @@ fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
     assert!(!bell(1, cx), "looked at, the dot goes");
 }
 
+/// T5: what a program copies (OSC 52) lands in the clipboard, unless
+/// `clipboard_write` is off.
+#[gpui_kit::test]
+fn a_program_copies_to_the_clipboard(cx: &mut TestAppContext) {
+    start(cx, 1);
+    let copy = |text: &str, cx: &mut TestAppContext| {
+        let update =
+            molf_proto::Update::Clipboard { session: molf_proto::SessionId(1), primary: false, text: text.into() };
+        cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(update, cx)));
+    };
+    copy("from opencode", cx);
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("from opencode"));
+
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.edit_settings(vec![molf_settings::Edit::set(&["terminal", "clipboard_write"], false)], cx)
+        })
+    });
+    cx.run_until_parked();
+    copy("refused", cx);
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("from opencode"));
+}
+
 /// Acceptance 4 of sessions.md: a session open in another window is shown
 /// there — the click makes that window the active one, and moves nothing.
 #[gpui_kit::test]

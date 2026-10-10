@@ -288,6 +288,34 @@ fn a_window_request_is_answered_when_the_gui_dies_before_opening_it() {
     }
 }
 
+/// T5: what a program copies goes to the GUI, whose clipboard it is, and to
+/// nobody else listening.
+#[test]
+fn a_clipboard_write_goes_to_the_gui_only() {
+    let daemon = start();
+    let gui = connect(&daemon);
+    gui.ok(Call::RegisterGui);
+    let other = connect(&daemon);
+    other.call(Call::SubscribeSessions);
+    // "copied" and "picked" in base64, then a title as a marker that both
+    // writes are behind us.
+    let script = "printf '\\033]52;c;Y29waWVk\\007\\033]52;p;cGlja2Vk\\007\\033]0;done\\007'; exec sleep 30";
+    let session = gui.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", script]);
+
+    let copied = |u: &Update| match u {
+        Update::Clipboard { session: id, primary, text } if *id == session.id => Some((*primary, text.clone())),
+        _ => None,
+    };
+    assert_eq!(gui.wait_for(copied), Some((false, "copied".to_string())));
+    assert_eq!(gui.wait_for(copied), Some((true, "picked".to_string())));
+
+    let titled = |u: &Update| matches!(u, Update::Meta(meta) if meta.title.as_deref() == Some("done")).then_some(());
+    // One connection keeps its order: a write that leaked to it would come
+    // before the title.
+    let first = other.wait_for(|u| copied(u).map(Err).or_else(|| titled(u).map(Ok)));
+    assert_eq!(first, Some(Ok(())));
+}
+
 #[test]
 fn json_and_msgpack_clients_see_the_same_daemon() {
     let daemon = start();

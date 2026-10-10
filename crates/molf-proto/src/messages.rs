@@ -452,6 +452,18 @@ pub enum Update {
         #[serde(default)]
         cwd: Option<WirePath>,
     },
+    /// To the registered GUI only: a program in `session` put text on a
+    /// clipboard (OSC 52, T5). The clipboard is this machine's, and the GUI
+    /// is the one client on it that holds one; a phone or the CLI is not
+    /// told what was copied. Empty text clears it.
+    Clipboard {
+        session: SessionId,
+        /// The primary selection rather than the clipboard: `p` and `s` of
+        /// OSC 52.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        primary: bool,
+        text: String,
+    },
     /// The daemon is stopping because it was told to. A client that sees this
     /// does not start a new one (PR16).
     ShuttingDown,

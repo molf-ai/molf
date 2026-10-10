@@ -262,6 +262,12 @@ impl SettingsView {
             ),
             row(
                 colors,
+                t!("settings-clipboard-write"),
+                Some(t!("settings-clipboard-write-about").into()),
+                toggle("clipboard-write", "clipboard_write", t!("settings-clipboard-write"), terminal.clipboard_write),
+            ),
+            row(
+                colors,
                 t!("settings-confirm-paste"),
                 Some(t!("settings-confirm-paste-about").into()),
                 toggle(

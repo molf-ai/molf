@@ -34,8 +34,8 @@ use std::{
 mod input;
 
 pub use ghostty_vt::{
-    Cells, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll, Scrollbar, SearchMatch, Span,
-    attrs,
+    Cells, Clipboard, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll, Scrollbar,
+    SearchMatch, Span, attrs,
 };
 use ghostty_vt::{Hooks, KeyEvent, NOMINAL_CELL_PIXELS, Renderer, SearchAnchor, Term};
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
@@ -71,6 +71,11 @@ pub enum Event {
     Notification {
         title: String,
         body: String,
+    },
+    /// The program put text on a clipboard (OSC 52); empty clears it.
+    Clipboard {
+        clipboard: Clipboard,
+        text: String,
     },
     Exited(Exit),
 }
@@ -309,6 +314,7 @@ enum Reported {
     Pwd(Vec<u8>),
     Bell,
     Notification { title: String, body: String },
+    Clipboard { clipboard: Clipboard, text: String },
 }
 
 impl Shared {
@@ -339,6 +345,7 @@ impl Shared {
                 }
                 Reported::Bell => Event::Bell,
                 Reported::Notification { title, body } => Event::Notification { title, body },
+                Reported::Clipboard { clipboard, text } => Event::Clipboard { clipboard, text },
             };
             self.emit(event);
         }
@@ -464,6 +471,10 @@ impl Hooks for EngineHooks {
 
     fn notification(&self, title: &str, body: &str) {
         self.report(Reported::Notification { title: title.to_string(), body: body.to_string() });
+    }
+
+    fn clipboard_write(&self, clipboard: Clipboard, text: &str) {
+        self.report(Reported::Clipboard { clipboard, text: text.to_string() });
     }
 }
 

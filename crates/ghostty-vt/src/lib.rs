@@ -4,7 +4,8 @@
 //! count of functions a host touches was part of that measurement) and extended
 //! with what a workspace needs beyond a benchmark: the callbacks the engine
 //! fires for a title, a working directory, a bell and a desktop notification,
-//! the write-back channel for VT queries, and the semantic-prompt flag; the
+//! a write to the clipboard, the write-back channel for VT queries, and the
+//! semantic-prompt flag; the
 //! encoders for keys, the mouse, a paste and focus (`input`); and reading the
 //! grid by address — a range of text, a search, the hyperlinks of the
 //! viewport (`grid`).
@@ -37,6 +38,7 @@ const OPT_WRITE_PTY: c_int = 1;
 const OPT_BELL: c_int = 2;
 const OPT_TITLE_CHANGED: c_int = 5;
 const OPT_PWD_CHANGED: c_int = 25;
+const OPT_CLIPBOARD_WRITE: c_int = 26;
 const OPT_COLOR_FOREGROUND: c_int = 11;
 const OPT_COLOR_BACKGROUND: c_int = 12;
 const OPT_COLOR_PALETTE: c_int = 14;
@@ -73,6 +75,49 @@ struct DesktopNotification {
     size: usize,
     title: BorrowedString,
     body: BorrowedString,
+}
+
+/// `GhosttyClipboardContent`: one MIME representation of what a program
+/// copied, already decoded from base64. A frozen layout, without a size.
+#[repr(C)]
+struct ClipboardContent {
+    mime: BorrowedString,
+    data: BorrowedString,
+}
+
+// GhosttyClipboardLocation
+const CLIPBOARD_STANDARD: c_int = 0;
+const CLIPBOARD_SELECTION: c_int = 1;
+const CLIPBOARD_PRIMARY: c_int = 2;
+
+// GhosttyClipboardWriteResult
+const CLIPBOARD_WRITE_SUCCESS: c_int = 0;
+const CLIPBOARD_WRITE_UNSUPPORTED: c_int = 2;
+
+/// `GhosttyClipboardWrite`: one request, borrowed for the callback. It must
+/// be answered through `reply` before the callback returns; returning
+/// without an answer denies it.
+#[repr(C)]
+struct ClipboardWrite {
+    size: usize,
+    location: c_int,
+    contents: *const ClipboardContent,
+    /// Zero asks for the clipboard to be cleared — not the same as one
+    /// representation with no bytes.
+    contents_len: usize,
+    name: BorrowedString,
+    granted: bool,
+    can_remember: bool,
+    ctx: *const c_void,
+    reply: Option<unsafe extern "C" fn(*const ClipboardWrite, *const ClipboardWriteReply)>,
+}
+
+/// `GhosttyClipboardWriteReply`, a sized struct.
+#[repr(C)]
+struct ClipboardWriteReply {
+    size: usize,
+    result: c_int,
+    remember: bool,
 }
 
 unsafe extern "C" {
@@ -217,6 +262,20 @@ pub trait Hooks: Send {
     fn pwd_changed(&self, pwd: &[u8]);
     fn bell(&self);
     fn notification(&self, title: &str, body: &str);
+    /// A program put text on a clipboard: OSC 52, OSC 1337 `Copy`, or the
+    /// text half of an OSC 5522 write. Empty text is a request to clear it.
+    /// Reading the clipboard back is never offered: no read hook is
+    /// installed, so the engine answers such a request with nothing.
+    fn clipboard_write(&self, clipboard: Clipboard, text: &str);
+}
+
+/// Which clipboard a program wrote to. X11's third, the `s` of OSC 52, is
+/// the primary selection here, as in Ghostty's own GTK build: no desktop
+/// this runs on keeps a separate one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clipboard {
+    Standard,
+    Primary,
 }
 
 impl Term {
@@ -250,6 +309,7 @@ impl Term {
         let title: unsafe extern "C" fn(Terminal, *mut c_void) = hook_title;
         let pwd: unsafe extern "C" fn(Terminal, *mut c_void) = hook_pwd;
         let notification: unsafe extern "C" fn(Terminal, *mut c_void, *const DesktopNotification) = hook_notification;
+        let clipboard: unsafe extern "C" fn(Terminal, *mut c_void, *const ClipboardWrite) = hook_clipboard_write;
         // Every one of these can only fail on a wrong option number, which
         // is our bug and the same on every run; a terminal missing its
         // write-back channel would leave a program waiting for replies
@@ -261,6 +321,7 @@ impl Term {
             (OPT_TITLE_CHANGED, title as *const () as *const c_void),
             (OPT_PWD_CHANGED, pwd as *const () as *const c_void),
             (OPT_DESKTOP_NOTIFICATION, notification as *const () as *const c_void),
+            (OPT_CLIPBOARD_WRITE, clipboard as *const () as *const c_void),
         ] {
             let rc = unsafe { ghostty_terminal_set(self.raw, option, value) };
             assert_eq!(rc, SUCCESS, "install hook option {option}");
@@ -472,6 +533,43 @@ unsafe extern "C" fn hook_notification(_: Terminal, userdata: *mut c_void, notif
     };
     let text = |s: &BorrowedString| String::from_utf8_lossy(unsafe { bytes(s.ptr, s.len) }).into_owned();
     hooks.notification(&text(&notification.title), &text(&notification.body));
+}
+
+unsafe extern "C" fn hook_clipboard_write(_: Terminal, userdata: *mut c_void, write: *const ClipboardWrite) {
+    let Some(write) = (unsafe { write.as_ref() }) else { return };
+    let result = match unsafe { hooks(userdata) }.and_then(|hooks| clipboard_text(write).map(|text| (hooks, text))) {
+        Some((hooks, (clipboard, text))) => {
+            hooks.clipboard_write(clipboard, &text);
+            CLIPBOARD_WRITE_SUCCESS
+        }
+        None => CLIPBOARD_WRITE_UNSUPPORTED,
+    };
+    // Only OSC 5522 tells the program the result; OSC 52 has no way to.
+    // Unanswered is denied, so the answer is given either way.
+    if let Some(reply) = write.reply {
+        let answer = ClipboardWriteReply { size: std::mem::size_of::<ClipboardWriteReply>(), result, remember: false };
+        unsafe { reply(write, &answer) };
+    }
+}
+
+/// The clipboard and the text of a write, or `None` when it carries no
+/// text: an image alone over OSC 5522 has no place in a text clipboard.
+fn clipboard_text(write: &ClipboardWrite) -> Option<(Clipboard, String)> {
+    let clipboard = match write.location {
+        CLIPBOARD_STANDARD => Clipboard::Standard,
+        CLIPBOARD_SELECTION | CLIPBOARD_PRIMARY => Clipboard::Primary,
+        _ => return None,
+    };
+    if write.contents_len == 0 {
+        return Some((clipboard, String::new()));
+    }
+    let contents = unsafe { std::slice::from_raw_parts(write.contents, write.contents_len) };
+    // All representations are one value; the text one is what a text
+    // clipboard can hold. The names are the engine's own (`isTextMime` in
+    // `terminal/clipboard.zig`), so a read and a write agree on what text is.
+    const TEXT: [&[u8]; 5] = [b"text/plain", b"text/plain;charset=utf-8", b"UTF8_STRING", b"TEXT", b"STRING"];
+    let text = contents.iter().find(|content| TEXT.contains(&unsafe { bytes(content.mime.ptr, content.mime.len) }))?;
+    Some((clipboard, String::from_utf8_lossy(unsafe { bytes(text.data.ptr, text.data.len) }).into_owned()))
 }
 
 // The handle is an opaque pointer, so Rust refuses to move it across threads

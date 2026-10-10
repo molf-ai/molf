@@ -28,7 +28,7 @@ use molf_proto::{
     CallError, CallResult, DaemonProblem, DaemonSettingsState, DeviceInfo, ErrorCode, InstalledAgent, Lifecycle,
     RefusedReason, RemoteStatus, SessionId, SessionInfo, SessionMeta, Spawn, Update, WirePath,
 };
-use molf_session::{Event, Session};
+use molf_session::{Clipboard, Event, Session};
 
 use crate::{
     clock::Clock,
@@ -686,6 +686,15 @@ impl Hub {
                 }));
             }
             Event::Pwd(Some(path)) => self.cwd_reported(entry, path),
+            // No GUI, no clipboard: a copy made while no window runs is
+            // lost, as it would be in a terminal that is closed.
+            Event::Clipboard { clipboard, text } => {
+                let registry = self.registry.lock().unwrap();
+                if let Some(gui) = registry.gui() {
+                    let primary = clipboard == Clipboard::Primary;
+                    registry.send_to(gui, Update::Clipboard { session: id, primary, text });
+                }
+            }
             Event::Pwd(None) | Event::Notification { .. } => {}
             // The leading process ended on its own: the session goes, with
             // its output and its tab (DM10).

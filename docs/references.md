@@ -4,7 +4,7 @@
 > ведут в ветку `archive/v1-full`; в рабочем дереве их нет, и ссылки там не
 > открываются.
 
-В `references/` лежат клоны восьми проектов, на которые molf смотрит. Это не
+В `references/` лежат клоны девяти проектов, на которые molf смотрит. Это не
 зависимости, не вендоринг и не источник для копипасты — это материал для чтения.
 
 **Как этим пользоваться.** Референс показывает, какие задачи вообще возникают в
@@ -47,6 +47,9 @@ molf: у нас другой план — минимальное ядро и п�
 | Зрелые решения общего назначения: вкладки, плавающие окна, настройки, вклады расширений | `references/vscode/` — см. раздел ниже |
 | Готовые виджеты и примитивы для GPUI | `references/gpui-component/crates/{base,ui}/` (в GPUI Kit — `crates/{base,component}/`) |
 | Скриптовый слой: плагин со своим UI без WebView | `references/gpui-component/crates/shell/`, `docs/gpui-shell.md` |
+| Агент не через pty: stream-json Claude Code, app-server Codex, ACP | `references/zeron/crates/harness/src/`, `docs/research/{harness,acp}.md` |
+| Лента разговора на GPUI: виртуализация, стриминг markdown, прилипание к низу | `references/zeron/crates/ui/src/{markdown/,transcript.rs}`, `docs/research/mugen-pretext.md` |
+| Ядро мобильного клиента на Rust через UniFFI | `references/zeron/crates/mobile/` |
 
 ## Как получить клоны
 
@@ -62,6 +65,7 @@ git clone --depth 1 https://github.com/herdrdev/herdr
 git clone --depth 1 https://github.com/longbridge/gpui-kit gpui-component
 git clone --depth 1 https://github.com/ghostty-org/ghostty
 git clone --depth 1 https://github.com/alacritty/alacritty
+git clone --depth 1 https://github.com/zeronsh/zeron
 ```
 
 Обновлять: `git -C <repo> fetch --depth 1 && git -C <repo> reset --hard origin/HEAD`.
@@ -78,6 +82,7 @@ git clone --depth 1 https://github.com/alacritty/alacritty
 | `gpui-component/` | 0.58.0 | `14ba786` | 26 MB |
 | `ghostty/` | — | `76e568b` | 140 MB |
 | `alacritty/` | — | `ede2ac1` | 51 MB |
+| `zeron/` (добавлен 2026-10-11) | — | `40091d4` | 122 MB |
 
 ---
 
@@ -450,6 +455,53 @@ Paneflow статически линкует `libghostty-vt` и объявляе
 - Разумный старт для molf: сначала `alacritty_terminal`, миграция на
   `libghostty-vt` позже, если упрёмся. Обратный порядок дороже.
 - Смотреть: `alacritty_terminal/src/` — `term/`, `grid/`, интеграция с `vte`.
+
+---
+
+## zeron — пульт агентов на GPUI, без терминала в центре
+
+`references/zeron/` · Rust + GPUI (свой форк `zeronsh/zui`), MIT ·
+сайт [zeron.sh](https://zeron.sh/)
+
+Самый близкий по стеку сосед после paneflow, но с другим центром тяжести:
+главное окно — не терминал, а **разговор с агентом**. Claude Code, Codex,
+Cursor, OpenCode, Pi и ACP-агенты запускаются как подпроцессы со
+структурированным протоколом (stream-json, JSON-RPC), а UI рисует ленту,
+композер, дифф и пулл-реквесты. Терминал есть, но вспомогательный
+(`alacritty_terminal` + `portable-pty`, внизу под лентой).
+
+**На что обратить внимание:**
+
+- **Один бинарник, с окном или без.** `zeron` поднимает движок в процессе и
+  тут же отдаёт его на локальный порт; `zeron headless` — только движок, для
+  VPS. Тот же типизированный RPC и в процессе, и через сокет — «граница
+  остаётся честной». Ровно наш вопрос «демон отдельно от окна», решённый
+  иначе: у нас демон всегда отдельный.
+- **Harness-слой** (`crates/harness/`): как разговаривать с каждым агентским
+  CLI без pty — права, вопросы пользователю, steering посреди хода,
+  возобновление. Материал для «чата поверх pty» (D161): там видно, что даёт
+  родной протокол и чего лишается pty-путь.
+- **Лента на GPUI** (`crates/ui/src/markdown/`, `docs/research/mugen-pretext.md`):
+  строка = блок markdown, а не сообщение; инкрементальный разбор хвоста при
+  стриминге; пружина «прилипания к низу», которую прерывает только ввод
+  пользователя.
+- **Мобильный клиент** (`crates/mobile/`): ядро на Rust через UniFFI, платформа
+  только рисует и ловит жесты. Альтернатива нашему Kotlin-клиенту поверх
+  протокола.
+- **Синхронизация между машинами** через Loro CRDT и Cloudflare Durable
+  Objects; по умолчанию всё локально, вход в аккаунт — явный выбор.
+- Большая папка `docs/` с замерами производительности (`performance-*.md`) и
+  исследованиями по GPUI — полезно читать, когда что-то тормозит.
+
+**Где споткнулись / чем не подходит:**
+
+- Агент без терминала — это ставка на протоколы чужих CLI: у каждого свой,
+  они меняются, и на каждый нужен свой адаптер (`docs/research/cursor-*`
+  — истории инцидентов). У molf агент живёт в pty и работает любой.
+- Синхронизация тянет облачную часть на TypeScript (`edge/`) и аккаунты
+  WorkOS — не наш масштаб.
+- Объём: ~450k строк Rust, много анимаций и полировки — образец того, куда
+  вырастает такой продукт, а не того, с чего начинать.
 
 ---
 

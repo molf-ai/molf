@@ -149,7 +149,9 @@ Center: пока помощник жив, у слоя строки меню (25)
 `the_commands_do_not_talk_to_a_daemon_of_another_build` (`status`,
 `devices`, `stop`, подсказка по набранной команде) и
 `sigterm_is_an_orderly_stop` (`ShuttingDown` и закрытие «нарочно» по
-`SIGTERM`).
+`SIGTERM`). Причины «демона нет» — каждая своим сообщением каталога, в слоте
+только слова системы об ошибке — модульный `cli.rs`
+`each_reason_is_a_whole_sentence`.
 Вживую на шине владельца (quickshell): иконка регистрируется у
 `StatusNotifierWatcher`, меню через dbusmenu — «0 sessions», Open window,
 Stop daemon; клик по иконке — окно (под Xvfb) и «1 session»; повторный Open

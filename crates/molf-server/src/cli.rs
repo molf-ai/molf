@@ -63,6 +63,19 @@ fn other_build(build: String, sessions: Option<usize>, typed: Typed) -> String {
     }
 }
 
+/// Why there is no daemon to talk to, as a whole sentence per case: only
+/// the system's own words for an error go into a slot (rule 3).
+fn no_daemon(error: NoDaemon, typed: Typed) -> String {
+    match error {
+        NoDaemon::OtherBuild { build, sessions } => other_build(build, sessions, typed),
+        NoDaemon::NotRunning(_) => t!("cli-daemon-not-running"),
+        NoDaemon::NotStopped(error) => t!("cli-daemon-other-not-stopped", error = error.to_string()),
+        NoDaemon::NotStarted(error) => t!("cli-daemon-not-started", error = error.to_string()),
+        NoDaemon::Cancelled => t!("cli-daemon-cancelled"),
+        NoDaemon::GaveUp(after) => t!("cli-daemon-gave-up", seconds = after.as_secs()),
+    }
+}
+
 /// 0 — running, 1 — not running, 2 — running and not answering, or a
 /// daemon of another build, which is not spoken to (D229).
 pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
@@ -155,7 +168,7 @@ pub fn pair(dirs: &Dirs, typed: Typed) -> i32 {
             return 2;
         }
         Err(Reach::Daemon(error)) => {
-            eprintln!("{}", t!("cli-daemon-not-started", error = error.to_string()));
+            eprintln!("{}", no_daemon(error, typed));
             return 2;
         }
         Err(Reach::Silent) => {
@@ -344,5 +357,32 @@ fn dates(device: &DeviceInfo) -> String {
     match device.last_seen {
         Some(at) => t!("device-dates-seen", paired = paired, seen = local(at)),
         None => t!("device-dates-never-seen", paired = paired),
+    }
+}
+
+#[cfg(test)]
+mod no_daemon_tests {
+    use super::*;
+
+    /// TR8: every reason is a sentence of the catalogue; what goes into a
+    /// slot is the system's own words for the error, never an English
+    /// sentence of molf's.
+    #[test]
+    fn each_reason_is_a_whole_sentence() {
+        let io = || std::io::Error::other("Permission denied");
+        let said = no_daemon(NoDaemon::NotStarted(io()), Typed::Molf);
+        assert!(said.ends_with("Permission denied"), "{said}");
+        assert!(!said.contains("cannot start the daemon"), "molf's English in a slot: {said}");
+        for error in [
+            NoDaemon::NotRunning(io()),
+            NoDaemon::NotStopped(io()),
+            NoDaemon::Cancelled,
+            NoDaemon::GaveUp(Duration::from_secs(10)),
+            NoDaemon::OtherBuild { build: "a1b2c3d".into(), sessions: Some(2) },
+        ] {
+            let shown = format!("{error}");
+            let said = no_daemon(error, Typed::Server);
+            assert!(!said.is_empty() && !said.contains(&shown), "{said}");
+        }
     }
 }

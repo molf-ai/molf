@@ -299,12 +299,9 @@ fn links_travel_in_the_delta() {
 
 #[test]
 fn a_pin_names_the_session_and_the_side() {
-    let call =
-        ClientMessage::Request(Request { id: 2, call: Call::SetPinned { session: SessionId(3), pinned: true } });
+    let call = ClientMessage::Request(Request { id: 2, call: Call::SetPinned { session: SessionId(3), pinned: true } });
     for back in round_trip(&call) {
-        let ClientMessage::Request(Request { call: Call::SetPinned { session, pinned }, .. }) = back else {
-            panic!()
-        };
+        let ClientMessage::Request(Request { call: Call::SetPinned { session, pinned }, .. }) = back else { panic!() };
         assert_eq!((session, pinned), (SessionId(3), true));
     }
 }

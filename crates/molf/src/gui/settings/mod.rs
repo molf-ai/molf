@@ -190,9 +190,12 @@ pub fn open_on(section: Option<Section>, computer: Option<u16>, cx: &mut App) {
     }
 }
 
+/// A word to say beside a computer, and whether it warns.
+type Word = (String, bool);
+
 /// The word beside a computer in the sidebar, when there is one to say,
 /// and whether it is a warning: a computer that is plainly there has none.
-fn state_word(shell: &Shell, computer: u16) -> Option<(String, bool)> {
+fn state_word(shell: &Shell, computer: u16) -> Option<Word> {
     match shell.link_state_of(computer) {
         LinkState::Connected => None,
         LinkState::Connecting | LinkState::Installing { .. } => Some((t!("computer-connecting"), false)),
@@ -363,11 +366,8 @@ impl SettingsView {
         let (computers, current) = {
             let shell = shell.read(cx);
             let current = shell.settings_computer();
-            let computers: Vec<(u16, String, Option<(String, bool)>)> = shell
-                .computers()
-                .into_iter()
-                .map(|c| (c, shell.computer_name(c), state_word(shell, c)))
-                .collect();
+            let computers: Vec<(u16, String, Option<Word>)> =
+                shell.computers().into_iter().map(|c| (c, shell.computer_name(c), state_word(shell, c))).collect();
             (computers, current)
         };
         let view = cx.entity();

@@ -17,8 +17,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable as _, Hsla, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Subscription, Window, div, prelude::*,
+    AnyElement, App, Context, Entity, Focusable as _, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div, prelude::*,
 };
 use molf_proto::{AgentState, Os, SettingEdit};
 
@@ -70,10 +70,8 @@ fn standing(shell: &Shell, computer: Computer, colors: Colors) -> Standing {
     match shell.link_state_of(computer) {
         LinkState::Connected => {
             let sessions = shell.sessions_of(computer);
-            let waiting = sessions
-                .iter()
-                .filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Waiting))
-                .count();
+            let waiting =
+                sessions.iter().filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Waiting)).count();
             let head = if here { t!("computer-running") } else { t!("computer-connected") };
             plain(colors.success, head, Some(t!("computer-sessions", count = sessions.len(), waiting = waiting)))
         }
@@ -135,9 +133,7 @@ impl SettingsView {
             return;
         }
         let value = (!typed.is_empty() && typed != shell.machine().host).then(|| serde_json::json!(typed));
-        with_shell(cx, move |shell, cx| {
-            shell.edit_daemon(vec![SettingEdit { path: vec!["name".into()], value }], cx)
-        });
+        with_shell(cx, move |shell, cx| shell.edit_daemon(vec![SettingEdit { path: vec!["name".into()], value }], cx));
     }
 
     pub(super) fn computer_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -161,9 +157,10 @@ impl SettingsView {
         }
 
         let action = standing.action.clone().map(|(label, replace)| {
-            Button::new("computer-page-action").label(label).small().on_click(move |_, _, cx| {
-                shell::later(cx, move |shell, _| shell.retry_computer(computer, replace))
-            })
+            Button::new("computer-page-action")
+                .label(label)
+                .small()
+                .on_click(move |_, _, cx| shell::later(cx, move |shell, _| shell.retry_computer(computer, replace)))
         });
         let standing_card = card(
             colors,
@@ -194,11 +191,8 @@ impl SettingsView {
                 .into_any_element()],
         );
 
-        let name_about = if here {
-            t!("computer-name-about-here")
-        } else {
-            t!("computer-name-about", host = key.as_str())
-        };
+        let name_about =
+            if here { t!("computer-name-about-here") } else { t!("computer-name-about", host = key.as_str()) };
         let name_card = card(
             colors,
             [row(
@@ -227,27 +221,26 @@ impl SettingsView {
         });
         let connection = v_flex()
             .gap_2()
-            .child(
-                card(
+            .child(card(
+                colors,
+                std::iter::once(row(
                     colors,
-                    std::iter::once(row(
-                        colors,
-                        div()
-                            .flex()
-                            .gap_2()
-                            .items_baseline()
-                            .child(t!("computer-ssh"))
-                            .child(div().font_family(font).text_sm().text_color(colors.description).child(key.clone())),
-                        None,
-                        div().debug_selector(|| "computer-change".into()).child(
-                            Button::new("computer-change").label(t!("computer-change")).small().on_click(
-                                move |_, window, cx| crate::gui::computers::open_add(Some(computer), window, cx),
-                            ),
-                        ),
-                    ))
-                    .chain(there),
-                ),
-            )
+                    div()
+                        .flex()
+                        .gap_2()
+                        .items_baseline()
+                        .child(t!("computer-ssh"))
+                        .child(div().font_family(font).text_sm().text_color(colors.description).child(key.clone())),
+                    None,
+                    div().debug_selector(|| "computer-change".into()).child(
+                        Button::new("computer-change")
+                            .label(t!("computer-change"))
+                            .small()
+                            .on_click(move |_, window, cx| crate::gui::computers::open_add(Some(computer), window, cx)),
+                    ),
+                ))
+                .chain(there),
+            ))
             .child(note(colors, t!("computer-ssh-note")));
 
         let view = cx.entity();
@@ -289,19 +282,17 @@ fn confirm_remove(
                             .label(t!("dialog-cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
-                    .child(
-                        div().debug_selector(|| "computer-remove-confirm".into()).child(
-                            Button::new("computer-remove-confirm").label(t!("computer-remove-confirm")).danger().on_click(
-                                move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    // The page it was on is gone with it.
-                                    let view = view.clone();
-                                    view.update(cx, |view, cx| view.go(super::Section::Computer, cx));
-                                    shell::later(cx, move |shell, cx| shell.remove_computer(computer, cx));
-                                },
-                            ),
+                    .child(div().debug_selector(|| "computer-remove-confirm".into()).child(
+                        Button::new("computer-remove-confirm").label(t!("computer-remove-confirm")).danger().on_click(
+                            move |_, window, cx| {
+                                window.close_dialog(cx);
+                                // The page it was on is gone with it.
+                                let view = view.clone();
+                                view.update(cx, |view, cx| view.go(super::Section::Computer, cx));
+                                shell::later(cx, move |shell, cx| shell.remove_computer(computer, cx));
+                            },
                         ),
-                    ),
+                    )),
             )
     });
 }

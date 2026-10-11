@@ -47,7 +47,10 @@ pub enum LinkEvent {
     /// D204): what is needed is the person's.
     Refused(Refusal),
     /// This build's `molf-server` on its way over (D212): bytes sent of all.
-    Installing { sent: u64, size: u64 },
+    Installing {
+        sent: u64,
+        size: u64,
+    },
     /// It is there, or why not.
     Installed(Result<(), String>),
 }

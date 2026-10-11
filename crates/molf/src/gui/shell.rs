@@ -29,8 +29,7 @@ use molf_platform::{
 };
 use molf_proto::{
     Call, CallError, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, Order, PairingClosedReason,
-    RefusedReason,
-    SessionInfo, SettingEdit, Spawn, Update, WirePath,
+    RefusedReason, SessionInfo, SettingEdit, Spawn, Update, WirePath,
 };
 use molf_settings::{
     ApplyError, DaemonSettings, Edit, GuiSettings, Problem, Store,
@@ -99,7 +98,10 @@ pub enum LinkState {
     SignInFailed(String),
     /// This build's server is being put over there (D212): how much of it,
     /// and what the computer said before, should the copy fail.
-    Installing { done: u8, missing: link::Refusal },
+    Installing {
+        done: u8,
+        missing: link::Refusal,
+    },
 }
 
 /// What the shell tells the windows beyond "something changed".

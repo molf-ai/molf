@@ -452,7 +452,9 @@ impl SessionList {
                     .w_full()
                     .gap_2()
                     .text_sm()
-                    .child(gpui_kit::component::Icon::new(IconName::HardDrive).xsmall().text_color(theme.muted_foreground))
+                    .child(
+                        gpui_kit::component::Icon::new(IconName::HardDrive).xsmall().text_color(theme.muted_foreground),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -472,14 +474,13 @@ impl SessionList {
                     ),
             );
         // The copy's progress, a thin bar under the line.
-        let bar = match trouble {
-            Trouble::Installing { done, .. } => Some(
-                div().mx_2().h(px(2.)).rounded_full().bg(theme.border).child(
+        let bar =
+            match trouble {
+                Trouble::Installing { done, .. } => Some(div().mx_2().h(px(2.)).rounded_full().bg(theme.border).child(
                     div().h_full().rounded_full().bg(theme.primary).w(gpui_kit::relative(f32::from(done) / 100.)),
-                ),
-            ),
-            _ => None,
-        };
+                )),
+                _ => None,
+            };
         let open = self.open_line == Some(computer);
         let list = cx.entity().downgrade();
         let details = trouble.clone();
@@ -561,7 +562,9 @@ impl SessionList {
                 .text_color(theme.muted_foreground)
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .children(host.map(|host| div().flex_none().text_color(theme.foreground).child(SharedString::from(host))))
+                .children(
+                    host.map(|host| div().flex_none().text_color(theme.foreground).child(SharedString::from(host))),
+                )
                 .child(div().min_w_0().overflow_hidden().text_ellipsis().child(under)),
         );
 
@@ -634,8 +637,7 @@ impl SessionList {
                 s.border_t_2().border_color(theme.drop_target)
             })
             .when(
-                index + 1 == section_end
-                    && self.drop_index == Some(Slot { index: section_end, pinned: info.pinned }),
+                index + 1 == section_end && self.drop_index == Some(Slot { index: section_end, pinned: info.pinned }),
                 |s| s.border_b_2().border_color(theme.drop_target),
             )
             .when_some(tooltip, |row, tooltip| {
@@ -684,9 +686,7 @@ impl SessionList {
             })
             .on_drop({
                 let pinned = info.pinned;
-                cx.listener(move |this, drag: &Dragged, _, cx| {
-                    this.drop_row(drag, Slot { index, pinned }, cx)
-                })
+                cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, Slot { index, pinned }, cx))
             })
             .context_menu({
                 let pin_label = if info.pinned { t!("session-unpin") } else { t!("session-pin") };
@@ -845,12 +845,20 @@ enum Trouble {
     Offline,
     Stopped,
     /// No `molf-server` of this build there (D202); what `uname -sm` says.
-    NeedsServer { platform: String, path: String },
+    NeedsServer {
+        platform: String,
+        path: String,
+    },
     OtherBuild,
     /// `ssh` was not let in (D213); what it said.
-    SignIn { said: String },
+    SignIn {
+        said: String,
+    },
     /// This build's server on its way over (D212), percent.
-    Installing { done: u8, path: String },
+    Installing {
+        done: u8,
+        path: String,
+    },
 }
 
 impl Trouble {
@@ -920,12 +928,10 @@ fn trouble_details(
             .label(label)
             .small()
             .primary()
-            .on_click(
-            move |_, _, cx| {
+            .on_click(move |_, _, cx| {
                 close(cx);
                 shell::later(cx, move |shell, _| shell.retry_computer(computer, replace));
-            },
-        )
+            })
     };
     let (title, body, command, actions): (String, Option<String>, Option<String>, Vec<Button>) = match trouble {
         Trouble::Connecting => (t!("computer-connecting-to", host = host.as_str()), None, None, Vec::new()),
@@ -950,7 +956,11 @@ fn trouble_details(
                     let close = close.clone();
                     move |_, _, cx| {
                         close(cx);
-                        crate::gui::settings::open_on(Some(crate::gui::settings::Section::Computer), Some(computer), cx);
+                        crate::gui::settings::open_on(
+                            Some(crate::gui::settings::Section::Computer),
+                            Some(computer),
+                            cx,
+                        );
                     }
                 });
             (
@@ -977,12 +987,9 @@ fn trouble_details(
                 vec![retry("computer-retry", t!("computer-retry"), false)],
             )
         }
-        Trouble::Installing { path, .. } => (
-            t!("computer-installing-title", host = host.as_str()),
-            Some(path.clone()),
-            None,
-            Vec::new(),
-        ),
+        Trouble::Installing { path, .. } => {
+            (t!("computer-installing-title", host = host.as_str()), Some(path.clone()), None, Vec::new())
+        }
         // What ssh said is data, not a sentence of ours: shown as it is,
         // the way a terminal would have shown it.
         Trouble::SignIn { said } => (
@@ -1034,9 +1041,9 @@ fn trouble_details(
             v_flex()
                 .gap_1()
                 .child(div().text_sm().text_color(theme.foreground).child(SharedString::from(title)))
-                .children(body.map(|body| {
-                    div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(body))
-                })),
+                .children(
+                    body.map(|body| div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(body))),
+                ),
         )
         .children(command.map(|command| {
             div()

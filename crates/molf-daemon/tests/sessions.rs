@@ -78,12 +78,7 @@ fn letting_go_of_a_key_after_the_end_is_not_refused() {
     let daemon = start();
     let peer = connect(&daemon);
     let gone = SessionId(54321);
-    let release = KeyInput {
-        key: "enter".into(),
-        mods: 0,
-        text: None,
-        action: KeyAction::Release,
-    };
+    let release = KeyInput { key: "enter".into(), mods: 0, text: None, action: KeyAction::Release };
     peer.client.input(gone, 1, InputEvent::Key(release));
     peer.client.input(gone, 1, InputEvent::Focus { focused: false });
     let pressed = peer.client.input(gone, 1, InputEvent::Text { text: "x".into() });

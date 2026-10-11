@@ -303,7 +303,9 @@ impl WindowView {
             cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| this.new_terminal(|w| Place::Window(w.id), cx)),
         )
         .on_action(cx.listener(|this, _: &ws_actions::NewSessionOn, window, cx| this.new_session_on(window, cx)))
-        .on_action(cx.listener(|_, _: &ws_actions::ConnectComputer, window, cx| super::computers::open_add(None, window, cx)))
+        .on_action(
+            cx.listener(|_, _: &ws_actions::ConnectComputer, window, cx| super::computers::open_add(None, window, cx)),
+        )
         .on_action(
             cx.listener(|_, _: &ws_actions::DisconnectComputer, window, cx| super::picker_remove_computer(window, cx)),
         )
@@ -1288,13 +1290,13 @@ impl WindowView {
     /// bar (D213): the known ones in words of ours, anything else as `ssh`
     /// put it. Enter answers, Escape and Cancel say no.
     fn ask_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::askpass::Asked;
         use gpui_kit::component::{
             Sizable as _,
             button::{Button, ButtonVariants as _},
             input::{Input, InputEvent, InputState},
             v_flex,
         };
-        use crate::askpass::Asked;
         let (id, computer, asked) = {
             let shell = shell::shell(cx);
             let shell = shell.read(cx);
@@ -1390,9 +1392,9 @@ impl WindowView {
                                     .label(t!("dialog-cancel"))
                                     .ghost()
                                     .small()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.answer_ask(id, None, window, cx)
-                                    })),
+                                    .on_click(
+                                        cx.listener(move |this, _, window, cx| this.answer_ask(id, None, window, cx)),
+                                    ),
                             )
                             .child(
                                 Button::new("ask-ok")

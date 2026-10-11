@@ -525,7 +525,8 @@ impl Connection {
         // the Enter that ended the shell is let go a moment later (D217).
         let meant = !matches!(
             &input.3,
-            InputEvent::Focus { .. } | InputEvent::Key(molf_proto::KeyInput { action: molf_proto::KeyAction::Release, .. })
+            InputEvent::Focus { .. }
+                | InputEvent::Key(molf_proto::KeyInput { action: molf_proto::KeyAction::Release, .. })
         );
         let reject = move |error: CallError| {
             if meant {

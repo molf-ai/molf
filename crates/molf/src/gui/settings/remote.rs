@@ -93,7 +93,7 @@ impl State {
     }
 }
 
-/// What a network is to a person, by its interface (plan/computers.md,
+/// What a network is to a person, by its interface (D220,
 /// assumption): Tailscale by its name or its 100.64.0.0/10 address.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
@@ -107,7 +107,8 @@ fn kind(interface: &Interface) -> Kind {
     let name = interface.name.as_str();
     let cgnat = interface.addrs.iter().any(|addr| {
         let mut parts = addr.split('.');
-        parts.next() == Some("100") && parts.next().and_then(|b| b.parse::<u8>().ok()).is_some_and(|b| (64..128).contains(&b))
+        parts.next() == Some("100")
+            && parts.next().and_then(|b| b.parse::<u8>().ok()).is_some_and(|b| (64..128).contains(&b))
     });
     if name.starts_with("tailscale") || cgnat {
         Kind::Tailscale
@@ -168,6 +169,11 @@ impl SettingsView {
             .iter()
             .flat_map(|status| status.interfaces.iter())
             .filter(|interface| interface.name != "lo" && !interface.addrs.is_empty())
+            // No phone comes in by a container's bridge: one is shown only
+            // when it is already listened on.
+            .filter(|interface| {
+                kind(interface) != Kind::Docker || remote.listen.iter().any(|entry| split(entry).0 == interface.name)
+            })
             .cloned()
             .collect();
         interfaces.sort_by_key(|interface| (kind(interface), interface.name.clone()));
@@ -181,7 +187,12 @@ impl SettingsView {
                     Kind::Other => interface.name.clone(),
                 };
                 let entry = remote.listen.iter().find(|entry| split(entry).0 == interface.name).cloned();
-                (interface.name.clone(), label, interface.addrs.join(", "), entry)
+                // The IPv4 address is the one a person recognises; the
+                // IPv6 ones only when there is nothing else.
+                let v4: Vec<&str> =
+                    interface.addrs.iter().map(String::as_str).filter(|addr| !addr.contains(':')).collect();
+                let addrs = if v4.is_empty() { interface.addrs.join(", ") } else { v4.join(", ") };
+                (interface.name.clone(), label, addrs, entry)
             })
             .collect();
         for entry in &remote.listen {

@@ -2068,7 +2068,6 @@ fn an_ssh_question_is_a_sheet_in_the_window(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("ask-sheet").is_none(), "answered: gone");
 }
 
-
 /// D214: which computer recognises is the app's setting, on Microphone,
 /// and says in words what that means now; a daemon's Dictation page only
 /// points there.
@@ -2260,13 +2259,18 @@ fn a_computer_is_added_only_once_it_answers(cx: &mut TestAppContext) {
 /// one's place in `computers`, `voice.host` with it.
 #[gpui_kit::test]
 fn a_computer_is_reached_another_way(cx: &mut TestAppContext) {
-    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["a", "devbox", "b"], "voice": { "host": "devbox" } }"#));
+    launch_with_settings(
+        cx,
+        Daemon::default(),
+        Some(r#"{ "computers": ["a", "devbox", "b"], "voice": { "host": "devbox" } }"#),
+    );
     let window = cx.windows()[0];
     let devbox = cx.update(|cx| {
         let shell = shell::shell(cx).read(cx);
         shell.computers().into_iter().find(|c| shell.computer_key(*c) == "devbox").unwrap()
     });
-    VisualTestContext::from_window(window, cx).update(|window, cx| super::computers::open_add(Some(devbox), window, cx));
+    VisualTestContext::from_window(window, cx)
+        .update(|window, cx| super::computers::open_add(Some(devbox), window, cx));
     cx.run_until_parked();
     cx.simulate_keystrokes(window, "ctrl-a");
     cx.simulate_input(window, "root@100.94.12.7");

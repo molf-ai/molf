@@ -14,8 +14,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Subscription, Window, div, prelude::*,
+    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Subscription, Window, div, prelude::*,
 };
 
 use super::{
@@ -34,7 +34,10 @@ enum Phase {
     /// The host is being tried, as this line.
     Trying(Computer),
     /// It did not answer: what `ssh` said, for which host.
-    Failed { host: String, said: String },
+    Failed {
+        host: String,
+        said: String,
+    },
     /// The window already has this host.
     Known(String),
 }
@@ -69,8 +72,8 @@ pub fn open_add(change: Option<Computer>, window: &mut Window, cx: &mut App) {
             input
         });
         let name = cx.new(|cx| InputState::new(window, cx).placeholder(t!("add-computer-name-placeholder")));
-        let mut subscriptions = vec![cx.subscribe_in(&host, window, |this: &mut AddComputer, _, event, window, cx| {
-            match event {
+        let mut subscriptions =
+            vec![cx.subscribe_in(&host, window, |this: &mut AddComputer, _, event, window, cx| match event {
                 InputEvent::PressEnter { .. } => this.connect(window, cx),
                 InputEvent::Change => {
                     if matches!(this.phase, Phase::Failed { .. } | Phase::Known(_)) {
@@ -79,14 +82,14 @@ pub fn open_add(change: Option<Computer>, window: &mut Window, cx: &mut App) {
                     cx.notify();
                 }
                 _ => {}
-            }
-        })];
+            })];
         subscriptions.push(cx.subscribe_in(&name, window, |this: &mut AddComputer, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 this.connect(window, cx);
             }
         }));
-        subscriptions.push(cx.observe_in(&shell, window, |this: &mut AddComputer, _, window, cx| this.follow(window, cx)));
+        subscriptions
+            .push(cx.observe_in(&shell, window, |this: &mut AddComputer, _, window, cx| this.follow(window, cx)));
         AddComputer { host, name, known_hosts, change, phase: Phase::Idle, _subscriptions: subscriptions }
     });
     let focus = view.read(cx).host.read(cx).focus_handle(cx);

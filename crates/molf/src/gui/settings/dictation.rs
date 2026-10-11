@@ -166,7 +166,9 @@ impl SettingsView {
             named.as_deref().map(shown_of).unwrap_or_else(|| t!("runs-on-automatic-choice")).into();
         let picker = super::widgets::select(colors, "runs-on", 212., shown, move |mut menu, _, _| {
             menu = menu.item(choice(t!("runs-on-automatic-choice"), named.is_none(), |_, cx| {
-                shell::later(cx, |shell, cx| shell.edit_settings(vec![molf_settings::Edit::remove(&["voice", "host"])], cx))
+                shell::later(cx, |shell, cx| {
+                    shell.edit_settings(vec![molf_settings::Edit::remove(&["voice", "host"])], cx)
+                })
             }));
             menu = menu.separator();
             for (key, name, hears) in &computers {

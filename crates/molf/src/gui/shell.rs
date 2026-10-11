@@ -187,8 +187,6 @@ struct Line {
     name: Option<String>,
     link: Link,
     state: LinkState,
-    /// Its daemon's list has come at least once this run.
-    listed: bool,
     /// Its daemon has voice input on (V8, `Update::Voice`).
     voice: bool,
     /// The daemon's machine, as its hello said (plan/remote.md, step 4).
@@ -253,7 +251,6 @@ impl Line {
             name,
             link,
             state: LinkState::Connecting,
-            listed: false,
             voice: false,
             facts,
             replies: HashMap::new(),
@@ -1876,7 +1873,7 @@ impl Shell {
         if computer != HERE {
             // A window on another machine takes no seat there (D206): the
             // list at once.
-            return self.subscribe(computer, cx);
+            return self.subscribe(computer);
         }
         // The seat first (A4): of two window processes started at the same
         // moment, one keeps the windows and the other hands its request over
@@ -1905,13 +1902,12 @@ impl Shell {
             }
             _ => return self.on_seat_taken(cx),
         }
-        self.subscribe(HERE, cx);
+        self.subscribe(HERE);
     }
 
     /// The list and what follows it. Answered in order with the updates:
     /// nothing that follows the snapshot is taken in before it.
-    fn subscribe(&mut self, computer: Computer, cx: &mut Context<Self>) {
-        let _ = cx;
+    fn subscribe(&mut self, computer: Computer) {
         self.request(computer, Call::SubscribeSessions, move |shell, result, cx| {
             let reason = match result {
                 CallResult::Sessions { sessions } => {
@@ -1949,19 +1945,16 @@ impl Shell {
     /// follows it.
     fn on_snapshot(&mut self, computer: Computer, sessions: Vec<SessionInfo>, cx: &mut Context<Self>) {
         self.table.replace(computer, sessions);
-        let line = self.line_mut(computer);
-        line.state = LinkState::Connected;
-        let first = !std::mem::replace(&mut line.listed, true);
+        self.line_mut(computer).state = LinkState::Connected;
         if self.settings_window.is_some() && computer == self.settings_computer {
             self.ask_daemon_settings();
         }
         if computer == HERE && !self.launch.restored {
             self.restore(cx);
         } else if self.launch.restored {
-            // A computer heard from for the first time this run keeps the
+            // A computer heard from for the first time this run kept the
             // tabs the saved layout gave it until now; those of sessions it
             // no longer has go, as after any reconnect.
-            let _ = first;
             self.reconcile_after_reconnect(computer, cx);
         }
         cx.notify();

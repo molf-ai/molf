@@ -103,10 +103,10 @@ fn standing(shell: &Shell, computer: Computer, colors: Colors) -> Standing {
             body: Some(t!("computer-needs-molf-page-body")),
             action: Some((t!("computer-retry"), false)),
         },
-        LinkState::SignInFailed(said) => Standing {
+        LinkState::SignInFailed(failure) => Standing {
             color: colors.warning,
             head: t!("computer-sign-in-failed"),
-            body: Some(said.clone()),
+            body: Some(failure.describe()),
             action: Some((t!("computer-retry"), false)),
         },
         LinkState::Installing { .. } => plain(colors.accent, t!("computer-installing"), None),

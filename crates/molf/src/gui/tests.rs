@@ -69,8 +69,8 @@ struct StandIn {
     /// What this daemon's hello says of its machine; `None` is the
     /// window's own machine, as a daemon it started would say.
     machine: RefCell<Option<Facts>>,
-    /// What `ssh` says instead of reaching it.
-    unreachable: RefCell<Option<String>>,
+    /// Why it cannot be reached: what `ssh` says, or molf's own reason.
+    unreachable: RefCell<Option<super::link::Failure>>,
     /// ssh lets molf in, and molf itself is not there.
     bare: std::cell::Cell<bool>,
     /// A daemon of another build runs, with this many sessions, until a
@@ -349,8 +349,13 @@ fn launch_full(
             let daemon = Daemon::default();
             // A host named "bad-…" is a typo nobody answers to.
             if name.starts_with("bad-") {
-                *daemon.0.unreachable.borrow_mut() =
-                    Some(format!("ssh: Could not resolve hostname {name}: Name or service not known"));
+                *daemon.0.unreachable.borrow_mut() = Some(super::link::Failure::Said(format!(
+                    "ssh: Could not resolve hostname {name}: Name or service not known"
+                )));
+            }
+            // A host named "mute-…" never says a word back.
+            if name.starts_with("mute-") {
+                *daemon.0.unreachable.borrow_mut() = Some(super::link::Failure::NoAnswer);
             }
             // A host named "bare-…" lets molf in and has no molf.
             daemon.0.bare.set(name.starts_with("bare-"));
@@ -2160,11 +2165,11 @@ fn a_no_to_ssh_is_a_refused_sign_in(cx: &mut TestAppContext) {
     let askpass = ask(cx, 1, "slow-devbox");
     press(cx, window, "ask-cancel");
     assert_eq!(read_answer(&askpass), None);
-    end_try(cx, "slow-devbox", LinkEvent::Failed("Connection closed by 10.0.0.2 port 22".into()));
+    end_try(cx, "slow-devbox", LinkEvent::Failed(super::link::Failure::Said("Connection closed by 10.0.0.2 port 22".into())));
     assert!(matches!(cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()), shell::LinkState::SignInFailed(_)));
 
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
-    end_try(cx, "slow-devbox", LinkEvent::Failed("Connection closed by 10.0.0.2 port 22".into()));
+    end_try(cx, "slow-devbox", LinkEvent::Failed(super::link::Failure::Said("Connection closed by 10.0.0.2 port 22".into())));
     assert_eq!(
         cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
         shell::LinkState::Reconnecting,
@@ -2181,7 +2186,7 @@ fn a_question_goes_with_its_try(cx: &mut TestAppContext) {
     let window = cx.windows()[0];
 
     let askpass = ask(cx, 1, "slow-devbox");
-    end_try(cx, "slow-devbox", LinkEvent::Failed("Connection timed out".into()));
+    end_try(cx, "slow-devbox", LinkEvent::Failed(super::link::Failure::NoAnswer));
     assert_eq!(read_answer(&askpass), None);
     assert!(!has(cx, window, "ask-sheet"), "the try failed: gone");
     assert!(!Others::get(cx, "slow-devbox").0.asking.get());
@@ -2470,7 +2475,7 @@ fn an_unreachable_computer_is_tried_less_often(cx: &mut TestAppContext) {
     assert_eq!(tries(cx), 3, "no longer every five seconds");
     wait(cx, 60);
     assert_eq!(tries(cx), 4);
-    let said = cx.update(|cx| shell::shell(cx).read(cx).unreachable(1).0.map(str::to_string));
+    let said = cx.update(|cx| shell::shell(cx).read(cx).unreachable(1).0.and_then(|f| f.said()).map(str::to_string));
     assert!(said.is_some_and(|said| said.contains("Could not resolve hostname")));
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
     cx.run_until_parked();
@@ -2582,4 +2587,36 @@ fn the_top_bar_says_every_computers_problems(cx: &mut TestAppContext) {
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_computer(0, cx)));
     say(cx, devbox, vec![problem]);
     assert!(has(cx, window, "config-problems"), "devbox's, with the settings here");
+}
+
+/// What `ssh` said is shown as it came; molf's own reason is a sentence of
+/// the catalogue, never passed off as `ssh`'s words.
+#[gpui_kit::test]
+fn ssh_words_and_molfs_own_reasons_are_told_apart(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let open = |cx: &mut TestAppContext| {
+        VisualTestContext::from_window(window, cx).update(|window, cx| super::computers::open_add(None, window, cx));
+        cx.run_until_parked();
+    };
+    open(cx);
+    cx.simulate_input(window, "bad-rednte");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert!(has(cx, window, "add-computer-said"), "ssh's words in their block");
+
+    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_input(window, "mute-box");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert!(has(cx, window, "add-computer-failed"));
+    assert!(!has(cx, window, "add-computer-said"), "molf's reason is not ssh's");
+}
+
+/// Only `ssh`'s own words can say it refused the sign-in.
+#[test]
+fn only_ssh_can_refuse_a_sign_in() {
+    use super::link::Failure;
+    assert_eq!(Failure::Said("Permission denied (publickey).".into()).said(), Some("Permission denied (publickey)."));
+    assert_eq!(Failure::NoSsh("Permission denied".into()).said(), None);
+    assert!(!Failure::NoAnswer.describe().is_empty());
 }

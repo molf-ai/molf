@@ -28,7 +28,7 @@ use molf_proto::{AgentState, SessionInfo};
 
 use super::{
     control::control_with_id,
-    link::Refusal,
+    link::{Failure, Refusal},
     shell::{self, Dragged, LinkState, Shell},
     table::{Computer, HERE, Key},
 };
@@ -852,7 +852,7 @@ enum Trouble {
     OtherBuild,
     /// `ssh` was not let in (D213); what it said.
     SignIn {
-        said: String,
+        failure: Failure,
     },
     /// This build's server on its way over (D212), percent.
     Installing {
@@ -873,7 +873,7 @@ impl Trouble {
                 Trouble::NeedsServer { platform: platform.clone(), path: path.clone() }
             }
             LinkState::Refused(Refusal::OtherBuild { .. }) => Trouble::OtherBuild,
-            LinkState::SignInFailed(said) => Trouble::SignIn { said: said.clone() },
+            LinkState::SignInFailed(failure) => Trouble::SignIn { failure: failure.clone() },
             LinkState::Installing { done, missing: Refusal::ServerMissing { path, .. } } => {
                 Trouble::Installing { done: *done, path: path.clone() }
             }
@@ -933,19 +933,26 @@ fn trouble_details(
                 shell::later(cx, move |shell, cx| shell.retry_computer(computer, replace, cx));
             })
     };
-    let (title, body, command, actions): (String, Option<String>, Option<String>, Vec<Button>) = match trouble {
-        Trouble::Connecting => (t!("computer-connecting-to", host = host.as_str()), None, None, Vec::new()),
+    let (title, body, command, actions): (String, Vec<String>, Option<String>, Vec<Button>) = match trouble {
+        Trouble::Connecting => (t!("computer-connecting-to", host = host.as_str()), Vec::new(), None, Vec::new()),
         // What ssh said, as it said it, and how hard molf is trying (D222).
         Trouble::Offline => {
-            let (said, tries) = {
+            let (failure, tries) = {
                 let shell = shell::shell(cx).read(cx);
-                let (said, tries) = shell.unreachable(computer);
-                (said.map(str::to_string), tries)
+                let (failure, tries) = shell.unreachable(computer);
+                (failure.cloned(), tries)
             };
-            let body = if tries >= shell::QUICK_TRIES {
+            let tried = if tries >= shell::QUICK_TRIES {
                 t!("computer-tried", count = tries)
             } else {
                 t!("computer-offline-body")
+            };
+            // `ssh`'s words go in the block below; molf's own reason is a
+            // sentence of the body, before how hard it is trying.
+            let said = failure.as_ref().and_then(|f| f.said()).map(str::to_string);
+            let body = match failure.filter(|f| f.said().is_none()) {
+                Some(ours) => vec![ours.describe(), tried],
+                None => vec![tried],
             };
             let settings = Button::new(SharedString::from(format!("computer-settings-{computer}")))
                 .debug_selector(move || format!("computer-settings-{computer}"))
@@ -965,14 +972,14 @@ fn trouble_details(
                 });
             (
                 t!("computer-cant-reach-title", host = host.as_str()),
-                Some(body),
+                body,
                 said,
                 vec![settings, retry("computer-reconnect", t!("computer-retry"), false)],
             )
         }
         Trouble::Stopped => (
             t!("computer-stopped-title", host = host.as_str()),
-            None,
+            Vec::new(),
             None,
             vec![retry("computer-start", t!("computer-start"), false)],
         ),
@@ -981,24 +988,24 @@ fn trouble_details(
         // server for that system comes from wherever the person gets molf.
         Trouble::NeedsServer { platform, path } => (
             t!("computer-needs-molf-title", host = host.as_str(), os = os_of(platform)),
-            Some(t!("computer-needs-molf-body", os = os_of(platform))),
+            vec![t!("computer-needs-molf-body", os = os_of(platform))],
             Some(path.clone()),
             vec![retry("computer-retry", t!("computer-retry"), false)],
         ),
         Trouble::Installing { path, .. } => {
-            (t!("computer-installing-title", host = host.as_str()), Some(path.clone()), None, Vec::new())
+            (t!("computer-installing-title", host = host.as_str()), vec![path.clone()], None, Vec::new())
         }
         // What ssh said is data, not a sentence of ours: shown as it is,
         // the way a terminal would have shown it.
-        Trouble::SignIn { said } => (
+        Trouble::SignIn { failure } => (
             t!("computer-sign-in-title", host = host.as_str()),
-            None,
-            Some(said.clone()),
+            failure.said().is_none().then(|| failure.describe()).into_iter().collect(),
+            failure.said().map(str::to_string),
             vec![retry("computer-retry", t!("computer-retry"), false)],
         ),
         Trouble::OtherBuild => (
             t!("computer-restart-title", host = host.as_str()),
-            Some(t!("computer-restart-body")),
+            vec![t!("computer-restart-body")],
             None,
             vec![
                 Button::new(SharedString::from(format!("computer-not-now-{computer}")))
@@ -1040,7 +1047,8 @@ fn trouble_details(
                 .gap_1()
                 .child(div().text_sm().text_color(theme.foreground).child(SharedString::from(title)))
                 .children(
-                    body.map(|body| div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(body))),
+                    body.into_iter()
+                        .map(|body| div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(body))),
                 ),
         )
         .children(command.map(|command| {

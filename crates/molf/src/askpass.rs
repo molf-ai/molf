@@ -54,7 +54,10 @@ pub fn run(question: String) -> i32 {
         }
         Ok(None) => 1,
         Err(error) => {
-            eprintln!("molf: no window to ask: {error}");
+            // Logged only when a developer asked for it (`MOLF_LOG`): this
+            // stderr is `ssh`'s, and its last line is shown to the person
+            // as what `ssh` said.
+            tracing::warn!("no window to ask: {error}");
             1
         }
     }

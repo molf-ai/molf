@@ -284,6 +284,16 @@ computer-retry = Try again
 computer-version-mismatch = Version mismatch
 computer-sign-in-failed = Couldn't sign in
 computer-installing = Installing molf…
+# Why a computer could not be reached, in molf's own words; what ssh
+# itself said is shown as it came, never through these.
+link-failed-no-ssh = ssh could not be run: { $detail }
+link-failed-no-answer = The computer did not answer within a minute.
+link-failed-closed = The connection closed before molf there answered.
+link-failed-server = molf is there but could not start.
+link-failed-unexpected = molf there answered in a way this version does not understand.
+link-failed-old-stayed = The other build of molf did not stop: { $detail }
+link-failed-daemon = molf there did not answer as expected: { $detail }
+link-failed-copy = molf could not be copied there: { $detail }
 runs-on = Runs on
 runs-on-elsewhere = Which computer recognises this app's dictation is chosen in Microphone.
 runs-on-automatic-choice = Automatic

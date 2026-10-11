@@ -77,7 +77,7 @@ pub enum LinkState {
     Connected,
     /// Lost; the next attempt is on its way.
     Reconnecting,
-    Failed(String),
+    Failed(link::Failure),
     /// After a reconnect another window process holds the daemon's seat
     /// (A4): this one no longer hears of changes.
     SeatTaken,
@@ -95,7 +95,7 @@ pub enum LinkState {
     /// trusted, a question answered no — with what `ssh` said last. Not
     /// tried again by itself: the next try would ask, or fail, the same
     /// way (D213).
-    SignInFailed(String),
+    SignInFailed(link::Failure),
     /// This build's server is being put over there (D212): how much of it,
     /// and what the computer said before, should the copy fail.
     Installing {
@@ -239,8 +239,9 @@ struct Line {
     /// Since when the computer has been out of reach, for "Offline since
     /// 14:02" on its page in the settings (D219).
     away_since: Option<std::time::SystemTime>,
-    /// What `ssh` said last when it could not reach the computer (D222).
-    last_said: Option<String>,
+    /// Why the computer could not be reached last time: `ssh`'s words or
+    /// molf's own reason (D222).
+    last_said: Option<link::Failure>,
     /// Failed tries in a row since it was last reached or asked for.
     tries: u32,
     /// Being tried from "Add a computer": not in `computers` until it
@@ -615,9 +616,9 @@ impl Shell {
 
     /// What `ssh` said when it last could not reach `computer`, and how many
     /// tries in a row have failed (D222).
-    pub fn unreachable(&self, computer: Computer) -> (Option<&str>, u32) {
+    pub fn unreachable(&self, computer: Computer) -> (Option<&link::Failure>, u32) {
         let line = self.line(computer);
-        (line.last_said.as_deref(), line.tries)
+        (line.last_said.as_ref(), line.tries)
     }
 
     /// Since when `computer` has been out of reach, while it is.
@@ -2573,7 +2574,9 @@ const TEST_NOTE: Key = Key::new(Computer::MAX, u64::MAX);
 /// clipboard, which the program did not ask to change.
 /// What `ssh` says when it was not let in, as opposed to not getting
 /// through: trying again by itself would only fail, or ask, again (D213).
-fn sign_in_refused(said: &str) -> bool {
+/// Only `ssh`'s own words can say it did not let molf in.
+fn sign_in_refused(failure: &link::Failure) -> bool {
+    let Some(said) = failure.said() else { return false };
     ["Permission denied", "Host key verification failed", "Too many authentication failures"]
         .iter()
         .any(|words| said.contains(words))

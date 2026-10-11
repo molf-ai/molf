@@ -22,6 +22,8 @@ use molf_proto::{
     Transport, Update, WirePath,
 };
 
+use crate::t;
+
 /// How long after a lost connection the next attempt is made (PR16). A
 /// daemon that crashed is started again; one that was told to stop is not.
 pub const RECONNECT_AFTER: Duration = Duration::from_secs(1);
@@ -31,8 +33,8 @@ pub enum LinkEvent {
     /// screens; a stand-in daemon in the tests has none. The facts are what
     /// the daemon's hello said of its machine.
     Connected(Option<Arc<Client>>, Box<Facts>),
-    /// Could not connect or start a daemon; the reason is a diagnostic.
-    Failed(String),
+    /// Could not connect or start a daemon.
+    Failed(Failure),
     Update(Update),
     /// The answer to a call made with [`Link::request`], in its place among
     /// the updates.
@@ -52,7 +54,67 @@ pub enum LinkEvent {
         size: u64,
     },
     /// It is there, or why not.
-    Installed(Result<(), String>),
+    Installed(Result<(), Failure>),
+}
+
+/// Why a line could not be made. `Said` is `ssh`'s own last line — data,
+/// shown as it came, the way a terminal would have shown it; everything
+/// else is molf's own reason, worded by the window through the catalogue,
+/// with the system's words only as a detail (D222).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// What `ssh` said last on its way out.
+    Said(String),
+    /// `ssh` itself could not be run.
+    NoSsh(String),
+    /// Nothing came back within the wait, and `ssh` said nothing.
+    NoAnswer,
+    /// The line closed before molf there said a word, and `ssh` said
+    /// nothing.
+    Closed,
+    /// molf there could not start its daemon (`{"status":"failed"}`).
+    ServerFailed,
+    /// molf there answered with something this build does not know.
+    Unexpected,
+    /// This machine's daemon of another build did not stop for this one.
+    OldStayed(String),
+    /// The daemon's line broke during the handshake, or this machine's
+    /// daemon could not be reached or started.
+    Daemon(String),
+    /// This machine's file could not be read or the copy not written.
+    Copy(String),
+}
+
+impl Failure {
+    /// `ssh`'s own words, when that is what this is.
+    pub fn said(&self) -> Option<&str> {
+        match self {
+            Failure::Said(said) => Some(said),
+            _ => None,
+        }
+    }
+
+    /// molf's reason as a sentence; `ssh`'s words as they came.
+    pub fn describe(&self) -> String {
+        match self {
+            Failure::Said(said) => said.clone(),
+            Failure::NoSsh(detail) => t!("link-failed-no-ssh", detail = detail.as_str()),
+            Failure::NoAnswer => t!("link-failed-no-answer"),
+            Failure::Closed => t!("link-failed-closed"),
+            Failure::ServerFailed => t!("link-failed-server"),
+            Failure::Unexpected => t!("link-failed-unexpected"),
+            Failure::OldStayed(detail) => t!("link-failed-old-stayed", detail = detail.as_str()),
+            Failure::Daemon(detail) => t!("link-failed-daemon", detail = detail.as_str()),
+            Failure::Copy(detail) => t!("link-failed-copy", detail = detail.as_str()),
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    /// For the log: the variant and its detail, in English for a developer.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
 }
 
 /// Why another computer's line was refused before the protocol: codes, as
@@ -141,7 +203,7 @@ pub trait Backend: 'static {
     /// progress and the outcome arrive through `events`.
     fn install(&self, path: String, events: UnboundedSender<LinkEvent>) {
         let _ = path;
-        let _ = events.unbounded_send(LinkEvent::Installed(Err("nothing to install over".into())));
+        let _ = events.unbounded_send(LinkEvent::Installed(Err(Failure::Unexpected)));
     }
 }
 
@@ -232,8 +294,7 @@ impl Backend for Daemon {
                         return;
                     }
                     if let Err(error) = molf_platform::running::stop(&dirs) {
-                        let _ =
-                            sender.unbounded_send(LinkEvent::Failed(format!("the other build did not stop: {error}")));
+                        let _ = sender.unbounded_send(LinkEvent::Failed(Failure::OldStayed(error.to_string())));
                         return;
                     }
                 }
@@ -309,7 +370,7 @@ fn start_client<S: Transport>(
             *slot.lock().unwrap() = Some(client.clone());
             LinkEvent::Connected(Some(client), Box::new(facts))
         }
-        Err(error) => LinkEvent::Failed(error.to_string()),
+        Err(error) => LinkEvent::Failed(Failure::Daemon(error.to_string())),
     });
     drop(held);
 }
@@ -395,10 +456,10 @@ impl Remote {
     /// Copies this executable's `molf-server` to `path` over there: into a
     /// file beside it, made executable, then moved in place, so a copy cut
     /// short never passes for the server (D212).
-    fn put_server(&self, path: &str, events: &UnboundedSender<LinkEvent>) -> Result<(), String> {
+    fn put_server(&self, path: &str, events: &UnboundedSender<LinkEvent>) -> Result<(), Failure> {
         use std::io::{Read as _, Write as _};
-        let local = server_binary().map_err(|e| e.to_string())?;
-        let mut file = std::fs::File::open(&local).map_err(|e| format!("{}: {e}", local.display()))?;
+        let local = server_binary().map_err(|e| Failure::Copy(e.to_string()))?;
+        let mut file = std::fs::File::open(&local).map_err(|e| Failure::Copy(format!("{}: {e}", local.display())))?;
         let size = file.metadata().map(|m| m.len()).unwrap_or(0);
         let quoted = format!("'{}'", path.replace('\'', r"'\''"));
         let script = format!(
@@ -411,13 +472,13 @@ impl Remote {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped());
-        let mut child = ssh.spawn().map_err(|e| format!("ssh: {e}"))?;
+        let mut child = ssh.spawn().map_err(|e| Failure::NoSsh(e.to_string()))?;
         drop(ssh);
-        let mut stdin = child.stdin.take().ok_or("ssh: no stdin")?;
+        let mut stdin = child.stdin.take().ok_or(Failure::Closed)?;
         let mut buffer = vec![0u8; 256 * 1024];
         let mut sent = 0u64;
         loop {
-            let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
+            let read = file.read(&mut buffer).map_err(|e| Failure::Copy(e.to_string()))?;
             if read == 0 {
                 break;
             }
@@ -428,17 +489,17 @@ impl Remote {
             let _ = events.unbounded_send(LinkEvent::Installing { sent, size });
         }
         drop(stdin);
-        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        let output = child.wait_with_output().map_err(|e| Failure::Copy(e.to_string()))?;
         if output.status.success() && sent == size {
             Ok(())
         } else {
             let said = String::from_utf8_lossy(&output.stderr);
-            Err(said.lines().last().unwrap_or("the copy did not finish").to_string())
+            Err(said.lines().last().map_or(Failure::Closed, |line| Failure::Said(line.to_string())))
         }
     }
 
     fn attempt(&self) -> Result<UnixStream, Outcome> {
-        let failed = |error: std::io::Error| Outcome::Failed(error.to_string());
+        let failed = |error: std::io::Error| Outcome::Failed(Failure::Daemon(error.to_string()));
         let (ours, theirs) = UnixStream::pair().map_err(failed)?;
         let replace = self.replace.swap(false, std::sync::atomic::Ordering::AcqRel);
         let mut ssh = self.ssh();
@@ -447,7 +508,7 @@ impl Remote {
         ssh.stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(into)))
             .stdout(std::process::Stdio::from(std::os::fd::OwnedFd::from(theirs)))
             .stderr(std::process::Stdio::piped());
-        let mut child = ssh.spawn().map_err(|e| Outcome::Failed(format!("ssh: {e}")))?;
+        let mut child = ssh.spawn().map_err(|e| Outcome::Failed(Failure::NoSsh(e.to_string())))?;
         // The command holds its copies of the other end: kept, they hide
         // `ssh` going away, and a refused sign-in waits out the status
         // line's minute instead of being heard at once.
@@ -455,7 +516,7 @@ impl Remote {
         // What ssh and the proxy say goes to the log as it comes; the last
         // of it is the reason when nothing else is.
         let said = Arc::new(Mutex::new(String::new()));
-        if let Some(stderr) = child.stderr.take() {
+        let reader = child.stderr.take().map(|stderr| {
             let (said, name) = (said.clone(), self.name.clone());
             std::thread::spawn(move || {
                 use std::io::BufRead as _;
@@ -463,16 +524,28 @@ impl Remote {
                     tracing::info!(computer = %name, "ssh: {line}");
                     *said.lock().unwrap() = line;
                 }
-            });
-        }
+            })
+        });
         if let Some(mut old) = self.ssh.lock().unwrap().replace(child) {
             let _ = old.kill();
             let _ = old.wait();
         }
         let mut stream = ours;
         let status = status_line(&mut stream, STATUS_WAIT, &self.asking).map_err(|error| {
+            let timed_out = matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
+            // A line that closed is `ssh` gone: its last words are on their
+            // way through the pipe, and read to the end before they are
+            // taken. Out of time, `ssh` may still be running.
+            if !timed_out && let Some(reader) = reader {
+                let _ = reader.join();
+            }
             let said = said.lock().unwrap().clone();
-            Outcome::Failed(if said.is_empty() { error.to_string() } else { said })
+            tracing::debug!(computer = %self.name, "no status line: {error}");
+            Outcome::Failed(match () {
+                _ if !said.is_empty() => Failure::Said(said),
+                _ if timed_out => Failure::NoAnswer,
+                _ => Failure::Closed,
+            })
         })?;
         match status.get("status").and_then(|s| s.as_str()) {
             Some("ready") => Ok(stream),
@@ -486,7 +559,11 @@ impl Remote {
                 platform: text(&status, "platform"),
                 path: text(&status, "path"),
             })),
-            _ => Err(Outcome::Failed(format!("the proxy said {status}"))),
+            Some("failed") => Err(Outcome::Failed(Failure::ServerFailed)),
+            _ => {
+                tracing::warn!(computer = %self.name, "the proxy said {status}");
+                Err(Outcome::Failed(Failure::Unexpected))
+            }
         }
     }
 }
@@ -509,7 +586,7 @@ fn remote_command(build: &str, replace: bool) -> String {
 
 enum Outcome {
     Refused(Refusal),
-    Failed(String),
+    Failed(Failure),
 }
 
 fn text(status: &serde_json::Value, field: &str) -> String {

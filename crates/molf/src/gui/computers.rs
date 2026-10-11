@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 
 use super::{
-    link::Refusal,
+    link::{Failure, Refusal},
     picker,
     scale::{rems_from_px, scaled_px},
     shell::{self, LinkState},
@@ -33,10 +33,11 @@ enum Phase {
     Idle,
     /// The host is being tried, as this line.
     Trying(Computer),
-    /// It did not answer: what `ssh` said, for which host.
+    /// It did not answer: why — `ssh`'s words or molf's own — for which
+    /// host.
     Failed {
         host: String,
-        said: String,
+        failure: Failure,
     },
     /// The window already has this host.
     Known(String),
@@ -156,7 +157,7 @@ impl AddComputer {
         // session list's foot then says how to settle.
         let reached = matches!(state, LinkState::Connected | LinkState::Refused(_));
         let failed = match &state {
-            LinkState::Failed(said) | LinkState::SignInFailed(said) => Some(said.clone()),
+            LinkState::Failed(failure) | LinkState::SignInFailed(failure) => Some(failure.clone()),
             _ => None,
         };
         if reached {
@@ -166,8 +167,8 @@ impl AddComputer {
             self.phase = Phase::Idle;
             shell.update(cx, |shell, cx| shell.adopt_trial(computer, name, change, cx));
             window.close_dialog(cx);
-        } else if let Some(said) = failed {
-            self.phase = Phase::Failed { host, said };
+        } else if let Some(failure) = failed {
+            self.phase = Phase::Failed { host, failure };
             shell.update(cx, |shell, cx| shell.drop_trial(computer, cx));
         }
         cx.notify();
@@ -243,20 +244,24 @@ impl Render for AddComputer {
         });
 
         let outcome = match &self.phase {
-            Phase::Failed { host, said } => Some(
+            Phase::Failed { host, failure } => Some(
                 v_flex()
                     .debug_selector(|| "add-computer-failed".into())
                     .gap_2()
                     .child(div().text_sm().text_color(danger).child(t!("add-computer-failed", host = host.as_str())))
-                    .child(
-                        div()
+                    // `ssh`'s words as a terminal shows them; molf's own
+                    // reason as a sentence.
+                    .child(match failure.said() {
+                        Some(said) => div()
+                            .debug_selector(|| "add-computer-said".into())
                             .p_2()
                             .rounded(rems_from_px(6.))
                             .bg(secondary)
                             .font_family(mono.clone())
                             .text_xs()
-                            .child(SharedString::from(said.clone())),
-                    )
+                            .child(SharedString::from(said.to_string())),
+                        None => div().text_sm().child(SharedString::from(failure.describe())),
+                    })
                     .child(hint(t!("add-computer-nothing-added")))
                     .into_any_element(),
             ),

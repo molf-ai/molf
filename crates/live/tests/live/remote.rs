@@ -87,25 +87,48 @@ fn remote() {
     let _ = std::fs::remove_dir_all(&far_root);
 }
 
-/// A key behind a passphrase (D201): `ssh` asks through the window's
-/// `SSH_ASKPASS` — `molf` itself, in a small window of its own — and with
-/// the passphrase typed there the computer is reached.
+/// A key behind a passphrase (D201, D213): `ssh` asks through the window's
+/// `SSH_ASKPASS` — `molf` itself, handing the question to the window — and
+/// the window asks it in a sheet: "Passphrase for …", typed there, the
+/// computer is reached. Cancel instead is "Couldn't sign in" at the foot of
+/// the list, and no question comes back by itself.
 #[test]
 fn a_passphrase_is_asked_in_a_window() {
     let far_root = std::path::PathBuf::from(format!("/tmp/molf-far-p-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&far_root);
     std::fs::create_dir_all(&far_root).unwrap();
     let sshd = Sshd::start_with(&far_root, &server_binary(), "open-sesame");
-    let app = App::launch_with(Options {
-        settings: Some(format!(r#"{{ "computers": ["{HOST}"] }}"#)),
-        path_prepend: Some(sshd.bin.clone()),
-        ..Options::default()
-    });
-    // The question's window: molf's own, titled for it.
-    let window =
-        wait_until("the question's window", STARTUP, || app.x.windows_named("molf: ssh asks").first().copied());
-    app.x.focus(window);
-    app.x.command(window, "open-sesame");
+    let app = App::launch_with(Options { path_prepend: Some(sshd.bin.clone()), ..Options::default() });
+    // Added once the window is up, as a person would: the question then
+    // comes into a window that is already being used.
+    std::fs::write(app.dirs.settings_file(), format!(r#"{{ "computers": ["{HOST}"] }}"#)).unwrap();
+    let connect = live::named(live::role::BUTTON, "Connect");
+    let cancel = live::named(live::role::BUTTON, "Cancel");
+
+    // Said no: the line at the foot, and the question stays away.
+    app.wait_for(&cancel, STARTUP);
+    if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
+        let _ = app.x.screenshot(&std::path::Path::new(&dir).join("remote-ask.png"));
+    }
+    let (x, y) = live::centre(app.locate(1, &cancel));
+    app.x.move_to(x, y);
+    app.x.click(1, 1);
+    let line = live::named(live::role::BUTTON, &format!("{HOST}: Couldn't sign in"));
+    app.wait_for(&line, SOON);
+    live::holds("no question by itself", std::time::Duration::from_secs(7), || app.all(&connect).is_empty());
+
+    // Try again from the line's popover: asked again, answered, in.
+    let (x, y) = live::centre(app.locate(1, &line));
+    app.x.move_to(x, y);
+    app.x.click(1, 1);
+    let again = live::named(live::role::BUTTON, "Try again");
+    app.wait_for(&again, SOON);
+    let (x, y) = live::centre(app.locate(1, &again));
+    app.x.move_to(x, y);
+    app.x.click(1, 1);
+    app.wait_for(&connect, STARTUP);
+    app.x.type_text(app.main_window(), "open-sesame");
+    app.key("Return");
     wait_until("a daemon over ssh", STARTUP, || sshd.dirs.socket().exists().then_some(()));
     drop(app);
     drop(sshd);

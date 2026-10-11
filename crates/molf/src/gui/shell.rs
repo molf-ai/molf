@@ -92,6 +92,11 @@ pub enum LinkState {
     /// there, or a daemon of another build (D202, D204). Waits for the
     /// person.
     Refused(link::Refusal),
+    /// `ssh` was not let in — a refused key or password, a host key not
+    /// trusted, a question answered no — with what `ssh` said last. Not
+    /// tried again by itself: the next try would ask, or fail, the same
+    /// way (D213).
+    SignInFailed(String),
 }
 
 /// What the shell tells the windows beyond "something changed".
@@ -332,6 +337,14 @@ pub struct Shell {
     /// The settings window, while it is open (C13): one at a time.
     settings_window: Option<(AnyWindowHandle, Entity<SettingsView>)>,
     quitting: bool,
+    /// `ssh`'s questions waiting for the person, the first one shown
+    /// (D213).
+    asks: std::collections::VecDeque<super::ask::Pending>,
+    /// Computers whose question the person answered no: the failure that
+    /// follows is theirs, not the network's.
+    said_no: HashSet<String>,
+    /// Held for its socket: it goes with the process.
+    _askpass: Option<super::ask::Listening>,
 }
 
 /// Something said in a window: a problem stays until dismissed, news goes
@@ -440,8 +453,12 @@ impl Shell {
                 desktop: None,
                 settings_window: None,
                 quitting: false,
+                asks: std::collections::VecDeque::new(),
+                said_no: HashSet::new(),
+                _askpass: None,
             }
         });
+        shell.update(cx, |shell, cx| shell._askpass = super::ask::listen(&shell.dirs.clone(), cx));
         cx.set_global(GlobalShell(shell.clone()));
         // Global, not on a window's root: the zoom is the same in every
         // window, the settings window included, which has no workspace
@@ -768,6 +785,29 @@ impl Shell {
             return self.computers().into_iter().find(|c| self.computer_name(*c) == name).filter(ready);
         }
         near.filter(ready).or_else(|| self.computers().into_iter().find(ready))
+    }
+
+    /// `ssh` asks (D213): shown in the window in front, after any question
+    /// before it.
+    pub(super) fn on_ask(&mut self, pending: super::ask::Pending, cx: &mut Context<Self>) {
+        self.asks.push_back(pending);
+        cx.notify();
+    }
+
+    /// The question the window shows now.
+    pub fn ask(&self) -> Option<&super::ask::Pending> {
+        self.asks.front()
+    }
+
+    /// The person answered question `id`; `None` is no.
+    pub fn answer_ask(&mut self, id: u64, answer: Option<String>, cx: &mut Context<Self>) {
+        let Some(at) = self.asks.iter().position(|p| p.id == id) else { return };
+        let Some(pending) = self.asks.remove(at) else { return };
+        if answer.is_none() {
+            self.said_no.insert(pending.computer.clone());
+        }
+        pending.answer(answer);
+        cx.notify();
     }
 
     pub fn computers(&self) -> Vec<Computer> {
@@ -1810,9 +1850,12 @@ impl Shell {
                 LinkEvent::Failed(reason) => {
                     // The reason is a diagnostic; the sentence is ours.
                     tracing::warn!(computer, "daemon: {reason}");
+                    let name = self.computer_name(computer);
                     if computer == HERE {
                         self.line_mut(computer).state = LinkState::Failed(reason);
                         self.show_first_window(cx);
+                    } else if self.said_no.remove(&name) || sign_in_refused(&reason) {
+                        self.line_mut(computer).state = LinkState::SignInFailed(reason);
                     } else {
                         // Unreachable is a state that passes: the machine
                         // wakes, the network comes back (plan/remote.md).
@@ -2270,6 +2313,14 @@ const TEST_NOTE: Key = Key::new(Computer::MAX, u64::MAX);
 /// What a program copied (OSC 52). The primary selection exists only on
 /// Linux; elsewhere a write to it is dropped rather than moved to the
 /// clipboard, which the program did not ask to change.
+/// What `ssh` says when it was not let in, as opposed to not getting
+/// through: trying again by itself would only fail, or ask, again (D213).
+fn sign_in_refused(said: &str) -> bool {
+    ["Permission denied", "Host key verification failed", "Too many authentication failures"]
+        .iter()
+        .any(|words| said.contains(words))
+}
+
 fn write_clipboard(primary: bool, text: String, cx: &mut App) {
     let item = ClipboardItem::new_string(text);
     if !primary {

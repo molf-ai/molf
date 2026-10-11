@@ -1,6 +1,7 @@
 //! The window role (A3): windows, layout, terminal copies, focus, themes — and
 //! no pty, no engine.
 
+mod ask;
 mod connection;
 mod control;
 mod folders;

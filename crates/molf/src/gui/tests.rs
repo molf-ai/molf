@@ -2018,3 +2018,25 @@ fn dictation_goes_to_the_computer_that_can_hear_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(host(cx, Some(0)), Some(1));
 }
+
+/// D213: `ssh`'s question is a sheet in the window in front; the answer
+/// goes back to `askpass`, and a no is remembered for the failure after it.
+#[gpui_kit::test]
+fn an_ssh_question_is_a_sheet_in_the_window(cx: &mut TestAppContext) {
+    use std::io::BufRead as _;
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+    let window = cx.windows()[0];
+    let (pending, askpass) = super::ask::Pending::for_tests(1, "devbox", "Enter passphrase for key '/k/id_ed25519': ");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_ask(pending, cx)));
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    assert!(vcx.debug_bounds("ask-sheet").is_some(), "the sheet is up");
+    vcx.simulate_input("open-sesame");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let mut line = String::new();
+    std::io::BufReader::new(&askpass).read_line(&mut line).unwrap();
+    assert!(line.contains("open-sesame"), "{line}");
+    assert!(vcx.debug_bounds("ask-sheet").is_none(), "answered: gone");
+}
+

@@ -297,6 +297,8 @@ pub struct Remote {
     ssh: Arc<Mutex<Option<std::process::Child>>>,
     /// The next attempt replaces a daemon of another build (D204).
     replace: Arc<AtomicBool>,
+    /// Where this window takes `ssh`'s questions (D213).
+    askpass: PathBuf,
 }
 
 /// How long the first line may take: an `ssh` handshake, a jump host, a
@@ -312,6 +314,7 @@ impl Remote {
             client: Arc::default(),
             ssh: Arc::default(),
             replace: Arc::default(),
+            askpass: crate::askpass::socket(&dirs.runtime),
         }
     }
 
@@ -323,6 +326,7 @@ impl Remote {
             client: self.client.clone(),
             ssh: self.ssh.clone(),
             replace: self.replace.clone(),
+            askpass: self.askpass.clone(),
         }
     }
 
@@ -345,14 +349,23 @@ impl Remote {
         // A password, a passphrase, a new host's key: asked by this
         // executable in a window of its own, as `SSH_ASKPASS` — there is no
         // terminal to ask in (D201).
+        // The question goes to this window's socket and is asked in the
+        // window (D213).
         if let Ok(me) = std::env::current_exe() {
-            ssh.env("SSH_ASKPASS", me).env("SSH_ASKPASS_REQUIRE", "force").env(crate::askpass::VARIABLE, "1");
+            ssh.env("SSH_ASKPASS", me)
+                .env("SSH_ASKPASS_REQUIRE", "force")
+                .env(crate::askpass::VARIABLE, &self.askpass)
+                .env(crate::askpass::COMPUTER, &self.name);
         }
         let into = theirs.try_clone().map_err(failed)?;
         ssh.stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(into)))
             .stdout(std::process::Stdio::from(std::os::fd::OwnedFd::from(theirs)))
             .stderr(std::process::Stdio::piped());
         let mut child = ssh.spawn().map_err(|e| Outcome::Failed(format!("ssh: {e}")))?;
+        // The command holds its copies of the other end: kept, they hide
+        // `ssh` going away, and a refused sign-in waits out the status
+        // line's minute instead of being heard at once.
+        drop(ssh);
         // What ssh and the proxy say goes to the log as it comes; the last
         // of it is the reason when nothing else is.
         let said = Arc::new(Mutex::new(String::new()));

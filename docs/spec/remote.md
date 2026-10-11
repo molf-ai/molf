@@ -39,9 +39,14 @@ cmd` видят разные `XDG_RUNTIME_DIR`, а демон на машине 
 `ServerAliveInterval=15`: ключи, агент, ProxyJump и `known_hosts` — как в
 терминале; своего SSH и TLS нет. Пароль, passphrase ключа и «да» новому
 ключу хоста `ssh` спрашивает через `SSH_ASKPASS` — это сам `molf`
-(`SSH_ASKPASS_REQUIRE=force`, `MOLF_ASKPASS=1`): маленькое окно с вопросом
-`ssh` как есть, пароль и passphrase скрыты при вводе, ответ — в stdout,
-Cancel — отказ. На той стороне —
+(`SSH_ASKPASS_REQUIRE=force`, `MOLF_ASKPASS` — сокет окна в
+runtime-каталоге, `MOLF_ASKPASS_COMPUTER` — имя компьютера): вопрос уходит
+окну, и оно спрашивает листом под верхней полосой окна впереди (D213) —
+«Passphrase for id_ed25519», «Password for user@host», «First time
+connecting to server» с отпечатком и Trust, остальное как сказал `ssh`;
+пароль и passphrase скрыты при вводе. Cancel или неверный ответ —
+строка «Couldn't sign in» внизу списка с тем, что сказал `ssh`, и Try
+again; сам компьютер в этом случае не повторяется. На той стороне —
 `sh -c`, ищущий `~/.molf/server/<сборка>/molf-server` с той же `version`;
 нашёл — отдаёт управление `proxy`, нет — печатает строку `missing` с
 `uname -sm` и путём. Поток — один конец пары сокетов, другой — stdin и
@@ -163,6 +168,8 @@ musl против glibc (`throughput.rs`); раскладка — перенум
 остановка удалённого демона, факты из `Hello`, один список и перенос
 строки чужого компьютера между своими с записью в `windows.json`,
 закрепление броском на «Pinned», строка внизу и Start из её поповера,
+лист с вопросом `ssh` и ответ, ушедший `askpass`; разбор вопросов `ssh` и
+путь вопроса через сокет — модульные;
 выбор хоста голоса; таблица — порядок поверх двух компьютеров;
 `molf_proto::Order`; Roborazzi — `home-all`,
 `home-computers-voice`, обновлённый `home-computers`.
@@ -172,8 +179,10 @@ musl против glibc (`throughput.rs`); раскладка — перенум
 доходит, `windows.json` называет компьютер, остановка дальнего демона
 ничего здесь не закрывает и даёт строку «Stopped» внизу списка (снимки
 `remote-list.png`, `remote-stopped.png` при `MOLF_LIVE_SHOTS`);
-`a_passphrase_is_asked_in_a_window` — ключ с passphrase, вопрос в окне
-`molf`, ответ введён — компьютер достигнут; `other_build` — локальный
+`a_passphrase_is_asked_in_a_window` — компьютер добавлен в работающее
+окно, ключ с passphrase: лист в окне, Cancel — «Couldn't sign in» и семь
+секунд без нового вопроса, Try again — лист снова, ответ введён —
+компьютер достигнут (снимок `remote-ask.png`); `other_build` — локальный
 демон другой сборки, строка «Other build» внизу списка, Restart в
 поповере, окно работает; `agent`, `tray`, `voice` — с окружением
 теста через собственную login-оболочку (D208). Пакет: `nix build .#molf`

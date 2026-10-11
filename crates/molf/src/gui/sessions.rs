@@ -435,7 +435,7 @@ impl SessionList {
         let theme: &Theme = cx.theme();
         let name = shell.computer_name(computer);
         let word: SharedString = trouble.word().into();
-        let warn = matches!(trouble, Trouble::OtherBuild { .. } | Trouble::NeedsServer { .. });
+        let warn = matches!(trouble, Trouble::OtherBuild | Trouble::NeedsServer { .. } | Trouble::SignIn { .. });
         let selector = format!("computer-line-{computer}");
         let spoken = t!("computer-line", host = name.as_str(), state = word.as_ref());
         let line = Button::new(SharedString::from(selector.clone()))
@@ -838,6 +838,8 @@ enum Trouble {
     /// No `molf-server` of this build there (D202); what `uname -sm` says.
     NeedsServer { platform: String, path: String },
     OtherBuild,
+    /// `ssh` was not let in (D213); what it said.
+    SignIn { said: String },
 }
 
 impl Trouble {
@@ -852,6 +854,7 @@ impl Trouble {
                 Trouble::NeedsServer { platform: platform.clone(), path: path.clone() }
             }
             LinkState::Refused(Refusal::OtherBuild { .. }) => Trouble::OtherBuild,
+            LinkState::SignInFailed(said) => Trouble::SignIn { said: said.clone() },
             _ => return None,
         })
     }
@@ -863,6 +866,7 @@ impl Trouble {
             Trouble::Stopped => t!("computer-stopped"),
             Trouble::NeedsServer { platform, .. } => t!("computer-needs-molf", os = os_of(platform)),
             Trouble::OtherBuild => t!("computer-other-build"),
+            Trouble::SignIn { .. } => t!("computer-sign-in-failed"),
         }
     }
 }
@@ -933,6 +937,14 @@ fn trouble_details(
                 vec![retry("computer-retry", t!("computer-retry"), false)],
             )
         }
+        // What ssh said is data, not a sentence of ours: shown as it is,
+        // the way a terminal would have shown it.
+        Trouble::SignIn { said } => (
+            t!("computer-sign-in-title", host = host.as_str()),
+            None,
+            Some(said.clone()),
+            vec![retry("computer-retry", t!("computer-retry"), false)],
+        ),
         Trouble::OtherBuild => (
             t!("computer-restart-title", host = host.as_str()),
             Some(t!("computer-restart-body")),
@@ -962,7 +974,7 @@ fn trouble_details(
             ],
         ),
     };
-    let copy = command.clone().map(|command| {
+    let copy = command.clone().filter(|_| matches!(trouble, Trouble::NeedsServer { .. })).map(|command| {
         Button::new(SharedString::from(format!("computer-copy-{computer}")))
             .label(t!("computer-copy"))
             .small()

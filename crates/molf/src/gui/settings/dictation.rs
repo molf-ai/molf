@@ -132,9 +132,10 @@ impl SettingsView {
     }
 
     /// Which computer recognises (D214): a setting of this window's,
-    /// `voice.host` in `settings.json`, first on the page of the thing it
-    /// is about — and under it, in words, what that means now.
-    fn runs_on(&self, colors: Colors, cx: &Context<Self>) -> AnyElement {
+    /// `voice.host` in `settings.json` — so it lives with the app's own
+    /// voice settings, on Microphone, and not among a daemon's pages — and
+    /// under it, in words, what that means now.
+    pub(super) fn runs_on(&self, colors: Colors, cx: &Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
         let named = shell.settings().voice.host.clone();
@@ -169,11 +170,27 @@ impl SettingsView {
             menu
         });
         let picker = div().debug_selector(|| "runs-on".into()).child(picker);
-        card(colors, [row(colors, t!("runs-on"), Some(now.into()), picker)]).into_any_element()
+        row(colors, t!("runs-on"), Some(now.into()), picker)
     }
 
     pub(super) fn dictation_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let runs_on = self.runs_on(colors, cx);
+        // The choice of computer is the app's: here only a line that says
+        // where it is made.
+        let runs_on = h_flex()
+            .gap_1()
+            .text_xs()
+            .text_color(colors.description)
+            .child(t!("runs-on-elsewhere"))
+            .child(
+                div()
+                    .id("go-runs-on")
+                    .debug_selector(|| "go-runs-on".into())
+                    .cursor_pointer()
+                    .text_color(colors.accent)
+                    .on_click(cx.listener(|view, _, _, cx| view.go(Section::Microphone, cx)))
+                    .child(t!("settings-change")),
+            )
+            .into_any_element();
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings() else {
             return v_flex()

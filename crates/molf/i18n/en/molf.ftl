@@ -271,6 +271,7 @@ computer-other-build = Other build
 computer-sign-in-failed = Couldn't sign in
 computer-installing = Installing molf…
 runs-on = Runs on
+runs-on-elsewhere = Which computer recognises this app's dictation is chosen in Microphone.
 runs-on-automatic-choice = Automatic
 runs-on-choice-away = { $host } (cannot hear now)
 runs-on-automatic = The computer of the session you dictate into, or the first one that can hear.

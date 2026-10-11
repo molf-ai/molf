@@ -145,6 +145,14 @@ pub struct AgentRow {
     pub seen: bool,
 }
 
+/// A row of the one list of every computer's sessions (D211): whose it is,
+/// and the row.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HostSession {
+    pub host: String,
+    pub row: SessionRow,
+}
+
 /// One row of the Sessions screen.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SessionRow {

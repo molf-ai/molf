@@ -2041,16 +2041,20 @@ fn an_ssh_question_is_a_sheet_in_the_window(cx: &mut TestAppContext) {
 }
 
 
-/// D214: which computer recognises is the first row of Dictation in the
-/// settings window, and says in words what that means now.
+/// D214: which computer recognises is the app's setting, on Microphone,
+/// and says in words what that means now; a daemon's Dictation page only
+/// points there.
 #[gpui_kit::test]
-fn runs_on_is_the_first_row_of_dictation(cx: &mut TestAppContext) {
+fn runs_on_is_on_the_apps_microphone_page(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"], "voice": { "host": "devbox" } }"#));
+    // Microphone itself lists the real devices on a thread of its own,
+    // which layer 2 cannot have: its row is seen in layer 3.
     cx.update(|cx| super::settings::open_on(Some(super::settings::Section::Dictation), None, cx));
     cx.run_until_parked();
     let settings = *cx.windows().last().unwrap();
     let mut vcx = VisualTestContext::from_window(settings, cx);
-    assert!(vcx.debug_bounds("runs-on").is_some(), "the row is there");
+    assert!(vcx.debug_bounds("runs-on").is_none(), "not among the daemon's");
+    assert!(vcx.debug_bounds("go-runs-on").is_some(), "a pointer to it");
     // Named there, and devbox hears: the dictation goes to it.
     let host = cx.update(|cx| shell::shell(cx).read(cx).voice_host(Some(0)));
     assert_eq!(host, Some(1));

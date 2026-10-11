@@ -217,7 +217,8 @@ impl SettingsView {
                 .map(|keys| super::keyboard::caps(&keys));
         let used_for = card(
             colors,
-            [row(
+            [
+                row(
                 colors,
                 t!("settings-dictation"),
                 Some(if voice_on { t!("settings-dictation-on") } else { t!("settings-dictation-off") }.into()),
@@ -234,7 +235,9 @@ impl SettingsView {
                             .h(rems_from_px(32.))
                             .on_click(cx.listener(|view, _, _, cx| view.go(Section::Dictation, cx))),
                     ),
-            )],
+            ),
+                self.runs_on(colors, cx),
+            ],
         );
 
         v_flex()

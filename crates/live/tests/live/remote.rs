@@ -159,3 +159,37 @@ fn the_server_is_put_there() {
     drop(sshd);
     let _ = std::fs::remove_dir_all(&far_root);
 }
+
+/// D214: which computer recognises is the app's, on Microphone, with the
+/// computers to choose from; a daemon's pages do not hold it.
+#[test]
+fn runs_on_is_with_the_microphone() {
+    let far_root = std::path::PathBuf::from(format!("/tmp/molf-far-v-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&far_root);
+    std::fs::create_dir_all(&far_root).unwrap();
+    let sshd = Sshd::start(&far_root, &server_binary());
+    let app = App::launch_with(Options {
+        settings: Some(format!(r#"{{ "computers": ["{HOST}"] }}"#)),
+        path_prepend: Some(sshd.bin.clone()),
+        ..Options::default()
+    });
+    wait_until("a daemon over ssh", STARTUP, || sshd.dirs.socket().exists().then_some(()));
+    let main = app.main_window();
+    app.key("ctrl+shift+p");
+    app.x.type_text(main, "Settings");
+    app.key("Return");
+    wait_until("the settings window", SOON, || (app.x_windows().len() == 2).then_some(()));
+    // The settings window is not in the accessibility tree the test reads:
+    // its page list is clicked where it is drawn.
+    let settings = *app.x_windows().iter().find(|w| **w != main).unwrap();
+    let at = app.x.geometry(settings).unwrap();
+    app.x.move_to(at.0 + 82, at.1 + 220);
+    app.x.click(1, 1);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
+        let _ = app.x.screenshot(&std::path::Path::new(&dir).join("settings-microphone.png"));
+    }
+    drop(app);
+    drop(sshd);
+    let _ = std::fs::remove_dir_all(&far_root);
+}

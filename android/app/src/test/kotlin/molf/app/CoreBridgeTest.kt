@@ -358,32 +358,50 @@ class CoreBridgeTest {
     }
 
     @Test
-    fun renameAndPinGoToTheHostOnScreenAndCloseTheirStep() {
-        // No host on screen: nothing to send to.
-        bridge.rename(1u, "x")
-        bridge.setPinned(1u, true)
-        assertEquals(emptyList<String>(), core.calls)
-
+    fun renameAndPinGoToTheRowsHostAndCloseTheirStep() {
         onHost("a")
-        bridge.showRename(1u)
-        assertEquals(1uL, state.renaming)
+        bridge.showRename("a", 1u)
+        assertEquals(SessionRef("a", 1u), state.renaming)
         bridge.dismissDialog()
         assertNull(state.renaming)
-        bridge.showRename(1u)
-        bridge.rename(1u, "x")
+        bridge.showRename("a", 1u)
+        bridge.rename("a", 1u, "x")
         assertNull(state.renaming)
-        bridge.setPinned(1u, true)
-        bridge.rename(1u, null)
-        assertEquals(listOf("rename a 1 x", "setPinned a 1 true", "rename a 1 null"), core.calls)
+        bridge.setPinned("a", 1u, true)
+        bridge.rename("a", 1u, null)
+        // A row of another computer, as the list of all shows it.
+        bridge.setPinned("b", 3u, false)
+        assertEquals(listOf("rename a 1 x", "setPinned a 1 true", "rename a 1 null", "setPinned b 3 false"), core.calls)
     }
 
     @Test
-    fun reorderGoesToTheHostOnScreen() {
-        bridge.reorder(1u, 2, true)
-        assertEquals(emptyList<String>(), core.calls)
-        onHost("a")
-        bridge.reorder(1u, 2, true)
+    fun reorderGoesToTheRowsHost() {
+        bridge.reorder("a", 1u, 2, true)
         assertEquals(listOf("reorder a 1 2 true"), core.calls)
+    }
+
+    /// Plan/remote.md, step 8: all computers at once while there are two,
+    /// each one's sessions loaded; a new session there names its computer.
+    @Test
+    fun allComputersShowsEveryHostAndAsksWhereANewSessionGoes() {
+        core.hosts = listOf(host("a"), host("b"))
+        core.sessions["a"] = listOf(shell)
+        core.sessions["b"] = listOf(agent)
+        listener.hostsChanged()
+        bridge.choose(ALL_COMPUTERS)
+        assertEquals(ALL_COMPUTERS, state.current)
+        assertEquals(setOf("a", "b"), state.sessions.keys)
+        core.spawn = { 9u }
+        bridge.newSession()
+        assertEquals("no computer named, none chosen", emptyList<String>(), core.calls.filter { it.startsWith("spawn") })
+        bridge.newSession("b")
+        assertEquals(Screen.Terminal("b", 9u), state.screen)
+
+        // One computer left: home shows it.
+        core.hosts = listOf(host("a"))
+        listener.hostsChanged()
+        bridge.choose(ALL_COMPUTERS)
+        assertEquals("a", state.current)
     }
 
     @Test
@@ -391,15 +409,15 @@ class CoreBridgeTest {
         core.sessions["a"] = listOf(agent, shell)
         onHost("a")
 
-        bridge.askStop(shell.id)
+        bridge.askStop("a", shell.id)
         assertEquals(listOf("stopSession a 2"), core.calls)
         assertNull(state.stopping)
 
-        bridge.askStop(agent.id)
-        assertEquals(agent.id, state.stopping)
+        bridge.askStop("a", agent.id)
+        assertEquals(SessionRef("a", agent.id), state.stopping)
         assertEquals(listOf("stopSession a 2"), core.calls)
 
-        bridge.stop(agent.id)
+        bridge.stop("a", agent.id)
         assertNull(state.stopping)
         assertEquals(listOf("stopSession a 2", "stopSession a 1"), core.calls)
     }
@@ -408,7 +426,7 @@ class CoreBridgeTest {
     fun stoppingTheSessionInFrontLeavesItsTerminal() {
         showTerminal("a", 1u)
         core.calls.clear()
-        bridge.stop(1u)
+        bridge.stop("a", 1u)
         assertEquals(listOf("detach a 1", "stopSession a 1"), core.calls)
         assertEquals(Screen.Home, state.screen)
     }
@@ -468,12 +486,12 @@ class CoreBridgeTest {
 
     // ------------------------------------------------------------ fixtures
 
-    private val workstation = HostInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), HostState.CONNECTED, 2u, 1u)
+    private val workstation = HostInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), HostState.CONNECTED, 2u, 1u, false, false)
     private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", pinned = false, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
     private val shell = SessionRow(2u, 1u, "~", "/home/me", pinned = false, running = true, agent = null)
     private val picture = ScreenSnapshot(3u, 40u, emptyList(), 0u, ScrollPosition(0u, 0f), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
 
-    private fun host(id: String) = HostInfo(id, id, listOf("10.0.0.1:7337"), HostState.CONNECTED, 0u, 0u)
+    private fun host(id: String) = HostInfo(id, id, listOf("10.0.0.1:7337"), HostState.CONNECTED, 0u, 0u, false, false)
 
     /// `id` paired and current, with nothing asked of the core yet.
     private fun onHost(id: String) {
@@ -598,6 +616,8 @@ private class ScriptedCore : CoreInterface {
     override fun selectionText(host: String, session: ULong, read: SelectionRead): String? = null
     override fun extraKeys(host: String): List<ExtraKeyRow>? = extraKeys
     override fun voiceEnabled(host: String): Boolean = voice
+    override fun dictationHost(host: String): String? = if (voice) host else null
+    override fun setVoiceHost(host: String?) { calls += "setVoiceHost $host" }
 }
 
 /// Storage the scripted core never reads.

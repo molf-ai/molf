@@ -930,3 +930,35 @@ fn a_held_handle_at_the_edge_keeps_the_selection_while_the_picture_scrolls() {
     let selection = core.selection(host.clone(), id).expect("still selected");
     assert!(selection.start_row < row - 50, "{selection:?}");
 }
+
+/// D203: with two computers, the one that hears a dictation is the one
+/// chosen with "Use for voice"; without a choice, the session's own when it
+/// has voice on, else the first that has; and the choice is kept.
+#[test]
+fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
+    let (first, second) = (start(free_port()), start(free_port()));
+    let ((desk1, _), (desk2, _)) = (desk(&first), desk(&second));
+    let storage = Arc::new(MemoryStorage::default());
+    let (core, _) = phone(storage.clone());
+    let one = core.pair(link_of(&desk1)).expect("paired");
+    let two = core.pair(link_of(&desk2)).expect("paired");
+    assert!(until(|| core.hosts().iter().all(|h| h.state == HostState::Connected)));
+    assert_eq!(core.dictation_host(one.clone()), None, "nobody has voice on");
+
+    let port = second.hub.remote_addrs()[0].port();
+    daemon_json_with(&second.dirs.config, port, r#", "voice": { "enabled": true }"#);
+    assert!(until(|| core.voice_enabled(two.clone())));
+    assert_eq!(core.dictation_host(one.clone()), Some(two.clone()), "the first that hears");
+
+    let port = first.hub.remote_addrs()[0].port();
+    daemon_json_with(&first.dirs.config, port, r#", "voice": { "enabled": true }"#);
+    assert!(until(|| core.voice_enabled(one.clone())));
+    assert_eq!(core.dictation_host(one.clone()), Some(one.clone()), "the session's own first");
+
+    core.set_voice_host(Some(two.clone()));
+    assert_eq!(core.dictation_host(one.clone()), Some(two.clone()), "the chosen one");
+    assert!(core.hosts().iter().any(|h| h.id == two && h.voice_host));
+    drop(core);
+    let (again, _) = phone(storage);
+    assert!(again.hosts().iter().any(|h| h.id == two && h.voice_host), "the choice is kept");
+}

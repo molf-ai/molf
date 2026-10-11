@@ -52,10 +52,10 @@ pub trait Listener: Send + Sync {
 }
 
 pub(crate) struct Inner {
-    storage: Arc<dyn Storage>,
+    pub(crate) storage: Arc<dyn Storage>,
     pub(crate) listener: Arc<dyn Listener>,
     device_name: String,
-    stored: Mutex<Stored>,
+    pub(crate) stored: Mutex<Stored>,
     /// Never held while `stored` is taken, nor while waiting for anything:
     /// a host's thread tells the interface, and the interface asks back.
     links: Mutex<HashMap<Fingerprint, HostLink>>,
@@ -105,16 +105,19 @@ impl Core {
     }
 
     pub fn hosts(&self) -> Vec<HostInfo> {
-        let stored = self.inner.stored.lock().unwrap().hosts.clone();
+        let (stored, voice_host) = {
+            let stored = self.inner.stored.lock().unwrap();
+            (stored.hosts.clone(), stored.voice_host.clone())
+        };
         let links = self.inner.links.lock().unwrap();
         stored
             .into_iter()
             .map(|host| {
-                let (state, sessions, waiting) = host
-                    .fingerprint()
-                    .and_then(|fp| links.get(&fp))
-                    .map_or((HostState::Offline, 0, 0), HostLink::summary);
+                let link = host.fingerprint().and_then(|fp| links.get(&fp));
+                let (state, sessions, waiting) = link.map_or((HostState::Offline, 0, 0), HostLink::summary);
                 HostInfo {
+                    voice: link.is_some_and(HostLink::voice),
+                    voice_host: voice_host.as_deref() == Some(host.fingerprint.as_str()),
                     id: host.fingerprint,
                     name: host.name,
                     addrs: host.addrs,

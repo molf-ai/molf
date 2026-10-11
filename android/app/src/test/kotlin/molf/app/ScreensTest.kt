@@ -70,6 +70,8 @@ class ScreensTest {
         state = HostState.CONNECTED,
         sessions = 5u,
         waiting = 1u,
+        voice = false,
+        voiceHost = false,
     )
     private val mac = HostInfo(
         id = "cd".repeat(32),
@@ -78,6 +80,8 @@ class ScreensTest {
         state = HostState.OFFLINE,
         sessions = 0u,
         waiting = 0u,
+        voice = false,
+        voiceHost = false,
     )
 
     private val laptop2 = HostInfo(
@@ -87,6 +91,8 @@ class ScreensTest {
         state = HostState.CONNECTED,
         sessions = 3u,
         waiting = 1u,
+        voice = false,
+        voiceHost = false,
     )
     private val homeRows = listOf(
         SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", pinned = true, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false)),
@@ -107,10 +113,14 @@ class ScreensTest {
         menu: SessionMenu = noMenu,
         onReorder: (SessionRow, Int, Boolean) -> Unit = { _, _, _ -> },
         computers: Boolean = false,
+        all: Boolean = false,
+        sessionsOf: (String) -> List<SessionRow> = { emptyList() },
     ) = MolfTheme {
         HomeScreen(
             hosts = hosts, current = current, sessions = sessions, onChoose = onChoose, onPair = {}, onLink = {}, onForget = {},
-            onNew = {}, onOpen = onOpen, menu = menu, onReorder = onReorder, computers = computers,
+            onNew = {}, onOpen = { _, row -> onOpen(row) }, menuFor = { menu },
+            onReorder = { _, row, index, pinned -> onReorder(row, index, pinned) }, all = all, sessionsOf = sessionsOf,
+            computers = computers,
         )
     }
 
@@ -172,6 +182,39 @@ class ScreensTest {
 
     /// With one computer the name opens the list too: the computer and
     /// Pair a computer.
+    /// Plan/remote.md, step 8: every computer's sessions, a section each,
+    /// the pinned rows over a thin line; an unreachable one dimmed.
+    @Test
+    fun homeAll() {
+        compose.setContent {
+            Home(
+                hosts = listOf(workstation, laptop2, mac),
+                current = null,
+                all = true,
+                sessionsOf = { id ->
+                    when (id) {
+                        workstation.id -> homeRows.take(3)
+                        laptop2.id -> homeRows.drop(3)
+                        else -> listOf(homeRows[1].copy(id = 9u, pinned = false))
+                    }
+                },
+            )
+        }
+        compose.onRoot().captureRoboImage("screenshots/home-all.png")
+    }
+
+    /// "All computers" heads the sheet while there are two, and the current
+    /// one's ⋮ holds "Use for voice" (D203).
+    @Test
+    fun homeComputersWithAllAndVoice() {
+        compose.setContent { Home(hosts = listOf(workstation.copy(voiceHost = true), laptop2), computers = true) }
+        compose.onNodeWithTag("all-computers").assertExists()
+        compose.onNodeWithTag("computer-more").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("use-for-voice").assertExists()
+        captureScreenRoboImage("screenshots/home-computers-voice.png")
+    }
+
     @Test
     fun homeSwitchOpensTheComputersWithOne() {
         compose.setContent { Home() }
@@ -192,7 +235,8 @@ class ScreensTest {
             MolfTheme {
                 HomeScreen(
                     hosts = listOf(workstation, laptop2), current = workstation, sessions = homeRows, onChoose = {}, onPair = {}, onLink = {},
-                    onForget = { forgotten += it }, onNew = {}, onOpen = {}, menu = noMenu, onReorder = { _, _, _ -> }, computers = true,
+                    onForget = { forgotten += it }, onNew = {}, onOpen = { _, _ -> }, menuFor = { noMenu },
+                    onReorder = { _, _, _, _ -> }, computers = true,
                 )
             }
         }

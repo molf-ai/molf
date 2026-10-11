@@ -164,22 +164,45 @@ impl Link {
 pub struct Daemon {
     dirs: Dirs,
     encoding: Encoding,
+    /// The next connection stops a daemon of another build first (D204).
+    replace: Arc<AtomicBool>,
     /// Set by the connecting thread before it says it connected.
     client: Arc<Mutex<Option<Arc<Client>>>>,
 }
 
 impl Daemon {
     pub fn new(dirs: Dirs, encoding: Encoding) -> Self {
-        Self { dirs, encoding, client: Arc::default() }
+        Self { dirs, encoding, client: Arc::default(), replace: Arc::default() }
     }
 }
 
 impl Backend for Daemon {
+    fn replace_next(&self) {
+        self.replace.store(true, std::sync::atomic::Ordering::Release);
+    }
+
     fn connect(&self, start: bool, sender: UnboundedSender<LinkEvent>) {
         let (dirs, encoding, slot) = (self.dirs.clone(), self.encoding, self.client.clone());
+        let replace = self.replace.swap(false, std::sync::atomic::Ordering::AcqRel);
         std::thread::Builder::new()
             .name("daemon-connect".into())
             .spawn(move || {
+                // A daemon of another build would not understand a word of
+                // ours (D99): asked first, from its files, never spoken to
+                // (D204). On the person's word it is stopped for this one.
+                let this = env!("MOLF_BUILD");
+                if let Some(running) = molf_platform::running::build(&dirs).filter(|b| b != this) {
+                    if !replace {
+                        let refusal = Refusal::OtherBuild { daemon: running, this: this.to_string() };
+                        let _ = sender.unbounded_send(LinkEvent::Refused(refusal));
+                        return;
+                    }
+                    if let Err(error) = molf_platform::running::stop(&dirs) {
+                        let _ =
+                            sender.unbounded_send(LinkEvent::Failed(format!("the other build did not stop: {error}")));
+                        return;
+                    }
+                }
                 let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
                 // Where this window's desktop is: the daemon starts its
                 // sessions there (D208).

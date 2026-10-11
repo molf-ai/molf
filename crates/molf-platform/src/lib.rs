@@ -10,6 +10,7 @@ pub mod host;
 pub mod logging;
 pub mod paths;
 pub mod persist;
+pub mod running;
 pub mod wake;
 
 pub use paths::Dirs;

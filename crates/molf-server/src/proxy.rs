@@ -32,12 +32,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use molf_platform::Dirs;
+use molf_platform::{Dirs, running};
 
 /// How long a starting daemon may take to answer on its socket.
 const START: Duration = Duration::from_secs(10);
-/// How long a replaced daemon may take to let go of its lock.
-const LEAVE: Duration = Duration::from_secs(10);
 
 pub fn run(dirs: &Dirs, replace: bool, build: &str) -> i32 {
     match ready(dirs, replace, build) {
@@ -77,16 +75,14 @@ enum Ready {
 /// every time a window connects.
 fn ready(dirs: &Dirs, replace: bool, build: &str) -> io::Result<Ready> {
     dirs.ensure_runtime()?;
-    if lock_held(dirs)? {
-        let running = std::fs::read_to_string(dirs.build_file()).map(|s| s.trim().to_string()).unwrap_or_default();
+    if let Some(running) = running::build(dirs) {
         if running == build {
             return Ok(Ready::Yes);
         }
         if !replace {
-            // A daemon from before builds were written down has none.
-            return Ok(Ready::Mismatch(if running.is_empty() { "unknown".into() } else { running }));
+            return Ok(Ready::Mismatch(running));
         }
-        stop_daemon(dirs)?;
+        running::stop(dirs)?;
     }
     start_daemon(dirs)?;
     Ok(Ready::Yes)
@@ -103,44 +99,6 @@ fn connect(dirs: &Dirs) -> io::Result<UnixStream> {
             Err(_) => std::thread::sleep(Duration::from_millis(10)),
         }
     }
-}
-
-/// `SIGTERM` to the pid in the lock file, then a wait for the lock to come
-/// free. Its sessions end as in a crash, and their records stay: the new
-/// daemon brings them back as DM13 says, in their folders.
-fn stop_daemon(dirs: &Dirs) -> io::Result<()> {
-    let pid: libc::pid_t = std::fs::read_to_string(dirs.lock())?
-        .trim()
-        .parse()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "no pid in the daemon's lock file"))?;
-    // SAFETY: a plain syscall. The pid is read under the daemon's own lock,
-    // which it holds for its whole life, so the number is its.
-    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let deadline = Instant::now() + LEAVE;
-    while lock_held(dirs)? {
-        if Instant::now() > deadline {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "the other daemon did not leave in time"));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    Ok(())
-}
-
-fn lock_held(dirs: &Dirs) -> io::Result<bool> {
-    use std::os::fd::AsRawFd;
-    let file = match std::fs::OpenOptions::new().read(true).open(dirs.lock()) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    // SAFETY: plain syscalls on a descriptor we own.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
-        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
-        return Ok(false);
-    }
-    Ok(true)
 }
 
 /// This file with `daemon`. It detaches itself; the parent half exits at

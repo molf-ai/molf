@@ -1080,20 +1080,40 @@ impl WindowView {
             LinkState::Failed(_) => t!("daemon-failed", log = shell.dirs().daemon_log().display().to_string()),
             LinkState::SeatTaken => t!("daemon-seat-taken"),
             LinkState::NoSessionList(reason) => t!("daemon-no-session-list", reason = reason.as_str()),
+            // A daemon of another build here (D204): the question, and the
+            // one answer that changes anything.
+            LinkState::Refused(super::link::Refusal::OtherBuild { daemon, this }) => {
+                let host = shell.computer_name(HERE);
+                t!("remote-build-mismatch", host = host.as_str(), daemon = daemon.as_str(), this = this.as_str())
+            }
             // Only this machine's line is the window's to speak of; another
             // computer's state is in its section of the list.
             LinkState::Connected | LinkState::Stopped | LinkState::Refused(_) => return None,
         };
+        use gpui_kit::component::{
+            Sizable as _,
+            button::{Button, ButtonVariants as _},
+        };
+        let restart =
+            matches!(shell.link_state(), LinkState::Refused(super::link::Refusal::OtherBuild { .. })).then(|| {
+                Button::new("restart-other-build")
+                    .label(t!("computer-restart-daemon"))
+                    .danger()
+                    .xsmall()
+                    .on_click(|_, _, cx| shell::later(cx, |shell, _| shell.retry_computer(HERE, true)))
+            });
         let theme = cx.theme();
         Some(
             h_flex()
                 .w_full()
                 .px_3()
                 .py_1()
+                .gap_3()
                 .text_sm()
                 .bg(theme.secondary)
                 .text_color(theme.muted_foreground)
-                .child(text)
+                .child(div().flex_1().child(text))
+                .children(restart)
                 .into_any_element(),
         )
     }

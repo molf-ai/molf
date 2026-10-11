@@ -1835,8 +1835,12 @@ impl Shell {
                     cx.notify();
                 }
                 LinkEvent::Refused(refusal) => {
-                    tracing::warn!(computer, "remote: {refusal:?}");
+                    tracing::warn!(computer, "refused: {refusal:?}");
                     self.line_mut(computer).state = LinkState::Refused(refusal);
+                    // This machine's: there is no window yet to ask in.
+                    if computer == HERE {
+                        self.show_first_window(cx);
+                    }
                     cx.notify();
                 }
                 LinkEvent::Closed { intended } => self.on_closed(computer, intended, cx),

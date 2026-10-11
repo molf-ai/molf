@@ -84,11 +84,12 @@ impl<K: Clone + Eq + Hash> Order<K> {
         self.keys = keys;
     }
 
-    /// `key` was just pinned or unpinned here (D115): it goes to the line
-    /// between the sections — the end of the pinned, the start of the
-    /// others. `sessions` as [`arrange`](Self::arrange) takes them, with
-    /// `key` already on its new side. Another client that only hears of
-    /// the pin keeps the row where it stood among its new neighbours.
+    /// `key` changed sides (D115): it goes to the line between the
+    /// sections — the end of the pinned, the start of the others.
+    /// `sessions` as [`arrange`](Self::arrange) takes them, with `key`
+    /// already on its new side. The same for a pin made in this client and
+    /// for one another client made, heard from the daemon (D233); a drop
+    /// across the line is not a pin here but a [`place`](Self::place).
     pub fn pin(&mut self, sessions: impl IntoIterator<Item = (K, bool)>, key: K) {
         let sessions: Vec<(K, bool)> = sessions.into_iter().collect();
         let line = sessions.iter().filter(|(k, pinned)| *pinned && *k != key).count();

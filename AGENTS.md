@@ -78,7 +78,7 @@ pointer to details, not an import of the whole chapter.
 
 Diagnostics are `tracing` events (D102) — `warn!("state file not written:
 {error}")`, never `eprintln!`. Fields are named (`session = id`), the target
-is the module, and `MOLF_LOG=molf_daemon=debug` is how a developer turns a
+is the module, and `MOLF_LOG=molf_server=debug` is how a developer turns a
 level up. `eprintln!` is left to what the CLI answers a person and to tests.
 
 Write comments that explain **why**, not what. The code already says what it

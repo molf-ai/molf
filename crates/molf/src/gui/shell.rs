@@ -1773,7 +1773,8 @@ impl Shell {
     }
 
     /// Pinned: to the end of the pinned rows; unpinned: to the head of the
-    /// others (D115) — the row keeps its rank among the rows it stood by.
+    /// others (D115). The place is the window's order (`Order::pin`); the
+    /// daemon is told only the flag.
     pub fn set_pinned(&mut self, session: Key, pinned: bool, cx: &mut Context<Self>) {
         if self.session(session).is_some_and(|s| s.pinned != pinned) && self.table.set_pinned(session, pinned) {
             self.call(session.computer, Call::SetPinned { session: wire(session), pinned }, cx);

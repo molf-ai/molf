@@ -60,10 +60,11 @@ fn the_order_is_creation() {
     assert_eq!(peer.error(Call::SetPinned { session: SessionId(7), pinned: true }).code, ErrorCode::NoSuchSession);
 }
 
-/// D115: pinned sessions head the daemon's list. Where a row stands
-/// otherwise is its client's (D210).
+/// D115, D233: a pin is the session's flag, told to every client; the
+/// daemon's list stays in creation order — where a row stands, the line
+/// between the sections included, is its client's (D210).
 #[test]
-fn pinned_sessions_come_first() {
+fn a_pin_is_a_flag_and_moves_no_row() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::SubscribeSessions);
@@ -77,12 +78,11 @@ fn pinned_sessions_come_first() {
         _ => None,
     });
     assert_eq!(changed, Some(true));
-    assert_eq!(order(&peer), vec![(ids[2], true), (ids[0], false), (ids[1], false)]);
-    // Unpinned: the start of the others.
+    assert_eq!(order(&peer), vec![(ids[0], false), (ids[1], false), (ids[2], true)]);
     peer.ok(Call::SetPinned { session: ids[1], pinned: true });
     peer.ok(Call::SetPinned { session: ids[1], pinned: false });
-    assert_eq!(order(&peer), vec![(ids[2], true), (ids[1], false), (ids[0], false)]);
-    // A new session joins the unpinned ones.
+    assert_eq!(order(&peer), vec![(ids[0], false), (ids[1], false), (ids[2], true)]);
+    // A new session: at the end.
     let fourth = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id;
     assert_eq!(sessions(&peer).last().map(|s| s.id), Some(fourth));
 }

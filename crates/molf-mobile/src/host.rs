@@ -191,6 +191,11 @@ struct HostModel {
     /// The live connection, while there is one: what input goes through.
     client: Option<Arc<Client>>,
     showings: HashMap<SessionId, Showing>,
+    /// Sessions whose pin the daemon says changed — somebody else's, or
+    /// this phone's before it was on the list — for the order to put at
+    /// the line when it is next read (D115, D233). The order is the core's
+    /// and sits behind another lock.
+    flipped: Vec<SessionId>,
 }
 
 /// What reaches the host's thread: the connection's events, the answers
@@ -372,6 +377,17 @@ impl HostLink {
             .filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Waiting && !a.seen))
             .count();
         (model.state, model.sessions.len(), waiting)
+    }
+
+    /// Pinned or not, on the list at once, before the daemon confirms it:
+    /// its echo is then no change of side (D233).
+    pub fn set_pinned(&self, session: SessionId, pinned: bool) {
+        self.model.lock().unwrap().sessions.set_pinned(session, pinned);
+    }
+
+    /// The sessions whose side the daemon changed since the last look.
+    pub fn take_flipped(&self) -> Vec<SessionId> {
+        std::mem::take(&mut self.model.lock().unwrap().flipped)
     }
 
     /// The sessions, and the home their folders are shown from.
@@ -798,6 +814,11 @@ impl Worker {
                     let mut model = self.model.lock().unwrap();
                     if let Update::SessionRemoved { session } = &other {
                         model.showings.remove(session);
+                    }
+                    if let Update::SessionChanged { session } = &other
+                        && model.sessions.get(session.id).is_some_and(|before| before.pinned != session.pinned)
+                    {
+                        model.flipped.push(session.id);
                     }
                     model.sessions.apply(&other)
                 };

@@ -194,8 +194,9 @@ impl Hub {
         (!(foreground.leader && shell)).then(|| foreground.command())
     }
 
-    /// A session pinned or unpinned (D115). Only the section is the
-    /// daemon's: the order of rows is each client's own (D210). A session
+    /// A session pinned or unpinned (D115). Only the flag is the daemon's:
+    /// the order of rows, the line between the sections included, is each
+    /// client's own (D210, D233). A session
     /// that changed sides goes to every client as a change of the session;
     /// one already on that side changes nothing.
     pub fn set_pinned(&self, id: SessionId, pinned: bool) -> Result<(), CallError> {

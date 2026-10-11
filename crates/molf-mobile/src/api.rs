@@ -129,29 +129,6 @@ impl Core {
             .collect()
     }
 
-    /// Every computer's sessions, one list in the person's order (D210,
-    /// D211): pinned first. A computer away keeps the rows it last said.
-    pub fn all_sessions(&self) -> Vec<HostSession> {
-        let order = self.inner.stored.lock().unwrap().order.clone();
-        let mut rows: Vec<(String, SessionRow, bool)> = Vec::new();
-        for host in self.hosts() {
-            let of = self
-                .with_link_value(&host.id, |link| {
-                    link.sessions(|all, home| all.iter().map(|s| (SessionRow::new(s, home), s.pinned)).collect::<Vec<_>>())
-                })
-                .unwrap_or_default();
-            rows.extend(of.into_iter().map(|(row, pinned)| (host.id.clone(), row, pinned)));
-        }
-        let arranged = order.arrange(rows.iter().map(|(host, row, pinned)| ((host.clone(), row.id), *pinned)));
-        arranged
-            .into_iter()
-            .filter_map(|(host, id)| {
-                let (_, row, _) = rows.iter().find(|(h, r, _)| *h == host && r.id == id)?;
-                Some(HostSession { host, row: row.clone() })
-            })
-            .collect()
-    }
-
     /// A host's sessions in the person's order (D210): pinned first.
     pub fn sessions(&self, host: String) -> Vec<SessionRow> {
         let order = self.inner.stored.lock().unwrap().order.clone();
@@ -371,34 +348,32 @@ impl Core {
         self.call(&host, Call::SetPinned { session: SessionId(session), pinned });
     }
 
-    /// The row dragged to `index` of the one list — counted once it is
-    /// taken out — into the section `pinned` names (S3, D115, D211). The
-    /// place is the phone's (D210), kept with the hosts; a pin is the
-    /// session's, and its daemon is told.
+    /// The row dragged to `index` of its host's list — counted once it is
+    /// taken out — into the section `pinned` names (S3, D115). The place is
+    /// the phone's (D210), kept with the hosts; a pin is the session's, and
+    /// its daemon is told.
     pub fn reorder(&self, host: String, session: u64, index: u32, pinned: bool) {
-        let shown: Vec<(String, u64, bool)> =
-            self.all_sessions().into_iter().map(|s| (s.host, s.row.id, s.row.pinned)).collect();
-        let Some(was) = shown.iter().find(|(h, id, _)| *h == host && *id == session).map(|(_, _, p)| *p) else {
+        let Some(rows) = self.with_link_value(&host, |link| {
+            link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>())
+        }) else {
             return;
         };
+        let was = rows.iter().find(|(id, _)| *id == session).map(|(_, pinned)| *pinned);
+        if was.is_none() {
+            return;
+        }
         {
             let mut stored = self.inner.stored.lock().unwrap();
-            // What a connected host no longer has is forgotten; a host away
-            // keeps its places for when it is back.
-            let keys: Vec<(String, u64)> = shown.iter().map(|(h, id, _)| (h.clone(), *id)).collect();
-            let connected: Vec<String> = self.connected_hosts();
-            stored.order.retain(|key| !connected.contains(&key.0) || keys.contains(key));
-            stored.order.place(&keys, (host.clone(), session), index as usize);
+            // Forgotten here: what this host no longer has.
+            stored.order.retain(|(h, id)| *h != host || rows.iter().any(|(r, _)| r == id));
+            let shown = stored.order.arrange(rows.iter().map(|(id, pinned)| ((host.clone(), *id), *pinned)));
+            stored.order.place(&shown, (host.clone(), session), index as usize);
             stored.save(self.inner.storage.as_ref());
         }
-        if was != pinned {
+        if was != Some(pinned) {
             self.set_pinned(host.clone(), session, pinned);
         }
         self.inner.listener.sessions_changed(host);
-    }
-
-    fn connected_hosts(&self) -> Vec<String> {
-        self.hosts().into_iter().filter(|h| h.state == HostState::Connected).map(|h| h.id).collect()
     }
 
     /// Ends the process and the session (DM10). The question about a

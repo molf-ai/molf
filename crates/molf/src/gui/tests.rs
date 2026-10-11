@@ -2277,3 +2277,29 @@ fn a_computer_is_reached_another_way(cx: &mut TestAppContext) {
     assert_eq!(settings.voice.host.as_deref(), Some("root@100.94.12.7"));
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).computers()).len(), 4);
 }
+
+/// D222: an unreachable computer is tried three times five seconds apart,
+/// then once a minute; ssh's words are kept for the popover, and Try again
+/// starts the quick tries over.
+#[gpui_kit::test]
+fn an_unreachable_computer_is_tried_less_often(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["bad-u-prod"] }"#));
+    let tries = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).unreachable(1).1);
+    let wait = |cx: &mut TestAppContext, secs| {
+        cx.executor().advance_clock(std::time::Duration::from_secs(secs));
+        cx.run_until_parked();
+    };
+    assert_eq!(tries(cx), 1);
+    wait(cx, 5);
+    wait(cx, 5);
+    assert_eq!(tries(cx), 3);
+    wait(cx, 5);
+    assert_eq!(tries(cx), 3, "no longer every five seconds");
+    wait(cx, 60);
+    assert_eq!(tries(cx), 4);
+    let said = cx.update(|cx| shell::shell(cx).read(cx).unreachable(1).0.map(str::to_string));
+    assert!(said.is_some_and(|said| said.contains("Could not resolve hostname")));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.retry_computer(1, false)));
+    cx.run_until_parked();
+    assert_eq!(tries(cx), 1, "Try again starts over");
+}

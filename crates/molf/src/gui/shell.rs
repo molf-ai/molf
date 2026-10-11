@@ -161,6 +161,11 @@ const BATCH: Duration = Duration::from_millis(4);
 /// the next attempt is made. Longer than this machine's: an ssh connection
 /// costs a handshake, and an unreachable machine is usually away for a while.
 const RECONNECT_REMOTE: Duration = Duration::from_secs(5);
+/// After `QUICK_TRIES` quick tries, an unreachable computer is tried once a
+/// minute (D222): a machine switched off for the day is not knocked on
+/// every five seconds.
+const RECONNECT_SLOW: Duration = Duration::from_secs(60);
+pub const QUICK_TRIES: u32 = 3;
 
 type Reply = Box<dyn FnOnce(&mut Shell, CallResult, &mut Context<Shell>)>;
 
@@ -234,6 +239,8 @@ struct Line {
     away_since: Option<std::time::SystemTime>,
     /// What `ssh` said last when it could not reach the computer (D222).
     last_said: Option<String>,
+    /// Failed tries in a row since it was last reached or asked for.
+    tries: u32,
     /// Being tried from "Add a computer": not in `computers` until it
     /// answers, and not in the window's lists meanwhile (D221).
     trial: bool,
@@ -283,6 +290,7 @@ impl Line {
             restart_tries: 0,
             away_since: None,
             last_said: None,
+            tries: 0,
             trial: false,
         }
     }
@@ -604,6 +612,13 @@ impl Shell {
 
     pub fn link_state_of(&self, computer: Computer) -> &LinkState {
         &self.line(computer).state
+    }
+
+    /// What `ssh` said when it last could not reach `computer`, and how many
+    /// tries in a row have failed (D222).
+    pub fn unreachable(&self, computer: Computer) -> (Option<&str>, u32) {
+        let line = self.line(computer);
+        (line.last_said.as_deref(), line.tries)
     }
 
     /// Since when `computer` has been out of reach, while it is.
@@ -973,6 +988,8 @@ impl Shell {
             line.link.replace_next();
         }
         line.state = LinkState::Connecting;
+        // Asked for: quick tries again (D222).
+        line.tries = 0;
         line.link.connect(true);
     }
 
@@ -1945,12 +1962,16 @@ impl Shell {
                         // answer, and nothing is tried again behind it.
                         self.line_mut(computer).state = LinkState::Failed(reason);
                     } else {
-                        self.line_mut(computer).last_said = Some(reason);
                         // Unreachable is a state that passes: the machine
-                        // wakes, the network comes back (plan/remote.md).
-                        self.line_mut(computer).state = LinkState::Reconnecting;
-                        self.line_mut(computer).away_since.get_or_insert_with(std::time::SystemTime::now);
-                        self.connect_later(computer, RECONNECT_REMOTE, cx);
+                        // wakes, the network comes back (plan/remote.md) —
+                        // quickly at first, then once a minute (D222).
+                        let line = self.line_mut(computer);
+                        line.last_said = Some(reason);
+                        line.tries += 1;
+                        line.state = LinkState::Reconnecting;
+                        line.away_since.get_or_insert_with(std::time::SystemTime::now);
+                        let wait = if line.tries < QUICK_TRIES { RECONNECT_REMOTE } else { RECONNECT_SLOW };
+                        self.connect_later(computer, wait, cx);
                     }
                     cx.notify();
                 }
@@ -2033,6 +2054,8 @@ impl Shell {
         cx.global_mut::<Connection>().set(computer, client);
         self.line_mut(computer).restart_tries = 0;
         self.line_mut(computer).away_since = None;
+        self.line_mut(computer).last_said = None;
+        self.line_mut(computer).tries = 0;
         if computer != HERE {
             // A window on another machine takes no seat there (D206): the
             // list at once.

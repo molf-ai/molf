@@ -254,8 +254,14 @@ computer-line = { $host }: { $state }
 computer-connecting = Connecting…
 computer-connecting-to = Connecting to { $host }…
 computer-offline = Offline
-computer-offline-title = { $host } is not reachable
-computer-offline-body = molf tries again every few seconds.
+computer-cant-reach = Can't reach
+computer-cant-reach-title = molf can't reach { $host }
+computer-offline-body = molf tries again in a few seconds.
+computer-tried = { $count ->
+    [one] Tried once, now every minute.
+   *[other] Tried { $count } times, now every minute.
+}
+computer-settings = Settings…
 computer-reconnect = Reconnect
 computer-stopped = Stopped
 computer-stopped-title = molf was stopped on { $host }

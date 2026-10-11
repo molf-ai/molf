@@ -876,7 +876,7 @@ impl Trouble {
     fn word(&self) -> String {
         match self {
             Trouble::Connecting => t!("computer-connecting"),
-            Trouble::Offline => t!("computer-offline"),
+            Trouble::Offline => t!("computer-cant-reach"),
             Trouble::Stopped => t!("computer-stopped"),
             Trouble::NeedsServer { platform, .. } => t!("computer-needs-molf", os = os_of(platform)),
             Trouble::OtherBuild => t!("computer-other-build"),
@@ -929,12 +929,37 @@ fn trouble_details(
     };
     let (title, body, command, actions): (String, Option<String>, Option<String>, Vec<Button>) = match trouble {
         Trouble::Connecting => (t!("computer-connecting-to", host = host.as_str()), None, None, Vec::new()),
-        Trouble::Offline => (
-            t!("computer-offline-title", host = host.as_str()),
-            Some(t!("computer-offline-body")),
-            None,
-            vec![retry("computer-reconnect", t!("computer-reconnect"), false)],
-        ),
+        // What ssh said, as it said it, and how hard molf is trying (D222).
+        Trouble::Offline => {
+            let (said, tries) = {
+                let shell = shell::shell(cx).read(cx);
+                let (said, tries) = shell.unreachable(computer);
+                (said.map(str::to_string), tries)
+            };
+            let body = if tries >= shell::QUICK_TRIES {
+                t!("computer-tried", count = tries)
+            } else {
+                t!("computer-offline-body")
+            };
+            let settings = Button::new(SharedString::from(format!("computer-settings-{computer}")))
+                .debug_selector(move || format!("computer-settings-{computer}"))
+                .label(t!("computer-settings"))
+                .small()
+                .ghost()
+                .on_click({
+                    let close = close.clone();
+                    move |_, _, cx| {
+                        close(cx);
+                        crate::gui::settings::open_on(Some(crate::gui::settings::Section::Computer), Some(computer), cx);
+                    }
+                });
+            (
+                t!("computer-cant-reach-title", host = host.as_str()),
+                Some(body),
+                said,
+                vec![settings, retry("computer-reconnect", t!("computer-retry"), false)],
+            )
+        }
         Trouble::Stopped => (
             t!("computer-stopped-title", host = host.as_str()),
             None,

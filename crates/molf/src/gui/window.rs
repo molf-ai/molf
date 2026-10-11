@@ -1207,7 +1207,7 @@ impl WindowView {
                                 .label(t!("computer-restart"))
                                 .danger()
                                 .small()
-                                .on_click(|_, _, cx| shell::later(cx, |shell, _| shell.retry_computer(HERE, true))),
+                                .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.retry_computer(HERE, true, cx))),
                         ),
                     ),
             )

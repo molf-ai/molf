@@ -930,7 +930,7 @@ fn trouble_details(
             .primary()
             .on_click(move |_, _, cx| {
                 close(cx);
-                shell::later(cx, move |shell, _| shell.retry_computer(computer, replace));
+                shell::later(cx, move |shell, cx| shell.retry_computer(computer, replace, cx));
             })
     };
     let (title, body, command, actions): (String, Option<String>, Option<String>, Vec<Button>) = match trouble {
@@ -1019,7 +1019,7 @@ fn trouble_details(
                         .danger()
                         .on_click(move |_, _, cx| {
                             close(cx);
-                            shell::later(cx, move |shell, _| shell.retry_computer(computer, true));
+                            shell::later(cx, move |shell, cx| shell.retry_computer(computer, true, cx));
                         })
                 },
             ],

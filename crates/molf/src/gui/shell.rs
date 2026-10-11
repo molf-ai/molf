@@ -380,11 +380,12 @@ pub struct Shell {
     /// What `uname -sm` says here, asked once.
     platform: Option<String>,
     /// `ssh`'s questions waiting for the person, the first one shown
-    /// (D213).
-    asks: std::collections::VecDeque<super::ask::Pending>,
-    /// Computers whose question the person answered no: the failure that
-    /// follows is theirs, not the network's.
-    said_no: HashSet<String>,
+    /// (D213), each with the computer whose try asked it. They live as
+    /// long as that try: its end closes them (`end_try`).
+    asks: std::collections::VecDeque<(Computer, super::ask::Pending)>,
+    /// Computers whose question the person answered no in the try now
+    /// running: the failure that follows is theirs, not the network's.
+    said_no: HashSet<Computer>,
     /// Held for its socket: it goes with the process.
     _askpass: Option<super::ask::Listening>,
 }
@@ -798,6 +799,7 @@ impl Shell {
     }
 
     fn drop_computer(&mut self, computer: Computer, cx: &mut Context<Self>) {
+        let _ = self.end_try(computer);
         // Its line goes first: nothing it still says is taken in.
         self.lines.remove(&computer);
         cx.global_mut::<Connection>().set(computer, None);
@@ -838,25 +840,63 @@ impl Shell {
 
     /// `ssh` asks (D213): shown in the window in front, after any question
     /// before it.
+    /// A question from a computer that is not being tried — taken out, or
+    /// its try already over, an `ssh` killed by the next one asking late —
+    /// is answered no at once: nobody waits for that answer.
     pub(super) fn on_ask(&mut self, pending: super::ask::Pending, cx: &mut Context<Self>) {
-        self.asks.push_back(pending);
+        let trying = |line: &Line| {
+            matches!(line.state, LinkState::Connecting | LinkState::Reconnecting | LinkState::Installing { .. })
+        };
+        let Some(computer) = self.computer_named(&pending.computer).filter(|c| trying(self.line(*c))) else {
+            tracing::debug!(computer = %pending.computer, "ssh asks for a try that is over");
+            return pending.answer(None);
+        };
+        self.asks.push_back((computer, pending));
+        self.asking_changed(computer);
         cx.notify();
     }
 
     /// The question the window shows now.
     pub fn ask(&self) -> Option<&super::ask::Pending> {
-        self.asks.front()
+        self.asks.front().map(|(_, pending)| pending)
     }
 
     /// The person answered question `id`; `None` is no.
     pub fn answer_ask(&mut self, id: u64, answer: Option<String>, cx: &mut Context<Self>) {
-        let Some(at) = self.asks.iter().position(|p| p.id == id) else { return };
-        let Some(pending) = self.asks.remove(at) else { return };
+        let Some(at) = self.asks.iter().position(|(_, p)| p.id == id) else { return };
+        let Some((computer, pending)) = self.asks.remove(at) else { return };
         if answer.is_none() {
-            self.said_no.insert(pending.computer.clone());
+            self.said_no.insert(computer);
         }
         pending.answer(answer);
+        self.asking_changed(computer);
         cx.notify();
+    }
+
+    /// A try at `computer` is over — it answered, failed, was refused, a
+    /// new one replaced it, or the computer was taken out: its questions
+    /// close, and a no said in it is forgotten. Whether a question closed.
+    fn end_try(&mut self, computer: Computer) -> bool {
+        self.said_no.remove(&computer);
+        let (gone, kept): (std::collections::VecDeque<_>, std::collections::VecDeque<_>) =
+            std::mem::take(&mut self.asks).into_iter().partition(|(c, _)| *c == computer);
+        self.asks = kept;
+        if gone.is_empty() {
+            return false;
+        }
+        for (_, pending) in gone {
+            pending.answer(None);
+        }
+        self.asking_changed(computer);
+        true
+    }
+
+    /// The line's wait for its first word pauses while a person is
+    /// answering for it (`Backend::asking`).
+    fn asking_changed(&self, computer: Computer) {
+        if let Some(line) = self.lines.get(&computer) {
+            line.link.asking(self.asks.iter().any(|(c, _)| *c == computer));
+        }
     }
 
     /// Whether `computer` is on the line and recognises speech: a
@@ -984,7 +1024,13 @@ impl Shell {
     /// Retry from a computer's section, after a missing server was put in
     /// place; with `replace`, a daemon of another build there is stopped
     /// for this build's (D204).
-    pub fn retry_computer(&mut self, computer: Computer, replace: bool) {
+    pub fn retry_computer(&mut self, computer: Computer, replace: bool, cx: &mut Context<Self>) {
+        if !self.lines.contains_key(&computer) {
+            return;
+        }
+        // The try this one replaces kills its `ssh`: what that one asked
+        // goes with it.
+        let _ = self.end_try(computer);
         let Some(line) = self.lines.get_mut(&computer) else { return };
         if replace {
             line.link.replace_next();
@@ -993,6 +1039,7 @@ impl Shell {
         // Asked for: quick tries again (D222).
         line.tries = 0;
         line.link.connect(true);
+        cx.notify();
     }
 
     /// The theme for the mode the desktop is in now, and its colours into
@@ -1689,7 +1736,7 @@ impl Shell {
         match event {
             // Typing into it is looking at it (S10).
             TerminalEvent::Typed => self.mark_seen(session, cx),
-            TerminalEvent::Reconnect => self.retry_computer(session.computer, false),
+            TerminalEvent::Reconnect => self.retry_computer(session.computer, false, cx),
             TerminalEvent::Problem(text) => self.notice(text.clone(), cx),
         }
     }
@@ -1945,6 +1992,18 @@ impl Shell {
             if !self.lines.contains_key(&computer) {
                 return;
             }
+            // Whatever ends a try ends what its `ssh` asked, and the no
+            // said to it is read once, here.
+            let said_no = match &event {
+                LinkEvent::Connected(..) | LinkEvent::Failed(_) | LinkEvent::Refused(_) | LinkEvent::Installed(_) => {
+                    let said_no = self.said_no.contains(&computer);
+                    if self.end_try(computer) {
+                        cx.notify();
+                    }
+                    said_no
+                }
+                _ => false,
+            };
             match event {
                 LinkEvent::Connected(client, facts) => {
                     self.line_mut(computer).facts = *facts;
@@ -1958,11 +2017,10 @@ impl Shell {
                 LinkEvent::Failed(reason) => {
                     // The reason is a diagnostic; the sentence is ours.
                     tracing::warn!(computer, "daemon: {reason}");
-                    let name = self.computer_key(computer);
                     if computer == HERE {
                         self.line_mut(computer).state = LinkState::Failed(reason);
                         self.show_first_window(cx);
-                    } else if self.said_no.remove(&name) || sign_in_refused(&reason) {
+                    } else if said_no || sign_in_refused(&reason) {
                         self.line_mut(computer).state = LinkState::SignInFailed(reason);
                     } else if self.line(computer).trial {
                         // Tried from "Add a computer": what ssh said is the
@@ -2025,7 +2083,7 @@ impl Shell {
                 {
                     tracing::info!("a daemon of another build with no sessions runs here: replaced");
                     self.launch.replaced = true;
-                    self.retry_computer(HERE, true);
+                    self.retry_computer(HERE, true, cx);
                 }
                 LinkEvent::Refused(refusal) => {
                     tracing::warn!(computer, "refused: {refusal:?}");

@@ -80,6 +80,11 @@ struct StandIn {
     replace: std::cell::Cell<bool>,
     /// How many times one was replaced.
     replaced: std::cell::Cell<u32>,
+    /// A try says nothing until the test does, through `events`: `ssh`
+    /// waiting on a question.
+    hang: std::cell::Cell<bool>,
+    /// What the window last said of its questions (`Backend::asking`).
+    asking: std::cell::Cell<bool>,
 }
 
 impl StandIn {
@@ -225,7 +230,15 @@ impl Backend for Daemon {
         self.0.replace.set(true);
     }
 
+    fn asking(&self, open: bool) {
+        self.0.asking.set(open);
+    }
+
     fn connect(&self, _: bool, events: UnboundedSender<LinkEvent>) {
+        if self.0.hang.get() {
+            *self.0.events.borrow_mut() = Some(events);
+            return;
+        }
         let replace = self.0.replace.replace(false);
         if let Some(sessions) = *self.0.other_build.borrow() {
             if !replace {
@@ -341,6 +354,9 @@ fn launch_full(
             }
             // A host named "bare-…" lets molf in and has no molf.
             daemon.0.bare.set(name.starts_with("bare-"));
+            // A host named "slow-…" keeps its tries open until the test
+            // ends them.
+            daemon.0.hang.set(name.starts_with("slow-"));
             others.0.borrow_mut().insert(name.to_string(), daemon.clone());
             Box::new(daemon)
         });
@@ -2094,25 +2110,106 @@ fn dictation_goes_to_the_computer_that_can_hear_it(cx: &mut TestAppContext) {
     assert_eq!(host(cx, Some(0)), Some(1));
 }
 
-/// D213: `ssh`'s question is a sheet in the window in front; the answer
-/// goes back to `askpass`, and a no is remembered for the failure after it.
-#[gpui_kit::test]
-fn an_ssh_question_is_a_sheet_in_the_window(cx: &mut TestAppContext) {
+/// What a question's askpass end reads back: the answer, `None` for no.
+fn read_answer(askpass: &std::os::unix::net::UnixStream) -> Option<String> {
     use std::io::BufRead as _;
-    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
-    let window = cx.windows()[0];
-    let (pending, askpass) = super::ask::Pending::for_tests(1, "devbox", "Enter passphrase for key '/k/id_ed25519': ");
+    let mut line = String::new();
+    std::io::BufReader::new(askpass).read_line(&mut line).unwrap();
+    serde_json::from_str::<crate::askpass::Reply>(line.trim()).expect("an answer").answer
+}
+
+/// A question from `computer`'s `ssh`, as the askpass socket brings it.
+fn ask(cx: &mut TestAppContext, id: u64, computer: &str) -> std::os::unix::net::UnixStream {
+    let (pending, askpass) = super::ask::Pending::for_tests(id, computer, "Enter passphrase for key '/k/id_ed25519': ");
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_ask(pending, cx)));
     cx.run_until_parked();
+    askpass
+}
+
+/// The try at `name` ends as `event` says.
+fn end_try(cx: &mut TestAppContext, name: &str, event: LinkEvent) {
+    let events = Others::get(cx, name).0.events.borrow().clone().expect("a try");
+    let _ = events.unbounded_send(event);
+    cx.run_until_parked();
+}
+
+/// D213: `ssh`'s question is a sheet in the window in front; the answer
+/// goes back to `askpass`, and the line's wait stands still meanwhile.
+#[gpui_kit::test]
+fn an_ssh_question_is_a_sheet_in_the_window(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["slow-devbox"] }"#));
+    let window = cx.windows()[0];
+    let askpass = ask(cx, 1, "slow-devbox");
+    assert!(Others::get(cx, "slow-devbox").0.asking.get(), "the wait is paused");
     let mut vcx = VisualTestContext::from_window(window, cx);
     assert!(vcx.debug_bounds("ask-sheet").is_some(), "the sheet is up");
     vcx.simulate_input("open-sesame");
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
-    let mut line = String::new();
-    std::io::BufReader::new(&askpass).read_line(&mut line).unwrap();
-    assert!(line.contains("open-sesame"), "{line}");
+    assert_eq!(read_answer(&askpass).as_deref(), Some("open-sesame"));
     assert!(vcx.debug_bounds("ask-sheet").is_none(), "answered: gone");
+    assert!(!Others::get(cx, "slow-devbox").0.asking.get(), "and the wait runs again");
+}
+
+/// D213: a no is the person's, not the network's: the failure that
+/// follows is "Couldn't sign in", tried no more. The next try forgets it.
+#[gpui_kit::test]
+fn a_no_to_ssh_is_a_refused_sign_in(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["slow-devbox"] }"#));
+    let window = cx.windows()[0];
+    let askpass = ask(cx, 1, "slow-devbox");
+    press(cx, window, "ask-cancel");
+    assert_eq!(read_answer(&askpass), None);
+    end_try(cx, "slow-devbox", LinkEvent::Failed("Connection closed by 10.0.0.2 port 22".into()));
+    assert!(matches!(cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()), shell::LinkState::SignInFailed(_)));
+
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
+    end_try(cx, "slow-devbox", LinkEvent::Failed("Connection closed by 10.0.0.2 port 22".into()));
+    assert_eq!(
+        cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
+        shell::LinkState::Reconnecting,
+        "no question this time: out of reach, tried again"
+    );
+}
+
+/// D213: a question lives as long as its try. The try failing, a new try
+/// and the computer taken out each close the sheet, and its askpass hears
+/// no; a question for a try that is over is not shown at all.
+#[gpui_kit::test]
+fn a_question_goes_with_its_try(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["slow-devbox"] }"#));
+    let window = cx.windows()[0];
+
+    let askpass = ask(cx, 1, "slow-devbox");
+    end_try(cx, "slow-devbox", LinkEvent::Failed("Connection timed out".into()));
+    assert_eq!(read_answer(&askpass), None);
+    assert!(!has(cx, window, "ask-sheet"), "the try failed: gone");
+    assert!(!Others::get(cx, "slow-devbox").0.asking.get());
+
+    let late = ask(cx, 2, "slow-devbox");
+    assert!(has(cx, window, "ask-sheet"), "tried again after the failure: asked");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
+    assert_eq!(read_answer(&late), None);
+    assert!(!has(cx, window, "ask-sheet"), "a new try: gone");
+
+    end_try(cx, "slow-devbox", LinkEvent::Refused(super::link::Refusal::OtherBuild {
+        daemon: "x".into(),
+        this: "y".into(),
+        sessions: None,
+    }));
+    let over = ask(cx, 3, "slow-devbox");
+    assert_eq!(read_answer(&over), None, "nobody is trying: no at once");
+    assert!(!has(cx, window, "ask-sheet"));
+    let stranger = ask(cx, 4, "nobody");
+    assert_eq!(read_answer(&stranger), None);
+
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
+    let removed = ask(cx, 5, "slow-devbox");
+    assert!(has(cx, window, "ask-sheet"));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.remove_computer(1, cx)));
+    cx.run_until_parked();
+    assert_eq!(read_answer(&removed), None);
+    assert!(!has(cx, window, "ask-sheet"), "taken out: gone");
 }
 
 /// D214: which computer recognises is the app's setting, on Microphone,
@@ -2321,7 +2418,7 @@ fn a_computer_without_molf_gets_its_name_once_molf_is_there(cx: &mut TestAppCont
     let mac = Others::get(cx, "bare-mac");
     assert!(mac.0.daemon_json.borrow().is_none());
     mac.0.bare.set(false);
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.retry_computer(1, false)));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
     cx.run_until_parked();
     let json = mac.0.daemon_json.borrow().clone().expect("its daemon.json was edited");
     assert_eq!(json["name"], serde_json::json!("studio"));
@@ -2375,7 +2472,7 @@ fn an_unreachable_computer_is_tried_less_often(cx: &mut TestAppContext) {
     assert_eq!(tries(cx), 4);
     let said = cx.update(|cx| shell::shell(cx).read(cx).unreachable(1).0.map(str::to_string));
     assert!(said.is_some_and(|said| said.contains("Could not resolve hostname")));
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.retry_computer(1, false)));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
     cx.run_until_parked();
     assert_eq!(tries(cx), 1, "Try again starts over");
 }
@@ -2436,7 +2533,7 @@ fn with_devbox(cx: &mut TestAppContext) -> (super::table::Computer, AnyWindowHan
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
     let devbox = Others::get(cx, "devbox");
     *devbox.0.machine.borrow_mut() = Some(Facts::unknown("devbox"));
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.retry_computer(1, false)));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
     cx.run_until_parked();
     (1, cx.windows()[0])
 }

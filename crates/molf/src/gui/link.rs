@@ -131,6 +131,12 @@ pub trait Backend: 'static {
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>);
     /// The next connection replaces a daemon of another build there (D204).
     fn replace_next(&self) {}
+    /// A question of this computer's `ssh` is open in the window, or no
+    /// longer: the wait for the first line does not run while a person
+    /// types (D213).
+    fn asking(&self, open: bool) {
+        let _ = open;
+    }
     /// Puts this build's `molf-server` at `path` over there (D212); the
     /// progress and the outcome arrive through `events`.
     fn install(&self, path: String, events: UnboundedSender<LinkEvent>) {
@@ -160,6 +166,11 @@ impl Link {
     /// The next connection replaces a daemon of another build (D204).
     pub fn replace_next(&self) {
         self.backend.replace_next();
+    }
+
+    /// Whether a question of this line's `ssh` is open in the window.
+    pub fn asking(&self, open: bool) {
+        self.backend.asking(open);
     }
 
     /// This build's server over there, at `path` (D212).
@@ -322,11 +333,16 @@ pub struct Remote {
     replace: Arc<AtomicBool>,
     /// Where this window takes `ssh`'s questions (D213).
     askpass: PathBuf,
+    /// A question of this computer's is open in the window: the status
+    /// line's wait is paused.
+    asking: Arc<AtomicBool>,
 }
 
 /// How long the first line may take: an `ssh` handshake, a jump host, a
 /// `molf-server` that starts its daemon in a login shell.
 const STATUS_WAIT: Duration = Duration::from_secs(60);
+/// How often the wait looks whether a question is open.
+const STATUS_SLICE: Duration = Duration::from_millis(250);
 
 impl Remote {
     pub fn new(name: String, dirs: &Dirs, encoding: Encoding) -> Self {
@@ -338,6 +354,7 @@ impl Remote {
             ssh: Arc::default(),
             replace: Arc::default(),
             askpass: crate::askpass::socket(&dirs.runtime),
+            asking: Arc::default(),
         }
     }
 
@@ -350,6 +367,7 @@ impl Remote {
             ssh: self.ssh.clone(),
             replace: self.replace.clone(),
             askpass: self.askpass.clone(),
+            asking: self.asking.clone(),
         }
     }
 
@@ -452,7 +470,7 @@ impl Remote {
             let _ = old.wait();
         }
         let mut stream = ours;
-        let status = status_line(&mut stream).map_err(|error| {
+        let status = status_line(&mut stream, STATUS_WAIT, &self.asking).map_err(|error| {
             let said = said.lock().unwrap().clone();
             Outcome::Failed(if said.is_empty() { error.to_string() } else { said })
         })?;
@@ -499,14 +517,31 @@ fn text(status: &serde_json::Value, field: &str) -> String {
 }
 
 /// The proxy's first line, a byte at a time: whatever follows it is the
-/// protocol and must stay in the socket (D204).
-fn status_line(stream: &mut UnixStream) -> std::io::Result<serde_json::Value> {
+/// protocol and must stay in the socket (D204). `wait` is counted only
+/// while nobody is answering a question of `ssh`'s (`asking`): a person
+/// typing a passphrase is not a computer out of reach.
+fn status_line(stream: &mut UnixStream, wait: Duration, asking: &AtomicBool) -> std::io::Result<serde_json::Value> {
     use std::io::Read as _;
-    stream.set_read_timeout(Some(STATUS_WAIT))?;
+    let slice = STATUS_SLICE.min(wait);
+    stream.set_read_timeout(Some(slice))?;
+    let mut waited = Duration::ZERO;
     let mut line = Vec::new();
     let mut byte = [0u8];
     loop {
-        stream.read_exact(&mut byte)?;
+        // One byte: a timed-out read takes nothing from the stream.
+        match stream.read_exact(&mut byte) {
+            Ok(()) => {}
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                if !asking.load(std::sync::atomic::Ordering::Acquire) {
+                    waited += slice;
+                }
+                if waited >= wait {
+                    return Err(error);
+                }
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
         if byte[0] == b'\n' {
             break;
         }
@@ -546,6 +581,10 @@ impl Backend for Remote {
 
     fn replace_next(&self) {
         self.replace.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    fn asking(&self, open: bool) {
+        self.asking.store(open, std::sync::atomic::Ordering::Release);
     }
 
     fn install(&self, path: String, events: UnboundedSender<LinkEvent>) {
@@ -698,6 +737,28 @@ mod tests {
         assert_eq!(status["status"], "missing");
         assert!(status["path"].as_str().unwrap().ends_with(".molf/server/abc123/molf-server"));
         assert!(!status["platform"].as_str().unwrap().is_empty());
+    }
+
+    /// The wait for the status line stands still while a question is
+    /// open, and runs out once none is.
+    #[test]
+    fn the_status_wait_pauses_while_a_question_is_open() {
+        use std::io::Write as _;
+        let wait = Duration::from_millis(300);
+        let (mut ours, mut theirs) = UnixStream::pair().unwrap();
+        let asking = AtomicBool::new(true);
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(900));
+            theirs.write_all(b"{\"status\":\"ready\"}\n").unwrap();
+            theirs
+        });
+        let status = status_line(&mut ours, wait, &asking).expect("not out of time while asked");
+        assert_eq!(status["status"], "ready");
+        let _theirs = writer.join().unwrap();
+        asking.store(false, std::sync::atomic::Ordering::Release);
+        let started = std::time::Instant::now();
+        assert!(status_line(&mut ours, wait, &asking).is_err());
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     /// A session is a child with a terminal; a name with a parenthesis

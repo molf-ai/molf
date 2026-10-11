@@ -160,7 +160,7 @@ impl SettingsView {
             Button::new("computer-page-action")
                 .label(label)
                 .small()
-                .on_click(move |_, _, cx| shell::later(cx, move |shell, _| shell.retry_computer(computer, replace)))
+                .on_click(move |_, _, cx| shell::later(cx, move |shell, cx| shell.retry_computer(computer, replace, cx)))
         });
         let standing_card = card(
             colors,

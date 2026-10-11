@@ -141,8 +141,12 @@ impl Shell {
 
     pub(in crate::gui) fn upsert(&mut self, computer: Computer, session: SessionInfo, cx: &mut Context<Self>) {
         let id = key(computer, session.id);
-        let flipped = self.session(id).is_some_and(|before| before.pinned != session.pinned);
-        let attention = self.table.upsert(computer, session.clone(), self.settings().agent.notify);
+        let before = self.session(id).map(|s| s.pinned);
+        let attention = self.table.upsert(computer, session, self.settings().agent.notify);
+        // As the table holds it: an update older than a pin set here keeps
+        // the pin (`SessionList::flips`), and the tab stays where it is.
+        let Some(session) = self.session(id).cloned() else { return };
+        let flipped = before.is_some_and(|before| before != session.pinned);
         if let Some(attention) = attention {
             self.notify_attention(id, attention, cx);
         }

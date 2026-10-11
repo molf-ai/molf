@@ -247,6 +247,21 @@ impl Core {
         self.inner.listener.hosts_changed();
     }
 
+    /// The computer home shows, as the interface last said (D149): kept
+    /// with the hosts, and opaque here — the interface checks it is still
+    /// one of them.
+    pub fn current_host(&self) -> Option<String> {
+        self.inner.stored.lock().unwrap().current.clone()
+    }
+
+    pub fn set_current_host(&self, host: String) {
+        let mut stored = self.inner.stored.lock().unwrap();
+        if stored.current.as_deref() != Some(host.as_str()) {
+            stored.current = Some(host);
+            stored.save(self.inner.storage.as_ref());
+        }
+    }
+
     /// The app is in front: every host is connected and kept so.
     pub fn start(&self) {
         self.inner.active.store(true, std::sync::atomic::Ordering::Release);

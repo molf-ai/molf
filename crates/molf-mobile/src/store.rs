@@ -1,4 +1,5 @@
-//! What the phone keeps: its identity and its hosts (MB4, D126).
+//! What the phone keeps: its identity, its hosts, and what the person chose
+//! among them (MB4, D126, D238).
 //!
 //! One blob, handed to the foreign side as bytes: on Android it goes into a
 //! file wrapped by a key from the Keystore, in tests into memory. The core
@@ -50,6 +51,11 @@ pub struct Stored {
     /// host's id (D210): the phone's own, not the window's.
     #[serde(default)]
     pub order: molf_client::Order<(String, u64)>,
+    /// The computer home shows, by fingerprint, or the interface's word for
+    /// all of them (D149): the app opens on it. Which one it is is no
+    /// secret, but one keeper of the phone's choices beats two (D238).
+    #[serde(default)]
+    pub current: Option<String>,
 }
 
 impl Stored {
@@ -102,5 +108,21 @@ impl MemoryStorage {
 
     pub fn with(bytes: Vec<u8>) -> Arc<Self> {
         Arc::new(Self(std::sync::Mutex::new(Some(bytes))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a phone kept before a field was added is read, not lost: the
+    /// blob holds the identity, and an unreadable one would cost every
+    /// pairing.
+    #[test]
+    fn a_blob_without_the_newer_fields_is_read() {
+        let kept = br#"{"version":1,"identity":null,"hosts":[{"fingerprint":"ab","name":"desk","addrs":[]}]}"#;
+        let stored = Stored::load(MemoryStorage::with(kept.to_vec()).as_ref());
+        assert_eq!(stored.hosts.len(), 1);
+        assert_eq!((stored.voice_host, stored.current), (None, None));
     }
 }

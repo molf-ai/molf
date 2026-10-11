@@ -268,6 +268,7 @@ fn the_stored_state_brings_identity_and_hosts_back() {
     let (core, _) = phone(storage.clone());
     let host = core.pair(link_of(&desk)).expect("paired");
     let fingerprint = core.fingerprint().unwrap();
+    core.set_current_host(host.clone());
     core.stop();
     drop(core);
 
@@ -275,6 +276,7 @@ fn the_stored_state_brings_identity_and_hosts_back() {
     assert_eq!(again.fingerprint(), Some(fingerprint), "a new identity: a second device");
     assert_eq!(again.hosts().len(), 1);
     assert_eq!(again.hosts()[0].id, host);
+    assert_eq!(again.current_host(), Some(host.clone()), "the app opens on it (D149)");
     // And it logs in with the certificate alone: no pairing, one device.
     assert!(until(|| again.hosts()[0].state == HostState::Connected), "{:?}", again.hosts());
     assert_eq!(devices(&desk), 1);

@@ -9,22 +9,17 @@ import androidx.core.content.edit
 /// storage and this phone's model as its name (MB4).
 class MolfApplication : Application() {
     val bridge: CoreBridge by lazy {
-        CoreBridge(KeystoreStorage(this), Build.MODEL, lastHost = PreferencesLastHost(this)).also { it.notifier = Notifier(this) }
+        CoreBridge(KeystoreStorage(this), Build.MODEL, formerCurrent = takeFormerCurrent(this))
+            .also { it.notifier = Notifier(this) }
     }
 }
 
-/// The computer last looked at, in the app's preferences: which one is
-/// current is no secret, so it stays out of the core's sealed blob.
-private class PreferencesLastHost(context: Context) : LastHost {
-    private val preferences = context.getSharedPreferences("molf", Context.MODE_PRIVATE)
-
-    override fun load(): String? = preferences.getString(KEY, null)
-
-    override fun save(host: String) {
-        preferences.edit { putString(KEY, host) }
-    }
-
-    private companion object {
-        const val KEY = "last_host"
-    }
+/// The current computer as builds before D238 kept it, in the app's
+/// preferences; the core keeps it now. Read once and removed, so that a
+/// later change of computer is not undone by it.
+private fun takeFormerCurrent(context: Context): String? {
+    val preferences = context.getSharedPreferences("molf", Context.MODE_PRIVATE)
+    val former = preferences.getString("last_host", null) ?: return null
+    preferences.edit { remove("last_host") }
+    return former
 }

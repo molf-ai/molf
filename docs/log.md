@@ -499,4 +499,8 @@ running on …» (D236); `computer::status::Facts` стал `Context`.
 молчащего клиента, сокеты ушедших окон убираются (89dc7f4); под
 терминалом нет перезапуска в один клик (1b0addd); неудача своего демона —
 своя фраза, не «molf there» (f99a8e0).
+Всё вместе: `cargo clippy --workspace --all-targets` чистый, `cargo test
+--workspace --exclude live` и живой слой зелёные — впервые прогнан и
+`an_installed_server_is_found`; тесты Android (`testDebugUnitTest`,
+эталоны Roborazzi перезаписаны под D246) зелёные.
 

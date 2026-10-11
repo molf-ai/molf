@@ -51,10 +51,12 @@ pub enum RefusedReason {
     /// in the foreground; `details.program` names it.
     ProgramRunning,
     ShuttingDown,
-    /// A call that is not on the phone's list (spec/mobile.md, "Что можно
-    /// удалённому клиенту"), or one a remote client makes that only a local
-    /// one may.
-    Remote,
+    /// A call only a window of the daemon's own machine may make: one not
+    /// on the phone's list (spec/mobile.md, "Что можно удалённому
+    /// клиенту"), or the seat asked for by a window afar (D234). Not
+    /// "remote": that word is the phone's network (`remote.*` in
+    /// daemon.json, `RemoteDisabled`) and nothing else.
+    LocalOnly,
     /// `OpenPairing` while `remote.enabled` is `false` in daemon.json.
     RemoteDisabled,
     /// `Pair` with no window open, or with the wrong secret. A phone the

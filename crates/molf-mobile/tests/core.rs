@@ -71,7 +71,9 @@ fn until(mut check: impl FnMut() -> bool) -> bool {
 
 /// The window's kind of client, to open pairing and to spawn.
 fn desk(daemon: &Daemon) -> (Arc<Client>, Receiver<Event>) {
-    let (framed, hello) = molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, "desk").unwrap();
+    let (framed, hello) =
+        molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, molf_proto::ClientHello::window("desk"))
+            .unwrap();
     let (tx, rx) = channel();
     let client = Client::start(
         framed,

@@ -7,8 +7,8 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use molf_client::{Client, Event};
-use molf_proto::{Call, CallResult, Encoding, ScreenReplica, SessionId, SessionInfo};
+use molf_client::{Client, Event, ScreenReplica};
+use molf_proto::{Call, CallResult, Encoding, SessionId, SessionInfo};
 
 /// How long one call may take before it counts as unanswered.
 const ANSWER: Duration = Duration::from_secs(5);
@@ -31,7 +31,9 @@ impl Observer {
         {
             return Some(client.clone());
         }
-        let (framed, hello) = molf_client::connect(&self.socket, Encoding::MessagePack, "molf-live").ok()?;
+        let (framed, hello) =
+            molf_client::connect(&self.socket, Encoding::MessagePack, molf_proto::ClientHello::window("molf-live"))
+                .ok()?;
         let client = Client::start(framed, hello, Box::new(|_: Event| {})).ok()?;
         self.client = Some(client.clone());
         Some(client)

@@ -164,6 +164,37 @@ fn the_server_is_put_there() {
     let _ = std::fs::remove_dir_all(&far_root);
 }
 
+/// D228: a `molf-server` of this build installed over there — here, on
+/// the far side's `PATH` only — is used as it is: no copy is put in
+/// `~/.molf/server`, and no "Needs molf".
+#[test]
+fn an_installed_server_is_found() {
+    let far_root = std::path::PathBuf::from(format!("/tmp/molf-far-n-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&far_root);
+    std::fs::create_dir_all(&far_root).unwrap();
+    let sshd = Sshd::start(&far_root, &server_binary());
+    std::fs::remove_dir_all(sshd.home.join(".molf/server")).unwrap();
+    let installed = far_root.join("installed");
+    std::fs::create_dir_all(&installed).unwrap();
+    std::fs::copy(server_binary(), installed.join("molf-server")).unwrap();
+    // Every command over there runs through the sshd's script: the
+    // installed directory goes first on its PATH, as a package's would.
+    let remote = far_root.join("ssh/remote");
+    let script = std::fs::read_to_string(&remote).unwrap();
+    let script = script.replacen("\nexport HOME=", &format!("\nexport PATH='{}':\"$PATH\"\nexport HOME=", installed.display()), 1);
+    std::fs::write(&remote, script).unwrap();
+    let app = App::launch_with(Options {
+        settings: Some(format!(r#"{{ "computers": ["{HOST}"] }}"#)),
+        path_prepend: Some(sshd.bin.clone()),
+        ..Options::default()
+    });
+    wait_until("a daemon over ssh", STARTUP, || sshd.dirs.socket().exists().then_some(()));
+    assert!(!sshd.home.join(".molf/server").exists(), "nothing was put there");
+    drop(app);
+    drop(sshd);
+    let _ = std::fs::remove_dir_all(&far_root);
+}
+
 /// D214: which computer recognises is the app's, on Microphone, with the
 /// computers to choose from; a daemon's pages do not hold it.
 #[test]

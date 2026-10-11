@@ -21,10 +21,12 @@ use std::{
 use molf_platform::wake::{self, Ready, WakeReader};
 use molf_proto::{
     Call, CallError, CallResult, ClientMessage, Encoding, ErrorCode, Framed, Input, InputEvent, ProtocolError, Recv,
-    RefusedReason, ScreenDelta, ScreenTracker, SearchMatch, ServerHello, ServerMessage, SessionId, Transport, Update,
-    VoiceFailure, WirePath,
+    RefusedReason, Role, ScreenDelta, SearchMatch, ServerHello, ServerMessage, SessionId, Transport, Update,
+    VoiceFailure,
 };
 use molf_session::InputError;
+
+use crate::tracker::ScreenTracker;
 
 use crate::{
     convert,
@@ -336,7 +338,6 @@ impl Connection {
             daemon_version: env!("CARGO_PKG_VERSION").to_string(),
             run: self.hub.run.clone(),
             uptime_secs: self.hub.started.elapsed().as_secs(),
-            home: crate::hub::home().map(WirePath::new),
             machine: self.hub.machine(),
         }))?;
         loop {
@@ -427,29 +428,26 @@ impl Connection {
             }
             Gate::Refuse => {
                 let ClientMessage::Request(request) = message else { unreachable!("gate refuses requests only") };
-                self.outbox.reply(request.id, CallResult::Error(CallError::refused(RefusedReason::Remote)));
+                self.outbox.reply(request.id, CallResult::Error(CallError::refused(RefusedReason::LocalOnly)));
                 return Ok(());
             }
         }
         match message {
-            ClientMessage::Hello(hello) => {
-                if hello.watcher {
-                    self.hub.client_watches(self.client);
+            ClientMessage::Hello(hello) => match (self.peer, hello.role) {
+                // Over the network the listener has decided already: a phone
+                // or a guest, whatever the hello says (D206, D234).
+                (Some(Peer::Device(_)), _) => self.tell_mobile_settings(),
+                (Some(_), _) => {}
+                (None, Role::Watcher) => self.hub.client_watches(self.client),
+                (None, Role::WindowAfar | Role::Phone) => self.hub.client_is_window_afar(self.client),
+                // This machine's window: where it draws is where new
+                // sessions start (D208).
+                (None, Role::Window { desktop }) => {
+                    if let Some(desktop) = desktop {
+                        self.hub.launcher().set_desktop(desktop);
+                    }
                 }
-                // Only over the unix socket: a phone is a phone whatever
-                // its hello says, and the listener decides that (D206).
-                if hello.remote && self.peer.is_none() {
-                    self.hub.client_is_window_afar(self.client);
-                }
-                // This machine's window only: a desktop elsewhere is not a
-                // display here (D208).
-                if let Some(desktop) = hello.desktop.filter(|_| !hello.remote && self.peer.is_none()) {
-                    self.hub.launcher().set_desktop(desktop);
-                }
-                if let Some(Peer::Device(_)) = self.peer {
-                    self.tell_mobile_settings();
-                }
-            }
+            },
             ClientMessage::Input { input } => self.input(input),
             ClientMessage::Ack { session, generation } => {
                 if let Some(attachment) = self.attachments.get_mut(&session)

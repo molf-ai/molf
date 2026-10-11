@@ -19,6 +19,11 @@ cli-daemon-no-answer = The daemon is running but did not answer.
 cli-daemon-not-stopped = The daemon did not stop in time.
 cli-daemon-not-started = The daemon could not be started: { $error }
 cli-daemon-gone = The connection to the daemon was lost.
+cli-daemon-other-build-running = { $count ->
+    [one] A daemon of another build ({ $build }) is running here with { $count } session, and this molf-server cannot talk to it. "molf-server stop" stops it, and the session with it.
+   *[other] A daemon of another build ({ $build }) is running here with { $count } sessions, and this molf-server cannot talk to it. "molf-server stop" stops it, and every session in it.
+}
+cli-daemon-other-build = A daemon of another build ({ $build }) is running here, and this molf-server cannot talk to it. "molf-server stop" stops it, and every session in it.
 
 ## Pairing a phone from the terminal (MB4)
 

@@ -1,12 +1,9 @@
 //! The window role (A3): windows, layout, terminal copies, focus, themes — and
 //! no pty, no engine.
 
-mod ask;
-mod computers;
-mod connection;
+pub(crate) mod computer;
 mod control;
 mod folders;
-pub(crate) mod link;
 mod look;
 mod notify;
 mod pairing;
@@ -62,7 +59,6 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
         // Installed by the shell, which also watches it (C4).
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), platform);
 
-        cx.set_global(connection::Connection::default());
         shell::Shell::start(dirs.clone(), settings, keymap, cwd.clone(), json, cx);
         cx.activate(true);
     });
@@ -85,7 +81,7 @@ pub(crate) fn picker_remove_computer(window: &mut gpui_kit::Window, cx: &mut gpu
                     let count = sessions.iter().filter(|(k, _)| k.computer == c).count();
                     crate::t!("computer-sessions-count", count = count)
                 } else {
-                    crate::t!("computer-offline")
+                    shell.status(c).word
                 }),
                 value: c.to_string(),
             })

@@ -4,7 +4,9 @@
 //! row of one computer stands among another's rows can only be the client's.
 //!
 //! The daemons keep what is a property of the session itself — pinned or
-//! not — and their creation order; the order here is laid over that.
+//! not — and list their sessions in creation order; every other rule of
+//! the order is here, and only here (D233): pinned first, the person's
+//! placing, and where a row goes when it is pinned or unpinned.
 
 use std::{collections::HashMap, hash::Hash};
 
@@ -82,6 +84,18 @@ impl<K: Clone + Eq + Hash> Order<K> {
         self.keys = keys;
     }
 
+    /// `key` was just pinned or unpinned here (D115): it goes to the line
+    /// between the sections — the end of the pinned, the start of the
+    /// others. `sessions` as [`arrange`](Self::arrange) takes them, with
+    /// `key` already on its new side. Another client that only hears of
+    /// the pin keeps the row where it stood among its new neighbours.
+    pub fn pin(&mut self, sessions: impl IntoIterator<Item = (K, bool)>, key: K) {
+        let sessions: Vec<(K, bool)> = sessions.into_iter().collect();
+        let line = sessions.iter().filter(|(k, pinned)| *pinned && *k != key).count();
+        let shown = self.arrange(sessions);
+        self.place(&shown, key, line);
+    }
+
     /// Forgets sessions that are gone for good: their computer said so.
     pub fn retain(&mut self, keep: impl Fn(&K) -> bool) {
         self.keys.retain(keep);
@@ -130,6 +144,23 @@ mod tests {
         assert_eq!(order.keys(), &[3, 10, 1, 2]);
         let back = [(1, false), (2, false), (3, false), (10, false)];
         assert_eq!(arranged(&order, &back), vec![3, 10, 1, 2]);
+    }
+
+    /// D115: pinned here — the end of the pinned; unpinned — the start of
+    /// the others, whatever the creation order says.
+    #[test]
+    fn a_pin_goes_to_the_line() {
+        let mut order = Order::default();
+        let mut sessions = vec![(1, true), (2, false), (3, false), (4, false)];
+        sessions[2].1 = true;
+        order.pin(sessions.clone(), 3);
+        assert_eq!(arranged(&order, &sessions), vec![1, 3, 2, 4], "the end of the pinned");
+        sessions[0].1 = false;
+        order.pin(sessions.clone(), 1);
+        assert_eq!(arranged(&order, &sessions), vec![3, 1, 2, 4], "the start of the others");
+        // A new session: at the end, unplaced.
+        sessions.push((5, false));
+        assert_eq!(arranged(&order, &sessions), vec![3, 1, 2, 4, 5]);
     }
 
     #[test]

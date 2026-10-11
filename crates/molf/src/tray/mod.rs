@@ -21,7 +21,7 @@ use std::{
 
 use molf_client::{Client, Event};
 use molf_platform::Dirs;
-use molf_proto::{AgentState, Call, CallResult, Encoding, SessionId, SessionInfo, Update};
+use molf_proto::{AgentState, Call, CallResult, ClientHello, Encoding, Role, SessionId, SessionInfo, Update};
 
 /// What the icon and its menu show. Recomputed from the list on every change.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -93,14 +93,15 @@ enum Message {
 
 pub fn run(dirs: Dirs) -> i32 {
     let name = format!("molf-tray/{}", env!("CARGO_PKG_VERSION"));
-    let (framed, hello) = match molf_client::connect_watcher(&dirs.socket(), Encoding::MessagePack, &name) {
-        Ok(connected) => connected,
-        // Started by a daemon that has already left: nothing to show.
-        Err(error) => {
-            tracing::info!("tray: no daemon ({error})");
-            return 0;
-        }
-    };
+    let (framed, hello) =
+        match molf_client::connect(&dirs.socket(), Encoding::MessagePack, ClientHello::new(&name, Role::Watcher)) {
+            Ok(connected) => connected,
+            // Started by a daemon that has already left: nothing to show.
+            Err(error) => {
+                tracing::info!("tray: no daemon ({error})");
+                return 0;
+            }
+        };
     let (sender, messages) = channel();
     let events = sender.clone();
     let client = match Client::start(

@@ -194,8 +194,9 @@ impl Hub {
         (!(foreground.leader && shell)).then(|| foreground.command())
     }
 
-    /// A session pinned or unpinned (D115). Only the section is the
-    /// daemon's: the order of rows is each client's own (D210). A session
+    /// A session pinned or unpinned (D115). Only the flag is the daemon's:
+    /// the order of rows, the line between the sections included, is each
+    /// client's own (D210, D233). A session
     /// that changed sides goes to every client as a change of the session;
     /// one already on that side changes nothing.
     pub fn set_pinned(&self, id: SessionId, pinned: bool) -> Result<(), CallError> {
@@ -269,11 +270,6 @@ fn new_session_id(registry: &Registry) -> SessionId {
 
 pub(super) fn canonical(path: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(path).ok()
-}
-
-/// The daemon's home, as a session's cwd would name it.
-pub(crate) fn home() -> Option<PathBuf> {
-    canonical(Path::new(&std::env::var_os("HOME")?))
 }
 
 /// `~` is the daemon's home: a phone cannot know it and asks for it by

@@ -1,0 +1,165 @@
+//! Dictation (V1–V8, D203, D214).
+
+use super::*;
+
+/// V1–V2: the key opens the microphone for the terminal it is pressed in,
+/// and there is one recording for the whole window process: cancelled from
+/// another terminal, it is gone. Stopping is not tested here — it sends the
+/// recording to the service from a thread of its own, which the test
+/// scheduler cannot follow (TS2); the live layer does that end to end.
+#[gpui_kit::test]
+fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &mut TestAppContext) {
+    launch(cx, Daemon::default());
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            // No microphone here: a recording nobody feeds stays open.
+            shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
+            let window = shell.model().windows()[0].id;
+            shell.spawn_at(crate::gui::table::HERE, PathBuf::from("/"), Place::Window(window), cx);
+        })
+    });
+    cx.run_until_parked();
+    let window = cx.windows()[0];
+    let dictation = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell::shell(cx).read(cx).dictation().map(|d| (d.phase, d.target.session)))
+    };
+
+    cx.simulate_keystrokes(window, "alt-1");
+    cx.simulate_keystrokes(window, "ctrl-q");
+    cx.run_until_parked();
+    assert_eq!(dictation(cx), Some((crate::gui::voice::Phase::Recording, SessionId::new(0, 1))));
+
+    cx.simulate_keystrokes(window, "alt-2");
+    cx.run_until_parked();
+    assert_eq!(dictation(cx).map(|d| d.1), Some(SessionId::new(0, 1)), "the target does not follow the focus");
+    window
+        .update(cx, |_, window, cx| window.dispatch_action(Box::new(molf_keymap::actions::voice::Cancel), cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(dictation(cx), None);
+}
+
+/// V8: with voice off in the daemon the key does nothing at all; the
+/// daemon turning it on, the same key records.
+#[gpui_kit::test]
+fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    daemon.0.voice_off.set(true);
+    launch(cx, daemon);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            // No microphone here: a recording nobody feeds stays open.
+            shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
+            let window = shell.model().windows()[0].id;
+            shell.spawn_at(crate::gui::table::HERE, PathBuf::from("/"), Place::Window(window), cx);
+        })
+    });
+    cx.run_until_parked();
+    let window = cx.windows()[0];
+    let recording = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).dictation().is_some());
+
+    cx.simulate_keystrokes(window, "alt-1");
+    cx.simulate_keystrokes(window, "ctrl-q");
+    cx.run_until_parked();
+    assert!(!recording(cx), "no recording while voice is off");
+
+    cx.update(|cx| {
+        shell::shell(cx)
+            .update(cx, |shell, cx| shell.on_update(crate::gui::table::HERE, Update::Voice { enabled: true }, cx))
+    });
+    cx.simulate_keystrokes(window, "ctrl-q");
+    cx.run_until_parked();
+    assert!(recording(cx), "the same key records once the daemon says voice is on");
+    // Ended here, not by the teardown: a recorder thread outliving the
+    // test wakes the scheduler from the wrong thread.
+    window
+        .update(cx, |_, window, cx| window.dispatch_action(Box::new(molf_keymap::actions::voice::Cancel), cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(!recording(cx));
+}
+
+/// V5: the pill sits in the terminal the text will go to, and a window that
+/// does not show that terminal says so in its top bar instead. Escape
+/// discards while the microphone is open, and so does the pill's cross.
+#[gpui_kit::test]
+fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppContext) {
+    launch(cx, Daemon::default());
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            // No microphone here: a recording nobody feeds stays open.
+            shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
+            let window = shell.model().windows()[0].id;
+            shell.spawn_at(crate::gui::table::HERE, PathBuf::from("/"), Place::Window(window), cx);
+        })
+    });
+    cx.run_until_parked();
+    let window = cx.windows()[0];
+    let recording = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).dictation().is_some());
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let shown = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        vcx.debug_bounds(selector).is_some()
+    };
+
+    vcx.simulate_keystrokes("alt-1 ctrl-q");
+    assert!(shown(&mut vcx, "Stop and paste here"), "the pill is in the target");
+    assert!(!shown(&mut vcx, "Stop recording and put the text into the terminal"), "and nowhere else");
+
+    vcx.simulate_keystrokes("alt-2");
+    assert!(!shown(&mut vcx, "Stop and paste here"));
+    assert!(shown(&mut vcx, "Stop recording and put the text into the terminal"), "the top bar says it instead");
+
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!recording(cx), "escape discards from any terminal");
+
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_keystrokes("alt-1 ctrl-q");
+    let cross = center(&mut vcx, "Discard the recording");
+    vcx.simulate_click(cross, Modifiers::default());
+    vcx.run_until_parked();
+    assert!(!recording(cx), "the cross discards");
+}
+
+/// D203: whose daemon recognises — the one `voice.host` names; without a
+/// name, the session's own computer when its daemon has voice on, else the
+/// first that has.
+#[gpui_kit::test]
+fn dictation_goes_to_the_computer_that_can_hear_it(cx: &mut TestAppContext) {
+    let here = Daemon::default();
+    here.0.voice_off.set(true);
+    launch_with_settings(cx, here, Some(r#"{ "computers": ["devbox"] }"#));
+    let host = |cx: &mut TestAppContext, near| cx.update(|cx| shell::shell(cx).read(cx).voice_host(near));
+    assert_eq!(host(cx, Some(0)), Some(1), "this machine has voice off: devbox hears it");
+    assert_eq!(host(cx, None), Some(1));
+
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(0, Update::Voice { enabled: true }, cx)));
+    assert_eq!(host(cx, Some(0)), Some(0), "the session's own computer first");
+    assert_eq!(host(cx, Some(1)), Some(1));
+
+    // Named in the settings: that one, whatever session is dictated into.
+    let edit = molf_settings::Edit::set(&["voice", "host"], "devbox");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.edit_settings(vec![edit], cx)));
+    cx.run_until_parked();
+    assert_eq!(host(cx, Some(0)), Some(1));
+}
+
+/// D214: which computer recognises is the app's setting, on Microphone,
+/// and says in words what that means now; a daemon's Dictation page only
+/// points there.
+#[gpui_kit::test]
+fn runs_on_is_on_the_apps_microphone_page(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"], "voice": { "host": "devbox" } }"#));
+    // Microphone itself lists the real devices on a thread of its own,
+    // which layer 2 cannot have: its row is seen in layer 3.
+    cx.update(|cx| crate::gui::settings::open_on(Some(crate::gui::settings::Section::Dictation), None, cx));
+    cx.run_until_parked();
+    let settings = *cx.windows().last().unwrap();
+    let mut vcx = VisualTestContext::from_window(settings, cx);
+    assert!(vcx.debug_bounds("runs-on").is_none(), "not among the daemon's");
+    assert!(vcx.debug_bounds("go-runs-on").is_some(), "a pointer to it");
+    // Named there, and devbox hears: the dictation goes to it.
+    let host = cx.update(|cx| shell::shell(cx).read(cx).voice_host(Some(0)));
+    assert_eq!(host, Some(1));
+}

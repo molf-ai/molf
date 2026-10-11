@@ -46,7 +46,6 @@ use molf_platform::Dirs;
 use molf_proto::{InstalledAgent, Update};
 use molf_settings::DaemonSettings;
 
-pub(crate) use self::sessions::home;
 use crate::{
     clock::Clock,
     entry::Entry,
@@ -127,7 +126,7 @@ impl Hub {
                 net,
                 run: new_run_id(),
                 started: Instant::now(),
-                machine: crate::machine::read(&dirs),
+                machine: molf_client::machine::local(&dirs),
                 clock,
                 launcher,
                 registry: Mutex::new(Registry::new()),

@@ -8,31 +8,31 @@
 //! daemon sent them.
 
 use std::{
+    cell::RefCell,
     os::unix::net::UnixStream,
     path::PathBuf,
+    rc::Rc,
     sync::{Arc, Mutex, atomic::AtomicBool},
     time::Duration,
 };
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use molf_client::{Client, Event};
+use molf_client::{Client, Event, daemon::NoDaemon};
 use molf_platform::Dirs;
 use molf_proto::{
-    Call, CallError, CallResult, ClientHello, DESKTOP_VARS, Encoding, Machine, Os, ProtocolError, ServerHello,
-    Transport, Update, WirePath,
+    Call, CallError, CallResult, ClientHello, DESKTOP_VARS, Encoding, Machine, ProtocolError, Role, ServerHello,
+    Transport, Update,
 };
 
 use crate::t;
 
-/// How long after a lost connection the next attempt is made (PR16). A
-/// daemon that crashed is started again; one that was told to stop is not.
-pub const RECONNECT_AFTER: Duration = Duration::from_secs(1);
-
 pub enum LinkEvent {
-    /// Connected. The client is what terminals talk to directly — input and
-    /// screens; a stand-in daemon in the tests has none. The facts are what
-    /// the daemon's hello said of its machine.
-    Connected(Option<Arc<Client>>, Box<Facts>),
+    /// Connected. The client is what the line's calls go through and what
+    /// terminals talk to directly — input and screens; a stand-in daemon in
+    /// the tests has none. Handed to the line, which is its one keeper
+    /// (`ClientSlot`). The machine is what the daemon's hello said of the
+    /// one it runs on.
+    Connected(Option<Arc<Client>>, Box<Machine>),
     /// Could not connect or start a daemon.
     Failed(Failure),
     Update(Update),
@@ -125,61 +125,16 @@ pub enum Refusal {
     /// is what `uname -sm` says, so the right build can be fetched.
     ServerMissing { build: String, platform: String, path: String },
     /// A daemon of another build runs there (D204), with this many
-    /// sessions; `None` where that cannot be told — over `ssh`, or here
-    /// when its processes could not be read (D223).
+    /// sessions, counted by its processes here or by the proxy there;
+    /// `None` where they could not be read (D223).
     OtherBuild { daemon: String, this: String, sessions: Option<usize> },
 }
 
-/// What the daemon said of the machine it runs on (plan/remote.md, step 4).
-/// The window used to read these from its own machine; for a daemon on
-/// another one they are wrong — its home, its host name, its shells.
-#[derive(Debug, Clone)]
-pub struct Facts {
-    /// Canonical, as session folders are: what `~` stands for.
-    pub home: Option<PathBuf>,
-    pub machine: Machine,
-}
-
-impl Facts {
-    /// Before any daemon has answered: this machine, where the daemon the
-    /// window starts will run. Nothing is spawned before the hello, so
-    /// these stand only for what the window shows while it connects.
-    pub fn here(dirs: &Dirs) -> Self {
-        Facts {
-            home: dirs.home.clone(),
-            machine: Machine {
-                host: molf_platform::host::name().to_string(),
-                name: molf_platform::host::name().to_string(),
-                os: match molf_platform::Platform::current() {
-                    molf_platform::Platform::Linux => Os::Linux,
-                    molf_platform::Platform::MacOs => Os::Macos,
-                },
-                daemon_file: WirePath::new(dirs.daemon_file()),
-                shells: Vec::new(),
-                login_shell: String::new(),
-            },
-        }
-    }
-
-    /// Another computer before its daemon has answered: nothing known but
-    /// the name it goes by.
-    pub fn unknown(name: &str) -> Self {
-        Facts {
-            home: None,
-            machine: Machine {
-                host: name.to_string(),
-                name: name.to_string(),
-                os: Os::Linux,
-                daemon_file: WirePath::new(""),
-                shells: Vec::new(),
-                login_shell: String::new(),
-            },
-        }
-    }
-
-    pub fn of(hello: &ServerHello) -> Self {
-        Facts { home: hello.home.as_ref().map(|home| home.as_path().to_path_buf()), machine: hello.machine.clone() }
-    }
+/// Another computer before its daemon has answered: nothing known but the
+/// name it goes by. This machine before its daemon answers is
+/// `molf_client::machine::local`, read as the daemon reads it (D231).
+pub fn unknown(name: &str) -> Machine {
+    Machine { host: name.to_string(), name: name.to_string(), ..Machine::default() }
 }
 
 /// Where the window's calls go: the daemon behind its socket, or, in layer 2
@@ -188,9 +143,13 @@ pub trait Backend: 'static {
     /// Connect in the background, starting a daemon if `start` allows it.
     /// The outcome and every update after it arrive through `events`.
     fn connect(&self, start: bool, events: UnboundedSender<LinkEvent>);
-    /// A call whose answer is handed to `reply` after every update sent
-    /// before it.
-    fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>);
+    /// A call while the line has no client — before the first connection,
+    /// or with a stand-in daemon that answers in its place. A real daemon
+    /// is spoken to only through the client.
+    fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
+        let _ = call;
+        reply(CallResult::Error(CallError::failed("not connected")));
+    }
     /// The next connection replaces a daemon of another build there (D204).
     fn replace_next(&self) {}
     /// A question of this computer's `ssh` is open in the window, or no
@@ -207,7 +166,33 @@ pub trait Backend: 'static {
     }
 }
 
+/// The client of a line's present connection, where everyone who needs
+/// it reads it: the line, which sets it as `Connected` comes in and clears
+/// it as the line closes, its calls, and the terminal views of its
+/// sessions, which are handed this slot when they are made. A view reads
+/// it whenever it sends, so the client replaced after a reconnect is the
+/// one it reaches. One slot per line: there is no second place a client of
+/// a computer is kept. On the GPUI thread only.
+#[derive(Clone, Default)]
+pub struct ClientSlot(Rc<RefCell<Option<Arc<Client>>>>);
+
+impl ClientSlot {
+    /// `None` while the line is not connected: callers do nothing then,
+    /// and the interface shows that they cannot (W28).
+    pub fn get(&self) -> Option<Arc<Client>> {
+        self.0.borrow().clone().filter(|client| client.is_connected())
+    }
+
+    fn set(&self, client: Option<Arc<Client>>) -> Option<Arc<Client>> {
+        self.0.replace(client)
+    }
+}
+
 pub struct Link {
+    /// Before the backend: dropped, the line says goodbye on its
+    /// connection before whatever carries it — another computer's `ssh` —
+    /// is ended.
+    client: ClientSlot,
     backend: Box<dyn Backend>,
     sender: UnboundedSender<LinkEvent>,
 }
@@ -215,7 +200,18 @@ pub struct Link {
 impl Link {
     pub fn new(backend: Box<dyn Backend>) -> (Self, UnboundedReceiver<LinkEvent>) {
         let (sender, receiver) = unbounded();
-        (Self { backend, sender }, receiver)
+        (Self { client: ClientSlot::default(), backend, sender }, receiver)
+    }
+
+    /// The client of the present connection, for the views that talk to
+    /// the daemon themselves.
+    pub fn client(&self) -> &ClientSlot {
+        &self.client
+    }
+
+    /// The connection came up with `client`, or went down (`None`).
+    pub fn set_client(&self, client: Option<Arc<Client>>) {
+        self.client.set(client);
     }
 
     /// Connects in the background. After an explicit Shutdown nothing starts
@@ -246,12 +242,23 @@ impl Link {
     /// and then be taken in against a newer picture.
     pub fn request(&self, call: Call, token: u64) {
         let sender = self.sender.clone();
-        self.backend.request(
-            call,
-            Box::new(move |result| {
-                let _ = sender.unbounded_send(LinkEvent::Reply { token, result });
-            }),
-        );
+        let reply = move |result| {
+            let _ = sender.unbounded_send(LinkEvent::Reply { token, result });
+        };
+        match self.client.0.borrow().as_ref() {
+            Some(client) => client.request_with(call, reply),
+            None => self.backend.request(call, Box::new(reply)),
+        }
+    }
+}
+
+impl Drop for Link {
+    /// The window let go of the line: a goodbye on the connection, so the
+    /// daemon does not log a reset (`Client::close`).
+    fn drop(&mut self) {
+        if let Some(client) = self.client.set(None) {
+            client.close(Duration::from_millis(200));
+        }
     }
 }
 
@@ -261,13 +268,11 @@ pub struct Daemon {
     encoding: Encoding,
     /// The next connection stops a daemon of another build first (D204).
     replace: Arc<AtomicBool>,
-    /// Set by the connecting thread before it says it connected.
-    client: Arc<Mutex<Option<Arc<Client>>>>,
 }
 
 impl Daemon {
     pub fn new(dirs: Dirs, encoding: Encoding) -> Self {
-        Self { dirs, encoding, client: Arc::default(), replace: Arc::default() }
+        Self { dirs, encoding, replace: Arc::default() }
     }
 }
 
@@ -277,61 +282,52 @@ impl Backend for Daemon {
     }
 
     fn connect(&self, start: bool, sender: UnboundedSender<LinkEvent>) {
-        let (dirs, encoding, slot) = (self.dirs.clone(), self.encoding, self.client.clone());
+        let (dirs, encoding) = (self.dirs.clone(), self.encoding);
         let replace = self.replace.swap(false, std::sync::atomic::Ordering::AcqRel);
         std::thread::Builder::new()
             .name("daemon-connect".into())
             .spawn(move || {
                 // A daemon of another build would not understand a word of
-                // ours (D99): asked first, from its files, never spoken to
-                // (D204). On the person's word it is stopped for this one.
+                // ours (D99): named from its files, never spoken to (D204).
+                // On the person's word it is stopped for this one.
                 let this = env!("MOLF_BUILD");
-                if let Some(running) = molf_platform::running::build(&dirs).filter(|b| b != this) {
-                    if !replace {
-                        let sessions = running_sessions(&dirs);
-                        let refusal = Refusal::OtherBuild { daemon: running, this: this.to_string(), sessions };
+                // Nothing in the window gives up on a daemon that is
+                // starting: a machine under load takes what it takes (DM1,
+                // D66), and the window says it is connecting.
+                let never = AtomicBool::new(false);
+                let mut spawn = || molf_client::daemon::spawn(&server_binary()?, &dirs);
+                let start: Option<&mut dyn FnMut() -> std::io::Result<()>> =
+                    if start { Some(&mut spawn) } else { None };
+                let stream = match molf_client::daemon::ensure(&dirs, this, start, replace, &never) {
+                    Ok(stream) => stream,
+                    Err(NoDaemon::OtherBuild { build, sessions }) => {
+                        let refusal = Refusal::OtherBuild { daemon: build, this: this.to_string(), sessions };
                         let _ = sender.unbounded_send(LinkEvent::Refused(refusal));
                         return;
                     }
-                    if let Err(error) = molf_platform::running::stop(&dirs) {
+                    Err(NoDaemon::NotStopped(error)) => {
                         let _ = sender.unbounded_send(LinkEvent::Failed(Failure::OldStayed(error.to_string())));
                         return;
                     }
-                }
+                    // A daemon that cannot start says why in its log.
+                    Err(error @ (NoDaemon::NotStarted(_) | NoDaemon::Cancelled)) => {
+                        let detail = format!("{error}; see {}", dirs.daemon_log().display());
+                        let _ = sender.unbounded_send(LinkEvent::Failed(Failure::Daemon(detail)));
+                        return;
+                    }
+                    Err(error @ NoDaemon::NotRunning(_)) => {
+                        let _ = sender.unbounded_send(LinkEvent::Failed(Failure::Daemon(error.to_string())));
+                        return;
+                    }
+                };
                 let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
                 // Where this window's desktop is: the daemon starts its
                 // sessions there (D208).
-                let hello = ClientHello { desktop: Some(desktop()), ..ClientHello::named(&name) };
-                let connection = if start {
-                    // Nothing in the window gives up on a daemon that is
-                    // starting: a machine under load takes what it takes
-                    // (DM1, D66), and the window says it is connecting.
-                    let never = AtomicBool::new(false);
-                    molf_client::connect_or_start_as(&dirs.socket(), encoding, &hello, || spawn_daemon(&dirs), &never)
-                        // A daemon that cannot start says why in its log.
-                        .map_err(|error| {
-                            ProtocolError::Io(std::io::Error::other(format!(
-                                "{error}; see {}",
-                                dirs.daemon_log().display()
-                            )))
-                        })
-                } else {
-                    molf_client::connect_as(&dirs.socket(), encoding, &hello)
-                };
-                start_client(connection, &sender, &slot);
+                let hello = ClientHello::new(&name, Role::Window { desktop: Some(desktop()) });
+                let connection = molf_client::over(stream, encoding, hello);
+                start_client(connection, &sender);
             })
             .expect("connect thread");
-    }
-
-    fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
-        request(&self.client, call, reply)
-    }
-}
-
-fn request(client: &Mutex<Option<Arc<Client>>>, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
-    match client.lock().unwrap().clone() {
-        Some(client) => client.request_with(call, reply),
-        None => reply(CallResult::Error(CallError::failed("not connected"))),
     }
 }
 
@@ -344,14 +340,13 @@ fn request(client: &Mutex<Option<Arc<Client>>>, call: Call, reply: Box<dyn FnOnc
 fn start_client<S: Transport>(
     connection: Result<(molf_proto::Framed<S>, ServerHello), ProtocolError>,
     sender: &UnboundedSender<LinkEvent>,
-    slot: &Mutex<Option<Arc<Client>>>,
 ) {
     let events = sender.clone();
     let gate = Arc::new(Mutex::new(()));
     let held = gate.lock().unwrap();
     let reader_gate = gate.clone();
     let started = connection.and_then(|(framed, hello)| {
-        let facts = Facts::of(&hello);
+        let machine = hello.machine.clone();
         Client::start(
             framed,
             hello,
@@ -363,13 +358,10 @@ fn start_client<S: Transport>(
                 });
             }),
         )
-        .map(|client| (client, facts))
+        .map(|client| (client, machine))
     });
     let _ = sender.unbounded_send(match started {
-        Ok((client, facts)) => {
-            *slot.lock().unwrap() = Some(client.clone());
-            LinkEvent::Connected(Some(client), Box::new(facts))
-        }
+        Ok((client, machine)) => LinkEvent::Connected(Some(client), Box::new(machine)),
         Err(error) => LinkEvent::Failed(Failure::Daemon(error.to_string())),
     });
     drop(held);
@@ -395,7 +387,6 @@ struct Reach {
     encoding: Encoding,
     /// Where `ssh` keeps the master connection all lines to one host share.
     control: PathBuf,
-    client: Arc<Mutex<Option<Arc<Client>>>>,
     children: Mutex<Children>,
     /// The next attempt replaces a daemon of another build (D204).
     replace: AtomicBool,
@@ -462,7 +453,6 @@ impl Remote {
                 name,
                 encoding,
                 control: dirs.runtime.join("ssh-%C"),
-                client: Arc::default(),
                 children: Mutex::default(),
                 replace: AtomicBool::new(false),
                 askpass: crate::askpass::socket(&dirs.runtime),
@@ -575,7 +565,12 @@ impl Reach {
     /// the server. A copy that stalls for `stall` (not counting a question
     /// being answered) is given up, and one whose computer is taken out of
     /// the window ends with it.
-    fn put_file(&self, local: &std::path::Path, path: &str, events: &UnboundedSender<LinkEvent>) -> Result<(), Failure> {
+    fn put_file(
+        &self,
+        local: &std::path::Path,
+        path: &str,
+        events: &UnboundedSender<LinkEvent>,
+    ) -> Result<(), Failure> {
         use std::{
             io::{Read as _, Write as _},
             sync::atomic::{AtomicU64, Ordering},
@@ -722,7 +717,7 @@ impl Reach {
             Some("build_mismatch") => refused(Outcome::Refused(Refusal::OtherBuild {
                 daemon: text(&status, "daemon"),
                 this: text(&status, "proxy"),
-                sessions: None,
+                sessions: status.get("sessions").and_then(|n| n.as_u64()).map(|n| n as usize),
             })),
             Some("missing") => refused(Outcome::Refused(Refusal::ServerMissing {
                 build: env!("MOLF_BUILD").to_string(),
@@ -739,14 +734,20 @@ impl Reach {
 }
 
 /// What runs over there, through whatever shell the account has: this
-/// build's server where it is expected (D202), handed over to its proxy;
-/// otherwise a line saying where it was looked for, and on what. Plain `sh`
-/// whatever the login shell is, and no single quote inside, so fish and csh
-/// pass it through untouched.
+/// build's server, handed over to its proxy, from the first place that has
+/// one (D202, D228) — the copy the window puts there, a Linux archive's
+/// `~/.local/bin`, a Mac's `molf.app`, then `PATH`, where nix and packages
+/// put it. A `molf-server` of another build is passed over: the window
+/// would not understand it (D99). None — a line saying where the copy goes,
+/// and on what. Plain `sh` (`dash` will do) whatever the login shell is,
+/// and no single quote inside, so fish and csh pass it through untouched.
+///
+/// The known places are tried by name, `PATH` last: `ssh host cmd` reads no
+/// profile, so Homebrew's, `~/.local/bin` and an app bundle are not on it.
 fn remote_command(build: &str, replace: bool) -> String {
     let proxy = if replace { "proxy --replace" } else { "proxy" };
     let script = format!(
-        r#"f="$HOME/.molf/server/{build}/molf-server"; if [ -x "$f" ] && [ "$("$f" version 2>/dev/null)" = "{build}" ]; then exec "$f" {proxy}; fi; printf '{{"status":"missing","platform":"%s","path":"%s"}}\n' "$(uname -sm)" "$f""#
+        r#"b="{build}"; c="$HOME/.molf/server/$b/molf-server"; for f in "$c" "$HOME/.local/bin/molf-server" "/Applications/molf.app/Contents/MacOS/molf-server" "$HOME/Applications/molf.app/Contents/MacOS/molf-server" "$(command -v molf-server 2>/dev/null)"; do if [ -n "$f" ] && [ -x "$f" ] && [ "$("$f" version 2>/dev/null)" = "$b" ]; then exec "$f" {proxy}; fi; done; printf '{{"status":"missing","platform":"%s","path":"%s"}}\n' "$(uname -sm)" "$c""#
     );
     // The script's own quotes are single ones only in printf's format,
     // which the outer single quotes cannot hold: they are closed and
@@ -809,8 +810,9 @@ impl Backend for Remote {
             .spawn(move || match this.attempt() {
                 Ok(stream) => {
                     let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
-                    let connection = molf_client::connect_remote(stream, this.encoding, &name);
-                    start_client(connection, &sender, &this.client);
+                    let connection =
+                        molf_client::over(stream, this.encoding, ClientHello::new(&name, Role::WindowAfar));
+                    start_client(connection, &sender);
                 }
                 Err(Outcome::Refused(refusal)) => {
                     let _ = sender.unbounded_send(LinkEvent::Refused(refusal));
@@ -820,10 +822,6 @@ impl Backend for Remote {
                 }
             })
             .expect("connect thread");
-    }
-
-    fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
-        request(&self.reach.client, call, reply)
     }
 
     fn replace_next(&self) {
@@ -856,103 +854,20 @@ pub fn platform_here() -> Option<String> {
 impl Drop for Remote {
     /// The window let go of the computer: its line and its copy end here
     /// and now, and whatever its threads start after this is ended at once.
+    /// The connection itself said goodbye already (`Link`'s drop).
     fn drop(&mut self) {
         let (connect, install) = {
             let mut children = self.reach.children.lock().unwrap();
             children.gone = true;
             (children.connect.take(), children.install.take())
         };
-        if let Some(client) = self.reach.client.lock().unwrap().take() {
-            client.close(Duration::from_millis(200));
-        }
         connect.into_iter().chain(install).for_each(end);
     }
-}
-
-/// How many sessions the daemon running here has, told by its processes
-/// rather than by asking it: a daemon of another build is not spoken to
-/// (D204, D223). Every session is a child of the daemon that leads a
-/// terminal of its own (`setsid` and `TIOCSCTTY` in molf-session); the
-/// other things it starts — an agent's `--version`, the login shell asked
-/// for the environment — have no terminal. `None` when the processes could
-/// not be read: then the person is asked, never the daemon replaced.
-fn running_sessions(dirs: &Dirs) -> Option<usize> {
-    let pid: u32 = std::fs::read_to_string(dirs.lock()).ok()?.trim().parse().ok()?;
-    children_with_terminal(pid).map(|children| children.len())
-}
-
-/// The children of `parent` that have a controlling terminal, by pid.
-#[cfg(target_os = "linux")]
-fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
-    // A pid whose process is gone would count nothing, and nothing would
-    // read as "no sessions".
-    if !std::path::Path::new(&format!("/proc/{parent}")).is_dir() {
-        return None;
-    }
-    let mut children = Vec::new();
-    for entry in std::fs::read_dir("/proc").ok()?.map_while(Result::ok) {
-        let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
-        // Gone meanwhile: not a session.
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
-        if stat_parent_with_terminal(&stat) == Some(parent) {
-            children.push(pid);
-        }
-    }
-    Some(children)
-}
-
-/// The parent of a `/proc/<pid>/stat` line's process when it has a
-/// controlling terminal. The name in parentheses may hold spaces and
-/// parentheses of its own: the fields are counted from its last `)`.
-#[cfg(any(target_os = "linux", test))]
-fn stat_parent_with_terminal(stat: &str) -> Option<u32> {
-    let (_, rest) = stat.rsplit_once(')')?;
-    // state ppid pgrp session tty_nr
-    let fields: Vec<&str> = rest.split_whitespace().take(5).collect();
-    let tty: i64 = fields.get(4)?.parse().ok()?;
-    (tty != 0).then(|| fields[1].parse().ok()).flatten()
-}
-
-#[cfg(target_os = "macos")]
-fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
-    let out = std::process::Command::new("/bin/ps").args(["-A", "-o", "pid=,ppid=,tty="]).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let parent = parent.to_string();
-    let listed = String::from_utf8_lossy(&out.stdout);
-    let children = listed
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let pid = fields.next()?.parse().ok()?;
-            // `??` is no terminal.
-            (fields.next() == Some(parent.as_str()) && fields.next().is_some_and(|tty| !tty.starts_with('?')))
-                .then_some(pid)
-        })
-        .collect();
-    Some(children)
 }
 
 /// The variables of [`DESKTOP_VARS`] this process has: where it draws.
 fn desktop() -> Vec<(String, String)> {
     DESKTOP_VARS.iter().filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?))).collect()
-}
-
-/// The daemon is `molf-server daemon` from beside this executable (D202),
-/// with the directories this process was given, so both look at the same
-/// files (A1). Started unconditionally; the lock sorts out on the daemon's
-/// side which of several started at once gets to serve (DM2).
-pub(crate) fn spawn_daemon(dirs: &Dirs) -> std::io::Result<()> {
-    std::process::Command::new(server_binary()?)
-        .arg("daemon")
-        .args(dirs.as_args())
-        .stdin(std::process::Stdio::null())
-        .spawn()
-        // The child forks and its parent half exits at once; waiting for it
-        // leaves no zombie behind.
-        .and_then(|mut child| child.wait())
-        .map(drop)
 }
 
 /// `molf-server` beside this executable: one delivery, one build (D99).
@@ -985,6 +900,63 @@ mod tests {
         assert_eq!(status["status"], "missing");
         assert!(status["path"].as_str().unwrap().ends_with(".molf/server/abc123/molf-server"));
         assert!(!status["platform"].as_str().unwrap().is_empty());
+    }
+
+    /// A `molf-server` of `build` at `path`: says its build, and what it
+    /// was run as otherwise.
+    fn server_at(path: &std::path::Path, build: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let script = format!("#!/bin/sh\nif [ \"$1\" = version ]; then echo {build}; else echo \"ran $0 $*\"; fi\n");
+        std::fs::write(path, script).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// What the far side prints for `remote_command`, with `home` as its
+    /// `HOME` and `bin` first on a `PATH` that has nothing else of molf's.
+    fn far_side(home: &std::path::Path, bin: &std::path::Path) -> String {
+        let path = format!("{}:/usr/bin:/bin:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+        // The test's own PATH may hold a real molf-server: it goes after a
+        // shadow that is of no build.
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(remote_command("abc123", false))
+            .env("HOME", home)
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// Each place is found, in its order; another build is passed over;
+    /// none is `missing` with the copy's place.
+    #[test]
+    fn the_server_is_looked_for_where_molf_is_installed() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let (h, b) = (home.path(), bin.path());
+        // A shadow of no build first on PATH, so that a real one further on
+        // is never what the test finds.
+        server_at(&b.join("molf-server"), "zzz");
+        assert!(far_side(h, b).contains("\"status\":\"missing\""));
+        assert!(far_side(h, b).contains(".molf/server/abc123/molf-server"));
+
+        server_at(&b.join("molf-server"), "abc123");
+        assert_eq!(far_side(h, b).trim(), format!("ran {}/molf-server proxy", b.display()), "from PATH");
+
+        let app = h.join("Applications/molf.app/Contents/MacOS/molf-server");
+        server_at(&app, "abc123");
+        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", app.display()), "an app before PATH");
+
+        let local = h.join(".local/bin/molf-server");
+        server_at(&local, "other");
+        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", app.display()), "another build passed over");
+        server_at(&local, "abc123");
+        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", local.display()), "~/.local/bin before an app");
+
+        let copy = h.join(".molf/server/abc123/molf-server");
+        server_at(&copy, "abc123");
+        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", copy.display()), "the window's copy first");
     }
 
     /// A stand-in for `ssh`: a script that ignores its arguments.
@@ -1035,7 +1007,8 @@ mod tests {
             reach.put_file(&big, "/x/molf-server", &events)
         });
         let reach = remote.reach.clone();
-        let attempt = std::thread::spawn(move || reach.attempt().err().map(|outcome| matches!(outcome, Outcome::Failed(_))));
+        let attempt =
+            std::thread::spawn(move || reach.attempt().err().map(|outcome| matches!(outcome, Outcome::Failed(_))));
         std::thread::sleep(Duration::from_millis(500));
         let started = std::time::Instant::now();
         let reach = remote.reach.clone();
@@ -1051,7 +1024,11 @@ mod tests {
     #[test]
     fn a_failed_attempt_leaves_no_process_and_keeps_ssh_words() {
         let dir = tempfile::tempdir().unwrap();
-        let remote = remote(dir.path(), "echo 'ssh: connect to host devbox port 22: Connection refused' >&2; exit 255", INSTALL_STALL);
+        let remote = remote(
+            dir.path(),
+            "echo 'ssh: connect to host devbox port 22: Connection refused' >&2; exit 255",
+            INSTALL_STALL,
+        );
         let outcome = remote.reach.attempt().err().unwrap();
         assert!(matches!(
             outcome,
@@ -1083,64 +1060,5 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(status_line(&mut ours, wait, &asking).is_err());
         assert!(started.elapsed() < Duration::from_secs(2));
-    }
-
-    /// A session is a child with a terminal; a name with a parenthesis
-    /// and spaces of its own does not shift the fields.
-    #[test]
-    fn a_session_is_a_child_with_a_terminal() {
-        assert_eq!(stat_parent_with_terminal("812 (zsh) S 700 812 812 34817 812 4194560 0"), Some(700));
-        assert_eq!(stat_parent_with_terminal("813 (claude (x) y) S 700 813 813 34818 813 0"), Some(700));
-        assert_eq!(stat_parent_with_terminal("900 (bash) S 700 900 900 0 -1 0"), None, "no terminal");
-        assert_eq!(stat_parent_with_terminal("garbage"), None);
-    }
-
-    /// The window's own children: one that leads a terminal is counted,
-    /// one without is not, and a pid nobody has is not "no sessions".
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn children_are_counted_by_their_terminal() {
-        use std::os::{fd::FromRawFd as _, unix::process::CommandExt as _};
-        let (mut leader, mut follower) = (0, 0);
-        // SAFETY: plain calls; the descriptors are owned right after.
-        let opened = unsafe {
-            libc::openpty(&mut leader, &mut follower, std::ptr::null_mut(), std::ptr::null(), std::ptr::null())
-        };
-        assert_eq!(opened, 0);
-        let (_leader, follower) =
-            unsafe { (std::fs::File::from_raw_fd(leader), std::fs::File::from_raw_fd(follower)) };
-        let alone = || {
-            let mut command = std::process::Command::new("sleep");
-            command.arg("30");
-            // SAFETY: async-signal-safe calls between fork and exec.
-            unsafe {
-                command.pre_exec(|| {
-                    libc::setsid();
-                    Ok(())
-                })
-            };
-            command
-        };
-        let mut without = alone().spawn().unwrap();
-        let mut session = alone();
-        session.stdin(follower.try_clone().unwrap());
-        // SAFETY: as above; stdin is the terminal by then.
-        unsafe {
-            session.pre_exec(|| {
-                libc::ioctl(0, libc::TIOCSCTTY, 0);
-                Ok(())
-            })
-        };
-        let mut with = session.spawn().unwrap();
-        let counted = children_with_terminal(std::process::id()).unwrap();
-        for child in [&mut without, &mut with] {
-            child.kill().unwrap();
-            child.wait().unwrap();
-        }
-        // Other tests run children of this process meanwhile: only these
-        // two are looked at.
-        assert!(counted.contains(&with.id()));
-        assert!(!counted.contains(&without.id()));
-        assert_eq!(children_with_terminal(u32::MAX), None);
     }
 }

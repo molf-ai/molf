@@ -10,7 +10,8 @@
 //! (`javascript:`, `ssh:`, an editor's or a game launcher's own scheme) is
 //! drawn as the plain text it covers, and a click on it does nothing.
 
-use super::{Span, grid::RowText};
+use super::grid::RowText;
+use molf_proto::Span;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
@@ -169,7 +170,7 @@ mod tests {
 
     #[test]
     fn columns_follow_the_engine_past_a_wide_cluster() {
-        use crate::screen::Cells;
+        use molf_proto::Cells;
         let row = [
             Span { text: "❤\u{fe0f}".into(), cells: Cells::Cluster { wide: true }, ..Span::default() },
             Span::plain(" https://x.org"),

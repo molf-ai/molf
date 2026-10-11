@@ -1,5 +1,5 @@
-//! The list of sessions and who is listening (DM6, S3): the sessions in the
-//! list's order, the connected clients with their outboxes, and what is
+//! The list of sessions and who is listening (DM6, S3): the sessions in
+//! creation order, the connected clients with their outboxes, and what is
 //! written down of it all.
 //!
 //! Everything here lives under the hub's one `registry` lock. Whatever is
@@ -127,9 +127,11 @@ pub enum Removed {
 #[derive(Default)]
 pub struct Registry {
     sessions: HashMap<SessionId, Arc<Entry>>,
-    /// The order the list shows: creation, then whatever the person moved
-    /// (S3). A session registered and not yet started is not in it.
-    order: Vec<SessionId>,
+    /// The sessions in the list, in the order they were listed — which is
+    /// creation (S3). Nothing moves in it: where a row stands for a person
+    /// is their client's (D210, D233), pinned or not. A session registered
+    /// and not yet started is not in it.
+    listed: Vec<SessionId>,
     clients: HashMap<u64, Client>,
     next_client: u64,
     seat: Seat,
@@ -332,56 +334,40 @@ impl Registry {
         self.sessions.insert(entry.id, entry);
     }
 
-    /// Into the list, at the end of its section. `false` when the session
-    /// is already gone.
+    /// Into the list, at its end. `false` when the session is already gone.
     pub fn list(&mut self, id: SessionId) -> bool {
-        let Some(entry) = self.sessions.get(&id) else { return false };
-        if !self.order.contains(&id) {
-            let at = if entry.meta.lock().unwrap().pinned { self.pinned_count() } else { self.order.len() };
-            self.order.insert(at, id);
+        if !self.sessions.contains_key(&id) {
+            return false;
+        }
+        if !self.listed.contains(&id) {
+            self.listed.push(id);
         }
         true
-    }
-
-    fn pinned(&self, id: SessionId) -> bool {
-        self.sessions.get(&id).is_some_and(|entry| entry.meta.lock().unwrap().pinned)
-    }
-
-    fn pinned_count(&self) -> usize {
-        self.order.iter().take_while(|id| self.pinned(**id)).count()
     }
 
     pub fn remove(&mut self, id: SessionId) -> Removed {
         if self.sessions.remove(&id).is_none() {
             return Removed::Absent;
         }
-        let before = self.order.len();
-        self.order.retain(|other| *other != id);
-        if self.order.len() == before { Removed::Unlisted } else { Removed::Listed }
+        let before = self.listed.len();
+        self.listed.retain(|other| *other != id);
+        if self.listed.len() == before { Removed::Unlisted } else { Removed::Listed }
     }
 
-    /// Pins a session or unpins it (D115): a pinned one goes to the end of
-    /// the pinned, an unpinned one to the start of the others. The order a
-    /// person sees is their client's (D210); this one is what a client
-    /// without one starts from. Whether the session changed sides; `None`
-    /// when there is no such session.
+    /// Pins a session or unpins it (D115). Only the flag: where the row
+    /// then stands is its client's (D210, D233). Whether the session changed
+    /// sides; `None` when there is no such session in the list.
     pub fn set_pinned(&mut self, id: SessionId, pinned: bool) -> Option<bool> {
-        let from = self.order.iter().position(|other| *other == id)?;
-        let flipped = {
-            let mut meta = self.sessions.get(&id)?.meta.lock().unwrap();
-            std::mem::replace(&mut meta.pinned, pinned) != pinned
-        };
-        if flipped {
-            self.order.remove(from);
-            let to = self.pinned_count();
-            self.order.insert(to, id);
+        if !self.listed.contains(&id) {
+            return None;
         }
-        Some(flipped)
+        let mut meta = self.sessions.get(&id)?.meta.lock().unwrap();
+        Some(std::mem::replace(&mut meta.pinned, pinned) != pinned)
     }
 
-    /// Every session in the list, in its order.
+    /// Every session in the list, in creation order.
     pub fn listed(&self) -> impl Iterator<Item = &Arc<Entry>> {
-        self.order.iter().filter_map(|id| self.sessions.get(id))
+        self.listed.iter().filter_map(|id| self.sessions.get(id))
     }
 
     /// Every session, listed or only registered.

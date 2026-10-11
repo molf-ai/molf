@@ -96,8 +96,8 @@ fn a_known_call_with_a_malformed_body_is_an_error() {
 #[test]
 fn an_unknown_field_is_ignored_and_a_missing_one_is_an_error() {
     let hello = json!({"t": "hello", "body": {
-        "daemon_version": "0.1.0", "run": "r1", "uptime_secs": 3, "home": null,
-        "machine": {"host": "h", "name": "h", "os": "linux", "daemon_file": "/d", "shells": [], "login_shell": "/bin/sh"},
+        "daemon_version": "0.1.0", "run": "r1", "uptime_secs": 3,
+        "machine": {"host": "h", "name": "h", "os": "linux", "home": null, "daemon_file": "/d", "shells": [], "login_shell": "/bin/sh"},
         "from_the_future": {"x": 1}
     }});
     for encoding in BOTH {
@@ -285,16 +285,31 @@ fn a_span_has_a_sixth_element_only_for_geometry() {
 
 #[test]
 fn links_travel_in_the_delta() {
-    let screen = std::sync::Arc::new(Screen {
-        rows: vec![std::sync::Arc::from(vec![Span {
-            text: "x".into(),
-            link: Some("https://example.com".into()),
-            ..Span::default()
-        }])],
-        ..Default::default()
-    });
-    let delta = ScreenTracker::new().delta(SessionId(1), 1, &screen).unwrap();
-    assert_eq!(delta.rows[0].1[0].link.as_deref(), Some("https://example.com"));
+    let row = std::sync::Arc::from(vec![Span {
+        text: "x".into(),
+        link: Some("https://example.com".into()),
+        ..Span::default()
+    }]);
+    let delta = ScreenDelta {
+        session: SessionId(1),
+        incarnation: 1,
+        generation: 1,
+        cols: Some(80),
+        rows_total: Some(1),
+        full: true,
+        scroll: 0,
+        rows: vec![Row(0, row)],
+        around: Vec::new(),
+        cursor: None,
+        fg: None,
+        bg: None,
+        scrollback: None,
+        history_revision: None,
+        mouse: None,
+    };
+    for back in round_trip(&delta) {
+        assert_eq!(back.rows[0].1[0].link.as_deref(), Some("https://example.com"));
+    }
 }
 
 #[test]

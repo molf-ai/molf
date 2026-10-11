@@ -5,12 +5,18 @@
 //! `pair` starts the daemon like the window does, since without one there
 //! would be nothing to pair with.
 //!
+//! Every one of them finds the daemon the way the window does
+//! (`molf_client::daemon`), so a daemon of another build is never spoken to
+//! (D204): `status` names it, `stop` stops it by its lock, and `pair` and
+//! `devices` say so and leave it running — its sessions are the person's.
+//!
 //! They live here and not in `molf` so that a server without a window has
 //! them too: a phone pairs with a server the same way (plan/remote.md).
 //! `molf --status` and the rest hand over to these.
 
 use std::{
     sync::{
+        Arc,
         atomic::AtomicBool,
         mpsc::{Receiver, channel},
     },
@@ -18,11 +24,16 @@ use std::{
 };
 
 use chrono::{Local, TimeZone as _};
-use molf_client::{Client, Event};
-use molf_platform::Dirs;
-use molf_proto::{Call, CallResult, DeviceInfo, Encoding, PairingClosedReason, RefusedReason, Update};
+use molf_client::{
+    Client, Event, Sink,
+    daemon::{self, NoDaemon},
+};
+use molf_platform::{Dirs, running};
+use molf_proto::{
+    Call, CallResult, ClientHello, DeviceInfo, Encoding, PairingClosedReason, RefusedReason, Role, Update,
+};
 
-use crate::t;
+use crate::{BUILD, t};
 
 /// How long an answer may take. The daemon answers these at once; a daemon
 /// that does not is itself the news.
@@ -36,9 +47,19 @@ const GONE: Duration = Duration::from_secs(10);
 
 /// 0 — running, 1 — not running, 2 — running and not answering.
 pub fn status(dirs: &Dirs) -> i32 {
-    let Some((client, _)) = connect(dirs) else {
-        println!("{}", t!("cli-daemon-not-running"));
-        return 1;
+    let (client, _) = match connect(dirs) {
+        Ok(connected) => connected,
+        Err(NoDaemon::OtherBuild { build, sessions }) => {
+            match sessions {
+                Some(count) => println!("{}", t!("cli-daemon-other-build-running", build = build, count = count)),
+                None => println!("{}", t!("cli-daemon-other-build", build = build)),
+            }
+            return 2;
+        }
+        Err(_) => {
+            println!("{}", t!("cli-daemon-not-running"));
+            return 1;
+        }
     };
     let answer = client.call_blocking(Call::ListSessions, ANSWER);
     // Said goodbye before `exit` cuts the thread off (PR1): a reset in the
@@ -60,11 +81,29 @@ pub fn status(dirs: &Dirs) -> i32 {
 }
 
 /// A daemon that is not there is success with nothing to do (DM22 in the
-/// archive): the person wanted it gone, and it is.
+/// archive): the person wanted it gone, and it is. One of another build
+/// cannot be asked, so it is told — `SIGTERM` to the pid in its lock, as
+/// `proxy --replace` does (D204).
 pub fn stop(dirs: &Dirs) -> i32 {
-    let Some((client, closed)) = connect(dirs) else {
-        println!("{}", t!("cli-daemon-not-running"));
-        return 0;
+    let (client, closed) = match connect(dirs) {
+        Ok(connected) => connected,
+        Err(NoDaemon::OtherBuild { .. }) => {
+            return match running::stop(dirs) {
+                Ok(()) => {
+                    println!("{}", t!("cli-daemon-stopped"));
+                    0
+                }
+                Err(error) => {
+                    tracing::warn!("the daemon of another build did not stop: {error}");
+                    eprintln!("{}", t!("cli-daemon-not-stopped"));
+                    2
+                }
+            };
+        }
+        Err(_) => {
+            println!("{}", t!("cli-daemon-not-running"));
+            return 0;
+        }
     };
     client.send(Call::Shutdown);
     // Returns once the daemon is really gone, so that `molf --stop && molf`
@@ -82,35 +121,31 @@ pub fn stop(dirs: &Dirs) -> i32 {
 /// answers, shows the QR and the link, and waits until the window closes —
 /// paired, failed, or expired. 0 — paired; 1 — not paired; 2 — no daemon.
 pub fn pair(dirs: &Dirs) -> i32 {
-    let name = format!("molf-cli/{}", env!("CARGO_PKG_VERSION"));
-    let never = AtomicBool::new(false);
-    let connected =
-        molf_client::connect_or_start(&dirs.socket(), Encoding::MessagePack, &name, || spawn_daemon(dirs), &never);
-    let (framed, hello) = match connected {
-        Ok(connected) => connected,
-        Err(error) => {
+    let (events, updates) = channel::<Option<(u64, PairingClosedReason)>>();
+    let sink: Sink = Box::new(move |event| match event {
+        Event::Update(update) => {
+            if let Update::PairingClosed { id, reason } = *update {
+                let _ = events.send(Some((id, reason)));
+            }
+        }
+        Event::Closed { .. } => {
+            let _ = events.send(None);
+        }
+    });
+    let client = match reach(dirs, true, false, sink) {
+        Ok(client) => client,
+        Err(Reach::Daemon(NoDaemon::OtherBuild { build, .. })) => {
+            eprintln!("{}", t!("cli-daemon-other-build", build = build));
+            return 2;
+        }
+        Err(Reach::Daemon(error)) => {
             eprintln!("{}", t!("cli-daemon-not-started", error = error.to_string()));
             return 2;
         }
-    };
-    let (events, updates) = channel::<Option<(u64, PairingClosedReason)>>();
-    let client = Client::start(
-        framed,
-        hello,
-        Box::new(move |event| match event {
-            Event::Update(update) => {
-                if let Update::PairingClosed { id, reason } = *update {
-                    let _ = events.send(Some((id, reason)));
-                }
-            }
-            Event::Closed { .. } => {
-                let _ = events.send(None);
-            }
-        }),
-    );
-    let Ok(client) = client else {
-        eprintln!("{}", t!("cli-daemon-no-answer"));
-        return 2;
+        Err(Reach::Silent) => {
+            eprintln!("{}", t!("cli-daemon-no-answer"));
+            return 2;
+        }
     };
     match client.call_blocking(Call::OpenPairing, ANSWER) {
         CallResult::PairingOpened { id, link, addrs, fingerprint, name, expires_in_secs } => {
@@ -185,9 +220,16 @@ fn wait_for_pairing(updates: &Receiver<Option<(u64, PairingClosedReason)>>, id: 
 /// the first eight digits of the fingerprint; `--revoke` takes the whole
 /// one or a prefix that names exactly one device.
 pub fn devices(dirs: &Dirs, revoke: Option<&str>) -> i32 {
-    let Some((client, _)) = connect(dirs) else {
-        println!("{}", t!("cli-daemon-not-running"));
-        return 1;
+    let (client, _) = match connect(dirs) {
+        Ok(connected) => connected,
+        Err(NoDaemon::OtherBuild { build, .. }) => {
+            eprintln!("{}", t!("cli-daemon-other-build", build = build));
+            return 2;
+        }
+        Err(_) => {
+            println!("{}", t!("cli-daemon-not-running"));
+            return 1;
+        }
     };
     let devices = match client.call_blocking(Call::ListDevices, ANSWER) {
         CallResult::Devices { devices } => devices,
@@ -229,34 +271,44 @@ pub fn devices(dirs: &Dirs, revoke: Option<&str>) -> i32 {
     }
 }
 
-fn connect(dirs: &Dirs) -> Option<(std::sync::Arc<Client>, std::sync::mpsc::Receiver<()>)> {
-    let name = format!("molf-cli/{}", env!("CARGO_PKG_VERSION"));
-    let (framed, hello) = molf_client::connect_watcher(&dirs.socket(), Encoding::MessagePack, &name).ok()?;
+/// A watcher's connection, and a channel that hears it close. A daemon that
+/// answers no hello is reported as not running: there is nothing these
+/// commands could do with it either way.
+fn connect(dirs: &Dirs) -> Result<(Arc<Client>, Receiver<()>), NoDaemon> {
     let (closed, gone) = channel();
-    let client = Client::start(
-        framed,
-        hello,
-        Box::new(move |event| {
-            if let Event::Closed { .. } = event {
-                let _ = closed.send(());
-            }
-        }),
-    )
-    .ok()?;
-    Some((client, gone))
+    let sink: Sink = Box::new(move |event| {
+        if let Event::Closed { .. } = event {
+            let _ = closed.send(());
+        }
+    });
+    match reach(dirs, false, true, sink) {
+        Ok(client) => Ok((client, gone)),
+        Err(Reach::Daemon(error)) => Err(error),
+        Err(Reach::Silent) => Err(NoDaemon::NotRunning(std::io::Error::other("no hello"))),
+    }
 }
 
-/// The daemon is this same file with `daemon` (A1), on the same directories.
-fn spawn_daemon(dirs: &Dirs) -> std::io::Result<()> {
-    std::process::Command::new(std::env::current_exe()?)
-        .arg("daemon")
-        .args(dirs.as_args())
-        .stdin(std::process::Stdio::null())
-        .spawn()
-        // The child forks and its parent half exits at once; waiting for it
-        // leaves no zombie behind.
-        .and_then(|mut child| child.wait())
-        .map(drop)
+enum Reach {
+    /// No daemon of this build to talk to.
+    Daemon(NoDaemon),
+    /// One answered the socket and then not the handshake.
+    Silent,
+}
+
+/// The daemon of this build, started when `start` and none runs — this same
+/// file with `daemon` (A1), on the same directories.
+fn reach(dirs: &Dirs, start: bool, watcher: bool, sink: Sink) -> Result<Arc<Client>, Reach> {
+    let mut spawn = || daemon::spawn(&std::env::current_exe()?, dirs);
+    let start: Option<&mut dyn FnMut() -> std::io::Result<()>> = if start { Some(&mut spawn) } else { None };
+    let never = AtomicBool::new(false);
+    let stream = daemon::ensure(dirs, BUILD, start, false, &never).map_err(Reach::Daemon)?;
+    let name = format!("molf-cli/{}", env!("CARGO_PKG_VERSION"));
+    let hello = if watcher { ClientHello::new(&name, Role::Watcher) } else { ClientHello::window(&name) };
+    let (framed, hello) = molf_client::over(stream, Encoding::MessagePack, hello).map_err(|error| {
+        tracing::debug!("the daemon's handshake: {error}");
+        Reach::Silent
+    })?;
+    Client::start(framed, hello, sink).map_err(|_| Reach::Silent)
 }
 
 /// The first eight hex digits: what a person compares by eye. The window

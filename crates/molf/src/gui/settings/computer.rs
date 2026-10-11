@@ -5,9 +5,6 @@
 //! reaches every window and phone. How it is reached is this app's, the
 //! entry in `computers` of `settings.json`.
 
-use std::time::SystemTime;
-
-use chrono::{Local, TimeZone as _};
 use gpui_kit::component::{
     Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -20,7 +17,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable as _, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
     Subscription, Window, div, prelude::*,
 };
-use molf_proto::{AgentState, Os, SettingEdit};
+use molf_proto::{Os, SettingEdit};
 
 use super::{
     SettingsView, mono,
@@ -28,9 +25,9 @@ use super::{
     with_shell,
 };
 use crate::gui::{
-    link::Refusal,
+    computer::status::Level,
     scale::rems_from_px,
-    shell::{self, LinkState, Shell},
+    shell,
     table::{Computer, HERE},
 };
 use crate::t;
@@ -53,73 +50,14 @@ impl State {
     }
 }
 
-/// How a computer stands, as its page's first line says it.
-struct Standing {
-    color: Hsla,
-    head: String,
-    body: Option<String>,
-    /// The one thing to do about it, and whether it replaces a daemon of
-    /// another build (D204).
-    action: Option<(String, bool)>,
-}
-
-fn standing(shell: &Shell, computer: Computer, colors: Colors) -> Standing {
-    let host = shell.computer_name(computer);
-    let here = computer == HERE;
-    let plain = |color, head: String, body: Option<String>| Standing { color, head, body, action: None };
-    match shell.link_state_of(computer) {
-        LinkState::Connected => {
-            let sessions = shell.sessions_of(computer);
-            let waiting =
-                sessions.iter().filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Waiting)).count();
-            let head = if here { t!("computer-running") } else { t!("computer-connected") };
-            plain(colors.success, head, Some(t!("computer-sessions", count = sessions.len(), waiting = waiting)))
-        }
-        LinkState::Connecting => plain(colors.faint, t!("computer-connecting"), None),
-        LinkState::Reconnecting => Standing {
-            color: colors.warning,
-            head: match shell.away_since(computer).and_then(clock) {
-                Some(time) => t!("computer-offline-since", time = time),
-                None => t!("computer-offline"),
-            },
-            body: Some(t!("computer-offline-page-body")),
-            action: Some((t!("computer-reconnect"), false)),
-        },
-        LinkState::Stopped => Standing {
-            color: colors.faint,
-            head: t!("computer-stopped"),
-            body: Some(t!("computer-stopped-title", host = host.as_str())),
-            action: Some((t!("computer-start"), false)),
-        },
-        LinkState::Refused(Refusal::OtherBuild { .. }) => Standing {
-            color: colors.warning,
-            head: t!("computer-version-mismatch"),
-            body: Some(t!("computer-restart-body")),
-            action: Some((t!("computer-restart"), true)),
-        },
-        LinkState::Refused(Refusal::ServerMissing { .. }) => Standing {
-            color: colors.warning,
-            head: t!("computer-needs-molf-page"),
-            body: Some(t!("computer-needs-molf-page-body")),
-            action: Some((t!("computer-retry"), false)),
-        },
-        LinkState::SignInFailed(failure) => Standing {
-            color: colors.warning,
-            head: t!("computer-sign-in-failed"),
-            body: Some(failure.describe()),
-            action: Some((t!("computer-retry"), false)),
-        },
-        LinkState::Installing { .. } => plain(colors.accent, t!("computer-installing"), None),
-        LinkState::Failed(_) | LinkState::SeatTaken | LinkState::NoSessionList(_) => {
-            plain(colors.danger, t!("computer-not-running"), None)
-        }
+/// The colour of a computer's dot on its page, by its level (D157).
+fn color(level: Level, colors: Colors) -> Hsla {
+    match level {
+        Level::Done => colors.success,
+        Level::Info => colors.faint,
+        Level::Attention => colors.warning,
+        Level::Error => colors.danger,
     }
-}
-
-/// "14:02", in this computer's time zone.
-fn clock(at: SystemTime) -> Option<String> {
-    let secs = at.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
-    Local.timestamp_opt(secs as i64, 0).single().map(|at| at.format("%H:%M").to_string())
 }
 
 impl SettingsView {
@@ -144,7 +82,7 @@ impl SettingsView {
         let name = shell.computer_name(computer);
         let key = shell.computer_key(computer);
         let connected = shell.connected_to(computer);
-        let standing = standing(shell, computer, colors);
+        let status = shell.status(computer);
         let sessions = shell.sessions_of(computer).len();
         let os = shell.machine_of(computer).os;
         let font = mono(cx);
@@ -156,11 +94,10 @@ impl SettingsView {
             input.update(cx, |input, cx| input.set_value(name.clone(), window, cx));
         }
 
-        let action = standing.action.clone().map(|(label, replace)| {
-            Button::new("computer-page-action")
-                .label(label)
-                .small()
-                .on_click(move |_, _, cx| shell::later(cx, move |shell, cx| shell.retry_computer(computer, replace, cx)))
+        let action = status.action.map(|action| {
+            Button::new("computer-page-action").label(action.label()).small().on_click(move |_, _, cx| {
+                shell::later(cx, move |shell, cx| shell.retry_computer(computer, action.replaces(), cx))
+            })
         });
         let standing_card = card(
             colors,
@@ -170,7 +107,7 @@ impl SettingsView {
                 .py(rems_from_px(10.))
                 .gap_3()
                 .items_center()
-                .child(div().flex_none().size(rems_from_px(8.)).rounded_full().bg(standing.color))
+                .child(div().flex_none().size(rems_from_px(8.)).rounded_full().bg(color(status.level, colors)))
                 .child(
                     v_flex()
                         .flex_1()
@@ -181,10 +118,20 @@ impl SettingsView {
                                 .text_sm()
                                 .text_color(colors.strong)
                                 .debug_selector(|| "computer-standing".into())
-                                .child(standing.head),
+                                .child(status.head),
                         )
-                        .children(standing.body.map(|body| {
+                        .children(status.detail.into_iter().map(|body| {
                             div().text_xs().line_height(rems_from_px(17.)).text_color(colors.description).child(body)
+                        }))
+                        // What `ssh` said, or where the server goes: as it
+                        // came, the way a terminal would show it.
+                        .children(status.said.map(|said| {
+                            div()
+                                .text_xs()
+                                .font_family(font.clone())
+                                .text_color(colors.description)
+                                .debug_selector(|| "computer-said".into())
+                                .child(said)
                         })),
                 )
                 .children(action)
@@ -233,10 +180,9 @@ impl SettingsView {
                         .child(div().font_family(font).text_sm().text_color(colors.description).child(key.clone())),
                     None,
                     div().debug_selector(|| "computer-change".into()).child(
-                        Button::new("computer-change")
-                            .label(t!("computer-change"))
-                            .small()
-                            .on_click(move |_, window, cx| crate::gui::computers::open_add(Some(computer), window, cx)),
+                        Button::new("computer-change").label(t!("computer-change")).small().on_click(
+                            move |_, window, cx| crate::gui::computer::add::open_add(Some(computer), window, cx),
+                        ),
                     ),
                 ))
                 .chain(there),

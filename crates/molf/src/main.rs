@@ -201,7 +201,7 @@ fn main() {
 /// terminal are the server's.
 fn hand_over(command: &str, dirs: &Dirs, revoke: Option<&str>) -> ! {
     use std::os::unix::process::CommandExt as _;
-    let error = match gui::link::server_binary() {
+    let error = match gui::computer::link::server_binary() {
         Ok(server) => {
             let mut run = std::process::Command::new(server);
             run.arg(command).args(dirs.as_args());

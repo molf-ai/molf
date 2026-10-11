@@ -5,16 +5,15 @@ mod common;
 use common::*;
 use molf_proto::*;
 
-fn hello(desktop: &[(&str, &str)], remote: bool) -> ClientHello {
-    ClientHello {
-        remote,
-        desktop: Some(desktop.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect()),
-        ..ClientHello::named("test-window")
-    }
+/// This machine's window with `desktop`, or — `afar` — a window elsewhere,
+/// whose role has no desktop to say (D234).
+fn hello(desktop: &[(&str, &str)], afar: bool) -> ClientHello {
+    let desktop = Some(desktop.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect());
+    ClientHello::new("test-window", if afar { Role::WindowAfar } else { Role::Window { desktop } })
 }
 
 fn connect_with(daemon: &Daemon, hello: ClientHello) -> Peer {
-    peer(molf_client::connect_as(&daemon.dirs.socket(), Encoding::MessagePack, &hello).unwrap())
+    peer(molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, hello).unwrap())
 }
 
 /// The session's environment, as `env` prints it into a file.

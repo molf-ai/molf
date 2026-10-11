@@ -5,7 +5,7 @@
 //!
 //! No GPUI here, on purpose: every rule of the table is a plain function of
 //! what came from the daemons and what the person did, and is tested as one.
-//! Each list is `molf_proto::SessionList`, the same one the phone keeps;
+//! Each list is `molf_client::SessionList`, the same one the phone keeps;
 //! what sits beside them here is the window's alone.
 //!
 //! A session is named by its [`Key`]: the computer and that computer's
@@ -14,9 +14,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+pub use molf_client::Attention;
+use molf_client::{Order, SessionList};
 pub use molf_layout::SessionId as Key;
-pub use molf_proto::Attention;
-use molf_proto::{Order, SessionId, SessionInfo, SessionList};
+use molf_proto::{SessionId, SessionInfo};
 use molf_settings::gui::Notify;
 
 /// Which computer's daemon: the index the window gave it. 0 is this machine.
@@ -95,10 +96,13 @@ impl SessionTable {
         self.arrange();
     }
 
+    /// Every session with its side, in the order the lists hold them.
+    fn incoming(&self) -> impl Iterator<Item = (Key, bool)> + '_ {
+        self.lists.iter().flat_map(|(c, list)| list.all().iter().map(move |s| (key(*c, s.id), s.pinned)))
+    }
+
     fn arrange(&mut self) {
-        let incoming =
-            self.lists.iter().flat_map(|(c, list)| list.all().iter().map(move |s| (key(*c, s.id), s.pinned)));
-        self.arranged = self.order.arrange(incoming);
+        self.arranged = self.order.arrange(self.incoming());
         self.positions = self.arranged.iter().enumerate().map(|(i, k)| (*k, i)).collect();
     }
 
@@ -135,6 +139,10 @@ impl SessionTable {
         let before = self.get(id);
         let attention = attention(before, &session, wanted);
         let reshaped = before.is_none_or(|b| b.pinned != session.pinned);
+        // Pinned or unpinned elsewhere — another window process, the
+        // phone: to the line here too (D115). This window's own pins are on
+        // the list before the daemon's echo, and are no flip by then.
+        let flipped = before.is_some_and(|b| b.pinned != session.pinned);
         // The daemon has answered a `MarkSeen` once the session shows it,
         // or once the agent moved on: that is a new state to be seen.
         let answered = match (before.and_then(|s| s.agent.as_ref()), session.agent.as_ref()) {
@@ -147,6 +155,10 @@ impl SessionTable {
             self.seen_asked.remove(&id);
         }
         self.lists.entry(computer).or_default().upsert(session);
+        if flipped {
+            let incoming: Vec<(Key, bool)> = self.incoming().collect();
+            self.order.pin(incoming, id);
+        }
         if reshaped {
             self.arrange();
         }
@@ -186,12 +198,20 @@ impl SessionTable {
         true
     }
 
-    /// Pinned or not, as asked; it keeps its place among the rows it
-    /// stood by, at that end of the other section.
+    /// Pinned or not, as asked: a row that changed sides goes to the line
+    /// between them — the end of the pinned, the start of the others
+    /// (D115, `Order::pin`).
     pub fn set_pinned(&mut self, key: Key, pinned: bool) -> bool {
-        let changed = self.lists.get_mut(&key.computer).is_some_and(|list| list.set_pinned(wire(key), pinned));
+        let Some(was) = self.get(key).map(|s| s.pinned) else { return false };
+        if let Some(list) = self.lists.get_mut(&key.computer) {
+            list.set_pinned(wire(key), pinned);
+        }
+        if was != pinned {
+            let incoming: Vec<(Key, bool)> = self.incoming().collect();
+            self.order.pin(incoming, key);
+        }
         self.arrange();
-        changed
+        true
     }
 
     /// Looked at now: first in the switcher.
@@ -359,6 +379,22 @@ mod tests {
 
     fn shown(table: &SessionTable) -> Vec<Key> {
         table.all().into_iter().map(|(k, _)| k).collect()
+    }
+
+    /// D115 in the window's order: pinned — the end of the pinned rows,
+    /// unpinned — the start of the others, whatever the creation order.
+    #[test]
+    fn a_pin_goes_to_the_line() {
+        let mut table = table(&[1, 2, 3]);
+        assert!(table.set_pinned(k(1), true));
+        assert!(table.set_pinned(k(3), true));
+        assert_eq!(shown(&table), vec![k(1), k(3), k(2)]);
+        assert!(table.set_pinned(k(1), false));
+        assert_eq!(shown(&table), vec![k(3), k(1), k(2)]);
+        assert!(!table.set_pinned(k(9), true), "no such session");
+        // Pinned elsewhere, heard from the daemon: to the line as well.
+        table.upsert(HERE, SessionInfo { pinned: true, ..info(2) }, Notify::Never);
+        assert_eq!(shown(&table), vec![k(3), k(2), k(1)]);
     }
 
     /// D210: a row of another computer goes between two of this one's and

@@ -232,14 +232,14 @@ impl SettingsView {
         let Some(recording) = self.keyboard.recording.take() else { return };
         self.keyboard.intercept = None;
         let (Some(keys), Some(row)) = (recording.keys, rows().get(recording.row).cloned()) else { return };
-        let change: crate::gui::shell::KeymapChange =
+        let change: crate::gui::shell::config::KeymapChange =
             Arc::new(move |text, loaded| edit::rebind(text, loaded, &row.target(), &keys));
         with_shell(cx, move |shell, cx| shell.edit_keymap(change, cx));
         cx.notify();
     }
 
     fn reset_row(row: Row, cx: &mut App) {
-        let change: crate::gui::shell::KeymapChange =
+        let change: crate::gui::shell::config::KeymapChange =
             Arc::new(move |text, loaded| edit::reset(text, loaded, &row.target()));
         with_shell(cx, move |shell, cx| shell.edit_keymap(change, cx));
     }

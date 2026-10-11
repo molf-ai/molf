@@ -4697,6 +4697,7 @@ dependencies = [
  "molf-proto",
  "molf-tls",
  "rustls",
+ "serde",
  "tracing",
  "tungstenite",
 ]

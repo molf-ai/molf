@@ -49,7 +49,7 @@ pub struct Stored {
     /// The person's order of the sessions, by host fingerprint and the
     /// host's id (D210): the phone's own, not the window's.
     #[serde(default)]
-    pub order: molf_proto::Order<(String, u64)>,
+    pub order: molf_client::Order<(String, u64)>,
 }
 
 impl Stored {

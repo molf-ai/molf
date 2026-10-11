@@ -9,16 +9,20 @@
 //!
 //! ```text
 //! {"status":"ready"}
-//! {"status":"build_mismatch","daemon":"a1b2c3d","proxy":"e4f5g6h"}
+//! {"status":"build_mismatch","daemon":"a1b2c3d","proxy":"e4f5g6h","sessions":2}
 //! {"status":"failed"}
 //! ```
 //!
-//! Codes, not sentences: the window words them from its own catalogue. On
+//! Codes, not sentences: the window words them from its own catalogue.
+//! `sessions` is counted by the daemon's processes (`null` when they could
+//! not be read), so the window replaces an empty one without asking
+//! (D223). On
 //! `build_mismatch` the proxy leaves; `--replace` stops the daemon of the
 //! other build first — every session on it stops with it — and starts this
 //! one.
 //!
-//! The daemon it starts is detached like the window's (DM1, DM2), so a
+//! The daemon is found and started the way every client here finds it
+//! (`molf_client::daemon`), detached like the window's (DM1, DM2), so a
 //! dropped `ssh` or a closed window leaves it running; it goes by DM3. Its
 //! environment is the login shell's, which every daemon takes for itself
 //! (`login.rs`, D208), not that of `ssh host cmd`, which on most systems
@@ -28,20 +32,28 @@ use std::{
     io::{self, Read, Write},
     os::unix::net::UnixStream,
     path::Path,
-    process::{Command, Stdio},
-    time::{Duration, Instant},
+    sync::atomic::AtomicBool,
 };
 
-use molf_platform::{Dirs, running};
-
-/// How long a starting daemon may take to answer on its socket.
-const START: Duration = Duration::from_secs(10);
+use molf_client::daemon::{self, NoDaemon};
+use molf_platform::Dirs;
 
 pub fn run(dirs: &Dirs, replace: bool, build: &str) -> i32 {
-    match ready(dirs, replace, build) {
-        Ok(Ready::Yes) => {}
-        Ok(Ready::Mismatch(daemon)) => {
-            say(&format!(r#"{{"status":"build_mismatch","daemon":{},"proxy":{}}}"#, json(&daemon), json(build)));
+    // The window gives up on its own after a minute and ends `ssh`, and
+    // this process with it; nothing here gives up sooner (D66).
+    let never = AtomicBool::new(false);
+    let mut start = || daemon::spawn(&std::env::current_exe()?, dirs);
+    let socket = match daemon::ensure(dirs, build, Some(&mut start), replace, &never) {
+        Ok(socket) => socket,
+        Err(NoDaemon::OtherBuild { build: daemon, sessions }) => {
+            // Counted here, where its processes are, so that the window
+            // treats a computer afar as it treats its own (D223).
+            let sessions = sessions.map_or("null".to_string(), |n| n.to_string());
+            say(&format!(
+                r#"{{"status":"build_mismatch","daemon":{},"proxy":{},"sessions":{sessions}}}"#,
+                json(&daemon),
+                json(build)
+            ));
             return 0;
         }
         Err(error) => {
@@ -49,71 +61,11 @@ pub fn run(dirs: &Dirs, replace: bool, build: &str) -> i32 {
             say(r#"{"status":"failed"}"#);
             return 1;
         }
-    }
-    point_agent_link(dirs);
-    let socket = match connect(dirs) {
-        Ok(socket) => socket,
-        Err(error) => {
-            tracing::error!("proxy: the daemon's socket: {error}");
-            say(r#"{"status":"failed"}"#);
-            return 1;
-        }
     };
+    point_agent_link(dirs);
     say(r#"{"status":"ready"}"#);
     pipe(socket);
     0
-}
-
-enum Ready {
-    Yes,
-    /// A daemon of another build answers; this is its build.
-    Mismatch(String),
-}
-
-/// Whether a daemon runs is asked of its lock, not of its socket: a
-/// connection opened only to look is a broken handshake in the daemon's log
-/// every time a window connects.
-fn ready(dirs: &Dirs, replace: bool, build: &str) -> io::Result<Ready> {
-    dirs.ensure_runtime()?;
-    if let Some(running) = running::build(dirs) {
-        if running == build {
-            return Ok(Ready::Yes);
-        }
-        if !replace {
-            return Ok(Ready::Mismatch(running));
-        }
-        running::stop(dirs)?;
-    }
-    start_daemon(dirs)?;
-    Ok(Ready::Yes)
-}
-
-/// The daemon's socket, waiting for a daemon that is still starting: it
-/// takes the lock, writes its build, then binds.
-fn connect(dirs: &Dirs) -> io::Result<UnixStream> {
-    let deadline = Instant::now() + START;
-    loop {
-        match UnixStream::connect(dirs.socket()) {
-            Ok(socket) => return Ok(socket),
-            Err(error) if Instant::now() > deadline => return Err(error),
-            Err(_) => std::thread::sleep(Duration::from_millis(10)),
-        }
-    }
-}
-
-/// This file with `daemon`. It detaches itself; the parent half exits at
-/// once and is waited for. Its environment is the login shell's, which the
-/// daemon finds itself (`login.rs`, D208): what `ssh host cmd` has is not
-/// what it runs with.
-fn start_daemon(dirs: &Dirs) -> io::Result<()> {
-    Command::new(std::env::current_exe()?)
-        .arg("daemon")
-        .args(dirs.as_args())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(drop)
 }
 
 /// Sessions take `SSH_AUTH_SOCK` from a link that follows the newest

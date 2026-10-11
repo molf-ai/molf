@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use super::{Cells, Span};
+use molf_proto::{Cells, Span};
 
 /// One cell of a row: its text is `text[at..]` up to the next cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

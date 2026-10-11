@@ -344,7 +344,8 @@ impl SettingsView {
     /// What an agent's row says about it, and whether it wants attention.
     fn agent_state(&self, agent: Agent, info: Option<&InstalledAgent>, cx: &App) -> (String, bool) {
         let shell = shell::shell(cx);
-        let track = shell.read(cx).daemon_settings_of(self.about(cx)).is_some_and(|daemon| daemon.settings.agents.track);
+        let track =
+            shell.read(cx).daemon_settings_of(self.about(cx)).is_some_and(|daemon| daemon.settings.agents.track);
         let now = shell
             .read(cx)
             .sessions_of(shell.read(cx).settings_computer())

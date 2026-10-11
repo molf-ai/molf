@@ -77,7 +77,8 @@ fn local(dirs: &Dirs, extra: &[&str]) -> (UnixStream, Child) {
 /// Past the status line the stream is the daemon's, and the daemon serves
 /// it as a window from another machine.
 fn talk(stream: UnixStream) {
-    let (framed, hello) = molf_client::connect_remote(stream, Encoding::MessagePack, "test-proxy").unwrap();
+    let hello = molf_proto::ClientHello::new("test-proxy", molf_proto::Role::WindowAfar);
+    let (framed, hello) = molf_client::over(stream, Encoding::MessagePack, hello).unwrap();
     let client = molf_client::Client::start(framed, hello, Box::new(|_| {})).unwrap();
     assert!(matches!(client.call_blocking(Call::ListSessions, WAIT), CallResult::Sessions { .. }));
     // A window afar never takes this machine's seat.
@@ -119,6 +120,8 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     assert_eq!(answer["status"], "build_mismatch");
     assert_eq!(answer["daemon"], "a1b2c3d");
     assert_eq!(answer["proxy"], ours.as_str());
+    // Counted by its processes there, for the window's D223.
+    assert_eq!(answer["sessions"], 0);
     let _ = child.wait();
 
     let pid = std::fs::read_to_string(dirs.runtime.join("daemon.lock")).unwrap();
@@ -128,6 +131,28 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     assert_eq!(std::fs::read_to_string(dirs.runtime.join("daemon.build")).unwrap().trim(), ours);
     talk(stream);
     let _ = child.wait();
+}
+
+/// D229: the commands find the daemon as the proxy does, so one of another
+/// build is never spoken to — `status` names it, `devices` refuses, and
+/// `stop` stops it by its lock.
+#[test]
+fn the_commands_do_not_talk_to_a_daemon_of_another_build() {
+    let dirs = dirs();
+    let (mut stream, mut child) = local(&dirs, &[]);
+    assert_eq!(status(&mut stream)["status"], "ready");
+    drop(stream);
+    let _ = child.wait();
+    std::fs::write(dirs.runtime.join("daemon.build"), "a1b2c3d\n").unwrap();
+
+    let run = |command: &str| Command::new(SERVER).arg(command).args(&dirs.flags).output().unwrap();
+    let status = run("status");
+    assert_eq!(status.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&status.stdout).contains("a1b2c3d"), "{status:?}");
+    assert_eq!(run("devices").status.code(), Some(2));
+    let stopped = run("stop");
+    assert_eq!(stopped.status.code(), Some(0), "{stopped:?}");
+    assert_eq!(run("status").status.code(), Some(1), "gone");
 }
 
 /// The same through `ssh`, against a real machine of this platform.

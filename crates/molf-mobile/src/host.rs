@@ -19,11 +19,13 @@ use std::{
     time::Duration,
 };
 
-use molf_client::{Client, Event};
-use molf_proto::{
-    AgentState, Attention, Call, CallResult, Encoding, ExtraKey, InputEvent, Line, MouseButton, MouseInput, MouseKind,
-    Pos, ScreenReplica, Scroller, SessionId, SessionInfo, SessionList, Update, View, overscan,
+use molf_client::{
+    Attention, Client, Event, ScreenReplica, Scroller, SessionList, View, overscan,
     selection::{Granularity, Selection, Side},
+};
+use molf_proto::{
+    AgentState, Call, CallResult, Encoding, ExtraKey, InputEvent, Line, MouseButton, MouseInput, MouseKind, Pos,
+    SessionId, SessionInfo, Update,
 };
 use molf_tls::{Fingerprint, Identity};
 
@@ -103,7 +105,7 @@ impl Showing {
         let cols = self.replica.screen.cols;
         let row = self.replica.line_at(at.row).cloned();
         let blank = row.as_deref().is_none_or(|row| {
-            let text = molf_proto::grid::RowText::new(row);
+            let text = molf_client::grid::RowText::new(row);
             text.index_at_col(at.col).is_none_or(|index| text.first_char(index).is_whitespace())
         });
         self.selection = Some(if blank {
@@ -129,7 +131,7 @@ impl Showing {
         let selection = self.selection.as_ref().filter(|s| !s.is_empty())?;
         let (first, last) = selection.rows();
         let rows: Vec<Line> = (first..=last).map(|row| self.replica.line_at(row).cloned()).collect::<Option<_>>()?;
-        Some(molf_proto::selection::text_from_screen(selection, &rows, first, self.replica.screen.cols))
+        Some(molf_client::selection::text_from_screen(selection, &rows, first, self.replica.screen.cols))
     }
 
     /// After the copy changed: a selection whose rows were renumbered or
@@ -189,6 +191,11 @@ struct HostModel {
     /// The live connection, while there is one: what input goes through.
     client: Option<Arc<Client>>,
     showings: HashMap<SessionId, Showing>,
+    /// Sessions whose pin the daemon says changed — somebody else's, or
+    /// this phone's before it was on the list — for the order to put at
+    /// the line when it is next read (D115, D233). The order is the core's
+    /// and sits behind another lock.
+    flipped: Vec<SessionId>,
 }
 
 /// What reaches the host's thread: the connection's events, the answers
@@ -370,6 +377,17 @@ impl HostLink {
             .filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Waiting && !a.seen))
             .count();
         (model.state, model.sessions.len(), waiting)
+    }
+
+    /// Pinned or not, on the list at once, before the daemon confirms it:
+    /// its echo is then no change of side (D233).
+    pub fn set_pinned(&self, session: SessionId, pinned: bool) {
+        self.model.lock().unwrap().sessions.set_pinned(session, pinned);
+    }
+
+    /// The sessions whose side the daemon changed since the last look.
+    pub fn take_flipped(&self) -> Vec<SessionId> {
+        std::mem::take(&mut self.model.lock().unwrap().flipped)
     }
 
     /// The sessions, and the home their folders are shown from.
@@ -638,7 +656,7 @@ impl Worker {
                 model.sessions.replace(Vec::new());
                 model.run = Some(hello.run.clone());
             }
-            model.home = hello.home.map(|home| home.0);
+            model.home = hello.machine.home.map(|home| home.0);
             model.name = Some(hello.machine.name.clone()).filter(|name| !name.is_empty());
         }
         match client.call_blocking(Call::SubscribeSessions, ANSWER) {
@@ -796,6 +814,11 @@ impl Worker {
                     let mut model = self.model.lock().unwrap();
                     if let Update::SessionRemoved { session } = &other {
                         model.showings.remove(session);
+                    }
+                    if let Update::SessionChanged { session } = &other
+                        && model.sessions.get(session.id).is_some_and(|before| before.pinned != session.pinned)
+                    {
+                        model.flipped.push(session.id);
                     }
                     model.sessions.apply(&other)
                 };

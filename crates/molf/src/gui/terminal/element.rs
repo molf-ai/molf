@@ -28,13 +28,13 @@ use gpui_kit::{
     ShapedLine, SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, outline,
     point, px, relative, rgb, size,
 };
-use molf_proto::{
-    Cell, Cells, CursorShape, Line, Span, attrs,
+use molf_client::{
     grid::RowText,
     links::Link,
     search::Match,
     selection::{Selection, Side},
 };
+use molf_proto::{Cell, Cells, CursorShape, Line, Span, attrs};
 
 use super::view::TerminalView;
 

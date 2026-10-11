@@ -27,9 +27,9 @@ use molf_layout::Whereabouts;
 use molf_proto::{AgentState, SessionInfo};
 
 use super::{
+    computer::status::{Action, Level, Status},
     control::control_with_id,
-    link::{Failure, Refusal},
-    shell::{self, Dragged, LinkState, Shell},
+    shell::{self, Dragged, Shell},
     table::{Computer, HERE, Key},
 };
 use crate::gui::scale::rems_from_px;
@@ -410,8 +410,8 @@ impl SessionList {
             .computers()
             .into_iter()
             .filter_map(|computer| {
-                let trouble = Trouble::of(shell, computer)?;
-                Some(self.foot_line(computer, trouble, shell, cx))
+                let status = shell.status(computer);
+                status.foot.then(|| self.foot_line(computer, status, shell, cx))
             })
             .collect();
         if lines.is_empty() {
@@ -431,11 +431,11 @@ impl SessionList {
         )
     }
 
-    fn foot_line(&self, computer: Computer, trouble: Trouble, shell: &Shell, cx: &Context<Self>) -> AnyElement {
+    fn foot_line(&self, computer: Computer, status: Status, shell: &Shell, cx: &Context<Self>) -> AnyElement {
         let theme: &Theme = cx.theme();
         let name = shell.computer_name(computer);
-        let word: SharedString = trouble.word().into();
-        let warn = matches!(trouble, Trouble::OtherBuild | Trouble::NeedsServer { .. } | Trouble::SignIn { .. });
+        let word: SharedString = status.word.clone().into();
+        let warn = status.level >= Level::Attention;
         let selector = format!("computer-line-{computer}");
         let spoken = t!("computer-line", host = name.as_str(), state = word.as_ref());
         let line = Button::new(SharedString::from(selector.clone()))
@@ -475,15 +475,14 @@ impl SessionList {
             );
         // The copy's progress, a thin bar under the line.
         let bar =
-            match trouble {
-                Trouble::Installing { done, .. } => Some(div().mx_2().h(px(2.)).rounded_full().bg(theme.border).child(
+            status.progress.map(|done| {
+                div().mx_2().h(px(2.)).rounded_full().bg(theme.border).child(
                     div().h_full().rounded_full().bg(theme.primary).w(gpui_kit::relative(f32::from(done) / 100.)),
-                )),
-                _ => None,
-            };
+                )
+            });
         let open = self.open_line == Some(computer);
         let list = cx.entity().downgrade();
-        let details = trouble.clone();
+        let details = status;
         let popover = gpui_kit::component::popover::Popover::new(SharedString::from(format!("{selector}-popover")))
             .anchor(gpui_kit::Anchor::BottomLeft)
             .trigger(line)
@@ -553,7 +552,7 @@ impl SessionList {
         };
         // Two lines: the name, and under it the folder (S1) — after the
         // computer's name, when it is another one (D211).
-        let host = (computer != HERE).then(|| shell.computer_name(computer));
+        let host = shell.far_name(computer);
         let under: SharedString = if away { t!("session-offline").into() } else { cwd.clone().into() };
         let text = v_flex().flex_1().min_w_0().gap(px(1.)).child(name).child(
             gpui_kit::component::h_flex()
@@ -836,81 +835,15 @@ impl Render for SessionList {
     }
 }
 
-/// What keeps a computer from being served, as its foot line says it
-/// (D211). This machine's own connecting and failing are the window's
-/// status bar's to say: the window has nothing else to show then.
-#[derive(Clone, Debug)]
-enum Trouble {
-    Connecting,
-    Offline,
-    Stopped,
-    /// No `molf-server` of this build there (D202); what `uname -sm` says.
-    NeedsServer {
-        platform: String,
-        path: String,
-    },
-    OtherBuild,
-    /// `ssh` was not let in (D213); what it said.
-    SignIn {
-        failure: Failure,
-    },
-    /// This build's server on its way over (D212), percent.
-    Installing {
-        done: u8,
-        path: String,
-    },
-}
-
-impl Trouble {
-    fn of(shell: &Shell, computer: Computer) -> Option<Self> {
-        let far = computer != HERE;
-        let rows = shell.sessions().iter().any(|(k, _)| k.computer == computer);
-        Some(match shell.link_state_of(computer) {
-            LinkState::Connecting if far && !rows => Trouble::Connecting,
-            LinkState::Reconnecting if far && !rows => Trouble::Offline,
-            LinkState::Stopped => Trouble::Stopped,
-            LinkState::Refused(Refusal::ServerMissing { platform, path, .. }) => {
-                Trouble::NeedsServer { platform: platform.clone(), path: path.clone() }
-            }
-            LinkState::Refused(Refusal::OtherBuild { .. }) => Trouble::OtherBuild,
-            LinkState::SignInFailed(failure) => Trouble::SignIn { failure: failure.clone() },
-            LinkState::Installing { done, missing: Refusal::ServerMissing { path, .. } } => {
-                Trouble::Installing { done: *done, path: path.clone() }
-            }
-            _ => return None,
-        })
-    }
-
-    fn word(&self) -> String {
-        match self {
-            Trouble::Connecting => t!("computer-connecting"),
-            Trouble::Offline => t!("computer-cant-reach"),
-            Trouble::Stopped => t!("computer-stopped"),
-            Trouble::NeedsServer { platform, .. } => t!("computer-needs-molf", os = os_of(platform)),
-            Trouble::OtherBuild => t!("computer-version-mismatch"),
-            Trouble::SignIn { .. } => t!("computer-sign-in-failed"),
-            Trouble::Installing { .. } => t!("computer-installing"),
-        }
-    }
-}
-
-/// The system in what `uname -sm` says, as people call it.
-fn os_of(platform: &str) -> String {
-    match platform.split_whitespace().next().unwrap_or_default() {
-        "Darwin" => "macOS".to_string(),
-        other => other.to_string(),
-    }
-}
-
-/// What a foot line's popover says and offers.
+/// What a foot line's popover says and offers: the computer's status
+/// whole, and a way to its page in the settings.
 fn trouble_details(
     computer: Computer,
-    trouble: &Trouble,
+    status: &Status,
     list: gpui_kit::WeakEntity<SessionList>,
     cx: &mut Context<gpui_kit::component::popover::PopoverState>,
 ) -> AnyElement {
     let theme: &Theme = cx.theme();
-    let host = shell::shell(cx).read(cx).computer_name(computer);
     let close = {
         let list = list.clone();
         move |cx: &mut App| {
@@ -920,124 +853,50 @@ fn trouble_details(
             });
         }
     };
-    let retry = |id: &str, label: String, replace: bool| {
-        let close = close.clone();
+    let button = |id: String, label: String| {
         let id = format!("{id}-{computer}");
-        Button::new(SharedString::from(id.clone()))
-            .debug_selector(move || id.clone())
-            .label(label)
-            .small()
-            .primary()
-            .on_click(move |_, _, cx| {
-                close(cx);
-                shell::later(cx, move |shell, cx| shell.retry_computer(computer, replace, cx));
-            })
+        Button::new(SharedString::from(id.clone())).debug_selector(move || id.clone()).label(label).small()
     };
-    let (title, body, command, actions): (String, Vec<String>, Option<String>, Vec<Button>) = match trouble {
-        Trouble::Connecting => (t!("computer-connecting-to", host = host.as_str()), Vec::new(), None, Vec::new()),
-        // What ssh said, as it said it, and how hard molf is trying (D222).
-        Trouble::Offline => {
-            let (failure, tries) = {
-                let shell = shell::shell(cx).read(cx);
-                let (failure, tries) = shell.unreachable(computer);
-                (failure.cloned(), tries)
-            };
-            let tried = if tries >= shell::QUICK_TRIES {
-                t!("computer-tried", count = tries)
-            } else {
-                t!("computer-offline-body")
-            };
-            // `ssh`'s words go in the block below; molf's own reason is a
-            // sentence of the body, before how hard it is trying.
-            let said = failure.as_ref().and_then(|f| f.said()).map(str::to_string);
-            let body = match failure.filter(|f| f.said().is_none()) {
-                Some(ours) => vec![ours.describe(), tried],
-                None => vec![tried],
-            };
-            let settings = Button::new(SharedString::from(format!("computer-settings-{computer}")))
-                .debug_selector(move || format!("computer-settings-{computer}"))
-                .label(t!("computer-settings"))
-                .small()
-                .ghost()
-                .on_click({
-                    let close = close.clone();
-                    move |_, _, cx| {
-                        close(cx);
-                        crate::gui::settings::open_on(
-                            Some(crate::gui::settings::Section::Computer),
-                            Some(computer),
-                            cx,
-                        );
-                    }
-                });
-            (
-                t!("computer-cant-reach-title", host = host.as_str()),
-                body,
-                said,
-                vec![settings, retry("computer-reconnect", t!("computer-retry"), false)],
-            )
+    let mut actions = Vec::new();
+    match status.action {
+        // A try again can need a look at how the computer is reached first.
+        Some(Action::Retry) => {
+            actions.push(button("computer-settings".into(), t!("computer-settings")).ghost().on_click({
+                let close = close.clone();
+                move |_, _, cx| {
+                    close(cx);
+                    crate::gui::settings::open_on(Some(crate::gui::settings::Section::Computer), Some(computer), cx);
+                }
+            }))
         }
-        Trouble::Stopped => (
-            t!("computer-stopped-title", host = host.as_str()),
-            Vec::new(),
-            None,
-            vec![retry("computer-start", t!("computer-start"), false)],
-        ),
-        // Only where it goes, not a command: what this machine has does not
-        // run there (one that would was put there already, D212), and the
-        // server for that system comes from wherever the person gets molf.
-        Trouble::NeedsServer { platform, path } => (
-            t!("computer-needs-molf-title", host = host.as_str(), os = os_of(platform)),
-            vec![t!("computer-needs-molf-body", os = os_of(platform))],
-            Some(path.clone()),
-            vec![retry("computer-retry", t!("computer-retry"), false)],
-        ),
-        Trouble::Installing { path, .. } => {
-            (t!("computer-installing-title", host = host.as_str()), vec![path.clone()], None, Vec::new())
+        // Destructive: the way out is as near as the way in.
+        Some(Action::Restart) => {
+            actions.push(button("computer-not-now".into(), t!("computer-not-now")).ghost().on_click({
+                let close = close.clone();
+                move |_, _, cx| close(cx)
+            }))
         }
-        // What ssh said is data, not a sentence of ours: shown as it is,
-        // the way a terminal would have shown it.
-        Trouble::SignIn { failure } => (
-            t!("computer-sign-in-title", host = host.as_str()),
-            failure.said().is_none().then(|| failure.describe()).into_iter().collect(),
-            failure.said().map(str::to_string),
-            vec![retry("computer-retry", t!("computer-retry"), false)],
-        ),
-        Trouble::OtherBuild => (
-            t!("computer-restart-title", host = host.as_str()),
-            vec![t!("computer-restart-body")],
-            None,
-            vec![
-                Button::new(SharedString::from(format!("computer-not-now-{computer}")))
-                    .debug_selector(move || format!("computer-not-now-{computer}"))
-                    .label(t!("computer-not-now"))
-                    .small()
-                    .ghost()
-                    .on_click({
-                        let close = close.clone();
-                        move |_, _, cx| close(cx)
-                    }),
-                {
-                    let close = close.clone();
-                    Button::new(SharedString::from(format!("computer-restart-{computer}")))
-                        .debug_selector(move || format!("computer-restart-{computer}"))
-                        .label(t!("computer-restart"))
-                        .small()
-                        .danger()
-                        .on_click(move |_, _, cx| {
-                            close(cx);
-                            shell::later(cx, move |shell, cx| shell.retry_computer(computer, true, cx));
-                        })
-                },
-            ],
-        ),
-    };
-    let copy = command.clone().filter(|_| matches!(trouble, Trouble::NeedsServer { .. })).map(|command| {
+        Some(Action::Start) | None => {}
+    }
+    if let Some(action) = status.action {
+        let id = match action {
+            Action::Retry => "computer-retry",
+            Action::Start => "computer-start",
+            Action::Restart => "computer-restart",
+        };
+        let close = close.clone();
+        let button = button(id.into(), action.label()).on_click(move |_, _, cx| {
+            close(cx);
+            shell::later(cx, move |shell, cx| shell.retry_computer(computer, action.replaces(), cx));
+        });
+        actions.push(if action.replaces() { button.danger() } else { button.primary() });
+    }
+    let copy = status.said.clone().map(|said| {
         Button::new(SharedString::from(format!("computer-copy-{computer}")))
             .label(t!("computer-copy"))
             .small()
             .ghost()
-            .on_click(move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(command.clone())))
+            .on_click(move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(said.clone())))
     });
     v_flex()
         .w(rems_from_px(280.))
@@ -1045,20 +904,19 @@ fn trouble_details(
         .child(
             v_flex()
                 .gap_1()
-                .child(div().text_sm().text_color(theme.foreground).child(SharedString::from(title)))
-                .children(
-                    body.into_iter()
-                        .map(|body| div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(body))),
-                ),
+                .child(div().text_sm().text_color(theme.foreground).child(SharedString::from(status.title.clone())))
+                .children(status.detail.iter().map(|body| {
+                    div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(body.clone()))
+                })),
         )
-        .children(command.map(|command| {
+        .children(status.said.clone().map(|said| {
             div()
                 .p_2()
                 .rounded(theme.radius)
                 .bg(theme.secondary)
                 .font_family(theme.mono_font_family.clone())
                 .text_xs()
-                .child(SharedString::from(command))
+                .child(SharedString::from(said))
         }))
         .when(!actions.is_empty() || copy.is_some(), |d| {
             d.child(gpui_kit::component::h_flex().gap_2().justify_end().children(copy).children(actions))

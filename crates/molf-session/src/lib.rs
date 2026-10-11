@@ -132,33 +132,9 @@ impl Launch {
     }
 }
 
-/// The login shell from the password database, then `$SHELL`, then `/bin/sh`.
-///
-/// Not `$SHELL` first, the way most terminals do it: `nix develop` exports
-/// `SHELL` pointing at nixpkgs' plain `bash`, which is built **without
-/// readline** — the prompt shows `\[` `\]` literally, `^L` does nothing and
-/// input runs in canonical mode. The password entry is what the user chose.
-pub fn login_shell() -> String {
-    let mut buffer = vec![0u8; 16 * 1024];
-    let mut passwd: libc::passwd = unsafe { std::mem::zeroed() };
-    let mut result: *mut libc::passwd = std::ptr::null_mut();
-    let rc = unsafe {
-        libc::getpwuid_r(
-            libc::getuid(),
-            &mut passwd,
-            buffer.as_mut_ptr() as *mut libc::c_char,
-            buffer.len(),
-            &mut result,
-        )
-    };
-    if rc == 0 && !result.is_null() && !passwd.pw_shell.is_null() {
-        let shell = unsafe { std::ffi::CStr::from_ptr(passwd.pw_shell) }.to_string_lossy().into_owned();
-        if !shell.is_empty() && std::path::Path::new(&shell).exists() {
-            return shell;
-        }
-    }
-    std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".to_string())
-}
+/// The login shell — `molf_platform::host::login_shell`, where the window
+/// reads it too (D231).
+pub use molf_platform::host::login_shell;
 
 /// What the engine has told us about the program so far. Kept outside the
 /// engine so the sidebar and the state snapshot can read it without a lock on

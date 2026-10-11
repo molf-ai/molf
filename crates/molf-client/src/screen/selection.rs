@@ -4,7 +4,8 @@
 //! Rows are absolute ([`Pos`]), so a selection stays on its text while the
 //! view scrolls under it.
 
-use super::{Line, Pos, Span, grid::RowText};
+use super::grid::RowText;
+use molf_proto::{Line, Pos, Span};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Granularity {
@@ -236,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_word_after_an_emoji_sequence_is_where_the_engine_put_it() {
-        use crate::screen::Cells;
+        use molf_proto::Cells;
         let row: Line = std::sync::Arc::from(vec![
             Span {
                 text: "👨\u{200d}👩\u{200d}👧".into(), cells: Cells::Cluster { wide: true }, ..Span::default()

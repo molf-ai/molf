@@ -19,9 +19,12 @@ use gpui_kit::{
 };
 
 use super::{
+    line::LinkState,
     link::{Failure, Refusal},
+};
+use crate::gui::{
     scale::{rems_from_px, scaled_px},
-    shell::{self, LinkState},
+    shell,
     table::Computer,
 };
 use crate::t;
@@ -91,7 +94,8 @@ pub fn open_add(change: Option<Computer>, window: &mut Window, cx: &mut App) {
         subscriptions
             .push(cx.observe_in(&shell, window, |this: &mut AddComputer, _, window, cx| this.follow(window, cx)));
         if let Some(config) = config {
-            let read = cx.background_executor().spawn(async move { std::fs::read_to_string(config).unwrap_or_default() });
+            let read =
+                cx.background_executor().spawn(async move { std::fs::read_to_string(config).unwrap_or_default() });
             cx.spawn(async move |this, cx| {
                 let text = read.await;
                 let _ = this.update(cx, |this: &mut AddComputer, cx| {

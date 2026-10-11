@@ -4,7 +4,8 @@
 //! other matches on the rows it shows. Both must agree on what matches, or a
 //! window would mark words the daemon never stops at and miss ones it does.
 
-use super::{Line, grid::RowText};
+use super::grid::RowText;
+use molf_proto::Line;
 
 /// A match by absolute row (the row space of the scrollbar), so it stays on
 /// its text while the viewport moves. `len` is in cells and may run past the

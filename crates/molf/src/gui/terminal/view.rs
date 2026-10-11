@@ -27,15 +27,16 @@ use gpui_kit::{
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
     ScrollWheelEvent, SharedString, Subscription, UTF16Selection, Window, div, prelude::*,
 };
-use molf_client::Client;
-use molf_proto::{
-    Call, CallResult, Cell, Cursor, InputEvent, KeyAction, Lifecycle, Line, MouseButton as WireButton, MouseInput,
-    MouseKind, Pos, ScreenDelta, ScreenReplica, ScrollTo, Scroller, SearchDirection, SessionId, SessionInfo,
-    SessionMeta, View as ScrollView, grid,
+use molf_client::{
+    Client, ScreenReplica, Scroller, View as ScrollView, grid,
     links::{self, Link},
     overscan,
     search::{self, Match},
     selection::{self, Granularity, Selection, Side},
+};
+use molf_proto::{
+    Call, CallResult, Cell, Cursor, InputEvent, KeyAction, Lifecycle, Line, MouseButton as WireButton, MouseInput,
+    MouseKind, Pos, ScreenDelta, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta,
 };
 
 use super::{
@@ -46,7 +47,7 @@ use molf_keymap::actions::{terminal::*, voice as voice_actions};
 
 use crate::{
     gui::{
-        connection,
+        computer::{link::ClientSlot, status::Action},
         control::control,
         look::TerminalLook,
         scale::rems_from_px,
@@ -86,7 +87,8 @@ struct Matches {
 pub enum TerminalEvent {
     /// The person typed into this terminal, which is looking at it (S10).
     Typed,
-    /// Try the session's computer again now, not at the next retry (D211).
+    /// Do what the session's computer's status offers now — try again,
+    /// start, restart — not wait for the next retry (D211).
     Reconnect,
     /// Something the daemon refused, as words for the status bar.
     Problem(String),
@@ -98,6 +100,8 @@ const RESIZE_SETTLES: std::time::Duration = std::time::Duration::from_millis(120
 pub struct TerminalView {
     /// Whose daemon the session is on: the line its calls go down.
     computer: Computer,
+    /// That line's client, read at every send (`ClientSlot`).
+    client: ClientSlot,
     session: SessionId,
     info: SessionInfo,
     replica: ScreenReplica,
@@ -195,9 +199,16 @@ fn text_run(text: &str, line_break: bool) -> gpui_kit::accesskit::Node {
 }
 
 impl TerminalView {
-    pub fn new(computer: Computer, info: SessionInfo, look: TerminalLook, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        computer: Computer,
+        client: ClientSlot,
+        info: SessionInfo,
+        look: TerminalLook,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             computer,
+            client,
             session: info.id,
             grid: (info.cols, info.rows),
             info,
@@ -230,8 +241,8 @@ impl TerminalView {
         }
     }
 
-    fn client(&self, cx: &App) -> Option<Arc<Client>> {
-        connection::client(cx, self.computer)
+    fn client(&self, _: &App) -> Option<Arc<Client>> {
+        self.client.get()
     }
 
     /// The session and the process behind this view right now: what a
@@ -562,10 +573,10 @@ impl TerminalView {
         }
         let lines = text.trim_end_matches(['\n', '\r']).lines().count();
         if self.look.confirm_multiline_paste && lines > 1 {
-            let (computer, session, incarnation) = (self.computer, self.session, self.info.incarnation);
+            let (client, session, incarnation) = (self.client.clone(), self.session, self.info.incarnation);
             let view = cx.entity().downgrade();
             window.open_alert_dialog(cx, move |alert, _, _| {
-                let (text, view) = (text.clone(), view.clone());
+                let (text, view, client) = (text.clone(), view.clone(), client.clone());
                 alert
                     .confirm()
                     .title(SharedString::from(t!("paste-confirm-title")))
@@ -577,7 +588,7 @@ impl TerminalView {
                             .cancel_text(t!("dialog-cancel")),
                     )
                     .on_ok(move |_, _, cx| {
-                        if let Some(client) = connection::client(cx, computer) {
+                        if let Some(client) = client.get() {
                             client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
                         }
                         if let Some(view) = view.upgrade() {
@@ -1209,15 +1220,16 @@ impl Render for TerminalView {
         // and the person may not want to wait for the next try (D211).
         // Stopped there on purpose, its sessions went with it: Start, not
         // "still running".
-        let (far, stopped) = {
+        let (far, status) = {
             let shell = super::super::shell::shell(cx);
             let shell = shell.read(cx);
-            let far = (self.computer != super::super::table::HERE).then(|| shell.computer_name(self.computer));
-            (far, shell.link_state_of(self.computer) == &super::super::shell::LinkState::Stopped)
+            (shell.far_name(self.computer), shell.status(self.computer))
         };
+        // What the computer's page would offer: start, try again, restart.
+        let action = status.action.filter(|_| far.is_some());
         let overlay = match (&self.info.lifecycle, self.connected) {
             (_, false) => Some(match &far {
-                Some(host) if stopped => t!("computer-stopped-title", host = host.as_str()),
+                Some(_) if action == Some(Action::Start) => status.title,
                 Some(host) => t!("session-offline-there", host = host.as_str()),
                 None => t!("session-not-connected"),
             }),
@@ -1360,10 +1372,10 @@ impl Render for TerminalView {
                         .text_sm()
                         .text_color(muted)
                         .child(SharedString::from(text))
-                        .when(!connected && far.is_some(), |el| {
+                        .when_some(action.filter(|_| !connected), |el, action| {
                             el.child(div().flex_1()).child(
                                 Button::new("reconnect")
-                                    .label(if stopped { t!("computer-start") } else { t!("computer-reconnect") })
+                                    .label(action.label())
                                     .small()
                                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Reconnect))),
                             )

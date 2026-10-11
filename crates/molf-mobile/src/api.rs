@@ -142,9 +142,26 @@ impl Core {
             .collect()
     }
 
-    /// A host's sessions in the person's order (D210): pinned first.
+    /// A host's sessions in the person's order (D210): pinned first. A row
+    /// whose side the daemon changed since the last look goes to the line
+    /// first (D115, D233).
     pub fn sessions(&self, host: String) -> Vec<SessionRow> {
-        let order = self.inner.stored.lock().unwrap().order.clone();
+        let order = {
+            let mut stored = self.inner.stored.lock().unwrap();
+            let news = self.with_link_value(&host, |link| {
+                let flipped = link.take_flipped();
+                let sides = link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>());
+                (flipped, sides)
+            });
+            if let Some((flipped, sides)) = news.filter(|(flipped, _)| !flipped.is_empty()) {
+                for session in flipped {
+                    let rows = sides.iter().map(|(id, pinned)| ((host.clone(), *id), *pinned));
+                    stored.order.pin(rows, (host.clone(), session.0));
+                }
+                stored.save(self.inner.storage.as_ref());
+            }
+            stored.order.clone()
+        };
         self.with_link_value(&host, |link| {
             link.sessions(|all, home| {
                 let arranged = order.arrange(all.iter().map(|s| ((host.clone(), s.id.0), s.pinned)));
@@ -355,10 +372,26 @@ impl Core {
         self.call(&host, Call::Rename { session: SessionId(session), name });
     }
 
-    /// Into the pinned section or out of it (D115); the row keeps its rank
-    /// among those it stood by.
+    /// Into the pinned section or out of it (D115): the row goes to the line
+    /// between them — the end of the pinned, the start of the others — in
+    /// the phone's order (`Order::pin`, D233), and its daemon is told the
+    /// flag.
     pub fn set_pinned(&self, host: String, session: u64, pinned: bool) {
+        let Some(rows) = self.with_link_value(&host, |link| {
+            link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>())
+        }) else {
+            return;
+        };
+        if rows.iter().any(|(id, was)| *id == session && *was != pinned) {
+            self.with_link(&host, |link| link.set_pinned(SessionId(session), pinned));
+            let mut stored = self.inner.stored.lock().unwrap();
+            stored.order.retain(|(h, id)| *h != host || rows.iter().any(|(r, _)| r == id));
+            let sides = rows.iter().map(|(id, was)| ((host.clone(), *id), if *id == session { pinned } else { *was }));
+            stored.order.pin(sides, (host.clone(), session));
+            stored.save(self.inner.storage.as_ref());
+        }
         self.call(&host, Call::SetPinned { session: SessionId(session), pinned });
+        self.inner.listener.sessions_changed(host);
     }
 
     /// The row dragged to `index` of its host's list — counted once it is
@@ -383,8 +416,12 @@ impl Core {
             stored.order.place(&shown, (host.clone(), session), index as usize);
             stored.save(self.inner.storage.as_ref());
         }
+        // The flag alone: the place is the one dragged to, not the line
+        // `set_pinned` would put it at; on the list at once, so that the
+        // daemon's echo is no change of side.
         if was != Some(pinned) {
-            self.set_pinned(host.clone(), session, pinned);
+            self.with_link(&host, |link| link.set_pinned(SessionId(session), pinned));
+            self.call(&host, Call::SetPinned { session: SessionId(session), pinned });
         }
         self.inner.listener.sessions_changed(host);
     }

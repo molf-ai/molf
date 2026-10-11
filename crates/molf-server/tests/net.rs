@@ -624,7 +624,7 @@ fn a_phone_may_not_stop_the_daemon_take_the_seat_or_paint_the_palette() {
     ] {
         let error = live.error(call.clone());
         assert!(
-            matches!(error.reason(), Some(RefusedReason::Remote | RefusedReason::PairingClosed)),
+            matches!(error.reason(), Some(RefusedReason::LocalOnly | RefusedReason::PairingClosed)),
             "{call:?}: {error:?}"
         );
     }
@@ -722,6 +722,6 @@ fn a_tilde_is_the_daemons_home_which_a_phone_cannot_know() {
     let home = std::fs::canonicalize(std::env::var("HOME").unwrap()).unwrap();
     assert_eq!(session.cwd.as_path(), home.as_path());
     // It is told the home instead, to show folders from `~`.
-    assert_eq!(live.client.hello.home.as_ref().map(|h| h.as_path()), Some(home.as_path()));
+    assert_eq!(live.client.hello.machine.home.as_ref().map(|h| h.as_path()), Some(home.as_path()));
     live.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }

@@ -21,7 +21,6 @@ mod entry;
 mod hub;
 mod launch;
 mod lifecycle;
-mod machine;
 mod names;
 mod net;
 mod process_watch;
@@ -31,6 +30,7 @@ mod seat;
 mod server;
 mod settings;
 mod signal;
+mod tracker;
 mod tray;
 
 use std::sync::{

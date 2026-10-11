@@ -1,7 +1,7 @@
-//! This machine's name, and whether a host named in an address is this
-//! machine. A shell over ssh reports its folder, and `ls --hyperlink` its
-//! files, as `file://host/path`: a path on another host is not a path here,
-//! whatever lies at the same path on this machine.
+//! This machine's name, its user's home and login shell, and whether a host
+//! named in an address is this machine. A shell over ssh reports its folder,
+//! and `ls --hyperlink` its files, as `file://host/path`: a path on another
+//! host is not a path here, whatever lies at the same path on this machine.
 
 use std::sync::OnceLock;
 
@@ -19,6 +19,41 @@ pub fn name() -> &'static str {
         let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
         String::from_utf8_lossy(&buffer[..end]).into_owned()
     })
+}
+
+/// The login shell from the password database, then `$SHELL`, then `/bin/sh`.
+///
+/// Not `$SHELL` first, the way most terminals do it: `nix develop` exports
+/// `SHELL` pointing at nixpkgs' plain `bash`, which is built **without
+/// readline** — the prompt shows `\[` `\]` literally, `^L` does nothing and
+/// input runs in canonical mode. The password entry is what the user chose.
+pub fn login_shell() -> String {
+    let mut buffer = vec![0u8; 16 * 1024];
+    let mut passwd: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut result: *mut libc::passwd = std::ptr::null_mut();
+    let rc = unsafe {
+        libc::getpwuid_r(
+            libc::getuid(),
+            &mut passwd,
+            buffer.as_mut_ptr() as *mut libc::c_char,
+            buffer.len(),
+            &mut result,
+        )
+    };
+    if rc == 0 && !result.is_null() && !passwd.pw_shell.is_null() {
+        let shell = unsafe { std::ffi::CStr::from_ptr(passwd.pw_shell) }.to_string_lossy().into_owned();
+        if !shell.is_empty() && std::path::Path::new(&shell).exists() {
+            return shell;
+        }
+    }
+    std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".to_string())
+}
+
+/// The home of this process, canonical as a session's folder is: what `~`
+/// stands for when a folder is shown. `None` without `HOME`, or with one
+/// that is not there.
+pub fn home() -> Option<std::path::PathBuf> {
+    std::fs::canonicalize(std::env::var_os("HOME")?).ok()
 }
 
 /// Whether `host`, as written in an address, is this machine.

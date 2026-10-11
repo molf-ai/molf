@@ -3,8 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use super::{Around, Line, Row, Screen, ScreenDelta};
-use crate::session::SessionId;
+use molf_proto::{Around, Line, Row, Screen, ScreenDelta, SessionId};
 
 /// One of these per attachment, not per session: two clients of the same
 /// session are at different generations, and a phone that just woke up must
@@ -22,10 +21,6 @@ pub struct ScreenTracker {
 }
 
 impl ScreenTracker {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     pub fn with_overscan(overscan: u16) -> Self {
         Self { overscan, ..Self::default() }
     }
@@ -34,10 +29,6 @@ impl ScreenTracker {
     pub fn reset(&mut self) {
         self.known = None;
         self.known_around.clear();
-    }
-
-    pub fn generation(&self) -> u64 {
-        self.generation
     }
 
     /// Produces the update to send, or `None` when nothing changed at all —
@@ -193,9 +184,10 @@ fn best_scroll(known: &[Line], new: &[Line]) -> i16 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::Span;
-    use crate::screen::{Cells, ScreenReplica, testing::screen};
+    use molf_client::ScreenReplica;
+    use molf_proto::{Cells, Span};
+
+    use super::{testing::screen, *};
 
     fn delta(tracker: &mut ScreenTracker, lines: &[&str]) -> Option<ScreenDelta> {
         tracker.delta(SessionId(1), 1, &Arc::new(screen(lines)))
@@ -203,7 +195,7 @@ mod tests {
 
     #[test]
     fn a_new_row_address_space_is_sent_even_when_cells_are_identical() {
-        let mut tracker = ScreenTracker::new();
+        let mut tracker = ScreenTracker::default();
         let mut picture = screen(&["unchanged"]);
         picture.history_revision = 3;
         let mut replica = ScreenReplica::default();
@@ -221,7 +213,7 @@ mod tests {
 
     #[test]
     fn the_first_delta_is_the_whole_screen_and_the_next_is_only_what_moved() {
-        let mut tracker = ScreenTracker::new();
+        let mut tracker = ScreenTracker::default();
         let first = delta(&mut tracker, &["one", "two", "three"]).unwrap();
         assert!(first.full);
         assert_eq!(first.rows.len(), 3);
@@ -235,7 +227,7 @@ mod tests {
 
     #[test]
     fn an_idle_session_produces_nothing() {
-        let mut tracker = ScreenTracker::new();
+        let mut tracker = ScreenTracker::default();
         let picture = Arc::new(screen(&["prompt$ "]));
         tracker.delta(SessionId(1), 1, &picture).unwrap();
         assert!(tracker.delta(SessionId(1), 1, &picture).is_none());
@@ -245,8 +237,8 @@ mod tests {
     /// on a screen it has already drawn — and is still news.
     #[test]
     fn a_mouse_mode_alone_is_a_delta_and_a_replica_keeps_it() {
-        let mut tracker = ScreenTracker::new();
-        let mut replica = super::super::ScreenReplica::default();
+        let mut tracker = ScreenTracker::default();
+        let mut replica = ScreenReplica::default();
         let mut picture = screen(&["prompt$ "]);
         replica.apply(&tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).unwrap()).unwrap();
         assert!(!replica.screen.mouse);
@@ -263,7 +255,7 @@ mod tests {
     /// screen for one line of output.
     #[test]
     fn one_printed_line_costs_one_row_not_a_screen() {
-        let mut tracker = ScreenTracker::new();
+        let mut tracker = ScreenTracker::default();
         let before: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = before.iter().map(String::as_str).collect();
         delta(&mut tracker, &refs).unwrap();
@@ -277,7 +269,7 @@ mod tests {
 
     #[test]
     fn a_resize_falls_back_to_a_full_screen() {
-        let mut tracker = ScreenTracker::new();
+        let mut tracker = ScreenTracker::default();
         delta(&mut tracker, &["a", "b", "c"]).unwrap();
         let after = delta(&mut tracker, &["a", "b"]).unwrap();
         assert!(after.full);
@@ -288,24 +280,24 @@ mod tests {
         let mut picture = screen(&["x"]);
         picture.rows[0] = Arc::from(vec![Span { text: "日本".into(), cells: Cells::Wide, ..Span::default() }]);
         let picture = Arc::new(picture);
-        let sent = ScreenTracker::new().delta(SessionId(1), 1, &picture).unwrap();
+        let sent = ScreenTracker::default().delta(SessionId(1), 1, &picture).unwrap();
         assert_eq!(sent.rows[0].1[0].cells, Cells::Wide);
         assert!(Arc::ptr_eq(&sent.rows[0].1, &picture.rows[0]), "nothing to strip, nothing copied");
     }
 
     /// Timing, not a check (A6, item 9 of the review): run with
-    /// `cargo test -p molf-proto --release -- --ignored --nocapture bench`.
+    /// `cargo test -p molf-server --lib --release -- --ignored --nocapture bench`.
     #[test]
     #[ignore]
     fn bench_delta_of_a_scrolling_screen() {
-        use crate::screen::testing::line;
+        use super::testing::line;
         let rows = 40;
         let wide = |n: usize| -> Line {
             (0..12).map(|w| Span { text: format!("w{n:05}x{w:03} "), fg: Some(w as u32), ..Span::default() }).collect()
         };
         let mut picture = screen(&[""; 40]);
         picture.rows = (0..rows).map(wide).collect();
-        let mut tracker = ScreenTracker::new();
+        let mut tracker = ScreenTracker::default();
         tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).unwrap();
         let runs = 2000;
         let started = std::time::Instant::now();
@@ -345,5 +337,269 @@ mod tests {
             std::hint::black_box(tracker.delta(SessionId(1), 1, &Arc::new(flat.clone())));
         }
         eprintln!("tracker delta, 40 equal rows: {:?} each", started.elapsed() / runs as u32);
+    }
+}
+
+#[cfg(test)]
+mod testing {
+    use std::sync::Arc;
+
+    use molf_proto::{Cell, Cursor, Line, Screen, Span};
+
+    pub fn line(text: &str) -> Line {
+        Arc::from(vec![Span::plain(text)])
+    }
+
+    pub fn screen(lines: &[&str]) -> Screen {
+        Screen {
+            rows: lines.iter().map(|l| line(l)).collect(),
+            cols: 80,
+            cursor: Cursor::Shown { at: Cell::default(), shape: None, blink: false },
+            fg: 0xc0c0c0,
+            bg: 0x000000,
+            scrollback: Default::default(),
+            history_revision: 0,
+            mouse: false,
+            above: Vec::new(),
+            below: Vec::new(),
+        }
+    }
+}
+
+/// The tracker's diffs applied by a client's replica: the two ends of the
+/// screen's wire, tested together here because the daemon is where both
+/// are at hand.
+#[cfg(test)]
+mod round_trip {
+    use std::sync::Arc;
+
+    use molf_client::{Gap, ScreenReplica};
+    use molf_proto::{Around, Encoding, Screen, Scrollbar, ServerMessage, SessionId, Span, Update};
+
+    use super::{
+        ScreenTracker,
+        testing::{line, screen},
+    };
+
+    fn at(lines: &[String], offset: u64) -> Arc<Screen> {
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let mut picture = screen(&refs);
+        picture.scrollback = Scrollbar { total: offset + lines.len() as u64, offset, len: lines.len() as u64 };
+        Arc::new(picture)
+    }
+
+    #[test]
+    fn a_replica_that_applies_every_delta_ends_up_with_the_daemons_picture() {
+        let mut tracker = ScreenTracker::default();
+        let mut replica = ScreenReplica::default();
+        for step in 0..20 {
+            let picture = Arc::new(screen(&["header", &format!("line {step}"), "footer"]));
+            if let Some(delta) = tracker.delta(SessionId(1), 1, &picture) {
+                replica.apply(&delta).unwrap_or_else(|_| panic!("step {step}"));
+            }
+            assert_eq!(replica.screen.rows, picture.rows, "step {step}");
+        }
+    }
+
+    #[test]
+    fn a_missed_delta_is_refused_rather_than_applied_out_of_order() {
+        let mut tracker = ScreenTracker::default();
+        let mut replica = ScreenReplica::default();
+        replica.apply(&tracker.delta(SessionId(1), 1, &Arc::new(screen(&["a", "b"]))).unwrap()).unwrap();
+        let skipped = tracker.delta(SessionId(1), 1, &Arc::new(screen(&["a", "c"]))).unwrap();
+        let next = tracker.delta(SessionId(1), 1, &Arc::new(screen(&["a", "d"]))).unwrap();
+        drop(skipped);
+        let before = replica.screen.clone();
+        assert_eq!(replica.apply(&next), Err(Gap), "a gap must be visible, not papered over");
+        assert_eq!(replica.screen, before, "and nothing of it applied");
+    }
+
+    #[test]
+    fn a_replica_follows_a_scrolling_screen_exactly() {
+        let mut tracker = ScreenTracker::default();
+        let mut replica = ScreenReplica::default();
+        let mut lines: Vec<String> = (0..24).map(|i| format!("line {i}")).collect();
+        for step in 24..200 {
+            lines.remove(0);
+            lines.push(format!("line {step}"));
+            let picture = at(&lines, step as u64 - 23);
+            if let Some(delta) = tracker.delta(SessionId(1), 1, &picture) {
+                replica.apply(&delta).unwrap_or_else(|_| panic!("step {step}"));
+            }
+            assert_eq!(replica.screen.rows, picture.rows, "step {step}");
+        }
+    }
+
+    /// The selection used to be dropped on every line printed at the bottom:
+    /// rows were compared at the same viewport index, and after a scroll every
+    /// index holds another row.
+    #[test]
+    fn rows_that_only_moved_are_not_changes() {
+        let mut tracker = ScreenTracker::default();
+        let mut replica = ScreenReplica::default();
+        let mut lines: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
+        replica.apply(&tracker.delta(SessionId(1), 1, &at(&lines, 0)).unwrap()).unwrap();
+
+        // Output at the bottom: history grows, everything moves up one row.
+        lines.remove(0);
+        lines.push("line 10".into());
+        let changes = replica.apply(&tracker.delta(SessionId(1), 1, &at(&lines, 1)).unwrap()).unwrap();
+        assert!(changes.rows().is_empty(), "{changes:?}");
+
+        // The person scrolls back three rows: nothing at any absolute row changed.
+        let back: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
+        let changes = replica.apply(&tracker.delta(SessionId(1), 1, &at(&back, 0)).unwrap()).unwrap();
+        assert!(changes.rows().is_empty(), "{changes:?}");
+
+        // A program rewrites a row in place: that one is a change.
+        let mut rewritten = back.clone();
+        rewritten[4] = "rewritten".into();
+        let changes = replica.apply(&tracker.delta(SessionId(1), 1, &at(&rewritten, 0)).unwrap()).unwrap();
+        assert_eq!(changes.rows(), &[4]);
+        assert!(changes.touches(2, 6) && !changes.touches(5, 9));
+    }
+
+    /// A scroll that leaves the scrollback offset where it was — the
+    /// alternate screen, a scroll region — moves every row onto another
+    /// absolute number: each of them is different text there now.
+    #[test]
+    fn rows_scrolled_under_an_unchanged_offset_are_changes() {
+        let mut tracker = ScreenTracker::default();
+        let mut replica = ScreenReplica::default();
+        let mut lines: Vec<String> = (0..5).map(|i| format!("line {i}")).collect();
+        replica.apply(&tracker.delta(SessionId(1), 1, &at(&lines, 0)).unwrap()).unwrap();
+
+        lines.remove(0);
+        lines.push("line 5".into());
+        let delta = tracker.delta(SessionId(1), 1, &at(&lines, 0)).unwrap();
+        assert_eq!(delta.scroll, 1, "the tracker sends this as a scroll");
+        let changes = replica.apply(&delta).unwrap();
+        assert_eq!(replica.screen.rows, at(&lines, 0).rows);
+        assert_eq!(changes.rows(), &[0, 1, 2, 3, 4]);
+    }
+
+    /// A history of `total` lines as the daemon would picture it: `len`
+    /// rows from `offset`, and up to `overscan` rows on either side.
+    fn window(history: &[String], offset: u64, len: usize, overscan: usize) -> Arc<Screen> {
+        let offset = offset as usize;
+        let lines: Vec<String> = history[offset..offset + len].to_vec();
+        let mut picture = (*at(&lines, offset as u64)).clone();
+        picture.scrollback.total = history.len() as u64;
+        let above = offset.saturating_sub(overscan)..offset;
+        let below = offset + len..(offset + len + overscan).min(history.len());
+        picture.above = history[above].iter().map(|l| line(l)).collect();
+        picture.below = history[below].iter().map(|l| line(l)).collect();
+        Arc::new(picture)
+    }
+
+    fn holds_the_window(replica: &ScreenReplica, history: &[String], offset: u64, len: usize, overscan: u64) {
+        let from = offset.saturating_sub(overscan);
+        let to = (offset + len as u64 + overscan).min(history.len() as u64);
+        for row in from..to {
+            let kept = replica.line_at(row).unwrap_or_else(|| panic!("row {row} of {from}..{to} is missing"));
+            assert_eq!(**kept, *line(&history[row as usize]), "row {row}");
+        }
+        assert!(replica.line_at(from.wrapping_sub(1)).is_none() || from == 0);
+        assert!(replica.around.len() <= 2 * overscan as usize, "nothing beyond the window is kept");
+    }
+
+    /// The rows around the viewport follow it both ways — reading back
+    /// through history, and returning — and a step back by one row costs
+    /// one row on screen and one around it, not a screen.
+    #[test]
+    fn rows_around_the_viewport_follow_it_both_ways_one_row_at_a_time() {
+        let history: Vec<String> = (0..200).map(|i| format!("line {i}")).collect();
+        let (len, overscan) = (10usize, 6u16);
+        // The daemon renders for the hungriest client; this one asked for less.
+        let daemon = 9usize;
+        let mut tracker = ScreenTracker::with_overscan(overscan);
+        let mut replica = ScreenReplica { overscan, ..ScreenReplica::default() };
+        let mut offset = 190u64;
+        replica.apply(&tracker.delta(SessionId(1), 1, &window(&history, offset, len, daemon)).unwrap()).unwrap();
+        holds_the_window(&replica, &history, offset, len, overscan as u64);
+
+        for _ in 0..60 {
+            offset -= 1;
+            let delta = tracker.delta(SessionId(1), 1, &window(&history, offset, len, daemon)).unwrap();
+            assert_eq!(delta.scroll, -1, "back through history is a shift down");
+            assert_eq!(delta.rows.len(), 1, "the row that came in at the top");
+            assert!(delta.around.len() <= 1, "and at most one new row above it");
+            replica.apply(&delta).unwrap();
+            holds_the_window(&replica, &history, offset, len, overscan as u64);
+        }
+        for jump in [7u64, 1, 25, 3] {
+            offset += jump;
+            let delta = tracker.delta(SessionId(1), 1, &window(&history, offset, len, daemon)).unwrap();
+            replica.apply(&delta).unwrap();
+            holds_the_window(&replica, &history, offset, len, overscan as u64);
+        }
+    }
+
+    /// A row that changes around the viewport — output under a viewport
+    /// scrolled back a little — is sent again; a new numbering starts the
+    /// rows over.
+    #[test]
+    fn rows_around_are_resent_when_they_change_or_the_numbering_does() {
+        let mut history: Vec<String> = (0..50).map(|i| format!("line {i}")).collect();
+        let mut tracker = ScreenTracker::with_overscan(4);
+        let mut replica = ScreenReplica { overscan: 4, ..ScreenReplica::default() };
+        replica.apply(&tracker.delta(SessionId(1), 1, &window(&history, 30, 10, 4)).unwrap()).unwrap();
+
+        history[42] = "rewritten below".into();
+        let delta = tracker.delta(SessionId(1), 1, &window(&history, 30, 10, 4)).unwrap();
+        assert_eq!(delta.around, vec![Around(42, line("rewritten below"))]);
+        replica.apply(&delta).unwrap();
+        holds_the_window(&replica, &history, 30, 10, 4);
+
+        let mut renumbered = (*window(&history, 30, 10, 4)).clone();
+        renumbered.history_revision = 1;
+        let delta = tracker.delta(SessionId(1), 1, &Arc::new(renumbered)).unwrap();
+        assert_eq!(delta.around.len(), 8, "all of them again");
+        replica.apply(&delta).unwrap();
+        holds_the_window(&replica, &history, 30, 10, 4);
+    }
+
+    /// A client that asked for nothing around the viewport is sent nothing
+    /// of it, whatever the daemon renders for others.
+    #[test]
+    fn no_overscan_no_rows_around() {
+        let history: Vec<String> = (0..50).map(|i| format!("line {i}")).collect();
+        let mut tracker = ScreenTracker::default();
+        let delta = tracker.delta(SessionId(1), 1, &window(&history, 20, 10, 8)).unwrap();
+        assert!(delta.around.is_empty());
+    }
+
+    /// Timing, not a check: what the window's connection thread pays per
+    /// screen it reads. `cargo test -p molf-server --lib --release --
+    /// --ignored --nocapture bench_decode`. Here rather than in `molf-proto`
+    /// because the whole delta is the tracker's.
+    #[test]
+    #[ignore]
+    fn bench_decode_of_a_whole_screen() {
+        let mut picture = screen(&[""; 40]);
+        picture.cols = 120;
+        picture.rows = (0..40)
+            .map(|n| {
+                (0..12)
+                    .map(|w| Span { text: format!("w{n:05}x{w:03} "), fg: Some(w as u32), ..Span::default() })
+                    .collect()
+            })
+            .collect();
+        let delta = ScreenTracker::default().delta(SessionId(1), 1, &Arc::new(picture)).unwrap();
+        let message = ServerMessage::Update(Update::Screen { delta });
+        for encoding in [Encoding::MessagePack, Encoding::Json] {
+            let bytes = encoding.encode(&message).unwrap();
+            let runs = 5000;
+            let started = std::time::Instant::now();
+            for _ in 0..runs {
+                std::hint::black_box(encoding.decode::<ServerMessage>(&bytes).unwrap());
+            }
+            eprintln!(
+                "{} decode of a 120x40 screen ({} bytes): {:?} each",
+                encoding.name(),
+                bytes.len(),
+                started.elapsed() / runs
+            );
+        }
     }
 }

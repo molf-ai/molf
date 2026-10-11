@@ -79,7 +79,9 @@ pub fn sessions(dirs: &Dirs) -> Option<usize> {
 }
 
 /// The children of `parent` that have a controlling terminal, by pid.
-#[cfg(target_os = "linux")]
+/// Android has `/proc` as Linux has; the phone's core is built with this
+/// crate though it never counts sessions.
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
     // A pid whose process is gone would count nothing, and nothing would
     // read as "no sessions".
@@ -101,7 +103,7 @@ fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
 /// The parent of a `/proc/<pid>/stat` line's process when it has a
 /// controlling terminal. The name in parentheses may hold spaces and
 /// parentheses of its own: the fields are counted from its last `)`.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 fn stat_parent_with_terminal(stat: &str) -> Option<u32> {
     let (_, rest) = stat.rsplit_once(')')?;
     // state ppid pgrp session tty_nr

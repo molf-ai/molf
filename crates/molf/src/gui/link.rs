@@ -380,62 +380,105 @@ fn start_client<S: Transport>(
 /// `molf-server proxy` there joining the stream to the daemon's socket. The
 /// stream is one end of a socket pair whose other end is `ssh`'s stdin and
 /// stdout, so the connection is a unix socket like this machine's.
+///
+/// This is the window's handle: when it goes, the computer is out of the
+/// window, and its `ssh` ends here and now — whatever thread is still
+/// waiting on it. The threads hold only [`Reach`], which ends nothing.
 pub struct Remote {
+    reach: Arc<Reach>,
+}
+
+/// What the window's handle and its threads share.
+struct Reach {
     /// What `ssh` knows the computer by.
     name: String,
     encoding: Encoding,
     /// Where `ssh` keeps the master connection all lines to one host share.
     control: PathBuf,
     client: Arc<Mutex<Option<Arc<Client>>>>,
-    /// The `ssh` of the current attempt, ended when the next one starts or
-    /// the computer is taken out of the window.
-    ssh: Arc<Mutex<Option<std::process::Child>>>,
+    children: Mutex<Children>,
     /// The next attempt replaces a daemon of another build (D204).
-    replace: Arc<AtomicBool>,
+    replace: AtomicBool,
     /// Where this window takes `ssh`'s questions (D213).
     askpass: PathBuf,
-    /// A question of this computer's is open in the window: the status
-    /// line's wait is paused.
-    asking: Arc<AtomicBool>,
+    /// A question of this computer's is open in the window: the waits
+    /// below are paused.
+    asking: AtomicBool,
+    /// `ssh` itself; another program in the tests.
+    program: PathBuf,
+    /// How long a copy may go without a byte moving (`put_file`).
+    stall: Duration,
+}
+
+/// The `ssh` processes of a computer: one trying or holding the line, one
+/// copying the server. Each is killed and waited for when it is done with
+/// or replaced, so none is left a zombie.
+#[derive(Default)]
+struct Children {
+    connect: Option<std::process::Child>,
+    install: Option<std::process::Child>,
+    /// The window let go of the computer: a process started after that is
+    /// ended at once.
+    gone: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Slot {
+    Connect,
+    Install,
+}
+
+impl Children {
+    fn slot(&mut self, slot: Slot) -> &mut Option<std::process::Child> {
+        match slot {
+            Slot::Connect => &mut self.connect,
+            Slot::Install => &mut self.install,
+        }
+    }
+}
+
+fn end(mut child: std::process::Child) {
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// How long the first line may take: an `ssh` handshake, a jump host, a
 /// `molf-server` that starts its daemon in a login shell.
 const STATUS_WAIT: Duration = Duration::from_secs(60);
-/// How often the wait looks whether a question is open.
+/// How often the waits look whether a question is open, or a process ended.
 const STATUS_SLICE: Duration = Duration::from_millis(250);
+/// How long a copy of the server may go without a byte moving before it is
+/// given up: the line is dead, and Installing must not show for ever.
+const INSTALL_STALL: Duration = Duration::from_secs(60);
 
 impl Remote {
     pub fn new(name: String, dirs: &Dirs, encoding: Encoding) -> Self {
+        Self::with_program(name, dirs, encoding, PathBuf::from("ssh"), INSTALL_STALL)
+    }
+
+    fn with_program(name: String, dirs: &Dirs, encoding: Encoding, program: PathBuf, stall: Duration) -> Self {
         Self {
-            name,
-            encoding,
-            control: dirs.runtime.join("ssh-%C"),
-            client: Arc::default(),
-            ssh: Arc::default(),
-            replace: Arc::default(),
-            askpass: crate::askpass::socket(&dirs.runtime),
-            asking: Arc::default(),
+            reach: Arc::new(Reach {
+                name,
+                encoding,
+                control: dirs.runtime.join("ssh-%C"),
+                client: Arc::default(),
+                children: Mutex::default(),
+                replace: AtomicBool::new(false),
+                askpass: crate::askpass::socket(&dirs.runtime),
+                asking: AtomicBool::new(false),
+                program,
+                stall,
+            }),
         }
     }
+}
 
-    fn handle(&self) -> Remote {
-        Remote {
-            name: self.name.clone(),
-            encoding: self.encoding,
-            control: self.control.clone(),
-            client: self.client.clone(),
-            ssh: self.ssh.clone(),
-            replace: self.replace.clone(),
-            askpass: self.askpass.clone(),
-            asking: self.asking.clone(),
-        }
-    }
-
+impl Reach {
     /// `ssh` to this computer with the window's options: one master
     /// connection per host, questions asked in the window (D201, D213).
     fn ssh(&self) -> std::process::Command {
-        let mut ssh = std::process::Command::new("ssh");
+        let mut ssh = std::process::Command::new(&self.program);
         ssh.arg("-T")
             .args(["-o", "ControlMaster=auto"])
             .arg("-o")
@@ -453,13 +496,91 @@ impl Remote {
         ssh
     }
 
-    /// Copies this executable's `molf-server` to `path` over there: into a
-    /// file beside it, made executable, then moved in place, so a copy cut
-    /// short never passes for the server (D212).
+    /// `child` becomes the one in `slot`, ending the one before; a computer
+    /// already out of the window ends it at once instead. Its pid, while
+    /// kept.
+    fn keep(&self, slot: Slot, child: std::process::Child) -> Option<u32> {
+        let mut children = self.children.lock().unwrap();
+        if children.gone {
+            drop(children);
+            end(child);
+            return None;
+        }
+        let id = child.id();
+        if let Some(old) = children.slot(slot).replace(child) {
+            end(old);
+        }
+        Some(id)
+    }
+
+    /// The process in `slot` is done with, if it is still `id`.
+    fn release(&self, slot: Slot, id: u32) {
+        let mut children = self.children.lock().unwrap();
+        let taken = match children.slot(slot) {
+            kept @ Some(_) if kept.as_ref().is_some_and(|c| c.id() == id) => kept.take(),
+            _ => None,
+        };
+        drop(children);
+        if let Some(child) = taken {
+            end(child);
+        }
+    }
+
+    /// Whether `id` in `slot` has exited, reaping it if so; `None` when it
+    /// is no longer there — replaced, or ended by the window letting go.
+    fn exited(&self, slot: Slot, id: u32) -> Option<Option<std::process::ExitStatus>> {
+        let mut children = self.children.lock().unwrap();
+        let kept = children.slot(slot);
+        let child = kept.as_mut().filter(|c| c.id() == id)?;
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                kept.take();
+                Some(Some(status))
+            }
+            Ok(None) => Some(None),
+            // Not ours to wait for any more: as good as gone, and not a
+            // success.
+            Err(_) => {
+                use std::os::unix::process::ExitStatusExt as _;
+                kept.take();
+                Some(Some(std::process::ExitStatus::from_raw(1 << 8)))
+            }
+        }
+    }
+
+    /// The `ssh` holding a line that came up is reaped when it ends — the
+    /// line closed, the network went — rather than staying a zombie until
+    /// the next attempt.
+    fn reap_when_done(self: &Arc<Self>, id: u32) {
+        let this = Arc::downgrade(self);
+        let _ = std::thread::Builder::new().name("ssh-reaper".into()).spawn(move || {
+            loop {
+                std::thread::sleep(STATUS_SLICE * 4);
+                let Some(reach) = this.upgrade() else { return };
+                if !matches!(reach.exited(Slot::Connect, id), Some(None)) {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Copies this executable's `molf-server` to `path` over there (D212).
     fn put_server(&self, path: &str, events: &UnboundedSender<LinkEvent>) -> Result<(), Failure> {
-        use std::io::{Read as _, Write as _};
         let local = server_binary().map_err(|e| Failure::Copy(e.to_string()))?;
-        let mut file = std::fs::File::open(&local).map_err(|e| Failure::Copy(format!("{}: {e}", local.display())))?;
+        self.put_file(&local, path, events)
+    }
+
+    /// Copies `local` to `path` over there: into a file beside it, made
+    /// executable, then moved in place, so a copy cut short never passes for
+    /// the server. A copy that stalls for `stall` (not counting a question
+    /// being answered) is given up, and one whose computer is taken out of
+    /// the window ends with it.
+    fn put_file(&self, local: &std::path::Path, path: &str, events: &UnboundedSender<LinkEvent>) -> Result<(), Failure> {
+        use std::{
+            io::{Read as _, Write as _},
+            sync::atomic::{AtomicU64, Ordering},
+        };
+        let mut file = std::fs::File::open(local).map_err(|e| Failure::Copy(format!("{}: {e}", local.display())))?;
         let size = file.metadata().map(|m| m.len()).unwrap_or(0);
         let quoted = format!("'{}'", path.replace('\'', r"'\''"));
         let script = format!(
@@ -475,30 +596,81 @@ impl Remote {
         let mut child = ssh.spawn().map_err(|e| Failure::NoSsh(e.to_string()))?;
         drop(ssh);
         let mut stdin = child.stdin.take().ok_or(Failure::Closed)?;
-        let mut buffer = vec![0u8; 256 * 1024];
-        let mut sent = 0u64;
-        loop {
-            let read = file.read(&mut buffer).map_err(|e| Failure::Copy(e.to_string()))?;
-            if read == 0 {
-                break;
+        let (said, reader) = self.listen(&mut child);
+        let Some(id) = self.keep(Slot::Install, child) else { return Err(Failure::Closed) };
+        // The bytes go from a thread of their own: a stalled `ssh` blocks
+        // the write, and only a kill of it unblocks the write with an error.
+        let sent = Arc::new(AtomicU64::new(0));
+        let writer = {
+            let (sent, events) = (sent.clone(), events.clone());
+            std::thread::spawn(move || -> std::io::Result<()> {
+                let mut buffer = vec![0u8; 256 * 1024];
+                loop {
+                    let read = file.read(&mut buffer)?;
+                    if read == 0 {
+                        return Ok(());
+                    }
+                    stdin.write_all(&buffer[..read])?;
+                    let now = sent.fetch_add(read as u64, Ordering::AcqRel) + read as u64;
+                    let _ = events.unbounded_send(LinkEvent::Installing { sent: now, size });
+                }
+            })
+        };
+        let (mut seen, mut idle) = (0, Duration::ZERO);
+        let status = loop {
+            match self.exited(Slot::Install, id) {
+                Some(Some(status)) => break Some(status),
+                // Ended by the window letting go of the computer.
+                None => break None,
+                Some(None) => {}
             }
-            if stdin.write_all(&buffer[..read]).is_err() {
-                break;
+            std::thread::sleep(STATUS_SLICE);
+            let now = sent.load(Ordering::Acquire);
+            if now != seen {
+                (seen, idle) = (now, Duration::ZERO);
+            } else if !self.asking.load(Ordering::Acquire) {
+                idle += STATUS_SLICE;
             }
-            sent += read as u64;
-            let _ = events.unbounded_send(LinkEvent::Installing { sent, size });
+            if idle >= self.stall {
+                tracing::warn!(computer = %self.name, "the copy of molf-server stalled at {now} of {size} bytes");
+                self.release(Slot::Install, id);
+                let _ = writer.join();
+                return Err(Failure::NoAnswer);
+            }
+        };
+        let written = writer.join().unwrap_or_else(|_| Err(std::io::Error::other("the copy panicked")));
+        if let Some(reader) = reader {
+            let _ = reader.join();
         }
-        drop(stdin);
-        let output = child.wait_with_output().map_err(|e| Failure::Copy(e.to_string()))?;
-        if output.status.success() && sent == size {
-            Ok(())
-        } else {
-            let said = String::from_utf8_lossy(&output.stderr);
-            Err(said.lines().last().map_or(Failure::Closed, |line| Failure::Said(line.to_string())))
+        let Some(status) = status else { return Err(Failure::Closed) };
+        if status.success() && written.is_ok() && sent.load(Ordering::Acquire) == size {
+            return Ok(());
         }
+        if let Err(error) = written {
+            tracing::debug!(computer = %self.name, "the copy of molf-server broke off: {error}");
+        }
+        let said = said.lock().unwrap().clone();
+        Err(if said.is_empty() { Failure::Closed } else { Failure::Said(said) })
     }
 
-    fn attempt(&self) -> Result<UnixStream, Outcome> {
+    /// What `ssh` says goes to the log as it comes; the last of it is the
+    /// reason when nothing else is.
+    fn listen(&self, child: &mut std::process::Child) -> (Arc<Mutex<String>>, Option<std::thread::JoinHandle<()>>) {
+        let said = Arc::new(Mutex::new(String::new()));
+        let reader = child.stderr.take().map(|stderr| {
+            let (said, name) = (said.clone(), self.name.clone());
+            std::thread::spawn(move || {
+                use std::io::BufRead as _;
+                for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                    tracing::info!(computer = %name, "ssh: {line}");
+                    *said.lock().unwrap() = line;
+                }
+            })
+        });
+        (said, reader)
+    }
+
+    fn attempt(self: &Arc<Self>) -> Result<UnixStream, Outcome> {
         let failed = |error: std::io::Error| Outcome::Failed(Failure::Daemon(error.to_string()));
         let (ours, theirs) = UnixStream::pair().map_err(failed)?;
         let replace = self.replace.swap(false, std::sync::atomic::Ordering::AcqRel);
@@ -513,56 +685,54 @@ impl Remote {
         // `ssh` going away, and a refused sign-in waits out the status
         // line's minute instead of being heard at once.
         drop(ssh);
-        // What ssh and the proxy say goes to the log as it comes; the last
-        // of it is the reason when nothing else is.
-        let said = Arc::new(Mutex::new(String::new()));
-        let reader = child.stderr.take().map(|stderr| {
-            let (said, name) = (said.clone(), self.name.clone());
-            std::thread::spawn(move || {
-                use std::io::BufRead as _;
-                for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
-                    tracing::info!(computer = %name, "ssh: {line}");
-                    *said.lock().unwrap() = line;
-                }
-            })
-        });
-        if let Some(mut old) = self.ssh.lock().unwrap().replace(child) {
-            let _ = old.kill();
-            let _ = old.wait();
-        }
+        let (said, reader) = self.listen(&mut child);
+        // Kept before the wait, so that the window letting go of the
+        // computer meanwhile ends it — and with it the wait.
+        let Some(id) = self.keep(Slot::Connect, child) else { return Err(Outcome::Failed(Failure::Closed)) };
         let mut stream = ours;
-        let status = status_line(&mut stream, STATUS_WAIT, &self.asking).map_err(|error| {
-            let timed_out = matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
-            // A line that closed is `ssh` gone: its last words are on their
-            // way through the pipe, and read to the end before they are
-            // taken. Out of time, `ssh` may still be running.
-            if !timed_out && let Some(reader) = reader {
-                let _ = reader.join();
+        let status = match status_line(&mut stream, STATUS_WAIT, &self.asking) {
+            Ok(status) => status,
+            Err(error) => {
+                let timed_out = matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
+                // Done with either way: ended and waited for, so its last
+                // words are through the pipe before they are taken.
+                self.release(Slot::Connect, id);
+                if let Some(reader) = reader {
+                    let _ = reader.join();
+                }
+                let said = said.lock().unwrap().clone();
+                tracing::debug!(computer = %self.name, "no status line: {error}");
+                return Err(Outcome::Failed(match () {
+                    _ if !said.is_empty() => Failure::Said(said),
+                    _ if timed_out => Failure::NoAnswer,
+                    _ => Failure::Closed,
+                }));
             }
-            let said = said.lock().unwrap().clone();
-            tracing::debug!(computer = %self.name, "no status line: {error}");
-            Outcome::Failed(match () {
-                _ if !said.is_empty() => Failure::Said(said),
-                _ if timed_out => Failure::NoAnswer,
-                _ => Failure::Closed,
-            })
-        })?;
+        };
+        let refused = |outcome| {
+            // Nothing more is wanted of this `ssh`.
+            self.release(Slot::Connect, id);
+            Err(outcome)
+        };
         match status.get("status").and_then(|s| s.as_str()) {
-            Some("ready") => Ok(stream),
-            Some("build_mismatch") => Err(Outcome::Refused(Refusal::OtherBuild {
+            Some("ready") => {
+                self.reap_when_done(id);
+                Ok(stream)
+            }
+            Some("build_mismatch") => refused(Outcome::Refused(Refusal::OtherBuild {
                 daemon: text(&status, "daemon"),
                 this: text(&status, "proxy"),
                 sessions: None,
             })),
-            Some("missing") => Err(Outcome::Refused(Refusal::ServerMissing {
+            Some("missing") => refused(Outcome::Refused(Refusal::ServerMissing {
                 build: env!("MOLF_BUILD").to_string(),
                 platform: text(&status, "platform"),
                 path: text(&status, "path"),
             })),
-            Some("failed") => Err(Outcome::Failed(Failure::ServerFailed)),
+            Some("failed") => refused(Outcome::Failed(Failure::ServerFailed)),
             _ => {
                 tracing::warn!(computer = %self.name, "the proxy said {status}");
-                Err(Outcome::Failed(Failure::Unexpected))
+                refused(Outcome::Failed(Failure::Unexpected))
             }
         }
     }
@@ -633,7 +803,7 @@ fn status_line(stream: &mut UnixStream, wait: Duration, asking: &AtomicBool) -> 
 
 impl Backend for Remote {
     fn connect(&self, _: bool, sender: UnboundedSender<LinkEvent>) {
-        let this = self.handle();
+        let this = self.reach.clone();
         std::thread::Builder::new()
             .name("remote-connect".into())
             .spawn(move || match this.attempt() {
@@ -653,19 +823,19 @@ impl Backend for Remote {
     }
 
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
-        request(&self.client, call, reply)
+        request(&self.reach.client, call, reply)
     }
 
     fn replace_next(&self) {
-        self.replace.store(true, std::sync::atomic::Ordering::Release);
+        self.reach.replace.store(true, std::sync::atomic::Ordering::Release);
     }
 
     fn asking(&self, open: bool) {
-        self.asking.store(open, std::sync::atomic::Ordering::Release);
+        self.reach.asking.store(open, std::sync::atomic::Ordering::Release);
     }
 
     fn install(&self, path: String, events: UnboundedSender<LinkEvent>) {
-        let this = self.handle();
+        let this = self.reach.clone();
         std::thread::Builder::new()
             .name("remote-install".into())
             .spawn(move || {
@@ -684,20 +854,18 @@ pub fn platform_here() -> Option<String> {
 }
 
 impl Drop for Remote {
-    /// The handle the window keeps going away is the computer taken out of
-    /// the window: its line ends here and now. A connecting thread's own
-    /// handle shares the line, and only the last one ends it.
+    /// The window let go of the computer: its line and its copy end here
+    /// and now, and whatever its threads start after this is ended at once.
     fn drop(&mut self) {
-        if Arc::strong_count(&self.ssh) > 1 {
-            return;
-        }
-        if let Some(client) = self.client.lock().unwrap().take() {
+        let (connect, install) = {
+            let mut children = self.reach.children.lock().unwrap();
+            children.gone = true;
+            (children.connect.take(), children.install.take())
+        };
+        if let Some(client) = self.reach.client.lock().unwrap().take() {
             client.close(Duration::from_millis(200));
         }
-        if let Some(mut ssh) = self.ssh.lock().unwrap().take() {
-            let _ = ssh.kill();
-            let _ = ssh.wait();
-        }
+        connect.into_iter().chain(install).for_each(end);
     }
 }
 
@@ -710,26 +878,27 @@ impl Drop for Remote {
 /// not be read: then the person is asked, never the daemon replaced.
 fn running_sessions(dirs: &Dirs) -> Option<usize> {
     let pid: u32 = std::fs::read_to_string(dirs.lock()).ok()?.trim().parse().ok()?;
-    children_with_terminal(pid)
+    children_with_terminal(pid).map(|children| children.len())
 }
 
+/// The children of `parent` that have a controlling terminal, by pid.
 #[cfg(target_os = "linux")]
-fn children_with_terminal(parent: u32) -> Option<usize> {
+fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
     // A pid whose process is gone would count nothing, and nothing would
     // read as "no sessions".
     if !std::path::Path::new(&format!("/proc/{parent}")).is_dir() {
         return None;
     }
-    let mut count = 0;
+    let mut children = Vec::new();
     for entry in std::fs::read_dir("/proc").ok()?.map_while(Result::ok) {
         let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
         // Gone meanwhile: not a session.
         let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
         if stat_parent_with_terminal(&stat) == Some(parent) {
-            count += 1;
+            children.push(pid);
         }
     }
-    Some(count)
+    Some(children)
 }
 
 /// The parent of a `/proc/<pid>/stat` line's process when it has a
@@ -745,22 +914,24 @@ fn stat_parent_with_terminal(stat: &str) -> Option<u32> {
 }
 
 #[cfg(target_os = "macos")]
-fn children_with_terminal(parent: u32) -> Option<usize> {
-    let out = std::process::Command::new("/bin/ps").args(["-A", "-o", "ppid=,tty="]).output().ok()?;
+fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
+    let out = std::process::Command::new("/bin/ps").args(["-A", "-o", "pid=,ppid=,tty="]).output().ok()?;
     if !out.status.success() {
         return None;
     }
     let parent = parent.to_string();
     let listed = String::from_utf8_lossy(&out.stdout);
-    // `??` is no terminal.
-    let count = listed
+    let children = listed
         .lines()
-        .filter(|line| {
+        .filter_map(|line| {
             let mut fields = line.split_whitespace();
-            fields.next() == Some(parent.as_str()) && fields.next().is_some_and(|tty| !tty.starts_with('?'))
+            let pid = fields.next()?.parse().ok()?;
+            // `??` is no terminal.
+            (fields.next() == Some(parent.as_str()) && fields.next().is_some_and(|tty| !tty.starts_with('?')))
+                .then_some(pid)
         })
-        .count();
-    Some(count)
+        .collect();
+    Some(children)
 }
 
 /// The variables of [`DESKTOP_VARS`] this process has: where it draws.
@@ -814,6 +985,82 @@ mod tests {
         assert_eq!(status["status"], "missing");
         assert!(status["path"].as_str().unwrap().ends_with(".molf/server/abc123/molf-server"));
         assert!(!status["platform"].as_str().unwrap().is_empty());
+    }
+
+    /// A stand-in for `ssh`: a script that ignores its arguments.
+    fn fake_ssh(dir: &std::path::Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = dir.join("ssh");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn remote(dir: &std::path::Path, body: &str, stall: Duration) -> Remote {
+        let dirs = Dirs::new(dir.join("c"), dir.join("s"), dir.join("r"));
+        Remote::with_program("devbox".into(), &dirs, Encoding::MessagePack, fake_ssh(dir, body), stall)
+    }
+
+    fn nothing_kept(remote: &Arc<Reach>) -> bool {
+        let children = remote.children.lock().unwrap();
+        children.connect.is_none() && children.install.is_none()
+    }
+
+    /// A copy that stops moving is given up, and its `ssh` is ended and
+    /// waited for: Installing does not show for ever.
+    #[test]
+    fn a_stalled_copy_is_given_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = remote(dir.path(), "exec sleep 30", Duration::from_millis(500));
+        let big = dir.path().join("molf-server");
+        std::fs::write(&big, vec![0u8; 4 << 20]).unwrap();
+        let (events, _) = unbounded();
+        let started = std::time::Instant::now();
+        assert_eq!(remote.reach.put_file(&big, "/x/molf-server", &events), Err(Failure::NoAnswer));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(nothing_kept(&remote.reach));
+    }
+
+    /// A computer taken out of the window ends its copy and its attempt at
+    /// once, not when they would have given up by themselves.
+    #[test]
+    fn what_a_computer_runs_ends_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = remote(dir.path(), "exec sleep 30", Duration::from_secs(60));
+        let big = dir.path().join("molf-server");
+        std::fs::write(&big, vec![0u8; 4 << 20]).unwrap();
+        let reach = remote.reach.clone();
+        let copy = std::thread::spawn(move || {
+            let (events, _) = unbounded();
+            reach.put_file(&big, "/x/molf-server", &events)
+        });
+        let reach = remote.reach.clone();
+        let attempt = std::thread::spawn(move || reach.attempt().err().map(|outcome| matches!(outcome, Outcome::Failed(_))));
+        std::thread::sleep(Duration::from_millis(500));
+        let started = std::time::Instant::now();
+        let reach = remote.reach.clone();
+        drop(remote);
+        assert_eq!(copy.join().unwrap(), Err(Failure::Closed));
+        assert_eq!(attempt.join().unwrap(), Some(true));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(nothing_kept(&reach));
+    }
+
+    /// An `ssh` that fails is waited for — no zombie until the next try —
+    /// and its own last words are the reason.
+    #[test]
+    fn a_failed_attempt_leaves_no_process_and_keeps_ssh_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = remote(dir.path(), "echo 'ssh: connect to host devbox port 22: Connection refused' >&2; exit 255", INSTALL_STALL);
+        let outcome = remote.reach.attempt().err().unwrap();
+        assert!(matches!(
+            outcome,
+            Outcome::Failed(Failure::Said(said)) if said == "ssh: connect to host devbox port 22: Connection refused"
+        ));
+        assert!(nothing_kept(&remote.reach));
+        let quiet = tempfile::tempdir().unwrap();
+        let remote = super::tests::remote(quiet.path(), "exit 255", INSTALL_STALL);
+        assert!(matches!(remote.reach.attempt().err().unwrap(), Outcome::Failed(Failure::Closed)));
     }
 
     /// The wait for the status line stands still while a question is
@@ -874,7 +1121,6 @@ mod tests {
             };
             command
         };
-        let before = children_with_terminal(std::process::id()).unwrap();
         let mut without = alone().spawn().unwrap();
         let mut session = alone();
         session.stdin(follower.try_clone().unwrap());
@@ -886,12 +1132,15 @@ mod tests {
             })
         };
         let mut with = session.spawn().unwrap();
-        let after = children_with_terminal(std::process::id()).unwrap();
+        let counted = children_with_terminal(std::process::id()).unwrap();
         for child in [&mut without, &mut with] {
             child.kill().unwrap();
             child.wait().unwrap();
         }
-        assert_eq!(after, before + 1);
+        // Other tests run children of this process meanwhile: only these
+        // two are looked at.
+        assert!(counted.contains(&with.id()));
+        assert!(!counted.contains(&without.id()));
         assert_eq!(children_with_terminal(u32::MAX), None);
     }
 }

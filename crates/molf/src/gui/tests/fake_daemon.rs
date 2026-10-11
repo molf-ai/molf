@@ -37,7 +37,7 @@ pub(super) struct StandIn {
     /// window's own machine, as a daemon it started would say.
     pub(super) machine: RefCell<Option<molf_proto::Machine>>,
     /// Why it cannot be reached: what `ssh` says, or molf's own reason.
-    pub(super) unreachable: RefCell<Option<crate::gui::link::Failure>>,
+    pub(super) unreachable: RefCell<Option<crate::gui::computer::link::Failure>>,
     /// ssh lets molf in, and molf itself is not there.
     pub(super) bare: std::cell::Cell<bool>,
     /// A daemon of another build runs, with this many sessions, until a
@@ -213,8 +213,11 @@ impl Backend for Daemon {
         let replace = self.0.replace.replace(false);
         if let Some(sessions) = *self.0.other_build.borrow() {
             if !replace {
-                let refusal =
-                    crate::gui::link::Refusal::OtherBuild { daemon: "a1b2c3d".into(), this: "test".into(), sessions };
+                let refusal = crate::gui::computer::link::Refusal::OtherBuild {
+                    daemon: "a1b2c3d".into(),
+                    this: "test".into(),
+                    sessions,
+                };
                 let _ = events.unbounded_send(LinkEvent::Refused(refusal));
                 return;
             }
@@ -228,7 +231,7 @@ impl Backend for Daemon {
             return;
         }
         if self.0.bare.get() {
-            let _ = events.unbounded_send(LinkEvent::Refused(crate::gui::link::Refusal::ServerMissing {
+            let _ = events.unbounded_send(LinkEvent::Refused(crate::gui::computer::link::Refusal::ServerMissing {
                 build: "test".into(),
                 platform: "Plan9 mips".into(),
                 path: "/home/u/.molf/server/test/molf-server".into(),

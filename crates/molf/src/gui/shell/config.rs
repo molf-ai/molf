@@ -1,0 +1,315 @@
+//! `settings.json` and `keymap.json` (C1–C4): watched, applied, and edited
+//! off the GPUI thread one write at a time; the theme, the zoom, and a
+//! configuration file opened in the person's editor.
+
+use std::{path::PathBuf, sync::Arc};
+
+use futures::StreamExt as _;
+use gpui_kit::{App, Context};
+use molf_layout::{Place, WindowId};
+use molf_settings::{ApplyError, Edit, GuiSettings, Problem, Store, gui::Mode};
+
+use crate::{
+    gui::{
+        look::{self, TerminalLook},
+        scale,
+        shell::Shell,
+        table::{Computer, HERE},
+    },
+    t,
+};
+
+/// Which way a zoom key moves `appearance.zoom` (D159).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zoom {
+    In,
+    Out,
+    Reset,
+}
+
+/// The two files the window watches (C1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConfigFile {
+    Settings,
+    Keymap,
+}
+
+/// A change of `keymap.json`: the file's text, `None` when there is none,
+/// and the layers as loaded, into the new text.
+pub type KeymapChange =
+    Arc<dyn Fn(Option<&str>, &molf_keymap::Loaded) -> Result<String, molf_keymap::edit::EditError> + Send + Sync>;
+
+/// `settings.json`, `keymap.json` and what is wrong with them (C1–C4).
+pub(in crate::gui) struct Config {
+    pub(in crate::gui) settings: Store<GuiSettings>,
+    pub(in crate::gui) keymap: molf_keymap::Keymap,
+    /// What is wrong in the two files right now, with its place (C3).
+    /// Replaced on every read, not accumulated; put into words when shown,
+    /// so a change of language reaches them too.
+    pub(in crate::gui) problems: Vec<Problem>,
+    pub(in crate::gui) _watch: Option<molf_settings::Watch>,
+    /// Edits of `settings.json` being written off this thread (A5), and the
+    /// ones that wait for them: one write at a time, in order.
+    pub(in crate::gui) writing: Option<Vec<Edit>>,
+    pub(in crate::gui) queued: Vec<Edit>,
+    /// The zoom last asked for while its write is still out: a held key
+    /// repeats faster than the file comes back, and each press must step
+    /// from the one before it, not from what the store still says (D159).
+    pub(in crate::gui) zoom_asked: Option<f32>,
+}
+
+impl Shell {
+    pub fn settings(&self) -> &GuiSettings {
+        self.config.settings.settings()
+    }
+
+    pub fn keymap(&self) -> &molf_keymap::Keymap {
+        &self.config.keymap
+    }
+
+    pub fn config_problems(&self) -> &[Problem] {
+        &self.config.problems
+    }
+
+    pub fn look(&self, cx: &App) -> TerminalLook {
+        let settings = self.settings();
+        look::terminal_look(&settings.terminal, settings.appearance.zoom.get(), cx)
+    }
+
+    /// One watch of the directory, not of the inodes: an editor that saves
+    /// through a rename is still seen, and a deleted file is the defaults.
+    /// It starts from the revisions the two files were read at, so a save in
+    /// between arrives as a change like any other.
+    pub(in crate::gui) fn watch_config(&mut self, cx: &mut Context<Self>) {
+        let (sender, mut events) = futures::channel::mpsc::unbounded();
+        let files = vec![
+            (ConfigFile::Settings, self.dirs.settings_file(), self.config.settings.snapshot().revision),
+            (ConfigFile::Keymap, self.dirs.keymap_file(), self.config.keymap.revision()),
+        ];
+        let started = molf_settings::Watch::start(files, molf_settings::watch::DEBOUNCE, move |file, content| {
+            let _ = sender.unbounded_send((file, content));
+        });
+        match started {
+            Ok(watch) => self.config._watch = Some(watch),
+            Err(error) => tracing::warn!("settings are not watched: {error}"),
+        }
+        cx.spawn(async move |this, cx| {
+            while let Some((file, content)) = events.next().await {
+                let changed = this.update(cx, |shell: &mut Shell, cx| {
+                    let changed = match file {
+                        ConfigFile::Settings => shell.config.settings.ingest(content),
+                        ConfigFile::Keymap => shell.config.keymap.ingest(content),
+                    };
+                    if changed {
+                        shell.apply_config(file == ConfigFile::Settings, cx);
+                    }
+                });
+                if changed.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Keys, theme, fonts and language from what the files say now. A broken
+    /// file keeps its last good values (C3); the problem is shown with its
+    /// place.
+    pub(in crate::gui) fn apply_config(&mut self, appearance_changed: bool, cx: &mut Context<Self>) {
+        let config = &mut self.config;
+        let refused = molf_keymap::install(cx, config.keymap.loaded());
+        config.problems = config
+            .settings
+            .snapshot()
+            .problems
+            .iter()
+            .chain(&config.keymap.loaded().problems)
+            .cloned()
+            .chain(refused)
+            .collect();
+        if appearance_changed {
+            crate::i18n::select(&self.settings().appearance.language);
+            self.apply_appearance(cx);
+        }
+        self.follow_computers(cx);
+        cx.notify();
+    }
+
+    /// The theme for the mode the desktop is in now, and its colours into
+    /// every terminal (T11): the palette belongs to whoever is watching.
+    pub fn apply_appearance(&mut self, cx: &mut Context<Self>) {
+        let appearance = cx.window_appearance();
+        crate::themes::apply(&self.settings().appearance, appearance, cx);
+        let look = self.look(cx);
+        for (view, _) in self.views.values() {
+            view.update(cx, |view, cx| {
+                view.set_look(look.clone(), cx);
+                view.send_colors(cx);
+            });
+        }
+        cx.refresh_windows();
+    }
+
+    /// Choosing a theme is an edit of `settings.json` like any other (C12):
+    /// written through the syntax tree, so the person's comments stay; the
+    /// mode follows, so the chosen theme is the one shown.
+    pub fn select_theme(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some((_, mode)) = crate::themes::available(cx).into_iter().find(|(n, _)| n.as_ref() == name) else {
+            return;
+        };
+        let (key, mode) = if mode.is_dark() { ("dark", Mode::Dark) } else { ("light", Mode::Light) };
+        self.edit_settings(vec![Edit::set(&["appearance", key], name), Edit::set(&["appearance", "mode"], mode)], cx);
+    }
+
+    pub fn select_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.edit_settings(vec![Edit::set(&["appearance", "mode"], mode)], cx);
+    }
+
+    /// An edit of `settings.json` like the theme (C12), not a state of the
+    /// window: the value survives a restart, reaches every window through
+    /// the watch, and the settings window shows it (D159). Reset removes the
+    /// key, so the file says nothing about a zoom nobody chose.
+    pub fn zoom(&mut self, step: Zoom, cx: &mut Context<Self>) {
+        let current = self.config.zoom_asked.unwrap_or_else(|| self.settings().appearance.zoom.get());
+        let (next, edit) = match step {
+            Zoom::In => {
+                let next = scale::zoom_in(current);
+                (next, Edit::set(&["appearance", "zoom"], next))
+            }
+            Zoom::Out => {
+                let next = scale::zoom_out(current);
+                (next, Edit::set(&["appearance", "zoom"], next))
+            }
+            Zoom::Reset => (1.0, Edit::remove(&["appearance", "zoom"])),
+        };
+        self.config.zoom_asked = Some(next);
+        self.edit_settings(vec![edit], cx);
+    }
+
+    /// Written off this thread (A5), one write at a time: edits made while
+    /// one is out go into the next, against what that one left.
+    pub fn edit_settings(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
+        self.config.queued.extend(edits);
+        if self.config.writing.is_none() {
+            self.write_settings(false, cx);
+        }
+    }
+
+    fn write_settings(&mut self, retry: bool, cx: &mut Context<Self>) {
+        let edits = match (retry, self.config.writing.take()) {
+            (true, Some(edits)) => edits,
+            _ => std::mem::take(&mut self.config.queued),
+        };
+        if edits.is_empty() {
+            return;
+        }
+        let job = self.config.settings.edit(self.config.settings.snapshot().revision, edits.clone());
+        self.config.writing = Some(edits);
+        let written = cx.background_executor().spawn(async move { job.run() });
+        cx.spawn(async move |this, cx| {
+            let written = written.await;
+            let _ = this.update(cx, |shell, cx| {
+                match shell.config.settings.settle(written).map(|_| ()) {
+                    // Tried once more: a save — ours a moment ago, or an
+                    // editor's — that the watch has not delivered yet makes
+                    // the first attempt a conflict. The store has taken the
+                    // new content in by now, and these edits set values
+                    // outright, so they mean the same against it.
+                    Err(ApplyError::Conflict(_)) if !retry => return shell.write_settings(true, cx),
+                    // Not saved is never shown as saved.
+                    Err(error) => shell.notice(crate::gui::problems::not_saved(&error), cx),
+                    Ok(()) => {}
+                }
+                shell.config.writing = None;
+                if shell.config.queued.is_empty() {
+                    shell.config.zoom_asked = None;
+                }
+                // Even a refused edit may have brought the store up to date.
+                shell.apply_config(true, cx);
+                shell.write_settings(false, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// A change of `keymap.json` from the settings window (C13): `change`
+    /// makes the new text from the file as it is and the layers as loaded.
+    /// Off this thread (A5), against the revision the keymap was read at; a
+    /// save the watch has not delivered yet is taken in and the change made
+    /// again over it, once.
+    pub fn edit_keymap(&mut self, change: KeymapChange, cx: &mut Context<Self>) {
+        self.write_keymap(change, false, cx);
+    }
+
+    fn write_keymap(&mut self, change: KeymapChange, retry: bool, cx: &mut Context<Self>) {
+        let path = self.config.keymap.path().to_path_buf();
+        let expected = self.config.keymap.revision();
+        let loaded = self.config.keymap.loaded().clone();
+        let job = change.clone();
+        let written = cx
+            .background_executor()
+            .spawn(async move { molf_settings::replace(&path, expected, |current| job(current, &loaded)) });
+        cx.spawn(async move |this, cx| {
+            let written = written.await;
+            let _ = this.update(cx, |shell, cx| match written {
+                Ok(content) => {
+                    if shell.config.keymap.ingest(content) {
+                        shell.apply_config(false, cx);
+                    }
+                }
+                Err(molf_settings::ReplaceError::Conflict(content)) => {
+                    if shell.config.keymap.ingest(content) {
+                        shell.apply_config(false, cx);
+                    }
+                    if !retry {
+                        shell.write_keymap(change, true, cx);
+                    }
+                }
+                Err(molf_settings::ReplaceError::Rejected(error)) => {
+                    let reason = match error {
+                        molf_keymap::edit::EditError::Syntax(detail) => t!("settings-keymap-broken", detail = detail),
+                        molf_keymap::edit::EditError::NotAKeymap => t!("settings-keymap-not-a-keymap"),
+                    };
+                    shell.notice(t!("settings-not-saved", reason = reason), cx);
+                }
+                Err(molf_settings::ReplaceError::Io(error)) => {
+                    shell.notice(t!("settings-not-saved", reason = error.to_string()), cx)
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// `settings::OpenFile` and the two others (C5): the file in a new tab,
+    /// in the person's editor; without one, in the desktop's handler. The
+    /// file is `computer`'s: the window's own two are this machine's, the
+    /// daemon's is its machine's, and only an editor in a session there can
+    /// open it — the desktop's handler cannot reach another machine.
+    pub fn open_config_file(&mut self, computer: Computer, path: PathBuf, window: WindowId, cx: &mut Context<Self>) {
+        // An empty variable is as good as none: `VISUAL=` must not hide `EDITOR`.
+        let set = |name: &str| std::env::var(name).ok().filter(|e| !e.trim().is_empty());
+        let editor = set("VISUAL").or_else(|| set("EDITOR"));
+        let editor = match editor {
+            Some(editor) => editor,
+            None if computer == HERE => return cx.open_with_system(&path),
+            // What a terminal there opens a file in when nobody said.
+            None => "${VISUAL:-${EDITOR:-vi}}".to_string(),
+        };
+        if self.layout.model.window(window).is_none() {
+            return;
+        }
+        let folder = path.parent().map(PathBuf::from).unwrap_or_else(|| self.home_or_root(computer));
+        if computer == HERE {
+            let _ = std::fs::create_dir_all(&folder);
+        }
+        // The editor may be a command with arguments of its own; the shell
+        // takes it apart the way the person wrote it.
+        let command = format!("{editor} {}", shell_quote(&path.display().to_string()));
+        let program = (Some("/bin/sh".into()), vec!["-c".into(), command]);
+        self.spawn(computer, folder, program, Place::Window(window), cx);
+    }
+}
+
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}

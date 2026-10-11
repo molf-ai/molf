@@ -22,7 +22,7 @@ use molf_layout::{Node, Place, SessionId};
 use molf_proto::{Call, CallResult, SessionInfo, Update};
 
 use super::{
-    link::{Backend, LinkEvent},
+    computer::link::{Backend, LinkEvent},
     shell::{self, Shell},
 };
 use fake_daemon::Daemon;
@@ -118,13 +118,13 @@ fn launch_full(
             let daemon = Daemon::default();
             // A host named "bad-…" is a typo nobody answers to.
             if name.starts_with("bad-") {
-                *daemon.0.unreachable.borrow_mut() = Some(super::link::Failure::Said(format!(
+                *daemon.0.unreachable.borrow_mut() = Some(super::computer::link::Failure::Said(format!(
                     "ssh: Could not resolve hostname {name}: Name or service not known"
                 )));
             }
             // A host named "mute-…" never says a word back.
             if name.starts_with("mute-") {
-                *daemon.0.unreachable.borrow_mut() = Some(super::link::Failure::NoAnswer);
+                *daemon.0.unreachable.borrow_mut() = Some(super::computer::link::Failure::NoAnswer);
             }
             // A host named "bare-…" lets molf in and has no molf.
             daemon.0.bare.set(name.starts_with("bare-"));
@@ -270,7 +270,7 @@ fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: &'st
 fn with_devbox(cx: &mut TestAppContext) -> (super::table::Computer, AnyWindowHandle) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
     let devbox = Others::get(cx, "devbox");
-    *devbox.0.machine.borrow_mut() = Some(super::link::unknown("devbox"));
+    *devbox.0.machine.borrow_mut() = Some(super::computer::link::unknown("devbox"));
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
     cx.run_until_parked();
     (1, cx.windows()[0])

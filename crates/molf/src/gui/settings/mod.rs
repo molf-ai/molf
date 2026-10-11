@@ -35,7 +35,8 @@ use molf_proto::SettingEdit;
 use serde::Serialize;
 
 use super::{
-    shell::{self, LinkState, Shell},
+    computer::line::LinkState,
+    shell::{self, Shell},
     table::HERE,
 };
 use crate::gui::scale::rems_from_px;
@@ -222,7 +223,7 @@ fn add_computer(colors: Colors) -> AnyElement {
         .text_size(rems_from_px(14.))
         .text_color(colors.description)
         .hover(|this| this.bg(colors.selected.opacity(0.5)))
-        .on_click(|_, window, cx| crate::gui::computers::open_add(None, window, cx))
+        .on_click(|_, window, cx| crate::gui::computer::add::open_add(None, window, cx))
         .child(Icon::new(Glyph::Plus).size(rems_from_px(15.)))
         .child(t!("settings-add-computer"))
         .into_any_element()
@@ -505,10 +506,8 @@ impl SettingsView {
                             // A path on the machine of the daemon these
                             // pages are about.
                             File::Daemon => {
-                                {
                                 let computer = shell.settings_computer();
                                 (computer, shell.machine_of(computer).daemon_file.as_path().to_path_buf())
-                            }
                             }
                         };
                         let window = shell.active_window();

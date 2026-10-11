@@ -230,8 +230,8 @@ fn the_zoom_keys_scale_the_interface_and_the_terminals(cx: &mut TestAppContext) 
 
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
-            shell.zoom(shell::Zoom::In, cx);
-            shell.zoom(shell::Zoom::In, cx);
+            shell.zoom(shell::config::Zoom::In, cx);
+            shell.zoom(shell::config::Zoom::In, cx);
         })
     });
     cx.run_until_parked();

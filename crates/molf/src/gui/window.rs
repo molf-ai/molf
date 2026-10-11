@@ -21,9 +21,10 @@ use molf_layout::{Axis, Content, GroupId, Node, Place, Side, SplitId, TabId, Win
 use molf_settings::gui::{Mode, Side as SidebarSide};
 
 use super::{
+    computer::line::LinkState,
     control::control_with_id,
     sessions::SessionList,
-    shell::{self, Dragged, LinkState, Shell, ShellEvent},
+    shell::{self, Dragged, Shell, ShellEvent},
     table::HERE,
     voice,
 };
@@ -302,9 +303,9 @@ impl WindowView {
             cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| this.new_terminal(|w| Place::Window(w.id), cx)),
         )
         .on_action(cx.listener(|this, _: &ws_actions::NewSessionOn, window, cx| this.new_session_on(window, cx)))
-        .on_action(
-            cx.listener(|_, _: &ws_actions::ConnectComputer, window, cx| super::computers::open_add(None, window, cx)),
-        )
+        .on_action(cx.listener(|_, _: &ws_actions::ConnectComputer, window, cx| {
+            super::computer::add::open_add(None, window, cx)
+        }))
         .on_action(
             cx.listener(|_, _: &ws_actions::DisconnectComputer, window, cx| super::picker_remove_computer(window, cx)),
         )
@@ -1167,7 +1168,7 @@ impl WindowView {
             button::{Button, ButtonVariants as _},
             v_flex,
         };
-        let LinkState::Refused(super::link::Refusal::OtherBuild { sessions, .. }) = shell.link_state() else {
+        let LinkState::Refused(super::computer::link::Refusal::OtherBuild { sessions, .. }) = shell.link_state() else {
             return None;
         };
         let window = shell.model().window(self.id)?;
@@ -1206,7 +1207,9 @@ impl WindowView {
                                 .label(t!("computer-restart"))
                                 .danger()
                                 .small()
-                                .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.retry_computer(HERE, true, cx))),
+                                .on_click(|_, _, cx| {
+                                    shell::later(cx, |shell, cx| shell.retry_computer(HERE, true, cx))
+                                }),
                         ),
                     ),
             )

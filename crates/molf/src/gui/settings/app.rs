@@ -21,7 +21,7 @@ use super::{
 use crate::{
     gui::{
         scale::{self, rems_from_px},
-        shell::{self, Zoom},
+        shell::{self, config::Zoom},
     },
     t,
 };

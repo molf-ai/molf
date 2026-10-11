@@ -23,7 +23,12 @@ fn the_daemons_machine_is_what_its_hello_says(cx: &mut TestAppContext) {
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             let window = shell.model().windows()[0].id;
-            shell.spawn_at(crate::gui::table::HERE, PathBuf::from("/srv/nobody-here/project"), Place::Window(window), cx);
+            shell.spawn_at(
+                crate::gui::table::HERE,
+                PathBuf::from("/srv/nobody-here/project"),
+                Place::Window(window),
+                cx,
+            );
         })
     });
     cx.run_until_parked();
@@ -99,8 +104,8 @@ fn another_computers_daemon_stopping_closes_no_window(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let shell = shell::shell(cx).read(cx);
         assert!(!shell.quitting());
-        assert_eq!(shell.link_state_of(1), &shell::LinkState::Stopped);
-        assert_eq!(shell.link_state(), &shell::LinkState::Connected);
+        assert_eq!(shell.link_state_of(1), &crate::gui::computer::line::LinkState::Stopped);
+        assert_eq!(shell.link_state(), &crate::gui::computer::line::LinkState::Connected);
     });
 }
 
@@ -167,7 +172,10 @@ fn a_computer_in_trouble_is_a_line_at_the_foot(cx: &mut TestAppContext) {
     let start = center(&mut vcx, "computer-start-1");
     vcx.simulate_click(start, Modifiers::default());
     vcx.run_until_parked();
-    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()), shell::LinkState::Connected);
+    assert_eq!(
+        cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
+        crate::gui::computer::line::LinkState::Connected
+    );
     let mut vcx = VisualTestContext::from_window(window, cx);
     assert!(vcx.debug_bounds("list-foot").is_none(), "back: the line is gone");
 }
@@ -182,7 +190,8 @@ fn read_answer(askpass: &std::os::unix::net::UnixStream) -> Option<String> {
 
 /// A question from `computer`'s `ssh`, as the askpass socket brings it.
 fn ask(cx: &mut TestAppContext, id: u64, computer: &str) -> std::os::unix::net::UnixStream {
-    let (pending, askpass) = crate::gui::ask::Pending::for_tests(id, computer, "Enter passphrase for key '/k/id_ed25519': ");
+    let (pending, askpass) =
+        crate::gui::computer::ask::Pending::for_tests(id, computer, "Enter passphrase for key '/k/id_ed25519': ");
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_ask(pending, cx)));
     cx.run_until_parked();
     askpass
@@ -225,22 +234,22 @@ fn a_no_to_ssh_is_a_refused_sign_in(cx: &mut TestAppContext) {
     end_try(
         cx,
         "slow-devbox",
-        LinkEvent::Failed(crate::gui::link::Failure::Said("Connection closed by 10.0.0.2 port 22".into())),
+        LinkEvent::Failed(crate::gui::computer::link::Failure::Said("Connection closed by 10.0.0.2 port 22".into())),
     );
     assert!(matches!(
         cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
-        shell::LinkState::SignInFailed(_)
+        crate::gui::computer::line::LinkState::SignInFailed(_)
     ));
 
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
     end_try(
         cx,
         "slow-devbox",
-        LinkEvent::Failed(crate::gui::link::Failure::Said("Connection closed by 10.0.0.2 port 22".into())),
+        LinkEvent::Failed(crate::gui::computer::link::Failure::Said("Connection closed by 10.0.0.2 port 22".into())),
     );
     assert_eq!(
         cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
-        shell::LinkState::Reconnecting,
+        crate::gui::computer::line::LinkState::Reconnecting,
         "no question this time: out of reach, tried again"
     );
 }
@@ -254,7 +263,7 @@ fn a_question_goes_with_its_try(cx: &mut TestAppContext) {
     let window = cx.windows()[0];
 
     let askpass = ask(cx, 1, "slow-devbox");
-    end_try(cx, "slow-devbox", LinkEvent::Failed(crate::gui::link::Failure::NoAnswer));
+    end_try(cx, "slow-devbox", LinkEvent::Failed(crate::gui::computer::link::Failure::NoAnswer));
     assert_eq!(read_answer(&askpass), None);
     assert!(!has(cx, window, "ask-sheet"), "the try failed: gone");
     assert!(!Others::get(cx, "slow-devbox").0.asking.get());
@@ -268,7 +277,11 @@ fn a_question_goes_with_its_try(cx: &mut TestAppContext) {
     end_try(
         cx,
         "slow-devbox",
-        LinkEvent::Refused(crate::gui::link::Refusal::OtherBuild { daemon: "x".into(), this: "y".into(), sessions: None }),
+        LinkEvent::Refused(crate::gui::computer::link::Refusal::OtherBuild {
+            daemon: "x".into(),
+            this: "y".into(),
+            sessions: None,
+        }),
     );
     let over = ask(cx, 3, "slow-devbox");
     assert_eq!(read_answer(&over), None, "nobody is trying: no at once");
@@ -344,7 +357,8 @@ fn a_computer_is_added_only_once_it_answers(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     let computers = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).settings().computers.clone());
     let open = |cx: &mut TestAppContext| {
-        VisualTestContext::from_window(window, cx).update(|window, cx| crate::gui::computers::open_add(None, window, cx));
+        VisualTestContext::from_window(window, cx)
+            .update(|window, cx| crate::gui::computer::add::open_add(None, window, cx));
         cx.run_until_parked();
     };
 
@@ -375,7 +389,8 @@ fn a_computer_is_added_only_once_it_answers(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_computer_without_molf_gets_its_name_once_molf_is_there(cx: &mut TestAppContext) {
     let window = start(cx, 1);
-    VisualTestContext::from_window(window, cx).update(|window, cx| crate::gui::computers::open_add(None, window, cx));
+    VisualTestContext::from_window(window, cx)
+        .update(|window, cx| crate::gui::computer::add::open_add(None, window, cx));
     cx.run_until_parked();
     cx.simulate_input(window, "bare-mac");
     cx.simulate_keystrokes(window, "tab");
@@ -409,7 +424,7 @@ fn a_computer_is_reached_another_way(cx: &mut TestAppContext) {
         shell.computers().into_iter().find(|c| shell.computer_key(*c) == "devbox").unwrap()
     });
     VisualTestContext::from_window(window, cx)
-        .update(|window, cx| crate::gui::computers::open_add(Some(devbox), window, cx));
+        .update(|window, cx| crate::gui::computer::add::open_add(Some(devbox), window, cx));
     cx.run_until_parked();
     cx.simulate_keystrokes(window, "ctrl-a");
     cx.simulate_input(window, "root@100.94.12.7");
@@ -457,12 +472,18 @@ fn another_computers_daemon_of_another_build_is_treated_as_this_ones(cx: &mut Te
         |cx: &mut TestAppContext, computer| cx.update(|cx| shell::shell(cx).read(cx).link_state_of(computer).clone());
     let empty = Others::get(cx, "empty-old-box");
     assert_eq!(empty.0.replaced.get(), 1, "replaced without a question");
-    assert_eq!(state(cx, 1), shell::LinkState::Connected);
+    assert_eq!(state(cx, 1), crate::gui::computer::line::LinkState::Connected);
 
     let full = Others::get(cx, "old-box");
     assert_eq!(full.0.replaced.get(), 0);
     assert!(
-        matches!(state(cx, 2), shell::LinkState::Refused(crate::gui::link::Refusal::OtherBuild { sessions: Some(2), .. })),
+        matches!(
+            state(cx, 2),
+            crate::gui::computer::line::LinkState::Refused(crate::gui::computer::link::Refusal::OtherBuild {
+                sessions: Some(2),
+                ..
+            })
+        ),
         "asked, with its count"
     );
 
@@ -471,7 +492,7 @@ fn another_computers_daemon_of_another_build_is_treated_as_this_ones(cx: &mut Te
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
     cx.run_until_parked();
     assert_eq!(empty.0.replaced.get(), 1);
-    assert!(matches!(state(cx, 1), shell::LinkState::Refused(_)));
+    assert!(matches!(state(cx, 1), crate::gui::computer::line::LinkState::Refused(_)));
 }
 
 /// The top bar's problems are every computer's daemon's, not only the one
@@ -501,7 +522,8 @@ fn the_top_bar_says_every_computers_problems(cx: &mut TestAppContext) {
 fn ssh_words_and_molfs_own_reasons_are_told_apart(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     let open = |cx: &mut TestAppContext| {
-        VisualTestContext::from_window(window, cx).update(|window, cx| crate::gui::computers::open_add(None, window, cx));
+        VisualTestContext::from_window(window, cx)
+            .update(|window, cx| crate::gui::computer::add::open_add(None, window, cx));
         cx.run_until_parked();
     };
     open(cx);
@@ -521,7 +543,7 @@ fn ssh_words_and_molfs_own_reasons_are_told_apart(cx: &mut TestAppContext) {
 /// Only `ssh`'s own words can say it refused the sign-in.
 #[test]
 fn only_ssh_can_refuse_a_sign_in() {
-    use crate::gui::link::Failure;
+    use crate::gui::computer::link::Failure;
     assert_eq!(Failure::Said("Permission denied (publickey).".into()).said(), Some("Permission denied (publickey)."));
     assert_eq!(Failure::NoSsh("Permission denied".into()).said(), None);
     assert!(!Failure::NoAnswer.describe().is_empty());

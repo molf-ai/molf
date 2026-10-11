@@ -77,7 +77,7 @@ fn reconnect_answered(cx: &mut TestAppContext, daemon: &Daemon, register: CallRe
     cx.run_until_parked();
 }
 
-fn link_state(cx: &mut TestAppContext) -> shell::LinkState {
+fn link_state(cx: &mut TestAppContext) -> crate::gui::computer::line::LinkState {
     cx.update(|cx| shell::shell(cx).read(cx).link_state().clone())
 }
 
@@ -88,12 +88,12 @@ fn a_line_lost_while_registering_is_reconnected(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     start_with(cx, 1, daemon.clone());
     reconnect_answered(cx, &daemon, CallResult::Error(molf_proto::CallError::failed("connection closed")));
-    assert_eq!(link_state(cx), shell::LinkState::Reconnecting);
+    assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::Reconnecting);
 
     *daemon.0.register.borrow_mut() = None;
-    cx.executor().advance_clock(crate::gui::link::RECONNECT_AFTER);
+    cx.executor().advance_clock(crate::gui::computer::link::RECONNECT_AFTER);
     cx.run_until_parked();
-    assert_eq!(link_state(cx), shell::LinkState::Connected);
+    assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::Connected);
 }
 
 #[gpui_kit::test]
@@ -102,7 +102,7 @@ fn a_seat_held_by_another_window_process_is_said(cx: &mut TestAppContext) {
     start_with(cx, 1, daemon.clone());
     let refused = molf_proto::CallError::refused(molf_proto::RefusedReason::GuiAlreadyRegistered);
     reconnect_answered(cx, &daemon, CallResult::Error(refused));
-    assert_eq!(link_state(cx), shell::LinkState::SeatTaken);
+    assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::SeatTaken);
 }
 
 /// Another `molf` hands its request over between this process taking the
@@ -245,7 +245,7 @@ fn an_empty_daemon_of_another_build_is_replaced_at_start(cx: &mut TestAppContext
     *daemon.0.other_build.borrow_mut() = Some(Some(0));
     launch_full(cx, daemon.clone(), None, None, Some(PathBuf::from("/work")));
     assert_eq!(daemon.0.replaced.get(), 1);
-    assert_eq!(link_state(cx), shell::LinkState::Connected);
+    assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::Connected);
     assert!(spawned_in(&daemon).contains(&PathBuf::from("/work")), "{:?}", spawned_in(&daemon));
     let window = cx.windows()[0];
     assert!(!has(cx, window, "other-build"));
@@ -268,7 +268,7 @@ fn a_daemon_of_another_build_with_sessions_asks_in_the_window(cx: &mut TestAppCo
 
     press(cx, window, "other-build-restart");
     assert_eq!(daemon.0.replaced.get(), 1);
-    assert_eq!(link_state(cx), shell::LinkState::Connected);
+    assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::Connected);
     assert!(spawned_in(&daemon).contains(&PathBuf::from("/work")), "{:?}", spawned_in(&daemon));
     assert!(!has(cx, window, "other-build"));
 }

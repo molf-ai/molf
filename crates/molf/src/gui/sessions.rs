@@ -27,9 +27,10 @@ use molf_layout::Whereabouts;
 use molf_proto::{AgentState, SessionInfo};
 
 use super::{
+    computer::line::LinkState,
+    computer::link::{Failure, Refusal},
     control::control_with_id,
-    link::{Failure, Refusal},
-    shell::{self, Dragged, LinkState, Shell},
+    shell::{self, Dragged, Shell},
     table::{Computer, HERE, Key},
 };
 use crate::gui::scale::rems_from_px;
@@ -945,7 +946,7 @@ fn trouble_details(
                 let (failure, tries) = shell.unreachable(computer);
                 (failure.cloned(), tries)
             };
-            let tried = if tries >= shell::QUICK_TRIES {
+            let tried = if tries >= super::computer::line::QUICK_TRIES {
                 t!("computer-tried", count = tries)
             } else {
                 t!("computer-offline-body")

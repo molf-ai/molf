@@ -68,7 +68,9 @@ fn a_daemon_setting_is_an_edit_for_the_daemon(cx: &mut TestAppContext) {
     let edit = edit.expect("no edit sent");
     assert_eq!(edit[0].path, ["tray"]);
     assert_eq!(edit[0].value, Some(serde_json::json!(false)));
-    assert!(cx.update(|cx| !shell::shell(cx).read(cx).daemon_settings_of(crate::gui::table::HERE).unwrap().settings.tray));
+    assert!(
+        cx.update(|cx| !shell::shell(cx).read(cx).daemon_settings_of(crate::gui::table::HERE).unwrap().settings.tray)
+    );
 }
 
 /// The pencil records the next keys; a key nobody has is saved at once,

@@ -343,7 +343,11 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
     for gone in [3, 4] {
         cx.update(|cx| {
             shell::shell(cx).update(cx, |shell, cx| {
-                shell.on_update(crate::gui::table::HERE, Update::SessionRemoved { session: molf_proto::SessionId(gone) }, cx)
+                shell.on_update(
+                    crate::gui::table::HERE,
+                    Update::SessionRemoved { session: molf_proto::SessionId(gone) },
+                    cx,
+                )
             })
         });
         cx.run_until_parked();

@@ -13,8 +13,9 @@ fn agent_changed(cx: &mut TestAppContext, daemon: &Daemon, id: u64, state: molf_
         info.clone()
     };
     cx.update(|cx| {
-        shell::shell(cx)
-            .update(cx, |shell, cx| shell.on_update(crate::gui::table::HERE, Update::SessionChanged { session: info }, cx))
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.on_update(crate::gui::table::HERE, Update::SessionChanged { session: info }, cx)
+        })
     });
     cx.run_until_parked();
 }

@@ -1,12 +1,10 @@
 //! The window role (A3): windows, layout, terminal copies, focus, themes — and
 //! no pty, no engine.
 
-mod ask;
-mod computers;
+pub(crate) mod computer;
 mod connection;
 mod control;
 mod folders;
-pub(crate) mod link;
 mod look;
 mod notify;
 mod pairing;

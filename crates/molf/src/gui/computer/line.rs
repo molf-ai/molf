@@ -241,7 +241,7 @@ impl Shell {
                 if let Some(line) = shell.lines.get(&computer)
                     && line.reconnect.retry_due()
                 {
-                    line.link.connect(true);
+                    line.link.connect();
                 }
             });
         })

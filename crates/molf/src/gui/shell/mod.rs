@@ -272,7 +272,7 @@ impl Shell {
         });
         shell.update(cx, |shell, cx| {
             shell.apply_config(true, cx);
-            shell.line(HERE).link.connect(true);
+            shell.line(HERE).link.connect();
         });
         shell
     }

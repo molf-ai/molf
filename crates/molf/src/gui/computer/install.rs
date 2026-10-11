@@ -56,7 +56,7 @@ impl Shell {
         match outcome {
             Ok(()) => {
                 line.reconnect.set(LinkState::Connecting);
-                line.link.connect(true);
+                line.link.connect();
             }
             Err(reason) => {
                 tracing::warn!(computer, "molf-server not put there: {reason}");

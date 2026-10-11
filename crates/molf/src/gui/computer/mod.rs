@@ -180,7 +180,7 @@ impl Shell {
         let backend = (self.remote_backend)(&host, &self.dirs, self.encoding);
         let machine = link::unknown(&host);
         let line = Line::new(Origin::ssh(host, trial), backend, machine, self.batch, computer, cx);
-        line.link.connect(true);
+        line.link.connect();
         self.lines.insert(computer, line);
         computer
     }
@@ -309,7 +309,7 @@ impl Shell {
         }
         // Asked for: at once, and quick tries again (D222).
         line.reconnect.asked();
-        line.link.connect(true);
+        line.link.connect();
         cx.notify();
     }
 }

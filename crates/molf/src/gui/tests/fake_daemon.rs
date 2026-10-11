@@ -205,7 +205,7 @@ impl Backend for Daemon {
         self.0.asking.set(open);
     }
 
-    fn connect(&self, _: bool, events: UnboundedSender<LinkEvent>) {
+    fn connect(&self, events: UnboundedSender<LinkEvent>) {
         if self.0.hang.get() {
             *self.0.events.borrow_mut() = Some(events);
             return;

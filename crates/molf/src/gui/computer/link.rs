@@ -143,9 +143,9 @@ pub fn unknown(name: &str) -> Machine {
 /// Where the window's calls go: the daemon behind its socket, or, in layer 2
 /// of the tests (TS2), a stand-in that answers in the same way.
 pub trait Backend: 'static {
-    /// Connect in the background, starting a daemon if `start` allows it.
-    /// The outcome and every update after it arrive through `events`.
-    fn connect(&self, start: bool, events: UnboundedSender<LinkEvent>);
+    /// Connect in the background, starting this machine's daemon when none
+    /// runs. The outcome and every update after it arrive through `events`.
+    fn connect(&self, events: UnboundedSender<LinkEvent>);
     /// A call while the line has no client — before the first connection,
     /// or with a stand-in daemon that answers in its place. A real daemon
     /// is spoken to only through the client.
@@ -217,11 +217,12 @@ impl Link {
         self.client.set(client);
     }
 
-    /// Connects in the background. After an explicit Shutdown nothing starts
-    /// the daemon: the person stopped the service, and a window that was
-    /// merely left open must not undo that (PR16).
-    pub fn connect(&self, start: bool) {
-        self.backend.connect(start, self.sender.clone());
+    /// Connects in the background, starting a daemon that is not running.
+    /// After an explicit Shutdown nobody calls this by itself: the line is
+    /// not tried again (`Reconnect`), and only the person's Start does — a
+    /// window merely left open must not undo the stop (PR16).
+    pub fn connect(&self) {
+        self.backend.connect(self.sender.clone());
     }
 
     /// The next connection replaces a daemon of another build (D204).
@@ -284,7 +285,7 @@ impl Backend for Daemon {
         self.replace.store(true, std::sync::atomic::Ordering::Release);
     }
 
-    fn connect(&self, start: bool, sender: UnboundedSender<LinkEvent>) {
+    fn connect(&self, sender: UnboundedSender<LinkEvent>) {
         let (dirs, encoding) = (self.dirs.clone(), self.encoding);
         let replace = self.replace.swap(false, std::sync::atomic::Ordering::AcqRel);
         std::thread::Builder::new()
@@ -299,9 +300,7 @@ impl Backend for Daemon {
                 // D66), and the window says it is connecting.
                 let never = AtomicBool::new(false);
                 let mut spawn = || molf_client::daemon::spawn(&server_binary()?, &dirs);
-                let start: Option<&mut dyn FnMut() -> std::io::Result<()>> =
-                    if start { Some(&mut spawn) } else { None };
-                let stream = match molf_client::daemon::ensure(&dirs, this, start, replace, &never) {
+                let stream = match molf_client::daemon::ensure(&dirs, this, Some(&mut spawn), replace, &never) {
                     Ok(stream) => stream,
                     Err(NoDaemon::OtherBuild { build, sessions }) => {
                         let refusal = Refusal::OtherBuild { daemon: build, this: this.to_string(), sessions };
@@ -807,7 +806,7 @@ fn status_line(stream: &mut UnixStream, wait: Duration, asking: &AtomicBool) -> 
 }
 
 impl Backend for Remote {
-    fn connect(&self, _: bool, sender: UnboundedSender<LinkEvent>) {
+    fn connect(&self, sender: UnboundedSender<LinkEvent>) {
         let this = self.reach.clone();
         std::thread::Builder::new()
             .name("remote-connect".into())

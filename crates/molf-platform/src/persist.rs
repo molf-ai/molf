@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Serialize, de::DeserializeOwned};
 
 use crate::atomic;
 
@@ -50,7 +50,7 @@ pub struct Clearance {
 pub enum Loaded<T> {
     Absent(Clearance),
     Ok(T, Clearance),
-    /// Not a document of ours, or written by a newer molf. Moved aside as
+    /// Not a document of ours, or one of an older shape. Moved aside as
     /// evidence, never overwritten in place (ST8): the caller starts safe and
     /// says so.
     SetAside {
@@ -67,36 +67,18 @@ pub enum Loaded<T> {
     },
 }
 
-/// Documents carry their version so that a file from the future is recognised
-/// before its fields are misread.
-pub trait Versioned {
-    const VERSION: u32;
-}
-
-/// Only the version, read before the document: a newer molf may have changed
-/// what a field means, and parsing the whole of it with today's types would
-/// either fail with a misleading error or, worse, succeed.
-#[derive(Deserialize)]
-struct Probe {
-    #[serde(default)]
-    version: u32,
-}
-
-pub fn load<T: DeserializeOwned + Versioned>(path: &Path) -> Loaded<T> {
+/// Documents carry no version: until molf is released nothing is kept for
+/// an older shape, and a file that no longer parses is set aside like any
+/// other unusable one.
+pub fn load<T: DeserializeOwned>(path: &Path) -> Loaded<T> {
     let clearance = || Clearance { path: path.to_path_buf() };
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Loaded::Absent(clearance()),
         Err(error) => return Loaded::Kept { reason: error.to_string() },
     };
-    let reason = match serde_json::from_slice::<Probe>(&bytes) {
-        Ok(probe) if probe.version > T::VERSION => {
-            format!("written by a newer version ({} > {})", probe.version, T::VERSION)
-        }
-        Ok(_) => match serde_json::from_slice::<T>(&bytes) {
-            Ok(value) => return Loaded::Ok(value, clearance()),
-            Err(error) => error.to_string(),
-        },
+    let reason = match serde_json::from_slice::<T>(&bytes) {
+        Ok(value) => return Loaded::Ok(value, clearance()),
         Err(error) => error.to_string(),
     };
     match set_aside(path) {
@@ -326,15 +308,13 @@ impl Writer {
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
+    use serde::Deserialize;
+
     use super::*;
 
     #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
     struct Doc {
-        version: u32,
         n: u64,
-    }
-    impl Versioned for Doc {
-        const VERSION: u32 = 2;
     }
 
     fn read(path: &Path) -> Doc {
@@ -374,36 +354,30 @@ mod tests {
         let path = temp.path().join("daemon/state.json");
         let writer = writer(&path);
         let asked = Instant::now();
-        writer.save(&Doc { version: 2, n: 1 });
+        writer.save(&Doc { n: 1 });
         assert!(until(|| holds(&path, 1)));
         assert!(asked.elapsed() < DEBOUNCE, "the first write does not wait for the debounce");
         for n in 2..40 {
-            writer.save(&Doc { version: 2, n });
+            writer.save(&Doc { n });
             thread::sleep(Duration::from_millis(10));
         }
         assert!(until(|| holds(&path, 39)));
     }
 
     #[test]
-    fn a_file_from_the_future_or_garbage_is_kept_as_evidence_not_overwritten() {
+    fn a_file_of_another_shape_or_garbage_is_kept_as_evidence_not_overwritten() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("state.json");
-        // The third is from the future and would not even parse as today's
-        // document: the version is read first, so it is not called garbage.
-        let future = &b"{\"version\": 99, \"n\": \"many\"}"[..];
-        for content in [&b"{\"version\": 99, \"n\": 1}"[..], b"not json", future] {
+        for content in [&b"{\"n\": \"many\"}"[..], b"not json"] {
             fs::write(&path, content).unwrap();
-            let Loaded::SetAside { kept_as, reason, clearance } = load::<Doc>(&path) else {
+            let Loaded::SetAside { kept_as, clearance, .. } = load::<Doc>(&path) else {
                 panic!("should be set aside")
             };
-            if content == future {
-                assert!(reason.contains("newer"), "{reason}");
-            }
             assert_ne!(kept_as, path);
             assert_eq!(fs::read(&kept_as).unwrap(), content, "the evidence is intact");
             assert!(!path.exists(), "and a fresh start does not collide with it");
             let writer = Writer::start(clearance);
-            writer.save(&Doc { version: 2, n: 5 });
+            writer.save(&Doc { n: 5 });
             writer.flush();
             assert_eq!(fs::read(&kept_as).unwrap(), content, "the fresh start leaves it alone");
             fs::remove_file(kept_as).unwrap();
@@ -429,7 +403,7 @@ mod tests {
     fn a_file_that_cannot_be_read_gets_no_writer() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("state.json");
-        fs::write(&path, "{\"version\":2,\"n\":7}").unwrap();
+        fs::write(&path, "{\"n\":7}").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
         // Root reads through any mode; the case does not exist for it.
         if fs::read(&path).is_ok() {
@@ -463,12 +437,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("state");
         let path = dir.join("state.json");
-        atomic::write(&path, b"{\"version\":2,\"n\":7}").unwrap();
+        atomic::write(&path, b"{\"n\":7}").unwrap();
         let writer = writer(&path);
         // A directory that cannot be written makes the write fail at its
         // first step, which is as close to a full disk as a test gets.
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
-        writer.save(&Doc { version: 2, n: 8 });
+        writer.save(&Doc { n: 8 });
         writer.flush();
         let error = writer.last_error();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
@@ -484,10 +458,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("state");
         let path = dir.join("state.json");
-        atomic::write(&path, b"{\"version\":2,\"n\":7}").unwrap();
+        atomic::write(&path, b"{\"n\":7}").unwrap();
         let writer = writer(&path);
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
-        writer.save(&Doc { version: 2, n: 8 });
+        writer.save(&Doc { n: 8 });
         writer.flush();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         if writer.last_error().is_none() {
@@ -505,7 +479,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("state");
         let path = dir.join("state.json");
-        atomic::write(&path, b"{\"version\":2,\"n\":7}").unwrap();
+        atomic::write(&path, b"{\"n\":7}").unwrap();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let writer = {
             let heard = heard.clone();
@@ -514,14 +488,14 @@ mod tests {
         };
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
         for n in [8, 9] {
-            writer.save(&Doc { version: 2, n });
+            writer.save(&Doc { n });
             writer.flush();
         }
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         if read(&path).n == 9 {
             return; // root: the directory was writable after all
         }
-        writer.save(&Doc { version: 2, n: 10 });
+        writer.save(&Doc { n: 10 });
         writer.flush();
         assert_eq!(read(&path).n, 10);
         assert_eq!(*heard.lock().unwrap(), vec![true, false], "one failure, one recovery");
@@ -532,8 +506,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
         let writer = writer(&path);
-        writer.save_owned(Doc { version: 2, n: 1 });
-        writer.save_owned(Doc { version: 2, n: 2 });
+        writer.save_owned(Doc { n: 1 });
+        writer.save_owned(Doc { n: 2 });
         writer.flush();
         assert!(holds(&path, 2));
     }
@@ -543,8 +517,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("state.json");
         let writer = writer(&path);
-        writer.save(&Doc { version: 2, n: 1 });
-        writer.save(&Doc { version: 2, n: 2 });
+        writer.save(&Doc { n: 1 });
+        writer.save(&Doc { n: 2 });
         writer.flush();
         assert_eq!(read(&path).n, 2);
     }

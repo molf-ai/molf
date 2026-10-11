@@ -49,8 +49,6 @@ pub struct Options {
 /// of format fails here as a parse, not as a test that reads nothing.
 #[derive(Deserialize)]
 struct WindowsFile {
-    #[allow(dead_code, reason = "read so that a file without it is refused")]
-    version: u32,
     layout: Workspace,
 }
 

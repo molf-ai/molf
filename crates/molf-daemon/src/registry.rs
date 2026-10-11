@@ -422,7 +422,6 @@ impl Registry {
 
     fn document(&self) -> DaemonState {
         DaemonState {
-            version: <DaemonState as molf_platform::persist::Versioned>::VERSION,
             sessions: self.listed().map(|entry| entry.saved()).collect::<Vec<SessionState>>(),
         }
     }

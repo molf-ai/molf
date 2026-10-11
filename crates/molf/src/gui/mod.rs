@@ -93,7 +93,6 @@ pub(crate) fn picker_remove_computer(window: &mut gpui_kit::Window, cx: &mut gpu
     };
     picker::open(
         choices,
-        None,
         crate::t!("computer-disconnect-placeholder"),
         crate::t!("computer-disconnect-none"),
         |value, cx| {

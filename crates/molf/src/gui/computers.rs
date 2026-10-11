@@ -20,7 +20,6 @@ use gpui_kit::{
 
 use super::{
     link::{Failure, Refusal},
-    picker,
     scale::{rems_from_px, scaled_px},
     shell::{self, LinkState},
     table::Computer,
@@ -46,7 +45,8 @@ enum Phase {
 pub struct AddComputer {
     host: Entity<InputState>,
     name: Entity<InputState>,
-    /// The hosts `~/.ssh/config` names that the window does not have yet.
+    /// The hosts `~/.ssh/config` names that the window does not have yet;
+    /// empty until the file is read, off the window's thread.
     known_hosts: Vec<String>,
     /// A new way to reach this computer, rather than a new computer.
     change: Option<Computer>,
@@ -59,14 +59,13 @@ pub struct AddComputer {
 pub fn open_add(change: Option<Computer>, window: &mut Window, cx: &mut App) {
     let shell = shell::shell(cx);
     let had = shell.read(cx).settings().computers.clone();
-    let config = std::env::var_os("HOME")
-        .and_then(|home| std::fs::read_to_string(std::path::Path::new(&home).join(".ssh/config")).ok())
-        .unwrap_or_default();
-    let known_hosts: Vec<String> = picker::ssh_hosts(&config).into_iter().filter(|h| !had.contains(h)).collect();
+    // The home `Dirs` found, as everything else of molf's: a file on a
+    // slow or network home must not hold up the window.
+    let config = shell.read(cx).dirs().home.as_ref().map(|home| home.join(".ssh/config"));
     let current = change.map(|c| shell.read(cx).computer_key(c));
     let view = cx.new(|cx| {
         let host = cx.new(|cx| {
-            let mut input = InputState::new(window, cx).placeholder("user@address");
+            let mut input = InputState::new(window, cx).placeholder(t!("add-computer-host-placeholder"));
             if let Some(current) = &current {
                 input.set_value(current.clone(), window, cx);
             }
@@ -91,7 +90,18 @@ pub fn open_add(change: Option<Computer>, window: &mut Window, cx: &mut App) {
         }));
         subscriptions
             .push(cx.observe_in(&shell, window, |this: &mut AddComputer, _, window, cx| this.follow(window, cx)));
-        AddComputer { host, name, known_hosts, change, phase: Phase::Idle, _subscriptions: subscriptions }
+        if let Some(config) = config {
+            let read = cx.background_executor().spawn(async move { std::fs::read_to_string(config).unwrap_or_default() });
+            cx.spawn(async move |this, cx| {
+                let text = read.await;
+                let _ = this.update(cx, |this: &mut AddComputer, cx| {
+                    this.known_hosts = ssh_hosts(&text).into_iter().filter(|h| !had.contains(h)).collect();
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        AddComputer { host, name, known_hosts: Vec::new(), change, phase: Phase::Idle, _subscriptions: subscriptions }
     });
     let focus = view.read(cx).host.read(cx).focus_handle(cx);
     let content = view.clone();
@@ -334,5 +344,36 @@ impl Render for AddComputer {
                         ),
                     ),
             )
+    }
+}
+
+/// The hosts `~/.ssh/config` names, one by one, wildcards and negations
+/// left out: what a person reaches with `ssh NAME`. `Include` is not
+/// followed — the common case is one file.
+fn ssh_hosts(config: &str) -> Vec<String> {
+    let mut hosts = Vec::new();
+    for line in config.lines() {
+        let line = line.trim();
+        let Some((keyword, rest)) = line.split_once(|c: char| c.is_whitespace() || c == '=') else { continue };
+        if !keyword.eq_ignore_ascii_case("host") {
+            continue;
+        }
+        for host in rest.split_whitespace() {
+            if !host.contains(['*', '?', '!']) && !hosts.iter().any(|h| h == host) {
+                hosts.push(host.to_string());
+            }
+        }
+    }
+    hosts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ssh_hosts;
+
+    #[test]
+    fn the_hosts_of_an_ssh_config_without_patterns() {
+        let config = "# mine\nHost devbox gpu-01\n  HostName 10.0.0.2\nHost *.internal !bad\nHost=jump\nhost devbox\nMatch all\n";
+        assert_eq!(ssh_hosts(config), ["devbox", "gpu-01", "jump"]);
     }
 }

@@ -476,6 +476,7 @@ add-computer-title = Add a computer
 add-computer-change-title = Reach this computer another way
 add-computer-host = Host
 add-computer-host-about = A Host from ~/.ssh/config or user@address — what you would type after ssh.
+add-computer-host-placeholder = user@address
 add-computer-from-config = From ~/.ssh/config
 add-computer-name = Name · optional
 add-computer-name-placeholder = Its own name, until you name it

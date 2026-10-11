@@ -279,7 +279,6 @@ impl WindowView {
         };
         super::picker::open(
             choices,
-            None,
             t!("computer-pick-placeholder"),
             t!("computer-pick-none"),
             move |value, cx| {

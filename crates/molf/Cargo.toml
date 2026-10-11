@@ -16,14 +16,11 @@ serde_json.workspace = true
 molf-layout.workspace = true
 molf-proto.workspace = true
 molf-client.workspace = true
-# The login shell as the daemon finds it, for the settings window.
-molf-session.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
 molf-keymap.workspace = true
 molf-voice = { workspace = true, features = ["microphone"] }
 tracing.workspace = true
-tracing-subscriber.workspace = true
 # Localisation as decided in D11/D12 (archive): catalogues inside the binary,
 # keys checked at compile time, nothing read from disk.
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }

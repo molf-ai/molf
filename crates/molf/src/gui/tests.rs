@@ -69,6 +69,8 @@ struct StandIn {
     /// What this daemon's hello says of its machine; `None` is the
     /// window's own machine, as a daemon it started would say.
     machine: RefCell<Option<Facts>>,
+    /// What `ssh` says instead of reaching it.
+    unreachable: RefCell<Option<String>>,
 }
 
 impl StandIn {
@@ -211,6 +213,10 @@ impl Daemon {
 
 impl Backend for Daemon {
     fn connect(&self, _: bool, events: UnboundedSender<LinkEvent>) {
+        if let Some(said) = self.0.unreachable.borrow().clone() {
+            let _ = events.unbounded_send(LinkEvent::Failed(said));
+            return;
+        }
         let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(self.facts())));
         *self.0.events.borrow_mut() = Some(events);
     }
@@ -283,6 +289,11 @@ fn launch_with_files(cx: &mut TestAppContext, daemon: Daemon, settings: Option<&
         cx.set_global(others.clone());
         let remote: shell::RemoteBackend = Box::new(move |name, _, _| {
             let daemon = Daemon::default();
+            // A host named "bad-…" is a typo nobody answers to.
+            if name.starts_with("bad-") {
+                *daemon.0.unreachable.borrow_mut() =
+                    Some(format!("ssh: Could not resolve hostname {name}: Name or service not known"));
+            }
             others.0.borrow_mut().insert(name.to_string(), daemon.clone());
             Box::new(daemon)
         });
@@ -2210,4 +2221,59 @@ fn a_network_is_ticked_into_remote_listen(cx: &mut TestAppContext) {
     press(cx, settings, "network-1");
     let json = daemon.0.daemon_json.borrow().clone().unwrap();
     assert_eq!(json["remote"]["listen"], serde_json::json!(["tailscale0:7337", "wlan0:7337"]));
+}
+
+/// D221: "Add a computer" tries the host before it is written down: a typo
+/// is said with ssh's words and leaves `computers` as it was; a host that
+/// answers joins it, with the name given in its own daemon.json.
+#[gpui_kit::test]
+fn a_computer_is_added_only_once_it_answers(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let computers = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).settings().computers.clone());
+    let open = |cx: &mut TestAppContext| {
+        VisualTestContext::from_window(window, cx).update(|window, cx| super::computers::open_add(None, window, cx));
+        cx.run_until_parked();
+    };
+
+    open(cx);
+    cx.simulate_input(window, "bad-rednte");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert!(has(cx, window, "add-computer-failed"), "the typo is said");
+    assert!(computers(cx).is_empty(), "nothing was added");
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).computers()), vec![0], "the line tried is gone");
+
+    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_input(window, "rednite");
+    cx.simulate_keystrokes(window, "tab");
+    cx.simulate_input(window, "studio");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert!(!dialog_open(cx, window), "the dialog closes once it is in");
+    assert_eq!(computers(cx), vec!["rednite".to_string()]);
+    let rednite = Others::get(cx, "rednite");
+    let json = rednite.0.daemon_json.borrow().clone().expect("its daemon.json was edited");
+    assert_eq!(json["name"], serde_json::json!("studio"));
+}
+
+/// D221: Change… tries the new host the same way and puts it in the old
+/// one's place in `computers`, `voice.host` with it.
+#[gpui_kit::test]
+fn a_computer_is_reached_another_way(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["a", "devbox", "b"], "voice": { "host": "devbox" } }"#));
+    let window = cx.windows()[0];
+    let devbox = cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        shell.computers().into_iter().find(|c| shell.computer_key(*c) == "devbox").unwrap()
+    });
+    VisualTestContext::from_window(window, cx).update(|window, cx| super::computers::open_add(Some(devbox), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_input(window, "root@100.94.12.7");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    let settings = cx.update(|cx| shell::shell(cx).read(cx).settings().clone());
+    assert_eq!(settings.computers, ["a", "root@100.94.12.7", "b"]);
+    assert_eq!(settings.voice.host.as_deref(), Some("root@100.94.12.7"));
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).computers()).len(), 4);
 }

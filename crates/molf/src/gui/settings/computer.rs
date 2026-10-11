@@ -239,7 +239,11 @@ impl SettingsView {
                             .child(t!("computer-ssh"))
                             .child(div().font_family(font).text_sm().text_color(colors.description).child(key.clone())),
                         None,
-                        div(),
+                        div().debug_selector(|| "computer-change".into()).child(
+                            Button::new("computer-change").label(t!("computer-change")).small().on_click(
+                                move |_, window, cx| crate::gui::computers::open_add(Some(computer), window, cx),
+                            ),
+                        ),
                     ))
                     .chain(there),
                 ),

@@ -232,6 +232,11 @@ struct Line {
     /// Since when the computer has been out of reach, for "Offline since
     /// 14:02" on its page in the settings (D219).
     away_since: Option<std::time::SystemTime>,
+    /// What `ssh` said last when it could not reach the computer (D222).
+    last_said: Option<String>,
+    /// Being tried from "Add a computer": not in `computers` until it
+    /// answers, and not in the window's lists meanwhile (D221).
+    trial: bool,
 }
 
 impl Line {
@@ -277,6 +282,8 @@ impl Line {
             restarting: false,
             restart_tries: 0,
             away_since: None,
+            last_said: None,
+            trial: false,
         }
     }
 }
@@ -763,7 +770,7 @@ impl Shell {
         let gone: Vec<Computer> = self
             .lines
             .iter()
-            .filter(|(_, line)| line.name.as_ref().is_some_and(|name| !wanted.contains(name)))
+            .filter(|(_, line)| !line.trial && line.name.as_ref().is_some_and(|name| !wanted.contains(name)))
             .map(|(c, _)| *c)
             .collect();
         for computer in gone {
@@ -851,7 +858,84 @@ impl Shell {
     }
 
     pub fn computers(&self) -> Vec<Computer> {
-        self.lines.keys().copied().collect()
+        self.lines.iter().filter(|(_, line)| !line.trial).map(|(c, _)| *c).collect()
+    }
+
+    /// "Add a computer" (D221): a line to `host` that is not in `computers`
+    /// yet. `None` when the window already has it.
+    pub fn try_computer(&mut self, host: String, cx: &mut Context<Self>) -> Option<Computer> {
+        let host = host.trim().to_string();
+        if host.is_empty() || self.computer_named(&host).is_some() {
+            return None;
+        }
+        let computer = self.next_computer;
+        self.next_computer += 1;
+        let backend = (self.remote_backend)(&host, &self.dirs, self.encoding);
+        let mut line = Line::new(Some(host.clone()), backend, Facts::unknown(&host), self.batch, computer, cx);
+        line.trial = true;
+        line.link.connect(true);
+        self.lines.insert(computer, line);
+        cx.notify();
+        Some(computer)
+    }
+
+    /// How a computer being tried stands, while it is one.
+    pub fn trial_state(&self, computer: Computer) -> Option<&LinkState> {
+        self.lines.get(&computer).filter(|line| line.trial).map(|line| &line.state)
+    }
+
+    /// The computer tried answered: into `computers` — in the place of
+    /// `replacing`, when it is a new way to reach that one — and, with a
+    /// `name`, so called in its own `daemon.json` (D218, D221).
+    pub fn adopt_trial(
+        &mut self,
+        computer: Computer,
+        name: Option<String>,
+        replacing: Option<Computer>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(line) = self.lines.get_mut(&computer).filter(|line| line.trial) else { return };
+        line.trial = false;
+        let Some(host) = line.name.clone() else { return };
+        let mut list = self.settings().computers.clone();
+        match replacing.and_then(|old| self.lines.get(&old)).and_then(|line| line.name.clone()) {
+            Some(old) => {
+                for entry in &mut list {
+                    if entry.trim() == old {
+                        *entry = host.clone();
+                    }
+                }
+                let mut edits = vec![Edit::set(&["computers"], list)];
+                if self.settings().voice.host.as_deref() == Some(old.as_str()) {
+                    edits.push(Edit::set(&["voice", "host"], host.clone()));
+                }
+                if let Some(old) = replacing {
+                    self.drop_computer(old, cx);
+                }
+                self.edit_settings(edits, cx);
+            }
+            None => {
+                list.push(host);
+                self.edit_settings(vec![Edit::set(&["computers"], list)], cx);
+            }
+        }
+        if let Some(name) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+            let edit = SettingEdit { path: vec!["name".into()], value: Some(serde_json::json!(name)) };
+            self.request(computer, Call::EditDaemonSettings { edits: vec![edit] }, move |shell, result, cx| {
+                if let CallResult::Error(error) = result {
+                    shell.fail(computer, &error, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    /// The person gave up on a computer being tried: its line goes.
+    pub fn drop_trial(&mut self, computer: Computer, cx: &mut Context<Self>) {
+        if self.lines.get(&computer).is_some_and(|line| line.trial) {
+            self.drop_computer(computer, cx);
+            cx.notify();
+        }
     }
 
     /// What a computer is called (D218): the name its daemon gives itself,
@@ -870,17 +954,6 @@ impl Shell {
             Some(name) => name.clone(),
             None => self.machine_of(computer).host.clone(),
         }
-    }
-
-    /// "Add a computer…": into `computers`, which brings it into the window.
-    pub fn add_computer(&mut self, name: String, cx: &mut Context<Self>) {
-        let name = name.trim().to_string();
-        if name.is_empty() || self.settings().computers.iter().any(|n| n.trim() == name) {
-            return;
-        }
-        let mut list = self.settings().computers.clone();
-        list.push(name);
-        self.edit_settings(vec![Edit::set(&["computers"], list)], cx);
     }
 
     /// "Remove" in a computer's menu: out of `computers`, which takes it out
@@ -1867,7 +1940,12 @@ impl Shell {
                         self.show_first_window(cx);
                     } else if self.said_no.remove(&name) || sign_in_refused(&reason) {
                         self.line_mut(computer).state = LinkState::SignInFailed(reason);
+                    } else if self.line(computer).trial {
+                        // Tried from "Add a computer": what ssh said is the
+                        // answer, and nothing is tried again behind it.
+                        self.line_mut(computer).state = LinkState::Failed(reason);
                     } else {
+                        self.line_mut(computer).last_said = Some(reason);
                         // Unreachable is a state that passes: the machine
                         // wakes, the network comes back (plan/remote.md).
                         self.line_mut(computer).state = LinkState::Reconnecting;

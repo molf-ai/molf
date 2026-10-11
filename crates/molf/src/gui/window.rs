@@ -303,7 +303,7 @@ impl WindowView {
             cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| this.new_terminal(|w| Place::Window(w.id), cx)),
         )
         .on_action(cx.listener(|this, _: &ws_actions::NewSessionOn, window, cx| this.new_session_on(window, cx)))
-        .on_action(cx.listener(|_, _: &ws_actions::ConnectComputer, window, cx| super::picker_add_computer(window, cx)))
+        .on_action(cx.listener(|_, _: &ws_actions::ConnectComputer, window, cx| super::computers::open_add(None, window, cx)))
         .on_action(
             cx.listener(|_, _: &ws_actions::DisconnectComputer, window, cx| super::picker_remove_computer(window, cx)),
         )

@@ -69,9 +69,6 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
     0
 }
 
-/// "Add a computer…" (plan/remote.md): the hosts `~/.ssh/config` names and
-/// the window does not have yet, or any name typed; the choice joins
-/// `computers` in `settings.json`, and the window reaches it from there.
 /// "Disconnect a computer…": another computer out of the window (D211).
 pub(crate) fn picker_remove_computer(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     let choices = {
@@ -103,30 +100,6 @@ pub(crate) fn picker_remove_computer(window: &mut gpui_kit::Window, cx: &mut gpu
             let Ok(computer) = value.parse() else { return };
             shell::later(cx, move |shell, cx| shell.remove_computer(computer, cx))
         },
-        window,
-        cx,
-    );
-}
-
-pub(crate) fn picker_add_computer(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
-    let had = shell::shell(cx).read(cx).settings().computers.clone();
-    let config = std::env::var_os("HOME")
-        .and_then(|home| std::fs::read_to_string(std::path::Path::new(&home).join(".ssh/config")).ok())
-        .unwrap_or_default();
-    let choices = picker::ssh_hosts(&config)
-        .into_iter()
-        .filter(|host| !had.contains(host))
-        .map(|host| picker::Choice { label: host.clone(), detail: None, value: host })
-        .collect();
-    picker::open(
-        choices,
-        // A name ssh can be given: one word.
-        Some(Box::new(|host| {
-            (!host.contains(char::is_whitespace)).then(|| crate::t!("computer-add-typed", host = host))
-        })),
-        crate::t!("computer-add-placeholder"),
-        crate::t!("computer-add-none"),
-        |host, cx| shell::later(cx, move |shell, cx| shell.add_computer(host, cx)),
         window,
         cx,
     );

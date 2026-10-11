@@ -101,9 +101,14 @@ jiffy.
 | `daemon/state.json` — метаданные сессий | `$XDG_STATE_HOME/molf/` | `~/Library/Application Support/molf/state/` |
 | `windows.json` — раскладка | там же | там же |
 | журнал демона | `$XDG_STATE_HOME/molf/daemon.log` | `~/Library/Logs/molf/daemon.log` |
-| сокет и замок демона, сокет хуков, шимы, скрипты интеграции оболочки | `$XDG_RUNTIME_DIR/molf/` (`/tmp/molf-<uid>/` без переменной) | `$TMPDIR/molf-<uid>/` |
+| сокет и замок демона, сокет хуков, шимы, скрипты интеграции оболочки | `/tmp/molf-<uid>/` | `/var/folders/…/T/molf-<uid>/` (`confstr`) |
 
-Сокеты — только в runtime-каталоге: путь unix-сокета ограничен ~108 байтами.
+Сокеты — только в runtime-каталоге: путь unix-сокета ограничен ~108 байтами,
+длиннее 103 — демон отказывается с путём в ошибке. Каталог не зависит от
+окружения (D207): окно с рабочего стола и `ssh host cmd` видят разные
+`XDG_RUNTIME_DIR`, а демон на машине должен быть один. Каталог 0700, чужой
+или симлинк — отказ; демон держит на нём flock, чтобы `systemd-tmpfiles` не
+вычистил сокет через десять дней.
 Флаги `--config-dir`, `--state-dir`, `--runtime-dir` у всех ролей `molf` — для
 тестов; `molf-hook` находит сокет через окружение, которое ставит шим
 (`MOLF_SOCKET`, `MOLF_AGENT_RUN`; `MOLF_AGENT_OF` — чей это запуск, D120).

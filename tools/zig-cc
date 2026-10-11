@@ -1,0 +1,13 @@
+#!/bin/sh
+# `zig cc` as the C compiler of a static musl build (research/remote-ssh §3).
+# cc-rs passes `--target=aarch64-unknown-linux-musl`, a triple Zig does not
+# read; it is rewritten into Zig's own, `aarch64-linux-musl`.
+target=
+for arg; do
+  shift
+  case "$arg" in
+    --target=*) target=$(echo "${arg#--target=}" | sed 's/-unknown-/-/') ;;
+    *) set -- "$@" "$arg" ;;
+  esac
+done
+exec zig cc ${target:+-target "$target"} "$@"

@@ -42,8 +42,9 @@ struct Env {
     home: Option<PathBuf>,
     xdg_config_home: Option<PathBuf>,
     xdg_state_home: Option<PathBuf>,
-    xdg_runtime_dir: Option<PathBuf>,
-    tmpdir: Option<PathBuf>,
+    /// macOS's per-user temporary directory, from `confstr` rather than
+    /// `$TMPDIR`: the same answer whatever the environment of the process.
+    darwin_temp: Option<PathBuf>,
     uid: u32,
 }
 
@@ -61,8 +62,7 @@ impl Env {
             home: absolute("HOME"),
             xdg_config_home: absolute("XDG_CONFIG_HOME"),
             xdg_state_home: absolute("XDG_STATE_HOME"),
-            xdg_runtime_dir: absolute("XDG_RUNTIME_DIR"),
-            tmpdir: absolute("TMPDIR"),
+            darwin_temp: darwin_user_temp_dir().or_else(|| absolute("TMPDIR")),
             // SAFETY: getuid has no preconditions and cannot fail.
             uid: unsafe { libc::getuid() },
         }
@@ -160,7 +160,15 @@ impl Dirs {
             Err(error) => return Err(error),
         }
 
-        let metadata = fs::metadata(&self.runtime)?;
+        // Not followed: a link in `/tmp` named like ours points wherever its
+        // maker wanted.
+        let metadata = fs::symlink_metadata(&self.runtime)?;
+        if !metadata.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is not a directory", self.runtime.display()),
+            ));
+        }
         // SAFETY: getuid has no preconditions and cannot fail.
         let uid = unsafe { libc::getuid() };
         if metadata.uid() != uid {
@@ -205,16 +213,39 @@ fn default_state(platform: Platform, env: &Env, runtime: &Path) -> PathBuf {
     }
 }
 
+/// One place per user and machine, whoever asks and from where (D207). The
+/// daemon a window started and the one `molf-server proxy` reaches through
+/// ssh must be the same daemon, and the environment is exactly what differs
+/// between the two: `XDG_RUNTIME_DIR` is set in a desktop session and absent
+/// or different in `ssh host cmd` — two directories, two locks, two daemons
+/// (research/remote-ssh §1). So nothing from the environment decides it.
 fn default_runtime(platform: Platform, env: &Env) -> PathBuf {
     let per_user = format!("molf-{}", env.uid);
     match platform {
-        Platform::Linux => match &env.xdg_runtime_dir {
-            // Already private to the user, so no uid in the name.
-            Some(base) => base.join("molf"),
-            None => PathBuf::from("/tmp").join(per_user),
-        },
-        Platform::MacOs => env.tmpdir.clone().unwrap_or_else(|| PathBuf::from("/tmp")).join(per_user),
+        Platform::Linux => PathBuf::from("/tmp").join(per_user),
+        Platform::MacOs => env.darwin_temp.clone().unwrap_or_else(|| PathBuf::from("/tmp")).join(per_user),
     }
+}
+
+/// `confstr(_CS_DARWIN_USER_TEMP_DIR)`: the `/var/folders/…/T/` launchd
+/// gives the user, which `$TMPDIR` names in a GUI session but need not in
+/// every other one.
+#[cfg(target_os = "macos")]
+fn darwin_user_temp_dir() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut buf = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: the buffer and its length are ours; confstr writes at most that.
+    let len = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr().cast(), buf.len()) };
+    if len == 0 || len > buf.len() {
+        return None;
+    }
+    buf.truncate(len - 1);
+    Some(PathBuf::from(OsString::from_vec(buf)))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn darwin_user_temp_dir() -> Option<PathBuf> {
+    None
 }
 
 /// macOS keeps logs where Console.app looks for them — but only in the default
@@ -256,8 +287,7 @@ mod tests {
             home: Some(PathBuf::from("/home/ada")),
             xdg_config_home: None,
             xdg_state_home: None,
-            xdg_runtime_dir: Some(PathBuf::from("/run/user/1000")),
-            tmpdir: Some(PathBuf::from("/var/folders/xy/T")),
+            darwin_temp: Some(PathBuf::from("/var/folders/xy/T")),
             uid: 1000,
         }
     }
@@ -267,15 +297,11 @@ mod tests {
         let dirs = resolve_with(Platform::Linux, &env(), &[]);
         assert_eq!(dirs.config, PathBuf::from("/home/ada/.config/molf"));
         assert_eq!(dirs.state, PathBuf::from("/home/ada/.local/state/molf"));
-        assert_eq!(dirs.runtime, PathBuf::from("/run/user/1000/molf"));
+        assert_eq!(dirs.runtime, PathBuf::from("/tmp/molf-1000"), "never XDG_RUNTIME_DIR (D207)");
         assert_eq!(dirs.home, Some(PathBuf::from("/home/ada")));
 
-        let custom = Env {
-            xdg_config_home: Some(PathBuf::from("/cfg")),
-            xdg_state_home: Some(PathBuf::from("/st")),
-            xdg_runtime_dir: None,
-            ..env()
-        };
+        let custom =
+            Env { xdg_config_home: Some(PathBuf::from("/cfg")), xdg_state_home: Some(PathBuf::from("/st")), ..env() };
         let dirs = resolve_with(Platform::Linux, &custom, &[]);
         assert_eq!(dirs.config, PathBuf::from("/cfg/molf"));
         assert_eq!(dirs.state, PathBuf::from("/st/molf"));
@@ -337,8 +363,8 @@ mod tests {
     fn no_home_falls_into_the_runtime_directory() {
         let homeless = Env { home: None, ..env() };
         let dirs = resolve_with(Platform::Linux, &homeless, &[]);
-        assert_eq!(dirs.config, PathBuf::from("/run/user/1000/molf/config"));
-        assert_eq!(dirs.state, PathBuf::from("/run/user/1000/molf/state"));
+        assert_eq!(dirs.config, PathBuf::from("/tmp/molf-1000/config"));
+        assert_eq!(dirs.state, PathBuf::from("/tmp/molf-1000/state"));
     }
 
     #[test]
@@ -353,5 +379,12 @@ mod tests {
         dirs.ensure_runtime().unwrap();
         let mode = fs::metadata(&dirs.runtime).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700, "a loose directory of ours is tightened");
+
+        let elsewhere = temp.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        let linked = Dirs::new(temp.path(), temp.path(), &link);
+        assert!(linked.ensure_runtime().is_err(), "a link is not followed");
     }
 }

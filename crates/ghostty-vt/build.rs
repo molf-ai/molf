@@ -43,9 +43,17 @@ fn main() {
             // a `target-dir` set only in a cargo config is not seen.
             let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
             let cache = target.join("zig-cache");
-            let status = Command::new("zig")
-                .current_dir(&ghostty)
-                .args(["build", "-Demit-lib-vt=true", "-Doptimize=ReleaseFast", "--prefix"])
+            let mut zig = Command::new("zig");
+            // `baseline` always: Zig's default is the CPU of the machine that
+            // builds, and a daemon built on a new desktop then dies of SIGILL
+            // on an older server (research/remote-ssh §3). Ghostty's own nix
+            // package passes the same.
+            zig.current_dir(&ghostty).args(["build", "-Demit-lib-vt=true", "-Doptimize=ReleaseFast", "-Dcpu=baseline"]);
+            if let Some(target) = zig_target() {
+                zig.arg(format!("-Dtarget={target}"));
+            }
+            let status = zig
+                .arg("--prefix")
                 .arg(&out)
                 .arg("--cache-dir")
                 .arg(cache.join("local"))
@@ -62,4 +70,28 @@ fn main() {
     assert!(lib_dir.join("libghostty-vt.a").exists(), "libghostty-vt.a not found in {}", lib_dir.display());
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=static=ghostty-vt");
+}
+
+/// Zig's name for the target cargo builds for, when that is not the machine
+/// that builds. A native build passes none: Zig then finds the system's own
+/// libc and SDK the way it always did, and a `-Dtarget` naming the host would
+/// trade them for Zig's bundled headers for nothing. A cross build must pass
+/// it — a library for the host links against musl with `undefined reference
+/// to mmap64` (research/remote-ssh §3).
+fn zig_target() -> Option<String> {
+    let target = std::env::var("TARGET").expect("cargo sets TARGET");
+    let host = std::env::var("HOST").expect("cargo sets HOST");
+    (target != host).then(|| zig_triple(&target).unwrap_or_else(|| panic!("no Zig target known for `{target}`")))
+}
+
+/// `x86_64-unknown-linux-musl` → `x86_64-linux-musl`: the architecture and
+/// the system, without the vendor; Apple's systems are `macos` to Zig.
+fn zig_triple(rust: &str) -> Option<String> {
+    let parts: Vec<&str> = rust.split('-').collect();
+    match parts.as_slice() {
+        [arch, "apple", "darwin"] => Some(format!("{}-macos", if *arch == "arm64" { "aarch64" } else { arch })),
+        [arch, _vendor, "linux", abi] => Some(format!("{arch}-linux-{abi}")),
+        [arch, "linux", "android"] => Some(format!("{arch}-linux-android")),
+        _ => None,
+    }
 }

@@ -562,6 +562,37 @@ fn the_phone_starts_names_pins_and_stops_sessions() {
     assert!(until(|| noted.notices.lock().unwrap().contains(&"no_such_session".to_string())));
 }
 
+/// D244: a pin needs the daemon. While the host is not connected, neither
+/// the menu's Pin nor a drag across the line moves the row: the flag could
+/// not be told, and the next list would put it back with the row moved.
+#[test]
+fn a_pin_waits_for_the_host() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let (one, two) = (spawn(&desk, &folder, "one"), spawn(&desk, &folder, "two"));
+    assert!(until(|| core.sessions(host.clone()).len() == 2));
+    desk.send(Call::Shutdown);
+    assert!(until(|| core.hosts()[0].state != HostState::Connected));
+    let before = core.sessions(host.clone());
+    assert_eq!(before.len(), 2, "the rows stay while the host is away");
+
+    core.set_pinned(host.clone(), two.id.0, true);
+    core.reorder(host.clone(), two.id.0, 0, true);
+    let after = core.sessions(host.clone());
+    assert_eq!(
+        after.iter().map(|s| (s.id, s.pinned)).collect::<Vec<_>>(),
+        before.iter().map(|s| (s.id, s.pinned)).collect::<Vec<_>>()
+    );
+    // Within its own side the order is the phone's alone, and moves.
+    core.reorder(host.clone(), two.id.0, 0, false);
+    assert_eq!(core.sessions(host.clone())[0].id, two.id.0);
+    let _ = one;
+}
+
 #[test]
 fn the_background_detaches_showings_and_the_return_attaches_them_again() {
     let daemon = start(free_port());

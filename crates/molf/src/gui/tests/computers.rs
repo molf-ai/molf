@@ -635,3 +635,35 @@ fn a_far_list_that_came_first_still_reconciles_the_saved_tabs(cx: &mut TestAppCo
     let tabs = model(cx).sessions();
     assert!(tabs.iter().all(|s| s.computer == 0), "devbox has no such session: {tabs:?}");
 }
+
+/// D244: a pin needs the daemon. While a computer has no line, its rows do
+/// not change side — not by Pin, not by a drop across the line — and the
+/// tab's menu does not offer Pin; within a side the order is the window's
+/// and still moves.
+#[gpui_kit::test]
+fn a_pin_waits_for_the_computer(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let id = shell.model().windows()[0].id;
+            shell.spawn_at(1, PathBuf::from("/srv"), Place::Window(id), cx);
+        })
+    });
+    cx.run_until_parked();
+    let devbox = Others::get(cx, "devbox");
+    let events = devbox.0.events.borrow().clone().expect("connected");
+    events.send(LinkEvent::Closed { intended: true });
+    cx.run_until_parked();
+    let far = SessionId::new(1, 1);
+    let order = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell::shell(cx).read(cx).sessions().iter().map(|(k, i)| (*k, i.pinned)).collect::<Vec<_>>())
+    };
+    let before = order(cx);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_pinned(far, true, cx)));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.reorder(far, 0, true, cx)));
+    cx.run_until_parked();
+    assert_eq!(order(cx), before, "no side changed");
+    assert!(devbox.0.calls.borrow().iter().all(|call| !matches!(call, Call::SetPinned { .. })));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.reorder(far, 0, false, cx)));
+    assert_eq!(order(cx)[0].0, far, "within its side it moves");
+}

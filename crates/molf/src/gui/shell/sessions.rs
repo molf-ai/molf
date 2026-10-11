@@ -188,8 +188,16 @@ impl Shell {
     /// window's (D210) and goes into `windows.json`; a pin is the session's,
     /// and its daemon is told. A row that changed sides takes its tab along
     /// in the strip.
+    ///
+    /// Across the line of a computer without the line to it, the row does
+    /// not move: the pin could not be told, and the next list from the
+    /// daemon would put the flag back while the row stayed where it was
+    /// dropped (D244).
     pub fn reorder(&mut self, session: Key, index: usize, pinned: bool, cx: &mut Context<Self>) {
         let was = self.session(session).map(|s| s.pinned);
+        if was != Some(pinned) && !self.connected_to(session.computer) {
+            return;
+        }
         if self.table.move_to(session, index, pinned) {
             if was != Some(pinned) {
                 self.call(session.computer, Call::SetPinned { session: wire(session), pinned }, cx);
@@ -203,8 +211,11 @@ impl Shell {
 
     /// Pinned: to the end of the pinned rows; unpinned: to the head of the
     /// others (D115). The place is the window's order (`Order::pin`); the
-    /// daemon is told only the flag.
+    /// daemon is told only the flag. Not without the line to it (D244).
     pub fn set_pinned(&mut self, session: Key, pinned: bool, cx: &mut Context<Self>) {
+        if !self.connected_to(session.computer) {
+            return;
+        }
         if self.session(session).is_some_and(|s| s.pinned != pinned) && self.table.set_pinned(session, pinned) {
             self.call(session.computer, Call::SetPinned { session: wire(session), pinned }, cx);
             self.apply(cx, |_| ());

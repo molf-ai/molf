@@ -407,10 +407,17 @@ impl Core {
     /// between them — the end of the pinned, the start of the others — in
     /// the phone's order (`Order::pin`, D233), and its daemon is told the
     /// flag.
+    /// Not while the host is not connected (D244): the daemon could not be
+    /// told, and its next list would put the flag back with the row moved.
     pub fn set_pinned(&self, host: String, session: u64, pinned: bool) {
-        let Some(rows) = self.with_link_value(&host, |link| {
-            link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>())
-        }) else {
+        let Some(rows) = self
+            .with_link_value(&host, |link| {
+                link.client()
+                    .is_some()
+                    .then(|| link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>()))
+            })
+            .flatten()
+        else {
             return;
         };
         if rows.iter().any(|(id, was)| *id == session && *was != pinned) {
@@ -428,15 +435,25 @@ impl Core {
     /// The row dragged to `index` of its host's list — counted once it is
     /// taken out — into the section `pinned` names (S3, D115). The place is
     /// the phone's (D210), kept with the hosts; a pin is the session's, and
-    /// its daemon is told.
+    /// its daemon is told. Across the line only while the host is
+    /// connected (D244), as `set_pinned`.
     pub fn reorder(&self, host: String, session: u64, index: u32, pinned: bool) {
-        let Some(rows) = self.with_link_value(&host, |link| {
-            link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>())
+        let Some((rows, connected)) = self.with_link_value(&host, |link| {
+            (
+                link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>()),
+                link.client().is_some(),
+            )
         }) else {
             return;
         };
         let was = rows.iter().find(|(id, _)| *id == session).map(|(_, pinned)| *pinned);
         if was.is_none() {
+            return;
+        }
+        if was != Some(pinned) && !connected {
+            // The row was dropped across the line on the screen: it goes
+            // back to where the core has it.
+            self.inner.listener.sessions_changed(host);
             return;
         }
         {

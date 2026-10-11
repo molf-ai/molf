@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     connection::Connection,
     folders::home_or_root,
-    link::{self, Backend, Facts, Link, LinkEvent, RECONNECT_AFTER},
+    link::{self, Backend, Link, LinkEvent, RECONNECT_AFTER},
     look::{self, TerminalLook},
     notify::{self, Desktop},
     scale,
@@ -207,7 +207,7 @@ struct Line {
     /// Its daemon has voice input on (V8, `Update::Voice`).
     voice: bool,
     /// The daemon's machine, as its hello said (plan/remote.md, step 4).
-    facts: Facts,
+    machine: Machine,
     /// Calls answered in order with the updates (`Link::request`).
     replies: HashMap<u64, Reply>,
     next_token: u64,
@@ -264,7 +264,7 @@ impl Line {
     fn new(
         name: Option<String>,
         backend: Box<dyn Backend>,
-        facts: Facts,
+        machine: Machine,
         batch: Duration,
         computer: Computer,
         cx: &mut Context<Shell>,
@@ -289,7 +289,7 @@ impl Line {
             link,
             state: LinkState::Connecting,
             voice: false,
-            facts,
+            machine,
             replies: HashMap::new(),
             next_token: 1,
             problems: Vec::new(),
@@ -468,7 +468,7 @@ impl Shell {
         cx: &mut App,
     ) -> Entity<Shell> {
         let shell = cx.new(|cx| {
-            let line = Line::new(None, backend, Facts::here(&dirs), batch, HERE, cx);
+            let line = Line::new(None, backend, molf_client::machine::local(&dirs), batch, HERE, cx);
             Shell {
                 dirs,
                 config: Config {
@@ -571,13 +571,13 @@ impl Shell {
 
     /// A computer's machine, as its daemon's hello said.
     pub fn machine_of(&self, computer: Computer) -> &Machine {
-        &self.line(computer).facts.machine
+        &self.line(computer).machine
     }
 
     /// A daemon's home — what `~` means in its sessions' folders. Not the
     /// window's own: the two differ for a daemon on another machine.
     pub fn home_of(&self, computer: Computer) -> Option<&Path> {
-        self.line(computer).facts.home.as_deref()
+        self.line(computer).machine.home.as_ref().map(|home| home.as_path())
     }
 
     /// Where a terminal opens when nothing better is known: the daemon's
@@ -796,7 +796,7 @@ impl Shell {
             let computer = self.next_computer;
             self.next_computer += 1;
             let backend = (self.remote_backend)(&name, &self.dirs, self.encoding);
-            let line = Line::new(Some(name.clone()), backend, Facts::unknown(&name), self.batch, computer, cx);
+            let line = Line::new(Some(name.clone()), backend, link::unknown(&name), self.batch, computer, cx);
             line.link.connect(true);
             self.lines.insert(computer, line);
         }
@@ -923,7 +923,7 @@ impl Shell {
         let computer = self.next_computer;
         self.next_computer += 1;
         let backend = (self.remote_backend)(&host, &self.dirs, self.encoding);
-        let mut line = Line::new(Some(host.clone()), backend, Facts::unknown(&host), self.batch, computer, cx);
+        let mut line = Line::new(Some(host.clone()), backend, link::unknown(&host), self.batch, computer, cx);
         line.trial = true;
         line.link.connect(true);
         self.lines.insert(computer, line);
@@ -2009,8 +2009,8 @@ impl Shell {
                 _ => false,
             };
             match event {
-                LinkEvent::Connected(client, facts) => {
-                    self.line_mut(computer).facts = *facts;
+                LinkEvent::Connected(client, machine) => {
+                    self.line_mut(computer).machine = *machine;
                     self.on_connected(computer, client, cx)
                 }
                 LinkEvent::Failed(_) if self.line(computer).restart_tries > 0 => {
@@ -2498,7 +2498,7 @@ impl Shell {
             }
             Update::DaemonSettings(state) => self.take_daemon_settings(computer, state, cx),
             Update::Named { name } => {
-                self.line_mut(computer).facts.machine.name = name;
+                self.line_mut(computer).machine.name = name;
                 cx.notify();
             }
         }

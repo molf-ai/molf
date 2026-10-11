@@ -10,7 +10,7 @@ use molf_layout::{Node, Place, SessionId};
 use molf_proto::{Call, CallResult, SessionInfo, Update};
 
 use super::{
-    link::{Backend, Facts, LinkEvent},
+    link::{Backend, LinkEvent},
     shell::{self, Shell},
 };
 
@@ -68,7 +68,7 @@ struct StandIn {
     daemon_json: RefCell<Option<serde_json::Value>>,
     /// What this daemon's hello says of its machine; `None` is the
     /// window's own machine, as a daemon it started would say.
-    machine: RefCell<Option<Facts>>,
+    machine: RefCell<Option<molf_proto::Machine>>,
     /// Why it cannot be reached: what `ssh` says, or molf's own reason.
     unreachable: RefCell<Option<super::link::Failure>>,
     /// ssh lets molf in, and molf itself is not there.
@@ -220,8 +220,12 @@ impl StandIn {
 struct Daemon(Rc<StandIn>);
 
 impl Daemon {
-    fn facts(&self) -> Facts {
-        self.0.machine.borrow().clone().unwrap_or_else(|| Facts::here(&molf_platform::Dirs::new("/c", "/s", "/r")))
+    fn machine(&self) -> molf_proto::Machine {
+        self.0
+            .machine
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| molf_client::machine::local(&molf_platform::Dirs::new("/c", "/s", "/r")))
     }
 }
 
@@ -264,7 +268,7 @@ impl Backend for Daemon {
             }));
             return;
         }
-        let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(self.facts())));
+        let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(self.machine())));
         *self.0.events.borrow_mut() = Some(events);
     }
 
@@ -1333,7 +1337,9 @@ fn a_session_stopped_before_its_spawn_is_answered_leaves_no_tab(cx: &mut TestApp
 #[gpui_kit::test]
 fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
     let _window = start(cx, 1);
-    let problems = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).daemon_problems_of(super::table::HERE).to_vec());
+    let problems = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell::shell(cx).read(cx).daemon_problems_of(super::table::HERE).to_vec())
+    };
     let say = |cx: &mut TestAppContext, problems: Vec<molf_proto::DaemonProblem>| {
         cx.update(|cx| {
             shell::shell(cx)
@@ -1360,7 +1366,7 @@ fn reconnect_answered(cx: &mut TestAppContext, daemon: &Daemon, register: CallRe
     *daemon.0.register.borrow_mut() = Some(register);
     let events = daemon.0.events.borrow().clone().expect("connected");
     let _ = events.unbounded_send(LinkEvent::Closed { intended: false });
-    let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(daemon.facts())));
+    let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(daemon.machine())));
     cx.run_until_parked();
 }
 
@@ -1935,16 +1941,14 @@ fn a_taken_key_asks_first(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_daemons_machine_is_what_its_hello_says(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
-    *daemon.0.machine.borrow_mut() = Some(Facts {
-        home: Some(PathBuf::from("/srv/nobody-here")),
-        machine: molf_proto::Machine {
-            host: "devbox-that-is-not-this-machine".into(),
-            name: String::new(),
-            os: molf_proto::Os::Macos,
-            daemon_file: molf_proto::WirePath::from("/srv/nobody-here/.config/molf/daemon.json"),
-            shells: vec!["/bin/zsh".into(), "/bin/fish".into()],
-            login_shell: "/bin/fish".into(),
-        },
+    *daemon.0.machine.borrow_mut() = Some(molf_proto::Machine {
+        host: "devbox-that-is-not-this-machine".into(),
+        name: String::new(),
+        os: molf_proto::Os::Macos,
+        home: Some(molf_proto::WirePath::from("/srv/nobody-here")),
+        daemon_file: molf_proto::WirePath::from("/srv/nobody-here/.config/molf/daemon.json"),
+        shells: vec!["/bin/zsh".into(), "/bin/fish".into()],
+        login_shell: "/bin/fish".into(),
     });
     launch(cx, daemon.clone());
     cx.update(|cx| {
@@ -2172,11 +2176,22 @@ fn a_no_to_ssh_is_a_refused_sign_in(cx: &mut TestAppContext) {
     let askpass = ask(cx, 1, "slow-devbox");
     press(cx, window, "ask-cancel");
     assert_eq!(read_answer(&askpass), None);
-    end_try(cx, "slow-devbox", LinkEvent::Failed(super::link::Failure::Said("Connection closed by 10.0.0.2 port 22".into())));
-    assert!(matches!(cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()), shell::LinkState::SignInFailed(_)));
+    end_try(
+        cx,
+        "slow-devbox",
+        LinkEvent::Failed(super::link::Failure::Said("Connection closed by 10.0.0.2 port 22".into())),
+    );
+    assert!(matches!(
+        cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
+        shell::LinkState::SignInFailed(_)
+    ));
 
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
-    end_try(cx, "slow-devbox", LinkEvent::Failed(super::link::Failure::Said("Connection closed by 10.0.0.2 port 22".into())));
+    end_try(
+        cx,
+        "slow-devbox",
+        LinkEvent::Failed(super::link::Failure::Said("Connection closed by 10.0.0.2 port 22".into())),
+    );
     assert_eq!(
         cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
         shell::LinkState::Reconnecting,
@@ -2204,11 +2219,11 @@ fn a_question_goes_with_its_try(cx: &mut TestAppContext) {
     assert_eq!(read_answer(&late), None);
     assert!(!has(cx, window, "ask-sheet"), "a new try: gone");
 
-    end_try(cx, "slow-devbox", LinkEvent::Refused(super::link::Refusal::OtherBuild {
-        daemon: "x".into(),
-        this: "y".into(),
-        sessions: None,
-    }));
+    end_try(
+        cx,
+        "slow-devbox",
+        LinkEvent::Refused(super::link::Refusal::OtherBuild { daemon: "x".into(), this: "y".into(), sessions: None }),
+    );
     let over = ask(cx, 3, "slow-devbox");
     assert_eq!(read_answer(&over), None, "nobody is trying: no at once");
     assert!(!has(cx, window, "ask-sheet"));
@@ -2275,7 +2290,7 @@ fn a_new_daemon_with_none_of_the_sessions_gives_the_window_a_shell(cx: &mut Test
     daemon.0.sessions.borrow_mut().clear();
     let events = daemon.0.events.borrow().clone().expect("connected");
     let _ = events.unbounded_send(LinkEvent::Closed { intended: false });
-    let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(daemon.facts())));
+    let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(daemon.machine())));
     cx.run_until_parked();
 
     let now = model(cx).sessions();
@@ -2545,9 +2560,8 @@ fn a_daemon_of_another_build_with_sessions_asks_in_the_window(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn another_computers_daemon_of_another_build_is_treated_as_this_ones(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["empty-old-box", "old-box"] }"#));
-    let state = |cx: &mut TestAppContext, computer| {
-        cx.update(|cx| shell::shell(cx).read(cx).link_state_of(computer).clone())
-    };
+    let state =
+        |cx: &mut TestAppContext, computer| cx.update(|cx| shell::shell(cx).read(cx).link_state_of(computer).clone());
     let empty = Others::get(cx, "empty-old-box");
     assert_eq!(empty.0.replaced.get(), 1, "replaced without a question");
     assert_eq!(state(cx, 1), shell::LinkState::Connected);
@@ -2572,7 +2586,7 @@ fn another_computers_daemon_of_another_build_is_treated_as_this_ones(cx: &mut Te
 fn with_devbox(cx: &mut TestAppContext) -> (super::table::Computer, AnyWindowHandle) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
     let devbox = Others::get(cx, "devbox");
-    *devbox.0.machine.borrow_mut() = Some(Facts::unknown("devbox"));
+    *devbox.0.machine.borrow_mut() = Some(super::link::unknown("devbox"));
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
     cx.run_until_parked();
     (1, cx.windows()[0])

@@ -157,8 +157,7 @@ mod tests {
             libc::openpty(&mut leader, &mut follower, std::ptr::null_mut(), std::ptr::null(), std::ptr::null())
         };
         assert_eq!(opened, 0);
-        let (_leader, follower) =
-            unsafe { (std::fs::File::from_raw_fd(leader), std::fs::File::from_raw_fd(follower)) };
+        let (_leader, follower) = unsafe { (std::fs::File::from_raw_fd(leader), std::fs::File::from_raw_fd(follower)) };
         let alone = || {
             let mut command = std::process::Command::new("sleep");
             command.arg("30");

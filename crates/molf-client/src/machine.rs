@@ -1,28 +1,37 @@
-//! What a client is told of this machine in the hello (plan/remote.md,
-//! step 4). A window used to read these from its own machine, which was
-//! right only while the daemon was always beside it.
+//! What this machine is, as a client is told of it in the daemon's hello
+//! (plan/remote.md, step 4): read in one place, by the daemon for its hello
+//! and by the window for the moment before any daemon has answered (D231).
+//! A window used to read these from its own machine, which was right only
+//! while the daemon was always beside it.
 
 use std::path::{Path, PathBuf};
 
-use molf_platform::{Dirs, Platform};
+use molf_platform::{Dirs, Platform, host};
 use molf_proto::{Machine, Os, WirePath};
 
-/// Read when the daemon starts: neither the host name nor the list of
-/// shells changes under a running daemon in a way worth a reread.
-pub fn read(dirs: &Dirs) -> Machine {
+/// This machine. Read once by the daemon as it starts: neither the host
+/// name nor the list of shells changes under a running daemon in a way
+/// worth a reread. `name` is the host's; the daemon puts the configured one
+/// in each hello (D218).
+pub fn local(dirs: &Dirs) -> Machine {
     Machine {
-        host: molf_platform::host::name().to_string(),
-        // The hub puts the configured name in each hello.
-        name: molf_platform::host::name().to_string(),
-        os: match Platform::current() {
-            Platform::Linux => Os::Linux,
-            Platform::MacOs => Os::Macos,
-        },
+        host: host::name().to_string(),
+        name: host::name().to_string(),
+        os: os(Platform::current()),
+        home: host::home().map(WirePath::new),
         daemon_file: WirePath::new(dirs.daemon_file()),
         shells: distinct_shells(&std::fs::read_to_string("/etc/shells").unwrap_or_default(), |path| {
             std::fs::canonicalize(path).ok()
         }),
-        login_shell: molf_session::login_shell(),
+        login_shell: host::login_shell(),
+    }
+}
+
+/// The wire's name for a platform: the one place the two meet.
+pub fn os(platform: Platform) -> Os {
+    match platform {
+        Platform::Linux => Os::Linux,
+        Platform::MacOs => Os::Macos,
     }
 }
 

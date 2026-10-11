@@ -21,7 +21,6 @@ mod entry;
 mod hub;
 mod launch;
 mod lifecycle;
-mod machine;
 mod names;
 mod net;
 mod process_watch;

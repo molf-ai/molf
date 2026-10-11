@@ -638,7 +638,7 @@ impl Worker {
                 model.sessions.replace(Vec::new());
                 model.run = Some(hello.run.clone());
             }
-            model.home = hello.home.map(|home| home.0);
+            model.home = hello.machine.home.map(|home| home.0);
             model.name = Some(hello.machine.name.clone()).filter(|name| !name.is_empty());
         }
         match client.call_blocking(Call::SubscribeSessions, ANSWER) {

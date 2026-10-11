@@ -22,7 +22,7 @@ use molf_platform::wake::{self, Ready, WakeReader};
 use molf_proto::{
     Call, CallError, CallResult, ClientMessage, Encoding, ErrorCode, Framed, Input, InputEvent, ProtocolError, Recv,
     RefusedReason, ScreenDelta, ScreenTracker, SearchMatch, ServerHello, ServerMessage, SessionId, Transport, Update,
-    VoiceFailure, WirePath,
+    VoiceFailure,
 };
 use molf_session::InputError;
 
@@ -336,7 +336,6 @@ impl Connection {
             daemon_version: env!("CARGO_PKG_VERSION").to_string(),
             run: self.hub.run.clone(),
             uptime_secs: self.hub.started.elapsed().as_secs(),
-            home: crate::hub::home().map(WirePath::new),
             machine: self.hub.machine(),
         }))?;
         loop {

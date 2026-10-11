@@ -18,8 +18,8 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use molf_client::{Client, Event, daemon::NoDaemon};
 use molf_platform::Dirs;
 use molf_proto::{
-    Call, CallError, CallResult, ClientHello, DESKTOP_VARS, Encoding, Machine, Os, ProtocolError, ServerHello,
-    Transport, Update, WirePath,
+    Call, CallError, CallResult, ClientHello, DESKTOP_VARS, Encoding, Machine, ProtocolError, ServerHello, Transport,
+    Update,
 };
 
 use crate::t;
@@ -30,9 +30,9 @@ pub const RECONNECT_AFTER: Duration = Duration::from_secs(1);
 
 pub enum LinkEvent {
     /// Connected. The client is what terminals talk to directly — input and
-    /// screens; a stand-in daemon in the tests has none. The facts are what
-    /// the daemon's hello said of its machine.
-    Connected(Option<Arc<Client>>, Box<Facts>),
+    /// screens; a stand-in daemon in the tests has none. The machine is
+    /// what the daemon's hello said of the one it runs on.
+    Connected(Option<Arc<Client>>, Box<Machine>),
     /// Could not connect or start a daemon.
     Failed(Failure),
     Update(Update),
@@ -130,56 +130,11 @@ pub enum Refusal {
     OtherBuild { daemon: String, this: String, sessions: Option<usize> },
 }
 
-/// What the daemon said of the machine it runs on (plan/remote.md, step 4).
-/// The window used to read these from its own machine; for a daemon on
-/// another one they are wrong — its home, its host name, its shells.
-#[derive(Debug, Clone)]
-pub struct Facts {
-    /// Canonical, as session folders are: what `~` stands for.
-    pub home: Option<PathBuf>,
-    pub machine: Machine,
-}
-
-impl Facts {
-    /// Before any daemon has answered: this machine, where the daemon the
-    /// window starts will run. Nothing is spawned before the hello, so
-    /// these stand only for what the window shows while it connects.
-    pub fn here(dirs: &Dirs) -> Self {
-        Facts {
-            home: dirs.home.clone(),
-            machine: Machine {
-                host: molf_platform::host::name().to_string(),
-                name: molf_platform::host::name().to_string(),
-                os: match molf_platform::Platform::current() {
-                    molf_platform::Platform::Linux => Os::Linux,
-                    molf_platform::Platform::MacOs => Os::Macos,
-                },
-                daemon_file: WirePath::new(dirs.daemon_file()),
-                shells: Vec::new(),
-                login_shell: String::new(),
-            },
-        }
-    }
-
-    /// Another computer before its daemon has answered: nothing known but
-    /// the name it goes by.
-    pub fn unknown(name: &str) -> Self {
-        Facts {
-            home: None,
-            machine: Machine {
-                host: name.to_string(),
-                name: name.to_string(),
-                os: Os::Linux,
-                daemon_file: WirePath::new(""),
-                shells: Vec::new(),
-                login_shell: String::new(),
-            },
-        }
-    }
-
-    pub fn of(hello: &ServerHello) -> Self {
-        Facts { home: hello.home.as_ref().map(|home| home.as_path().to_path_buf()), machine: hello.machine.clone() }
-    }
+/// Another computer before its daemon has answered: nothing known but the
+/// name it goes by. This machine before its daemon answers is
+/// `molf_client::machine::local`, read as the daemon reads it (D231).
+pub fn unknown(name: &str) -> Machine {
+    Machine { host: name.to_string(), name: name.to_string(), ..Machine::default() }
 }
 
 /// Where the window's calls go: the daemon behind its socket, or, in layer 2
@@ -291,7 +246,8 @@ impl Backend for Daemon {
                 // D66), and the window says it is connecting.
                 let never = AtomicBool::new(false);
                 let mut spawn = || molf_client::daemon::spawn(&server_binary()?, &dirs);
-                let start: Option<&mut dyn FnMut() -> std::io::Result<()>> = if start { Some(&mut spawn) } else { None };
+                let start: Option<&mut dyn FnMut() -> std::io::Result<()>> =
+                    if start { Some(&mut spawn) } else { None };
                 let stream = match molf_client::daemon::ensure(&dirs, this, start, replace, &never) {
                     Ok(stream) => stream,
                     Err(NoDaemon::OtherBuild { build, sessions }) => {
@@ -352,7 +308,7 @@ fn start_client<S: Transport>(
     let held = gate.lock().unwrap();
     let reader_gate = gate.clone();
     let started = connection.and_then(|(framed, hello)| {
-        let facts = Facts::of(&hello);
+        let machine = hello.machine.clone();
         Client::start(
             framed,
             hello,
@@ -364,12 +320,12 @@ fn start_client<S: Transport>(
                 });
             }),
         )
-        .map(|client| (client, facts))
+        .map(|client| (client, machine))
     });
     let _ = sender.unbounded_send(match started {
-        Ok((client, facts)) => {
+        Ok((client, machine)) => {
             *slot.lock().unwrap() = Some(client.clone());
-            LinkEvent::Connected(Some(client), Box::new(facts))
+            LinkEvent::Connected(Some(client), Box::new(machine))
         }
         Err(error) => LinkEvent::Failed(Failure::Daemon(error.to_string())),
     });
@@ -576,7 +532,12 @@ impl Reach {
     /// the server. A copy that stalls for `stall` (not counting a question
     /// being answered) is given up, and one whose computer is taken out of
     /// the window ends with it.
-    fn put_file(&self, local: &std::path::Path, path: &str, events: &UnboundedSender<LinkEvent>) -> Result<(), Failure> {
+    fn put_file(
+        &self,
+        local: &std::path::Path,
+        path: &str,
+        events: &UnboundedSender<LinkEvent>,
+    ) -> Result<(), Failure> {
         use std::{
             io::{Read as _, Write as _},
             sync::atomic::{AtomicU64, Ordering},
@@ -1018,7 +979,8 @@ mod tests {
             reach.put_file(&big, "/x/molf-server", &events)
         });
         let reach = remote.reach.clone();
-        let attempt = std::thread::spawn(move || reach.attempt().err().map(|outcome| matches!(outcome, Outcome::Failed(_))));
+        let attempt =
+            std::thread::spawn(move || reach.attempt().err().map(|outcome| matches!(outcome, Outcome::Failed(_))));
         std::thread::sleep(Duration::from_millis(500));
         let started = std::time::Instant::now();
         let reach = remote.reach.clone();
@@ -1034,7 +996,11 @@ mod tests {
     #[test]
     fn a_failed_attempt_leaves_no_process_and_keeps_ssh_words() {
         let dir = tempfile::tempdir().unwrap();
-        let remote = remote(dir.path(), "echo 'ssh: connect to host devbox port 22: Connection refused' >&2; exit 255", INSTALL_STALL);
+        let remote = remote(
+            dir.path(),
+            "echo 'ssh: connect to host devbox port 22: Connection refused' >&2; exit 255",
+            INSTALL_STALL,
+        );
         let outcome = remote.reach.attempt().err().unwrap();
         assert!(matches!(
             outcome,

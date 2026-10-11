@@ -368,11 +368,7 @@ pub struct ServerHello {
     pub run: String,
     /// Diagnostic only.
     pub uptime_secs: u64,
-    /// The daemon's home, canonical as session folders are: what a client
-    /// shows them from `~`. A phone has no other way to know it; `None`
-    /// when the daemon has none.
-    pub home: Option<WirePath>,
-    /// What else a client must know of the daemon's machine rather than
+    /// What a client must know of the daemon's machine rather than
     /// guess from its own: the two are the same machine only for a window
     /// that started its daemon (plan/remote.md, step 4).
     pub machine: Machine,
@@ -388,6 +384,10 @@ pub struct Machine {
     /// `host`. `Update::Named` when it changes.
     pub name: String,
     pub os: Os,
+    /// The daemon's home, canonical as session folders are: what a client
+    /// shows them from `~`. A phone has no other way to know it; `None`
+    /// when the daemon has none.
+    pub home: Option<WirePath>,
     /// Where its `daemon.json` lies, as a path on that machine.
     pub daemon_file: WirePath,
     /// The shells its `/etc/shells` lists, one entry per program.

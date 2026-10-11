@@ -12,6 +12,7 @@
 
 pub mod connect;
 pub mod daemon;
+pub mod machine;
 
 use std::{
     collections::HashMap,

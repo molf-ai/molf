@@ -192,7 +192,7 @@ pub fn of(origin: &Origin, line: &Reconnect, facts: &Context) -> Status {
         // the server for that system comes from wherever the person gets
         // molf.
         LinkState::Refused(Refusal::ServerMissing { platform, path, .. }) => {
-            let os = os_of(platform);
+            let os = molf_client::machine::system_name(platform);
             Status {
                 detail: vec![t!("computer-needs-molf-body", os = os.as_str())],
                 said: Some(path.clone()),
@@ -255,13 +255,6 @@ fn restart_body(sessions: Option<usize>) -> String {
     }
 }
 
-/// The system in what `uname -sm` says, as people call it.
-fn os_of(platform: &str) -> String {
-    match platform.split_whitespace().next().unwrap_or_default() {
-        "Darwin" => "macOS".to_string(),
-        other => other.to_string(),
-    }
-}
 
 /// "14:02", in this computer's time zone.
 fn clock(at: SystemTime) -> Option<String> {
@@ -325,6 +318,5 @@ mod tests {
         assert_eq!(status.word, t!("computer-version-mismatch"));
         assert!(status.action.is_some_and(Action::replaces));
         assert!(status.foot && !status.bar);
-        assert_eq!(os_of("Darwin arm64"), "macOS");
     }
 }

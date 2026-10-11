@@ -5,7 +5,9 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use super::reconnect::{RECONNECT_AFTER, RECONNECT_REMOTE};
+use molf_client::computers::QUICK;
+
+use super::reconnect::RECONNECT_AFTER;
 
 #[derive(Debug)]
 pub enum Origin {
@@ -99,7 +101,9 @@ impl Origin {
     pub fn base_delay(&self) -> Duration {
         match self {
             Origin::Here(_) => RECONNECT_AFTER,
-            Origin::Ssh { .. } => RECONNECT_REMOTE,
+            // Every client's pace for a computer over the network: after
+            // `QUICK_TRIES` of these, once a minute (D222, D238).
+            Origin::Ssh { .. } => QUICK,
         }
     }
 }

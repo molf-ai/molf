@@ -283,8 +283,11 @@ fn a_span_has_a_sixth_element_only_for_geometry() {
     assert!(serde_json::from_value::<Span>(seventh).is_err());
 }
 
+/// A span's link survives both encodings; that a row whose link alone
+/// changed is sent at all is the tracker's
+/// (`a_row_where_only_the_link_changed_travels_in_the_delta`).
 #[test]
-fn links_travel_in_the_delta() {
+fn a_link_survives_both_encodings() {
     let row = std::sync::Arc::from(vec![Span {
         text: "x".into(),
         link: Some("https://example.com".into()),

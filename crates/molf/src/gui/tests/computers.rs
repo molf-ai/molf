@@ -578,9 +578,10 @@ fn ssh_words_and_molfs_own_reasons_are_told_apart(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "add-computer-said"), "molf's reason is not ssh's");
 }
 
-/// Only `ssh`'s own words can say it refused the sign-in.
+/// Only `ssh`'s own words are shown as `ssh` said them; molf's reasons
+/// are sentences of the catalogue (D222).
 #[test]
-fn only_ssh_can_refuse_a_sign_in() {
+fn only_ssh_words_are_shown_as_said() {
     use crate::gui::computer::link::Failure;
     assert_eq!(Failure::Said("Permission denied (publickey).".into()).said(), Some("Permission denied (publickey)."));
     assert_eq!(Failure::NoSsh("Permission denied".into()).said(), None);

@@ -103,7 +103,7 @@ mod tests {
     /// reached, nothing of the time away is kept.
     #[test]
     fn three_quick_tries_then_once_a_minute() {
-        let quick = Duration::from_secs(5);
+        let quick = QUICK;
         let (t0, t1) = (SystemTime::UNIX_EPOCH, SystemTime::UNIX_EPOCH + quick);
         let mut retry = Retry::default();
         assert_eq!(retry.failed(quick, "no route", t0), quick);

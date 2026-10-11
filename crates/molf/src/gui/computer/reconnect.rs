@@ -15,10 +15,6 @@ use super::{line::LinkState, link::Failure, origin::Origin};
 /// How long after this machine's line was lost the next attempt is made. A
 /// daemon that crashed is started again; one that was told to stop is not.
 pub const RECONNECT_AFTER: Duration = Duration::from_secs(1);
-/// The same for another computer (`Origin::base_delay`): every client's
-/// pace for a computer over the network — after `QUICK_TRIES` of them,
-/// once a minute (D222, D238).
-pub const RECONNECT_REMOTE: Duration = molf_client::computers::QUICK;
 /// Attempts at starting the next daemon after a restart. The old one holds
 /// its lock until its process is gone, and a new one started before that
 /// steps aside; a failed attempt is tried again.
@@ -184,7 +180,7 @@ fn sign_in_refused(failure: &Failure) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use molf_client::computers::SLOW as RECONNECT_SLOW;
+    use molf_client::computers::{QUICK, SLOW as RECONNECT_SLOW};
 
     use super::*;
     use crate::gui::computer::origin::Seat;
@@ -207,9 +203,9 @@ mod tests {
     fn an_unreachable_computer_is_tried_quickly_then_once_a_minute() {
         let mut line = Reconnect::default();
         let (origin, t0) = (far(), SystemTime::UNIX_EPOCH);
-        assert_eq!(line.failed(&origin, unreachable(), false, t0), Next::RetryIn(RECONNECT_REMOTE));
+        assert_eq!(line.failed(&origin, unreachable(), false, t0), Next::RetryIn(QUICK));
         let t1 = t0 + Duration::from_secs(5);
-        assert_eq!(line.failed(&origin, unreachable(), false, t1), Next::RetryIn(RECONNECT_REMOTE));
+        assert_eq!(line.failed(&origin, unreachable(), false, t1), Next::RetryIn(QUICK));
         assert_eq!(line.failed(&origin, unreachable(), false, t1), Next::RetryIn(RECONNECT_SLOW));
         assert_eq!(line.failed(&origin, unreachable(), false, t1), Next::RetryIn(RECONNECT_SLOW));
         assert_eq!((line.tries(), line.away_since()), (4, Some(t0)));
@@ -218,7 +214,7 @@ mod tests {
 
         line.asked();
         assert_eq!(line.tries(), 0, "asked for: quick tries again");
-        assert_eq!(line.failed(&origin, unreachable(), false, t1), Next::RetryIn(RECONNECT_REMOTE));
+        assert_eq!(line.failed(&origin, unreachable(), false, t1), Next::RetryIn(QUICK));
         line.connected();
         assert_eq!((line.tries(), line.away_since(), line.last_said()), (0, None, None));
     }
@@ -287,7 +283,7 @@ mod tests {
 
         let mut line = Reconnect::default();
         assert_eq!(line.closed(&here(), false, now), Next::RetryIn(RECONNECT_AFTER));
-        assert_eq!(line.closed(&far(), false, now), Next::RetryIn(RECONNECT_REMOTE));
+        assert_eq!(line.closed(&far(), false, now), Next::RetryIn(QUICK));
         assert!(line.retry_due());
         assert_eq!(line.away_since(), Some(now));
     }

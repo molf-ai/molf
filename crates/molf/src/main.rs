@@ -20,6 +20,7 @@
 // GPUI as a dependency of its own.
 extern crate gpui_kit as gpui;
 
+mod askpass;
 mod assets;
 mod devices;
 mod errors;
@@ -131,6 +132,12 @@ fn positional(cli: &mut Cli, arg: String) -> Result<(), CliError> {
 }
 
 fn main() {
+    // `ssh`'s question for another computer (D201): the argument is the
+    // question, not a folder, and nothing else of the window runs.
+    if std::env::var_os(askpass::VARIABLE).is_some() {
+        logging::init(logging::Role::Window);
+        std::process::exit(askpass::run(std::env::args().skip(1).collect::<Vec<_>>().join(" ")));
+    }
     let cli = match parse(std::env::args().skip(1)) {
         Ok(cli) => cli,
         Err(error) => {

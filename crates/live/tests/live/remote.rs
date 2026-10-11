@@ -80,3 +80,28 @@ fn remote() {
     drop(sshd);
     let _ = std::fs::remove_dir_all(&far_root);
 }
+
+/// A key behind a passphrase (D201): `ssh` asks through the window's
+/// `SSH_ASKPASS` — `molf` itself, in a small window of its own — and with
+/// the passphrase typed there the computer is reached.
+#[test]
+fn a_passphrase_is_asked_in_a_window() {
+    let far_root = std::path::PathBuf::from(format!("/tmp/molf-far-p-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&far_root);
+    std::fs::create_dir_all(&far_root).unwrap();
+    let sshd = Sshd::start_with(&far_root, &server_binary(), "open-sesame");
+    let app = App::launch_with(Options {
+        settings: Some(format!(r#"{{ "computers": ["{HOST}"] }}"#)),
+        path_prepend: Some(sshd.bin.clone()),
+        ..Options::default()
+    });
+    // The question's window: molf's own, titled for it.
+    let window =
+        wait_until("the question's window", STARTUP, || app.x.windows_named("molf: ssh asks").first().copied());
+    app.x.focus(window);
+    app.x.command(window, "open-sesame");
+    wait_until("a daemon over ssh", STARTUP, || sshd.dirs.socket().exists().then_some(()));
+    drop(app);
+    drop(sshd);
+    let _ = std::fs::remove_dir_all(&far_root);
+}

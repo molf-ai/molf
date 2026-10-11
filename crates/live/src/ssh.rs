@@ -49,9 +49,9 @@ fn write(path: &Path, text: &str, mode: u32) {
     std::fs::set_permissions(path, permissions).unwrap();
 }
 
-fn keygen(path: &Path) {
+fn keygen(path: &Path, passphrase: &str) {
     let made = Command::new(tool("ssh-keygen"))
-        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .args(["-q", "-t", "ed25519", "-N", passphrase, "-f"])
         .arg(path)
         .status()
         .expect("ssh-keygen runs");
@@ -62,11 +62,17 @@ impl Sshd {
     /// Started under `root`, with `server` — this build's `molf-server` —
     /// put where the window looks for it on the far side.
     pub fn start(root: &Path, server: &Path) -> Sshd {
+        Self::start_with(root, server, "")
+    }
+
+    /// [`start`], the client's key behind `passphrase`: `ssh` then asks
+    /// for it, through the window's `SSH_ASKPASS`.
+    pub fn start_with(root: &Path, server: &Path, passphrase: &str) -> Sshd {
         let ssh = root.join("ssh");
         std::fs::create_dir_all(&ssh).unwrap();
         let (host_key, user_key) = (ssh.join("host_key"), ssh.join("id"));
-        keygen(&host_key);
-        keygen(&user_key);
+        keygen(&host_key, "");
+        keygen(&user_key, passphrase);
         std::fs::copy(user_key.with_extension("pub"), ssh.join("authorized_keys")).unwrap();
 
         let home = root.join("far-home");

@@ -36,8 +36,12 @@ cmd` видят разные `XDG_RUNTIME_DIR`, а демон на машине 
 `settings.json` — имена для `ssh` (хост или алиас `~/.ssh/config`); на
 каждое — своя линия окна. `ssh -T` с `ControlMaster=auto`,
 `ControlPath=<runtime>/ssh-%C`, `ControlPersist=60`,
-`ServerAliveInterval=15`, `BatchMode=yes`: ключи, агент, ProxyJump и
-`known_hosts` — как в терминале; своего SSH и TLS нет. На той стороне —
+`ServerAliveInterval=15`: ключи, агент, ProxyJump и `known_hosts` — как в
+терминале; своего SSH и TLS нет. Пароль, passphrase ключа и «да» новому
+ключу хоста `ssh` спрашивает через `SSH_ASKPASS` — это сам `molf`
+(`SSH_ASKPASS_REQUIRE=force`, `MOLF_ASKPASS=1`): маленькое окно с вопросом
+`ssh` как есть, пароль и passphrase скрыты при вводе, ответ — в stdout,
+Cancel — отказ. На той стороне —
 `sh -c`, ищущий `~/.molf/server/<сборка>/molf-server` с той же `version`;
 нашёл — отдаёт управление `proxy`, нет — печатает строку `missing` с
 `uname -sm` и путём. Поток — один конец пары сокетов, другой — stdin и
@@ -129,7 +133,6 @@ icon». «Choose folder» у удалённой сессии — путь пол
 
 ## Чего нет
 
-- Пароль через `SSH_ASKPASS`: работают ключи и агент (`BatchMode=yes`).
 - Скачивание `molf-server` удалённым — [server-builds.md](../plan/server-builds.md);
   пока файл кладут по пути из ошибки.
 - Служба для `molf-server` — предложение, не делаем
@@ -155,7 +158,8 @@ musl против glibc (`throughput.rs`); раскладка — перенум
 Слой 3: `remote` — свой `sshd` на 127.0.0.1, окно через системный `ssh`
 и `proxy` видит сессию дальнего демона, `ctrl-2` её показывает, ввод
 доходит, `windows.json` называет компьютер, остановка дальнего демона
-ничего здесь не закрывает; `other_build` — локальный демон другой сборки,
+ничего здесь не закрывает; `a_passphrase_is_asked_in_a_window` — ключ с
+passphrase, вопрос в окне `molf`, ответ введён — компьютер достигнут; `other_build` — локальный демон другой сборки,
 вопрос, перезапуск, окно работает; `agent`, `tray`, `voice` — с окружением
 теста через собственную login-оболочку (D208). Пакет: `nix build .#molf`
 кладёт статический `molf-server` рядом с окном.

@@ -339,12 +339,15 @@ impl Remote {
             // A line that died is found out within a minute, not at the
             // next keystroke.
             .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
-            // Nothing can be typed into: no terminal is there to ask in.
-            // Keys and the agent work; a password does not yet.
-            .args(["-o", "BatchMode=yes"])
             .arg("--")
             .arg(&self.name)
             .arg(remote_command(env!("MOLF_BUILD"), replace));
+        // A password, a passphrase, a new host's key: asked by this
+        // executable in a window of its own, as `SSH_ASKPASS` — there is no
+        // terminal to ask in (D201).
+        if let Ok(me) = std::env::current_exe() {
+            ssh.env("SSH_ASKPASS", me).env("SSH_ASKPASS_REQUIRE", "force").env(crate::askpass::VARIABLE, "1");
+        }
         let into = theirs.try_clone().map_err(failed)?;
         ssh.stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(into)))
             .stdout(std::process::Stdio::from(std::os::fd::OwnedFd::from(theirs)))

@@ -1,22 +1,24 @@
 //! How a line is kept (PR16, D222): where it stands, and after a failure or
 //! a loss what comes next — another try in so long, the window opened to
 //! say why, molf switched off, or nothing until the person acts. No GPUI:
-//! the shell carries out the answer, the tests read it.
+//! the shell carries out the answer, the tests read it. The pace of tries
+//! at a computer out of reach is every client's (`Retry`, D238); what is
+//! the window's own is this machine's daemon, `ssh`'s refusals, restarts
+//! and trials.
 
 use std::time::{Duration, SystemTime};
+
+use molf_client::computers::Retry;
 
 use super::{line::LinkState, link::Failure, origin::Origin};
 
 /// How long after this machine's line was lost the next attempt is made. A
 /// daemon that crashed is started again; one that was told to stop is not.
 pub const RECONNECT_AFTER: Duration = Duration::from_secs(1);
-/// The same for another computer (`Origin::base_delay`).
-pub const RECONNECT_REMOTE: Duration = Duration::from_secs(5);
-/// After `QUICK_TRIES` quick tries, an unreachable computer is tried once a
-/// minute (D222): a machine switched off for the day is not knocked on
-/// every five seconds.
-pub const RECONNECT_SLOW: Duration = Duration::from_secs(60);
-pub const QUICK_TRIES: u32 = 3;
+/// The same for another computer (`Origin::base_delay`): every client's
+/// pace for a computer over the network — after `QUICK_TRIES` of them,
+/// once a minute (D222, D238).
+pub const RECONNECT_REMOTE: Duration = molf_client::computers::QUICK;
 /// Attempts at starting the next daemon after a restart. The old one holds
 /// its lock until its process is gone, and a new one started before that
 /// steps aside; a failed attempt is tried again.
@@ -39,15 +41,9 @@ pub enum Next {
 #[derive(Debug)]
 pub struct Reconnect {
     state: LinkState,
-    /// Failed tries in a row since the computer was last reached or asked
-    /// for.
-    tries: u32,
-    /// Since when the computer has been out of reach, for "Offline since
-    /// 14:02" on its page in the settings (D219).
-    away_since: Option<SystemTime>,
-    /// Why the computer could not be reached last time: `ssh`'s words or
-    /// molf's own reason (D222).
-    last_said: Option<Failure>,
+    /// Tries in a row, since when away ("Can't reach since 14:02", D219),
+    /// and why the last failed: `ssh`'s words or molf's own (D222).
+    retry: Retry<Failure>,
     /// The daemon is being restarted from the settings window: its end is
     /// not the end of molf, and a new one is started (C13).
     restarting: bool,
@@ -56,14 +52,7 @@ pub struct Reconnect {
 
 impl Default for Reconnect {
     fn default() -> Self {
-        Reconnect {
-            state: LinkState::Connecting,
-            tries: 0,
-            away_since: None,
-            last_said: None,
-            restarting: false,
-            restart_tries: 0,
-        }
+        Reconnect { state: LinkState::Connecting, retry: Retry::default(), restarting: false, restart_tries: 0 }
     }
 }
 
@@ -83,15 +72,15 @@ impl Reconnect {
     }
 
     pub fn tries(&self) -> u32 {
-        self.tries
+        self.retry.tries()
     }
 
     pub fn away_since(&self) -> Option<SystemTime> {
-        self.away_since
+        self.retry.away_since()
     }
 
     pub fn last_said(&self) -> Option<&Failure> {
-        self.last_said.as_ref()
+        self.retry.last_failure()
     }
 
     pub fn restarting(&self) -> bool {
@@ -115,15 +104,13 @@ impl Reconnect {
     /// start over (D222).
     pub fn asked(&mut self) {
         self.state = LinkState::Connecting;
-        self.tries = 0;
+        self.retry.asked();
     }
 
     /// A daemon answered: nothing of the time away is left.
     pub fn connected(&mut self) {
         self.restart_tries = 0;
-        self.away_since = None;
-        self.last_said = None;
-        self.tries = 0;
+        self.retry.reached();
     }
 
     /// The line could not be made. `said_no`: the person answered no to
@@ -151,11 +138,8 @@ impl Reconnect {
         // Unreachable is a state that passes: the machine wakes, the
         // network comes back (plan/remote.md) — quickly at first, then once
         // a minute (D222).
-        self.last_said = Some(failure);
-        self.tries += 1;
         self.state = LinkState::Reconnecting;
-        self.away_since.get_or_insert(now);
-        Next::RetryIn(if self.tries < QUICK_TRIES { origin.base_delay() } else { RECONNECT_SLOW })
+        Next::RetryIn(self.retry.failed(origin.base_delay(), failure, now))
     }
 
     /// The line closed; `intended` when the daemon said it was stopping.
@@ -175,7 +159,7 @@ impl Reconnect {
             }
             false => {
                 self.state = LinkState::Reconnecting;
-                self.away_since.get_or_insert(now);
+                self.retry.lost(now);
                 Next::RetryIn(origin.base_delay())
             }
         }
@@ -200,6 +184,8 @@ fn sign_in_refused(failure: &Failure) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use molf_client::computers::SLOW as RECONNECT_SLOW;
+
     use super::*;
     use crate::gui::computer::origin::Seat;
 

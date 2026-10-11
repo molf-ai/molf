@@ -181,7 +181,11 @@ fn an_installed_server_is_found() {
     // installed directory goes first on its PATH, as a package's would.
     let remote = far_root.join("ssh/remote");
     let script = std::fs::read_to_string(&remote).unwrap();
-    let script = script.replacen("\nexport HOME=", &format!("\nexport PATH='{}':\"$PATH\"\nexport HOME=", installed.display()), 1);
+    let script = script.replacen(
+        "\nexport HOME=",
+        &format!("\nexport PATH='{}':\"$PATH\"\nexport HOME=", installed.display()),
+        1,
+    );
     std::fs::write(&remote, script).unwrap();
     let app = App::launch_with(Options {
         settings: Some(format!(r#"{{ "computers": ["{HOST}"] }}"#)),

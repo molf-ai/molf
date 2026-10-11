@@ -9,10 +9,13 @@
 //!
 //! Beside the connection, what every client does with what the daemon says
 //! (D232): the list of sessions, the client's own order of them, and the
-//! replica of a screen with what is read off it. The connection itself has
+//! replica of a screen with what is read off it; and what every client
+//! decides about its computers (D238): how often one out of reach is tried,
+//! whose daemon hears a dictation. The connection itself has
 //! no tests here — every path through it is a path to a daemon, and
 //! `molf-server`'s tests drive it against a real one.
 
+pub mod computers;
 pub mod connect;
 pub mod daemon;
 pub mod list;

@@ -10,13 +10,14 @@
 use std::{path::Path, time::SystemTime};
 
 use chrono::{Local, TimeZone as _};
+use molf_client::computers::QUICK_TRIES;
 use molf_proto::{AgentState, SessionInfo};
 
 use super::{
     line::LinkState,
     link::{Failure, Refusal},
     origin::Origin,
-    reconnect::{QUICK_TRIES, Reconnect},
+    reconnect::Reconnect,
 };
 use crate::t;
 

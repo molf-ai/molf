@@ -3,8 +3,11 @@
 //! (MB2), and the screens the phone is looking at (MB-3).
 //!
 //! Every address of the host is tried at once and the first handshake
-//! wins. A lost connection is ordinary: the next attempt comes after a
-//! pause that grows to thirty seconds and never gives up. A new `run` of
+//! wins. A lost connection is ordinary: it is made again at once; a host
+//! out of reach is tried as the window tries another computer (D222, D238)
+//! — three tries five seconds apart, then once a minute, never giving up —
+//! and a change of
+//! network or the return to the front starts the quick tries over. A new `run` of
 //! the daemon voids everything held: the list is asked for again, and
 //! every showing is attached again for a full screen.
 
@@ -20,7 +23,9 @@ use std::{
 };
 
 use molf_client::{
-    Attention, Client, Event, ScreenReplica, Scroller, SessionList, View, overscan,
+    Attention, Client, Event, ScreenReplica, Scroller, SessionList, View,
+    computers::{QUICK, Retry},
+    overscan,
     selection::{Granularity, Selection, Side},
 };
 use molf_proto::{
@@ -36,8 +41,6 @@ use crate::{
 
 /// How long one address gets to answer: connect and both handshakes.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const BACKOFF_START: Duration = Duration::from_secs(1);
-const BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// How long `SubscribeSessions` may take to be answered.
 const ANSWER: Duration = Duration::from_secs(10);
 /// How long a ping on return may take before the connection is remade.
@@ -588,7 +591,9 @@ impl Worker {
     }
 
     fn run(self) {
-        let mut backoff = BACKOFF_START;
+        // Why a try failed is in the log; the phone shows only that the
+        // host is out of reach.
+        let mut retry: Retry<()> = Retry::default();
         let name = format!("molf-android/{} {}", env!("CARGO_PKG_VERSION"), self.device_name);
         loop {
             if self.stopping() {
@@ -603,33 +608,57 @@ impl Worker {
                     while self.inbox.try_recv().is_ok() {}
                     std::thread::sleep(Duration::from_millis(250));
                 }
+                // Back in front: a host away all this while may be back.
+                retry.asked();
                 continue;
             }
             self.set_state(HostState::Connecting);
             let Some(config) = molf_tls::client_config(&self.identity, self.fingerprint).ok() else { break };
             match connect_first(&self.addrs, config, &name) {
                 Ok((framed, hello)) => {
-                    backoff = BACKOFF_START;
+                    retry.reached();
                     self.serve(framed, hello);
                     if self.stopping() {
                         break;
                     }
-                    // Lost: back at once, then with a growing pause.
+                    // Lost: back at once; failing that, at the pace above.
+                    retry.lost(std::time::SystemTime::now());
                     continue;
                 }
                 Err(error) => {
-                    tracing::info!(host = %self.fingerprint.short(), "unreachable: {error}");
+                    tracing::info!(host = %self.fingerprint.short(), tries = retry.tries() + 1, "unreachable: {error}");
                     self.set_state(HostState::Offline);
-                    let deadline = std::time::Instant::now() + backoff;
-                    while std::time::Instant::now() < deadline && !self.stopping() {
-                        std::thread::sleep(Duration::from_millis(100));
+                    let pause = retry.failed(QUICK, (), std::time::SystemTime::now());
+                    if self.wait_for_retry(pause) {
+                        retry.asked();
                     }
-                    backoff = (backoff * 2).min(BACKOFF_MAX);
                 }
             }
         }
         self.model.lock().unwrap().client = None;
         self.set_state(HostState::Offline);
+    }
+
+    /// Sleeps until the next try is due, the core stops the host, or an
+    /// order says the way may be open again — the network changed, the app
+    /// came back to the front — which is answered at once with quick tries
+    /// (true): a minute's wait is for a computer switched off, not for a
+    /// phone that just found its Wi-Fi.
+    fn wait_for_retry(&self, pause: Duration) -> bool {
+        let deadline = std::time::Instant::now() + pause;
+        while !self.stopping() {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            match self.inbox.recv_timeout(left.min(Duration::from_millis(100))) {
+                Ok(Msg::Reconnect | Msg::Return) => return !self.stopping(),
+                // News of a connection that is over says nothing now.
+                Ok(Msg::Event(..) | Msg::Attached(..)) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return false,
+            }
+        }
+        false
     }
 
     /// One connection, from hello to close.

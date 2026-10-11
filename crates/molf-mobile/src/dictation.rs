@@ -37,13 +37,10 @@ impl Core {
         let chosen = self.inner.stored.lock().unwrap().voice_host.clone();
         let hears =
             |id: &String| self.with_link_value(id, |link| link.voice() && link.client().is_some()).unwrap_or(false);
-        if let Some(chosen) = chosen {
-            return hears(&chosen).then_some(chosen);
-        }
-        if hears(&host) {
-            return Some(host);
-        }
-        self.hosts().into_iter().map(|h| h.id).find(hears)
+        // The window's rule too (D238); the hosts are asked for only when
+        // neither the choice nor the session's own decides.
+        let all = [()].into_iter().flat_map(|()| self.hosts()).map(|host| host.id);
+        molf_client::computers::hearer(chosen, Some(host), all, hears)
     }
 
     /// The microphone opened for `session`: the address is taken now (V2),

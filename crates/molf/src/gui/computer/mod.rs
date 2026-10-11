@@ -127,13 +127,19 @@ impl Shell {
     /// Whose daemon recognises a dictation into a session of `near`
     /// (D203): the one `voice.host` names, when it is on the line and has
     /// voice on; without a name, `near` when it has, else the first
-    /// computer that has. `None`: nobody would.
+    /// computer that has. `None`: nobody would. The rule is the phone's
+    /// too (`molf_client::computers::hearer`).
     pub fn voice_host(&self, near: Option<Computer>) -> Option<Computer> {
-        let ready = |c: &Computer| self.hears(*c);
-        if let Some(name) = self.settings().voice.host.as_deref() {
-            return self.computers().into_iter().find(|c| self.computer_key(*c) == name).filter(ready);
-        }
-        near.filter(ready).or_else(|| self.computers().into_iter().find(ready))
+        // Chosen by name in `voice.host`: a name no computer has is a
+        // computer nobody hears on.
+        let chosen = self
+            .settings()
+            .voice
+            .host
+            .as_deref()
+            .map(|name| self.computers().into_iter().find(|c| self.computer_key(*c) == name));
+        let hears = |c: &Option<Computer>| c.is_some_and(|c| self.hears(c));
+        molf_client::computers::hearer(chosen, near.map(Some), self.computers().into_iter().map(Some), hears).flatten()
     }
 
     /// A line for every computer `computers` names and none for one it no

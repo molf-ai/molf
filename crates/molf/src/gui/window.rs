@@ -1156,7 +1156,11 @@ impl WindowView {
             // it only what leaves the window nothing to show; a daemon of
             // another build here is a line at the foot of the list, as for
             // any computer (D211).
-            LinkState::Connected | LinkState::Stopped | LinkState::Refused(_) | LinkState::SignInFailed(_) => {
+            LinkState::Connected
+            | LinkState::Stopped
+            | LinkState::Refused(_)
+            | LinkState::SignInFailed(_)
+            | LinkState::Installing { .. } => {
                 return None;
             }
         };

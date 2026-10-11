@@ -471,10 +471,19 @@ impl SessionList {
                             .child(word),
                     ),
             );
+        // The copy's progress, a thin bar under the line.
+        let bar = match trouble {
+            Trouble::Installing { done, .. } => Some(
+                div().mx_2().h(px(2.)).rounded_full().bg(theme.border).child(
+                    div().h_full().rounded_full().bg(theme.primary).w(gpui_kit::relative(f32::from(done) / 100.)),
+                ),
+            ),
+            _ => None,
+        };
         let open = self.open_line == Some(computer);
         let list = cx.entity().downgrade();
         let details = trouble.clone();
-        gpui_kit::component::popover::Popover::new(SharedString::from(format!("{selector}-popover")))
+        let popover = gpui_kit::component::popover::Popover::new(SharedString::from(format!("{selector}-popover")))
             .anchor(gpui_kit::Anchor::BottomLeft)
             .trigger(line)
             .trigger_style(gpui_kit::StyleRefinement::default().w_full())
@@ -489,8 +498,8 @@ impl SessionList {
                     });
                 }
             })
-            .content(move |_, _, cx| trouble_details(computer, &details, list.clone(), cx))
-            .into_any_element()
+            .content(move |_, _, cx| trouble_details(computer, &details, list.clone(), cx));
+        v_flex().child(popover).children(bar).into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -840,6 +849,8 @@ enum Trouble {
     OtherBuild,
     /// `ssh` was not let in (D213); what it said.
     SignIn { said: String },
+    /// This build's server on its way over (D212), percent.
+    Installing { done: u8, path: String },
 }
 
 impl Trouble {
@@ -855,6 +866,9 @@ impl Trouble {
             }
             LinkState::Refused(Refusal::OtherBuild { .. }) => Trouble::OtherBuild,
             LinkState::SignInFailed(said) => Trouble::SignIn { said: said.clone() },
+            LinkState::Installing { done, missing: Refusal::ServerMissing { path, .. } } => {
+                Trouble::Installing { done: *done, path: path.clone() }
+            }
             _ => return None,
         })
     }
@@ -867,6 +881,7 @@ impl Trouble {
             Trouble::NeedsServer { platform, .. } => t!("computer-needs-molf", os = os_of(platform)),
             Trouble::OtherBuild => t!("computer-other-build"),
             Trouble::SignIn { .. } => t!("computer-sign-in-failed"),
+            Trouble::Installing { .. } => t!("computer-installing"),
         }
     }
 }
@@ -937,6 +952,12 @@ fn trouble_details(
                 vec![retry("computer-retry", t!("computer-retry"), false)],
             )
         }
+        Trouble::Installing { path, .. } => (
+            t!("computer-installing-title", host = host.as_str()),
+            Some(path.clone()),
+            None,
+            Vec::new(),
+        ),
         // What ssh said is data, not a sentence of ours: shown as it is,
         // the way a terminal would have shown it.
         Trouble::SignIn { said } => (

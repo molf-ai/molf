@@ -46,6 +46,10 @@ pub enum LinkEvent {
     /// Another computer answered, and cannot be served as it is (D202,
     /// D204): what is needed is the person's.
     Refused(Refusal),
+    /// This build's `molf-server` on its way over (D212): bytes sent of all.
+    Installing { sent: u64, size: u64 },
+    /// It is there, or why not.
+    Installed(Result<(), String>),
 }
 
 /// Why another computer's line was refused before the protocol: codes, as
@@ -120,6 +124,12 @@ pub trait Backend: 'static {
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>);
     /// The next connection replaces a daemon of another build there (D204).
     fn replace_next(&self) {}
+    /// Puts this build's `molf-server` at `path` over there (D212); the
+    /// progress and the outcome arrive through `events`.
+    fn install(&self, path: String, events: UnboundedSender<LinkEvent>) {
+        let _ = path;
+        let _ = events.unbounded_send(LinkEvent::Installed(Err("nothing to install over".into())));
+    }
 }
 
 pub struct Link {
@@ -143,6 +153,11 @@ impl Link {
     /// The next connection replaces a daemon of another build (D204).
     pub fn replace_next(&self) {
         self.backend.replace_next();
+    }
+
+    /// This build's server over there, at `path` (D212).
+    pub fn install(&self, path: String) {
+        self.backend.install(path, self.sender.clone());
     }
 
     /// A call whose answer arrives through the same channel as the updates.
@@ -330,10 +345,9 @@ impl Remote {
         }
     }
 
-    fn attempt(&self) -> Result<UnixStream, Outcome> {
-        let failed = |error: std::io::Error| Outcome::Failed(error.to_string());
-        let (ours, theirs) = UnixStream::pair().map_err(failed)?;
-        let replace = self.replace.swap(false, std::sync::atomic::Ordering::AcqRel);
+    /// `ssh` to this computer with the window's options: one master
+    /// connection per host, questions asked in the window (D201, D213).
+    fn ssh(&self) -> std::process::Command {
         let mut ssh = std::process::Command::new("ssh");
         ssh.arg("-T")
             .args(["-o", "ControlMaster=auto"])
@@ -342,21 +356,67 @@ impl Remote {
             .args(["-o", "ControlPersist=60"])
             // A line that died is found out within a minute, not at the
             // next keystroke.
-            .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
-            .arg("--")
-            .arg(&self.name)
-            .arg(remote_command(env!("MOLF_BUILD"), replace));
-        // A password, a passphrase, a new host's key: asked by this
-        // executable in a window of its own, as `SSH_ASKPASS` — there is no
-        // terminal to ask in (D201).
-        // The question goes to this window's socket and is asked in the
-        // window (D213).
+            .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]);
         if let Ok(me) = std::env::current_exe() {
             ssh.env("SSH_ASKPASS", me)
                 .env("SSH_ASKPASS_REQUIRE", "force")
                 .env(crate::askpass::VARIABLE, &self.askpass)
                 .env(crate::askpass::COMPUTER, &self.name);
         }
+        ssh
+    }
+
+    /// Copies this executable's `molf-server` to `path` over there: into a
+    /// file beside it, made executable, then moved in place, so a copy cut
+    /// short never passes for the server (D212).
+    fn put_server(&self, path: &str, events: &UnboundedSender<LinkEvent>) -> Result<(), String> {
+        use std::io::{Read as _, Write as _};
+        let local = server_binary().map_err(|e| e.to_string())?;
+        let mut file = std::fs::File::open(&local).map_err(|e| format!("{}: {e}", local.display()))?;
+        let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let quoted = format!("'{}'", path.replace('\'', r"'\''"));
+        let script = format!(
+            "mkdir -p \"$(dirname {quoted})\" && cat > {quoted}.part && chmod 755 {quoted}.part && mv {quoted}.part {quoted}"
+        );
+        let mut ssh = self.ssh();
+        ssh.arg("--")
+            .arg(&self.name)
+            .arg(format!("sh -c '{}'", script.replace('\'', r"'\''")))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        let mut child = ssh.spawn().map_err(|e| format!("ssh: {e}"))?;
+        drop(ssh);
+        let mut stdin = child.stdin.take().ok_or("ssh: no stdin")?;
+        let mut buffer = vec![0u8; 256 * 1024];
+        let mut sent = 0u64;
+        loop {
+            let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
+            if read == 0 {
+                break;
+            }
+            if stdin.write_all(&buffer[..read]).is_err() {
+                break;
+            }
+            sent += read as u64;
+            let _ = events.unbounded_send(LinkEvent::Installing { sent, size });
+        }
+        drop(stdin);
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        if output.status.success() && sent == size {
+            Ok(())
+        } else {
+            let said = String::from_utf8_lossy(&output.stderr);
+            Err(said.lines().last().unwrap_or("the copy did not finish").to_string())
+        }
+    }
+
+    fn attempt(&self) -> Result<UnixStream, Outcome> {
+        let failed = |error: std::io::Error| Outcome::Failed(error.to_string());
+        let (ours, theirs) = UnixStream::pair().map_err(failed)?;
+        let replace = self.replace.swap(false, std::sync::atomic::Ordering::AcqRel);
+        let mut ssh = self.ssh();
+        ssh.arg("--").arg(&self.name).arg(remote_command(env!("MOLF_BUILD"), replace));
         let into = theirs.try_clone().map_err(failed)?;
         ssh.stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(into)))
             .stdout(std::process::Stdio::from(std::os::fd::OwnedFd::from(theirs)))
@@ -478,6 +538,24 @@ impl Backend for Remote {
     fn replace_next(&self) {
         self.replace.store(true, std::sync::atomic::Ordering::Release);
     }
+
+    fn install(&self, path: String, events: UnboundedSender<LinkEvent>) {
+        let this = self.handle();
+        std::thread::Builder::new()
+            .name("remote-install".into())
+            .spawn(move || {
+                let outcome = this.put_server(&path, &events);
+                let _ = events.unbounded_send(LinkEvent::Installed(outcome));
+            })
+            .expect("install thread");
+    }
+}
+
+/// What `uname -sm` says here: a server of this machine runs on a computer
+/// that says the same (D212).
+pub fn platform_here() -> Option<String> {
+    let out = std::process::Command::new("uname").arg("-sm").output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 impl Drop for Remote {

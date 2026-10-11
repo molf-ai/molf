@@ -97,6 +97,9 @@ pub enum LinkState {
     /// tried again by itself: the next try would ask, or fail, the same
     /// way (D213).
     SignInFailed(String),
+    /// This build's server is being put over there (D212): how much of it,
+    /// and what the computer said before, should the copy fail.
+    Installing { done: u8, missing: link::Refusal },
 }
 
 /// What the shell tells the windows beyond "something changed".
@@ -337,6 +340,11 @@ pub struct Shell {
     /// The settings window, while it is open (C13): one at a time.
     settings_window: Option<(AnyWindowHandle, Entity<SettingsView>)>,
     quitting: bool,
+    /// Computers this run put a server on (D212): once, so a copy that
+    /// does not serve does not loop.
+    installed: HashSet<Computer>,
+    /// What `uname -sm` says here, asked once.
+    platform: Option<String>,
     /// `ssh`'s questions waiting for the person, the first one shown
     /// (D213).
     asks: std::collections::VecDeque<super::ask::Pending>,
@@ -453,6 +461,8 @@ impl Shell {
                 desktop: None,
                 settings_window: None,
                 quitting: false,
+                installed: HashSet::new(),
+                platform: link::platform_here(),
                 asks: std::collections::VecDeque::new(),
                 said_no: HashSet::new(),
                 _askpass: None,
@@ -785,6 +795,12 @@ impl Shell {
             return self.computers().into_iter().find(|c| self.computer_name(*c) == name).filter(ready);
         }
         near.filter(ready).or_else(|| self.computers().into_iter().find(ready))
+    }
+
+    /// Whether this machine's server runs where `refusal` says one is
+    /// missing: the same system on the same processor (D212).
+    fn can_install(&self, refusal: &link::Refusal) -> bool {
+        matches!(refusal, link::Refusal::ServerMissing { platform, .. } if self.platform.as_ref() == Some(platform))
     }
 
     /// `ssh` asks (D213): shown in the window in front, after any question
@@ -1861,6 +1877,39 @@ impl Shell {
                         // wakes, the network comes back (plan/remote.md).
                         self.line_mut(computer).state = LinkState::Reconnecting;
                         self.connect_later(computer, RECONNECT_REMOTE, cx);
+                    }
+                    cx.notify();
+                }
+                // Missing over there, and this machine's server would run
+                // there: it is put there, once a run, rather than asked
+                // for (D212).
+                LinkEvent::Refused(refusal @ link::Refusal::ServerMissing { .. })
+                    if computer != HERE && self.installed.insert(computer) && self.can_install(&refusal) =>
+                {
+                    let link::Refusal::ServerMissing { path, .. } = &refusal else { unreachable!() };
+                    tracing::info!(computer, "putting this build's molf-server at {path}");
+                    self.line(computer).link.install(path.clone());
+                    self.line_mut(computer).state = LinkState::Installing { done: 0, missing: refusal };
+                    cx.notify();
+                }
+                LinkEvent::Installing { sent, size } => {
+                    if let LinkState::Installing { done, .. } = &mut self.line_mut(computer).state {
+                        *done = (sent * 100 / size.max(1)).min(100) as u8;
+                    }
+                    cx.notify();
+                }
+                LinkEvent::Installed(outcome) => {
+                    let line = self.line_mut(computer);
+                    let LinkState::Installing { missing, .. } = &line.state else { continue };
+                    match outcome {
+                        Ok(()) => {
+                            line.state = LinkState::Connecting;
+                            line.link.connect(true);
+                        }
+                        Err(reason) => {
+                            tracing::warn!(computer, "molf-server not put there: {reason}");
+                            line.state = LinkState::Refused(missing.clone());
+                        }
                     }
                     cx.notify();
                 }

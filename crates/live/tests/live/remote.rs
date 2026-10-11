@@ -134,3 +134,28 @@ fn a_passphrase_is_asked_in_a_window() {
     drop(sshd);
     let _ = std::fs::remove_dir_all(&far_root);
 }
+
+/// No server of this build over there, and the same system here (D212):
+/// the window puts its own there over the same `ssh`, and the computer is
+/// reached without a word from the person.
+#[test]
+fn the_server_is_put_there() {
+    let far_root = std::path::PathBuf::from(format!("/tmp/molf-far-i-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&far_root);
+    std::fs::create_dir_all(&far_root).unwrap();
+    let sshd = Sshd::start(&far_root, &server_binary());
+    std::fs::remove_dir_all(sshd.home.join(".molf/server")).unwrap();
+    let app = App::launch_with(Options {
+        settings: Some(format!(r#"{{ "computers": ["{HOST}"] }}"#)),
+        path_prepend: Some(sshd.bin.clone()),
+        ..Options::default()
+    });
+    wait_until("a daemon over ssh", STARTUP, || sshd.dirs.socket().exists().then_some(()));
+    let build = String::from_utf8(std::process::Command::new(server_binary()).arg("version").output().unwrap().stdout)
+        .unwrap();
+    let put = sshd.home.join(".molf/server").join(build.trim()).join("molf-server");
+    assert_eq!(std::fs::read(&put).unwrap(), std::fs::read(server_binary()).unwrap(), "this build's, whole");
+    drop(app);
+    drop(sshd);
+    let _ = std::fs::remove_dir_all(&far_root);
+}

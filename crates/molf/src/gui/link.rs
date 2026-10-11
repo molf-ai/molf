@@ -18,8 +18,8 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use molf_client::{Client, Event, daemon::NoDaemon};
 use molf_platform::Dirs;
 use molf_proto::{
-    Call, CallError, CallResult, ClientHello, DESKTOP_VARS, Encoding, Machine, ProtocolError, ServerHello, Transport,
-    Update,
+    Call, CallError, CallResult, ClientHello, DESKTOP_VARS, Encoding, Machine, ProtocolError, Role, ServerHello,
+    Transport, Update,
 };
 
 use crate::t;
@@ -273,7 +273,7 @@ impl Backend for Daemon {
                 let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
                 // Where this window's desktop is: the daemon starts its
                 // sessions there (D208).
-                let hello = ClientHello { desktop: Some(desktop()), ..ClientHello::named(&name) };
+                let hello = ClientHello::new(&name, Role::Window { desktop: Some(desktop()) });
                 let connection = molf_client::over(stream, encoding, hello);
                 start_client(connection, &sender, &slot);
             })
@@ -777,7 +777,8 @@ impl Backend for Remote {
             .spawn(move || match this.attempt() {
                 Ok(stream) => {
                     let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
-                    let connection = molf_client::connect_remote(stream, this.encoding, &name);
+                    let connection =
+                        molf_client::over(stream, this.encoding, ClientHello::new(&name, Role::WindowAfar));
                     start_client(connection, &sender, &this.client);
                 }
                 Err(Outcome::Refused(refusal)) => {

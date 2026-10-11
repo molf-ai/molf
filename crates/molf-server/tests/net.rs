@@ -624,7 +624,7 @@ fn a_phone_may_not_stop_the_daemon_take_the_seat_or_paint_the_palette() {
     ] {
         let error = live.error(call.clone());
         assert!(
-            matches!(error.reason(), Some(RefusedReason::Remote | RefusedReason::PairingClosed)),
+            matches!(error.reason(), Some(RefusedReason::LocalOnly | RefusedReason::PairingClosed)),
             "{call:?}: {error:?}"
         );
     }

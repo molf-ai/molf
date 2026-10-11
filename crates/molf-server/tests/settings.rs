@@ -92,7 +92,11 @@ fn the_agents_and_the_network_are_told() {
 #[test]
 fn the_name_is_in_the_hello_and_told_when_it_changes() {
     let daemon = start();
-    let hello = |daemon: &Daemon| molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, "test").unwrap().1;
+    let hello = |daemon: &Daemon| {
+        molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, molf_proto::ClientHello::window("test"))
+            .unwrap()
+            .1
+    };
     let first = hello(&daemon).machine;
     assert_eq!(first.name, first.host, "no name: the host's");
 

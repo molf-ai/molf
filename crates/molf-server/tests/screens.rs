@@ -13,7 +13,9 @@ type Raw = Framed<UnixStream>;
 /// A connection read message by message, so the order of replies and
 /// screens is what the test sees — `Client` hands them out on two channels.
 fn raw(daemon: &Daemon) -> Raw {
-    let (mut framed, _) = molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, "raw").unwrap();
+    let (mut framed, _) =
+        molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, molf_proto::ClientHello::window("raw"))
+            .unwrap();
     framed.get_mut().set_read_timeout(Some(Duration::from_millis(50))).unwrap();
     framed
 }

@@ -59,31 +59,50 @@ pub enum ClientMessage {
 pub struct ClientHello {
     /// Free-form, for logs: `molf-gui/0.1.0`, `molf-cli/0.1.0`.
     pub client: String,
+    pub role: Role,
+}
+
+impl ClientHello {
+    pub fn new(client: &str, role: Role) -> Self {
+        Self { client: client.to_string(), role }
+    }
+
+    /// This machine's window that draws nothing: tests, the live layer,
+    /// the command line's `pair`.
+    pub fn window(client: &str) -> Self {
+        Self::new(client, Role::Window { desktop: None })
+    }
+}
+
+/// What a client is to the daemon, said once in its hello (D234). A role,
+/// not a trust boundary: every client of the unix socket is trusted alike,
+/// and the transport has the last word — whatever comes over TCP is a
+/// paired phone or a guest that may only pair, whatever its hello says
+/// (MB5, D206).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// A window of this machine: it may take the seat (A4) and looks
+    /// without touching while another window holds it (DM8). `desktop` is
+    /// where it draws (D208): the values of [`DESKTOP_VARS`] it has, the
+    /// ones it lacks left out; the daemon keeps the last a window sent and
+    /// starts new sessions with them, as tmux's `update-environment` does.
+    /// `None` from a client of this kind that draws nothing: the command
+    /// line's `pair`, tests.
+    Window { desktop: Option<Vec<(String, String)>> },
+    /// A window on another machine, its connection carried by
+    /// `molf-server proxy` over ssh (D206). It does not ask for the seat
+    /// and is not an observer for want of it: it types and sizes like a
+    /// phone (MB3).
+    WindowAfar,
     /// Looks without keeping the daemon alive: the tray and the command
     /// line. A daemon with no pty and only watchers leaves as if nobody were
     /// there (DM3, TR3) — otherwise the icon that says "the daemon runs"
     /// would be the reason it runs.
-    #[serde(default)]
-    pub watcher: bool,
-    /// A window on another machine, its connection carried by
-    /// `molf-server proxy` over ssh (D206). It does not ask for the seat
-    /// (A4 is about the windows of this machine), and it is not an observer
-    /// for want of it: it types and sizes like a phone (MB3). A role, not a
-    /// trust boundary — every client of the unix socket is trusted alike.
-    pub remote: bool,
-    /// This machine's window says where its desktop is (D208): the values
-    /// of [`DESKTOP_VARS`] it has, the ones it lacks left out. The daemon
-    /// keeps the last a window of this machine sent and starts new sessions
-    /// with them, as tmux's `update-environment` does. `None` from every
-    /// other client: the tray, the command line, a window from afar.
-    pub desktop: Option<Vec<(String, String)>>,
-}
-
-impl ClientHello {
-    /// A client that is neither a watcher nor a window: tests, the phone.
-    pub fn named(client: &str) -> Self {
-        Self { client: client.to_string(), watcher: false, remote: false, desktop: None }
-    }
+    Watcher,
+    /// The phone (MB5). Over the unix socket — nothing sends it there but a
+    /// test — it is served as a window afar: never the seat's.
+    Phone,
 }
 
 /// Where a window's desktop is (D208): what only the window knows for sure

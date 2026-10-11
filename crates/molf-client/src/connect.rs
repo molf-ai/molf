@@ -10,59 +10,21 @@ use std::{
     time::Duration,
 };
 
-use molf_proto::{ClientHello, ClientMessage, Encoding, Framed, ProtocolError, ServerHello, ServerMessage, Transport};
+use molf_proto::{
+    ClientHello, ClientMessage, Encoding, Framed, ProtocolError, Role, ServerHello, ServerMessage, Transport,
+};
 use molf_tls::ClientStream;
 
-/// Connects without starting anything. What tests use, and a window that
-/// must not bring back a daemon the person stopped (PR16).
+/// Connects to the socket without starting anything, saying `hello`: the
+/// tray as a watcher, tests and the live layer as this machine's window
+/// (`Role::Window` without a desktop). A daemon of this build is found and
+/// started by [`crate::daemon::ensure`], whose stream goes to [`over`].
 pub fn connect(
     socket: &Path,
     encoding: Encoding,
-    client: &str,
+    hello_: ClientHello,
 ) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
-    connect_with(socket, encoding, client, false)
-}
-
-/// Connects as a watcher: never starts a daemon and never keeps one alive
-/// (TR3). For the tray and for `molf --status` / `--stop`.
-pub fn connect_watcher(
-    socket: &Path,
-    encoding: Encoding,
-    client: &str,
-) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
-    connect_with(socket, encoding, client, true)
-}
-
-fn connect_with(
-    socket: &Path,
-    encoding: Encoding,
-    client: &str,
-    watcher: bool,
-) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
-    let stream = UnixStream::connect(socket)?;
-    hello(handshake(stream, encoding)?, ClientHello { watcher, ..ClientHello::named(client) })
-}
-
-/// As [`connect`], saying `hello`.
-pub fn connect_as(
-    socket: &Path,
-    encoding: Encoding,
-    hello_: &ClientHello,
-) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
-    let stream = UnixStream::connect(socket)?;
-    hello(handshake(stream, encoding)?, hello_.clone())
-}
-
-/// A window's connection to a daemon on another machine (D201, D206): the
-/// stream is whatever carries the bytes there — the end of a socket pair
-/// whose other end is `ssh host molf-server proxy`. The hello says so, and
-/// the daemon serves it like a phone rather than as this machine's window.
-pub fn connect_remote<S: Transport>(
-    stream: S,
-    encoding: Encoding,
-    client: &str,
-) -> Result<(Framed<S>, ServerHello), ProtocolError> {
-    hello(handshake(stream, encoding)?, ClientHello { remote: true, ..ClientHello::named(client) })
+    over(UnixStream::connect(socket)?, encoding, hello_)
 }
 
 /// The phone's way in (MB5): TCP to one of the daemon's addresses, TLS with
@@ -90,7 +52,7 @@ pub fn connect_tls(
     let mut stream = ClientStream::new(connection, socket);
     stream.complete_handshake().map_err(|e| ProtocolError::Handshake(format!("tls: {e}")))?;
     let framed = handshake(stream, encoding)?;
-    let (mut framed, hello) = hello(framed, ClientHello::named(client))?;
+    let (mut framed, hello) = hello(framed, ClientHello::new(client, Role::Phone))?;
     framed.set_read_timeout(None)?;
     framed.get_mut().socket().set_write_timeout(None)?;
     Ok((framed, hello))
@@ -104,8 +66,10 @@ fn hello<S: Transport>(mut framed: Framed<S>, hello: ClientHello) -> Result<(Fra
     }
 }
 
-/// The handshake and `hello` over a stream already connected — the one
-/// [`crate::daemon::ensure`] hands back.
+/// The handshake and `hello` over a stream already connected: the one
+/// [`crate::daemon::ensure`] hands back, or a window's through `ssh` to
+/// `molf-server proxy` on another machine (D201, D206), which says
+/// `Role::WindowAfar`.
 pub fn over<S: Transport>(
     stream: S,
     encoding: Encoding,

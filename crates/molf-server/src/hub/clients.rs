@@ -60,7 +60,7 @@ impl Hub {
     pub fn register_gui(&self, client: u64) -> Result<(), CallError> {
         let mut registry = self.registry.lock().unwrap();
         if registry.is_window_afar(client) {
-            return Err(CallError::refused(RefusedReason::Remote));
+            return Err(CallError::refused(RefusedReason::LocalOnly));
         }
         registry.register_gui(client)
     }

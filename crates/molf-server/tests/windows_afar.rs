@@ -56,7 +56,7 @@ fn two_windows_on_one_daemon_both_type_and_the_size_follows_the_last() {
 fn a_window_afar_never_takes_the_seat() {
     let daemon = start();
     let afar = connect_afar(&daemon);
-    assert_eq!(afar.error(Call::RegisterGui).reason(), Some(RefusedReason::Remote));
+    assert_eq!(afar.error(Call::RegisterGui).reason(), Some(RefusedReason::LocalOnly));
     // The seat stays free for this machine's window.
     let here = connect(&daemon);
     here.ok(Call::RegisterGui);

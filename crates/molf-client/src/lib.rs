@@ -37,7 +37,7 @@ use molf_proto::{
     ServerHello, ServerMessage, SessionId, Transport, Update,
 };
 
-pub use connect::{connect, connect_as, connect_remote, connect_tls, connect_watcher, over};
+pub use connect::{connect, connect_tls, over};
 pub use list::{Attention, SessionList};
 pub use order::Order;
 pub use screen::{Changes, Gap, ScreenReplica, Scroller, View, grid, links, overscan, search, selection};

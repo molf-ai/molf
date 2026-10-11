@@ -29,7 +29,9 @@ use molf_client::{
     daemon::{self, NoDaemon},
 };
 use molf_platform::{Dirs, running};
-use molf_proto::{Call, CallResult, ClientHello, DeviceInfo, Encoding, PairingClosedReason, RefusedReason, Update};
+use molf_proto::{
+    Call, CallResult, ClientHello, DeviceInfo, Encoding, PairingClosedReason, RefusedReason, Role, Update,
+};
 
 use crate::{BUILD, t};
 
@@ -301,7 +303,7 @@ fn reach(dirs: &Dirs, start: bool, watcher: bool, sink: Sink) -> Result<Arc<Clie
     let never = AtomicBool::new(false);
     let stream = daemon::ensure(dirs, BUILD, start, false, &never).map_err(Reach::Daemon)?;
     let name = format!("molf-cli/{}", env!("CARGO_PKG_VERSION"));
-    let hello = ClientHello { watcher, ..ClientHello::named(&name) };
+    let hello = if watcher { ClientHello::new(&name, Role::Watcher) } else { ClientHello::window(&name) };
     let (framed, hello) = molf_client::over(stream, Encoding::MessagePack, hello).map_err(|error| {
         tracing::debug!("the daemon's handshake: {error}");
         Reach::Silent

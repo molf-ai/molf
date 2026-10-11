@@ -77,7 +77,8 @@ fn local(dirs: &Dirs, extra: &[&str]) -> (UnixStream, Child) {
 /// Past the status line the stream is the daemon's, and the daemon serves
 /// it as a window from another machine.
 fn talk(stream: UnixStream) {
-    let (framed, hello) = molf_client::connect_remote(stream, Encoding::MessagePack, "test-proxy").unwrap();
+    let hello = molf_proto::ClientHello::new("test-proxy", molf_proto::Role::WindowAfar);
+    let (framed, hello) = molf_client::over(stream, Encoding::MessagePack, hello).unwrap();
     let client = molf_client::Client::start(framed, hello, Box::new(|_| {})).unwrap();
     assert!(matches!(client.call_blocking(Call::ListSessions, WAIT), CallResult::Sessions { .. }));
     // A window afar never takes this machine's seat.

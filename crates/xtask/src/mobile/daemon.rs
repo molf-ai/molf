@@ -190,7 +190,11 @@ impl Daemon {
         let never = AtomicBool::new(false);
         let deadline = Instant::now() + Duration::from_secs(20);
         let connected = loop {
-            match molf_client::connect(&self.dirs.socket(), Encoding::MessagePack, "mobile-live") {
+            match molf_client::connect(
+                &self.dirs.socket(),
+                Encoding::MessagePack,
+                molf_proto::ClientHello::window("mobile-live"),
+            ) {
                 Ok(connected) => break connected,
                 Err(error) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(100));

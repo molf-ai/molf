@@ -335,8 +335,12 @@ impl App {
             return client.clone();
         }
         let client = wait_until("a connection for typing", SOON, || {
-            let (framed, hello) =
-                molf_client::connect(&self.dirs.socket(), Encoding::MessagePack, "molf-live-typist").ok()?;
+            let (framed, hello) = molf_client::connect(
+                &self.dirs.socket(),
+                Encoding::MessagePack,
+                molf_proto::ClientHello::window("molf-live-typist"),
+            )
+            .ok()?;
             Client::start(framed, hello, Box::new(|_: Event| {})).ok()
         });
         *self.typist.borrow_mut() = Some(client.clone());

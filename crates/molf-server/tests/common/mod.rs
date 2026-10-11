@@ -56,7 +56,8 @@ pub fn connect(daemon: &Daemon) -> Peer {
 }
 
 pub fn connect_as(daemon: &Daemon, encoding: Encoding) -> Peer {
-    let connected = molf_client::connect(&daemon.dirs.socket(), encoding, "test").expect("connect");
+    let connected = molf_client::connect(&daemon.dirs.socket(), encoding, molf_proto::ClientHello::window("test"))
+        .expect("connect");
     peer(connected)
 }
 
@@ -64,12 +65,16 @@ pub fn connect_as(daemon: &Daemon, encoding: Encoding) -> Peer {
 /// (D206): the proxy only pipes bytes, so the unix socket itself stands in.
 pub fn connect_afar(daemon: &Daemon) -> Peer {
     let stream = std::os::unix::net::UnixStream::connect(daemon.dirs.socket()).expect("socket");
-    peer(molf_client::connect_remote(stream, Encoding::MessagePack, "test-afar").expect("connect"))
+    peer(
+        molf_client::over(stream, Encoding::MessagePack, ClientHello::new("test-afar", Role::WindowAfar))
+            .expect("connect"),
+    )
 }
 
 /// The tray's kind of client (TR3).
 pub fn connect_watcher(daemon: &Daemon) -> Peer {
-    peer(molf_client::connect_watcher(&daemon.dirs.socket(), Encoding::MessagePack, "test-watcher").expect("connect"))
+    let hello = ClientHello::new("test-watcher", Role::Watcher);
+    peer(molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, hello).expect("connect"))
 }
 
 pub fn peer<S: Transport>((framed, hello): (Framed<S>, ServerHello)) -> Peer {

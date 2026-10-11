@@ -56,7 +56,7 @@ fn session_env(home: &Home) -> String {
     let socket = PathBuf::from(&home.flags[5]).join("daemon.sock");
     let deadline = Instant::now() + Duration::from_secs(30);
     let (framed, hello) = loop {
-        match molf_client::connect(&socket, Encoding::MessagePack, "test") {
+        match molf_client::connect(&socket, Encoding::MessagePack, molf_proto::ClientHello::window("test")) {
             Ok(connected) => break connected,
             Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             Err(error) => panic!("no daemon: {error}"),

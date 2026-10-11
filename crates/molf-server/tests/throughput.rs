@@ -22,7 +22,9 @@ fn a_flood_reaches_the_client() {
     let script = format!("read go; seq 1 {lines}; echo FLOOD-DONE; sleep 60");
     let session = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", &script]);
 
-    let (mut framed, _) = molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, "flood").unwrap();
+    let (mut framed, _) =
+        molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, molf_proto::ClientHello::window("flood"))
+            .unwrap();
     framed.get_mut().set_read_timeout(Some(Duration::from_millis(50))).unwrap();
     let mut replica = ScreenReplica::default();
     let attach =

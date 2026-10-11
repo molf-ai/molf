@@ -70,6 +70,7 @@
           gcc vulkan-headers
           at-spi2-core dbus xvfb         # live tests: bus, registry, display
           xdotool xmodmap imagemagick xclip      # synthetic input, screenshots, the clipboard
+          openssh                        # live `remote`: an sshd of the test's own (plan/remote.md)
         ];
 
         # The phone (plan/mobile.md, MB-0): one SDK composition with the NDK

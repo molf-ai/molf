@@ -34,6 +34,8 @@ pub mod observer;
 #[cfg(target_os = "linux")]
 pub mod procs;
 #[cfg(target_os = "linux")]
+pub mod ssh;
+#[cfg(target_os = "linux")]
 pub mod x;
 
 use std::{

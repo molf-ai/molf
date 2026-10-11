@@ -570,6 +570,11 @@ impl Drop for App {
 /// the entities) — and a test of that binary tests something no person runs. `CARGO_BIN_EXE_*` only exists
 /// for binaries of the same package, so the build is asked for by name, the
 /// way `xtask` asks: afterwards the path holds the plain build again.
+/// `molf-server` of the build under test, beside the window.
+pub fn server_binary() -> PathBuf {
+    app_binary().with_file_name("molf-server")
+}
+
 fn app_binary() -> PathBuf {
     static BUILT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     if let Some(named) = std::env::var_os("MOLF_APP_BIN").map(PathBuf::from) {

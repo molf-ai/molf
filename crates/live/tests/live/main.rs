@@ -8,6 +8,8 @@ mod clipboard;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "linux")]
+mod remote;
+#[cfg(target_os = "linux")]
 mod restore;
 #[cfg(target_os = "linux")]
 mod smoke;

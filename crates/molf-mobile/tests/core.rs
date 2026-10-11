@@ -484,8 +484,11 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     assert!(until(|| noted.notices.lock().unwrap().contains(&"no_such_session".to_string())));
 }
 
+/// DM13: a new daemon has none of the old sessions. The phone connects to
+/// it by itself, and the session it showed is gone from its list and its
+/// screen (a showing that survives a reconnect: the network change below).
 #[test]
-fn a_showing_survives_a_reconnect_with_a_full_screen() {
+fn a_new_daemon_takes_the_shown_session_away() {
     let port = free_port();
     let daemon = start(port);
     let (desk, _) = desk(&daemon);
@@ -505,17 +508,8 @@ fn a_showing_survives_a_reconnect_with_a_full_screen() {
     std::thread::sleep(Duration::from_millis(500));
     let daemon = start_in(temp, port);
     assert!(until(|| core.hosts()[0].state == HostState::Connected));
-    // The session came back as a clean shell; the showing is attached
-    // again by itself and shows its new screen.
-    assert!(
-        until(|| {
-            core.screen(host.clone(), session.id.0).is_some_and(|s| s.cols == 40)
-                && !screen_text(&core, &host, session.id.0).is_empty()
-        }),
-        "{}",
-        screen_text(&core, &host, session.id.0)
-    );
-    assert!(daemon.hub.has_session(session.id));
+    assert!(until(|| core.sessions(host.clone()).iter().all(|s| s.id != session.id.0)));
+    assert!(!daemon.hub.has_session(session.id));
 }
 
 #[test]

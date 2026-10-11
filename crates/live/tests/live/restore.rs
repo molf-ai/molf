@@ -1,13 +1,13 @@
-//! What survives what (DM13, ST, W12). A crashed window leaves the daemon
-//! and its processes untouched, and a new window puts back exactly the
-//! layout that was written. A crashed daemon loses the processes but not the
-//! sessions: same tabs, names, folders and order, new processes that say
-//! their history is gone. Quit-and-stop-all ends the daemon for good.
+//! What survives what (DM13, W12). A crashed window leaves the daemon and
+//! its processes untouched, and a new window puts back exactly the layout
+//! that was written. A crashed daemon takes its sessions with it: the window
+//! comes back where it was, with one fresh shell. Quit-and-stop-all ends the
+//! daemon for good.
 
 use std::time::Duration;
 
 use live::{SOON, app::App, holds, nonce, procs, wait_until};
-use molf_proto::{Call, CallResult, SessionId, SessionInfo};
+use molf_proto::{SessionId, SessionInfo};
 
 #[test]
 fn restore() {
@@ -26,16 +26,7 @@ fn restore() {
         procs::started_in(app.root(), &["sleep", "600"]).first().copied()
     });
 
-    // A name of the person's and a pin, over the protocol: the list's own
-    // gestures, and the order that is the window's (D210), are layer 2's
-    // business.
-    let first = app.sessions().unwrap()[0].id;
-    let name = format!("named-{}", nonce());
-    rename(&app, first, &name);
-    pin(&app, marked);
-    let before = wait_until("the rename and the move", SOON, || {
-        app.sessions().filter(|s| s[0].id == marked && s.iter().any(|s| s.name == name))
-    });
+    let before = app.sessions().unwrap();
     let layout = app.wait_layout("the layout written with its bounds", |l| l.windows()[0].bounds.is_some());
     let geometry = app.x.geometry(app.main_window()).unwrap();
 
@@ -53,33 +44,19 @@ fn restore() {
     app.wait_terminal_line(&mark);
 
     // The daemon crashes with the window. A new window starts a new daemon,
-    // which brings the sessions back as clean shells in the same folders,
-    // under the same names and in the same order, and says what was lost.
+    // which has none of the old sessions: the window comes back where it
+    // was, with one fresh shell.
     let daemon = app.daemons();
     assert_eq!(daemon.len(), 1);
     let run = app.observer().run();
     procs::kill(daemon[0]);
     app.kill_window();
     wait_until("the old daemon gone", SOON, || (!procs::alive(daemon[0])).then_some(()));
-    let written = app.layout_written();
     app.relaunch();
-    let after = wait_until("the sessions back from the state file", SOON, || {
-        app.sessions().filter(|s| s.len() == before.len() && s.iter().all(|s| s.lifecycle.is_running()))
-    });
+    let after = wait_until("one fresh shell", SOON, || app.sessions().filter(|s| s.len() == 1));
+    assert!(before.iter().all(|s| s.id != after[0].id), "none of the old sessions");
     assert_ne!(app.daemons(), daemon, "a new daemon");
-    // Incarnations count within one run of the daemon and start over with
-    // the next; the run is what tells the old processes from the new (PR16).
     assert_ne!(app.observer().run(), run, "a new run");
-    let described = |sessions: &[SessionInfo]| {
-        sessions.iter().map(|s| (s.id, s.name.clone(), s.user_name.clone(), s.cwd.clone())).collect::<Vec<_>>()
-    };
-    assert_eq!(described(&after), described(&before), "same sessions, names, folders, order");
-    for session in &after {
-        assert!(session.history_lost, "{} says its history is gone", session.name);
-    }
-    assert_eq!(app.layout_since(written), layout);
-    // And the window says so, where a person — or a screen reader — reads it.
-    app.wait_for(&live::named(live::role::LABEL, "Earlier output was lost when the daemon restarted."), SOON);
     let restored = app.x.geometry(app.main_window()).unwrap();
     assert_eq!(restored, geometry, "the window where it was");
 
@@ -98,14 +75,4 @@ fn restore() {
 
 fn identities(sessions: &[SessionInfo]) -> Vec<(SessionId, u32, String)> {
     sessions.iter().map(|s| (s.id, s.incarnation, s.name.clone())).collect()
-}
-
-fn rename(app: &App, session: SessionId, name: &str) {
-    let result = app.observer().call(Call::Rename { session, name: Some(name.into()) });
-    assert!(matches!(result, Some(CallResult::Ok)), "rename: {result:?}");
-}
-
-fn pin(app: &App, session: SessionId) {
-    let result = app.observer().call(Call::SetPinned { session, pinned: true });
-    assert!(matches!(result, Some(CallResult::Ok)), "pin: {result:?}");
 }

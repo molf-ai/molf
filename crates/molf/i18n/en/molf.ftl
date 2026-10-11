@@ -31,9 +31,6 @@ daemon-connecting = Connecting to the daemon…
 daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
 daemon-failed = The daemon could not be started. See { $log }
 daemon-seat-taken = Another molf window is connected to the daemon now. This one no longer follows it; close it and use the other.
-daemon-state-set-aside = The daemon could not read its saved sessions and started without them. The file was set aside, not deleted. { $detail }
-daemon-state-unreadable = The daemon could not read its saved sessions and left the file where it is; nothing is saved until the daemon starts again. { $detail }
-daemon-state-not-written = The daemon could not save its sessions; the file still holds what was saved before. { $detail }
 daemon-remote-listen = This entry of remote.listen in daemon.json is not listened on. { $detail }
 daemon-remote-identity = The daemon cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
 device-paired = { $name } paired.
@@ -64,13 +61,9 @@ search-close = Close search
 search-no-match = No matches
 search-placeholder = Find in terminal
 
-session-choose-folder = Choose folder…
 session-failed = The process could not be started.
-session-folder-unavailable = Folder unavailable: { $path }
-session-history-lost = Earlier output was lost when the daemon restarted.
 session-not-connected = Not connected
 session-offline-there = Offline. The session is still running on { $host }.
-session-retry = Retry
 
 state-unusable = The saved layout could not be read ({ $reason }); it was kept as { $path }.
 state-not-saved = The layout could not be saved ({ $reason }). It is tried again with the next change.
@@ -299,9 +292,6 @@ computer-sessions-count = { $count ->
 }
 new-terminal-on = New terminal on
 new-terminal-choose = Choose a computer
-computer-folder-placeholder = A folder on { $host }
-computer-folder-none = Type the folder's path; the daemon there checks it.
-computer-folder-typed = Start in { $path }
 ask-passphrase = Passphrase for { $key }
 ask-password = Password for { $account }
 ask-new-host = First time connecting to { $host }

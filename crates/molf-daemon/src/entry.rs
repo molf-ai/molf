@@ -14,7 +14,7 @@ use molf_platform::wake::Waker;
 use molf_proto::{Lifecycle, Screen, SessionId, SessionInfo, WirePath};
 use molf_session::Session;
 
-use crate::{agent::AgentTrack, cwd::CwdTrack, state::SessionState};
+use crate::{agent::AgentTrack, cwd::CwdTrack};
 
 #[derive(Debug, Default)]
 pub struct Meta {
@@ -26,8 +26,6 @@ pub struct Meta {
     pub cols: u16,
     pub rows: u16,
     pub agent: AgentTrack,
-    /// Brought back from the state file: see `SessionInfo::history_lost`.
-    pub history_lost: bool,
     /// See `SessionInfo::pinned`. Written only with the registry held: it
     /// decides the session's side of the list.
     pub pinned: bool,
@@ -263,20 +261,6 @@ impl Entry {
             rows: meta.rows,
             lifecycle: meta.lifecycle.clone(),
             agent: meta.agent.info().cloned(),
-            history_lost: meta.history_lost,
-            pinned: meta.pinned,
-        }
-    }
-
-    /// What of this session is written down (DM12): who it is, where, what
-    /// it is called, and whether it is pinned. Its place in the list is the order of the file.
-    pub fn saved(&self) -> SessionState {
-        let meta = self.meta.lock().unwrap();
-        SessionState {
-            id: self.id.0,
-            cwd: WirePath::new(meta.cwd.cwd()),
-            user_name: meta.user_name.clone(),
-            agent_name: meta.agent_name.clone(),
             pinned: meta.pinned,
         }
     }

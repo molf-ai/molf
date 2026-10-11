@@ -126,7 +126,6 @@ impl StandIn {
                     rows: 24,
                     lifecycle: molf_proto::Lifecycle::Running,
                     agent: None,
-                    history_lost: false,
                     pinned: false,
                 };
                 if self.exit_at_once.get() {
@@ -254,11 +253,21 @@ fn launch(cx: &mut TestAppContext, daemon: Daemon) {
 
 /// [`launch`] with a `settings.json` in place before the start.
 fn launch_with_settings(cx: &mut TestAppContext, daemon: Daemon, settings: Option<&str>) {
+    launch_with_files(cx, daemon, settings, None);
+}
+
+/// [`launch`] with a `settings.json` and a `windows.json` in place before
+/// the start.
+fn launch_with_files(cx: &mut TestAppContext, daemon: Daemon, settings: Option<&str>, windows: Option<&str>) {
     let temp = tempfile::tempdir().unwrap();
     let dirs = molf_platform::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
     if let Some(settings) = settings {
         std::fs::create_dir_all(&dirs.config).unwrap();
         std::fs::write(dirs.settings_file(), settings).unwrap();
+    }
+    if let Some(windows) = windows {
+        std::fs::create_dir_all(&dirs.state).unwrap();
+        std::fs::write(dirs.windows_state_file(), windows).unwrap();
     }
     cx.update(|cx| {
         cx.set_global(TestDirs { _dir: temp });
@@ -1241,9 +1250,12 @@ fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
                 .update(cx, |shell, cx| shell.on_update(super::table::HERE, Update::Problems { problems }, cx))
         });
     };
-    let path = molf_proto::WirePath::new("/state/daemon/state.json");
-    let not_written = molf_proto::DaemonProblem::StateNotWritten { path: path.clone(), detail: "disk full".into() };
-    let set_aside = molf_proto::DaemonProblem::StateSetAside { kept_as: path, detail: "EOF".into() };
+    let not_written =
+        molf_proto::DaemonProblem::RemoteListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
+    let set_aside = molf_proto::DaemonProblem::RemoteIdentity {
+        path: molf_proto::WirePath::new("/state/remote/key.pem"),
+        detail: "EOF".into(),
+    };
     say(cx, vec![not_written.clone(), set_aside]);
     assert_eq!(problems(cx).len(), 2);
     say(cx, vec![not_written.clone()]);
@@ -2058,4 +2070,44 @@ fn runs_on_is_on_the_apps_microphone_page(cx: &mut TestAppContext) {
     // Named there, and devbox hears: the dictation goes to it.
     let host = cx.update(|cx| shell::shell(cx).read(cx).voice_host(Some(0)));
     assert_eq!(host, Some(1));
+}
+
+/// DM13: a new daemon has none of the sessions the saved layout shows. The
+/// window comes back where it was, with a fresh shell instead of nothing.
+#[gpui_kit::test]
+fn a_saved_layout_whose_sessions_are_all_gone_gets_a_fresh_shell(cx: &mut TestAppContext) {
+    let mut layout = molf_layout::Workspace::new();
+    let window = layout.windows()[0].id;
+    layout.open(SessionId::new(0, 41), Place::Window(window)).unwrap();
+    let bounds = molf_layout::Bounds { x: 10.0, y: 20.0, width: 900.0, height: 600.0 };
+    layout.set_bounds(window, bounds).unwrap();
+    let windows = serde_json::json!({ "version": 1, "layout": layout }).to_string();
+    let daemon = Daemon::default();
+    launch_with_files(cx, daemon.clone(), None, Some(&windows));
+
+    let layout = model(cx);
+    assert_eq!(layout.windows().len(), 1);
+    assert_eq!(layout.windows()[0].bounds, Some(bounds), "where it was");
+    assert_eq!(layout.sessions().len(), 1, "one terminal");
+    assert_ne!(layout.sessions()[0], SessionId::new(0, 41), "a new session, not the one written down");
+    assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::Spawn(_))));
+}
+
+/// DM13: a window that outlives its daemon finds none of its sessions at the
+/// new one, and gets a fresh shell rather than stand empty.
+#[gpui_kit::test]
+fn a_new_daemon_with_none_of_the_sessions_gives_the_window_a_shell(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    start_with(cx, 2, daemon.clone());
+    let old = model(cx).sessions();
+    assert_eq!(old.len(), 2);
+    daemon.0.sessions.borrow_mut().clear();
+    let events = daemon.0.events.borrow().clone().expect("connected");
+    let _ = events.unbounded_send(LinkEvent::Closed { intended: false });
+    let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(daemon.facts())));
+    cx.run_until_parked();
+
+    let now = model(cx).sessions();
+    assert_eq!(now.len(), 1, "one terminal");
+    assert!(!old.contains(&now[0]), "a new session");
 }

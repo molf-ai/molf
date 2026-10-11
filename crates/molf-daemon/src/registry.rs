@@ -10,13 +10,13 @@
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::Sender,
     },
 };
 
-use molf_platform::{persist::Writer, wake::Waker};
+use molf_platform::wake::Waker;
 use molf_proto::{
     CallError, CallResult, DaemonProblem, DaemonSettingsState, Reply, ServerMessage, SessionId, SessionInfo, Update,
 };
@@ -26,7 +26,6 @@ use crate::{
     entry::Entry,
     remote::Peer,
     seat::{Open, Pending, Seat},
-    state::{DaemonState, SessionState},
 };
 
 #[derive(Default)]
@@ -138,18 +137,14 @@ pub struct Registry {
     /// natural exits (DM4). Set as well when the daemon decides to leave for
     /// being idle: from then on nobody new is served.
     pub shutting_down: bool,
-    /// Why the state file could not be read, for this whole run.
-    load_problem: Option<DaemonProblem>,
-    /// Why the last write of the state file failed, until one succeeds.
-    write_problem: Option<DaemonProblem>,
     /// What the network side reports: an entry of `remote.listen` not
     /// listened on, an unreadable key (MB5).
     remote_problems: Vec<DaemonProblem>,
 }
 
 impl Registry {
-    pub fn new(load_problem: Option<DaemonProblem>) -> Self {
-        Self { next_client: 1, load_problem, ..Default::default() }
+    pub fn new() -> Self {
+        Self { next_client: 1, ..Default::default() }
     }
 
     // ------------------------------------------------------------ clients
@@ -397,7 +392,7 @@ impl Registry {
     // ------------------------------------------------------------ problems
 
     pub fn problems(&self) -> Vec<DaemonProblem> {
-        self.load_problem.iter().chain(&self.write_problem).chain(&self.remote_problems).cloned().collect()
+        self.remote_problems.clone()
     }
 
     /// Returns whether it changed.
@@ -407,61 +402,6 @@ impl Registry {
         }
         self.remote_problems = problems;
         true
-    }
-
-    /// Returns whether it changed.
-    pub fn set_write_problem(&mut self, problem: Option<DaemonProblem>) -> bool {
-        if self.write_problem == problem {
-            return false;
-        }
-        self.write_problem = problem;
-        true
-    }
-
-    fn document(&self) -> DaemonState {
-        DaemonState {
-            version: <DaemonState as molf_platform::persist::Versioned>::VERSION,
-            sessions: self.listed().map(|entry| entry.saved()).collect::<Vec<SessionState>>(),
-        }
-    }
-}
-
-/// `state.json` (DM12): written when what it holds changes, and only then.
-pub struct Persist {
-    /// `None` when the state file could be neither read nor set aside: it is
-    /// left alone rather than replaced (ST8).
-    writer: Option<Writer>,
-    /// What was last handed to the writer. Most changes of a session — an
-    /// agent's state, a title — touch nothing written down, and are not a
-    /// reason to serialise the whole list.
-    last: Mutex<Option<DaemonState>>,
-}
-
-impl Persist {
-    pub fn new(writer: Option<Writer>) -> Self {
-        Self { writer, last: Mutex::new(None) }
-    }
-
-    /// Takes the registry's guard: the document is read under it, and the
-    /// guard is let go before the document is compared and serialised. The
-    /// turn is kept by `last`, taken before the registry is released, so two
-    /// saves reach the writer in the order their documents were read.
-    pub fn save(&self, registry: MutexGuard<'_, Registry>) {
-        let Some(writer) = &self.writer else { return };
-        let document = registry.document();
-        let mut last = self.last.lock().unwrap();
-        drop(registry);
-        if last.as_ref() != Some(&document) {
-            writer.save(&document);
-            *last = Some(document);
-        }
-    }
-
-    /// Writes whatever is pending, now. For leaving.
-    pub fn flush(&self) {
-        if let Some(writer) = &self.writer {
-            writer.flush();
-        }
     }
 }
 

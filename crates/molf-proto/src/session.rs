@@ -22,9 +22,6 @@ impl std::fmt::Display for SessionId {
 pub enum Lifecycle {
     #[default]
     Running,
-    /// The folder is gone; nothing is started anywhere else (DM13). Waits
-    /// for Retry or another folder (`RestartSession`).
-    MissingCwd,
     /// The process could not be started at all.
     Failed { reason: String },
 }
@@ -75,12 +72,6 @@ pub struct SessionInfo {
     pub lifecycle: Lifecycle,
     #[serde(default)]
     pub agent: Option<AgentInfo>,
-    /// The daemon brought this session back from its state file: what was
-    /// on the screen before went with the daemon that held it, and the clean
-    /// shell says so rather than pass for the same terminal (DM13). It holds
-    /// for the whole run of this daemon — nothing the new shell prints brings
-    /// the old output back — so nothing clears it.
-    pub history_lost: bool,
     /// Pinned by the person (D115): at the top of the list, and closing its
     /// tab hides it instead of ending it.
     #[serde(default)]

@@ -113,10 +113,6 @@ impl Dirs {
         self.config.join("schemas")
     }
 
-    pub fn daemon_state_file(&self) -> PathBuf {
-        self.state.join("daemon").join("state.json")
-    }
-
     pub fn windows_state_file(&self) -> PathBuf {
         self.state.join("windows.json")
     }
@@ -363,7 +359,6 @@ mod tests {
         assert_eq!(dirs.keymap_file(), PathBuf::from("/c/keymap.json"));
         assert_eq!(dirs.daemon_file(), PathBuf::from("/c/daemon.json"));
         assert_eq!(dirs.schemas_dir(), PathBuf::from("/c/schemas"));
-        assert_eq!(dirs.daemon_state_file(), PathBuf::from("/s/daemon/state.json"));
         assert_eq!(dirs.windows_state_file(), PathBuf::from("/s/windows.json"));
         assert_eq!(dirs.socket(), PathBuf::from("/r/daemon.sock"));
         assert_eq!(dirs.lock(), PathBuf::from("/r/daemon.lock"));

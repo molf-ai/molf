@@ -86,10 +86,6 @@ struct Matches {
 pub enum TerminalEvent {
     /// The person typed into this terminal, which is looking at it (S10).
     Typed,
-    /// Start the shell again in the folder that was missing (DM13).
-    Retry,
-    /// Start the shell in another folder (DM13).
-    ChooseFolder,
     /// Try the session's computer again now, not at the next retry (D211).
     Reconnect,
     /// Something the daemon refused, as words for the status bar.
@@ -1217,21 +1213,14 @@ impl Render for TerminalView {
             (far, shell.link_state_of(self.computer) == &super::super::shell::LinkState::Stopped)
         };
         let overlay = match (&self.info.lifecycle, self.connected) {
-            (_, false) => Some((
-                match &far {
-                    Some(host) if stopped => t!("computer-stopped-title", host = host.as_str()),
-                    Some(host) => t!("session-offline-there", host = host.as_str()),
-                    None => t!("session-not-connected"),
-                },
-                false,
-            )),
-            (Lifecycle::MissingCwd, _) => {
-                Some((t!("session-folder-unavailable", path = self.info.cwd.display()), true))
-            }
-            (Lifecycle::Failed { .. }, _) => Some((t!("session-failed"), false)),
+            (_, false) => Some(match &far {
+                Some(host) if stopped => t!("computer-stopped-title", host = host.as_str()),
+                Some(host) => t!("session-offline-there", host = host.as_str()),
+                None => t!("session-not-connected"),
+            }),
+            (Lifecycle::Failed { .. }, _) => Some(t!("session-failed")),
             _ => None,
         };
-        let history_lost = self.info.history_lost && self.info.lifecycle.is_running();
 
         div()
             .size_full()
@@ -1240,25 +1229,6 @@ impl Render for TerminalView {
             .border_1()
             .border_color(if self.flash { warning } else { gpui_kit::transparent_black() })
             .children(search_bar)
-            .when(history_lost, |el| {
-                // Said, not hidden: what was on this screen went with the
-                // daemon that held it (DM13).
-                // A label of its own: plain text is not in the
-                // accessibility tree, and this is news a person must hear.
-                // A label's accessible name is its value, not its label.
-                let said = SharedString::from(t!("session-history-lost"));
-                el.child(
-                    div()
-                        .id("history-lost")
-                        .role(gpui_kit::Role::Label)
-                        .aria_value(said.clone())
-                        .px(rems_from_px(8.))
-                        .py(rems_from_px(2.))
-                        .text_xs()
-                        .text_color(muted)
-                        .child(said),
-                )
-            })
             .child(
                 control(gpui_kit::Role::Terminal, t!("terminal-screen"))
                     // `dictating` while the microphone is open, in every
@@ -1373,7 +1343,7 @@ impl Render for TerminalView {
                         )
                     }),
             )
-            .when_some(overlay, |el, (text, missing)| {
+            .when_some(overlay, |el, text| {
                 let connected = self.connected;
                 el.child(
                     h_flex()
@@ -1387,28 +1357,12 @@ impl Render for TerminalView {
                         .text_sm()
                         .text_color(muted)
                         .child(SharedString::from(text))
-                        .when(connected && !self.info.lifecycle.is_running(), |el| {
-                            el.child(
-                                Button::new("retry")
-                                    .label(t!("session-retry"))
-                                    .small()
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Retry))),
-                            )
-                        })
                         .when(!connected && far.is_some(), |el| {
                             el.child(div().flex_1()).child(
                                 Button::new("reconnect")
                                     .label(if stopped { t!("computer-start") } else { t!("computer-reconnect") })
                                     .small()
                                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Reconnect))),
-                            )
-                        })
-                        .when(connected && missing, |el| {
-                            el.child(
-                                Button::new("choose-folder")
-                                    .label(t!("session-choose-folder"))
-                                    .small()
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::ChooseFolder))),
                             )
                         }),
                 )

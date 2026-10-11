@@ -96,7 +96,8 @@ impl SessionTable {
     }
 
     fn arrange(&mut self) {
-        let incoming = self.lists.iter().flat_map(|(c, list)| list.all().iter().map(move |s| (key(*c, s.id), s.pinned)));
+        let incoming =
+            self.lists.iter().flat_map(|(c, list)| list.all().iter().map(move |s| (key(*c, s.id), s.pinned)));
         self.arranged = self.order.arrange(incoming);
         self.positions = self.arranged.iter().enumerate().map(|(i, k)| (*k, i)).collect();
     }
@@ -267,7 +268,6 @@ mod tests {
             rows: 24,
             lifecycle: molf_proto::Lifecycle::Running,
             agent: None,
-            history_lost: false,
             pinned: false,
         }
     }

@@ -71,7 +71,7 @@ fn input_for_a_process_that_is_no_longer_there_is_rejected_by_name() {
 }
 
 #[test]
-fn a_program_that_exits_at_once_leaves_no_session_to_restore() {
+fn a_program_that_exits_at_once_leaves_no_session() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::SubscribeSessions);
@@ -81,14 +81,10 @@ fn a_program_that_exits_at_once_leaves_no_session_to_restore() {
     }
     let CallResult::Sessions { sessions, .. } = peer.call(Call::ListSessions) else { panic!() };
     assert!(sessions.is_empty());
-    daemon.hub.flush();
-    let saved: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(daemon.dirs.daemon_state_file()).unwrap()).unwrap();
-    assert!(saved["sessions"].as_array().unwrap().is_empty());
 }
 
 #[test]
-fn natural_exit_removes_the_session_and_rejects_restart() {
+fn natural_exit_removes_the_session() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::SubscribeSessions);
@@ -105,14 +101,6 @@ fn natural_exit_removes_the_session_and_rejects_restart() {
         Some(session.id)
     );
     assert!(!daemon.hub.has_session(session.id));
-    assert_eq!(
-        peer.error(Call::RestartSession { session: session.id, incarnation: 1, cwd: None }).code,
-        ErrorCode::NoSuchSession
-    );
-    daemon.hub.flush();
-    let saved: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(daemon.dirs.daemon_state_file()).unwrap()).unwrap();
-    assert!(saved["sessions"].as_array().unwrap().is_empty());
 }
 
 #[test]
@@ -327,11 +315,11 @@ fn json_and_msgpack_clients_see_the_same_daemon() {
     assert_eq!(packed.client.hello.run, plain.client.hello.run);
 }
 
-/// DM4 and DM13: an explicit stop writes the sessions down as they are, and
-/// the next daemon brings them back like after a crash — clean shells in the
-/// same folders.
+/// DM4 and DM13: the sessions end with the daemon that held them, and the
+/// next one starts with none — a `state.json` an older build left behind
+/// included.
 #[test]
-fn after_shutdown_the_next_daemon_brings_the_sessions_back() {
+fn after_shutdown_the_next_daemon_starts_with_no_sessions() {
     let daemon = start();
     let peer = connect(&daemon);
     let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
@@ -339,13 +327,13 @@ fn after_shutdown_the_next_daemon_brings_the_sessions_back() {
     assert!(peer.wait_for(|u| matches!(u, Update::ShuttingDown).then_some(())).is_some(), "said before leaving");
     assert!(until(|| daemon.hub.has_left()), "the daemon left");
     drop(peer);
+    let old = format!(r#"{{"version":1,"sessions":[{{"id":{},"cwd":"/tmp"}}]}}"#, session.id.0);
+    std::fs::create_dir_all(daemon.dirs.state.join("daemon")).unwrap();
+    std::fs::write(daemon.dirs.state.join("daemon/state.json"), old).unwrap();
     let next = start_in(daemon.into_temp());
     let peer = connect(&next);
     let CallResult::Sessions { sessions } = peer.call(Call::ListSessions) else { panic!() };
-    assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].id, session.id);
-    assert!(sessions[0].lifecycle.is_running());
-    assert!(sessions[0].history_lost);
+    assert!(sessions.is_empty(), "{sessions:?}");
 }
 
 #[test]

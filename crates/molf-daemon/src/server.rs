@@ -250,7 +250,6 @@ fn allowed_remotely(call: &Call) -> bool {
             | Call::ListSessions
             | Call::SubscribeSessions
             | Call::Spawn(_)
-            | Call::RestartSession { .. }
             | Call::Attach { .. }
             | Call::Detach { .. }
             | Call::Resize { .. }
@@ -611,10 +610,6 @@ impl Connection {
                 return None;
             }
             Call::Spawn(spawn) => match hub.spawn(spawn) {
-                Ok(session) => CallResult::Spawned { session },
-                Err(error) => CallResult::Error(error),
-            },
-            Call::RestartSession { session, incarnation, cwd } => match hub.restart(session, incarnation, cwd) {
                 Ok(session) => CallResult::Spawned { session },
                 Err(error) => CallResult::Error(error),
             },

@@ -28,8 +28,7 @@ use molf_platform::{
     persist::{self, Loaded, Versioned, Writer},
 };
 use molf_proto::{
-    Call, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, Order, PairingClosedReason,
-    RefusedReason,
+    Call, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, Order, PairingClosedReason, RefusedReason,
     SessionInfo, SettingEdit, Spawn, Update, WirePath,
 };
 use molf_settings::{
@@ -1570,66 +1569,9 @@ impl Shell {
         match event {
             // Typing into it is looking at it (S10).
             TerminalEvent::Typed => self.mark_seen(session, cx),
-            TerminalEvent::Retry => self.restart(session, None),
             TerminalEvent::Reconnect => self.retry_computer(session.computer, false),
-            // The folder is on the session's machine: the desktop's dialog
-            // shows this one's, so another computer's is a path typed in,
-            // which its daemon checks (plan/remote.md).
-            TerminalEvent::ChooseFolder if session.computer != HERE => {
-                let Some(handle) = self.window_of_session(session).and_then(|w| self.handle(w)) else { return };
-                let host = self.computer_name(session.computer);
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        super::picker::open(
-                            Vec::new(),
-                            Some(Box::new(|path| Some(t!("computer-folder-typed", path = path)))),
-                            t!("computer-folder-placeholder", host = host.as_str()),
-                            t!("computer-folder-none"),
-                            move |path, cx| {
-                                later(cx, move |shell, _| shell.restart(session, Some(PathBuf::from(path))))
-                            },
-                            window,
-                            cx,
-                        )
-                    });
-                });
-            }
-            TerminalEvent::ChooseFolder => {
-                let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: None,
-                });
-                cx.spawn(async move |this, cx| {
-                    if let Ok(Ok(Some(paths))) = paths.await
-                        && let Some(folder) = paths.into_iter().next()
-                    {
-                        let _ = this.update(cx, |shell, _| shell.restart(session, Some(folder)));
-                    }
-                })
-                .detach();
-            }
             TerminalEvent::Problem(text) => self.notice(text.clone(), cx),
         }
-    }
-
-    /// Retry or Choose folder for a session with no process (DM13).
-    fn restart(&mut self, session: Key, cwd: Option<PathBuf>) {
-        let Some(info) = self.session(session) else { return };
-        let computer = session.computer;
-        if !self.connected_to(computer) {
-            return;
-        }
-        let call =
-            Call::RestartSession { session: wire(session), incarnation: info.incarnation, cwd: cwd.map(WirePath::new) };
-        self.request(computer, call, move |shell, result, cx| match result {
-            CallResult::Spawned { session } => {
-                shell.upsert_listed(computer, session, cx);
-            }
-            CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
-            _ => {}
-        });
     }
 
     // ── The list (S2) ───────────────────────────────────────────────────
@@ -2112,12 +2054,17 @@ impl Shell {
             self.ensure_view(tab, cx);
         }
         self.after_layout_change(true, cx);
+        let window = self.layout.model.windows()[0].id;
         if fresh {
             // The first window shows its session list; the moved-out ones
             // start without (W8).
-            let window = self.layout.model.windows()[0].id;
             let edge = self.list_edge();
             self.apply(cx, |ws| ws.show_list(window, edge)).ok();
+        }
+        // A new daemon starts with no sessions (DM13): the windows written
+        // down keep their places, and the one left gets a shell rather than
+        // stand empty.
+        if fresh || self.layout.model.sessions().is_empty() {
             self.spawn_at(HERE, self.launch.start_dir.clone(), Place::Window(window), cx);
         }
         if let Some(dir) = self.launch.cwd.take() {
@@ -2176,11 +2123,19 @@ impl Shell {
             .filter(|s| s.computer == computer && !table.contains(*s))
             .collect();
         self.views.retain(|id, _| id.computer != computer || table.contains(*id));
+        let emptied = !gone.is_empty();
         self.apply(cx, |ws| {
             for session in gone {
                 ws.remove_session(session);
             }
         });
+        // A new daemon here starts with no sessions (DM13): a window it left
+        // with no terminal gets a shell, as at a start. One the person had
+        // emptied themselves stays empty.
+        if computer == HERE && emptied && self.layout.model.sessions().is_empty() {
+            let window = self.layout.model.active_window();
+            self.spawn_at(HERE, self.launch.start_dir.clone(), Place::Window(window), cx);
+        }
         for tab in self.layout.model.sessions().into_iter().filter(|s| s.computer == computer) {
             self.ensure_view(tab, cx);
         }

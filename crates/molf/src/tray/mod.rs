@@ -209,7 +209,6 @@ mod tests {
             rows: 24,
             lifecycle: Default::default(),
             agent: agent.map(|(state, seen)| AgentInfo { name: "claude".into(), state, what: None, seen }),
-            history_lost: false,
             pinned: false,
         }
     }

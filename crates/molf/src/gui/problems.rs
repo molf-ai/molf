@@ -113,21 +113,15 @@ fn argument(command: &str, error: &ArgumentError) -> String {
 /// it.
 pub fn daemon_place(problem: &DaemonProblem) -> String {
     match problem {
-        DaemonProblem::StateSetAside { kept_as: path, .. }
-        | DaemonProblem::StateUnreadable { path, .. }
-        | DaemonProblem::StateNotWritten { path, .. }
-        | DaemonProblem::RemoteIdentity { path, .. } => path.display(),
+        DaemonProblem::RemoteIdentity { path, .. } => path.display(),
         DaemonProblem::RemoteListen { listen, .. } => listen.clone(),
     }
 }
 
-/// What is wrong with the daemon's state file (ST8), a whole sentence per
-/// kind; `detail` is the system's own words, verbatim.
+/// What is wrong on the daemon's side, a whole sentence per kind; `detail`
+/// is the system's own words, verbatim.
 pub fn daemon_message(problem: &DaemonProblem) -> String {
     match problem {
-        DaemonProblem::StateSetAside { detail, .. } => t!("daemon-state-set-aside", detail = detail.as_str()),
-        DaemonProblem::StateUnreadable { detail, .. } => t!("daemon-state-unreadable", detail = detail.as_str()),
-        DaemonProblem::StateNotWritten { detail, .. } => t!("daemon-state-not-written", detail = detail.as_str()),
         DaemonProblem::RemoteListen { detail, .. } => t!("daemon-remote-listen", detail = detail.as_str()),
         DaemonProblem::RemoteIdentity { detail, .. } => t!("daemon-remote-identity", detail = detail.as_str()),
     }

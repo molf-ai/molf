@@ -214,7 +214,7 @@ pty на его размер, остальные показы получают �
 состояния, права `0600`, создаётся при первом включении сети и никогда не
 пересоздаётся демоном: нечитаемый — `Problem` `remote_identity` и отказ
 слушать. Устройства — `remote/devices.json` (отпечаток, имя, дата
-спаривания, когда видели), тем же писателем, что `state.json`.
+спаривания, когда видели), тем же писателем, что `windows.json`.
 
 - `OpenPairing` (окно, `--pair`) → `PairingOpened { id, link, addrs,
   fingerprint, name, expires_in_secs }`; ссылка
@@ -344,7 +344,7 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 `molf-tls`).
 
 **Что можно удалённому клиенту** — белый список: `ListSessions`,
-`SubscribeSessions`, `Spawn`, `RestartSession`, `Attach`/`Detach`/`Resize`,
+`SubscribeSessions`, `Spawn`, `Attach`/`Detach`/`Resize`,
 `Input`, `Scroll`, `ReadSelection`, `Kill`, `Rename`, `SetPinned`,
 `MarkSeen`, `Transcribe`, `ConnectionStats`, `Pair`. Остальное — `refused` `remote`;
 `Pair` от окна — `refused` `pairing_closed`. `Pair` от спаренного телефона
@@ -454,7 +454,7 @@ KVM; `rust-toolchain.toml` держит цели `aarch64-linux-android`
   '\033[?1000h\033[?1006h'; cat -v` — свайп приходит программе как
   `^[[<64;4;3M` (колесо в ячейке под пальцем), `Detach`, чужая сессия —
   `notice`,
-  показ переживает перезапуск демона полным экраном; `spawn` в `~` размером
+  после перезапуска демона показанной сессии нет (D216); `spawn` в `~` размером
   телефона, строка показывает её каталог как `~`, чужой вне дома — целиком, `rename` и сброс, закрепление в начало и конец, `reorder` в
   начало, `stop_session`,
   отказ по ушедшей сессии — `notice`; фон — экраны не идут, соединение

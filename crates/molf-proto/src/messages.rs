@@ -133,17 +133,6 @@ pub enum Call {
     /// a connection that never subscribed.
     SubscribeSessions,
     Spawn(Spawn),
-    /// A clean pty and a clean engine in the same session, for one that has
-    /// none: its folder was gone when the daemon brought it back (DM13 —
-    /// Retry and Choose folder). Not a rerun of whatever agent was there.
-    RestartSession {
-        session: SessionId,
-        /// The process the caller saw there, as in every call that names one.
-        incarnation: u32,
-        /// A new working directory, for a session whose folder is gone (ST10).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cwd: Option<WirePath>,
-    },
     /// Subscribe to a session's screen. The reply is the full screen; deltas
     /// follow until `Detach`.
     Attach {
@@ -577,15 +566,6 @@ pub enum Update {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DaemonProblem {
-    /// The state file could not be read. It was moved aside to `kept_as` as
-    /// evidence, and the daemon started without the sessions it named (ST8).
-    StateSetAside { kept_as: WirePath, detail: String },
-    /// The state file could not be read and could not be moved aside. It is
-    /// left where it is, and nothing is saved in this run of the daemon.
-    StateUnreadable { path: WirePath, detail: String },
-    /// The last write of the state file failed; the file still holds what
-    /// was written before it. Gone once a later write succeeds.
-    StateNotWritten { path: WirePath, detail: String },
     /// An entry of `remote.listen` in daemon.json is not listened on: a
     /// wildcard, a spelling that is neither `<interface>:<port>` nor
     /// `<ip>:<port>`, or a port that is taken (MB5). The other entries

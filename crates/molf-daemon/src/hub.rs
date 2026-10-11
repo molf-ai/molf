@@ -20,13 +20,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use molf_platform::{
-    Dirs,
-    persist::{self, Loaded, Writer},
-};
+use molf_platform::Dirs;
 use molf_proto::{
-    CallError, CallResult, DaemonProblem, DaemonSettingsState, DeviceInfo, ErrorCode, InstalledAgent, Lifecycle,
-    RefusedReason, RemoteStatus, SessionId, SessionInfo, SessionMeta, Spawn, Update, WirePath,
+    CallError, CallResult, DaemonSettingsState, DeviceInfo, ErrorCode, InstalledAgent, Lifecycle, RefusedReason,
+    RemoteStatus, SessionId, SessionInfo, SessionMeta, Spawn, Update, WirePath,
 };
 use molf_session::{Clipboard, Event, Session};
 
@@ -37,12 +34,11 @@ use crate::{
     entry::{Entry, Meta},
     launch::Launcher,
     names,
-    registry::{Outbox, Persist, Registry, Removed},
+    registry::{Outbox, Registry, Removed},
     remote::{Remote, listen::AddressSource},
     seat::{Open, Pending},
     settings::SettingsFile,
     signal::Signal,
-    state::DaemonState,
     tray::Tray,
 };
 
@@ -77,7 +73,6 @@ pub struct Hub {
     clock: Clock,
     launcher: Launcher,
     registry: Mutex<Registry>,
-    persist: Persist,
     config: RwLock<Config>,
     pump: Signal,
     compress: Signal,
@@ -109,41 +104,8 @@ impl Hub {
         settings: Arc<SettingsFile>,
         agents: Arc<Mutex<Vec<InstalledAgent>>>,
     ) -> Arc<Self> {
-        let path = dirs.daemon_state_file();
         let clock = Clock::start();
-        let mut restored = None;
-        let hub = Arc::new_cyclic(|hub: &Weak<Hub>| {
-            let report = {
-                let (hub, clock) = (hub.clone(), clock.clone());
-                // On the writer's thread, which the hub may be waiting for:
-                // the problem is taken in on the clock's instead.
-                move |error: Option<&str>| {
-                    let (hub, error) = (hub.clone(), error.map(str::to_string));
-                    clock.after(Duration::ZERO, move || {
-                        if let Some(hub) = hub.upgrade() {
-                            hub.write_failed(error);
-                        }
-                    });
-                }
-            };
-            let (saved, writer, problem) = match persist::load::<DaemonState>(&path) {
-                Loaded::Ok(document, clearance) => (Some(document), Some(Writer::reporting(clearance, report)), None),
-                Loaded::Absent(clearance) => (None, Some(Writer::reporting(clearance, report)), None),
-                Loaded::SetAside { kept_as, reason, clearance } => {
-                    tracing::warn!("state file unusable ({reason}); kept as {}", kept_as.display());
-                    let problem = DaemonProblem::StateSetAside { kept_as: kept_as.into(), detail: reason };
-                    (None, Some(Writer::reporting(clearance, report)), Some(problem))
-                }
-                Loaded::Kept { reason } => {
-                    tracing::warn!(
-                        "state file {} unusable ({reason}); left in place, and nothing is saved",
-                        path.display()
-                    );
-                    let problem = DaemonProblem::StateUnreadable { path: WirePath::new(&path), detail: reason };
-                    (None, None, Some(problem))
-                }
-            };
-            restored = saved;
+        Arc::new_cyclic(|hub: &Weak<Hub>| {
             let remote = Arc::new(Remote::new(hub.clone(), &dirs, addresses));
             Self {
                 remote,
@@ -152,8 +114,7 @@ impl Hub {
                 machine: crate::machine::read(&dirs),
                 clock,
                 launcher,
-                registry: Mutex::new(Registry::new(problem)),
-                persist: Persist::new(writer),
+                registry: Mutex::new(Registry::new()),
                 config: RwLock::new(config),
                 pump: Signal::default(),
                 compress: Signal::default(),
@@ -164,11 +125,7 @@ impl Hub {
                 settings,
                 agents,
             }
-        });
-        if let Some(document) = restored {
-            hub.restore(document);
-        }
-        hub
+        })
     }
 
     pub fn config(&self) -> Config {
@@ -278,21 +235,6 @@ impl Hub {
         self.registry.lock().unwrap().set_remote(client, peer);
     }
 
-    fn write_failed(&self, error: Option<String>) {
-        if let Some(error) = &error {
-            tracing::error!("state file not written: {error}");
-        }
-        let problem = error.map(|detail| DaemonProblem::StateNotWritten {
-            path: WirePath::new(self.dirs.daemon_state_file()),
-            detail,
-        });
-        let mut registry = self.registry.lock().unwrap();
-        if registry.set_write_problem(problem) {
-            let problems = registry.problems();
-            registry.broadcast(Update::Problems { problems });
-        }
-    }
-
     // ------------------------------------------------------------ clients
 
     pub fn add_client(&self, outbox: Outbox, remote: Option<crate::remote::Peer>) -> Option<u64> {
@@ -339,14 +281,12 @@ impl Hub {
         self.registry.lock().unwrap().snapshot()
     }
 
-    /// Tells every window about one session, and writes the metadata down if
-    /// any of what is written changed.
+    /// Tells every window about one session.
     fn changed(&self, entry: &Entry) {
         let registry = self.registry.lock().unwrap();
         if registry.contains(entry.id) {
             registry.broadcast(Update::SessionChanged { session: entry.info() });
         }
-        self.persist.save(registry);
     }
 
     // ------------------------------------------------------------ sessions
@@ -357,49 +297,6 @@ impl Hub {
 
     pub fn entries(&self) -> Vec<Arc<Entry>> {
         self.registry.lock().unwrap().listed().cloned().collect()
-    }
-
-    /// Brings back what the last daemon knew, one rule for a crash and for an
-    /// explicit stop (DM13): every saved session, with its id, folder and
-    /// names, gets a clean shell in that folder — without the output and
-    /// without the agent that were there (D62). A folder that is gone gets no
-    /// shell anywhere else: the session waits as `MissingCwd`.
-    fn restore(self: &Arc<Self>, document: DaemonState) {
-        let mut respawn = Vec::new();
-        {
-            let mut registry = self.registry.lock().unwrap();
-            for saved in document.sessions {
-                let id = SessionId(saved.id);
-                if id.0 == 0 || registry.contains(id) {
-                    continue;
-                }
-                let entry = Entry::new(
-                    id,
-                    Meta {
-                        user_name: saved.user_name,
-                        agent_name: saved.agent_name,
-                        pinned: saved.pinned,
-                        cwd: crate::cwd::CwdTrack::new(saved.cwd.into()),
-                        cols: 80,
-                        rows: 24,
-                        // Said, not hidden: whatever was on this screen
-                        // before is gone with the daemon that held it.
-                        history_lost: true,
-                        ..Default::default()
-                    },
-                );
-                registry.register(entry.clone());
-                registry.list(id);
-                respawn.push(entry);
-            }
-        }
-        for entry in respawn {
-            let cwd = entry.meta.lock().unwrap().cwd.cwd().to_path_buf();
-            if let Err(error) = self.start_process(&entry, cwd, None, Vec::new()) {
-                tracing::error!(session = entry.id.0, "not restored: {error}");
-            }
-        }
-        self.persist.save(self.registry.lock().unwrap());
     }
 
     pub fn spawn(self: &Arc<Self>, request: Spawn) -> Result<SessionInfo, CallError> {
@@ -438,7 +335,6 @@ impl Hub {
                 if registry.list(entry.id) {
                     registry.broadcast(Update::SessionAdded { session: info.clone() });
                 }
-                self.persist.save(registry);
                 Ok(info)
             }
             Err(error) => {
@@ -457,10 +353,9 @@ impl Hub {
         args: Vec<String>,
     ) -> Result<(), CallError> {
         // Checked again right at the start, and never replaced by home or `/`
-        // (DM9, DM13): a shell in another folder under the old name is worse
+        // (DM9): a shell in another folder than the one asked for is worse
         // than no shell.
         if !cwd.is_dir() {
-            entry.meta.lock().unwrap().lifecycle = Lifecycle::MissingCwd;
             return Err(CallError::new(ErrorCode::Missing).with_message(format!("{} is not a folder", cwd.display())));
         }
         let config = self.config();
@@ -507,34 +402,6 @@ impl Hub {
         }
     }
 
-    /// Retry, or Choose folder, for a session that has no process: its folder
-    /// was gone when the daemon brought it back (DM13).
-    pub fn restart(
-        self: &Arc<Self>,
-        id: SessionId,
-        incarnation: u32,
-        cwd: Option<WirePath>,
-    ) -> Result<SessionInfo, CallError> {
-        let entry = self.find(id)?;
-        let current = entry.incarnation();
-        if current != incarnation {
-            return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
-        }
-        if entry.has_process() {
-            return Err(CallError::refused(RefusedReason::SessionRunning));
-        }
-        if self.registry.lock().unwrap().shutting_down {
-            return Err(CallError::refused(RefusedReason::ShuttingDown));
-        }
-        let cwd = match cwd {
-            Some(chosen) => existing_dir(chosen.as_path())?,
-            None => entry.meta.lock().unwrap().cwd.cwd().to_path_buf(),
-        };
-        let result = self.start_process(&entry, cwd, None, Vec::new());
-        self.changed(&entry);
-        result.map(|()| entry.info())
-    }
-
     /// `Kill` with `if_idle` (D115): refused while something other than a
     /// shell at its prompt is in the foreground, naming it.
     pub fn refuse_if_busy(&self, id: SessionId, incarnation: u32) -> Result<(), CallError> {
@@ -567,10 +434,8 @@ impl Hub {
         // exit has then already removed the session and said so.
         if registry.remove(id) == Removed::Listed {
             registry.broadcast(Update::SessionRemoved { session: id });
-            self.persist.save(registry);
-        } else {
-            drop(registry);
         }
+        drop(registry);
         entry.wake_watchers();
         self.consider_idle_exit();
         Ok(())
@@ -606,7 +471,6 @@ impl Hub {
         let flipped = registry.set_pinned(id, pinned).ok_or_else(|| CallError::new(ErrorCode::NoSuchSession))?;
         if let Some(entry) = flipped.then(|| registry.get(id)).flatten() {
             registry.broadcast(Update::SessionChanged { session: entry.info() });
-            self.persist.save(registry);
         }
         Ok(())
     }
@@ -717,18 +581,17 @@ impl Hub {
             // its output and its tab (DM10).
             Event::Exited(_) => {
                 let mut registry = self.registry.lock().unwrap();
-                // Shutdown's SIGHUP is not a natural exit: the record stays
-                // so that the next daemon brings the session back (DM13).
+                // Shutdown's SIGHUP is not a natural exit: every client has
+                // heard `ShuttingDown`, and a removal per session on top of it
+                // would only make windows close tabs one by one.
                 if registry.shutting_down {
                     return;
                 }
                 entry.meta.lock().unwrap().agent.exited();
                 if registry.remove(id) == Removed::Listed {
                     registry.broadcast(Update::SessionRemoved { session: id });
-                    self.persist.save(registry);
-                } else {
-                    drop(registry);
                 }
+                drop(registry);
                 entry.wake_watchers();
                 self.consider_idle_exit();
             }
@@ -975,14 +838,13 @@ impl Hub {
             // a connection accepted after this is refused, not served by a
             // daemon on its way out.
             registry.shutting_down = true;
-            hub.persist.save(registry);
+            drop(registry);
             hub.leave();
         });
     }
 
-    /// `Shutdown` (DM4): the sessions are written down as they are, ptys get
-    /// SIGHUP, and the process ends once they are gone. The next daemon
-    /// brings every one of them back as a clean shell (DM13).
+    /// `Shutdown` (DM4): ptys get SIGHUP, and the process ends once they are
+    /// gone. The next daemon starts with none (DM13).
     pub fn shutdown(self: &Arc<Self>) {
         let entries = {
             let mut registry = self.registry.lock().unwrap();
@@ -993,11 +855,8 @@ impl Hub {
             // To everyone, subscribed or not: a client that sees this must
             // not start a new daemon (PR7).
             registry.tell_everyone(Update::ShuttingDown);
-            let entries: Vec<Arc<Entry>> = registry.all().cloned().collect();
-            self.persist.save(registry);
-            entries
+            registry.all().cloned().collect::<Vec<Arc<Entry>>>()
         };
-        self.persist.flush();
         for entry in &entries {
             if let Some(session) = entry.live() {
                 session.kill();
@@ -1019,11 +878,6 @@ impl Hub {
     /// Asks the owner of the daemon to end it (see `Daemon::close`).
     fn leave(&self) {
         let _ = self.leaving.send(());
-    }
-
-    /// Writes whatever is pending, now.
-    pub fn flush(&self) {
-        self.persist.flush();
     }
 
     /// Gives every connection the chance to write what is queued for it —

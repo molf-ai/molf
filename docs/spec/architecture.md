@@ -112,8 +112,7 @@ jiffy.
 | что | Linux | macOS |
 |---|---|---|
 | `settings.json`, `keymap.json`, `daemon.json`, `schemas/` | `$XDG_CONFIG_HOME/molf/` | `~/Library/Application Support/molf/` |
-| `daemon/state.json` — метаданные сессий | `$XDG_STATE_HOME/molf/` | `~/Library/Application Support/molf/state/` |
-| `windows.json` — раскладка | там же | там же |
+| `windows.json` — раскладка | `$XDG_STATE_HOME/molf/` | `~/Library/Application Support/molf/state/` |
 | журнал демона | `$XDG_STATE_HOME/molf/daemon.log` | `~/Library/Logs/molf/daemon.log` |
 | сокет и замок демона, сокет хуков, шимы, скрипты интеграции оболочки | `/tmp/molf-<uid>/` | `/var/folders/…/T/molf-<uid>/` (`confstr`) |
 

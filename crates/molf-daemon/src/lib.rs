@@ -26,7 +26,6 @@ mod seat;
 mod server;
 mod settings;
 mod signal;
-mod state;
 mod tray;
 
 use std::sync::{
@@ -123,11 +122,6 @@ impl InProcess {
         self.hub.find(id).is_ok()
     }
 
-    /// Writes `state.json` now rather than after the debounce.
-    pub fn flush(&self) {
-        self.hub.flush();
-    }
-
     /// A hook event, as if an agent adapter had delivered it.
     pub fn agent_event(&self, event: molf_agents::HookEvent) {
         self.hub.agent_event(event);
@@ -196,14 +190,13 @@ impl Daemon {
 
     /// The socket first, so that nobody new arrives; then the hooks, whose
     /// listener is taken out of the hub's reach before it is stopped; then
-    /// what is still to be written, to disk and to the clients.
+    /// what is still to be written to the clients.
     fn close(self) {
         let _ = std::fs::remove_file(self.hub.dirs.socket());
         self.hub.remote().stop();
         if let Some(hooks) = self.hooks {
             hooks.shutdown();
         }
-        self.hub.flush();
         self.hub.drain_outboxes();
         tracing::info!("leaving");
     }

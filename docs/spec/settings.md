@@ -297,7 +297,7 @@ Codex к хукам (плашка «has not trusted molf's hooks yet») не с�
     снова `ctrl-shift-t`. Занятая `ctrl-shift-d` — вопрос, «Save anyway»
     забирает её у Split right.
 16. Sessions → Restart… → Restart — новый демон, окно на месте, сессии
-    вернулись чистыми оболочками (DM13).
+    закрылись, в окне одна новая оболочка (DM13).
 17. Remote access: включить сеть, добавить `lo:7337` — итог «Listening on
     lo:7337»; Pair a phone — диалог с шагами и кодом.
 18. `ctrl-=` дважды — терминал и интерфейс крупнее, в `settings.json`

@@ -15,14 +15,13 @@ fn session() -> SessionInfo {
         title: "zsh".into(),
         cols: 120,
         rows: 40,
-        lifecycle: Lifecycle::MissingCwd,
+        lifecycle: Lifecycle::Failed { reason: "no such file".into() },
         agent: Some(AgentInfo {
             name: "claude".into(),
             state: AgentState::Waiting,
             what: Some("permission".into()),
             seen: false,
         }),
-        history_lost: false,
         pinned: false,
     }
 }
@@ -151,8 +150,8 @@ fn every_error_code_round_trips_and_a_code_nobody_knows_is_an_error() {
 fn daemon_problems_round_trip_and_a_kind_nobody_knows_is_an_error() {
     let update = ServerMessage::Update(Update::Problems {
         problems: vec![
-            DaemonProblem::StateSetAside { kept_as: WirePath::from("/s/state.json.unusable-1"), detail: "EOF".into() },
-            DaemonProblem::StateNotWritten { path: WirePath::from("/s/state.json"), detail: "disk full".into() },
+            DaemonProblem::RemoteListen { listen: "*:7600".into(), detail: "a wildcard".into() },
+            DaemonProblem::RemoteListen { listen: "wlan0:7600".into(), detail: "port taken".into() },
         ],
     });
     for back in round_trip(&update) {

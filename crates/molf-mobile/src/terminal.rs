@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use molf_proto::{InputEvent, KeyAction, KeyInput, Pos, SessionId, selection::Side};
+use molf_client::selection::Side;
+use molf_proto::{InputEvent, KeyAction, KeyInput, Pos, SessionId};
 
 use crate::{
     api::Core,

@@ -14,9 +14,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+pub use molf_client::Attention;
+use molf_client::{Order, SessionList};
 pub use molf_layout::SessionId as Key;
-pub use molf_proto::Attention;
-use molf_proto::{Order, SessionId, SessionInfo, SessionList};
+use molf_proto::{SessionId, SessionInfo};
 use molf_settings::gui::Notify;
 
 /// Which computer's daemon: the index the window gave it. 0 is this machine.

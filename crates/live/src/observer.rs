@@ -7,8 +7,8 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use molf_client::{Client, Event};
-use molf_proto::{Call, CallResult, Encoding, ScreenReplica, SessionId, SessionInfo};
+use molf_client::{Client, Event, ScreenReplica};
+use molf_proto::{Call, CallResult, Encoding, SessionId, SessionInfo};
 
 /// How long one call may take before it counts as unanswered.
 const ANSWER: Duration = Duration::from_secs(5);

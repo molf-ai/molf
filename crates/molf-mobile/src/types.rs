@@ -1,7 +1,8 @@
 //! The records Kotlin sees (MB1), and how each is made from what the
 //! protocol carries. Nothing here holds state.
 
-use molf_proto::{AgentState, CursorShape, ExtraKey, SessionInfo, View};
+use molf_client::View;
+use molf_proto::{AgentState, CursorShape, ExtraKey, SessionInfo};
 
 use crate::host::Showing;
 

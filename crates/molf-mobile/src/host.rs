@@ -19,11 +19,13 @@ use std::{
     time::Duration,
 };
 
-use molf_client::{Client, Event};
-use molf_proto::{
-    AgentState, Attention, Call, CallResult, Encoding, ExtraKey, InputEvent, Line, MouseButton, MouseInput, MouseKind,
-    Pos, ScreenReplica, Scroller, SessionId, SessionInfo, SessionList, Update, View, overscan,
+use molf_client::{
+    Attention, Client, Event, ScreenReplica, Scroller, SessionList, View, overscan,
     selection::{Granularity, Selection, Side},
+};
+use molf_proto::{
+    AgentState, Call, CallResult, Encoding, ExtraKey, InputEvent, Line, MouseButton, MouseInput, MouseKind, Pos,
+    SessionId, SessionInfo, Update,
 };
 use molf_tls::{Fingerprint, Identity};
 
@@ -103,7 +105,7 @@ impl Showing {
         let cols = self.replica.screen.cols;
         let row = self.replica.line_at(at.row).cloned();
         let blank = row.as_deref().is_none_or(|row| {
-            let text = molf_proto::grid::RowText::new(row);
+            let text = molf_client::grid::RowText::new(row);
             text.index_at_col(at.col).is_none_or(|index| text.first_char(index).is_whitespace())
         });
         self.selection = Some(if blank {
@@ -129,7 +131,7 @@ impl Showing {
         let selection = self.selection.as_ref().filter(|s| !s.is_empty())?;
         let (first, last) = selection.rows();
         let rows: Vec<Line> = (first..=last).map(|row| self.replica.line_at(row).cloned()).collect::<Option<_>>()?;
-        Some(molf_proto::selection::text_from_screen(selection, &rows, first, self.replica.screen.cols))
+        Some(molf_client::selection::text_from_screen(selection, &rows, first, self.replica.screen.cols))
     }
 
     /// After the copy changed: a selection whose rows were renumbered or

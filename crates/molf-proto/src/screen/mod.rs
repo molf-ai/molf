@@ -7,12 +7,11 @@
 //! thousand lines collapses into the handful of rows that survived on screen,
 //! and nothing has to be dropped, marked as a gap, or explained to the user.
 //!
-//! Besides the wire types, the tracker that diffs for one client and the
-//! replica that applies what it sends, this module holds what any client
-//! does with a copy of a screen without drawing it: columns and text
-//! ([`grid`]), selection, links, and matches of a search. A window and a
-//! browser client need the same answers, and none of it needs a display to be
-//! tested.
+//! Only the wire types and the picture both ends speak of ([`Screen`]) are
+//! here. The tracker that diffs a picture for one client is the daemon's
+//! (`molf-server`); the replica that applies the diffs, and what a client
+//! does with its copy — columns and text, selection, links, search — is
+//! `molf-client`'s (D232).
 
 use std::sync::Arc;
 
@@ -24,19 +23,9 @@ use serde::{
 
 use crate::session::SessionId;
 
-pub mod grid;
-pub mod links;
-mod replica;
-mod scroller;
-pub mod search;
-pub mod selection;
 mod span;
-mod tracker;
 
-pub use replica::{Changes, Gap, ScreenReplica};
-pub use scroller::{Scroller, View, overscan};
 pub use span::{Cells, Span, attrs};
-pub use tracker::ScreenTracker;
 
 /// One row of the screen. Shared: a row that did not change between two
 /// screens is the same allocation in both, which is what makes a copy of a
@@ -312,28 +301,4 @@ fn is_false(value: &bool) -> bool {
 
 fn is_zero(value: &i16) -> bool {
     *value == 0
-}
-
-#[cfg(test)]
-pub(crate) mod testing {
-    use super::*;
-
-    pub fn line(text: &str) -> Line {
-        Arc::from(vec![Span::plain(text)])
-    }
-
-    pub fn screen(lines: &[&str]) -> Screen {
-        Screen {
-            rows: lines.iter().map(|l| line(l)).collect(),
-            cols: 80,
-            cursor: Cursor::Shown { at: Cell::default(), shape: None, blink: false },
-            fg: 0xc0c0c0,
-            bg: 0x000000,
-            scrollback: Default::default(),
-            history_revision: 0,
-            mouse: false,
-            above: Vec::new(),
-            below: Vec::new(),
-        }
-    }
 }

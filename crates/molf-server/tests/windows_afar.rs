@@ -4,6 +4,7 @@
 //! phone, and a program's copy goes to the machine that typed.
 mod common;
 use common::*;
+use molf_client::ScreenReplica;
 use molf_proto::*;
 
 fn size(daemon: &Daemon, session: SessionId) -> (u16, u16) {

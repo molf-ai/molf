@@ -9,6 +9,7 @@
 //! ```
 mod common;
 use common::*;
+use molf_client::{ScreenReplica, grid};
 use molf_proto::*;
 use std::time::{Duration, Instant};
 

@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use molf_client::{Client, Event};
+use molf_client::{Client, Event, ScreenReplica};
 use molf_platform::Dirs;
 use molf_proto::*;
 use molf_server::InProcess;

@@ -30,6 +30,7 @@ mod seat;
 mod server;
 mod settings;
 mod signal;
+mod tracker;
 mod tray;
 
 use std::sync::{

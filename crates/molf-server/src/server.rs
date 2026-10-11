@@ -21,10 +21,11 @@ use std::{
 use molf_platform::wake::{self, Ready, WakeReader};
 use molf_proto::{
     Call, CallError, CallResult, ClientMessage, Encoding, ErrorCode, Framed, Input, InputEvent, ProtocolError, Recv,
-    RefusedReason, ScreenDelta, ScreenTracker, SearchMatch, ServerHello, ServerMessage, SessionId, Transport, Update,
-    VoiceFailure,
+    RefusedReason, ScreenDelta, SearchMatch, ServerHello, ServerMessage, SessionId, Transport, Update, VoiceFailure,
 };
 use molf_session::InputError;
+
+use crate::tracker::ScreenTracker;
 
 use crate::{
     convert,

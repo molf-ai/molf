@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use crate::{AgentInfo, AgentState, SessionId, SessionInfo, Update};
+use molf_proto::{AgentInfo, AgentState, SessionId, SessionInfo, Update};
 
 #[derive(Debug, Default, Clone)]
 pub struct SessionList {
@@ -157,7 +157,7 @@ impl Attention {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Lifecycle, WirePath};
+    use molf_proto::{Lifecycle, WirePath};
 
     fn info(id: u64) -> SessionInfo {
         SessionInfo {

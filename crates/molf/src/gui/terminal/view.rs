@@ -27,15 +27,16 @@ use gpui_kit::{
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
     ScrollWheelEvent, SharedString, Subscription, UTF16Selection, Window, div, prelude::*,
 };
-use molf_client::Client;
-use molf_proto::{
-    Call, CallResult, Cell, Cursor, InputEvent, KeyAction, Lifecycle, Line, MouseButton as WireButton, MouseInput,
-    MouseKind, Pos, ScreenDelta, ScreenReplica, ScrollTo, Scroller, SearchDirection, SessionId, SessionInfo,
-    SessionMeta, View as ScrollView, grid,
+use molf_client::{
+    Client, ScreenReplica, Scroller, View as ScrollView, grid,
     links::{self, Link},
     overscan,
     search::{self, Match},
     selection::{self, Granularity, Selection, Side},
+};
+use molf_proto::{
+    Call, CallResult, Cell, Cursor, InputEvent, KeyAction, Lifecycle, Line, MouseButton as WireButton, MouseInput,
+    MouseKind, Pos, ScreenDelta, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta,
 };
 
 use super::{

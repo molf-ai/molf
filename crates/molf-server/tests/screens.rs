@@ -1,6 +1,7 @@
 //! What a client sees of a screen, in the order it sees it.
 mod common;
 use common::*;
+use molf_client::{ScreenReplica, grid, search};
 use molf_proto::*;
 use std::{
     os::unix::net::UnixStream,

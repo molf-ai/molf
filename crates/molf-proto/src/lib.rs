@@ -1,5 +1,8 @@
 //! The wire protocol between a molf client and the daemon that owns the
-//! sessions.
+//! sessions — the messages, their encodings and the types they carry, and
+//! nothing a client or the daemon does with them: the list, the order and
+//! the replica of a screen are `molf-client`'s, the diff of a screen for one
+//! client is the daemon's (D232).
 //!
 //! Two constraints shaped everything here, and they pull against each other:
 //! the types must be checked by a compiler on both ends, and the bytes must be
@@ -37,9 +40,7 @@
 
 pub mod error;
 pub mod input;
-pub mod list;
 pub mod messages;
-pub mod order;
 pub mod path;
 pub mod remote;
 pub mod screen;
@@ -49,9 +50,7 @@ pub mod wire;
 
 pub use error::*;
 pub use input::*;
-pub use list::{Attention, SessionList};
 pub use messages::*;
-pub use order::Order;
 pub use path::WirePath;
 pub use remote::*;
 pub use screen::*;

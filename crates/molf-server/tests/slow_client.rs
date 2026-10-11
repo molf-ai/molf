@@ -1,6 +1,7 @@
 //! A blocked writer must not hold the daemon's shared map lock.
 mod common;
 use common::*;
+use molf_client::ScreenReplica;
 use molf_proto::*;
 use std::{
     os::fd::AsRawFd,

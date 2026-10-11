@@ -22,13 +22,14 @@ use gpui_kit::{
     WindowBounds, WindowOptions, point, px, size,
 };
 use molf_client::Client;
+use molf_client::Order;
 use molf_layout::{GroupId, Place, Tab, WindowId, Workspace};
 use molf_platform::{
     Dirs,
     persist::{self, Loaded, Versioned, Writer},
 };
 use molf_proto::{
-    Call, CallError, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, Order, PairingClosedReason,
+    Call, CallError, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, PairingClosedReason,
     RefusedReason, SessionInfo, SettingEdit, Spawn, Update, WirePath,
 };
 use molf_settings::{

@@ -10,7 +10,7 @@
 //! another window scrolling — is the daemon's again.
 
 use super::ScreenReplica;
-use crate::ScrollTo;
+use molf_proto::ScrollTo;
 
 /// Rows a client keeps beyond each edge of a viewport `rows` tall
 /// (`Attach::overscan`): a screen's worth. A fling runs at up to a couple
@@ -128,10 +128,9 @@ impl Scroller {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        Scrollbar,
-        screen::{Screen, testing::screen},
-    };
+    use molf_proto::{Screen, Scrollbar};
+
+    use crate::screen::testing::screen;
 
     /// A replica whose viewport of `len` rows stands at `offset` in a
     /// history of `total`.

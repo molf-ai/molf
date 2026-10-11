@@ -269,7 +269,7 @@ musl против glibc (`throughput.rs`); раскладка — перенум
 нет «Runs on», есть ссылка; разбор вопросов `ssh` и
 путь вопроса через сокет — модульные;
 выбор хоста голоса; таблица — порядок поверх двух компьютеров;
-`molf_proto::Order`; Roborazzi — `home-all`,
+`molf_client::Order`; Roborazzi — `home-all`,
 `home-computers-all`, `settings`, `settings-runs-on`, переход из ⋮ в
 настройки, обновлённый `home-computers`.
 

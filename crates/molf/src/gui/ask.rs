@@ -53,6 +53,30 @@ impl Drop for Listening {
     }
 }
 
+/// How long `askpass` may take to say its question once connected.
+const READ_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The sockets of window processes that are gone: a crash leaves its file
+/// behind, one per run. Nobody answering on it is what makes it stale — a
+/// window that runs answers, whatever its pid.
+fn remove_stale(runtime: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(runtime) else { return };
+    for entry in entries.map_while(Result::ok) {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !(name.starts_with("askpass-") && name.ends_with(".sock")) {
+            continue;
+        }
+        let path = entry.path();
+        if let Err(error) = UnixStream::connect(&path)
+            && error.kind() == std::io::ErrorKind::ConnectionRefused
+        {
+            tracing::debug!("a gone window's {name} removed");
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 pub fn listen(dirs: &molf_platform::Dirs, cx: &mut Context<Shell>) -> Option<Listening> {
     // Before any daemon made it: the window may start first (D207).
     if let Err(error) = dirs.ensure_runtime() {
@@ -61,6 +85,7 @@ pub fn listen(dirs: &molf_platform::Dirs, cx: &mut Context<Shell>) -> Option<Lis
     }
     let path = crate::askpass::socket(&dirs.runtime);
     let _ = std::fs::remove_file(&path);
+    remove_stale(&dirs.runtime);
     let listener = match UnixListener::bind(&path) {
         Ok(listener) => listener,
         Err(error) => {
@@ -73,13 +98,21 @@ pub fn listen(dirs: &molf_platform::Dirs, cx: &mut Context<Shell>) -> Option<Lis
         .name("askpass".into())
         .spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_err() {
-                    continue;
-                }
-                let Ok(request) = serde_json::from_str::<Request>(line.trim()) else { continue };
-                tracing::debug!(computer = %request.computer, "ssh asks");
-                if sender.unbounded_send((request, stream)).is_err() {
+                // Each on a thread of its own, and only so long: whoever
+                // connects and says nothing must not hold up the next
+                // question.
+                let to_shell = sender.clone();
+                let _ = std::thread::Builder::new().name("askpass-read".into()).spawn(move || {
+                    let _ = stream.set_read_timeout(Some(READ_WAIT));
+                    let mut line = String::new();
+                    if BufReader::new(&stream).read_line(&mut line).is_err() {
+                        return;
+                    }
+                    let Ok(request) = serde_json::from_str::<Request>(line.trim()) else { return };
+                    tracing::debug!(computer = %request.computer, "ssh asks");
+                    let _ = to_shell.unbounded_send((request, stream));
+                });
+                if sender.is_closed() {
                     break;
                 }
             }
@@ -98,4 +131,26 @@ pub fn listen(dirs: &molf_platform::Dirs, cx: &mut Context<Shell>) -> Option<Lis
     })
     .detach();
     Some(Listening { path })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A socket nobody listens on is a gone window's and goes; one that is
+    /// listened on stays.
+    #[test]
+    fn a_gone_windows_socket_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let alive = dir.path().join("askpass-1.sock");
+        let _listening = UnixListener::bind(&alive).unwrap();
+        let gone = dir.path().join("askpass-2.sock");
+        drop(UnixListener::bind(&gone).unwrap());
+        let other = dir.path().join("daemon.sock");
+        drop(UnixListener::bind(&other).unwrap());
+        remove_stale(dir.path());
+        assert!(alive.exists());
+        assert!(!gone.exists());
+        assert!(other.exists(), "not ours to touch");
+    }
 }

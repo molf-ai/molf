@@ -411,13 +411,15 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
         }
     };
     let mut launch = launcher;
-    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut launch), false, &molf_client::daemon::Wait::default())
-        .expect("a daemon");
+    let stream =
+        molf_client::daemon::ensure(&dirs, "test", Some(&mut launch), false, &molf_client::daemon::Wait::default())
+            .expect("a daemon");
     let (_framed, _hello) = molf_client::over(stream, Encoding::Json, ClientHello::window("test")).expect("connected");
     assert_eq!(started.lock().unwrap().len(), 1);
 
     let mut never = || panic!("a running daemon is not started again");
-    let again = molf_client::daemon::ensure(&dirs, "test", Some(&mut never), false, &molf_client::daemon::Wait::default());
+    let again =
+        molf_client::daemon::ensure(&dirs, "test", Some(&mut never), false, &molf_client::daemon::Wait::default());
     assert!(again.is_ok());
 }
 
@@ -432,10 +434,11 @@ fn a_daemon_on_its_way_is_waited_for_not_started_again() {
     let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     dirs.ensure_runtime().unwrap();
-    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.lock()).unwrap();
+    let lock =
+        std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.lock()).unwrap();
     // SAFETY: a plain syscall on a descriptor we own.
     assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
-    std::fs::write(dirs.build_file(), "test\n").unwrap();
+    std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "test")).unwrap();
     let binding = {
         let dirs = dirs.clone();
         std::thread::spawn(move || {
@@ -448,11 +451,109 @@ fn a_daemon_on_its_way_is_waited_for_not_started_again() {
         starts.fetch_add(1, Ordering::Relaxed);
         Ok(())
     };
-    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), false, &molf_client::daemon::Wait::default());
+    let stream =
+        molf_client::daemon::ensure(&dirs, "test", Some(&mut start), false, &molf_client::daemon::Wait::default());
     let _daemon = binding.join().unwrap();
     assert!(stream.is_ok());
     assert_eq!(starts.load(Ordering::Relaxed), 0, "a second daemon was started");
     drop(lock);
+}
+
+/// The lock held by somebody, as a daemon holds it, with `record` in it.
+fn hold_lock(dirs: &molf_platform::Dirs, record: &str) -> std::fs::File {
+    use std::os::fd::AsRawFd as _;
+    dirs.ensure_runtime().unwrap();
+    let lock =
+        std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.lock()).unwrap();
+    // SAFETY: a plain syscall on a descriptor we own.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+    std::fs::write(dirs.lock(), record).unwrap();
+    lock
+}
+
+/// D242: a daemon that has just taken the lock, before its record is
+/// whole — here, the record a crashed one left — is neither named nor
+/// replaced: it is waited for, and once it says it is of this build and
+/// answers, it is joined.
+#[test]
+fn a_daemon_taking_the_lock_is_waited_for_not_named() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    let lock = hold_lock(&dirs, &molf_platform::running::record(i32::MAX as u32, "old-build"));
+    let binding = {
+        let dirs = dirs.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "test")).unwrap();
+            molf_server::run_in_process(dirs).expect("bound")
+        })
+    };
+    let starts = AtomicUsize::new(0);
+    let mut start = || {
+        starts.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    };
+    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), false, &Default::default());
+    let _daemon = binding.join().unwrap();
+    assert!(stream.is_ok(), "{:?}", stream.err());
+    assert_eq!(starts.load(Ordering::Relaxed), 0);
+    drop(lock);
+}
+
+/// D242: the build is read again once a socket answers — the daemon that
+/// answers may not be the one first read — and one of another build is
+/// named, not spoken to.
+#[test]
+fn a_socket_that_answers_is_checked_for_its_build() {
+    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    let lock = hold_lock(&dirs, &molf_platform::running::record(std::process::id(), "test"));
+    let binding = {
+        let dirs = dirs.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "a1b2c3d")).unwrap();
+            molf_server::run_in_process(dirs).expect("bound")
+        })
+    };
+    let mut start = || Ok(());
+    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), false, &Default::default());
+    let _daemon = binding.join().unwrap();
+    assert!(
+        matches!(&stream, Err(molf_client::daemon::NoDaemon::OtherBuild { build, .. }) if build == "a1b2c3d"),
+        "{:?}",
+        stream.map(drop)
+    );
+    drop(lock);
+}
+
+/// DM1: with the lock free and no socket, the daemon is started, and
+/// started once more after two seconds if the lock stays free — the one
+/// before may have lost the lock to a daemon that was leaving.
+#[test]
+fn a_daemon_that_never_came_is_started_again() {
+    use std::sync::{Arc, Mutex};
+
+    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    dirs.ensure_runtime().unwrap();
+    let started: Arc<Mutex<Vec<molf_server::InProcess>>> = Arc::default();
+    let mut starts = 0;
+    let begun = std::time::Instant::now();
+    let mut start = || {
+        starts += 1;
+        // The first start goes nowhere; the second serves.
+        if starts == 2 {
+            started.lock().unwrap().push(molf_server::run_in_process(dirs.clone())?);
+        }
+        Ok(())
+    };
+    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), false, &Default::default());
+    assert!(stream.is_ok());
+    assert_eq!(starts, 2);
+    assert!(begun.elapsed() >= std::time::Duration::from_secs(2), "started again only after two seconds");
 }
 
 /// A connection that never finishes its handshake counts as a client, and a

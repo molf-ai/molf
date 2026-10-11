@@ -23,7 +23,7 @@ use molf_platform::Dirs;
 const SOCKET_PATH_MAX: usize = 103;
 
 pub struct DaemonLock {
-    _file: std::fs::File,
+    file: std::fs::File,
     /// The runtime directory itself, held under a shared lock for the
     /// daemon's life. `systemd-tmpfiles` empties `/tmp` of anything older
     /// than ten days, but skips an object under a BSD lock "with everything
@@ -32,27 +32,40 @@ pub struct DaemonLock {
     _dir: std::fs::File,
 }
 
+impl DaemonLock {
+    /// Empties the record before the lock goes: a reader who comes while
+    /// the daemon is closing waits, and does not name or connect to a
+    /// daemon on its way out (D242).
+    pub fn clear(&self) {
+        let _ = self.file.set_len(0);
+    }
+}
+
 /// `Ok(None)` means somebody else holds it, which is the same as "a daemon is
 /// running", because nothing else ever takes this lock.
-pub fn try_lock(dirs: &Dirs) -> std::io::Result<Option<DaemonLock>> {
+pub fn try_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<DaemonLock>> {
     dirs.ensure_runtime()?;
     let file = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dirs.lock())?;
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if rc == 0 {
-        // The pid, for `molf-server proxy --replace`: a daemon of another
-        // build cannot be asked to leave in a protocol it does not speak
-        // (D204). Read only while the lock is held, so never a stale one.
+        // Who holds it — the pid, for `proxy --replace` and the count of
+        // sessions, and the build, for a client of another build that
+        // cannot read a hello (D204) — in one line written whole: read
+        // apart, a reader could pair this daemon's lock with the build the
+        // one before left beside it (D242). Until it is written, a reader
+        // sees no whole record and waits.
         let mut file = file;
         let _ = file.set_len(0).and_then(|()| {
-            use std::io::Write;
-            writeln!(file, "{}", std::process::id())
+            use std::io::{Seek, Write};
+            file.seek(std::io::SeekFrom::Start(0))?;
+            file.write_all(molf_platform::running::record(std::process::id(), build).as_bytes())
         });
         let dir = std::fs::File::open(&dirs.runtime)?;
         // SAFETY: a plain syscall on a descriptor we own.
         if unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } != 0 {
             tracing::warn!("runtime directory not locked: {}", std::io::Error::last_os_error());
         }
-        return Ok(Some(DaemonLock { _file: file, _dir: dir }));
+        return Ok(Some(DaemonLock { file, _dir: dir }));
     }
     let error = std::io::Error::last_os_error();
     if error.raw_os_error() == Some(libc::EWOULDBLOCK) { Ok(None) } else { Err(error) }

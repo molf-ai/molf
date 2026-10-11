@@ -47,6 +47,18 @@ impl Drop for Dirs {
     }
 }
 
+/// The record in the daemon's lock: its pid and its build (D242).
+fn record(dirs: &Dirs) -> (u32, String) {
+    let text = std::fs::read_to_string(dirs.runtime.join("daemon.lock")).unwrap();
+    let (pid, build) = text.trim().split_once(' ').expect("a whole record");
+    (pid.parse().unwrap(), build.to_string())
+}
+
+/// The daemon `pid` written down as of `build`, as an update leaves it.
+fn pretend(dirs: &Dirs, pid: u32, build: &str) {
+    std::fs::write(dirs.runtime.join("daemon.lock"), format!("{pid} {build}\n")).unwrap();
+}
+
 /// The proxy's status line, read a byte at a time: whatever follows it is
 /// the protocol and must stay in the socket.
 fn status(stream: &mut UnixStream) -> serde_json::Value {
@@ -91,14 +103,14 @@ fn the_proxy_starts_the_daemon_and_then_is_a_pipe() {
     let dirs = dirs();
     let (mut stream, mut child) = local(&dirs, &[]);
     assert_eq!(status(&mut stream)["status"], "ready");
-    let build = std::fs::read_to_string(dirs.runtime.join("daemon.build")).unwrap();
+    let daemon = record(&dirs);
     talk(stream);
     let _ = child.wait();
 
     // The daemon outlives its proxy (DM1), and a second one joins it.
     let (mut stream, mut child) = local(&dirs, &[]);
     assert_eq!(status(&mut stream)["status"], "ready");
-    assert_eq!(std::fs::read_to_string(dirs.runtime.join("daemon.build")).unwrap(), build);
+    assert_eq!(record(&dirs), daemon);
     talk(stream);
     let _ = child.wait();
 }
@@ -112,8 +124,8 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     assert_eq!(status(&mut stream)["status"], "ready");
     drop(stream);
     let _ = child.wait();
-    let ours = std::fs::read_to_string(dirs.runtime.join("daemon.build")).unwrap().trim().to_string();
-    std::fs::write(dirs.runtime.join("daemon.build"), "a1b2c3d\n").unwrap();
+    let (pid, ours) = record(&dirs);
+    pretend(&dirs, pid, "a1b2c3d");
 
     let (mut stream, mut child) = local(&dirs, &[]);
     let answer = status(&mut stream);
@@ -124,11 +136,11 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     assert_eq!(answer["sessions"], 0);
     let _ = child.wait();
 
-    let pid = std::fs::read_to_string(dirs.runtime.join("daemon.lock")).unwrap();
     let (mut stream, mut child) = local(&dirs, &["--replace"]);
     assert_eq!(status(&mut stream)["status"], "ready");
-    assert_ne!(std::fs::read_to_string(dirs.runtime.join("daemon.lock")).unwrap(), pid, "a new daemon");
-    assert_eq!(std::fs::read_to_string(dirs.runtime.join("daemon.build")).unwrap().trim(), ours);
+    let (new, build) = record(&dirs);
+    assert_ne!(new, pid, "a new daemon");
+    assert_eq!(build, ours);
     talk(stream);
     let _ = child.wait();
 }
@@ -185,7 +197,8 @@ fn the_commands_do_not_talk_to_a_daemon_of_another_build() {
     assert_eq!(status(&mut stream)["status"], "ready");
     drop(stream);
     let _ = child.wait();
-    std::fs::write(dirs.runtime.join("daemon.build"), "a1b2c3d\n").unwrap();
+    let (pid, _) = record(&dirs);
+    pretend(&dirs, pid, "a1b2c3d");
 
     let run = |command: &str| Command::new(SERVER).arg(command).args(&dirs.flags).output().unwrap();
     let status = run("status");

@@ -30,7 +30,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use molf_platform::{Dirs, running};
+use molf_platform::{
+    Dirs,
+    running::{self, Daemon},
+};
 
 /// How long between looks at the socket while a daemon is starting. Measured
 /// in the spike: 21 ms from "no daemon" to "connected".
@@ -113,49 +116,64 @@ pub fn ensure(
     dirs: &Dirs,
     build: &str,
     mut start: Option<&mut dyn FnMut() -> io::Result<()>>,
-    replace: bool,
+    mut replace: bool,
     wait: &Wait,
 ) -> Result<UnixStream, NoDaemon> {
-    if let Some(running) = running::build(dirs).filter(|running| running != build) {
-        if !replace {
-            return Err(NoDaemon::OtherBuild { build: running, sessions: running::sessions(dirs) });
-        }
-        running::stop(dirs).map_err(NoDaemon::NotStopped)?;
-    }
-    let first = match UnixStream::connect(dirs.socket()) {
-        Ok(socket) => return Ok(socket),
-        Err(error) => error,
-    };
-    let Some(start) = start.as_mut() else { return Err(NoDaemon::NotRunning(first)) };
-    // The lock held and no socket yet: a daemon of this build is on its
-    // way — bound only once its login shell has answered (D208). Another
-    // start would only lose the race for the lock; it is waited for, and
-    // started anew only if the lock comes free without a socket.
-    if !running::lock_held(dirs).unwrap_or(false) {
-        start().map_err(NoDaemon::NotStarted)?;
-    }
-    let mut started_at = Instant::now();
+    let mut started_at: Option<Instant> = None;
     let mut free = Duration::ZERO;
     let mut looked = Instant::now();
     loop {
-        if let Ok(socket) = UnixStream::connect(dirs.socket()) {
-            return Ok(socket);
+        let daemon = running::daemon(dirs);
+        if let Daemon::Running { build: other, .. } = &daemon
+            && other != build
+        {
+            if !replace {
+                return Err(NoDaemon::OtherBuild { build: other.clone(), sessions: running::sessions(dirs) });
+            }
+            running::stop(dirs).map_err(NoDaemon::NotStopped)?;
+            replace = false;
+            continue;
+        }
+        // A lock whose record is not whole is a daemon coming or going
+        // (D242): who would answer is not known, so nobody is asked yet.
+        let answered = match daemon {
+            Daemon::Changing => Err(io::Error::other("a daemon is starting or leaving")),
+            _ => UnixStream::connect(dirs.socket()),
+        };
+        match answered {
+            // Read again now that a socket answered: between the first
+            // read and the connection the daemon may have left and another
+            // build's taken its place. A daemon in a test holds no lock
+            // and is taken as it answers.
+            Ok(socket) => match running::daemon(dirs) {
+                Daemon::Running { build: other, .. } if other != build => continue,
+                Daemon::Changing => {}
+                _ => return Ok(socket),
+            },
+            Err(error) if start.is_none() => return Err(NoDaemon::NotRunning(error)),
+            Err(_) => {}
         }
         if wait.cancel.as_ref().is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
             return Err(NoDaemon::Cancelled);
         }
+        // The lock held and no socket yet: a daemon is on its way — bound
+        // only once its login shell has answered (D208). Another start
+        // would only lose the race for the lock; it is waited for, and
+        // started anew only if the lock stays free without a socket.
         let held = running::lock_held(dirs).unwrap_or(false);
         if !held {
             free += looked.elapsed();
             if let Some(limit) = wait.give_up.filter(|limit| free >= *limit) {
                 return Err(NoDaemon::GaveUp(limit));
             }
+            if let Some(start) = start.as_mut()
+                && started_at.is_none_or(|at| at.elapsed() > RESPAWN_AFTER)
+            {
+                start().map_err(NoDaemon::NotStarted)?;
+                started_at = Some(Instant::now());
+            }
         }
         looked = Instant::now();
-        if started_at.elapsed() > RESPAWN_AFTER && !held {
-            start().map_err(NoDaemon::NotStarted)?;
-            started_at = Instant::now();
-        }
         std::thread::sleep(POLL);
     }
 }

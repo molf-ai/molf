@@ -129,12 +129,6 @@ impl Dirs {
         self.runtime.join("daemon.lock")
     }
 
-    /// The running daemon's build (D204), beside its lock: what a client of
-    /// another build reads instead of a hello it could not parse.
-    pub fn build_file(&self) -> PathBuf {
-        self.runtime.join("daemon.build")
-    }
-
     /// Where sessions find the ssh agent of the newest connection through
     /// `molf-server proxy`: a link moved on every connection, as tmux's
     /// `update-environment` does for `SSH_AUTH_SOCK`.
@@ -362,7 +356,6 @@ mod tests {
         assert_eq!(dirs.windows_state_file(), PathBuf::from("/s/windows.json"));
         assert_eq!(dirs.socket(), PathBuf::from("/r/daemon.sock"));
         assert_eq!(dirs.lock(), PathBuf::from("/r/daemon.lock"));
-        assert_eq!(dirs.build_file(), PathBuf::from("/r/daemon.build"));
         assert_eq!(dirs.hooks_socket(), PathBuf::from("/r/hooks.sock"));
         assert_eq!(dirs.shim_dir(), PathBuf::from("/r/bin"));
         assert_eq!(dirs.shell_dir(), PathBuf::from("/r/shell"));

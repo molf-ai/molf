@@ -54,7 +54,7 @@ pub use crate::{
 /// Runs as the daemon: detach, take the lock, bind, serve, and leave when
 /// the hub says so. Returns only when another daemon already holds the lock.
 /// `tray` starts the tray's process (TR2); `None` runs without one. `build`
-/// is the build's identifier (D204), written beside the lock. `settle` runs
+/// is the build's identifier (D204), written into the lock with the pid. `settle` runs
 /// once this process is the daemon and before anyone is served, on its only
 /// thread: where the environment is made the login shell's (D208).
 pub fn run(dirs: Dirs, tray: Option<StartTray>, build: &str, settle: impl FnOnce()) -> std::io::Result<()> {
@@ -64,11 +64,9 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>, build: &str, settle: impl FnOnce
     // gets to be the daemon. Every loser must leave before touching the
     // socket file: unlinking a socket the winner just bound is how you end up
     // with two daemons serving two different sets of sessions (DM2).
-    let Some(lock) = lifecycle::try_lock(&dirs)? else {
+    let Some(lock) = lifecycle::try_lock(&dirs, build)? else {
         return Ok(());
     };
-    // Before the socket: whoever finds the socket answering may read it.
-    molf_platform::atomic::write(&dirs.build_file(), format!("{build}\n").as_bytes())?;
     settle();
     let listener = lifecycle::bind(&dirs, &lock)?;
     // After `bind`: the helper's first act is to connect.
@@ -77,6 +75,7 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>, build: &str, settle: impl FnOnce
     tracing::info!(build, run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
     std::thread::Builder::new().name("accept".into()).spawn(move || server::listen(listener, hub))?;
     let _ = leaving.recv();
+    lock.clear();
     daemon.close();
     // The lock goes with the process; nothing after this needs it.
     std::process::exit(0)

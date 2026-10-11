@@ -7,24 +7,26 @@
 
 use std::process::{Command, Stdio};
 
+use molf_platform::running::{self, Daemon};
+
 use live::{
     SOON, STARTUP,
     app::{App, Options, server_binary},
     role, wait_until,
 };
 
-/// The daemon written down as another build's, as an update leaves it.
-fn pretend_other_build(app: &App) -> String {
-    let old = std::fs::read_to_string(app.dirs.lock()).unwrap();
-    std::fs::write(app.dirs.build_file(), "a1b2c3d\n").unwrap();
-    old
+/// The daemon written down as another build's, as an update leaves it:
+/// its record in the lock names another build (D242). Its pid, returned.
+fn pretend_other_build(app: &App) -> i32 {
+    let Daemon::Running { pid, .. } = running::daemon(&app.dirs) else { panic!("no daemon to pretend with") };
+    std::fs::write(app.dirs.lock(), running::record(pid as u32, "a1b2c3d")).unwrap();
+    pid
 }
 
-fn wait_for_this_build(app: &App, old: &str) {
-    wait_until("a daemon of this build", STARTUP, || {
-        let pid = std::fs::read_to_string(app.dirs.lock()).ok()?;
-        let build = std::fs::read_to_string(app.dirs.build_file()).ok()?;
-        (pid != old && build.trim() != "a1b2c3d").then_some(())
+fn wait_for_this_build(app: &App, old: i32) {
+    wait_until("a daemon of this build", STARTUP, || match running::daemon(&app.dirs) {
+        Daemon::Running { pid, build } => (pid != old && build != "a1b2c3d").then_some(()),
+        _ => None,
     });
 }
 
@@ -42,7 +44,7 @@ fn other_build_without_sessions() {
     let old = pretend_other_build(&app);
 
     app.relaunch();
-    wait_for_this_build(&app, &old);
+    wait_for_this_build(&app, old);
     wait_until("a session", STARTUP, || app.sessions().filter(|s| !s.is_empty()));
     app.command("echo replaced-quietly");
     app.wait_output("replaced-quietly", SOON);
@@ -65,12 +67,15 @@ fn other_build_with_sessions() {
     // The question is in the window itself, not only behind the line.
     let restart = live::named(role::BUTTON, "Restart");
     wait_until("the question", SOON, || (!app.all(&restart).is_empty()).then_some(()));
-    assert_eq!(std::fs::read_to_string(app.dirs.lock()).unwrap(), old, "nothing was replaced by itself");
+    assert!(
+        matches!(running::daemon(&app.dirs), Daemon::Running { pid, .. } if pid == old),
+        "nothing was replaced by itself"
+    );
 
     let (x, y) = live::centre(app.locate(1, &restart));
     app.x.move_to(x, y);
     app.x.click(1, 1);
-    wait_for_this_build(&app, &old);
+    wait_for_this_build(&app, old);
     // And the window is a window again: a terminal answers.
     wait_until("a session", STARTUP, || app.sessions().filter(|s| !s.is_empty()));
     app.command("echo after-restart");

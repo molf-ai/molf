@@ -679,3 +679,34 @@ fn removing_a_computer_already_gone_does_nothing(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).computers()), vec![0]);
 }
+
+/// D212: a copy of the server that fails says why where the computer's
+/// state is — "Couldn't install molf", the reason — and Try again copies
+/// it again, rather than "Needs molf" with no way on until the next run.
+#[gpui_kit::test]
+fn a_failed_install_says_why_and_tries_again(cx: &mut TestAppContext) {
+    use crate::gui::computer::{line::LinkState, status::Action};
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["bare-devbox"] }"#));
+    // This machine runs what the stand-in says it lacks: the copy goes.
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.platform = Some("Plan9 mips".into());
+            shell.retry_computer(1, false, cx);
+        })
+    });
+    cx.run_until_parked();
+    let bare = Others::get(cx, "bare-devbox");
+    assert_eq!(bare.0.installs.get(), 1);
+    let status = cx.update(|cx| shell::shell(cx).read(cx).status(1));
+    assert!(matches!(
+        cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
+        LinkState::InstallFailed { .. }
+    ));
+    assert_eq!(status.word, crate::t!("computer-install-failed"));
+    assert!(status.detail.iter().any(|d| d.contains("No space left on device")), "{status:?}");
+    assert_eq!(status.action, Some(Action::Retry));
+
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
+    cx.run_until_parked();
+    assert_eq!(bare.0.installs.get(), 2, "Try again copies it again");
+}

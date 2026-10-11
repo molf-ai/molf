@@ -50,6 +50,9 @@ pub(super) struct StandIn {
     /// A try says nothing until the test does, through `events`: `ssh`
     /// waiting on a question.
     pub(super) hang: std::cell::Cell<bool>,
+    /// Copies of the server asked for (D212); each one fails, the disk
+    /// over there full.
+    pub(super) installs: std::cell::Cell<u32>,
     /// What the window last said of its questions (`Backend::asking`).
     pub(super) asking: std::cell::Cell<bool>,
 }
@@ -240,6 +243,12 @@ impl Backend for Daemon {
         }
         events.send(LinkEvent::Connected(None, Box::new(self.machine())));
         *self.0.events.borrow_mut() = Some(events);
+    }
+
+    fn install(&self, _: String, events: Events) {
+        self.0.installs.set(self.0.installs.get() + 1);
+        let failure = crate::gui::computer::link::Failure::Copy("No space left on device".into());
+        events.send(LinkEvent::Installed(Err(failure)));
     }
 
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {

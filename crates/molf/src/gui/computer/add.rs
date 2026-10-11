@@ -169,7 +169,7 @@ impl AddComputer {
         // In once the daemon there has answered — or once ssh has let molf
         // in and only molf itself is missing or of another build, which the
         // session list's foot then says how to settle.
-        let reached = matches!(state, LinkState::Connected | LinkState::Refused(_));
+        let reached = matches!(state, LinkState::Connected | LinkState::Refused(_) | LinkState::InstallFailed { .. });
         let failed = match &state {
             LinkState::Failed(failure) | LinkState::SignInFailed(failure) => Some(failure.clone()),
             _ => None,

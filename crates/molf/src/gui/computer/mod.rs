@@ -307,6 +307,11 @@ impl Shell {
         // The try this one replaces kills its `ssh`: what that one asked
         // goes with it.
         let _ = self.end_try(computer);
+        // A copy that failed is made again: the try that follows finds the
+        // server missing and puts it there anew.
+        if matches!(self.line(computer).reconnect.state(), LinkState::InstallFailed { .. }) {
+            self.installed.remove(&computer);
+        }
         let Some(line) = self.lines.get_mut(&computer) else { return };
         if replace {
             line.link.replace_next();

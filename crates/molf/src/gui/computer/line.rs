@@ -54,6 +54,12 @@ pub enum LinkState {
         done: u8,
         missing: link::Refusal,
     },
+    /// The copy of the server did not get there: why, and what it was to
+    /// settle. Try again puts it there again.
+    InstallFailed {
+        failure: link::Failure,
+        missing: link::Refusal,
+    },
 }
 
 pub(in crate::gui) type Reply = Box<dyn FnOnce(&mut Shell, CallResult, &mut Context<Shell>)>;

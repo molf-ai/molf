@@ -215,6 +215,22 @@ pub fn of(origin: &Origin, line: &Reconnect, facts: &Facts) -> Status {
                 ..blank(Level::Attention, t!("computer-sign-in-failed"), t!("computer-sign-in-title", host = host))
             }
         }
+        // Its own words: what keeps the server from getting there, and
+        // Try again, which copies it again.
+        LinkState::InstallFailed { failure, .. } => {
+            let (ours, said) = split(failure);
+            Status {
+                detail: ours.into_iter().collect(),
+                said,
+                action: Some(Action::Retry),
+                foot: true,
+                ..blank(
+                    Level::Attention,
+                    t!("computer-install-failed"),
+                    t!("computer-install-failed-title", host = host),
+                )
+            }
+        }
         LinkState::Installing { done, missing } => {
             let path = match missing {
                 Refusal::ServerMissing { path, .. } => Some(path.clone()),

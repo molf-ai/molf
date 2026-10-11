@@ -274,6 +274,7 @@ computer-retry = Try again
 computer-version-mismatch = Version mismatch
 computer-sign-in-failed = Couldn't sign in
 computer-installing = Installing molf…
+computer-install-failed = Couldn't install molf
 # Why a computer could not be reached, in molf's own words; what ssh
 # itself said is shown as it came, never through these.
 link-failed-no-ssh = ssh could not be run: { $detail }
@@ -296,6 +297,7 @@ runs-on-away = Dictation runs on { $host }, and molf can't reach it now.
 runs-on-off = Dictation runs on { $host }, and it is off there.
 runs-on-nobody = No computer can hear now: turn dictation on below.
 computer-installing-title = Installing molf on { $host }
+computer-install-failed-title = molf could not be put on { $host }
 computer-sign-in-title = { $host } did not let molf in
 computer-restart-title = Restart molf on { $host }?
 computer-restart-body = { $count ->

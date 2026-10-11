@@ -25,7 +25,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         let link::Refusal::ServerMissing { path, .. } = refusal else { return false };
-        if !(self.line(computer).origin.can_install() && self.installed.insert(computer) && self.can_install(refusal)) {
+        // Counted as put there only when it is about to be: last.
+        if !(self.line(computer).origin.can_install() && self.can_install(refusal) && self.installed.insert(computer)) {
             return false;
         }
         tracing::info!(computer, "putting this build's molf-server at {path}");
@@ -43,8 +44,8 @@ impl Shell {
         cx.notify();
     }
 
-    /// The copy is done: tried again on it, or the refusal it was to
-    /// settle stands, with the copy's failure in the log.
+    /// The copy is done: tried again on it, or why not is said where the
+    /// computer's state is, with Try again to put it there again.
     pub(in crate::gui) fn on_installed(
         &mut self,
         computer: Computer,
@@ -58,10 +59,10 @@ impl Shell {
                 line.reconnect.set(LinkState::Connecting);
                 line.link.connect();
             }
-            Err(reason) => {
-                tracing::warn!(computer, "molf-server not put there: {reason}");
+            Err(failure) => {
+                tracing::warn!(computer, "molf-server not put there: {failure}");
                 let missing = missing.clone();
-                line.reconnect.set(LinkState::Refused(missing));
+                line.reconnect.set(LinkState::InstallFailed { failure, missing });
             }
         }
         cx.notify();

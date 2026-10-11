@@ -58,6 +58,11 @@ fn remote() {
         there.screen(session.id).filter(|screen| screen.lines().any(|l| l.trim() == typed))
     });
 
+    // For a person to look at: the list with a section per computer.
+    if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
+        let _ = app.x.screenshot(&std::path::Path::new(&dir).join("remote-sections.png"));
+    }
+
     // The layout names the computer, so the next start finds it by name.
     wait_until("windows.json naming the computer", SOON, || {
         let text = std::fs::read_to_string(app.dirs.windows_state_file()).ok()?;

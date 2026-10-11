@@ -117,7 +117,11 @@ impl Sshd {
         );
         let bin = root.join("ssh-bin");
         std::fs::create_dir_all(&bin).unwrap();
-        write(&bin.join("ssh"), &format!("#!/bin/sh\nexec {} -F {} \"$@\"\n", tool("ssh").display(), client.display()), 0o755);
+        write(
+            &bin.join("ssh"),
+            &format!("#!/bin/sh\nexec {} -F {} \"$@\"\n", tool("ssh").display(), client.display()),
+            0o755,
+        );
         // Listening before the window tries.
         crate::wait_until("sshd listening", crate::SOON, || {
             std::net::TcpStream::connect(("127.0.0.1", port)).ok().map(drop)

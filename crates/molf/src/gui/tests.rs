@@ -1945,3 +1945,48 @@ fn another_computers_daemon_stopping_closes_no_window(cx: &mut TestAppContext) {
         assert_eq!(shell.link_state(), &shell::LinkState::Connected);
     });
 }
+
+/// Several computers: a section each, this machine's first; a click on a
+/// head folds it; a row of one computer let go in another's section goes
+/// back, and inside its own a drop onto the head pins it (plan/remote.md).
+#[gpui_kit::test]
+fn the_list_has_a_section_per_computer(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+    let window = cx.windows()[0];
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let id = shell.model().windows()[0].id;
+            shell.spawn_at(1, PathBuf::from("/srv"), Place::Window(id), cx);
+            shell.spawn_at(1, PathBuf::from("/srv"), Place::Window(id), cx);
+        })
+    });
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    for selector in ["computer-0", "computer-1", "session-1", "session-1-1", "session-1-2"] {
+        center(&mut vcx, selector);
+    }
+    assert!(vcx.debug_bounds("head-pinned").is_none(), "no Pinned head inside a computer's section");
+
+    // devbox's second row onto this machine's head: nothing moves.
+    let row = center(&mut vcx, "session-1-2");
+    let here = center(&mut vcx, "computer-0");
+    drag(&mut vcx, row, here);
+    let order = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell::shell(cx).read(cx).sessions().iter().map(|(k, _)| (k.computer, k.id)).collect::<Vec<_>>())
+    };
+    assert_eq!(order(cx), vec![(0, 1), (1, 1), (1, 2)]);
+
+    // Onto its own computer's head: pinned there, first in its section.
+    let row = center(&mut vcx, "session-1-2");
+    let head = center(&mut vcx, "computer-1");
+    drag(&mut vcx, row, head);
+    assert_eq!(order(cx), vec![(0, 1), (1, 2), (1, 1)]);
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).session(SessionId::new(1, 2)).unwrap().pinned));
+
+    // A click on the head folds the section.
+    let head = center(&mut vcx, "computer-1");
+    vcx.simulate_click(head, Modifiers::default());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("session-1-1").is_none(), "folded");
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).folded(1)));
+}

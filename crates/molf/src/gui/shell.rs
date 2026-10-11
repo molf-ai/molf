@@ -565,6 +565,19 @@ impl Shell {
         self.settings_computer
     }
 
+    /// The Daemon pages turn to `computer`, and ask its daemon for its
+    /// `daemon.json` if they have not yet on this connection.
+    pub fn set_settings_computer(&mut self, computer: Computer, cx: &mut Context<Self>) {
+        if !self.lines.contains_key(&computer) || self.settings_computer == computer {
+            return;
+        }
+        self.settings_computer = computer;
+        if self.settings_window.is_some() {
+            self.ask_daemon_settings();
+        }
+        cx.notify();
+    }
+
     /// The settings window's computer is on the line.
     pub fn connected(&self) -> bool {
         self.connected_to(self.settings_computer)
@@ -771,6 +784,17 @@ impl Shell {
         }
         self.save(cx);
         cx.notify();
+    }
+
+    /// "Add a computer…": into `computers`, which brings it into the window.
+    pub fn add_computer(&mut self, name: String, cx: &mut Context<Self>) {
+        let name = name.trim().to_string();
+        if name.is_empty() || self.settings().computers.iter().any(|n| n.trim() == name) {
+            return;
+        }
+        let mut list = self.settings().computers.clone();
+        list.push(name);
+        self.edit_settings(vec![Edit::set(&["computers"], list)], cx);
     }
 
     /// "Remove" in a computer's menu: out of `computers`, which takes it out
@@ -1494,6 +1518,28 @@ impl Shell {
             // Typing into it is looking at it (S10).
             TerminalEvent::Typed => self.mark_seen(session, cx),
             TerminalEvent::Retry => self.restart(session, None),
+            // The folder is on the session's machine: the desktop's dialog
+            // shows this one's, so another computer's is a path typed in,
+            // which its daemon checks (plan/remote.md).
+            TerminalEvent::ChooseFolder if session.computer != HERE => {
+                let Some(handle) = self.window_of_session(session).and_then(|w| self.handle(w)) else { return };
+                let host = self.computer_name(session.computer);
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        super::picker::open(
+                            Vec::new(),
+                            Some(Box::new(|path| Some(t!("computer-folder-typed", path = path)))),
+                            t!("computer-folder-placeholder", host = host.as_str()),
+                            t!("computer-folder-none"),
+                            move |path, cx| {
+                                later(cx, move |shell, _| shell.restart(session, Some(PathBuf::from(path))))
+                            },
+                            window,
+                            cx,
+                        )
+                    });
+                });
+            }
             TerminalEvent::ChooseFolder => {
                 let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
                     files: false,

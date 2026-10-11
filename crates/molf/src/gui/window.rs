@@ -254,6 +254,42 @@ impl WindowView {
         });
     }
 
+    /// "New session on…": the connected computers to choose from, this
+    /// one first; the session opens in this window's active group, in that
+    /// computer's home.
+    fn new_session_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id;
+        let choices: Vec<super::picker::Choice> = {
+            let shell = shell::shell(cx);
+            let shell = shell.read(cx);
+            shell
+                .computers()
+                .into_iter()
+                .filter(|c| shell.connected_to(*c))
+                .map(|c| super::picker::Choice {
+                    label: shell.computer_name(c),
+                    detail: (c == HERE).then(|| t!("computer-this-machine")),
+                    value: c.to_string(),
+                })
+                .collect()
+        };
+        super::picker::open(
+            choices,
+            None,
+            t!("computer-pick-placeholder"),
+            t!("computer-pick-none"),
+            move |value, cx| {
+                let Ok(computer) = value.parse() else { return };
+                shell::later(cx, move |shell, cx| {
+                    let home = shell.home_of(computer).map(std::path::Path::to_path_buf).unwrap_or_else(|| "/".into());
+                    shell.spawn_at(computer, home, Place::Window(id), cx);
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
     fn register_actions(
         &self,
         root: gpui_kit::Stateful<gpui_kit::Div>,
@@ -262,6 +298,8 @@ impl WindowView {
         root.on_action(
             cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| this.new_terminal(|w| Place::Window(w.id), cx)),
         )
+        .on_action(cx.listener(|this, _: &ws_actions::NewSessionOn, window, cx| this.new_session_on(window, cx)))
+        .on_action(cx.listener(|_, _: &ws_actions::AddComputer, window, cx| super::picker_add_computer(window, cx)))
         .on_action(cx.listener(|this, _: &ws_actions::SplitRight, _, cx| {
             this.new_terminal(|w| Place::Edge { group: w.active_group(), side: Side::Right }, cx)
         }))
@@ -387,7 +425,11 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &appearance::SelectModeDark, _, cx| {
             this.act(cx, |shell, _, cx| shell.select_mode(Mode::Dark, cx))
         }))
-        .on_action(cx.listener(|_, _: &settings_actions::Open, _, cx| super::settings::open(None, cx)))
+        // On the computer of the tab in front (plan/remote.md).
+        .on_action(cx.listener(|this, _: &settings_actions::Open, _, cx| {
+            let computer = shell::shell(cx).read(cx).computer_for(this.id);
+            super::settings::open_on(None, Some(computer), cx)
+        }))
         .on_action(cx.listener(|this, _: &settings_actions::OpenFile, _, cx| {
             this.act(cx, |shell, id, cx| shell.open_config_file(HERE, shell.dirs().settings_file(), id, cx))
         }))

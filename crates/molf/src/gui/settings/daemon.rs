@@ -451,34 +451,37 @@ impl SettingsView {
         show(&self.daemon.idle, idle.to_string(), window, cx);
         let font = mono(cx);
         let about = if remote { t!("settings-idle-remote") } else { t!("settings-idle-about") };
+        // The tray is this machine's: another computer's daemon has no
+        // desktop to put an icon on (plan/remote.md).
+        let here = shell.read(cx).settings_computer() == crate::gui::table::HERE;
+        let tray_row = here.then(|| {
+            row(
+                colors,
+                t!("settings-tray"),
+                Some(t!("settings-tray-about").into()),
+                switch("tray", t!("settings-tray"), tray, |on, _, cx| {
+                    with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["tray"], on)], cx))
+                }),
+            )
+        });
         v_flex()
             .gap_6()
             .child(card(
                 colors,
-                [
-                    row(
-                        colors,
-                        t!("settings-tray"),
-                        Some(t!("settings-tray-about").into()),
-                        switch("tray", t!("settings-tray"), tray, |on, _, cx| {
-                            with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["tray"], on)], cx))
-                        }),
-                    ),
-                    row(
-                        colors,
-                        div().when(remote, |this| this.text_color(colors.faint)).child(t!("settings-idle")),
-                        Some(about.into()),
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .w(rems_from_px(80.))
-                                    .child(Input::new(&self.daemon.idle).font_family(font).disabled(remote)),
-                            )
-                            .child(div().text_xs().text_color(colors.description).child(t!("settings-seconds"))),
-                    ),
-                ],
+                tray_row.into_iter().chain([row(
+                    colors,
+                    div().when(remote, |this| this.text_color(colors.faint)).child(t!("settings-idle")),
+                    Some(about.into()),
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(rems_from_px(80.))
+                                .child(Input::new(&self.daemon.idle).font_family(font).disabled(remote)),
+                        )
+                        .child(div().text_xs().text_color(colors.description).child(t!("settings-seconds"))),
+                )]),
             ))
             .into_any_element()
     }

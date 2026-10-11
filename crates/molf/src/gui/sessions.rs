@@ -287,7 +287,8 @@ impl SessionList {
         let Dragged::Session(session) = *drag else { return };
         let Slot { computer, index: to, pinned } = self.drop_index.take().unwrap_or(fallback);
         shell::shell(cx).update(cx, |shell, _| shell.take_drag());
-        if computer != session.computer {
+        // Where it was let go decides, not where the line last stood.
+        if computer != session.computer || fallback.computer != session.computer {
             return cx.notify();
         }
         shell::later(cx, move |shell, cx| {
@@ -305,11 +306,14 @@ impl SessionList {
     /// Where a row goes when dropped on this: `target`, while the pointer
     /// is over it.
     fn track_drop(&mut self, event: &DragMoveEvent<Dragged>, target: Slot, cx: &mut Context<Self>) {
-        if matches!(event.drag(cx), Dragged::Session(s) if s.computer == target.computer)
-            && event.bounds.contains(&event.event.position)
-            && self.drop_index != Some(target)
-        {
-            self.drop_index = Some(target);
+        let Dragged::Session(dragged) = *event.drag(cx) else { return };
+        if !event.bounds.contains(&event.event.position) {
+            return;
+        }
+        // Over another computer's section there is no place for it.
+        let slot = (dragged.computer == target.computer).then_some(target);
+        if self.drop_index != slot {
+            self.drop_index = slot;
             cx.notify();
         }
     }

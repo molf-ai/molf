@@ -1,14 +1,21 @@
 //! What the daemon keeps on disk: metadata of the sessions (DM12). Never a
 //! screen, never scrollback, never a pid, never an agent's live status (D62).
 
+use molf_platform::persist::Versioned;
 use molf_proto::WirePath;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DaemonState {
+    #[serde(default)]
+    pub version: u32,
     /// In the order of the list (S3).
     #[serde(default)]
     pub sessions: Vec<SessionState>,
+}
+
+impl Versioned for DaemonState {
+    const VERSION: u32 = 1;
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -35,6 +35,8 @@ impl StoredHost {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stored {
+    #[serde(default)]
+    pub version: u32,
     /// `key_pem` and `cert_pem`; `None` before the first pairing.
     #[serde(default)]
     pub identity: Option<(String, String)>,
@@ -47,6 +49,8 @@ pub struct Stored {
 }
 
 impl Stored {
+    pub const VERSION: u32 = 1;
+
     pub fn load(storage: &dyn Storage) -> Self {
         let Some(bytes) = storage.load() else { return Self::default() };
         match serde_json::from_slice::<Self>(&bytes) {
@@ -62,7 +66,7 @@ impl Stored {
     }
 
     pub fn save(&self, storage: &dyn Storage) {
-        match serde_json::to_vec(self) {
+        match serde_json::to_vec(&Stored { version: Self::VERSION, ..self.clone() }) {
             Ok(bytes) => storage.save(bytes),
             Err(error) => tracing::error!("stored state not written: {error}"),
         }

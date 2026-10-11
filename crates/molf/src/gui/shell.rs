@@ -25,7 +25,7 @@ use molf_client::Client;
 use molf_layout::{GroupId, Place, Tab, WindowId, Workspace};
 use molf_platform::{
     Dirs,
-    persist::{self, Loaded, Writer},
+    persist::{self, Loaded, Versioned, Writer},
 };
 use molf_proto::{
     Call, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, PairingClosedReason, RefusedReason,
@@ -107,6 +107,7 @@ pub enum ShellEvent {
 /// `windows.json` (W12): the layout, nothing of any screen.
 #[derive(Serialize, Deserialize)]
 struct WindowsState {
+    version: u32,
     /// The other computers by the numbers the layout's sessions carry, as
     /// this run numbered them: the next run numbers them anew and finds
     /// them by name.
@@ -116,6 +117,12 @@ struct WindowsState {
     #[serde(default)]
     folded: Vec<Option<String>>,
     layout: Workspace,
+}
+
+impl Versioned for WindowsState {
+    // Stays 1 until the first release (D209): a change of shape before it
+    // sets the old file aside instead of reading it.
+    const VERSION: u32 = 1;
 }
 
 /// The two files the window watches (C1).
@@ -1376,6 +1383,7 @@ impl Shell {
         let computers = self.lines.iter().filter_map(|(c, line)| Some((*c, line.name.clone()?))).collect();
         let folded = self.folded.iter().filter_map(|c| Some(self.lines.get(c)?.name.clone())).collect();
         writer.save_owned(WindowsState {
+            version: WindowsState::VERSION,
             computers,
             folded,
             layout: self.layout.model.clone(),

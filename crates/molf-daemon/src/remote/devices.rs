@@ -6,7 +6,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use molf_platform::persist::{self, Loaded, Writer};
+use molf_platform::persist::{self, Loaded, Versioned, Writer};
 use molf_proto::DeviceInfo;
 use molf_tls::Fingerprint;
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DevicesFile {
     #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
     pub devices: Vec<DeviceRecord>,
+}
+
+impl Versioned for DevicesFile {
+    const VERSION: u32 = 1;
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -85,7 +91,7 @@ impl Devices {
 
     pub fn save(&self) {
         if let Some(writer) = &self.writer {
-            writer.save(&DevicesFile { devices: self.records.clone() });
+            writer.save(&DevicesFile { version: DevicesFile::VERSION, devices: self.records.clone() });
         }
     }
 

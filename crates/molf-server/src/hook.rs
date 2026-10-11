@@ -6,7 +6,7 @@
 //! it down and gets out of the way:
 //!
 //! ```text
-//! {"v":2,"agent":"claude","event":"Stop","session":7,"incarnation":2,"run":"4711-1726740000"}
+//! {"v":1,"agent":"claude","event":"Stop","session":7,"incarnation":2,"run":"4711-1726740000"}
 //! {"session_id":"…","stop_hook_active":false}
 //! ```
 //!
@@ -83,7 +83,7 @@ pub fn run(mut args: impl Iterator<Item = String>) {
     };
 
     let header = format!(
-        "{{\"v\":2,\"agent\":\"{}\",\"event\":\"{}\",\"session\":{session},\"incarnation\":{incarnation},\"run\":\"{}\"}}\n",
+        "{{\"v\":1,\"agent\":\"{}\",\"event\":\"{}\",\"session\":{session},\"incarnation\":{incarnation},\"run\":\"{}\"}}\n",
         token(&agent),
         token(&event),
         token(&run),

@@ -519,9 +519,15 @@ impl HostLink {
     /// are there (T6). Blocks for the answer. Without a connection, the rows
     /// the phone held are the text; a history renumbered since is `Err`
     /// with the notice's code — nothing is copied rather than other text.
-    pub fn read_selection(&self, session: SessionId, read: SelectionRead) -> Result<String, String> {
+    /// The connection is handed in, taken out of the link beforehand: the
+    /// answer is waited for with no lock of the core held.
+    pub fn read_selection(
+        client: Option<Arc<Client>>,
+        session: SessionId,
+        read: SelectionRead,
+    ) -> Result<String, String> {
         let SelectionRead { start, end, revision, incarnation, here } = read;
-        let (Some(client), Some(incarnation)) = (self.client(), incarnation) else {
+        let (Some(client), Some(incarnation)) = (client, incarnation) else {
             return here.ok_or_else(|| "failed".into());
         };
         let call = Call::ReadSelection {

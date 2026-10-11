@@ -766,6 +766,35 @@ fn a_callback_that_asks_the_core_back_never_locks_it_up() {
     assert!(finished.recv_timeout(Duration::from_secs(120)).is_ok(), "the core locked up");
 }
 
+/// The interface asks `hosts()` and `sessions()` from two hosts' threads at
+/// once: the two take the core's locks one after the other, never one under
+/// the other, or the two threads wait for each other for good.
+#[test]
+fn hosts_and_sessions_asked_at_once_never_wait_for_each_other() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let (done, finished) = channel();
+    for side in 0..2 {
+        let (core, host, done) = (core.clone(), host.clone(), done.clone());
+        std::thread::spawn(move || {
+            for _ in 0..5000 {
+                if side == 0 {
+                    core.hosts();
+                } else {
+                    core.sessions(host.clone());
+                }
+            }
+            let _ = done.send(());
+        });
+    }
+    for _ in 0..2 {
+        assert!(finished.recv_timeout(Duration::from_secs(60)).is_ok(), "hosts() and sessions() locked up");
+    }
+}
+
 /// The absolute row the phone holds with this text in it, and the column
 /// the text starts at.
 fn find_row(core: &Core, host: &str, session: u64, needle: &str) -> Option<(u64, u16)> {

@@ -145,7 +145,8 @@ impl Core {
     /// copy; the reason, if the person should hear it, comes as a
     /// `notice`.
     pub fn selection_text(&self, host: String, session: u64, read: Arc<SelectionRead>) -> Option<String> {
-        let result = self.with_link_value(&host, |link| link.read_selection(SessionId(session), read.0.clone()))?;
+        let client = self.with_link_value(&host, crate::host::HostLink::client)?;
+        let result = crate::host::HostLink::read_selection(client, SessionId(session), read.0.clone());
         match result {
             Ok(text) => Some(text),
             Err(code) => {

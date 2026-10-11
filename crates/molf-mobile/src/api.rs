@@ -56,8 +56,10 @@ pub(crate) struct Inner {
     pub(crate) listener: Arc<dyn Listener>,
     device_name: String,
     pub(crate) stored: Mutex<Stored>,
-    /// Never held while `stored` is taken, nor while waiting for anything:
-    /// a host's thread tells the interface, and the interface asks back.
+    /// Never held together with `stored`, whichever is taken first, nor
+    /// while waiting for anything: two hosts' threads tell the interface at
+    /// once, and the interface asks `hosts()` and `sessions()` back on them.
+    /// A link's own model lock is taken under it, never the other way.
     links: Mutex<HashMap<Fingerprint, HostLink>>,
     /// Whether the app is in front: hosts are connected only then (MB7).
     active: Arc<std::sync::atomic::AtomicBool>,
@@ -105,14 +107,20 @@ impl Core {
     }
 
     pub fn hosts(&self) -> Vec<HostInfo> {
-        let links = self.inner.links.lock().unwrap();
+        // What the links know is read first and `links` let go before
+        // `stored` is taken: the two are never held together (see `Inner`).
+        type Live = (Option<String>, (HostState, usize, usize), bool);
+        let live: HashMap<Fingerprint, Live> = {
+            let links = self.inner.links.lock().unwrap();
+            links.iter().map(|(fp, link)| (*fp, (link.name(), link.summary(), link.voice()))).collect()
+        };
         let (stored, voice_host) = {
             let mut stored = self.inner.stored.lock().unwrap();
             // The name a computer gives itself replaces the one it was
             // paired under, and is remembered for when it is away (D218).
             let mut renamed = false;
             for host in &mut stored.hosts {
-                let named = host.fingerprint().and_then(|fp| links.get(&fp)).and_then(HostLink::name);
+                let named = host.fingerprint().and_then(|fp| live.get(&fp)).and_then(|(name, _, _)| name.clone());
                 if let Some(name) = named.filter(|name| *name != host.name) {
                     host.name = name;
                     renamed = true;
@@ -126,10 +134,10 @@ impl Core {
         stored
             .into_iter()
             .map(|host| {
-                let link = host.fingerprint().and_then(|fp| links.get(&fp));
-                let (state, sessions, waiting) = link.map_or((HostState::Offline, 0, 0), HostLink::summary);
+                let link = host.fingerprint().and_then(|fp| live.get(&fp));
+                let (state, sessions, waiting) = link.map_or((HostState::Offline, 0, 0), |(_, summary, _)| *summary);
                 HostInfo {
-                    voice: link.is_some_and(HostLink::voice),
+                    voice: link.is_some_and(|(_, _, voice)| *voice),
                     voice_host: voice_host.as_deref() == Some(host.fingerprint.as_str()),
                     id: host.fingerprint,
                     name: host.name,
@@ -146,13 +154,15 @@ impl Core {
     /// whose side the daemon changed since the last look goes to the line
     /// first (D115, D233).
     pub fn sessions(&self, host: String) -> Vec<SessionRow> {
+        // The flips and sides are read under `links`, which is let go
+        // before `stored` is taken: the two are never held together.
+        let news = self.with_link_value(&host, |link| {
+            let flipped = link.take_flipped();
+            let sides = link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>());
+            (flipped, sides)
+        });
         let order = {
             let mut stored = self.inner.stored.lock().unwrap();
-            let news = self.with_link_value(&host, |link| {
-                let flipped = link.take_flipped();
-                let sides = link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>());
-                (flipped, sides)
-            });
             if let Some((flipped, sides)) = news.filter(|(flipped, _)| !flipped.is_empty()) {
                 for session in flipped {
                     let rows = sides.iter().map(|(id, pinned)| ((host.clone(), *id), *pinned));
@@ -513,9 +523,9 @@ impl Core {
         identity
     }
 
-    /// Lock order: `stored` before `links`, and neither is held while
-    /// the other is taken the wrong way round — a host's thread tells the
-    /// interface, and the interface asks `hosts()` back on that thread.
+    /// `stored` and `links` are taken one after the other, never one under
+    /// the other (see `Inner::links`); a link made meanwhile by another
+    /// caller is checked for again under `links`.
     fn connect_host(&self, fingerprint: Fingerprint) {
         if !self.inner.active.load(std::sync::atomic::Ordering::Acquire) {
             return;

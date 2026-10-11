@@ -421,6 +421,40 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
     assert!(again.is_ok());
 }
 
+/// A daemon of this build holds the lock and has not bound its socket yet —
+/// its login shell is slow (D208): the client waits for it rather than
+/// starting a second one that would only lose the race for the lock.
+#[test]
+fn a_daemon_on_its_way_is_waited_for_not_started_again() {
+    use std::os::fd::AsRawFd as _;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    dirs.ensure_runtime().unwrap();
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.lock()).unwrap();
+    // SAFETY: a plain syscall on a descriptor we own.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+    std::fs::write(dirs.build_file(), "test\n").unwrap();
+    let binding = {
+        let dirs = dirs.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            molf_server::run_in_process(dirs).expect("bound")
+        })
+    };
+    let starts = AtomicUsize::new(0);
+    let mut start = || {
+        starts.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    };
+    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), false, &AtomicBool::new(false));
+    let _daemon = binding.join().unwrap();
+    assert!(stream.is_ok());
+    assert_eq!(starts.load(Ordering::Relaxed), 0, "a second daemon was started");
+    drop(lock);
+}
+
 /// A connection that never finishes its handshake counts as a client, and a
 /// client keeps the daemon from leaving: it is dropped instead of kept.
 #[test]

@@ -81,7 +81,9 @@ impl std::error::Error for NoDaemon {}
 /// started. With `start` `None` nothing is started: a window must not bring
 /// back a daemon the person stopped (PR16), and a command that only looks
 /// must not leave one behind. `start` must return once the daemon is on its
-/// way, not once it serves; it is called again when the lock stays free.
+/// way, not once it serves; it is called again when the lock stays free,
+/// and not at all while a daemon of this build holds the lock and has not
+/// bound its socket yet.
 ///
 /// Blocks, so a window calls it from a background thread; `cancel` ends the
 /// wait. There is no deadline of its own (D66): a machine under load takes
@@ -104,7 +106,13 @@ pub fn ensure(
         Err(error) => error,
     };
     let Some(start) = start.as_mut() else { return Err(NoDaemon::NotRunning(first)) };
-    start().map_err(NoDaemon::NotStarted)?;
+    // The lock held and no socket yet: a daemon of this build is on its
+    // way — bound only once its login shell has answered (D208). Another
+    // start would only lose the race for the lock; it is waited for, and
+    // started anew only if the lock comes free without a socket.
+    if !running::lock_held(dirs).unwrap_or(false) {
+        start().map_err(NoDaemon::NotStarted)?;
+    }
     let mut started_at = Instant::now();
     loop {
         if let Ok(socket) = UnixStream::connect(dirs.socket()) {

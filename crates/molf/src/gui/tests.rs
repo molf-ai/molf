@@ -1990,3 +1990,26 @@ fn the_list_has_a_section_per_computer(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("session-1-1").is_none(), "folded");
     assert!(cx.update(|cx| shell::shell(cx).read(cx).folded(1)));
 }
+
+/// D203: whose daemon recognises — the one `voice.host` names; without a
+/// name, the session's own computer when its daemon has voice on, else the
+/// first that has.
+#[gpui_kit::test]
+fn dictation_goes_to_the_computer_that_can_hear_it(cx: &mut TestAppContext) {
+    let here = Daemon::default();
+    here.0.voice_off.set(true);
+    launch_with_settings(cx, here, Some(r#"{ "computers": ["devbox"] }"#));
+    let host = |cx: &mut TestAppContext, near| cx.update(|cx| shell::shell(cx).read(cx).voice_host(near));
+    assert_eq!(host(cx, Some(0)), Some(1), "this machine has voice off: devbox hears it");
+    assert_eq!(host(cx, None), Some(1));
+
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(0, Update::Voice { enabled: true }, cx)));
+    assert_eq!(host(cx, Some(0)), Some(0), "the session's own computer first");
+    assert_eq!(host(cx, Some(1)), Some(1));
+
+    // Named in the settings: that one, whatever session is dictated into.
+    let edit = molf_settings::Edit::set(&["voice", "host"], "devbox");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.edit_settings(vec![edit], cx)));
+    cx.run_until_parked();
+    assert_eq!(host(cx, Some(0)), Some(1));
+}

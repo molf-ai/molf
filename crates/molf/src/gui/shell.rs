@@ -189,6 +189,8 @@ struct Line {
     state: LinkState,
     /// Its daemon's list has come at least once this run.
     listed: bool,
+    /// Its daemon has voice input on (V8, `Update::Voice`).
+    voice: bool,
     /// The daemon's machine, as its hello said (plan/remote.md, step 4).
     facts: Facts,
     /// Calls answered in order with the updates (`Link::request`).
@@ -252,6 +254,7 @@ impl Line {
             link,
             state: LinkState::Connecting,
             listed: false,
+            voice: false,
             facts,
             replies: HashMap::new(),
             next_token: 1,
@@ -760,6 +763,18 @@ impl Shell {
     }
 
     /// Every computer the window has, this machine first.
+    /// Whose daemon recognises a dictation into a session of `near`
+    /// (D203): the one `voice.host` names, when it is on the line and has
+    /// voice on; without a name, `near` when it has, else the first
+    /// computer that has. `None`: nobody would.
+    pub fn voice_host(&self, near: Option<Computer>) -> Option<Computer> {
+        let ready = |c: &Computer| self.lines.get(c).is_some_and(|l| l.voice && l.state == LinkState::Connected);
+        if let Some(name) = self.settings().voice.host.as_deref() {
+            return self.computers().into_iter().find(|c| self.computer_name(*c) == name).filter(ready);
+        }
+        near.filter(ready).or_else(|| self.computers().into_iter().find(ready))
+    }
+
     pub fn computers(&self) -> Vec<Computer> {
         self.lines.keys().copied().collect()
     }
@@ -2191,13 +2206,12 @@ impl Shell {
             // Only phones are sent this; a window that gets it has nothing
             // to show it on.
             Update::MobileSettings { .. } => {}
-            // Dictation goes to this machine's daemon until the window can
-            // choose (plan/remote.md, step 7).
-            Update::Voice { enabled } if computer == HERE => {
-                self.voice.enabled = enabled;
+            // Each daemon says whether it recognises; which one does is
+            // chosen per dictation (D203).
+            Update::Voice { enabled } => {
+                self.line_mut(computer).voice = enabled;
                 cx.notify();
             }
-            Update::Voice { .. } => {}
             Update::DaemonSettings(state) => self.take_daemon_settings(computer, state, cx),
         }
     }

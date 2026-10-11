@@ -24,6 +24,7 @@ use super::{
     control::control_with_id,
     sessions::SessionList,
     shell::{self, Dragged, LinkState, Shell, ShellEvent},
+    table::HERE,
     voice,
 };
 use crate::gui::scale::{rems_from_px, scaled_px};
@@ -247,8 +248,9 @@ impl WindowView {
         self.act(cx, move |shell, id, cx| {
             let Some(window) = shell.model().window(id) else { return };
             let place = place(window);
-            let cwd = shell.cwd_for(id);
-            shell.spawn_at(cwd, place, cx);
+            // On the computer of the tab in front, where the person is.
+            let (computer, cwd) = (shell.computer_for(id), shell.cwd_for(id));
+            shell.spawn_at(computer, cwd, place, cx);
         });
     }
 
@@ -280,7 +282,7 @@ impl WindowView {
             this.act(cx, |shell, id, cx| {
                 let model = shell.model();
                 if let Some(session) = model.selected_tab(id).and_then(|t| model.tab(t)).and_then(|t| t.session()) {
-                    shell.toggle_pin(shell::wire_id(session), cx);
+                    shell.toggle_pin(session, cx);
                 }
             })
         }))
@@ -329,7 +331,7 @@ impl WindowView {
         .on_action(cx.listener(|this, action: &sessions_actions::ShowNth, _, cx| {
             let n = action.0 as usize;
             this.act(cx, move |shell, id, cx| {
-                let Some(session) = n.checked_sub(1).and_then(|i| shell.sessions().get(i)).map(|s| s.id) else {
+                let Some(session) = n.checked_sub(1).and_then(|i| shell.sessions().get(i).map(|(k, _)| *k)) else {
                     return;
                 };
                 shell.reveal(session, id, cx);
@@ -387,14 +389,17 @@ impl WindowView {
         }))
         .on_action(cx.listener(|_, _: &settings_actions::Open, _, cx| super::settings::open(None, cx)))
         .on_action(cx.listener(|this, _: &settings_actions::OpenFile, _, cx| {
-            this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs().settings_file(), id, cx))
+            this.act(cx, |shell, id, cx| shell.open_config_file(HERE, shell.dirs().settings_file(), id, cx))
         }))
         .on_action(cx.listener(|this, _: &keymap_actions::OpenFile, _, cx| {
-            this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs().keymap_file(), id, cx))
+            this.act(cx, |shell, id, cx| shell.open_config_file(HERE, shell.dirs().keymap_file(), id, cx))
         }))
         .on_action(cx.listener(|this, _: &daemon_actions::OpenFile, _, cx| {
+            // The daemon of the tab in front: its machine's file.
             this.act(cx, |shell, id, cx| {
-                shell.open_config_file(shell.machine().daemon_file.as_path().to_path_buf(), id, cx)
+                let computer = shell.computer_for(id);
+                let file = shell.machine_of(computer).daemon_file.as_path().to_path_buf();
+                shell.open_config_file(computer, file, id, cx)
             })
         }))
         // The phones live on the settings window's Remote access page (C13):
@@ -667,7 +672,8 @@ impl WindowView {
     ) -> AnyElement {
         let theme: &Theme = cx.theme();
         let tab_id = tab.id;
-        let session = tab.session().and_then(|s| shell.session(shell::wire_id(s)));
+        let key = tab.session();
+        let session = key.and_then(|s| shell.session(s));
         let label: SharedString = match tab.content {
             Content::SessionList => t!("sessions-title").into(),
             Content::Session(_) => session.map(|s| s.name.clone()).unwrap_or_default().into(),
@@ -678,12 +684,12 @@ impl WindowView {
         // few seconds it lasts.
         let dictating = shell
             .dictation()
-            .filter(|dictation| session.is_some_and(|s| s.id == dictation.target.session))
+            .filter(|dictation| key.is_some_and(|k| k == dictation.target.session))
             .map(|dictation| voice::target_dot(dictation, cx));
-        let bell = session.is_some_and(|s| shell.bell(s.id));
+        let bell = key.is_some_and(|k| shell.bell(k));
         // A pinned session's tab only hides (D115), and says so: a dash, not
         // a cross.
-        let pinned = session.map(|s| (s.id, s.pinned));
+        let pinned = key.zip(session).map(|(k, s)| (k, s.pinned));
         let hides = pinned.is_some_and(|(_, pinned)| pinned);
         let (close_icon, close_label) =
             if hides { (IconName::Minus, t!("tab-hide")) } else { (IconName::Close, t!("tab-close")) };
@@ -797,9 +803,8 @@ impl WindowView {
                 // begin (D115); the list's tab stands with the pinned ones
                 // but draws no line of its own. Dropped on the line, a tab
                 // is pinned and last among them (D123).
-                let pinned = |tab: &molf_layout::Tab| {
-                    tab.session().and_then(|s| shell.session(shell::wire_id(s))).is_some_and(|s| s.pinned)
-                };
+                let pinned =
+                    |tab: &molf_layout::Tab| tab.session().and_then(|s| shell.session(s)).is_some_and(|s| s.pinned);
                 let boundary = i > 0 && !pinned(tab) && tab.session().is_some() && pinned(&group.tabs()[i - 1]);
                 let line = boundary.then(|| {
                     div()
@@ -1033,7 +1038,9 @@ impl WindowView {
             LinkState::Failed(_) => t!("daemon-failed", log = shell.dirs().daemon_log().display().to_string()),
             LinkState::SeatTaken => t!("daemon-seat-taken"),
             LinkState::NoSessionList(reason) => t!("daemon-no-session-list", reason = reason.as_str()),
-            LinkState::Connected => return None,
+            // Only this machine's line is the window's to speak of; another
+            // computer's state is in its section of the list.
+            LinkState::Connected | LinkState::Stopped | LinkState::Refused(_) => return None,
         };
         let theme = cx.theme();
         Some(
@@ -1052,8 +1059,7 @@ impl WindowView {
 
 /// Whether `window` has `session` on screen: the selected tab of one of its
 /// groups, not merely one of its tabs.
-fn shows(model: &molf_layout::Workspace, window: WindowId, session: molf_proto::SessionId) -> bool {
-    let session = shell::layout_id(session);
+fn shows(model: &molf_layout::Workspace, window: WindowId, session: super::table::Key) -> bool {
     model
         .window(window)
         .is_some_and(|w| w.groups().any(|group| group.selected().and_then(|tab| tab.session()) == Some(session)))

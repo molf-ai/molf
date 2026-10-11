@@ -7,7 +7,7 @@ use molf_layout::{
 };
 
 fn s(n: u64) -> SessionId {
-    SessionId(n)
+    SessionId::new(0, n)
 }
 
 /// A workspace whose first window shows sessions `1..=n` in one group.
@@ -68,7 +68,7 @@ fn a_strip_follows_the_order_it_is_given() {
     ws.move_tab(list, Place::Group { group, index: Some(2) }).unwrap();
     let strip = |ws: &Workspace| ws.windows()[0].active().tabs().iter().map(|t| t.id).collect::<Vec<_>>();
     ws.select(tabs[1]).unwrap();
-    let rank = |session: SessionId| match session.0 {
+    let rank = |session: SessionId| match session.id {
         3 => Some(0),
         1 => Some(1),
         2 => Some(2),
@@ -728,12 +728,12 @@ fn random_op(ws: &Workspace, rng: &mut Rng, next_session: &mut u64) -> Op {
         17 => Op::HideList(window),
         0..=2 => {
             *next_session += 1;
-            Op::Open(SessionId(*next_session), random_place(ws, rng))
+            Op::Open(s(*next_session), random_place(ws, rng))
         }
-        3 => Op::Reopen(SessionId(rng.below(*next_session as usize + 1) as u64), random_place(ws, rng)),
+        3 => Op::Reopen(s(rng.below(*next_session as usize + 1) as u64), random_place(ws, rng)),
         4..=6 => rng.pick(&tabs).map_or(Op::Nothing, |tab| Op::Move(tab, random_place(ws, rng))),
         7 => rng.pick(&tabs).map_or(Op::Nothing, Op::Close),
-        8 => Op::Exit(SessionId(rng.below(*next_session as usize + 1) as u64)),
+        8 => Op::Exit(s(rng.below(*next_session as usize + 1) as u64)),
         9 | 10 => Op::Cycle(window, delta),
         11 => Op::Focus(window, side),
         12 => Op::ToPane(window, side),
@@ -984,4 +984,24 @@ fn a_window_carried_away_by_its_only_terminal_takes_its_list() {
     assert_eq!(w.list_tab(), Some(list), "and its list went along");
     let Node::Split(split) = w.root() else { panic!() };
     assert!(matches!(&split.children[1].node, Node::Group(g) if g.only_list()), "on the side it stood");
+}
+
+/// A layout written by a run that numbered the computers otherwise comes
+/// back under this run's numbers; a computer this run does not have loses
+/// its tabs (plan/remote.md, step 5).
+#[test]
+fn sessions_are_renumbered_by_computer() {
+    let (mut ws, _) = with_tabs(2);
+    let group = ws.windows()[0].active_group();
+    ws.open(SessionId::new(7, 1), Place::Group { group, index: None }).unwrap();
+    ws.open(SessionId::new(9, 1), Place::Group { group, index: None }).unwrap();
+    ws.renumber_sessions(|s| match s.computer {
+        0 => Some(s),
+        7 => Some(SessionId::new(2, s.id)),
+        _ => None,
+    });
+    ws.check().unwrap();
+    let mut sessions = ws.sessions();
+    sessions.sort();
+    assert_eq!(sessions, vec![s(1), s(2), SessionId::new(2, 1)]);
 }

@@ -65,7 +65,7 @@ impl State {
         let view = cx.weak_entity();
         self.rescanning = rescan;
         shell::later(cx, move |shell, _| {
-            shell.request(Call::Agents { rescan }, move |_, result, cx| {
+            shell.request(shell.settings_computer(), Call::Agents { rescan }, move |_, result, cx| {
                 let _ = view.update(cx, |view, cx| {
                     view.daemon.rescanning = false;
                     if let CallResult::Agents { agents } = result {
@@ -200,7 +200,7 @@ impl SettingsView {
                 .child(div().text_xs().text_color(colors.description).child(t!("settings-lines"))),
         ));
 
-        let sessions = shell.read(cx).sessions();
+        let sessions = shell.read(cx).sessions_of(shell.read(cx).settings_computer());
         let count = sessions.len();
         let working =
             sessions.iter().filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Working)).count();
@@ -347,7 +347,7 @@ impl SettingsView {
         let track = shell.read(cx).daemon_settings().is_some_and(|daemon| daemon.settings.agents.track);
         let now = shell
             .read(cx)
-            .sessions()
+            .sessions_of(shell.read(cx).settings_computer())
             .iter()
             .filter(|s| s.agent.as_ref().is_some_and(|a| a.name == agent.command()))
             .count();

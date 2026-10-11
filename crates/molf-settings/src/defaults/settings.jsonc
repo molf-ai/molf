@@ -54,5 +54,9 @@
     // The input dictation records from, by the name the sound system gives
     // it; null follows the system's default input.
     "device": null
-  }
+  },
+  // Other computers whose sessions this window shows beside this one's, by
+  // the name ssh knows them under: "devbox", or an alias of ~/.ssh/config.
+  // molf-server must be in ~/.molf/server/<build>/ there.
+  "computers": []
 }

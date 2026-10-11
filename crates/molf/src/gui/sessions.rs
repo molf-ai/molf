@@ -1,14 +1,20 @@
-//! The session list beside the layout (S1–S3, W10): one flat list for every
-//! window, in the daemon's order. The window shows it and sends gestures as
+//! The session list beside the layout (S1–S3, W10): one list for every
+//! window, in the daemons' order. The window shows it and sends gestures as
 //! calls; the order and the names change only by a person or a reliable
 //! event of an agent.
+//!
+//! With one computer the list is as it always was: Pinned, then Sessions.
+//! With more, a section per computer, this machine's first (plan/remote.md):
+//! its name and how its line stands in the head, which folds it; inside, the
+//! pinned rows first, a thin line, the others — three levels of heads would
+//! be noise, and order and pinning stay each daemon's (D115, D123).
 
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::{DialogButtonProps, DialogFooter},
     input::{Input, InputEvent, InputState},
-    menu::{ContextMenuExt as _, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
     tooltip::Tooltip,
     v_flex,
 };
@@ -18,11 +24,13 @@ use gpui_kit::{
 };
 use molf_keymap::actions::sessions::*;
 use molf_layout::Whereabouts;
-use molf_proto::{AgentState, SessionId, SessionInfo};
+use molf_proto::{AgentState, SessionInfo};
 
 use super::{
     control::control_with_id,
-    shell::{self, Dragged, Shell},
+    link::Refusal,
+    shell::{self, Dragged, LinkState, Shell},
+    table::{Computer, HERE, Key, key},
 };
 use crate::gui::scale::rems_from_px;
 use crate::t;
@@ -73,14 +81,7 @@ pub fn agent_dot(info: &SessionInfo, theme: &gpui_kit::component::Theme) -> Opti
 /// pin it and hide the tab, stop it, or leave everything as it was. The
 /// process asked about is the one stopped: a shell replaced meanwhile is
 /// not.
-pub fn confirm_close(
-    session: SessionId,
-    incarnation: u32,
-    name: String,
-    program: String,
-    window: &mut Window,
-    cx: &mut App,
-) {
+pub fn confirm_close(session: Key, incarnation: u32, name: String, program: String, window: &mut Window, cx: &mut App) {
     window.open_alert_dialog(cx, move |alert, _, _| {
         let button = |id: &'static str, button: Button| div().debug_selector(move || id.into()).child(button);
         alert
@@ -117,7 +118,7 @@ pub fn confirm_close(
 }
 
 struct Editing {
-    session: SessionId,
+    session: Key,
     input: Entity<InputState>,
     _subscription: Subscription,
 }
@@ -126,14 +127,22 @@ pub struct SessionList {
     window: molf_layout::WindowId,
     focus: FocusHandle,
     /// The keyboard's row (S2).
-    cursor: Option<SessionId>,
+    cursor: Option<Key>,
     editing: Option<Editing>,
     /// The window this list is in: a tab dropped on the list goes to it.
     view: gpui_kit::WeakEntity<super::window::WindowView>,
-    /// Where a row being moved would land: before this index, in the
-    /// section `.1` says is pinned or not (D115).
-    drop_index: Option<(usize, bool)>,
+    /// Where a row being moved would land: in this computer's list, before
+    /// this index, in the part that is pinned or not (D115).
+    drop_index: Option<Slot>,
     _subscription: Subscription,
+}
+
+/// A place in one computer's list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Slot {
+    computer: Computer,
+    index: usize,
+    pinned: bool,
 }
 
 impl SessionList {
@@ -160,9 +169,9 @@ impl SessionList {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
         if self.cursor.is_none_or(|c| shell.session(c).is_none()) {
-            let active = shell.model().selected_session(self.window).map(shell::wire_id);
+            let active = shell.model().selected_session(self.window);
             self.cursor =
-                active.filter(|s| shell.session(*s).is_some()).or_else(|| shell.sessions().first().map(|s| s.id));
+                active.filter(|s| shell.session(*s).is_some()).or_else(|| shell.sessions().first().map(|(k, _)| *k));
         }
         window.focus(&self.focus, cx);
         cx.notify();
@@ -172,24 +181,26 @@ impl SessionList {
         self.focus.contains_focused(window, cx)
     }
 
+    /// Through the rows as they are shown: a folded computer's are not.
     fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
-        let sessions = shell.sessions();
-        if sessions.is_empty() {
+        let shown: Vec<Key> =
+            shell.sessions().into_iter().map(|(k, _)| k).filter(|k| !shell.folded(k.computer)).collect();
+        if shown.is_empty() {
             return;
         }
-        let next = match self.cursor.and_then(|c| shell.position(c)) {
-            Some(i) => (i as isize + delta).clamp(0, sessions.len() as isize - 1) as usize,
+        let next = match self.cursor.and_then(|c| shown.iter().position(|k| *k == c)) {
+            Some(i) => (i as isize + delta).clamp(0, shown.len() as isize - 1) as usize,
             None => 0,
         };
-        self.cursor = Some(sessions[next].id);
+        self.cursor = Some(shown[next]);
         cx.notify();
     }
 
     /// Click or Enter (S2): raise the window where the session is open; a
     /// hidden one opens in the active group of this window.
-    fn show(&mut self, session: SessionId, cx: &mut Context<Self>) {
+    fn show(&mut self, session: Key, cx: &mut Context<Self>) {
         let here = self.window;
         shell::later(cx, move |shell, cx| shell.reveal(session, here, cx));
         // Shown to be used: the keyboard goes with it.
@@ -201,7 +212,7 @@ impl SessionList {
         shell::later(cx, move |shell, cx| shell.focus_terminal(here, cx));
     }
 
-    fn start_rename(&mut self, session: SessionId, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_rename(&mut self, session: Key, window: &mut Window, cx: &mut Context<Self>) {
         let Some(name) = shell::shell(cx).read(cx).session(session).map(|s| s.name.clone()) else { return };
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("session-name-placeholder")));
         input.update(cx, |state, cx| {
@@ -240,7 +251,7 @@ impl SessionList {
 
     /// Stop (S2): with a living agent, a question first; the answer "no"
     /// leaves the session as it was.
-    fn stop(&mut self, session: SessionId, window: &mut Window, cx: &mut Context<Self>) {
+    fn stop(&mut self, session: Key, window: &mut Window, cx: &mut Context<Self>) {
         let shell = shell::shell(cx);
         let (alive, name) = {
             let shell = shell.read(cx);
@@ -269,11 +280,16 @@ impl SessionList {
     }
 
     /// A row let go over the list: to where the pointer last said, or to
-    /// `fallback` when it said nothing.
-    fn drop_row(&mut self, drag: &Dragged, fallback: (usize, bool), cx: &mut Context<Self>) {
+    /// `fallback` when it said nothing. Only within its own computer: a
+    /// session lives on its machine, and a row let go in another
+    /// computer's section goes back where it was.
+    fn drop_row(&mut self, drag: &Dragged, fallback: Slot, cx: &mut Context<Self>) {
         let Dragged::Session(session) = *drag else { return };
-        let (to, pinned) = self.drop_index.take().unwrap_or(fallback);
+        let Slot { computer, index: to, pinned } = self.drop_index.take().unwrap_or(fallback);
         shell::shell(cx).update(cx, |shell, _| shell.take_drag());
+        if computer != session.computer {
+            return cx.notify();
+        }
         shell::later(cx, move |shell, cx| {
             // A session that ended while it was dragged has no place
             // to move from, and nothing to ask the daemon.
@@ -288,8 +304,8 @@ impl SessionList {
 
     /// Where a row goes when dropped on this: `target`, while the pointer
     /// is over it.
-    fn track_drop(&mut self, event: &DragMoveEvent<Dragged>, target: (usize, bool), cx: &mut Context<Self>) {
-        if matches!(event.drag(cx), Dragged::Session(_))
+    fn track_drop(&mut self, event: &DragMoveEvent<Dragged>, target: Slot, cx: &mut Context<Self>) {
+        if matches!(event.drag(cx), Dragged::Session(s) if s.computer == target.computer)
             && event.bounds.contains(&event.event.position)
             && self.drop_index != Some(target)
         {
@@ -303,7 +319,7 @@ impl SessionList {
     /// pinned rows, the start of the others.
     fn section_head(&self, pinned: bool, count: usize, boundary: usize, cx: &Context<Self>) -> AnyElement {
         let theme: &Theme = cx.theme();
-        let target = (boundary, pinned);
+        let target = Slot { computer: HERE, index: boundary, pinned };
         let label = if pinned { t!("sessions-section-pinned") } else { t!("sessions-section-others") };
         div()
             .id(if pinned { "head-pinned" } else { "head-others" })
@@ -329,12 +345,14 @@ impl SessionList {
     }
 
     /// Nothing pinned yet: where to drop a row to pin it.
-    fn pinned_placeholder(&self, cx: &Context<Self>) -> AnyElement {
+    fn pinned_placeholder(&self, computer: Computer, cx: &Context<Self>) -> AnyElement {
         let theme: &Theme = cx.theme();
-        let target = (0, true);
+        let target = Slot { computer, index: 0, pinned: true };
         div()
-            .id("pinned-empty")
-            .debug_selector(|| "pinned-empty".into())
+            .id(("pinned-empty", computer as u64))
+            .debug_selector(
+                move || if computer == HERE { "pinned-empty".into() } else { format!("pinned-empty-{computer}") },
+            )
             .mx_1()
             .p_3()
             .rounded(theme.radius)
@@ -353,7 +371,7 @@ impl SessionList {
             .into_any_element()
     }
 
-    fn with_cursor(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Self, SessionId, &mut Context<Self>)) {
+    fn with_cursor(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Self, Key, &mut Context<Self>)) {
         if let Some(session) = self.cursor {
             f(self, session, cx);
         }
@@ -361,9 +379,186 @@ impl SessionList {
 
     // ── Drawing ─────────────────────────────────────────────────────────
 
+    /// This machine alone: two sections (D115), the pinned rows first, then
+    /// the others, each under its head; the boundary is one index.
+    fn one_computer(&self, focused: bool, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
+        let sessions = shell.sessions_of(HERE);
+        let pinned = shell.pinned_count(HERE);
+        let mut rows = vec![self.section_head(true, pinned, pinned, cx)];
+        if pinned == 0 {
+            rows.push(self.pinned_placeholder(HERE, cx));
+        }
+        for (i, info) in sessions.iter().enumerate() {
+            if i == pinned {
+                rows.push(self.section_head(false, sessions.len() - pinned, pinned, cx));
+            }
+            let section_end = if info.pinned { pinned } else { sessions.len() };
+            // Shown here, in another window, or nowhere: the layout's
+            // knowledge; everything else is the daemon's.
+            let place = shell.model().whereabouts(key(HERE, info.id), self.window);
+            rows.push(self.row(HERE, i, section_end, info, place, focused, shell, cx));
+        }
+        if sessions.len() == pinned {
+            rows.push(self.section_head(false, 0, pinned, cx));
+        }
+        rows
+    }
+
+    /// One computer of several: its head, and unless folded its rows — the
+    /// pinned first, a thin line, the others. No pinned rows, no line; while
+    /// a row of this computer is dragged, a dashed place to pin it (D158).
+    fn computer_section(
+        &self,
+        computer: Computer,
+        focused: bool,
+        shell: &Shell,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = vec![self.computer_head(computer, shell, cx)];
+        if shell.folded(computer) {
+            return rows;
+        }
+        if let LinkState::Refused(refusal) = shell.link_state_of(computer) {
+            rows.push(self.refusal(computer, refusal, shell, cx));
+        }
+        let sessions = shell.sessions_of(computer);
+        let pinned = shell.pinned_count(computer);
+        let dragging_here = matches!(shell.drag(), Some(Dragged::Session(s)) if s.computer == computer);
+        if pinned == 0 && dragging_here {
+            rows.push(self.pinned_placeholder(computer, cx));
+        }
+        for (i, info) in sessions.iter().enumerate() {
+            if i == pinned && pinned > 0 {
+                rows.push(self.pinned_line(cx));
+            }
+            let section_end = if info.pinned { pinned } else { sessions.len() };
+            let place = shell.model().whereabouts(key(computer, info.id), self.window);
+            rows.push(self.row(computer, i, section_end, info, place, focused, shell, cx));
+        }
+        rows
+    }
+
+    /// The thin line between a computer's pinned rows and the others.
+    fn pinned_line(&self, cx: &Context<Self>) -> AnyElement {
+        let theme: &Theme = cx.theme();
+        div().mx_2().my_1().h(px(1.)).bg(theme.border).into_any_element()
+    }
+
+    /// A computer's head: its name and how its line stands, in words; a
+    /// click folds it. Another computer's has a menu on hover — taking it
+    /// out of the window is rare and kept behind ⋮ (plan/remote.md). A row
+    /// dropped on the head joins the end of its pinned rows, as on the
+    /// Pinned head of a single list.
+    fn computer_head(&self, computer: Computer, shell: &Shell, cx: &Context<Self>) -> AnyElement {
+        let theme: &Theme = cx.theme();
+        let name = shell.computer_name(computer);
+        let state = state_words(shell.link_state_of(computer));
+        let away = state.is_some();
+        let folded = shell.folded(computer);
+        let target = Slot { computer, index: shell.pinned_count(computer), pinned: true };
+        let dragging_other = matches!(shell.drag(), Some(Dragged::Session(s)) if s.computer != computer);
+        let selector = format!("computer-{computer}");
+        let menu = (computer != HERE).then(|| {
+            Button::new(SharedString::from(format!("computer-menu-{computer}")))
+                .icon(IconName::EllipsisVertical)
+                .ghost()
+                .xsmall()
+                .accessibility_label(t!("computer-menu"))
+                .invisible()
+                .group_hover("computer-head", |s| s.visible())
+                .dropdown_menu(move |menu, _, _| {
+                    menu.item(PopupMenuItem::new(t!("computer-remove")).on_click(move |_, _, cx| {
+                        shell::later(cx, move |shell, cx| shell.remove_computer(computer, cx))
+                    }))
+                })
+        });
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .group("computer-head")
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(rems_from_px(28.))
+            .px_2()
+            .mt_1()
+            .rounded(theme.radius)
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .when(away, |s| s.opacity(0.6))
+            .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
+            .when(dragging_other, |s| s.cursor(gpui_kit::CursorStyle::OperationNotAllowed))
+            .child(
+                gpui_kit::component::Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown })
+                    .xsmall(),
+            )
+            .child(
+                div()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(name)),
+            )
+            .children(state.map(|state| div().flex_1().overflow_hidden().text_ellipsis().child(state)))
+            .when(!away, |s| s.child(div().flex_1()))
+            // The menu's own click is not the head's: it opens the menu and
+            // folds nothing.
+            .children(menu.map(|menu| {
+                div().id(("computer-menu-slot", computer as u64)).on_click(|_, _, cx| cx.stop_propagation()).child(menu)
+            }))
+            .on_click(move |_, _, cx| shell::later(cx, move |shell, cx| shell.toggle_folded(computer, cx)))
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
+            )
+            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, target, cx)))
+            .into_any_element()
+    }
+
+    /// What is needed before another computer can be served (D202, D204).
+    fn refusal(&self, computer: Computer, refusal: &Refusal, shell: &Shell, cx: &Context<Self>) -> AnyElement {
+        let theme: &Theme = cx.theme();
+        let name = shell.computer_name(computer);
+        let (text, action): (String, Button) = match refusal {
+            Refusal::ServerMissing { build, platform, path } => (
+                t!(
+                    "computer-server-missing",
+                    host = name.as_str(),
+                    build = build.as_str(),
+                    platform = platform.as_str(),
+                    path = path.as_str()
+                ),
+                Button::new(SharedString::from(format!("computer-retry-{computer}")))
+                    .label(t!("computer-retry"))
+                    .xsmall()
+                    .on_click(move |_, _, cx| shell::later(cx, move |shell, _| shell.retry_computer(computer, false))),
+            ),
+            Refusal::OtherBuild { daemon, this } => (
+                t!("remote-build-mismatch", host = name.as_str(), daemon = daemon.as_str(), this = this.as_str()),
+                Button::new(SharedString::from(format!("computer-replace-{computer}")))
+                    .label(t!("computer-restart-daemon"))
+                    .danger()
+                    .xsmall()
+                    .on_click(move |_, _, cx| shell::later(cx, move |shell, _| shell.retry_computer(computer, true))),
+            ),
+        };
+        v_flex()
+            .mx_1()
+            .p_2()
+            .gap_2()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .text_xs()
+            .child(div().text_color(theme.foreground).child(SharedString::from(text)))
+            .child(div().flex().child(action))
+            .into_any_element()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn row(
         &self,
+        computer: Computer,
         index: usize,
         section_end: usize,
         info: &SessionInfo,
@@ -373,7 +568,10 @@ impl SessionList {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme: &Theme = cx.theme();
-        let id = info.id;
+        let id = key(computer, info.id);
+        // A selector a test can name: this machine's sessions by their id as
+        // ever, another computer's with its number before it.
+        let tag = if computer == HERE { format!("{}", id.id) } else { format!("{computer}-{}", id.id) };
         // Open in no window: dimmed; in another: its number; the active tab
         // of this window: marked.
         let (hidden, other, active) = match place {
@@ -383,7 +581,7 @@ impl SessionList {
         };
         let at_cursor = focused && self.cursor == Some(id);
         let label: SharedString = info.name.clone().into();
-        let cwd = info.cwd.display_from(shell.home());
+        let cwd = info.cwd.display_from(shell.home_of(computer));
         // The folder is on the row itself; the tooltip adds the terminal's
         // title, and only when it says something else — a shell's title is
         // often its folder again.
@@ -423,7 +621,7 @@ impl SessionList {
         // session in another window comes here, into the active group.
         let here = self.window;
         let bring = other.map(|_| {
-            Button::new(("bring", id.0))
+            Button::new(SharedString::from(format!("bring-{tag}")))
                 .icon(IconName::ArrowLeft)
                 .ghost()
                 .xsmall()
@@ -441,7 +639,7 @@ impl SessionList {
         // A cross at the end of the row, on hover, as on a tab. It carries no
         // tooltip of its own: the row's tooltip is already showing there, and
         // two at once cover each other.
-        let stop = Button::new(("stop", id.0))
+        let stop = Button::new(SharedString::from(format!("stop-{tag}")))
             .icon(IconName::Close)
             .ghost()
             .xsmall()
@@ -454,8 +652,9 @@ impl SessionList {
             }));
 
         let hover = theme.list_hover;
-        let row = control_with_id(("session", id.0), Role::ListItem, label.clone())
-            .debug_selector(move || format!("session-{}", id.0))
+        let selector = format!("session-{tag}");
+        let row = control_with_id(SharedString::from(selector.clone()), Role::ListItem, label.clone())
+            .debug_selector(move || selector.clone())
             .group("row")
             .h(rems_from_px(42.))
             .pl_2()
@@ -476,10 +675,14 @@ impl SessionList {
             .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
             // Where a dragged row would land; after the last row of a section
             // the line is under it, since the next row is in the other one.
-            .when(self.drop_index == Some((index, info.pinned)), |s| s.border_t_2().border_color(theme.drop_target))
-            .when(index + 1 == section_end && self.drop_index == Some((section_end, info.pinned)), |s| {
-                s.border_b_2().border_color(theme.drop_target)
+            .when(self.drop_index == Some(Slot { computer, index, pinned: info.pinned }), |s| {
+                s.border_t_2().border_color(theme.drop_target)
             })
+            .when(
+                index + 1 == section_end
+                    && self.drop_index == Some(Slot { computer, index: section_end, pinned: info.pinned }),
+                |s| s.border_b_2().border_color(theme.drop_target),
+            )
             .when_some(tooltip, |row, tooltip| {
                 row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             })
@@ -491,9 +694,10 @@ impl SessionList {
             .children(
                 where_label.map(|label| div().flex_none().text_xs().text_color(theme.muted_foreground).child(label)),
             )
-            .children(
-                bring.map(|button| div().flex_none().debug_selector(move || format!("bring-{}", id.0)).child(button)),
-            )
+            .children(bring.map(|button| {
+                let selector = format!("bring-{tag}");
+                div().flex_none().debug_selector(move || selector.clone()).child(button)
+            }))
             .child(stop)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.cursor = Some(id);
@@ -520,12 +724,14 @@ impl SessionList {
                 cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
                     let (b, p) = (event.bounds, event.event.position);
                     let at = if p.y < b.center().y { index } else { index + 1 };
-                    this.track_drop(event, (at, pinned), cx);
+                    this.track_drop(event, Slot { computer, index: at, pinned }, cx);
                 })
             })
             .on_drop({
                 let pinned = info.pinned;
-                cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, (index, pinned), cx))
+                cx.listener(move |this, drag: &Dragged, _, cx| {
+                    this.drop_row(drag, Slot { computer, index, pinned }, cx)
+                })
             })
             .context_menu({
                 let pin_label = if info.pinned { t!("session-unpin") } else { t!("session-pin") };
@@ -595,28 +801,12 @@ impl Render for SessionList {
         let rows: Vec<AnyElement> = {
             let shell = shell::shell(cx);
             let shell = shell.read(cx);
-            let sessions = shell.sessions();
-            // Two sections (D115): the pinned rows first, then the others,
-            // each under its head; the boundary is one index.
-            let pinned = shell.pinned_count();
-            let mut rows = vec![self.section_head(true, pinned, pinned, cx)];
-            if pinned == 0 {
-                rows.push(self.pinned_placeholder(cx));
+            let computers = shell.computers();
+            if computers.len() == 1 {
+                self.one_computer(focused, shell, cx)
+            } else {
+                computers.into_iter().flat_map(|computer| self.computer_section(computer, focused, shell, cx)).collect()
             }
-            for (i, info) in sessions.iter().enumerate() {
-                if i == pinned {
-                    rows.push(self.section_head(false, sessions.len() - pinned, pinned, cx));
-                }
-                let section_end = if info.pinned { pinned } else { sessions.len() };
-                // Shown here, in another window, or nowhere: the layout's
-                // knowledge; everything else is the daemon's.
-                let place = shell.model().whereabouts(shell::layout_id(info.id), self.window);
-                rows.push(self.row(i, section_end, info, place, focused, shell, cx));
-            }
-            if sessions.len() == pinned {
-                rows.push(self.section_head(false, 0, pinned, cx));
-            }
-            rows
         };
         // While a name is being typed the list's keys are not the list's:
         // Enter commits the name and must not also show the session, Delete
@@ -693,4 +883,21 @@ impl Render for SessionList {
                 }
             }))
     }
+}
+
+/// How a computer's line stands, in words for its head; nothing when it is
+/// simply there.
+fn state_words(state: &LinkState) -> Option<SharedString> {
+    let words = match state {
+        LinkState::Connected => return None,
+        LinkState::Connecting => t!("computer-connecting"),
+        LinkState::Reconnecting => t!("computer-unreachable"),
+        LinkState::Failed(_) => t!("computer-failed"),
+        LinkState::SeatTaken => t!("computer-seat-taken"),
+        LinkState::NoSessionList(_) => t!("computer-no-list"),
+        LinkState::Stopped => t!("computer-stopped"),
+        LinkState::Refused(Refusal::ServerMissing { .. }) => t!("computer-server-missing-short"),
+        LinkState::Refused(Refusal::OtherBuild { .. }) => t!("computer-other-build"),
+    };
+    Some(words.into())
 }

@@ -32,7 +32,10 @@ use gpui_kit::{
 use molf_proto::SettingEdit;
 use serde::Serialize;
 
-use super::shell::{self, Shell};
+use super::{
+    shell::{self, Shell},
+    table::HERE,
+};
 use crate::gui::scale::rems_from_px;
 use crate::{assets::Glyph, t};
 
@@ -350,14 +353,17 @@ impl SettingsView {
                 )
                 .on_click(move |_, _, cx| {
                     shell::later(cx, move |shell, cx| {
-                        let path = match file {
-                            File::Settings => shell.dirs().settings_file(),
-                            File::Keymap => shell.dirs().keymap_file(),
-                            // A path on the daemon's machine.
-                            File::Daemon => shell.machine().daemon_file.as_path().to_path_buf(),
+                        let (computer, path) = match file {
+                            File::Settings => (HERE, shell.dirs().settings_file()),
+                            File::Keymap => (HERE, shell.dirs().keymap_file()),
+                            // A path on the machine of the daemon these
+                            // pages are about.
+                            File::Daemon => {
+                                (shell.settings_computer(), shell.machine().daemon_file.as_path().to_path_buf())
+                            }
                         };
                         let window = shell.active_window();
-                        shell.open_config_file(path, window, cx);
+                        shell.open_config_file(computer, path, window, cx);
                     })
                 })
         });

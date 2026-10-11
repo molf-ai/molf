@@ -103,7 +103,7 @@ impl PairingView {
     fn ask(view: Entity<Self>, cx: &mut App) {
         let weak = view.downgrade();
         shell::later(cx, move |shell, _| {
-            shell.request(Call::OpenPairing, move |_, result, cx| {
+            shell.request(shell.settings_computer(), Call::OpenPairing, move |_, result, cx| {
                 let _ = weak.update(cx, |view, cx| {
                     view.state = match result {
                         CallResult::PairingOpened { id, link, addrs, .. } => State::Open { id, link, addrs },
@@ -124,7 +124,7 @@ impl PairingView {
     fn ask_name(view: Entity<Self>, cx: &mut App) {
         let weak = view.downgrade();
         shell::later(cx, move |shell, _| {
-            shell.request(Call::ListDevices, move |_, result, cx| {
+            shell.request(shell.settings_computer(), Call::ListDevices, move |_, result, cx| {
                 let CallResult::Devices { devices } = result else { return };
                 let newest = devices.into_iter().max_by_key(|device| device.paired_at).map(|device| device.name);
                 let _ = weak.update(cx, |view, cx| {

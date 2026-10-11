@@ -62,7 +62,7 @@ fn smoke() {
     let order: Vec<_> = app.sessions().unwrap().into_iter().map(|s| s.id).collect();
     for (chord, row) in [("ctrl+1", 0), ("ctrl+3", 2), ("ctrl+2", 1)] {
         app.key(chord);
-        app.wait_layout(chord, |l| l.front_session().map(|s| s.0) == Some(order[row].0));
+        app.wait_layout(chord, |l| l.front_session().map(|s| s.id) == Some(order[row].0));
     }
 
     // The pty follows the window: a larger window, a larger terminal, and
@@ -93,11 +93,11 @@ fn smoke() {
     let layout = app.wait_layout("two windows", |l| l.windows().len() == 2);
     let opened = layout.windows().iter().find(|w| w.number == 2).expect("window 2");
     let in_tmp = opened.tabs().find_map(|t| t.session()).expect("a terminal in window 2");
-    let session = app.observer().session(molf_proto::SessionId(in_tmp.0)).unwrap();
+    let session = app.observer().session(molf_proto::SessionId(in_tmp.id)).unwrap();
     assert_eq!(session.cwd.as_path(), std::path::Path::new("/tmp"));
     assert_eq!(app.windows_processes(), vec![app.pid()], "one window process");
     // Window 1's list offers to bring the session of window 2 here.
-    let there = app.sessions().unwrap().into_iter().find(|s| s.id.0 == in_tmp.0).unwrap().name;
+    let there = app.sessions().unwrap().into_iter().find(|s| s.id.0 == in_tmp.id).unwrap().name;
     app.wait_for(
         &format!("{} {}", live::named(role::LIST_ITEM, &there), live::named(role::BUTTON, "Bring here")),
         SOON,

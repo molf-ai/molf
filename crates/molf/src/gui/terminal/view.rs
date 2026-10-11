@@ -45,7 +45,15 @@ use super::{
 use molf_keymap::actions::{terminal::*, voice as voice_actions};
 
 use crate::{
-    gui::{connection, control::control, look::TerminalLook, scale::rems_from_px, shell, voice},
+    gui::{
+        connection,
+        control::control,
+        look::TerminalLook,
+        scale::rems_from_px,
+        shell,
+        table::{Computer, Key, key},
+        voice,
+    },
     t,
 };
 
@@ -90,6 +98,8 @@ pub enum TerminalEvent {
 const RESIZE_SETTLES: std::time::Duration = std::time::Duration::from_millis(120);
 
 pub struct TerminalView {
+    /// Whose daemon the session is on: the line its calls go down.
+    computer: Computer,
     session: SessionId,
     info: SessionInfo,
     replica: ScreenReplica,
@@ -187,8 +197,9 @@ fn text_run(text: &str, line_break: bool) -> gpui_kit::accesskit::Node {
 }
 
 impl TerminalView {
-    pub fn new(info: SessionInfo, look: TerminalLook, cx: &mut Context<Self>) -> Self {
+    pub fn new(computer: Computer, info: SessionInfo, look: TerminalLook, cx: &mut Context<Self>) -> Self {
         Self {
+            computer,
             session: info.id,
             grid: (info.cols, info.rows),
             info,
@@ -222,13 +233,13 @@ impl TerminalView {
     }
 
     fn client(&self, cx: &App) -> Option<Arc<Client>> {
-        connection::client(cx)
+        connection::client(cx, self.computer)
     }
 
     /// The session and the process behind this view right now: what a
     /// result that took its time checks before landing (V2).
-    pub fn address(&self) -> (SessionId, u32) {
-        (self.session, self.info.incarnation)
+    pub fn address(&self) -> (Key, u32) {
+        (key(self.computer, self.session), self.info.incarnation)
     }
 
     fn running(&self) -> bool {
@@ -351,10 +362,11 @@ impl TerminalView {
         // without them (DM13).
         self.send_colors(cx);
         let view = cx.entity().downgrade();
+        let computer = self.computer;
         crate::gui::shell::later(cx, move |shell, _| {
             let call =
                 Call::Attach { session, cols, rows, interval_ms: None, observer: false, overscan: overscan(rows) };
-            shell.request(call, move |_, result, cx| {
+            shell.request(computer, call, move |_, result, cx| {
                 let Some(view) = view.upgrade() else { return };
                 view.update(cx, |view, cx| view.attached_with(result, cx));
             });
@@ -552,7 +564,7 @@ impl TerminalView {
         }
         let lines = text.trim_end_matches(['\n', '\r']).lines().count();
         if self.look.confirm_multiline_paste && lines > 1 {
-            let (session, incarnation) = (self.session, self.info.incarnation);
+            let (computer, session, incarnation) = (self.computer, self.session, self.info.incarnation);
             let view = cx.entity().downgrade();
             window.open_alert_dialog(cx, move |alert, _, _| {
                 let (text, view) = (text.clone(), view.clone());
@@ -567,7 +579,7 @@ impl TerminalView {
                             .cancel_text(t!("dialog-cancel")),
                     )
                     .on_ok(move |_, _, cx| {
-                        if let Some(client) = connection::client(cx) {
+                        if let Some(client) = connection::client(cx, computer) {
                             client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
                         }
                         if let Some(view) = view.upgrade() {
@@ -586,7 +598,7 @@ impl TerminalView {
     /// pressed in; a start needs a process here to type into.
     fn on_dictate(&mut self, _: &voice_actions::Dictate, _: &mut Window, cx: &mut Context<Self>) {
         let target = self.running().then(|| voice::Target {
-            session: self.session,
+            session: key(self.computer, self.session),
             incarnation: self.info.incarnation,
             view: cx.weak_entity(),
         });
@@ -931,8 +943,9 @@ impl TerminalView {
             direction,
         };
         let view = cx.entity().downgrade();
+        let computer = self.computer;
         crate::gui::shell::later(cx, move |shell, _| {
-            shell.request(call, move |_, result, cx| {
+            shell.request(computer, call, move |_, result, cx| {
                 let Some(view) = view.upgrade() else { return };
                 view.update(cx, |view, cx| view.found(result, cx));
             });

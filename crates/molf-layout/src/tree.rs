@@ -116,6 +116,15 @@ impl Group {
     /// The tabs in the order `rank` gives them: the list's tab first, then
     /// the ranked sessions by rank, then the unranked ones as they were.
     /// Stable, and the selected tab stays selected.
+    /// Every tab's session through `rename`; the list's tab is no session.
+    pub(crate) fn rename_sessions(&mut self, rename: &impl Fn(SessionId) -> SessionId) {
+        for tab in &mut self.tabs {
+            if let Content::Session(session) = &mut tab.content {
+                *session = rename(*session);
+            }
+        }
+    }
+
     pub(crate) fn sort_by_rank(&mut self, rank: &impl Fn(SessionId) -> Option<usize>) {
         let key = |tab: &Tab| match tab.session() {
             None => (0, 0),

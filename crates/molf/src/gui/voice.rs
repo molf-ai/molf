@@ -28,7 +28,9 @@ use gpui_kit::{
     Stateful, Task, WeakEntity, div, prelude::*, px,
 };
 use molf_keymap::actions::voice as actions;
-use molf_proto::{Call, CallResult, SessionId};
+use molf_proto::{Call, CallResult};
+
+use super::table::Key;
 use molf_voice::{Error, Recorder, record::Level, wav};
 
 use super::{
@@ -48,7 +50,7 @@ pub enum Phase {
 /// Where the text goes, taken when the recording starts.
 #[derive(Clone)]
 pub struct Target {
-    pub session: SessionId,
+    pub session: Key,
     pub incarnation: u32,
     pub view: WeakEntity<TerminalView>,
 }
@@ -247,7 +249,7 @@ impl Shell {
             let _ = this.update(cx, |shell, cx| match recorded {
                 Err(error) => shell.dictated(generation, Err(describe(&error)), cx),
                 Ok(_) if !shell.connected() => shell.dictated(generation, Err(t!("palette-disconnected")), cx),
-                Ok(audio) => shell.request(Call::Transcribe { audio }, move |shell, result, cx| {
+                Ok(audio) => shell.request(super::table::HERE, Call::Transcribe { audio }, move |shell, result, cx| {
                     let outcome = match result {
                         CallResult::Text { text } => Ok(text),
                         CallResult::Error(error) => Err(crate::errors::describe(&error)),

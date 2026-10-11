@@ -367,7 +367,7 @@ impl App {
     /// The session whose tab has the keyboard, as the written layout says.
     pub fn front_session(&self) -> SessionId {
         let layout = self.wait_layout("a layout with a session in front", |l| l.front_session().is_some());
-        SessionId(layout.front_session().expect("just checked").0)
+        SessionId(layout.front_session().expect("just checked").id)
     }
 
     pub fn a11y(&self) -> &xa11y::App {

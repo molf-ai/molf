@@ -245,6 +245,23 @@ session-unpin = Unpin
 sessions-section-pinned = Pinned
 sessions-section-others = Sessions
 sessions-pinned-empty = Drag a session here to pin it
+
+## Other computers in the list (plan/remote.md)
+
+computer-menu = Computer menu
+computer-remove = Remove from this window
+computer-connecting = Connecting…
+computer-unreachable = Unreachable, retrying
+computer-failed = Not connected
+computer-seat-taken = Taken by another window
+computer-no-list = No session list
+computer-stopped = Stopped
+computer-server-missing-short = No molf-server
+computer-other-build = Different build
+computer-server-missing = { $host } has no molf-server of this build. Put the build { $build } for { $platform } at { $path } there, then try again.
+computer-retry = Try again
+remote-build-mismatch = { $host } runs a different molf-server build ({ $daemon }; this app: { $this }). Restart it with this app's build? All sessions on { $host } will stop.
+computer-restart-daemon = Restart with this build
 close-confirm-title = Close “{ $name }”?
 close-confirm-body = “{ $program }” is running in this session. Closing the tab ends it. Pin the session to hide the tab and keep it running.
 close-confirm-stop = Stop

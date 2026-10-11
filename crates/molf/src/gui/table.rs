@@ -1,65 +1,112 @@
-//! The sessions as the window knows them: the daemon's list in its order
-//! (S3), and what the window keeps per session beside it — when it was last
-//! looked at (S6), the bell dot of its tab (T10), a `MarkSeen` on its way
-//! (S10).
+//! The sessions as the window knows them: each computer's list in its
+//! daemon's order (S3), and what the window keeps per session beside it —
+//! when it was last looked at (S6), the bell dot of its tab (T10), a
+//! `MarkSeen` on its way (S10).
 //!
 //! No GPUI here, on purpose: every rule of the table is a plain function of
-//! what came from the daemon and what the person did, and is tested as one.
-//! The list itself is `molf_proto::SessionList`, the same one the phone
-//! keeps; what sits beside it here is the window's alone.
+//! what came from the daemons and what the person did, and is tested as one.
+//! Each list is `molf_proto::SessionList`, the same one the phone keeps;
+//! what sits beside them here is the window's alone.
+//!
+//! A session is named by its [`Key`]: the computer and that computer's
+//! daemon's id. Two daemons number their sessions independently, so the id
+//! alone names nothing in a window that shows several (plan/remote.md).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+pub use molf_layout::SessionId as Key;
 pub use molf_proto::Attention;
 use molf_proto::{SessionId, SessionInfo, SessionList};
 use molf_settings::gui::Notify;
 
+/// Which computer's daemon: the index the window gave it. 0 is this machine.
+pub type Computer = u16;
+
+/// This machine: its daemon is the one the window starts.
+pub const HERE: Computer = 0;
+
+/// A session of `computer` as the window names it.
+pub fn key(computer: Computer, id: SessionId) -> Key {
+    Key::new(computer, id.0)
+}
+
+/// The daemon's id of a session the window names `key`.
+pub fn wire(key: Key) -> SessionId {
+    SessionId(key.id)
+}
+
 #[derive(Default)]
 pub struct SessionTable {
-    /// The daemon's list, in its order: the same copy the phone keeps.
-    list: SessionList,
+    /// Each daemon's list, in its order, the computers in theirs.
+    lists: BTreeMap<Computer, SessionList>,
     /// Newest first: the order of the switcher.
-    recent: Vec<SessionId>,
+    recent: Vec<Key>,
     /// A bell rang while the session's tab was not looked at.
-    bells: HashSet<SessionId>,
+    bells: HashSet<Key>,
     /// `MarkSeen` sent and not yet answered by a change of the session: asking
     /// again on every layout change until then only floods the daemon.
-    seen_asked: HashSet<SessionId>,
+    seen_asked: HashSet<Key>,
 }
 
 impl SessionTable {
-    pub fn get(&self, id: SessionId) -> Option<&SessionInfo> {
-        self.list.get(id)
+    pub fn get(&self, key: Key) -> Option<&SessionInfo> {
+        self.lists.get(&key.computer)?.get(wire(key))
     }
 
-    pub fn contains(&self, id: SessionId) -> bool {
-        self.list.contains(id)
+    pub fn contains(&self, key: Key) -> bool {
+        self.lists.get(&key.computer).is_some_and(|list| list.contains(wire(key)))
     }
 
-    /// In the list's order.
-    pub fn all(&self) -> &[SessionInfo] {
-        self.list.all()
+    /// Every session, computer by computer, each in its daemon's order.
+    pub fn all(&self) -> Vec<(Key, &SessionInfo)> {
+        self.lists.iter().flat_map(|(c, list)| list.all().iter().map(move |s| (key(*c, s.id), s))).collect()
     }
 
-    pub fn position(&self, id: SessionId) -> Option<usize> {
-        self.list.position(id)
+    /// One computer's sessions, in its daemon's order.
+    pub fn of(&self, computer: Computer) -> &[SessionInfo] {
+        self.lists.get(&computer).map(|list| list.all()).unwrap_or_default()
     }
 
-    /// A new picture from the daemon (a snapshot after connecting): what the
-    /// window kept for sessions that are gone goes with them.
-    pub fn replace(&mut self, sessions: Vec<SessionInfo>) {
-        self.list.replace(sessions);
-        let list = &self.list;
-        self.recent.retain(|id| list.contains(*id));
-        self.bells.retain(|id| list.contains(*id));
+    /// Where a session stands among all of them: the computers in their
+    /// order, each list in its own. What the strips follow (D123).
+    pub fn position(&self, key: Key) -> Option<usize> {
+        let before: usize = self.lists.range(..key.computer).map(|(_, list)| list.len()).sum();
+        Some(before + self.lists.get(&key.computer)?.position(wire(key))?)
+    }
+
+    /// Where a session stands in its own computer's list.
+    pub fn position_in(&self, key: Key) -> Option<usize> {
+        self.lists.get(&key.computer)?.position(wire(key))
+    }
+
+    /// A new picture from a daemon (a snapshot after connecting): what the
+    /// window kept for that computer's sessions that are gone goes with them.
+    pub fn replace(&mut self, computer: Computer, sessions: Vec<SessionInfo>) {
+        self.lists.entry(computer).or_default().replace(sessions);
+        self.forget_gone(computer);
         // A request made over the old connection may never be answered.
-        self.seen_asked.clear();
+        self.seen_asked.retain(|k| k.computer != computer);
+    }
+
+    /// A computer taken out of the window: its sessions with it.
+    pub fn drop_computer(&mut self, computer: Computer) {
+        self.lists.remove(&computer);
+        self.forget_gone(computer);
+        self.seen_asked.retain(|k| k.computer != computer);
+    }
+
+    fn forget_gone(&mut self, computer: Computer) {
+        let list = self.lists.get(&computer);
+        let gone = |k: &Key| k.computer == computer && !list.is_some_and(|l| l.contains(wire(*k)));
+        self.recent.retain(|k| !gone(k));
+        self.bells.retain(|k| !gone(k));
     }
 
     /// Added or changed. Returns what the change asks of the person, before
     /// anyone checks whether they are already looking.
-    pub fn upsert(&mut self, session: SessionInfo, wanted: Notify) -> Option<Attention> {
-        let before = self.get(session.id);
+    pub fn upsert(&mut self, computer: Computer, session: SessionInfo, wanted: Notify) -> Option<Attention> {
+        let id = key(computer, session.id);
+        let before = self.get(id);
         let attention = attention(before, &session, wanted);
         // The daemon has answered a `MarkSeen` once the session shows it,
         // or once the agent moved on: that is a new state to be seen.
@@ -70,85 +117,90 @@ impl SessionTable {
             (None, Some(_)) => false,
         };
         if answered {
-            self.seen_asked.remove(&session.id);
+            self.seen_asked.remove(&id);
         }
-        self.list.upsert(session);
+        self.lists.entry(computer).or_default().upsert(session);
         attention
     }
 
-    pub fn remove(&mut self, id: SessionId) -> bool {
-        self.recent.retain(|s| *s != id);
-        self.bells.remove(&id);
-        self.seen_asked.remove(&id);
-        self.list.remove(id)
+    pub fn remove(&mut self, key: Key) -> bool {
+        self.recent.retain(|s| *s != key);
+        self.bells.remove(&key);
+        self.seen_asked.remove(&key);
+        self.lists.get_mut(&key.computer).is_some_and(|list| list.remove(wire(key)))
     }
 
     /// The terminal's title, kept for the tooltip and the switcher; never a
     /// name (S4).
-    pub fn set_title(&mut self, id: SessionId, title: &str) {
-        self.list.set_title(id, title);
+    pub fn set_title(&mut self, key: Key, title: &str) {
+        if let Some(list) = self.lists.get_mut(&key.computer) {
+            list.set_title(wire(key), title);
+        }
     }
 
-    /// The row moved by the person, shown before the daemon confirms it
-    /// (`SessionList::move_to`).
-    pub fn move_to(&mut self, id: SessionId, index: usize, pinned: bool) -> bool {
-        self.list.move_to(id, index, pinned)
+    /// The row moved by the person within its computer's list, shown before
+    /// the daemon confirms it (`SessionList::move_to`).
+    pub fn move_to(&mut self, key: Key, index: usize, pinned: bool) -> bool {
+        self.lists.get_mut(&key.computer).is_some_and(|list| list.move_to(wire(key), index, pinned))
     }
 
-    /// How many rows the pinned section holds: they are the first ones.
-    pub fn pinned_count(&self) -> usize {
-        self.list.pinned_count()
+    /// How many rows the pinned section of a computer holds: they are its
+    /// first ones.
+    pub fn pinned_count(&self, computer: Computer) -> usize {
+        self.lists.get(&computer).map_or(0, |list| list.pinned_count())
     }
 
-    /// The daemon's order (S3).
-    pub fn reorder(&mut self, order: &[SessionId]) {
-        self.list.reorder(order);
+    /// A daemon's order (S3).
+    pub fn reorder(&mut self, computer: Computer, order: &[SessionId]) {
+        if let Some(list) = self.lists.get_mut(&computer) {
+            list.reorder(order);
+        }
     }
 
     /// Looked at now: first in the switcher.
-    pub fn touch(&mut self, id: SessionId) {
-        self.recent.retain(|s| *s != id);
-        self.recent.insert(0, id);
+    pub fn touch(&mut self, key: Key) {
+        self.recent.retain(|s| *s != key);
+        self.recent.insert(0, key);
     }
 
-    pub fn recent(&self) -> &[SessionId] {
+    pub fn recent(&self) -> &[Key] {
         &self.recent
     }
 
     /// Every session, the most recently looked at first; the ones never
-    /// looked at after them, in the list's order.
-    pub fn by_recency(&self) -> Vec<&SessionInfo> {
-        let rank: HashMap<SessionId, usize> = self.recent.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-        let mut sessions: Vec<&SessionInfo> = self.all().iter().collect();
-        sessions.sort_by_key(|s| rank.get(&s.id).copied().unwrap_or(usize::MAX));
+    /// looked at after them, in the lists' order.
+    pub fn by_recency(&self) -> Vec<(Key, &SessionInfo)> {
+        let rank: HashMap<Key, usize> = self.recent.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        let mut sessions = self.all();
+        sessions.sort_by_key(|(k, _)| rank.get(k).copied().unwrap_or(usize::MAX));
         sessions
     }
 
-    pub fn ring(&mut self, id: SessionId) {
-        if self.contains(id) {
-            self.bells.insert(id);
+    pub fn ring(&mut self, key: Key) {
+        if self.contains(key) {
+            self.bells.insert(key);
         }
     }
 
     /// Whether anything changed.
-    pub fn silence(&mut self, id: SessionId) -> bool {
-        self.bells.remove(&id)
+    pub fn silence(&mut self, key: Key) -> bool {
+        self.bells.remove(&key)
     }
 
-    pub fn bell(&self, id: SessionId) -> bool {
-        self.bells.contains(&id)
+    pub fn bell(&self, key: Key) -> bool {
+        self.bells.contains(&key)
     }
 
     /// Whether `MarkSeen` should go out for this session now: its agent has
     /// something unseen, and nobody asked yet. Counts as asked from here on.
-    pub fn ask_seen(&mut self, id: SessionId) -> bool {
-        let unseen = self.get(id).and_then(|s| s.agent.as_ref()).is_some_and(|a| !a.seen);
-        unseen && self.seen_asked.insert(id)
+    pub fn ask_seen(&mut self, key: Key) -> bool {
+        let unseen = self.get(key).and_then(|s| s.agent.as_ref()).is_some_and(|a| !a.seen);
+        unseen && self.seen_asked.insert(key)
     }
 
     /// Sessions whose agent has something the person has not seen.
-    pub fn unseen(&self) -> impl Iterator<Item = SessionId> + '_ {
-        self.all().iter().filter(|s| s.agent.as_ref().is_some_and(|a| !a.seen)).map(|s| s.id)
+    pub fn unseen(&self) -> Vec<Key> {
+        self.all().into_iter().filter(|(_, s)| s.agent.as_ref().is_some_and(|a| !a.seen)).map(|(k, _)| k).collect()
     }
 }
 
@@ -190,19 +242,23 @@ mod tests {
 
     fn table(ids: &[u64]) -> SessionTable {
         let mut table = SessionTable::default();
-        table.replace(ids.iter().map(|id| info(*id)).collect());
+        table.replace(HERE, ids.iter().map(|id| info(*id)).collect());
         table
+    }
+
+    fn k(id: u64) -> Key {
+        Key::new(HERE, id)
     }
 
     #[test]
     fn the_switcher_shows_the_last_looked_at_first() {
         let mut table = table(&[1, 2, 3]);
-        table.touch(SessionId(2));
-        table.touch(SessionId(3));
-        table.touch(SessionId(2));
-        assert_eq!(table.by_recency().iter().map(|s| s.id.0).collect::<Vec<_>>(), vec![2, 3, 1]);
-        table.remove(SessionId(2));
-        assert_eq!(table.recent(), &[SessionId(3)]);
+        table.touch(k(2));
+        table.touch(k(3));
+        table.touch(k(2));
+        assert_eq!(table.by_recency().iter().map(|(_, s)| s.id.0).collect::<Vec<_>>(), vec![2, 3, 1]);
+        table.remove(k(2));
+        assert_eq!(table.recent(), &[k(3)]);
     }
 
     #[test]
@@ -221,33 +277,47 @@ mod tests {
     #[test]
     fn mark_seen_is_asked_once_until_the_daemon_answers() {
         let mut table = table(&[1]);
-        table.upsert(with_agent(1, AgentState::Done, false), Notify::Done);
-        assert!(table.ask_seen(SessionId(1)));
-        assert!(!table.ask_seen(SessionId(1)), "asked already");
+        table.upsert(HERE, with_agent(1, AgentState::Done, false), Notify::Done);
+        assert!(table.ask_seen(k(1)));
+        assert!(!table.ask_seen(k(1)), "asked already");
         // A change that is not the answer — the title — does not ask again.
         let mut titled = with_agent(1, AgentState::Done, false);
         titled.title = "vim".into();
-        table.upsert(titled, Notify::Done);
-        assert!(!table.ask_seen(SessionId(1)));
+        table.upsert(HERE, titled, Notify::Done);
+        assert!(!table.ask_seen(k(1)));
         // The answer: seen. Nothing to ask.
-        table.upsert(with_agent(1, AgentState::Done, true), Notify::Done);
-        assert!(!table.ask_seen(SessionId(1)));
+        table.upsert(HERE, with_agent(1, AgentState::Done, true), Notify::Done);
+        assert!(!table.ask_seen(k(1)));
         // A new turn is a new state to be seen.
-        table.upsert(with_agent(1, AgentState::Waiting, false), Notify::Done);
-        assert!(table.ask_seen(SessionId(1)));
+        table.upsert(HERE, with_agent(1, AgentState::Waiting, false), Notify::Done);
+        assert!(table.ask_seen(k(1)));
     }
 
     #[test]
     fn a_bell_is_kept_until_silenced_and_goes_with_its_session() {
         let mut table = table(&[1, 2]);
-        table.ring(SessionId(1));
-        table.ring(SessionId(9));
-        assert!(table.bell(SessionId(1)));
-        assert!(!table.bell(SessionId(9)), "no such session");
-        assert!(table.silence(SessionId(1)));
-        assert!(!table.silence(SessionId(1)));
-        table.ring(SessionId(2));
-        table.replace(vec![info(1)]);
-        assert!(!table.bell(SessionId(2)));
+        table.ring(k(1));
+        table.ring(k(9));
+        assert!(table.bell(k(1)));
+        assert!(!table.bell(k(9)), "no such session");
+        assert!(table.silence(k(1)));
+        assert!(!table.silence(k(1)));
+        table.ring(k(2));
+        table.replace(HERE, vec![info(1)]);
+        assert!(!table.bell(k(2)));
+    }
+
+    /// Two daemons number their sessions alike; the window tells them apart
+    /// by computer, and lists the computers in their order.
+    #[test]
+    fn two_computers_with_the_same_ids_are_two_sessions() {
+        let mut table = table(&[1, 2]);
+        table.replace(3, vec![info(1)]);
+        assert!(table.contains(Key::new(3, 1)) && table.contains(k(1)));
+        assert_eq!(table.position(Key::new(3, 1)), Some(2), "after this machine's two");
+        table.ring(Key::new(3, 1));
+        table.drop_computer(3);
+        assert!(!table.contains(Key::new(3, 1)) && !table.bell(Key::new(3, 1)));
+        assert!(table.contains(k(1)), "the other computer's session of the same number stays");
     }
 }

@@ -60,7 +60,7 @@ impl State {
         let view = cx.weak_entity();
         shell::later(cx, move |shell, _| {
             let status = view.clone();
-            shell.request(Call::RemoteStatus, move |_, result, cx| {
+            shell.request(shell.settings_computer(), Call::RemoteStatus, move |_, result, cx| {
                 if let CallResult::RemoteStatus(found) = result {
                     let _ = status.update(cx, |view, cx| {
                         view.remote.status = Some(found);
@@ -68,7 +68,7 @@ impl State {
                     });
                 }
             });
-            shell.request(Call::ListDevices, move |_, result, cx| {
+            shell.request(shell.settings_computer(), Call::ListDevices, move |_, result, cx| {
                 if let CallResult::Devices { devices } = result {
                     let _ = view.update(cx, |view, cx| {
                         view.remote.devices = Some(devices);
@@ -407,12 +407,16 @@ fn confirm_revoke(
                             window.close_dialog(cx);
                             let (view, fingerprint) = (view.clone(), fingerprint.clone());
                             shell::later(cx, move |shell, _| {
-                                shell.request(Call::RevokeDevice { fingerprint }, move |shell, result, cx| {
-                                    if let CallResult::Error(error) = result {
-                                        shell.notice(crate::errors::describe(&error), cx);
-                                    }
-                                    view.update(cx, |view, cx| view.remote.ask(cx));
-                                });
+                                shell.request(
+                                    shell.settings_computer(),
+                                    Call::RevokeDevice { fingerprint },
+                                    move |shell, result, cx| {
+                                        if let CallResult::Error(error) = result {
+                                            shell.notice(crate::errors::describe(&error), cx);
+                                        }
+                                        view.update(cx, |view, cx| view.remote.ask(cx));
+                                    },
+                                );
                             });
                         },
                     )),

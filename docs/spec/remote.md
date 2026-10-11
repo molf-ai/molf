@@ -180,10 +180,12 @@ D237: через него идут её вызовы, его читают тер
 «Stopped», «Needs molf for …», «Couldn't sign in», «Installing molf…»,
 «Version mismatch»; клик — поповер: что случилось и что сделать (Start;
 molf сам туда не ставится — путь, куда положить `molf-server` для той
-системы этой версии; «Restart molf on …? Its sessions will close.» —
-Not now / Restart). Где есть Try again, рядом Settings…; что показано
-дословно — слова `ssh`, путь — с Copy. Слово «Can't reach» и «Version
-mismatch» — цветом внимания. Своя машина в строке состояния окна — только пока
+системы этой версии; «Restart molf on …?» и «It runs another build. Its N sessions will
+close.» (не удалось посчитать — без числа) — Not now / Restart). Где есть Try again, рядом Settings…; что показано
+дословно — слова `ssh`, путь — с Copy. Цветом внимания — всё уровня
+«внимание» и выше (D157, D236): «Can't reach» другого компьютера,
+«Version mismatch», «Needs molf for …», «Couldn't sign in», «Couldn't
+install molf». Своя машина в строке состояния окна — только пока
 окну нечего показать (подключается, связь потеряна, не запустилась,
 место занято, нет списка).
 
@@ -214,8 +216,10 @@ login-оболочка терминала не имеют. Считает `molf_
 компьютера ещё ни разу не дошла до демона — демон заменяется молча, как
 кнопкой Restart; для своей машины запуск идёт дальше: терминал в
 папке `molf DIR` открывается. Есть сессии на другом компьютере — внизу
-списка и на его странице настроек «Restart molf on …? It runs another
-build. Its N sessions will close.»; не удалось посчитать — без числа. Сессии есть или посчитать не удалось — окно
+списка «Version mismatch», в его поповере «Restart molf on …?» и «It runs
+another build. Its N sessions will close.»; на его странице настроек —
+заголовок «Version mismatch», под ним то же пояснение и кнопка Restart;
+не удалось посчитать — без числа. Сессии есть или посчитать не удалось — окно
 без терминала показывает на его месте тот же вопрос — «Restart molf on …?»
 и «It runs another build. Its N sessions will close.» — с Restart; список встаёт рядом
 колонкой, строка «Version mismatch» внизу него остаётся. После Restart —

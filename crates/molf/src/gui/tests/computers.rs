@@ -609,3 +609,29 @@ fn the_end_of_an_earlier_try_is_not_the_current_ones(cx: &mut TestAppContext) {
         assert_eq!(shell.line(1).reconnect.last_said(), None);
     });
 }
+
+/// RM9: another computer's list that came before this machine's — before
+/// the saved layout was read — still takes away the saved tabs of sessions
+/// it no longer has: they are not kept as phantoms for the rest of the run.
+#[gpui_kit::test]
+fn a_far_list_that_came_first_still_reconciles_the_saved_tabs(cx: &mut TestAppContext) {
+    let mut layout = molf_layout::Workspace::new();
+    let window = layout.windows()[0].id;
+    layout.open(SessionId::new(0, 41), Place::Window(window)).unwrap();
+    layout.open(SessionId::new(7, 5), Place::Window(window)).unwrap();
+    let windows = serde_json::json!({ "version": 1, "computers": { "7": "devbox" }, "layout": layout }).to_string();
+    // This machine's daemon answers only when the test says so: devbox's
+    // list, with none of the saved sessions, is in first.
+    let here = Daemon::default();
+    here.0.hang.set(true);
+    launch_with_files(cx, here.clone(), Some(r#"{ "computers": ["devbox"] }"#), Some(&windows));
+    assert_eq!(
+        cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
+        crate::gui::computer::line::LinkState::Connected
+    );
+    let events = here.0.events.borrow().clone().expect("a try");
+    events.send(LinkEvent::Connected(None, Box::new(here.machine())));
+    cx.run_until_parked();
+    let tabs = model(cx).sessions();
+    assert!(tabs.iter().all(|s| s.computer == 0), "devbox has no such session: {tabs:?}");
+}

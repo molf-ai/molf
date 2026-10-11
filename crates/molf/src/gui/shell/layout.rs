@@ -377,8 +377,9 @@ impl Shell {
     }
 
     /// W12: the saved layout, minus the sessions this machine's daemon no
-    /// longer has; another computer's tabs wait for its own list (it may be
-    /// slow, or away). No file — one window with one terminal where `molf`
+    /// longer has, and those of another computer whose list came first;
+    /// the tabs of a computer not heard from yet wait for its list (it may
+    /// be slow, or away). No file — one window with one terminal where `molf`
     /// was started.
     pub(in crate::gui) fn restore(&mut self, cx: &mut Context<Self>) {
         self.launch.restored = true;
@@ -422,8 +423,14 @@ impl Shell {
                 self.table.set_order(Order::new(state.order.keys().iter().filter_map(renumber).collect()));
                 let mut layout = state.layout;
                 layout.renumber_sessions(|s| numbers.get(&s.computer).map(|c| Key::new(*c, s.id)));
+                // A computer whose list is in — this machine's, or another
+                // whose list came before this one's — keeps only the tabs of
+                // sessions it has; one not heard from yet keeps them until
+                // its list comes (`on_snapshot`).
+                let heard: HashSet<Computer> =
+                    self.lines.keys().copied().filter(|c| *c == HERE || self.connected_to(*c)).collect();
                 let table = &self.table;
-                self.layout.model = layout.restore(|s| s.computer != HERE || table.contains(s));
+                self.layout.model = layout.restore(|s| !heard.contains(&s.computer) || table.contains(s));
                 // Written down in an order the list may have left since.
                 self.layout.model.follow_order(|s| table.position(s));
                 false

@@ -47,8 +47,7 @@ use molf_keymap::actions::{terminal::*, voice as voice_actions};
 
 use crate::{
     gui::{
-        computer::status::Action,
-        connection,
+        computer::{link::ClientSlot, status::Action},
         control::control,
         look::TerminalLook,
         scale::rems_from_px,
@@ -101,6 +100,8 @@ const RESIZE_SETTLES: std::time::Duration = std::time::Duration::from_millis(120
 pub struct TerminalView {
     /// Whose daemon the session is on: the line its calls go down.
     computer: Computer,
+    /// That line's client, read at every send (`ClientSlot`).
+    client: ClientSlot,
     session: SessionId,
     info: SessionInfo,
     replica: ScreenReplica,
@@ -198,9 +199,16 @@ fn text_run(text: &str, line_break: bool) -> gpui_kit::accesskit::Node {
 }
 
 impl TerminalView {
-    pub fn new(computer: Computer, info: SessionInfo, look: TerminalLook, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        computer: Computer,
+        client: ClientSlot,
+        info: SessionInfo,
+        look: TerminalLook,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             computer,
+            client,
             session: info.id,
             grid: (info.cols, info.rows),
             info,
@@ -233,8 +241,8 @@ impl TerminalView {
         }
     }
 
-    fn client(&self, cx: &App) -> Option<Arc<Client>> {
-        connection::client(cx, self.computer)
+    fn client(&self, _: &App) -> Option<Arc<Client>> {
+        self.client.get()
     }
 
     /// The session and the process behind this view right now: what a
@@ -565,10 +573,10 @@ impl TerminalView {
         }
         let lines = text.trim_end_matches(['\n', '\r']).lines().count();
         if self.look.confirm_multiline_paste && lines > 1 {
-            let (computer, session, incarnation) = (self.computer, self.session, self.info.incarnation);
+            let (client, session, incarnation) = (self.client.clone(), self.session, self.info.incarnation);
             let view = cx.entity().downgrade();
             window.open_alert_dialog(cx, move |alert, _, _| {
-                let (text, view) = (text.clone(), view.clone());
+                let (text, view, client) = (text.clone(), view.clone(), client.clone());
                 alert
                     .confirm()
                     .title(SharedString::from(t!("paste-confirm-title")))
@@ -580,7 +588,7 @@ impl TerminalView {
                             .cancel_text(t!("dialog-cancel")),
                     )
                     .on_ok(move |_, _, cx| {
-                        if let Some(client) = connection::client(cx, computer) {
+                        if let Some(client) = client.get() {
                             client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
                         }
                         if let Some(view) = view.upgrade() {

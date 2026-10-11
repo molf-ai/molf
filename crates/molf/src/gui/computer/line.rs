@@ -16,7 +16,6 @@ use crate::{
             origin::{Origin, Seat},
             reconnect::{Next, Reconnect},
         },
-        connection::Connection,
         shell::{Shell, settings::DaemonView},
         table::{Computer, HERE},
     },
@@ -249,13 +248,10 @@ impl Shell {
         .detach();
     }
 
-    pub(in crate::gui) fn on_connected(
-        &mut self,
-        computer: Computer,
-        client: Option<Arc<Client>>,
-        cx: &mut Context<Self>,
-    ) {
-        cx.global_mut::<Connection>().set(computer, client);
+    /// The line is up: its client is kept, and the seat or the list is
+    /// asked for.
+    pub(in crate::gui) fn on_connected(&mut self, computer: Computer, client: Option<Arc<Client>>) {
+        self.line(computer).link.set_client(client);
         let line = self.line_mut(computer);
         line.reconnect.connected();
         if !line.origin.takes_seat() {
@@ -354,7 +350,7 @@ impl Shell {
     }
 
     pub(in crate::gui) fn on_closed(&mut self, computer: Computer, intended: bool, cx: &mut Context<Self>) {
-        cx.global_mut::<Connection>().set(computer, None);
+        self.line(computer).link.set_client(None);
         let line = self.line_mut(computer);
         // Said by a daemon that is gone; the next one says its own.
         line.problems.clear();

@@ -2,7 +2,6 @@
 //! no pty, no engine.
 
 pub(crate) mod computer;
-mod connection;
 mod control;
 mod folders;
 mod look;
@@ -60,7 +59,6 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
         // Installed by the shell, which also watches it (C4).
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), platform);
 
-        cx.set_global(connection::Connection::default());
         shell::Shell::start(dirs.clone(), settings, keymap, cwd.clone(), json, cx);
         cx.activate(true);
     });

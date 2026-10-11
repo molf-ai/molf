@@ -25,7 +25,6 @@ use crate::gui::{
         line::{Line, LinkState},
         origin::Origin,
     },
-    connection::Connection,
     shell::Shell,
     table::{Computer, HERE, Key},
 };
@@ -183,7 +182,6 @@ impl Shell {
         let _ = self.end_try(computer);
         // Its line goes first: nothing it still says is taken in.
         self.lines.remove(&computer);
-        cx.global_mut::<Connection>().set(computer, None);
         self.table.drop_computer(computer);
         self.views.retain(|key, _| key.computer != computer);
         if self.settings_computer == computer {

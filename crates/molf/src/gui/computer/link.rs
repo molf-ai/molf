@@ -8,8 +8,10 @@
 //! daemon sent them.
 
 use std::{
+    cell::RefCell,
     os::unix::net::UnixStream,
     path::PathBuf,
+    rc::Rc,
     sync::{Arc, Mutex, atomic::AtomicBool},
     time::Duration,
 };
@@ -25,9 +27,11 @@ use molf_proto::{
 use crate::t;
 
 pub enum LinkEvent {
-    /// Connected. The client is what terminals talk to directly — input and
-    /// screens; a stand-in daemon in the tests has none. The machine is
-    /// what the daemon's hello said of the one it runs on.
+    /// Connected. The client is what the line's calls go through and what
+    /// terminals talk to directly — input and screens; a stand-in daemon in
+    /// the tests has none. Handed to the line, which is its one keeper
+    /// (`ClientSlot`). The machine is what the daemon's hello said of the
+    /// one it runs on.
     Connected(Option<Arc<Client>>, Box<Machine>),
     /// Could not connect or start a daemon.
     Failed(Failure),
@@ -139,9 +143,13 @@ pub trait Backend: 'static {
     /// Connect in the background, starting a daemon if `start` allows it.
     /// The outcome and every update after it arrive through `events`.
     fn connect(&self, start: bool, events: UnboundedSender<LinkEvent>);
-    /// A call whose answer is handed to `reply` after every update sent
-    /// before it.
-    fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>);
+    /// A call while the line has no client — before the first connection,
+    /// or with a stand-in daemon that answers in its place. A real daemon
+    /// is spoken to only through the client.
+    fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
+        let _ = call;
+        reply(CallResult::Error(CallError::failed("not connected")));
+    }
     /// The next connection replaces a daemon of another build there (D204).
     fn replace_next(&self) {}
     /// A question of this computer's `ssh` is open in the window, or no
@@ -158,7 +166,33 @@ pub trait Backend: 'static {
     }
 }
 
+/// The client of a line's present connection, where everyone who needs
+/// it reads it: the line, which sets it as `Connected` comes in and clears
+/// it as the line closes, its calls, and the terminal views of its
+/// sessions, which are handed this slot when they are made. A view reads
+/// it whenever it sends, so the client replaced after a reconnect is the
+/// one it reaches. One slot per line: there is no second place a client of
+/// a computer is kept. On the GPUI thread only.
+#[derive(Clone, Default)]
+pub struct ClientSlot(Rc<RefCell<Option<Arc<Client>>>>);
+
+impl ClientSlot {
+    /// `None` while the line is not connected: callers do nothing then,
+    /// and the interface shows that they cannot (W28).
+    pub fn get(&self) -> Option<Arc<Client>> {
+        self.0.borrow().clone().filter(|client| client.is_connected())
+    }
+
+    fn set(&self, client: Option<Arc<Client>>) -> Option<Arc<Client>> {
+        self.0.replace(client)
+    }
+}
+
 pub struct Link {
+    /// Before the backend: dropped, the line says goodbye on its
+    /// connection before whatever carries it — another computer's `ssh` —
+    /// is ended.
+    client: ClientSlot,
     backend: Box<dyn Backend>,
     sender: UnboundedSender<LinkEvent>,
 }
@@ -166,7 +200,18 @@ pub struct Link {
 impl Link {
     pub fn new(backend: Box<dyn Backend>) -> (Self, UnboundedReceiver<LinkEvent>) {
         let (sender, receiver) = unbounded();
-        (Self { backend, sender }, receiver)
+        (Self { client: ClientSlot::default(), backend, sender }, receiver)
+    }
+
+    /// The client of the present connection, for the views that talk to
+    /// the daemon themselves.
+    pub fn client(&self) -> &ClientSlot {
+        &self.client
+    }
+
+    /// The connection came up with `client`, or went down (`None`).
+    pub fn set_client(&self, client: Option<Arc<Client>>) {
+        self.client.set(client);
     }
 
     /// Connects in the background. After an explicit Shutdown nothing starts
@@ -197,12 +242,23 @@ impl Link {
     /// and then be taken in against a newer picture.
     pub fn request(&self, call: Call, token: u64) {
         let sender = self.sender.clone();
-        self.backend.request(
-            call,
-            Box::new(move |result| {
-                let _ = sender.unbounded_send(LinkEvent::Reply { token, result });
-            }),
-        );
+        let reply = move |result| {
+            let _ = sender.unbounded_send(LinkEvent::Reply { token, result });
+        };
+        match self.client.0.borrow().as_ref() {
+            Some(client) => client.request_with(call, reply),
+            None => self.backend.request(call, Box::new(reply)),
+        }
+    }
+}
+
+impl Drop for Link {
+    /// The window let go of the line: a goodbye on the connection, so the
+    /// daemon does not log a reset (`Client::close`).
+    fn drop(&mut self) {
+        if let Some(client) = self.client.set(None) {
+            client.close(Duration::from_millis(200));
+        }
     }
 }
 
@@ -212,13 +268,11 @@ pub struct Daemon {
     encoding: Encoding,
     /// The next connection stops a daemon of another build first (D204).
     replace: Arc<AtomicBool>,
-    /// Set by the connecting thread before it says it connected.
-    client: Arc<Mutex<Option<Arc<Client>>>>,
 }
 
 impl Daemon {
     pub fn new(dirs: Dirs, encoding: Encoding) -> Self {
-        Self { dirs, encoding, client: Arc::default(), replace: Arc::default() }
+        Self { dirs, encoding, replace: Arc::default() }
     }
 }
 
@@ -228,7 +282,7 @@ impl Backend for Daemon {
     }
 
     fn connect(&self, start: bool, sender: UnboundedSender<LinkEvent>) {
-        let (dirs, encoding, slot) = (self.dirs.clone(), self.encoding, self.client.clone());
+        let (dirs, encoding) = (self.dirs.clone(), self.encoding);
         let replace = self.replace.swap(false, std::sync::atomic::Ordering::AcqRel);
         std::thread::Builder::new()
             .name("daemon-connect".into())
@@ -271,20 +325,9 @@ impl Backend for Daemon {
                 // sessions there (D208).
                 let hello = ClientHello::new(&name, Role::Window { desktop: Some(desktop()) });
                 let connection = molf_client::over(stream, encoding, hello);
-                start_client(connection, &sender, &slot);
+                start_client(connection, &sender);
             })
             .expect("connect thread");
-    }
-
-    fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
-        request(&self.client, call, reply)
-    }
-}
-
-fn request(client: &Mutex<Option<Arc<Client>>>, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
-    match client.lock().unwrap().clone() {
-        Some(client) => client.request_with(call, reply),
-        None => reply(CallResult::Error(CallError::failed("not connected"))),
     }
 }
 
@@ -297,7 +340,6 @@ fn request(client: &Mutex<Option<Arc<Client>>>, call: Call, reply: Box<dyn FnOnc
 fn start_client<S: Transport>(
     connection: Result<(molf_proto::Framed<S>, ServerHello), ProtocolError>,
     sender: &UnboundedSender<LinkEvent>,
-    slot: &Mutex<Option<Arc<Client>>>,
 ) {
     let events = sender.clone();
     let gate = Arc::new(Mutex::new(()));
@@ -319,10 +361,7 @@ fn start_client<S: Transport>(
         .map(|client| (client, machine))
     });
     let _ = sender.unbounded_send(match started {
-        Ok((client, machine)) => {
-            *slot.lock().unwrap() = Some(client.clone());
-            LinkEvent::Connected(Some(client), Box::new(machine))
-        }
+        Ok((client, machine)) => LinkEvent::Connected(Some(client), Box::new(machine)),
         Err(error) => LinkEvent::Failed(Failure::Daemon(error.to_string())),
     });
     drop(held);
@@ -348,7 +387,6 @@ struct Reach {
     encoding: Encoding,
     /// Where `ssh` keeps the master connection all lines to one host share.
     control: PathBuf,
-    client: Arc<Mutex<Option<Arc<Client>>>>,
     children: Mutex<Children>,
     /// The next attempt replaces a daemon of another build (D204).
     replace: AtomicBool,
@@ -415,7 +453,6 @@ impl Remote {
                 name,
                 encoding,
                 control: dirs.runtime.join("ssh-%C"),
-                client: Arc::default(),
                 children: Mutex::default(),
                 replace: AtomicBool::new(false),
                 askpass: crate::askpass::socket(&dirs.runtime),
@@ -775,7 +812,7 @@ impl Backend for Remote {
                     let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
                     let connection =
                         molf_client::over(stream, this.encoding, ClientHello::new(&name, Role::WindowAfar));
-                    start_client(connection, &sender, &this.client);
+                    start_client(connection, &sender);
                 }
                 Err(Outcome::Refused(refusal)) => {
                     let _ = sender.unbounded_send(LinkEvent::Refused(refusal));
@@ -785,10 +822,6 @@ impl Backend for Remote {
                 }
             })
             .expect("connect thread");
-    }
-
-    fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
-        request(&self.reach.client, call, reply)
     }
 
     fn replace_next(&self) {
@@ -821,15 +854,13 @@ pub fn platform_here() -> Option<String> {
 impl Drop for Remote {
     /// The window let go of the computer: its line and its copy end here
     /// and now, and whatever its threads start after this is ended at once.
+    /// The connection itself said goodbye already (`Link`'s drop).
     fn drop(&mut self) {
         let (connect, install) = {
             let mut children = self.reach.children.lock().unwrap();
             children.gone = true;
             (children.connect.take(), children.install.take())
         };
-        if let Some(client) = self.reach.client.lock().unwrap().take() {
-            client.close(Duration::from_millis(200));
-        }
         connect.into_iter().chain(install).for_each(end);
     }
 }

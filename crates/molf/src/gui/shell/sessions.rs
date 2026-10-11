@@ -120,7 +120,8 @@ impl Shell {
         }
         let Some(info) = self.session(session).cloned() else { return };
         let look = self.look(cx);
-        let view = cx.new(|cx| TerminalView::new(session.computer, info, look, cx));
+        let client = self.line(session.computer).link.client().clone();
+        let view = cx.new(|cx| TerminalView::new(session.computer, client, info, look, cx));
         // Kept with the view, so it goes when the view goes.
         let subscription =
             cx.subscribe(&view, move |shell, _, event: &TerminalEvent, cx| shell.on_terminal_event(session, event, cx));

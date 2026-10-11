@@ -346,7 +346,7 @@ impl Shell {
             match event {
                 LinkEvent::Connected(client, machine) => {
                     self.line_mut(computer).machine = *machine;
-                    self.on_connected(computer, client, cx)
+                    self.on_connected(computer, client)
                 }
                 LinkEvent::Failed(reason) => self.on_failed(computer, reason, said_no, cx),
                 LinkEvent::Refused(refusal) => self.on_refused(computer, refusal, cx),

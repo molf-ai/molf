@@ -110,7 +110,6 @@ fn launch_full(
         cx.set_global(TestDirs { _dir: temp });
         gpui_kit::init(cx);
         crate::themes::init(cx);
-        cx.set_global(super::connection::Connection::default());
         molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
         let others = Others::default();
         cx.set_global(others.clone());

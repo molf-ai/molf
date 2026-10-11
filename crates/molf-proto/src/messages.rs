@@ -348,6 +348,33 @@ pub struct ServerHello {
     /// shows them from `~`. A phone has no other way to know it; `None`
     /// when the daemon has none.
     pub home: Option<WirePath>,
+    /// What else a client must know of the daemon's machine rather than
+    /// guess from its own: the two are the same machine only for a window
+    /// that started its daemon (plan/remote.md, step 4).
+    pub machine: Machine,
+}
+
+/// Facts about the machine the daemon runs on.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Machine {
+    /// `gethostname(2)`: a `file://` link names this host when it is a file
+    /// of that machine (T8).
+    pub host: String,
+    pub os: Os,
+    /// Where its `daemon.json` lies, as a path on that machine.
+    pub daemon_file: WirePath,
+    /// The shells its `/etc/shells` lists, one entry per program.
+    pub shells: Vec<String>,
+    /// The shell a session starts when `terminal.shell` is unset (DM9).
+    pub login_shell: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Os {
+    #[default]
+    Linux,
+    Macos,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

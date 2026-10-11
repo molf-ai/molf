@@ -11,7 +11,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -28,8 +28,8 @@ use molf_platform::{
     persist::{self, Loaded, Versioned, Writer},
 };
 use molf_proto::{
-    Call, CallResult, DaemonProblem, DaemonSettingsState, Encoding, PairingClosedReason, RefusedReason, SessionId,
-    SessionInfo, SettingEdit, Spawn, Update, WirePath,
+    Call, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, PairingClosedReason, RefusedReason,
+    SessionId, SessionInfo, SettingEdit, Spawn, Update, WirePath,
 };
 use molf_settings::{
     ApplyError, DaemonSettings, Edit, GuiSettings, Problem, Store,
@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     connection::Connection,
     folders::home_or_root,
-    link::{self, Backend, Link, LinkEvent, RECONNECT_AFTER},
+    link::{self, Backend, Facts, Link, LinkEvent, RECONNECT_AFTER},
     look::{self, TerminalLook},
     notify::{self, Desktop},
     scale,
@@ -161,6 +161,8 @@ struct Config {
 struct Line {
     link: Link,
     state: LinkState,
+    /// The daemon's machine, as its hello said (plan/remote.md, step 4).
+    facts: Facts,
     /// Calls answered in order with the updates (`Link::request`).
     replies: HashMap<u64, Reply>,
     next_token: u64,
@@ -339,6 +341,7 @@ impl Shell {
                 }
             })
             .detach();
+            let facts = Facts::here(&dirs);
             Shell {
                 dirs,
                 config: Config {
@@ -353,6 +356,7 @@ impl Shell {
                 line: Line {
                     link,
                     state: LinkState::Connecting,
+                    facts,
                     replies: HashMap::new(),
                     next_token: 1,
                     problems: Vec::new(),
@@ -420,6 +424,23 @@ impl Shell {
 
     pub fn dirs(&self) -> &Dirs {
         &self.dirs
+    }
+
+    /// The daemon's machine: its home, host, system, shells, files.
+    pub fn machine(&self) -> &Machine {
+        &self.line.facts.machine
+    }
+
+    /// The daemon's home — what `~` means in a session's folder. Not the
+    /// window's own: the two differ for a daemon on another machine.
+    pub fn home(&self) -> Option<&Path> {
+        self.line.facts.home.as_deref()
+    }
+
+    /// Where a terminal opens when nothing better is known: the daemon's
+    /// home, or the root, a folder that surely exists.
+    fn home_or_root(&self) -> PathBuf {
+        self.home().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/"))
     }
 
     pub fn settings(&self) -> &GuiSettings {
@@ -718,7 +739,7 @@ impl Shell {
         if self.layout.model.window(window).is_none() {
             return;
         }
-        let folder = path.parent().map(PathBuf::from).unwrap_or_else(|| home_or_root(&self.dirs));
+        let folder = path.parent().map(PathBuf::from).unwrap_or_else(|| self.home_or_root());
         let _ = std::fs::create_dir_all(&folder);
         // The editor may be a command with arguments of its own; the shell
         // takes it apart the way the person wrote it.
@@ -791,7 +812,7 @@ impl Shell {
         let note = notify::Note {
             title: t!("notify-test-title"),
             status: t!("notify-test-body"),
-            folder: self.dirs.home.as_deref().map(|_| "~".to_string()).unwrap_or_default(),
+            folder: self.home().map(|_| "~".to_string()).unwrap_or_default(),
             quiet: self.settings().agent.sound == Sound::None,
         };
         if let Some(desktop) = &self.desktop {
@@ -1014,7 +1035,7 @@ impl Shell {
                 Attention::Waiting => t!("notify-waiting"),
                 Attention::Done => t!("notify-done"),
             },
-            folder: info.cwd.display_from(self.dirs.home.as_deref()),
+            folder: info.cwd.display_from(self.home()),
             quiet: self.settings().agent.sound == Sound::None,
         };
         if let Some(desktop) = &self.desktop {
@@ -1123,9 +1144,10 @@ impl Shell {
             .model
             .selected_session(window)
             .and_then(|session| self.session(wire_id(session)))
+            // Not checked here: the folder is on the daemon's machine, and
+            // the daemon refuses one that is gone (DM9, S5).
             .map(|info| info.cwd.as_path().to_path_buf())
-            .filter(|dir| dir.is_dir())
-            .unwrap_or_else(|| home_or_root(&self.dirs))
+            .unwrap_or_else(|| self.home_or_root())
     }
 
     /// A new session in `cwd`, shown at `place` once the daemon has it.
@@ -1468,7 +1490,10 @@ impl Shell {
     fn on_link_events(&mut self, batch: Vec<LinkEvent>, cx: &mut Context<Self>) {
         for event in batch {
             match event {
-                LinkEvent::Connected(client) => self.on_connected(client, cx),
+                LinkEvent::Connected(client, facts) => {
+                    self.line.facts = *facts;
+                    self.on_connected(client, cx)
+                }
                 LinkEvent::Failed(_) if self.line.restart_tries > 0 => {
                     self.line.restart_tries -= 1;
                     self.line.state = LinkState::Reconnecting;

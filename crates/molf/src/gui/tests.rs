@@ -10,7 +10,7 @@ use molf_layout::{Node, Place, SessionId};
 use molf_proto::{Call, CallResult, SessionInfo, Update};
 
 use super::{
-    link::{Backend, LinkEvent},
+    link::{Backend, Facts, LinkEvent},
     shell::{self, Shell},
 };
 
@@ -53,6 +53,9 @@ struct StandIn {
     /// `daemon.json`'s values as this daemon holds them (C13): the
     /// defaults until an edit arrives.
     daemon_json: RefCell<Option<serde_json::Value>>,
+    /// What this daemon's hello says of its machine; `None` is the
+    /// window's own machine, as a daemon it started would say.
+    machine: RefCell<Option<Facts>>,
 }
 
 impl StandIn {
@@ -192,9 +195,15 @@ impl StandIn {
 #[derive(Clone, Default)]
 struct Daemon(Rc<StandIn>);
 
+impl Daemon {
+    fn facts(&self) -> Facts {
+        self.0.machine.borrow().clone().unwrap_or_else(|| Facts::here(&molf_platform::Dirs::new("/c", "/s", "/r")))
+    }
+}
+
 impl Backend for Daemon {
     fn connect(&self, _: bool, events: UnboundedSender<LinkEvent>) {
-        let _ = events.unbounded_send(LinkEvent::Connected(None));
+        let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(self.facts())));
         *self.0.events.borrow_mut() = Some(events);
     }
 
@@ -1234,7 +1243,7 @@ fn reconnect_answered(cx: &mut TestAppContext, daemon: &Daemon, register: CallRe
     *daemon.0.register.borrow_mut() = Some(register);
     let events = daemon.0.events.borrow().clone().expect("connected");
     let _ = events.unbounded_send(LinkEvent::Closed { intended: false });
-    let _ = events.unbounded_send(LinkEvent::Connected(None));
+    let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(daemon.facts())));
     cx.run_until_parked();
 }
 
@@ -1797,4 +1806,43 @@ fn a_taken_key_asks_first(cx: &mut TestAppContext) {
     press(cx, settings, "keys-save-anyway");
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("\"ctrl-shift-d\": \"workspace::NewTerminal\""), "{text}");
+}
+
+/// What the window knows of the daemon's machine comes from the daemon's
+/// hello, not from its own machine (plan/remote.md, step 4): a folder that
+/// does not exist here is still where a new terminal opens, `~` is the
+/// daemon's home, and `daemon.json` is the daemon's path.
+#[gpui_kit::test]
+fn the_daemons_machine_is_what_its_hello_says(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.machine.borrow_mut() = Some(Facts {
+        home: Some(PathBuf::from("/srv/nobody-here")),
+        machine: molf_proto::Machine {
+            host: "devbox-that-is-not-this-machine".into(),
+            os: molf_proto::Os::Macos,
+            daemon_file: molf_proto::WirePath::from("/srv/nobody-here/.config/molf/daemon.json"),
+            shells: vec!["/bin/zsh".into(), "/bin/fish".into()],
+            login_shell: "/bin/fish".into(),
+        },
+    });
+    launch(cx, daemon.clone());
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let window = shell.model().windows()[0].id;
+            shell.spawn_at(PathBuf::from("/srv/nobody-here/project"), Place::Window(window), cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        let window = shell.model().windows()[0].id;
+        assert_eq!(shell.home(), Some(std::path::Path::new("/srv/nobody-here")));
+        // Not on this disk, and not second-guessed: the daemon checks it.
+        assert_eq!(shell.cwd_for(window), PathBuf::from("/srv/nobody-here/project"));
+        assert_eq!(
+            shell.machine().daemon_file.as_path(),
+            std::path::Path::new("/srv/nobody-here/.config/molf/daemon.json")
+        );
+        assert_eq!(shell.machine().os, molf_proto::Os::Macos);
+    });
 }

@@ -643,9 +643,18 @@ impl TerminalView {
         self.replica.line_at(pos.row)
     }
 
-    fn link_at(&self, position: gpui_kit::Point<Pixels>) -> Option<(u64, Link)> {
+    fn link_at(&self, position: gpui_kit::Point<Pixels>, cx: &App) -> Option<(u64, Link)> {
         let at = self.position(position);
-        let link = links::link_at(self.row_at(at)?, at.col, molf_platform::host::name())?;
+        let here = molf_platform::host::name();
+        let link = links::link_at(self.row_at(at)?, at.col, here)?;
+        // A `file://` address is a file of the session's machine. Opened
+        // here only when that machine is this one: a daemon elsewhere
+        // writes paths of its own disk, and whatever lies at the same path
+        // here is something else (T8, plan/remote.md step 4).
+        let elsewhere = crate::gui::shell::shell(cx).read(cx).machine().host != here;
+        if elsewhere && link.url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://")) {
+            return None;
+        }
         Some((at.row, link))
     }
 
@@ -691,7 +700,7 @@ impl TerminalView {
                 // click is a selection (T8). Only what `links` allows is a
                 // link at all.
                 if event.modifiers.secondary()
-                    && let Some((_, link)) = self.link_at(event.position)
+                    && let Some((_, link)) = self.link_at(event.position, cx)
                 {
                     cx.open_url(&link.url);
                     return;
@@ -745,7 +754,7 @@ impl TerminalView {
     }
 
     fn hover(&mut self, position: gpui_kit::Point<Pixels>, modifier: bool, cx: &mut Context<Self>) {
-        let link = modifier.then(|| self.link_at(position)).flatten();
+        let link = modifier.then(|| self.link_at(position, cx)).flatten();
         if link != self.hovered_link {
             self.hovered_link = link;
             cx.notify();

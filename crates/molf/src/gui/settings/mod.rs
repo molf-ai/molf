@@ -353,7 +353,8 @@ impl SettingsView {
                         let path = match file {
                             File::Settings => shell.dirs().settings_file(),
                             File::Keymap => shell.dirs().keymap_file(),
-                            File::Daemon => shell.dirs().daemon_file(),
+                            // A path on the daemon's machine.
+                            File::Daemon => shell.machine().daemon_file.as_path().to_path_buf(),
                         };
                         let window = shell.active_window();
                         shell.open_config_file(path, window, cx);

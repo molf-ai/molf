@@ -72,6 +72,8 @@ pub struct Hub {
     /// Names this start of the daemon (PR3).
     pub run: String,
     pub started: Instant,
+    /// What every hello says of this machine (step 4 of plan/remote.md).
+    pub machine: molf_proto::Machine,
     clock: Clock,
     launcher: Launcher,
     registry: Mutex<Registry>,
@@ -147,6 +149,7 @@ impl Hub {
                 remote,
                 run: new_run_id(),
                 started: Instant::now(),
+                machine: crate::machine::read(&dirs),
                 clock,
                 launcher,
                 registry: Mutex::new(Registry::new(problem)),

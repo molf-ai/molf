@@ -16,6 +16,7 @@ mod entry;
 mod hub;
 mod launch;
 mod lifecycle;
+mod machine;
 mod names;
 mod process_watch;
 mod pump;

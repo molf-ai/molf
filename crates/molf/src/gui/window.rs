@@ -393,7 +393,9 @@ impl WindowView {
             this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs().keymap_file(), id, cx))
         }))
         .on_action(cx.listener(|this, _: &daemon_actions::OpenFile, _, cx| {
-            this.act(cx, |shell, id, cx| shell.open_config_file(shell.dirs().daemon_file(), id, cx))
+            this.act(cx, |shell, id, cx| {
+                shell.open_config_file(shell.machine().daemon_file.as_path().to_path_buf(), id, cx)
+            })
         }))
         // The phones live on the settings window's Remote access page (C13):
         // the list there, and the pairing dialog over it.

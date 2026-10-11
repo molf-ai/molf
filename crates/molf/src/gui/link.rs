@@ -15,7 +15,9 @@ use std::{
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use molf_client::{Client, Event};
 use molf_platform::Dirs;
-use molf_proto::{Call, CallError, CallResult, Encoding, ProtocolError, Update};
+use std::path::PathBuf;
+
+use molf_proto::{Call, CallError, CallResult, Encoding, Machine, Os, ProtocolError, ServerHello, Update, WirePath};
 
 /// How long after a lost connection the next attempt is made (PR16). A
 /// daemon that crashed is started again; one that was told to stop is not.
@@ -23,8 +25,9 @@ pub const RECONNECT_AFTER: Duration = Duration::from_secs(1);
 
 pub enum LinkEvent {
     /// Connected. The client is what terminals talk to directly — input and
-    /// screens; a stand-in daemon in the tests has none.
-    Connected(Option<Arc<Client>>),
+    /// screens; a stand-in daemon in the tests has none. The facts are what
+    /// the daemon's hello said of its machine.
+    Connected(Option<Arc<Client>>, Box<Facts>),
     /// Could not connect or start a daemon; the reason is a diagnostic.
     Failed(String),
     Update(Update),
@@ -37,6 +40,41 @@ pub enum LinkEvent {
     Closed {
         intended: bool,
     },
+}
+
+/// What the daemon said of the machine it runs on (plan/remote.md, step 4).
+/// The window used to read these from its own machine; for a daemon on
+/// another one they are wrong — its home, its host name, its shells.
+#[derive(Debug, Clone)]
+pub struct Facts {
+    /// Canonical, as session folders are: what `~` stands for.
+    pub home: Option<PathBuf>,
+    pub machine: Machine,
+}
+
+impl Facts {
+    /// Before any daemon has answered: this machine, where the daemon the
+    /// window starts will run. Nothing is spawned before the hello, so
+    /// these stand only for what the window shows while it connects.
+    pub fn here(dirs: &Dirs) -> Self {
+        Facts {
+            home: dirs.home.clone(),
+            machine: Machine {
+                host: molf_platform::host::name().to_string(),
+                os: match molf_platform::Platform::current() {
+                    molf_platform::Platform::Linux => Os::Linux,
+                    molf_platform::Platform::MacOs => Os::Macos,
+                },
+                daemon_file: WirePath::new(dirs.daemon_file()),
+                shells: Vec::new(),
+                login_shell: String::new(),
+            },
+        }
+    }
+
+    pub fn of(hello: &ServerHello) -> Self {
+        Facts { home: hello.home.as_ref().map(|home| home.as_path().to_path_buf()), machine: hello.machine.clone() }
+    }
 }
 
 /// Where the window's calls go: the daemon behind its socket, or, in layer 2
@@ -131,6 +169,7 @@ impl Backend for Daemon {
                 let held = gate.lock().unwrap();
                 let reader_gate = gate.clone();
                 let started = connection.and_then(|(framed, hello)| {
+                    let facts = Facts::of(&hello);
                     Client::start(
                         framed,
                         hello,
@@ -142,11 +181,12 @@ impl Backend for Daemon {
                             });
                         }),
                     )
+                    .map(|client| (client, facts))
                 });
                 let _ = sender.unbounded_send(match started {
-                    Ok(client) => {
+                    Ok((client, facts)) => {
                         *slot.lock().unwrap() = Some(client.clone());
-                        LinkEvent::Connected(Some(client))
+                        LinkEvent::Connected(Some(client), Box::new(facts))
                     }
                     Err(error) => LinkEvent::Failed(error.to_string()),
                 });

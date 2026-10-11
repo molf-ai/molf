@@ -383,7 +383,7 @@ impl SessionList {
         };
         let at_cursor = focused && self.cursor == Some(id);
         let label: SharedString = info.name.clone().into();
-        let cwd = info.cwd.display_from(shell.dirs().home.as_deref());
+        let cwd = info.cwd.display_from(shell.home());
         // The folder is on the row itself; the tooltip adds the terminal's
         // title, and only when it says something else — a shell's title is
         // often its folder again.

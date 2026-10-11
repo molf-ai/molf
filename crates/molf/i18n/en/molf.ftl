@@ -70,7 +70,6 @@ search-placeholder = Find in terminal
 
 session-failed = The process could not be started.
 session-not-connected = Not connected
-session-offline-there = Offline. The session is still running on { $host }.
 
 state-unusable = The saved layout could not be read ({ $reason }); it was kept as { $path }.
 state-not-saved = The layout could not be saved ({ $reason }). It is tried again with the next change.

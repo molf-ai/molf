@@ -90,13 +90,13 @@ pub struct Status {
 
 /// What is known around the line: what the computer is called, its
 /// sessions, where this machine's daemon logs.
-pub struct Facts<'a> {
+pub struct Context<'a> {
     pub host: &'a str,
     pub sessions: &'a [SessionInfo],
     pub daemon_log: &'a Path,
 }
 
-pub fn of(origin: &Origin, line: &Reconnect, facts: &Facts) -> Status {
+pub fn of(origin: &Origin, line: &Reconnect, facts: &Context) -> Status {
     let (here, host) = (origin.is_here(), facts.host);
     let blank = |level, word: String, title: String| Status {
         level,
@@ -274,8 +274,8 @@ mod tests {
     use super::*;
     use crate::gui::computer::origin::Seat;
 
-    fn facts() -> Facts<'static> {
-        Facts { host: "devbox", sessions: &[], daemon_log: Path::new("/s/daemon.log") }
+    fn facts() -> Context<'static> {
+        Context { host: "devbox", sessions: &[], daemon_log: Path::new("/s/daemon.log") }
     }
 
     fn at(state: LinkState) -> Reconnect {

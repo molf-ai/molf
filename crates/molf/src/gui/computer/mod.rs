@@ -81,7 +81,7 @@ impl Shell {
     pub fn status(&self, computer: Computer) -> status::Status {
         let line = self.line(computer);
         let (host, log) = (self.computer_name(computer), self.dirs.daemon_log());
-        let facts = status::Facts { host: &host, sessions: self.sessions_of(computer), daemon_log: &log };
+        let facts = status::Context { host: &host, sessions: self.sessions_of(computer), daemon_log: &log };
         status::of(&line.origin, &line.reconnect, &facts)
     }
 

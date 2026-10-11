@@ -484,4 +484,7 @@ Automatic — диктовка больше не пропадает везде.
 больше не роняет окно.
 Неудачная копия сервера на другой компьютер видна: «Couldn't install
 molf» с причиной и Try again, который кладёт снова (D245).
+Терминал недоступного компьютера говорит то же, что его состояние везде:
+«molf can't reach …» с Try again вместо «Offline. The session is still
+running on …» (D236); `computer::status::Facts` стал `Context`.
 

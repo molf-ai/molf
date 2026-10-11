@@ -28,7 +28,8 @@ use molf_platform::{
     persist::{self, Loaded, Versioned, Writer},
 };
 use molf_proto::{
-    Call, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, Order, PairingClosedReason, RefusedReason,
+    Call, CallError, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, Order, PairingClosedReason,
+    RefusedReason,
     SessionInfo, SettingEdit, Spawn, Update, WirePath,
 };
 use molf_settings::{
@@ -330,6 +331,11 @@ pub struct Shell {
     views: HashMap<Key, (Entity<TerminalView>, Subscription)>,
     /// What to say, waiting for a window to say it in.
     notices: Vec<Notice>,
+    /// Sessions whose end was already said, by run (D217).
+    told_ended: HashSet<(Key, u32)>,
+    /// Every problem said, headline first, for the tests to read.
+    #[cfg(test)]
+    pub(super) said: Vec<String>,
     launch: Launch,
     /// The one dictation there can be (V1); its methods are in `voice`.
     pub(super) voice: voice::Voice,
@@ -358,6 +364,7 @@ pub struct Shell {
 /// by itself.
 enum Notice {
     Problem(String),
+    Titled { title: String, text: String },
     Info(String),
 }
 
@@ -455,6 +462,9 @@ impl Shell {
                 table: SessionTable::default(),
                 views: HashMap::new(),
                 notices: Vec::new(),
+                told_ended: HashSet::new(),
+                #[cfg(test)]
+                said: Vec::new(),
                 launch,
                 voice: voice::Voice::default(),
                 desktop: None,
@@ -1078,7 +1088,7 @@ impl Shell {
         self.line_mut(computer).settings_asked = true;
         self.request(computer, Call::SubscribeDaemonSettings, move |shell, result, cx| match result {
             CallResult::DaemonSettings(state) => shell.take_daemon_settings(computer, state, cx),
-            CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
+            CallResult::Error(error) => shell.fail(computer, &error, cx),
             _ => {}
         });
     }
@@ -1503,7 +1513,7 @@ impl Shell {
         // removed.
         self.request(computer, Call::Spawn(request), move |shell, result, cx| match result {
             CallResult::Spawned { session } => shell.show_spawned(computer, session, place, cx),
-            CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
+            CallResult::Error(error) => shell.fail(computer, &error, cx),
             _ => {}
         });
     }
@@ -1649,7 +1659,7 @@ impl Shell {
                 .filter(|_| error.reason() == Some(RefusedReason::ProgramRunning));
             match program {
                 Some(program) => shell.ask_close(session, incarnation, program, cx),
-                None => shell.notice(crate::errors::describe(&error), cx),
+                None => shell.fail(session.computer, &error, cx),
             }
         });
     }
@@ -1735,18 +1745,37 @@ impl Shell {
         if !self.connected_to(computer) {
             return;
         }
-        self.request(computer, call, |shell, result, cx| {
+        self.request(computer, call, move |shell, result, cx| {
             if let CallResult::Error(error) = result {
-                shell.notice(crate::errors::describe(&error), cx);
+                shell.fail(computer, &error, cx);
             }
         });
     }
 
     /// A problem, said in the active window; kept until there is one.
     pub fn notice(&mut self, text: String, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        self.said.push(text.clone());
         self.notices.push(Notice::Problem(text));
         // Outside the shell's update: showing it updates a window.
         cx.defer(show_notices);
+    }
+
+    /// A problem with a headline: what, and below it what it means.
+    pub fn notice_titled(&mut self, title: String, text: String, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        self.said.push(format!("{title} / {text}"));
+        self.notices.push(Notice::Titled { title, text });
+        cx.defer(show_notices);
+    }
+
+    /// A call to `computer` was refused: said with the computer's name when
+    /// it is not this one, and logged with the daemon's own words — "That
+    /// did not work." alone says neither what nor where (D217).
+    pub fn fail(&mut self, computer: Computer, error: &CallError, cx: &mut Context<Self>) {
+        let host = (computer != HERE).then(|| self.computer_name(computer));
+        tracing::warn!(computer, host = host.as_deref().unwrap_or("here"), "refused: {error}");
+        self.notice(crate::errors::describe_on(error, host.as_deref()), cx);
     }
 
     /// News that needs no answer, said in the active window and gone by
@@ -2196,10 +2225,25 @@ impl Shell {
                 self.apply(cx, |ws| ws.remove_session(session));
                 cx.notify();
             }
-            Update::InputRejected { error, .. } => {
+            Update::InputRejected { session, incarnation, error, .. } => {
                 // What was typed did not reach the program. Said, never
-                // swallowed — and never sent again by us (PR5).
-                self.notice(crate::errors::describe(&error), cx);
+                // swallowed — and never sent again by us (PR5); a session
+                // that ended is said once, by name, not per keystroke (D217).
+                let session = at(session);
+                let name = self.session(session).map(|s| s.name.clone());
+                match name.filter(|_| error.reason() == Some(RefusedReason::Ended)) {
+                    Some(name) if self.told_ended.insert((session, incarnation)) => {
+                        let title = if computer == HERE {
+                            t!("input-ended", name = name.as_str())
+                        } else {
+                            let host = self.computer_name(computer);
+                            t!("input-ended-on", name = name.as_str(), host = host.as_str())
+                        };
+                        self.notice_titled(title, t!("input-ended-body"), cx);
+                    }
+                    Some(_) => {}
+                    None => self.fail(computer, &error, cx),
+                }
             }
             // Only the seat's holder is asked, and that is this machine's
             // window (A4).
@@ -2304,7 +2348,7 @@ impl Shell {
         // for this answer to leave.
         self.request(HERE, Call::WindowOpened { request_id }, |shell, result, cx| {
             if let CallResult::Error(error) = result {
-                shell.notice(crate::errors::describe(&error), cx);
+                shell.fail(HERE, &error, cx);
             }
         });
     }
@@ -2367,6 +2411,9 @@ fn show_notices(cx: &mut App) {
             let note = match notice {
                 // A problem stays until it is read and dismissed.
                 Notice::Problem(text) => Notification::error(text.clone()).autohide(false),
+                Notice::Titled { title, text } => {
+                    Notification::error(text.clone()).title(title.clone()).autohide(false)
+                }
                 Notice::Info(text) => Notification::info(text.clone()),
             };
             window.push_notification(note, cx);

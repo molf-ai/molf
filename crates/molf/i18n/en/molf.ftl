@@ -37,6 +37,11 @@ device-paired = { $name } paired.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
 
 error-failed = That did not work.
+error-failed-on = That did not work on { $host }.
+error-refused-ended = The program in that session has ended.
+input-ended = “{ $name }” has ended
+input-ended-on = “{ $name }” on { $host } has ended
+input-ended-body = What you typed did not reach it.
 error-missing = Not found.
 error-no-such-session = That session no longer exists.
 error-refused = That is not possible right now.

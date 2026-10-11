@@ -512,25 +512,44 @@ impl Connection {
     }
 
     /// Input has no reply; its failures still have a voice (PR12).
+    fn reject(&mut self, update: Option<Update>) {
+        if let Some(update) = update {
+            self.outbox.update(update);
+        }
+    }
+
     fn input(&mut self, input: Input) {
         let (input_id, session_id, incarnation) = (input.input_id(), input.session(), input.incarnation());
-        let reject =
-            move |error: CallError| Update::InputRejected { input_id, session: session_id, incarnation, error };
+        // A key let go and a focus change carry nothing the person meant to
+        // deliver: refused, they made a toast per keystroke after `exit` —
+        // the Enter that ended the shell is let go a moment later (D217).
+        let meant = !matches!(
+            &input.3,
+            InputEvent::Focus { .. } | InputEvent::Key(molf_proto::KeyInput { action: molf_proto::KeyAction::Release, .. })
+        );
+        let reject = move |error: CallError| {
+            if meant {
+                Some(Update::InputRejected { input_id, session: session_id, incarnation, error })
+            } else {
+                tracing::debug!(session = session_id.0, "input not delivered: {error}");
+                None
+            }
+        };
         let entry = match self.entry(session_id) {
             Ok(entry) => entry,
-            Err(error) => return self.outbox.update(reject(error)),
+            Err(error) => return self.reject(reject(error)),
         };
         let current = entry.incarnation();
         if current != incarnation {
             // Typed at a shell that is no longer there. It must not land in
             // the one that replaced it.
-            return self.outbox.update(reject(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current)));
+            return self.reject(reject(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current)));
         }
         if self.attachments.get(&session_id).is_some_and(|a| a.observer) {
-            return self.outbox.update(reject(CallError::refused(RefusedReason::Observer)));
+            return self.reject(reject(CallError::refused(RefusedReason::Observer)));
         }
         let Some(session) = entry.live().filter(|s| s.is_alive()) else {
-            return self.outbox.update(reject(CallError::failed("the process has ended")));
+            return self.reject(reject(CallError::refused(RefusedReason::Ended)));
         };
         let answers = matches!(
             &input.3,
@@ -585,9 +604,9 @@ impl Connection {
                     self.hub.request_pump();
                 }
             }
-            Err(InputError::QueueFull) => self.outbox.update(reject(CallError::refused(RefusedReason::QueueFull))),
-            Err(InputError::TooLarge) => self.outbox.update(reject(CallError::new(ErrorCode::TooLarge))),
-            Err(InputError::Exited) => self.outbox.update(reject(CallError::failed("the process has ended"))),
+            Err(InputError::QueueFull) => self.reject(reject(CallError::refused(RefusedReason::QueueFull))),
+            Err(InputError::TooLarge) => self.reject(reject(CallError::new(ErrorCode::TooLarge))),
+            Err(InputError::Exited) => self.reject(reject(CallError::refused(RefusedReason::Ended))),
         }
     }
 

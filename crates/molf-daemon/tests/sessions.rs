@@ -70,6 +70,30 @@ fn input_for_a_process_that_is_no_longer_there_is_rejected_by_name() {
     assert_eq!(rejected, Some(ErrorCode::NoSuchSession));
 }
 
+/// D217: a key let go and a focus change after the shell is gone are not
+/// what the person typed — the Enter of `exit` is let go a moment after the
+/// shell ended. They are dropped; a key pressed there is still refused.
+#[test]
+fn letting_go_of_a_key_after_the_end_is_not_refused() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let gone = SessionId(54321);
+    let release = KeyInput {
+        key: "enter".into(),
+        mods: 0,
+        text: None,
+        action: KeyAction::Release,
+    };
+    peer.client.input(gone, 1, InputEvent::Key(release));
+    peer.client.input(gone, 1, InputEvent::Focus { focused: false });
+    let pressed = peer.client.input(gone, 1, InputEvent::Text { text: "x".into() });
+    let first = peer.wait_for(|u| match u {
+        Update::InputRejected { input_id, .. } => Some(*input_id),
+        _ => None,
+    });
+    assert_eq!(first, Some(pressed), "the first refusal is of the text, not of what came before it");
+}
+
 #[test]
 fn a_program_that_exits_at_once_leaves_no_session() {
     let daemon = start();

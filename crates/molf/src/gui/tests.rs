@@ -2111,3 +2111,27 @@ fn a_new_daemon_with_none_of_the_sessions_gives_the_window_a_shell(cx: &mut Test
     assert_eq!(now.len(), 1, "one terminal");
     assert!(!old.contains(&now[0]), "a new session");
 }
+
+/// D217: input refused because the program ended is said once per run of
+/// the session, by its name and its computer's; anything else refused
+/// without words of its own names the computer.
+#[gpui_kit::test]
+fn an_ended_session_is_said_once_by_name(cx: &mut TestAppContext) {
+    start(cx, 1);
+    let ended = |input_id| Update::InputRejected {
+        input_id,
+        session: molf_proto::SessionId(1),
+        incarnation: 1,
+        error: molf_proto::CallError::refused(molf_proto::RefusedReason::Ended),
+    };
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.on_update(super::table::HERE, ended(1), cx);
+            shell.on_update(super::table::HERE, ended(2), cx);
+        })
+    });
+    cx.run_until_parked();
+    let said = cx.update(|cx| shell::shell(cx).read(cx).said.clone());
+    let ended: Vec<&String> = said.iter().filter(|s| s.contains("ended")).collect();
+    assert_eq!(ended, vec!["“session 1” has ended / What you typed did not reach it."], "said: {said:?}");
+}

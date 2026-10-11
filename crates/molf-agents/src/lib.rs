@@ -7,7 +7,8 @@
 //!    first in every pty's `PATH`. Typing `claude` runs the shim, which finds
 //!    the real `claude`, adds molf's hooks *for that run only* and `exec`s it.
 //!    Nothing of the user's is edited (D17, P22, P23).
-//! 2. The CLI runs **`molf-hook <agent> <event>`** on its events. The hook is
+//! 2. The CLI runs **`molf-hook <agent> <event>`** on its events — the
+//!    server's binary under that name, which calls [`hook::run`]. The hook is
 //!    dumb: it sends the address it finds in its environment and then the
 //!    CLI's JSON, one connection per event.
 //! 3. [`listen`] reads those events and hands the daemon [`HookEvent`]s. The
@@ -30,6 +31,7 @@ mod adapter;
 mod claude;
 mod codex;
 mod files;
+pub mod hook;
 mod listen;
 mod quote;
 mod shim;

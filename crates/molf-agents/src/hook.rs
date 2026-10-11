@@ -10,8 +10,9 @@
 //! {"session_id":"…","stop_hook_active":false}
 //! ```
 //!
-//! The version and the rest of the protocol are the listener's, in
-//! `molf-agents/src/listen.rs`; this side only has to write it.
+//! This is the sending end; the listening end is `listen.rs`, beside it, and
+//! the version and the rest of the protocol are written down there. Both
+//! ends live in this crate so that one test can hold them together.
 //!
 //! The third argument says where the agent's JSON comes from:
 //!
@@ -29,8 +30,10 @@
 //!
 //! It used to be a binary of its own, for a fast start. A static
 //! `molf-server` starts as fast (plan/remote.md, step 2, measured), and one
-//! file is what goes to a server. `main` reaches this before anything else —
-//! no logging, no directories.
+//! file is what goes to a server: its `main` reaches this before anything
+//! else — no logging, no directories. The code living in this crate rather
+//! than in the server's changes nothing at run time: the server links this
+//! crate anyway, and nothing here runs before `main` calls it.
 //!
 //! It must never get in the agent's way. It prints nothing, always exits 0,
 //! and every step has a deadline — an agent waits for its hooks, so a stuck
@@ -44,6 +47,8 @@ use std::{
     thread,
     time::Duration,
 };
+
+use crate::listen::VERSION;
 
 /// How long the agent gets to hand over its JSON. Both CLIs write it and close
 /// the pipe at once; the deadline is for the one that does not.
@@ -82,12 +87,7 @@ pub fn run(mut args: impl Iterator<Item = String>) {
         _ => stdin_with_deadline().unwrap_or_default(),
     };
 
-    let header = format!(
-        "{{\"v\":1,\"agent\":\"{}\",\"event\":\"{}\",\"session\":{session},\"incarnation\":{incarnation},\"run\":\"{}\"}}\n",
-        token(&agent),
-        token(&event),
-        token(&run),
-    );
+    let header = header(&agent, &event, session, incarnation, &run);
 
     let (done, finished) = mpsc::channel();
     thread::spawn(move || {
@@ -105,6 +105,16 @@ pub fn run(mut args: impl Iterator<Item = String>) {
     // `main` exits the process when this returns, without joining the
     // thread, which is the point: a connect that never returns is simply
     // abandoned.
+}
+
+/// The first line of the message, end of line included.
+fn header(agent: &str, event: &str, session: u64, incarnation: u64, run: &str) -> String {
+    format!(
+        "{{\"v\":{VERSION},\"agent\":\"{}\",\"event\":\"{}\",\"session\":{session},\"incarnation\":{incarnation},\"run\":\"{}\"}}\n",
+        token(agent),
+        token(event),
+        token(run),
+    )
 }
 
 fn number(name: &str) -> Option<u64> {
@@ -125,4 +135,27 @@ fn stdin_with_deadline() -> Option<Vec<u8>> {
         let _ = done.send(read.ok().map(|_| bytes));
     });
     finished.recv_timeout(STDIN_DEADLINE).ok().flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Agent, HookEvent, Signal, listen::parse};
+
+    #[test]
+    fn what_the_hook_writes_the_listener_reads() {
+        let mut message = header("claude", "Stop", 7, 2, "41-9").into_bytes();
+        message.extend_from_slice(br#"{"stop_hook_active":false}"#);
+        assert_eq!(
+            parse(&message),
+            [HookEvent { session: 7, incarnation: 2, agent: Agent::Claude, run: "41-9".into(), signal: Signal::Done }]
+        );
+    }
+
+    #[test]
+    fn a_name_cannot_break_out_of_the_header() {
+        let mut message = header("claude", "Stop\",\"session\":99", 7, 2, "41-9\n{").into_bytes();
+        message.extend_from_slice(b"{}");
+        assert!(parse(&message).iter().all(|event| event.session == 7));
+    }
 }

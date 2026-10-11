@@ -79,8 +79,8 @@ use serde_json::Value;
 
 use crate::{Agent, HookEvent};
 
-/// The header's `v`; `molf-hook` writes the same number.
-const VERSION: u32 = 1;
+/// The header's `v`; `molf-hook` (`hook.rs`) writes this number.
+pub(crate) const VERSION: u32 = 1;
 
 /// `molf-hook` is done within a second. A connection older than this is not a
 /// hook that is slow, it is something that will never finish.
@@ -267,7 +267,7 @@ struct Envelope {
 /// One connection's bytes into signals. Anything that is not the protocol, and
 /// anything that is but means nothing, is an empty list: either way there is
 /// nothing to tell the daemon, and nothing to log (see the module doc).
-fn parse(message: &[u8]) -> Vec<HookEvent> {
+pub(crate) fn parse(message: &[u8]) -> Vec<HookEvent> {
     let Some(end) = message.iter().position(|&byte| byte == b'\n') else {
         return Vec::new();
     };

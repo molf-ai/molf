@@ -14,7 +14,8 @@
 //!   molf-server print-env FILE
 //!                         this environment into FILE, for `login.rs`
 //!   molf-server hook …    an agent's hook event (also as `molf-hook`, the
-//!                         name of the link agents call; see `hook.rs`)
+//!                         name of the link agents call; see
+//!                         `molf-agents/src/hook.rs`)
 //!   molf-server version   this build
 //!
 //! `molf --status` and its kin run these. Every command but `hook` and
@@ -26,7 +27,6 @@
 //! declared here are the commands, and none of them is part of it.
 
 mod cli;
-mod hook;
 mod i18n;
 mod login;
 mod proxy;
@@ -47,7 +47,7 @@ fn main() {
     // First and before anything else: an agent waits for its hooks, and the
     // hook needs neither a subscriber nor a directory.
     if Path::new(&program).file_name().is_some_and(|name| name == "molf-hook") {
-        hook::run(args);
+        molf_agents::hook::run(args);
         return;
     }
     let Some(command) = args.next() else {
@@ -55,7 +55,7 @@ fn main() {
         std::process::exit(2);
     };
     match command.as_str() {
-        "hook" => hook::run(args),
+        "hook" => molf_agents::hook::run(args),
         "version" => println!("{}", BUILD),
         "daemon" => {
             let (dirs, _) = options(args.collect(), false);

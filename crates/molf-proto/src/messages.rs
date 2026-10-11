@@ -70,14 +70,12 @@ pub struct ClientHello {
     /// (A4 is about the windows of this machine), and it is not an observer
     /// for want of it: it types and sizes like a phone (MB3). A role, not a
     /// trust boundary — every client of the unix socket is trusted alike.
-    #[serde(default)]
     pub remote: bool,
     /// This machine's window says where its desktop is (D208): the values
     /// of [`DESKTOP_VARS`] it has, the ones it lacks left out. The daemon
     /// keeps the last a window of this machine sent and starts new sessions
     /// with them, as tmux's `update-environment` does. `None` from every
     /// other client: the tray, the command line, a window from afar.
-    #[serde(default)]
     pub desktop: Option<Vec<(String, String)>>,
 }
 
@@ -388,7 +386,6 @@ pub struct Machine {
     pub host: String,
     /// What the computer is called (D218): `name` in its daemon.json, else
     /// `host`. `Update::Named` when it changes.
-    #[serde(default)]
     pub name: String,
     pub os: Os,
     /// Where its `daemon.json` lies, as a path on that machine.

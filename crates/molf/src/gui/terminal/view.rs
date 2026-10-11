@@ -88,7 +88,8 @@ pub enum TerminalEvent {
     /// The person typed into this terminal, which is looking at it (S10).
     Typed,
     /// Do what the session's computer's status offers now — try again,
-    /// start, restart — not wait for the next retry (D211).
+    /// start — not wait for the next retry (D211). Never a restart: that
+    /// closes every session there, and is asked on the computer's page.
     Reconnect,
     /// Something the daemon refused, as words for the status bar.
     Problem(String),
@@ -1226,10 +1227,17 @@ impl Render for TerminalView {
             (shell.far_name(self.computer), shell.status(self.computer))
         };
         // What the computer's page would offer: start, try again, restart.
+        // A restart closes every session there, this one too: one small
+        // click under a terminal is not where that is decided. The overlay
+        // says so, with the count, and leads to the computer's page.
         let action = status.action.filter(|_| far.is_some());
+        let destructive = action.is_some_and(Action::replaces);
         let overlay = match (&self.info.lifecycle, self.connected) {
             (_, false) => Some(match &far {
-                Some(_) if action == Some(Action::Start) => status.title,
+                Some(_) if action == Some(Action::Start) || destructive => std::iter::once(status.title)
+                    .chain(destructive.then_some(status.detail).into_iter().flatten())
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 Some(host) => t!("session-offline-there", host = host.as_str()),
                 None => t!("session-not-connected"),
             }),
@@ -1373,12 +1381,27 @@ impl Render for TerminalView {
                         .text_color(muted)
                         .child(SharedString::from(text))
                         .when_some(action.filter(|_| !connected), |el, action| {
-                            el.child(div().flex_1()).child(
+                            let computer = self.computer;
+                            let button = if action.replaces() {
+                                Button::new("computer-settings")
+                                    .debug_selector(|| "terminal-computer-settings".into())
+                                    .label(t!("computer-settings"))
+                                    .on_click(
+                                    move |_, _, cx| {
+                                        crate::gui::settings::open_on(
+                                            Some(crate::gui::settings::Section::Computer),
+                                            Some(computer),
+                                            cx,
+                                        )
+                                    },
+                                )
+                            } else {
                                 Button::new("reconnect")
+                                    .debug_selector(|| "terminal-reconnect".into())
                                     .label(action.label())
-                                    .small()
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Reconnect))),
-                            )
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Reconnect)))
+                            };
+                            el.child(div().flex_1()).child(button.small())
                         }),
                 )
             })

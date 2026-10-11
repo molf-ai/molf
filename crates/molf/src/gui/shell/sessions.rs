@@ -132,12 +132,9 @@ impl Shell {
         match event {
             // Typing into it is looking at it (S10).
             TerminalEvent::Typed => self.mark_seen(session, cx),
-            // Whatever its computer's page would do: start, retry, or
-            // restart another build.
-            TerminalEvent::Reconnect => {
-                let replace = self.status(session.computer).action.is_some_and(|a| a.replaces());
-                self.retry_computer(session.computer, replace, cx)
-            }
+            // Start or try again; another build is never replaced from a
+            // terminal — its page asks, with the count of what closes.
+            TerminalEvent::Reconnect => self.retry_computer(session.computer, false, cx),
             TerminalEvent::Problem(text) => self.notice(text.clone(), cx),
         }
     }

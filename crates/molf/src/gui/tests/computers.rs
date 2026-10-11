@@ -495,6 +495,44 @@ fn another_computers_daemon_of_another_build_is_treated_as_this_ones(cx: &mut Te
     assert!(matches!(state(cx, 1), crate::gui::computer::line::LinkState::Refused(_)));
 }
 
+/// A terminal of a computer that runs another build offers no restart: one
+/// small click there would close every session on it. It says what a
+/// restart would close and leads to the computer's page; a start or a try
+/// again stays one click.
+#[gpui_kit::test]
+fn a_terminal_does_not_restart_its_computer_in_one_click(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+    let devbox = Others::get(cx, "devbox");
+    let window = cx.windows()[0];
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let id = shell.model().windows()[0].id;
+            shell.spawn_at(1, PathBuf::from("/srv"), Place::Window(id), cx);
+        })
+    });
+    cx.run_until_parked();
+    let events = devbox.0.events.borrow().clone().expect("connected");
+    let _ = events.unbounded_send(LinkEvent::Closed { intended: true });
+    cx.run_until_parked();
+    assert!(has(cx, window, "terminal-reconnect"), "stopped there: Start, one click");
+    assert!(!has(cx, window, "terminal-computer-settings"));
+
+    *devbox.0.other_build.borrow_mut() = Some(Some(1));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
+    cx.run_until_parked();
+    assert!(matches!(
+        cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
+        crate::gui::computer::line::LinkState::Refused(_)
+    ));
+    assert!(!has(cx, window, "terminal-reconnect"), "a restart offered under the terminal");
+    press(cx, window, "terminal-computer-settings");
+    cx.run_until_parked();
+    let settings = settings_window(cx);
+    assert!(has(cx, settings, "computer-standing"), "the computer's page");
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).settings_computer()), 1);
+    assert_eq!(devbox.0.replaced.get(), 0, "nothing was replaced");
+}
+
 /// The top bar's problems are every computer's daemon's, not only the one
 /// the settings window is about; another computer's are named by it.
 #[gpui_kit::test]

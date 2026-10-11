@@ -483,9 +483,10 @@ impl Hub {
         (!(foreground.leader && shell)).then(|| foreground.command())
     }
 
-    /// The person moved a row of the list (S3), maybe across into the other
-    /// section (D115). The order is written down and goes to every window
-    /// whole; a row that changed sides goes as a change of the session first.
+    /// A session pinned or unpinned (D115). Only the section is the
+    /// daemon's: the order of rows is each client's own (D210). A session
+    /// that changed sides goes to every client as a change of the session;
+    /// one already on that side changes nothing.
     pub fn set_pinned(&self, id: SessionId, pinned: bool) -> Result<(), CallError> {
         let mut registry = self.registry.lock().unwrap();
         let flipped = registry.set_pinned(id, pinned).ok_or_else(|| CallError::new(ErrorCode::NoSuchSession))?;

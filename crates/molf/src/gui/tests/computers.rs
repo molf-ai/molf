@@ -667,3 +667,15 @@ fn a_pin_waits_for_the_computer(cx: &mut TestAppContext) {
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.reorder(far, 0, false, cx)));
     assert_eq!(order(cx)[0].0, far, "within its side it moves");
 }
+
+/// A computer taken out of `settings.json` while "Disconnect a computer…"
+/// still names it: choosing it then does nothing, and nothing panics.
+#[gpui_kit::test]
+fn removing_a_computer_already_gone_does_nothing(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.remove_computer(1, cx)));
+    cx.run_until_parked();
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.remove_computer(1, cx)));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).computers()), vec![0]);
+}

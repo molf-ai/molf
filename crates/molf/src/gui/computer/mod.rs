@@ -286,9 +286,13 @@ impl Shell {
     }
 
     /// "Remove" in a computer's menu: out of `computers`, which takes it out
-    /// of the window.
+    /// of the window. A computer already gone — taken out of
+    /// `settings.json` while a picker that named it was open — is nothing
+    /// to do.
     pub fn remove_computer(&mut self, computer: Computer, cx: &mut Context<Self>) {
-        let Some(name) = self.line(computer).origin.host().map(str::to_string) else { return };
+        let Some(name) = self.lines.get(&computer).and_then(|line| line.origin.host()).map(str::to_string) else {
+            return;
+        };
         let left: Vec<String> = self.settings().computers.iter().filter(|n| n.trim() != name).cloned().collect();
         self.edit_settings(vec![Edit::set(&["computers"], left)], cx);
     }

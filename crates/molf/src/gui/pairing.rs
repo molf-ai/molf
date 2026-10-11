@@ -1,5 +1,5 @@
 //! Pairing a phone (MB4): the dialog with the code, over the settings
-//! window's Remote access page, where the paired phones are listed.
+//! window.s Devices page, where the paired phones are listed.
 //!
 //! The dialog asks the daemon for a code the moment it opens and shows the
 //! link as a QR — drawn module by module, no image. What ends a code is the
@@ -48,10 +48,10 @@ pub struct PairingView {
 
 impl EventEmitter<()> for PairingView {}
 
-/// `daemon::PairPhone`: the settings window at Remote access, and the
+/// `daemon::PairPhone`: the settings window at Devices, and the
 /// dialog over it.
 pub fn pair_phone(cx: &mut App) {
-    super::settings::open(Some(super::settings::Section::Remote), cx);
+    super::settings::open(Some(super::settings::Section::Devices), cx);
     let Some((handle, _)) = shell::shell(cx).read(cx).settings_window() else { return };
     let _ = handle.update(cx, |_, window, cx| open_pairing(window, cx));
 }

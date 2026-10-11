@@ -8,7 +8,7 @@
 //! asks for exactly that, which only the command line and tests do (PR15).
 //!
 //! This crate has no tests of its own: every path through it is a path to a
-//! daemon, and `molf-daemon`'s tests drive it against a real one.
+//! daemon, and `molf-server`'s tests drive it against a real one.
 
 pub mod connect;
 

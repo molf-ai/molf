@@ -217,24 +217,27 @@ impl SettingsView {
                 .map(|keys| super::keyboard::caps(&keys));
         let used_for = card(
             colors,
-            [row(
-                colors,
-                t!("settings-dictation"),
-                Some(if voice_on { t!("settings-dictation-on") } else { t!("settings-dictation-off") }.into()),
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .children(dictate_key.map(|caps| {
-                        h_flex().gap_1().children(caps.into_iter().map(|cap| key_cap(colors, cap, font.clone())))
-                    }))
-                    .child(
-                        Button::new("go-dictation")
-                            .label(t!("settings-set-up"))
-                            .small()
-                            .h(rems_from_px(32.))
-                            .on_click(cx.listener(|view, _, _, cx| view.go(Section::Dictation, cx))),
-                    ),
-            )],
+            [
+                row(
+                    colors,
+                    t!("settings-dictation"),
+                    Some(if voice_on { t!("settings-dictation-on") } else { t!("settings-dictation-off") }.into()),
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .children(dictate_key.map(|caps| {
+                            h_flex().gap_1().children(caps.into_iter().map(|cap| key_cap(colors, cap, font.clone())))
+                        }))
+                        .child(
+                            Button::new("go-dictation")
+                                .label(t!("settings-set-up"))
+                                .small()
+                                .h(rems_from_px(32.))
+                                .on_click(cx.listener(|view, _, _, cx| view.go(Section::Dictation, cx))),
+                        ),
+                ),
+                self.runs_on(colors, cx),
+            ],
         );
 
         v_flex()

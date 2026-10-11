@@ -1,0 +1,88 @@
+//! The list lives in the daemon (DM6, S3, S4): names, order and pins, for as
+//! long as the daemon runs (DM13).
+
+mod common;
+
+use common::*;
+use molf_proto::*;
+
+fn sessions(peer: &Peer) -> Vec<SessionInfo> {
+    match peer.call(Call::ListSessions) {
+        CallResult::Sessions { sessions } => sessions,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_folder_names_a_session_until_a_person_does() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.call(Call::SubscribeSessions);
+    let temp = tempfile::tempdir().unwrap();
+    let project = folder(temp.path(), "proj");
+    let session = peer.spawn_program(&project, Some("/bin/sh"), &[]);
+    assert_eq!(session.name, "proj");
+
+    peer.ok(Call::Rename { session: session.id, name: Some("  build  ".into()) });
+    assert!(until(|| sessions(&peer)[0].name == "build"));
+    peer.ok(Call::Rename { session: session.id, name: None });
+    assert!(until(|| sessions(&peer)[0].name == "proj"), "Reset name gives the folder back");
+}
+
+/// S4: the folder name is live — it follows `cd` once the shell reports it.
+#[test]
+fn the_folder_name_follows_cd() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.call(Call::SubscribeSessions);
+    let temp = tempfile::tempdir().unwrap();
+    let (first, second) = (folder(temp.path(), "first"), folder(temp.path(), "second"));
+    let session = peer.spawn_program(&first, Some("/bin/sh"), &[]);
+    // A shell without integration: the daemon reads the folder from the
+    // kernel, twice, before it believes it (T14).
+    peer.type_line(&session, &format!("cd {}", second.display()));
+    assert!(until(|| sessions(&peer)[0].name == "second"), "{:?}", sessions(&peer)[0]);
+
+    peer.ok(Call::Rename { session: session.id, name: Some("mine".into()) });
+    peer.type_line(&session, &format!("cd {}", first.display()));
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    assert_eq!(sessions(&peer)[0].name, "mine", "a name a person gave is not taken by cd");
+}
+
+#[test]
+fn the_order_is_creation() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.call(Call::SubscribeSessions);
+    let ids: Vec<SessionId> =
+        (0..3).map(|_| peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id).collect();
+    assert_eq!(sessions(&peer).iter().map(|s| s.id).collect::<Vec<_>>(), ids);
+    assert_eq!(peer.error(Call::SetPinned { session: SessionId(7), pinned: true }).code, ErrorCode::NoSuchSession);
+}
+
+/// D115: pinned sessions head the daemon's list. Where a row stands
+/// otherwise is its client's (D210).
+#[test]
+fn pinned_sessions_come_first() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.call(Call::SubscribeSessions);
+    let ids: Vec<SessionId> =
+        (0..3).map(|_| peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id).collect();
+    let order = |peer: &Peer| sessions(peer).iter().map(|s| (s.id, s.pinned)).collect::<Vec<_>>();
+
+    peer.ok(Call::SetPinned { session: ids[2], pinned: true });
+    let changed = peer.wait_for(|u| match u {
+        Update::SessionChanged { session } if session.id == ids[2] => Some(session.pinned),
+        _ => None,
+    });
+    assert_eq!(changed, Some(true));
+    assert_eq!(order(&peer), vec![(ids[2], true), (ids[0], false), (ids[1], false)]);
+    // Unpinned: the start of the others.
+    peer.ok(Call::SetPinned { session: ids[1], pinned: true });
+    peer.ok(Call::SetPinned { session: ids[1], pinned: false });
+    assert_eq!(order(&peer), vec![(ids[2], true), (ids[1], false), (ids[0], false)]);
+    // A new session joins the unpinned ones.
+    let fourth = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id;
+    assert_eq!(sessions(&peer).last().map(|s| s.id), Some(fourth));
+}

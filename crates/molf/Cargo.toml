@@ -13,19 +13,14 @@ gpui-kit = { workspace = true, features = ["component", "assets"] }
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# gethostname(3): a `file://` link opens only when it names this machine (T8).
-libc.workspace = true
 molf-layout.workspace = true
 molf-proto.workspace = true
 molf-client.workspace = true
-# The login shell as the daemon finds it, for the settings window.
-molf-session.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
 molf-keymap.workspace = true
 molf-voice = { workspace = true, features = ["microphone"] }
 tracing.workspace = true
-tracing-subscriber.workspace = true
 # Localisation as decided in D11/D12 (archive): catalogues inside the binary,
 # keys checked at compile time, nothing read from disk.
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
@@ -70,6 +65,8 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+# A child that leads a terminal, as a session does, for counting them (D223).
+libc.workspace = true
 fluent-syntax = "0.12"
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"

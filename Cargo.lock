@@ -4660,7 +4660,6 @@ dependencies = [
  "molf-layout",
  "molf-platform",
  "molf-proto",
- "molf-session",
  "molf-settings",
  "molf-voice",
  "objc2 0.6.5",
@@ -4675,7 +4674,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
- "tracing-subscriber",
  "unic-langid",
  "zbus",
 ]
@@ -4699,28 +4697,6 @@ dependencies = [
  "molf-proto",
  "molf-tls",
  "rustls",
- "tracing",
- "tungstenite",
-]
-
-[[package]]
-name = "molf-daemon"
-version = "0.1.0"
-dependencies = [
- "libc",
- "molf-agents",
- "molf-client",
- "molf-platform",
- "molf-proto",
- "molf-session",
- "molf-settings",
- "molf-tls",
- "molf-voice",
- "nix 0.31.3",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
  "tracing",
  "tungstenite",
 ]
@@ -4753,9 +4729,9 @@ version = "0.1.0"
 dependencies = [
  "molf-agents",
  "molf-client",
- "molf-daemon",
  "molf-platform",
  "molf-proto",
+ "molf-server",
  "molf-tls",
  "molf-voice",
  "rustls",
@@ -4801,16 +4777,23 @@ dependencies = [
  "libc",
  "molf-agents",
  "molf-client",
- "molf-daemon",
  "molf-platform",
  "molf-proto",
+ "molf-session",
+ "molf-settings",
+ "molf-tls",
+ "molf-voice",
+ "nix 0.31.3",
  "once_cell",
  "qrcode",
  "rust-embed",
+ "rustls",
+ "serde",
  "serde_json",
  "tempfile",
  "toml 1.1.8+spec-1.1.0",
  "tracing",
+ "tungstenite",
 ]
 
 [[package]]

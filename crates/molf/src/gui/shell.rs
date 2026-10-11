@@ -10,7 +10,7 @@
 //! to happen (F6 in the archive, D79).
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -28,8 +28,8 @@ use molf_platform::{
     persist::{self, Loaded, Versioned, Writer},
 };
 use molf_proto::{
-    Call, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, PairingClosedReason, RefusedReason,
-    SessionInfo, SettingEdit, Spawn, Update, WirePath,
+    Call, CallError, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, Order, PairingClosedReason,
+    RefusedReason, SessionInfo, SettingEdit, Spawn, Update, WirePath,
 };
 use molf_settings::{
     ApplyError, DaemonSettings, Edit, GuiSettings, Problem, Store,
@@ -77,7 +77,7 @@ pub enum LinkState {
     Connected,
     /// Lost; the next attempt is on its way.
     Reconnecting,
-    Failed(String),
+    Failed(link::Failure),
     /// After a reconnect another window process holds the daemon's seat
     /// (A4): this one no longer hears of changes.
     SeatTaken,
@@ -91,6 +91,17 @@ pub enum LinkState {
     /// there, or a daemon of another build (D202, D204). Waits for the
     /// person.
     Refused(link::Refusal),
+    /// `ssh` was not let in — a refused key or password, a host key not
+    /// trusted, a question answered no — with what `ssh` said last. Not
+    /// tried again by itself: the next try would ask, or fail, the same
+    /// way (D213).
+    SignInFailed(link::Failure),
+    /// This build's server is being put over there (D212): how much of it,
+    /// and what the computer said before, should the copy fail.
+    Installing {
+        done: u8,
+        missing: link::Refusal,
+    },
 }
 
 /// What the shell tells the windows beyond "something changed".
@@ -113,15 +124,16 @@ struct WindowsState {
     /// them by name.
     #[serde(default)]
     computers: BTreeMap<u16, String>,
-    /// Folded sections of the list, by name; `null` is this machine.
+    /// The person's order of the list, across computers (D210).
     #[serde(default)]
-    folded: Vec<Option<String>>,
+    order: Order<Key>,
     layout: Workspace,
 }
 
 impl Versioned for WindowsState {
-    // 2: a session is a computer's and its daemon's (plan/remote.md).
-    const VERSION: u32 = 2;
+    // Stays 1 until the first release (D209): a change of shape before it
+    // sets the old file aside instead of reading it.
+    const VERSION: u32 = 1;
 }
 
 /// The two files the window watches (C1).
@@ -151,6 +163,11 @@ const BATCH: Duration = Duration::from_millis(4);
 /// the next attempt is made. Longer than this machine's: an ssh connection
 /// costs a handshake, and an unreachable machine is usually away for a while.
 const RECONNECT_REMOTE: Duration = Duration::from_secs(5);
+/// After `QUICK_TRIES` quick tries, an unreachable computer is tried once a
+/// minute (D222): a machine switched off for the day is not knocked on
+/// every five seconds.
+const RECONNECT_SLOW: Duration = Duration::from_secs(60);
+pub const QUICK_TRIES: u32 = 3;
 
 type Reply = Box<dyn FnOnce(&mut Shell, CallResult, &mut Context<Shell>)>;
 
@@ -219,6 +236,21 @@ struct Line {
     /// one holds its lock until its process is gone, and a new one started
     /// before that steps aside; a failed attempt is tried again.
     restart_tries: u8,
+    /// Since when the computer has been out of reach, for "Offline since
+    /// 14:02" on its page in the settings (D219).
+    away_since: Option<std::time::SystemTime>,
+    /// Why the computer could not be reached last time: `ssh`'s words or
+    /// molf's own reason (D222).
+    last_said: Option<link::Failure>,
+    /// Failed tries in a row since it was last reached or asked for.
+    tries: u32,
+    /// Being tried from "Add a computer": not in `computers` until it
+    /// answers, and not in the window's lists meanwhile (D221).
+    trial: bool,
+    /// The name given in "Add a computer", for its `daemon.json`: kept
+    /// until a daemon there answers, since a computer that only needs molf
+    /// is added before there is anyone to tell (D221).
+    name_to_give: Option<String>,
 }
 
 impl Line {
@@ -263,6 +295,11 @@ impl Line {
             settings_asked: false,
             restarting: false,
             restart_tries: 0,
+            away_since: None,
+            last_said: None,
+            tries: 0,
+            trial: false,
+            name_to_give: None,
         }
     }
 }
@@ -297,6 +334,9 @@ struct Launch {
     cwd: Option<PathBuf>,
     /// Where `molf` was started: the first terminal opens here (W12).
     start_dir: PathBuf,
+    /// A daemon of another build with no sessions was replaced at this
+    /// start (D223): once, so two builds' windows cannot take turns.
+    replaced: bool,
 }
 
 pub struct Shell {
@@ -313,8 +353,6 @@ pub struct Shell {
     /// The number the next computer gets; never given twice in a run, so a
     /// key never names a computer it did not name before.
     next_computer: Computer,
-    /// Computers whose section of the list is folded (plan/remote.md).
-    folded: BTreeSet<Computer>,
     /// How a line to another computer is made: `ssh` in the window, a
     /// stand-in in the tests (TS2).
     remote_backend: RemoteBackend,
@@ -323,6 +361,11 @@ pub struct Shell {
     views: HashMap<Key, (Entity<TerminalView>, Subscription)>,
     /// What to say, waiting for a window to say it in.
     notices: Vec<Notice>,
+    /// Sessions whose end was already said, by run (D217).
+    told_ended: HashSet<(Key, u32)>,
+    /// Every problem said, headline first, for the tests to read.
+    #[cfg(test)]
+    pub(super) said: Vec<String>,
     launch: Launch,
     /// The one dictation there can be (V1); its methods are in `voice`.
     pub(super) voice: voice::Voice,
@@ -332,12 +375,27 @@ pub struct Shell {
     /// The settings window, while it is open (C13): one at a time.
     settings_window: Option<(AnyWindowHandle, Entity<SettingsView>)>,
     quitting: bool,
+    /// Computers this run put a server on (D212): once, so a copy that
+    /// does not serve does not loop.
+    installed: HashSet<Computer>,
+    /// What `uname -sm` says here, asked once.
+    platform: Option<String>,
+    /// `ssh`'s questions waiting for the person, the first one shown
+    /// (D213), each with the computer whose try asked it. They live as
+    /// long as that try: its end closes them (`end_try`).
+    asks: std::collections::VecDeque<(Computer, super::ask::Pending)>,
+    /// Computers whose question the person answered no in the try now
+    /// running: the failure that follows is theirs, not the network's.
+    said_no: HashSet<Computer>,
+    /// Held for its socket: it goes with the process.
+    _askpass: Option<super::ask::Listening>,
 }
 
 /// Something said in a window: a problem stays until dismissed, news goes
 /// by itself.
 enum Notice {
     Problem(String),
+    Titled { title: String, text: String },
     Info(String),
 }
 
@@ -379,7 +437,7 @@ impl Shell {
             .ok()
             .and_then(|d| std::fs::canonicalize(d).ok())
             .unwrap_or_else(|| home_or_root(&dirs));
-        let launch = Launch { restored: false, cwd: launch_cwd, start_dir };
+        let launch = Launch { restored: false, cwd: launch_cwd, start_dir, replaced: false };
         let remote: RemoteBackend =
             Box::new(|name, dirs, encoding| Box::new(link::Remote::new(name.to_string(), dirs, encoding)));
         let shell = Self::new(dirs, settings, keymap, (backend, remote), launch, BATCH, encoding, cx);
@@ -424,7 +482,6 @@ impl Shell {
                 batch,
                 encoding,
                 next_computer: HERE + 1,
-                folded: BTreeSet::new(),
                 remote_backend,
                 layout: Layout {
                     model: Workspace::new(),
@@ -436,13 +493,22 @@ impl Shell {
                 table: SessionTable::default(),
                 views: HashMap::new(),
                 notices: Vec::new(),
+                told_ended: HashSet::new(),
+                #[cfg(test)]
+                said: Vec::new(),
                 launch,
                 voice: voice::Voice::default(),
                 desktop: None,
                 settings_window: None,
                 quitting: false,
+                installed: HashSet::new(),
+                platform: link::platform_here(),
+                asks: std::collections::VecDeque::new(),
+                said_no: HashSet::new(),
+                _askpass: None,
             }
         });
+        shell.update(cx, |shell, cx| shell._askpass = super::ask::listen(&shell.dirs.clone(), cx));
         cx.set_global(GlobalShell(shell.clone()));
         // Global, not on a window's root: the zoom is the same in every
         // window, the settings window included, which has no workspace
@@ -464,18 +530,18 @@ impl Shell {
     }
 
     /// Layer 2 (TS2): the window process against a stand-in daemon, with
-    /// the first terminal in `start_dir`.
+    /// the first terminal in `start_dir` and, as `molf DIR`, one in `cwd`.
     #[cfg(test)]
     pub(super) fn start_for_tests(
         dirs: Dirs,
         backend: Box<dyn Backend>,
         remote: RemoteBackend,
-        start_dir: PathBuf,
+        (start_dir, cwd): (PathBuf, Option<PathBuf>),
         cx: &mut App,
     ) -> Entity<Shell> {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
-        let launch = Launch { restored: false, cwd: None, start_dir };
+        let launch = Launch { restored: false, cwd, start_dir, replaced: false };
         Self::new(dirs, settings, keymap, (backend, remote), launch, Duration::ZERO, Encoding::MessagePack, cx)
     }
 
@@ -500,12 +566,6 @@ impl Shell {
         self.lines.get_mut(&computer).expect("a line for every computer a key names")
     }
 
-    /// The machine of the computer the settings window is about: its home,
-    /// host, system, shells, files.
-    pub fn machine(&self) -> &Machine {
-        self.machine_of(self.settings_computer)
-    }
-
     /// A computer's machine, as its daemon's hello said.
     pub fn machine_of(&self, computer: Computer) -> &Machine {
         &self.line(computer).facts.machine
@@ -515,11 +575,6 @@ impl Shell {
     /// window's own: the two differ for a daemon on another machine.
     pub fn home_of(&self, computer: Computer) -> Option<&Path> {
         self.line(computer).facts.home.as_deref()
-    }
-
-    /// The home of the computer the settings window is about.
-    pub fn home(&self) -> Option<&Path> {
-        self.home_of(self.settings_computer)
     }
 
     /// Where a terminal opens when nothing better is known: the daemon's
@@ -540,10 +595,9 @@ impl Shell {
         &self.config.problems
     }
 
-    /// What the settings window's computer's daemon says is wrong with its
-    /// files.
-    pub fn daemon_problems(&self) -> &[DaemonProblem] {
-        &self.line(self.settings_computer).problems
+    /// What a computer's daemon says is wrong with its files.
+    pub fn daemon_problems_of(&self, computer: Computer) -> &[DaemonProblem] {
+        &self.line(computer).problems
     }
 
     pub fn model(&self) -> &Workspace {
@@ -558,6 +612,18 @@ impl Shell {
 
     pub fn link_state_of(&self, computer: Computer) -> &LinkState {
         &self.line(computer).state
+    }
+
+    /// What `ssh` said when it last could not reach `computer`, and how many
+    /// tries in a row have failed (D222).
+    pub fn unreachable(&self, computer: Computer) -> (Option<&link::Failure>, u32) {
+        let line = self.line(computer);
+        (line.last_said.as_ref(), line.tries)
+    }
+
+    /// Since when `computer` has been out of reach, while it is.
+    pub fn away_since(&self, computer: Computer) -> Option<std::time::SystemTime> {
+        self.line(computer).away_since
     }
 
     /// The computer the settings window's Daemon pages are about.
@@ -576,11 +642,6 @@ impl Shell {
             self.ask_daemon_settings();
         }
         cx.notify();
-    }
-
-    /// The settings window's computer is on the line.
-    pub fn connected(&self) -> bool {
-        self.connected_to(self.settings_computer)
     }
 
     pub fn connected_to(&self, computer: Computer) -> bool {
@@ -719,7 +780,7 @@ impl Shell {
         let gone: Vec<Computer> = self
             .lines
             .iter()
-            .filter(|(_, line)| line.name.as_ref().is_some_and(|name| !wanted.contains(name)))
+            .filter(|(_, line)| !line.trial && line.name.as_ref().is_some_and(|name| !wanted.contains(name)))
             .map(|(c, _)| *c)
             .collect();
         for computer in gone {
@@ -739,12 +800,12 @@ impl Shell {
     }
 
     fn drop_computer(&mut self, computer: Computer, cx: &mut Context<Self>) {
+        let _ = self.end_try(computer);
         // Its line goes first: nothing it still says is taken in.
         self.lines.remove(&computer);
         cx.global_mut::<Connection>().set(computer, None);
         self.table.drop_computer(computer);
         self.views.retain(|key, _| key.computer != computer);
-        self.folded.remove(&computer);
         if self.settings_computer == computer {
             self.settings_computer = HERE;
         }
@@ -767,46 +828,190 @@ impl Shell {
     pub fn voice_host(&self, near: Option<Computer>) -> Option<Computer> {
         let ready = |c: &Computer| self.lines.get(c).is_some_and(|l| l.voice && l.state == LinkState::Connected);
         if let Some(name) = self.settings().voice.host.as_deref() {
-            return self.computers().into_iter().find(|c| self.computer_name(*c) == name).filter(ready);
+            return self.computers().into_iter().find(|c| self.computer_key(*c) == name).filter(ready);
         }
         near.filter(ready).or_else(|| self.computers().into_iter().find(ready))
     }
 
-    pub fn computers(&self) -> Vec<Computer> {
-        self.lines.keys().copied().collect()
+    /// Whether this machine's server runs where `refusal` says one is
+    /// missing: the same system on the same processor (D212).
+    fn can_install(&self, refusal: &link::Refusal) -> bool {
+        matches!(refusal, link::Refusal::ServerMissing { platform, .. } if self.platform.as_ref() == Some(platform))
     }
 
-    /// What a computer is called in the window: this machine by its host
-    /// name, another by the name `ssh` knows it under.
+    /// `ssh` asks (D213): shown in the window in front, after any question
+    /// before it.
+    /// A question from a computer that is not being tried — taken out, or
+    /// its try already over, an `ssh` killed by the next one asking late —
+    /// is answered no at once: nobody waits for that answer.
+    pub(super) fn on_ask(&mut self, pending: super::ask::Pending, cx: &mut Context<Self>) {
+        let trying = |line: &Line| {
+            matches!(line.state, LinkState::Connecting | LinkState::Reconnecting | LinkState::Installing { .. })
+        };
+        let Some(computer) = self.computer_named(&pending.computer).filter(|c| trying(self.line(*c))) else {
+            tracing::debug!(computer = %pending.computer, "ssh asks for a try that is over");
+            return pending.answer(None);
+        };
+        self.asks.push_back((computer, pending));
+        self.asking_changed(computer);
+        cx.notify();
+    }
+
+    /// The question the window shows now.
+    pub fn ask(&self) -> Option<&super::ask::Pending> {
+        self.asks.front().map(|(_, pending)| pending)
+    }
+
+    /// The person answered question `id`; `None` is no.
+    pub fn answer_ask(&mut self, id: u64, answer: Option<String>, cx: &mut Context<Self>) {
+        let Some(at) = self.asks.iter().position(|(_, p)| p.id == id) else { return };
+        let Some((computer, pending)) = self.asks.remove(at) else { return };
+        if answer.is_none() {
+            self.said_no.insert(computer);
+        }
+        pending.answer(answer);
+        self.asking_changed(computer);
+        cx.notify();
+    }
+
+    /// A try at `computer` is over — it answered, failed, was refused, a
+    /// new one replaced it, or the computer was taken out: its questions
+    /// close, and a no said in it is forgotten. Whether a question closed.
+    fn end_try(&mut self, computer: Computer) -> bool {
+        self.said_no.remove(&computer);
+        let (gone, kept): (std::collections::VecDeque<_>, std::collections::VecDeque<_>) =
+            std::mem::take(&mut self.asks).into_iter().partition(|(c, _)| *c == computer);
+        self.asks = kept;
+        if gone.is_empty() {
+            return false;
+        }
+        for (_, pending) in gone {
+            pending.answer(None);
+        }
+        self.asking_changed(computer);
+        true
+    }
+
+    /// The line's wait for its first word pauses while a person is
+    /// answering for it (`Backend::asking`).
+    fn asking_changed(&self, computer: Computer) {
+        if let Some(line) = self.lines.get(&computer) {
+            line.link.asking(self.asks.iter().any(|(c, _)| *c == computer));
+        }
+    }
+
+    /// Whether `computer` is on the line and recognises speech: a
+    /// dictation could go there (D203).
+    pub fn hears(&self, computer: Computer) -> bool {
+        self.lines.get(&computer).is_some_and(|l| l.voice && l.state == LinkState::Connected)
+    }
+
+    pub fn computers(&self) -> Vec<Computer> {
+        self.lines.iter().filter(|(_, line)| !line.trial).map(|(c, _)| *c).collect()
+    }
+
+    /// "Add a computer" (D221): a line to `host` that is not in `computers`
+    /// yet. `None` when the window already has it.
+    pub fn try_computer(&mut self, host: String, cx: &mut Context<Self>) -> Option<Computer> {
+        let host = host.trim().to_string();
+        if host.is_empty() || self.computer_named(&host).is_some() {
+            return None;
+        }
+        let computer = self.next_computer;
+        self.next_computer += 1;
+        let backend = (self.remote_backend)(&host, &self.dirs, self.encoding);
+        let mut line = Line::new(Some(host.clone()), backend, Facts::unknown(&host), self.batch, computer, cx);
+        line.trial = true;
+        line.link.connect(true);
+        self.lines.insert(computer, line);
+        cx.notify();
+        Some(computer)
+    }
+
+    /// How a computer being tried stands, while it is one.
+    pub fn trial_state(&self, computer: Computer) -> Option<&LinkState> {
+        self.lines.get(&computer).filter(|line| line.trial).map(|line| &line.state)
+    }
+
+    /// The computer tried answered: into `computers` — in the place of
+    /// `replacing`, when it is a new way to reach that one — and, with a
+    /// `name`, so called in its own `daemon.json` (D218, D221).
+    pub fn adopt_trial(
+        &mut self,
+        computer: Computer,
+        name: Option<String>,
+        replacing: Option<Computer>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(line) = self.lines.get_mut(&computer).filter(|line| line.trial) else { return };
+        line.trial = false;
+        let Some(host) = line.name.clone() else { return };
+        let mut list = self.settings().computers.clone();
+        match replacing.and_then(|old| self.lines.get(&old)).and_then(|line| line.name.clone()) {
+            Some(old) => {
+                for entry in &mut list {
+                    if entry.trim() == old {
+                        *entry = host.clone();
+                    }
+                }
+                let mut edits = vec![Edit::set(&["computers"], list)];
+                if self.settings().voice.host.as_deref() == Some(old.as_str()) {
+                    edits.push(Edit::set(&["voice", "host"], host.clone()));
+                }
+                if let Some(old) = replacing {
+                    self.drop_computer(old, cx);
+                }
+                self.edit_settings(edits, cx);
+            }
+            None => {
+                list.push(host);
+                self.edit_settings(vec![Edit::set(&["computers"], list)], cx);
+            }
+        }
+        if let Some(name) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+            self.line_mut(computer).name_to_give = Some(name);
+            if self.connected_to(computer) {
+                self.give_name(computer);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The name given in "Add a computer" goes to the daemon there.
+    fn give_name(&mut self, computer: Computer) {
+        let Some(name) = self.line_mut(computer).name_to_give.take() else { return };
+        let edit = SettingEdit { path: vec!["name".into()], value: Some(serde_json::json!(name)) };
+        self.request(computer, Call::EditDaemonSettings { edits: vec![edit] }, move |shell, result, cx| {
+            if let CallResult::Error(error) = result {
+                shell.fail(computer, &error, cx);
+            }
+        });
+    }
+
+    /// The person gave up on a computer being tried: its line goes.
+    pub fn drop_trial(&mut self, computer: Computer, cx: &mut Context<Self>) {
+        if self.lines.get(&computer).is_some_and(|line| line.trial) {
+            self.drop_computer(computer, cx);
+            cx.notify();
+        }
+    }
+
+    /// What a computer is called (D218): the name its daemon gives itself,
+    /// the same in every window and on every phone; before its hello, the
+    /// name it is known by.
     pub fn computer_name(&self, computer: Computer) -> String {
+        let named = &self.machine_of(computer).name;
+        if named.is_empty() { self.computer_key(computer) } else { named.clone() }
+    }
+
+    /// What a computer is known by in this window's files — `computers`,
+    /// `voice.host`, `windows.json`: the name `ssh` knows it under, this
+    /// machine's host name. A rename does not change it.
+    pub fn computer_key(&self, computer: Computer) -> String {
         match &self.line(computer).name {
             Some(name) => name.clone(),
             None => self.machine_of(computer).host.clone(),
         }
-    }
-
-    pub fn folded(&self, computer: Computer) -> bool {
-        self.folded.contains(&computer)
-    }
-
-    /// A click on a computer's head: written down with the layout.
-    pub fn toggle_folded(&mut self, computer: Computer, cx: &mut Context<Self>) {
-        if !self.folded.remove(&computer) {
-            self.folded.insert(computer);
-        }
-        self.save(cx);
-        cx.notify();
-    }
-
-    /// "Add a computer…": into `computers`, which brings it into the window.
-    pub fn add_computer(&mut self, name: String, cx: &mut Context<Self>) {
-        let name = name.trim().to_string();
-        if name.is_empty() || self.settings().computers.iter().any(|n| n.trim() == name) {
-            return;
-        }
-        let mut list = self.settings().computers.clone();
-        list.push(name);
-        self.edit_settings(vec![Edit::set(&["computers"], list)], cx);
     }
 
     /// "Remove" in a computer's menu: out of `computers`, which takes it out
@@ -820,13 +1025,22 @@ impl Shell {
     /// Retry from a computer's section, after a missing server was put in
     /// place; with `replace`, a daemon of another build there is stopped
     /// for this build's (D204).
-    pub fn retry_computer(&mut self, computer: Computer, replace: bool) {
+    pub fn retry_computer(&mut self, computer: Computer, replace: bool, cx: &mut Context<Self>) {
+        if !self.lines.contains_key(&computer) {
+            return;
+        }
+        // The try this one replaces kills its `ssh`: what that one asked
+        // goes with it.
+        let _ = self.end_try(computer);
         let Some(line) = self.lines.get_mut(&computer) else { return };
         if replace {
             line.link.replace_next();
         }
         line.state = LinkState::Connecting;
+        // Asked for: quick tries again (D222).
+        line.tries = 0;
         line.link.connect(true);
+        cx.notify();
     }
 
     /// The theme for the mode the desktop is in now, and its colours into
@@ -1015,12 +1229,12 @@ impl Shell {
 
     /// `daemon.json` as the daemon said it; `None` before it has, or without
     /// a daemon.
-    pub fn daemon_settings(&self) -> Option<&DaemonView> {
-        self.line(self.settings_computer).daemon_settings.as_ref()
+    pub fn daemon_settings_of(&self, computer: Computer) -> Option<&DaemonView> {
+        self.line(computer).daemon_settings.as_ref()
     }
 
-    pub fn daemon_settings_revision(&self) -> u64 {
-        self.line(self.settings_computer).daemon_settings_revision
+    pub fn daemon_settings_revision_of(&self, computer: Computer) -> u64 {
+        self.line(computer).daemon_settings_revision
     }
 
     /// Once per connection: the answer, and every change after it.
@@ -1032,7 +1246,7 @@ impl Shell {
         self.line_mut(computer).settings_asked = true;
         self.request(computer, Call::SubscribeDaemonSettings, move |shell, result, cx| match result {
             CallResult::DaemonSettings(state) => shell.take_daemon_settings(computer, state, cx),
-            CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
+            CallResult::Error(error) => shell.fail(computer, &error, cx),
             _ => {}
         });
     }
@@ -1054,7 +1268,7 @@ impl Shell {
     /// Changes of `daemon.json`, written by the daemon (C13). A refusal is
     /// said; what is on screen follows the daemon's word either way.
     pub fn edit_daemon(&mut self, edits: Vec<SettingEdit>, cx: &mut Context<Self>) {
-        if !self.connected() {
+        if !self.connected_to(self.settings_computer) {
             return self.notice(t!("settings-daemon-away"), cx);
         }
         self.request(self.settings_computer, Call::EditDaemonSettings { edits }, |shell, result, cx| {
@@ -1202,10 +1416,8 @@ impl Shell {
         if !on_line && tabs.get(index).and_then(Tab::session) == Some(moving) {
             return None;
         }
-        // Only the moving session's own computer: a list belongs to its
-        // daemon, and a session never stands among another one's.
         let others = |range: &[Tab]| -> Vec<Key> {
-            range.iter().filter_map(Tab::session).filter(|s| *s != moving && s.computer == moving.computer).collect()
+            range.iter().filter_map(Tab::session).filter(|s| *s != moving && self.table.contains(*s)).collect()
         };
         let (neighbour, after) = match others(&tabs[index..]).first() {
             Some(right) => (*right, false),
@@ -1216,13 +1428,10 @@ impl Shell {
         Some((moving, if after { at + 1 } else { at }, pinned))
     }
 
-    /// Where `of` stands in its computer's list once `taken` is taken out:
-    /// the index `ReorderSession` counts with. `None` for two computers.
+    /// Where `of` stands in the list once `taken` is taken out: the index
+    /// a move counts with.
     fn rank_without(&self, taken: Key, of: Key) -> Option<usize> {
-        if taken.computer != of.computer {
-            return None;
-        }
-        self.table.of(of.computer).iter().filter(|s| s.id != wire(taken)).position(|s| s.id == wire(of))
+        self.table.all().iter().filter(|(k, _)| *k != taken).position(|(k, _)| *k == of)
     }
 
     /// `MoveTabLeft` / `MoveTabRight` (D123): the selected tab steps past
@@ -1236,7 +1445,7 @@ impl Shell {
         let tabs = group.tabs();
         let at = group.selected_index();
         let Some(moving) = tabs.get(at).and_then(Tab::session) else { return };
-        let mine = |tab: &Tab| tab.session().filter(|s| s.computer == moving.computer);
+        let mine = |tab: &Tab| tab.session().filter(|s| self.table.contains(*s));
         let neighbour =
             if delta > 0 { tabs[at + 1..].iter().find_map(mine) } else { tabs[..at].iter().rev().find_map(mine) };
         let Some(neighbour) = neighbour else { return };
@@ -1380,11 +1589,10 @@ impl Shell {
         let Some(writer) = &self.layout.writer else { return };
         let failure = writer.last_error();
         let computers = self.lines.iter().filter_map(|(c, line)| Some((*c, line.name.clone()?))).collect();
-        let folded = self.folded.iter().filter_map(|c| Some(self.lines.get(c)?.name.clone())).collect();
         writer.save_owned(WindowsState {
             version: WindowsState::VERSION,
             computers,
-            folded,
+            order: self.table.order().clone(),
             layout: self.layout.model.clone(),
         });
         match failure {
@@ -1463,7 +1671,7 @@ impl Shell {
         // removed.
         self.request(computer, Call::Spawn(request), move |shell, result, cx| match result {
             CallResult::Spawned { session } => shell.show_spawned(computer, session, place, cx),
-            CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
+            CallResult::Error(error) => shell.fail(computer, &error, cx),
             _ => {}
         });
     }
@@ -1529,65 +1737,9 @@ impl Shell {
         match event {
             // Typing into it is looking at it (S10).
             TerminalEvent::Typed => self.mark_seen(session, cx),
-            TerminalEvent::Retry => self.restart(session, None),
-            // The folder is on the session's machine: the desktop's dialog
-            // shows this one's, so another computer's is a path typed in,
-            // which its daemon checks (plan/remote.md).
-            TerminalEvent::ChooseFolder if session.computer != HERE => {
-                let Some(handle) = self.window_of_session(session).and_then(|w| self.handle(w)) else { return };
-                let host = self.computer_name(session.computer);
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        super::picker::open(
-                            Vec::new(),
-                            Some(Box::new(|path| Some(t!("computer-folder-typed", path = path)))),
-                            t!("computer-folder-placeholder", host = host.as_str()),
-                            t!("computer-folder-none"),
-                            move |path, cx| {
-                                later(cx, move |shell, _| shell.restart(session, Some(PathBuf::from(path))))
-                            },
-                            window,
-                            cx,
-                        )
-                    });
-                });
-            }
-            TerminalEvent::ChooseFolder => {
-                let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: None,
-                });
-                cx.spawn(async move |this, cx| {
-                    if let Ok(Ok(Some(paths))) = paths.await
-                        && let Some(folder) = paths.into_iter().next()
-                    {
-                        let _ = this.update(cx, |shell, _| shell.restart(session, Some(folder)));
-                    }
-                })
-                .detach();
-            }
+            TerminalEvent::Reconnect => self.retry_computer(session.computer, false, cx),
             TerminalEvent::Problem(text) => self.notice(text.clone(), cx),
         }
-    }
-
-    /// Retry or Choose folder for a session with no process (DM13).
-    fn restart(&mut self, session: Key, cwd: Option<PathBuf>) {
-        let Some(info) = self.session(session) else { return };
-        let computer = session.computer;
-        if !self.connected_to(computer) {
-            return;
-        }
-        let call =
-            Call::RestartSession { session: wire(session), incarnation: info.incarnation, cwd: cwd.map(WirePath::new) };
-        self.request(computer, call, move |shell, result, cx| match result {
-            CallResult::Spawned { session } => {
-                shell.upsert_listed(computer, session, cx);
-            }
-            CallResult::Error(error) => shell.notice(crate::errors::describe(&error), cx),
-            _ => {}
-        });
     }
 
     // ── The list (S2) ───────────────────────────────────────────────────
@@ -1598,27 +1750,32 @@ impl Shell {
         self.call(session.computer, Call::Rename { session: wire(session), name }, cx);
     }
 
-    /// The row moved to `index` of its computer's list, into the section
-    /// `pinned` names (S3, D115): shown at once, confirmed by the daemon's
-    /// `SessionsReordered`. A row that changed sides takes its tab along in
-    /// the strip.
+    /// The row put at `index` of the list — counted once it is taken out
+    /// — into the section `pinned` names (S3, D115). The place is this
+    /// window's (D210) and goes into `windows.json`; a pin is the session's,
+    /// and its daemon is told. A row that changed sides takes its tab along
+    /// in the strip.
     pub fn reorder(&mut self, session: Key, index: usize, pinned: bool, cx: &mut Context<Self>) {
+        let was = self.session(session).map(|s| s.pinned);
         if self.table.move_to(session, index, pinned) {
-            let call = Call::ReorderSession { session: wire(session), index: index as u32, pinned };
-            self.call(session.computer, call, cx);
+            if was != Some(pinned) {
+                self.call(session.computer, Call::SetPinned { session: wire(session), pinned }, cx);
+            }
             self.apply(cx, |_| ());
+            // The order is in `windows.json`, though no layout changed.
+            self.save(cx);
             cx.notify();
         }
     }
 
     /// Pinned: to the end of the pinned rows; unpinned: to the head of the
-    /// others (D115). Asked where it stands, the section's boundary is where
-    /// it lands.
+    /// others (D115) — the row keeps its rank among the rows it stood by.
     pub fn set_pinned(&mut self, session: Key, pinned: bool, cx: &mut Context<Self>) {
-        if let Some(at) = self.position(session)
-            && self.session(session).is_some_and(|s| s.pinned != pinned)
-        {
-            self.reorder(session, at, pinned, cx);
+        if self.session(session).is_some_and(|s| s.pinned != pinned) && self.table.set_pinned(session, pinned) {
+            self.call(session.computer, Call::SetPinned { session: wire(session), pinned }, cx);
+            self.apply(cx, |_| ());
+            self.save(cx);
+            cx.notify();
         }
     }
 
@@ -1660,7 +1817,7 @@ impl Shell {
                 .filter(|_| error.reason() == Some(RefusedReason::ProgramRunning));
             match program {
                 Some(program) => shell.ask_close(session, incarnation, program, cx),
-                None => shell.notice(crate::errors::describe(&error), cx),
+                None => shell.fail(session.computer, &error, cx),
             }
         });
     }
@@ -1685,14 +1842,14 @@ impl Shell {
         self.apply(cx, |ws| ws.tab_of(session).map(|tab| ws.close_tab(tab)));
     }
 
-    /// Where a row is in its computer's list.
+    /// Where a row is in the list.
     pub fn position(&self, session: Key) -> Option<usize> {
-        self.table.position_in(session)
+        self.table.position(session)
     }
 
-    /// A computer's pinned rows are its first this many (D115).
-    pub fn pinned_count(&self, computer: Computer) -> usize {
-        self.table.pinned_count(computer)
+    /// The list's pinned rows are its first this many (D115).
+    pub fn pinned_count(&self) -> usize {
+        self.table.pinned_count()
     }
 
     /// Stop: the process ends and the session leaves the list (S2, DM10).
@@ -1746,18 +1903,42 @@ impl Shell {
         if !self.connected_to(computer) {
             return;
         }
-        self.request(computer, call, |shell, result, cx| {
+        self.request(computer, call, move |shell, result, cx| {
             if let CallResult::Error(error) = result {
-                shell.notice(crate::errors::describe(&error), cx);
+                shell.fail(computer, &error, cx);
             }
         });
     }
 
     /// A problem, said in the active window; kept until there is one.
     pub fn notice(&mut self, text: String, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        self.said.push(text.clone());
         self.notices.push(Notice::Problem(text));
         // Outside the shell's update: showing it updates a window.
         cx.defer(show_notices);
+    }
+
+    /// A problem with a headline: what, and below it what it means.
+    pub fn notice_titled(&mut self, title: String, text: String, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        self.said.push(format!("{title} / {text}"));
+        self.notices.push(Notice::Titled { title, text });
+        cx.defer(show_notices);
+    }
+
+    /// A call to `computer` was refused: said with the computer's name when
+    /// it is not this one, and logged with the daemon's own words — "That
+    /// did not work." alone says neither what nor where (D217).
+    pub fn fail(&mut self, computer: Computer, error: &CallError, cx: &mut Context<Self>) {
+        let host = (computer != HERE).then(|| self.computer_name(computer));
+        tracing::warn!(computer, host = host.as_deref().unwrap_or("here"), "refused: {error}");
+        // Another computer off the line has its own row at the foot of the
+        // session list saying so; a notice on top would say it twice.
+        if computer != HERE && !self.connected_to(computer) {
+            return;
+        }
+        self.notice(crate::errors::describe_on(error, host.as_deref()), cx);
     }
 
     /// News that needs no answer, said in the active window and gone by
@@ -1794,6 +1975,11 @@ impl Shell {
         self.request(HERE, Call::Shutdown, |_, _, cx| cx.quit());
     }
 
+    #[cfg(test)]
+    pub(super) fn flush_for_tests(&self) {
+        self.flush();
+    }
+
     fn flush(&self) {
         if let Some(writer) = &self.layout.writer {
             writer.flush();
@@ -1807,6 +1993,18 @@ impl Shell {
             if !self.lines.contains_key(&computer) {
                 return;
             }
+            // Whatever ends a try ends what its `ssh` asked, and the no
+            // said to it is read once, here.
+            let said_no = match &event {
+                LinkEvent::Connected(..) | LinkEvent::Failed(_) | LinkEvent::Refused(_) | LinkEvent::Installed(_) => {
+                    let said_no = self.said_no.contains(&computer);
+                    if self.end_try(computer) {
+                        cx.notify();
+                    }
+                    said_no
+                }
+                _ => false,
+            };
             match event {
                 LinkEvent::Connected(client, facts) => {
                     self.line_mut(computer).facts = *facts;
@@ -1823,19 +2021,82 @@ impl Shell {
                     if computer == HERE {
                         self.line_mut(computer).state = LinkState::Failed(reason);
                         self.show_first_window(cx);
+                    } else if said_no || sign_in_refused(&reason) {
+                        self.line_mut(computer).state = LinkState::SignInFailed(reason);
+                    } else if self.line(computer).trial {
+                        // Tried from "Add a computer": what ssh said is the
+                        // answer, and nothing is tried again behind it.
+                        self.line_mut(computer).state = LinkState::Failed(reason);
                     } else {
                         // Unreachable is a state that passes: the machine
-                        // wakes, the network comes back (plan/remote.md).
-                        self.line_mut(computer).state = LinkState::Reconnecting;
-                        self.connect_later(computer, RECONNECT_REMOTE, cx);
+                        // wakes, the network comes back (plan/remote.md) —
+                        // quickly at first, then once a minute (D222).
+                        let line = self.line_mut(computer);
+                        line.last_said = Some(reason);
+                        line.tries += 1;
+                        line.state = LinkState::Reconnecting;
+                        line.away_since.get_or_insert_with(std::time::SystemTime::now);
+                        let wait = if line.tries < QUICK_TRIES { RECONNECT_REMOTE } else { RECONNECT_SLOW };
+                        self.connect_later(computer, wait, cx);
                     }
                     cx.notify();
+                }
+                // Missing over there, and this machine's server would run
+                // there: it is put there, once a run, rather than asked
+                // for (D212).
+                LinkEvent::Refused(refusal @ link::Refusal::ServerMissing { .. })
+                    if computer != HERE && self.installed.insert(computer) && self.can_install(&refusal) =>
+                {
+                    let link::Refusal::ServerMissing { path, .. } = &refusal else { unreachable!() };
+                    tracing::info!(computer, "putting this build's molf-server at {path}");
+                    self.line(computer).link.install(path.clone());
+                    self.line_mut(computer).state = LinkState::Installing { done: 0, missing: refusal };
+                    cx.notify();
+                }
+                LinkEvent::Installing { sent, size } => {
+                    if let LinkState::Installing { done, .. } = &mut self.line_mut(computer).state {
+                        *done = (sent * 100 / size.max(1)).min(100) as u8;
+                    }
+                    cx.notify();
+                }
+                LinkEvent::Installed(outcome) => {
+                    let line = self.line_mut(computer);
+                    let LinkState::Installing { missing, .. } = &line.state else { continue };
+                    match outcome {
+                        Ok(()) => {
+                            line.state = LinkState::Connecting;
+                            line.link.connect(true);
+                        }
+                        Err(reason) => {
+                            tracing::warn!(computer, "molf-server not put there: {reason}");
+                            line.state = LinkState::Refused(missing.clone());
+                        }
+                    }
+                    cx.notify();
+                }
+                // This machine's daemon of another build, with no sessions,
+                // as the window starts: nothing of the person's goes with
+                // it, so it is replaced without a question and the start
+                // goes on — the terminal `molf DIR` asked for included
+                // (D223).
+                LinkEvent::Refused(link::Refusal::OtherBuild { sessions: Some(0), .. })
+                    if computer == HERE && !self.launch.restored && !self.launch.replaced =>
+                {
+                    tracing::info!("a daemon of another build with no sessions runs here: replaced");
+                    self.launch.replaced = true;
+                    self.retry_computer(HERE, true, cx);
                 }
                 LinkEvent::Refused(refusal) => {
                     tracing::warn!(computer, "refused: {refusal:?}");
                     self.line_mut(computer).state = LinkState::Refused(refusal);
-                    // This machine's: there is no window yet to ask in.
+                    // This machine's: there is no window yet to ask in, and
+                    // what is asked is said at the foot of the list (D211),
+                    // so the window opens with its list showing.
                     if computer == HERE {
+                        if let Some(window) = self.layout.model.windows().first().map(|w| w.id) {
+                            let edge = self.list_edge();
+                            let _ = self.apply(cx, |ws| ws.show_list(window, edge));
+                        }
                         self.show_first_window(cx);
                     }
                     cx.notify();
@@ -1870,7 +2131,11 @@ impl Shell {
     fn on_connected(&mut self, computer: Computer, client: Option<Arc<Client>>, cx: &mut Context<Self>) {
         cx.global_mut::<Connection>().set(computer, client);
         self.line_mut(computer).restart_tries = 0;
+        self.line_mut(computer).away_since = None;
+        self.line_mut(computer).last_said = None;
+        self.line_mut(computer).tries = 0;
         if computer != HERE {
+            self.give_name(computer);
             // A window on another machine takes no seat there (D206): the
             // list at once.
             return self.subscribe(computer);
@@ -2002,14 +2267,8 @@ impl Shell {
                     .filter_map(|(saved, name)| Some((*saved, self.computer_named(name)?)))
                     .chain([(HERE, HERE)])
                     .collect();
-                self.folded = state
-                    .folded
-                    .iter()
-                    .filter_map(|name| match name {
-                        None => Some(HERE),
-                        Some(name) => self.computer_named(name),
-                    })
-                    .collect();
+                let renumber = |s: &Key| numbers.get(&s.computer).map(|c| Key::new(*c, s.id));
+                self.table.set_order(Order::new(state.order.keys().iter().filter_map(renumber).collect()));
                 let mut layout = state.layout;
                 layout.renumber_sessions(|s| numbers.get(&s.computer).map(|c| Key::new(*c, s.id)));
                 let table = &self.table;
@@ -2024,12 +2283,17 @@ impl Shell {
             self.ensure_view(tab, cx);
         }
         self.after_layout_change(true, cx);
+        let window = self.layout.model.windows()[0].id;
         if fresh {
             // The first window shows its session list; the moved-out ones
             // start without (W8).
-            let window = self.layout.model.windows()[0].id;
             let edge = self.list_edge();
             self.apply(cx, |ws| ws.show_list(window, edge)).ok();
+        }
+        // A new daemon starts with no sessions (DM13): the windows written
+        // down keep their places, and the one left gets a shell rather than
+        // stand empty.
+        if fresh || self.layout.model.sessions().is_empty() {
             self.spawn_at(HERE, self.launch.start_dir.clone(), Place::Window(window), cx);
         }
         if let Some(dir) = self.launch.cwd.take() {
@@ -2069,6 +2333,7 @@ impl Shell {
             self.line_mut(computer).state = LinkState::Stopped;
         } else {
             self.line_mut(computer).state = LinkState::Reconnecting;
+            self.line_mut(computer).away_since.get_or_insert_with(std::time::SystemTime::now);
             let wait = if computer == HERE { RECONNECT_AFTER } else { RECONNECT_REMOTE };
             self.connect_later(computer, wait, cx);
         }
@@ -2088,11 +2353,19 @@ impl Shell {
             .filter(|s| s.computer == computer && !table.contains(*s))
             .collect();
         self.views.retain(|id, _| id.computer != computer || table.contains(*id));
+        let emptied = !gone.is_empty();
         self.apply(cx, |ws| {
             for session in gone {
                 ws.remove_session(session);
             }
         });
+        // A new daemon here starts with no sessions (DM13): a window it left
+        // with no terminal gets a shell, as at a start. One the person had
+        // emptied themselves stays empty.
+        if computer == HERE && emptied && self.layout.model.sessions().is_empty() {
+            let window = self.layout.model.active_window();
+            self.spawn_at(HERE, self.launch.start_dir.clone(), Place::Window(window), cx);
+        }
         for tab in self.layout.model.sessions().into_iter().filter(|s| s.computer == computer) {
             self.ensure_view(tab, cx);
         }
@@ -2153,17 +2426,25 @@ impl Shell {
                 self.apply(cx, |ws| ws.remove_session(session));
                 cx.notify();
             }
-            Update::SessionsReordered { order } => {
-                self.table.reorder(computer, &order);
-                // Moved in another window, or by the daemon's own hand:
-                // the strips here follow (D123).
-                self.apply(cx, |_| ());
-                cx.notify();
-            }
-            Update::InputRejected { error, .. } => {
+            Update::InputRejected { session, incarnation, error, .. } => {
                 // What was typed did not reach the program. Said, never
-                // swallowed — and never sent again by us (PR5).
-                self.notice(crate::errors::describe(&error), cx);
+                // swallowed — and never sent again by us (PR5); a session
+                // that ended is said once, by name, not per keystroke (D217).
+                let session = at(session);
+                let name = self.session(session).map(|s| s.name.clone());
+                match name.filter(|_| error.reason() == Some(RefusedReason::Ended)) {
+                    Some(name) if self.told_ended.insert((session, incarnation)) => {
+                        let title = if computer == HERE {
+                            t!("input-ended", name = name.as_str())
+                        } else {
+                            let host = self.computer_name(computer);
+                            t!("input-ended-on", name = name.as_str(), host = host.as_str())
+                        };
+                        self.notice_titled(title, t!("input-ended-body"), cx);
+                    }
+                    Some(_) => {}
+                    None => self.fail(computer, &error, cx),
+                }
             }
             // Only the seat's holder is asked, and that is this machine's
             // window (A4).
@@ -2210,6 +2491,10 @@ impl Shell {
                 cx.notify();
             }
             Update::DaemonSettings(state) => self.take_daemon_settings(computer, state, cx),
+            Update::Named { name } => {
+                self.line_mut(computer).facts.machine.name = name;
+                cx.notify();
+            }
         }
     }
 
@@ -2268,7 +2553,7 @@ impl Shell {
         // for this answer to leave.
         self.request(HERE, Call::WindowOpened { request_id }, |shell, result, cx| {
             if let CallResult::Error(error) = result {
-                shell.notice(crate::errors::describe(&error), cx);
+                shell.fail(HERE, &error, cx);
             }
         });
     }
@@ -2287,6 +2572,16 @@ const TEST_NOTE: Key = Key::new(Computer::MAX, u64::MAX);
 /// What a program copied (OSC 52). The primary selection exists only on
 /// Linux; elsewhere a write to it is dropped rather than moved to the
 /// clipboard, which the program did not ask to change.
+/// What `ssh` says when it was not let in, as opposed to not getting
+/// through: trying again by itself would only fail, or ask, again (D213).
+/// Only `ssh`'s own words can say it did not let molf in.
+fn sign_in_refused(failure: &link::Failure) -> bool {
+    let Some(said) = failure.said() else { return false };
+    ["Permission denied", "Host key verification failed", "Too many authentication failures"]
+        .iter()
+        .any(|words| said.contains(words))
+}
+
 fn write_clipboard(primary: bool, text: String, cx: &mut App) {
     let item = ClipboardItem::new_string(text);
     if !primary {
@@ -2323,6 +2618,9 @@ fn show_notices(cx: &mut App) {
             let note = match notice {
                 // A problem stays until it is read and dismissed.
                 Notice::Problem(text) => Notification::error(text.clone()).autohide(false),
+                Notice::Titled { title, text } => {
+                    Notification::error(text.clone()).title(title.clone()).autohide(false)
+                }
                 Notice::Info(text) => Notification::info(text.clone()),
             };
             window.push_notification(note, cx);

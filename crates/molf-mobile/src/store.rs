@@ -43,9 +43,13 @@ pub struct Stored {
     #[serde(default)]
     pub hosts: Vec<StoredHost>,
     /// The host that turns dictation into text, by fingerprint (D203):
-    /// "Use for voice" in its menu. `None` lets the core choose.
+    /// Runs on in the phone's settings (D214). `None` lets the core choose.
     #[serde(default)]
     pub voice_host: Option<String>,
+    /// The person's order of the sessions, by host fingerprint and the
+    /// host's id (D210): the phone's own, not the window's.
+    #[serde(default)]
+    pub order: molf_proto::Order<(String, u64)>,
 }
 
 impl Stored {

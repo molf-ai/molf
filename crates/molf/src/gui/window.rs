@@ -99,6 +99,9 @@ pub struct WindowView {
     /// Set only when it changes: the title is the desktop's, and setting it
     /// is a round trip to the compositor.
     title: String,
+    /// The field of `ssh`'s question being asked here, by the question's
+    /// id (D213).
+    ask: Option<(u64, gpui_kit::Entity<gpui_kit::component::input::InputState>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -155,6 +158,7 @@ impl WindowView {
             },
             to_terminal: false,
             title: String::new(),
+            ask: None,
             _subscriptions: vec![observe, events, activation, bounds],
         }
     }
@@ -275,7 +279,6 @@ impl WindowView {
         };
         super::picker::open(
             choices,
-            None,
             t!("computer-pick-placeholder"),
             t!("computer-pick-none"),
             move |value, cx| {
@@ -299,7 +302,12 @@ impl WindowView {
             cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| this.new_terminal(|w| Place::Window(w.id), cx)),
         )
         .on_action(cx.listener(|this, _: &ws_actions::NewSessionOn, window, cx| this.new_session_on(window, cx)))
-        .on_action(cx.listener(|_, _: &ws_actions::AddComputer, window, cx| super::picker_add_computer(window, cx)))
+        .on_action(
+            cx.listener(|_, _: &ws_actions::ConnectComputer, window, cx| super::computers::open_add(None, window, cx)),
+        )
+        .on_action(
+            cx.listener(|_, _: &ws_actions::DisconnectComputer, window, cx| super::picker_remove_computer(window, cx)),
+        )
         .on_action(cx.listener(|this, _: &ws_actions::SplitRight, _, cx| {
             this.new_terminal(|w| Place::Edge { group: w.active_group(), side: Side::Right }, cx)
         }))
@@ -444,11 +452,11 @@ impl WindowView {
                 shell.open_config_file(computer, file, id, cx)
             })
         }))
-        // The phones live on the settings window's Remote access page (C13):
+        // The phones live on the settings window's Devices page (C13):
         // the list there, and the pairing dialog over it.
         .on_action(cx.listener(|_, _: &daemon_actions::PairPhone, _, cx| super::pairing::pair_phone(cx)))
         .on_action(cx.listener(|_, _: &daemon_actions::PairedDevices, _, cx| {
-            super::settings::open(Some(super::settings::Section::Remote), cx)
+            super::settings::open(Some(super::settings::Section::Devices), cx)
         }))
         .on_action(cx.listener(|this, _: &ws_actions::Quit, _, cx| this.act(cx, |shell, _, cx| shell.quit(cx))))
         .on_action(cx.listener(|this, _: &ws_actions::QuitAndStopSessions, _, cx| {
@@ -760,6 +768,16 @@ impl WindowView {
             })
             .when(bell, |d| d.child(div().size(rems_from_px(7.)).rounded_full().bg(theme.warning)))
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
+            // Another computer's session says whose it is, after its name:
+            // two sessions of one name on two machines are told apart
+            // (D211). This machine's carry nothing.
+            .children(key.filter(|k| k.computer != HERE).map(|k| {
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(SharedString::from(shell.computer_name(k.computer)))
+            }))
             .child(
                 control_with_id(("close", tab_id.0), Role::Button, close_label.clone())
                     .debug_selector(move || format!("close-{}", tab_id.0))
@@ -879,16 +897,71 @@ impl WindowView {
             // here (S2): it goes beside the list, not into its group.
             .when(group.tabs().iter().any(|t| t.is_list()), |strip| {
                 use gpui_kit::component::button::{Button, ButtonVariants as _};
+                use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+                // More than one computer: an arrow beside "+" for the
+                // others (D211); "+" itself goes where the tab in front is.
+                let choose = (shell.computers().len() > 1).then(|| {
+                    let window = self.id;
+                    Button::new(("new-terminal-on", gid.0))
+                        .icon(IconName::ChevronDown)
+                        .ghost()
+                        .xsmall()
+                        .accessibility_label(t!("new-terminal-choose"))
+                        .dropdown_menu(move |menu, _, cx| {
+                            let (front, computers) = {
+                                let shell = shell::shell(cx);
+                                let shell = shell.read(cx);
+                                let front = shell.computer_for(window);
+                                let computers: Vec<(super::table::Computer, String)> = shell
+                                    .computers()
+                                    .into_iter()
+                                    .filter(|c| shell.connected_to(*c))
+                                    .map(|c| (c, shell.computer_name(c)))
+                                    .collect();
+                                (front, computers)
+                            };
+                            let mut menu = menu.label(t!("new-terminal-on"));
+                            for (computer, name) in computers {
+                                menu = menu.item(PopupMenuItem::new(name).checked(computer == front).on_click(
+                                    move |_, _, cx| {
+                                        shell::later(cx, move |shell, cx| {
+                                            let cwd = if computer == shell.computer_for(window) {
+                                                shell.cwd_for(window)
+                                            } else {
+                                                shell
+                                                    .home_of(computer)
+                                                    .map(std::path::Path::to_path_buf)
+                                                    .unwrap_or_else(|| "/".into())
+                                            };
+                                            shell.spawn_at(computer, cwd, Place::Window(window), cx);
+                                        })
+                                    },
+                                ));
+                            }
+                            menu.separator().item(
+                                PopupMenuItem::new(t!("cmd-workspace-connect-computer"))
+                                    .action(Box::new(ws_actions::ConnectComputer)),
+                            )
+                        })
+                });
                 strip.child(div().flex_1()).child(
-                    div().h_full().flex().items_center().px_1().child(
-                        Button::new(("new-terminal", gid.0))
-                            .icon(IconName::Plus)
-                            .ghost()
-                            .xsmall()
-                            .accessibility_label(t!("sessions-new-terminal"))
-                            .tooltip_with_action(t!("sessions-new-terminal"), &ws_actions::NewTerminal, None)
-                            .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::NewTerminal), cx)),
-                    ),
+                    div()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .px_1()
+                        .child(
+                            Button::new(("new-terminal", gid.0))
+                                .icon(IconName::Plus)
+                                .ghost()
+                                .xsmall()
+                                .accessibility_label(t!("sessions-new-terminal"))
+                                .tooltip_with_action(t!("sessions-new-terminal"), &ws_actions::NewTerminal, None)
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(ws_actions::NewTerminal), cx)
+                                }),
+                        )
+                        .children(choose),
                 )
             });
 
@@ -950,8 +1023,20 @@ impl WindowView {
             .config_problems()
             .iter()
             .map(|problem| (super::problems::place(problem).into(), super::problems::message(&problem.kind).into()))
-            .chain(shell.daemon_problems().iter().map(|problem| {
-                (super::problems::daemon_place(problem).into(), super::problems::daemon_message(problem).into())
+            // Every computer's, not only the one the settings window is
+            // about: the list beside shows all their sessions (D211), and
+            // a broken file of any of them is this window's business.
+            // Another computer's place names it.
+            .chain(shell.computers().into_iter().flat_map(|computer| {
+                let host = (computer != HERE).then(|| shell.computer_name(computer));
+                shell.daemon_problems_of(computer).iter().map(move |problem| {
+                    let place = super::problems::daemon_place(problem);
+                    let place = match &host {
+                        Some(host) => t!("problem-place-on", host = host.as_str(), place = place),
+                        None => place,
+                    };
+                    (place.into(), super::problems::daemon_message(problem).into())
+                })
             }))
             .collect();
         let count = problems.len();
@@ -960,6 +1045,7 @@ impl WindowView {
         let mono: SharedString = shell.settings().terminal.font_family.clone().into();
         let badge = (count > 0).then(|| {
             Button::new("config-problems")
+                .debug_selector(|| "config-problems".into())
                 .label(SharedString::from(t!("config-problems", count = count)))
                 .danger()
                 .xsmall()
@@ -1072,6 +1158,62 @@ impl WindowView {
             .into_any_element()
     }
 
+    /// A daemon of another build here, with sessions, and this window has
+    /// no terminal to show: the question in the terminal's place, not only
+    /// at the foot of the list, since `molf DIR` from a hotkey otherwise
+    /// opens a window with nothing in it (D223). With the list's edge.
+    fn other_build(&self, shell: &Shell, cx: &App) -> Option<(AnyElement, bool)> {
+        use gpui_kit::component::{
+            button::{Button, ButtonVariants as _},
+            v_flex,
+        };
+        let LinkState::Refused(super::link::Refusal::OtherBuild { sessions, .. }) = shell.link_state() else {
+            return None;
+        };
+        let window = shell.model().window(self.id)?;
+        if window.groups().any(|group| group.tabs().iter().any(|tab| tab.session().is_some())) {
+            return None;
+        }
+        let body = match *sessions {
+            Some(count) => t!("daemon-other-build-body", count = count),
+            None => t!("daemon-other-build-body-unknown"),
+        };
+        let theme = cx.theme();
+        let panel = div()
+            .debug_selector(|| "other-build".into())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.background)
+            .child(
+                v_flex()
+                    .w(rems_from_px(360.))
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .child(SharedString::from(t!("daemon-other-build-title"))),
+                    )
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(SharedString::from(body)))
+                    .child(
+                        h_flex().child(
+                            Button::new("other-build-restart")
+                                .debug_selector(|| "other-build-restart".into())
+                                .label(t!("computer-restart"))
+                                .danger()
+                                .small()
+                                .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.retry_computer(HERE, true, cx))),
+                        ),
+                    ),
+            )
+            .into_any_element();
+        Some((panel, shell.list_edge() == molf_layout::ListEdge::Right))
+    }
+
     /// What the window says when it has nothing to show, or no daemon.
     fn status(&self, shell: &Shell, cx: &App) -> Option<AnyElement> {
         let text = match shell.link_state() {
@@ -1080,28 +1222,18 @@ impl WindowView {
             LinkState::Failed(_) => t!("daemon-failed", log = shell.dirs().daemon_log().display().to_string()),
             LinkState::SeatTaken => t!("daemon-seat-taken"),
             LinkState::NoSessionList(reason) => t!("daemon-no-session-list", reason = reason.as_str()),
-            // A daemon of another build here (D204): the question, and the
-            // one answer that changes anything.
-            LinkState::Refused(super::link::Refusal::OtherBuild { daemon, this }) => {
-                let host = shell.computer_name(HERE);
-                t!("remote-build-mismatch", host = host.as_str(), daemon = daemon.as_str(), this = this.as_str())
+            // Only this machine's line is the window's to speak of, and of
+            // it only what leaves the window nothing to show; a daemon of
+            // another build here is a line at the foot of the list, as for
+            // any computer (D211).
+            LinkState::Connected
+            | LinkState::Stopped
+            | LinkState::Refused(_)
+            | LinkState::SignInFailed(_)
+            | LinkState::Installing { .. } => {
+                return None;
             }
-            // Only this machine's line is the window's to speak of; another
-            // computer's state is in its section of the list.
-            LinkState::Connected | LinkState::Stopped | LinkState::Refused(_) => return None,
         };
-        use gpui_kit::component::{
-            Sizable as _,
-            button::{Button, ButtonVariants as _},
-        };
-        let restart =
-            matches!(shell.link_state(), LinkState::Refused(super::link::Refusal::OtherBuild { .. })).then(|| {
-                Button::new("restart-other-build")
-                    .label(t!("computer-restart-daemon"))
-                    .danger()
-                    .xsmall()
-                    .on_click(|_, _, cx| shell::later(cx, |shell, _| shell.retry_computer(HERE, true)))
-            });
         let theme = cx.theme();
         Some(
             h_flex()
@@ -1113,7 +1245,6 @@ impl WindowView {
                 .bg(theme.secondary)
                 .text_color(theme.muted_foreground)
                 .child(div().flex_1().child(text))
-                .children(restart)
                 .into_any_element(),
         )
     }
@@ -1172,7 +1303,7 @@ impl Focusable for WindowView {
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shell_entity = shell::shell(cx);
-        let (title, dragging, layout, status, top_bar) = {
+        let (title, dragging, layout, status, top_bar, other_build) = {
             let shell = shell_entity.read(cx);
             let Some(model) = shell.model().window(self.id) else { return div().into_any_element() };
             // "molf", and with two or more windows "molf — N" (W8).
@@ -1184,16 +1315,19 @@ impl Render for WindowView {
             let targets: Targets =
                 shell.model().windows().iter().filter(|w| w.id != self.id).map(|w| (w.number, w.id)).collect();
             let layout = self.node(model.root(), model.active_group(), shell, &targets, cx);
-            (title, shell.drag().is_some(), layout, self.status(shell, cx), self.top_bar(shell, cx))
+            let other_build = self.other_build(shell, cx);
+            (title, shell.drag().is_some(), layout, self.status(shell, cx), self.top_bar(shell, cx), other_build)
         };
         if title != self.title {
             window.set_window_title(&title);
             self.title = title;
         }
 
+        let sheet = self.ask_sheet(window, cx);
         let theme = cx.theme();
         let root = div()
             .id("root")
+            .relative()
             .track_focus(&self.root_focus)
             .key_context(if dragging { "Workspace Dragging" } else { "Workspace" })
             .size_full()
@@ -1214,8 +1348,162 @@ impl Render for WindowView {
                 }),
             );
         let root = self.register_actions(root, cx);
-        let body =
-            div().id("body").flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().flex().child(layout));
-        root.child(top_bar).children(status).child(body).into_any_element()
+        let layout = div().min_w_0().h_full().flex().child(layout);
+        let body = div().id("body").flex_1().min_h_0().flex();
+        let body = match other_build {
+            // The list keeps a column of its own at its edge, and the
+            // question takes the place of the terminal (D223).
+            Some((panel, list_right)) => {
+                let list = layout.flex_none().w(rems_from_px(300.));
+                if list_right { body.child(panel).child(list) } else { body.child(list).child(panel) }
+            }
+            None => body.child(layout.flex_1()),
+        };
+        root.child(top_bar).children(status).child(body).children(sheet).into_any_element()
+    }
+}
+
+impl WindowView {
+    /// `ssh`'s question, in the window in front, as a sheet under the top
+    /// bar (D213): the known ones in words of ours, anything else as `ssh`
+    /// put it. Enter answers, Escape and Cancel say no.
+    fn ask_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::askpass::Asked;
+        use gpui_kit::component::{
+            Sizable as _,
+            button::{Button, ButtonVariants as _},
+            input::{Input, InputEvent, InputState},
+            v_flex,
+        };
+        let (id, computer, asked) = {
+            let shell = shell::shell(cx);
+            let shell = shell.read(cx);
+            let pending = shell.ask().filter(|_| shell.model().active_window() == self.id);
+            match pending {
+                Some(p) => (p.id, p.computer.clone(), p.asked.clone()),
+                None => {
+                    self.ask = None;
+                    return None;
+                }
+            }
+        };
+        if self.ask.as_ref().is_none_or(|(asked, _, _)| *asked != id) {
+            let input = cx.new(|cx| InputState::new(window, cx).masked(asked.secret()));
+            let subscription = cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let answer = input.read(cx).value().to_string();
+                    this.answer_ask(id, Some(answer), window, cx);
+                }
+            });
+            let handle = input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            self.ask = Some((id, input, subscription));
+        }
+        let input = self.ask.as_ref().map(|(_, input, _)| input.clone())?;
+        let (title, detail): (String, Option<String>) = match &asked {
+            Asked::Passphrase { key } => (t!("ask-passphrase", key = key.as_str()), None),
+            Asked::Password { account } => (t!("ask-password", account = account.as_str()), None),
+            Asked::NewHost { host, fingerprint } => {
+                (t!("ask-new-host", host = host.as_str()), Some(fingerprint.clone()))
+            }
+            Asked::Other { question, .. } => (t!("ask-other"), Some(question.clone())),
+        };
+        let trust = asked.trust();
+        let theme = cx.theme();
+        let sheet = v_flex()
+            .id("ask-sheet")
+            .debug_selector(|| "ask-sheet".into())
+            .absolute()
+            .top(rems_from_px(28.))
+            .left_0()
+            .right_0()
+            .flex()
+            .items_center()
+            .child(
+                v_flex()
+                    .w(rems_from_px(440.))
+                    .p_5()
+                    .gap_3()
+                    .bg(theme.popover)
+                    .border_1()
+                    .border_t_0()
+                    .border_color(theme.border)
+                    .rounded_b(rems_from_px(10.))
+                    .shadow_lg()
+                    .on_action(cx.listener(move |this, _: &gpui_kit::component::input::Escape, window, cx| {
+                        this.answer_ask(id, None, window, cx)
+                    }))
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(computer)),
+                            )
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .child(SharedString::from(title)),
+                            )
+                            .children(detail.map(|detail| {
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .font_family(theme.mono_font_family.clone())
+                                    .child(SharedString::from(detail))
+                            })),
+                    )
+                    .when(!trust, |sheet| sheet.child(Input::new(&input)))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(SharedString::from(t!("ask-not-kept"))),
+                            )
+                            .child(
+                                Button::new("ask-cancel")
+                                    .debug_selector(|| "ask-cancel".into())
+                                    .label(t!("dialog-cancel"))
+                                    .ghost()
+                                    .small()
+                                    .on_click(
+                                        cx.listener(move |this, _, window, cx| this.answer_ask(id, None, window, cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("ask-ok")
+                                    .debug_selector(|| "ask-ok".into())
+                                    .label(if trust { t!("ask-trust") } else { t!("ask-connect") })
+                                    .primary()
+                                    .small()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let answer = if trust {
+                                            "yes".to_string()
+                                        } else {
+                                            this.ask
+                                                .as_ref()
+                                                .map(|(_, input, _)| input.read(cx).value().to_string())
+                                                .unwrap_or_default()
+                                        };
+                                        this.answer_ask(id, Some(answer), window, cx)
+                                    })),
+                            ),
+                    ),
+            );
+        Some(sheet.into_any_element())
+    }
+
+    fn answer_ask(&mut self, id: u64, answer: Option<String>, _: &mut Window, cx: &mut Context<Self>) {
+        self.ask = None;
+        let here = self.id;
+        shell::later(cx, move |shell, cx| {
+            shell.answer_ask(id, answer, cx);
+            shell.focus_terminal(here, cx);
+        });
+        cx.notify();
     }
 }

@@ -31,12 +31,12 @@ molf-proto = { path = "crates/molf-proto" }
 molf-platform = { path = "crates/molf-platform" }
 molf-settings = { path = "crates/molf-settings" }
 molf-client = { path = "crates/molf-client" }
-molf-daemon = { path = "crates/molf-daemon" }
 molf-agents = { path = "crates/molf-agents" }
 molf-keymap = { path = "crates/molf-keymap" }
 molf-voice = { path = "crates/molf-voice" }
 molf-tls = { path = "crates/molf-tls" }
 molf-mobile = { path = "crates/molf-mobile" }
+molf-server = { path = "crates/molf-server" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

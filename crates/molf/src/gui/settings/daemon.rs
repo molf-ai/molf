@@ -115,7 +115,7 @@ impl SettingsView {
 
     /// A page of the daemon's without the daemon's word yet.
     fn waiting(&self, colors: Colors, cx: &App) -> AnyElement {
-        let text = if shell::shell(cx).read(cx).connected() {
+        let text = if shell::shell(cx).read(cx).connected_to(self.about(cx)) {
             t!("settings-daemon-asking")
         } else {
             t!("settings-daemon-away")
@@ -125,13 +125,13 @@ impl SettingsView {
 
     pub(super) fn sessions_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
-        let Some(daemon) = shell.read(cx).daemon_settings() else { return self.waiting(colors, cx) };
+        let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return self.waiting(colors, cx) };
         let terminal = daemon.settings.terminal.clone();
         let font = mono(cx);
         show(&self.daemon.scrollback, terminal.scrollback.to_string(), window, cx);
 
         // The daemon's machine's, not this one's (plan/remote.md, step 4).
-        let machine = shell.read(cx).machine().clone();
+        let machine = shell.read(cx).machine_of(self.about(cx)).clone();
         let login = shell_name(&machine.login_shell);
         let current = terminal.shell.as_ref().map(|program| program.as_str().to_string());
         let shown: AnyElement = match &current {
@@ -235,7 +235,7 @@ impl SettingsView {
 
     pub(super) fn agents_page(&mut self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
-        let Some(daemon) = shell.read(cx).daemon_settings() else { return self.waiting(colors, cx) };
+        let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return self.waiting(colors, cx) };
         let agents = daemon.settings.agents.clone();
         let every = card(
             colors,
@@ -344,7 +344,7 @@ impl SettingsView {
     /// What an agent's row says about it, and whether it wants attention.
     fn agent_state(&self, agent: Agent, info: Option<&InstalledAgent>, cx: &App) -> (String, bool) {
         let shell = shell::shell(cx);
-        let track = shell.read(cx).daemon_settings().is_some_and(|daemon| daemon.settings.agents.track);
+        let track = shell.read(cx).daemon_settings_of(self.about(cx)).is_some_and(|daemon| daemon.settings.agents.track);
         let now = shell
             .read(cx)
             .sessions_of(shell.read(cx).settings_computer())
@@ -365,7 +365,7 @@ impl SettingsView {
 
     pub(super) fn agent_page(&mut self, agent: Agent, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
-        let Some(daemon) = shell.read(cx).daemon_settings() else { return self.waiting(colors, cx) };
+        let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return self.waiting(colors, cx) };
         let names_from_agent = daemon.settings.agents.names_from_agent;
         let font = mono(cx);
         let info =
@@ -379,7 +379,7 @@ impl SettingsView {
                 .whitespace_nowrap()
                 .font_family(font.clone())
                 .text_size(rems_from_px(13.))
-                .child(path.display_from(shell.read(cx).home()))
+                .child(path.display_from(shell.read(cx).home_of(self.about(cx))))
                 .into_any_element(),
             None => div()
                 .text_xs()
@@ -445,7 +445,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let shell = shell::shell(cx);
-        let Some(daemon) = shell.read(cx).daemon_settings() else { return self.waiting(colors, cx) };
+        let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return self.waiting(colors, cx) };
         let (tray, idle, remote) =
             (daemon.settings.tray, daemon.settings.idle_exit_seconds, daemon.settings.remote.enabled);
         show(&self.daemon.idle, idle.to_string(), window, cx);

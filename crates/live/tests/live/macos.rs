@@ -88,7 +88,8 @@ fn two_at_once() {
 
 /// What survives what (DM13): a crashed window leaves the daemon and its
 /// processes untouched, and a new window puts back the layout that was
-/// written; a crashed daemon loses the processes but not the sessions.
+/// written; a crashed daemon takes its sessions with it, and the window
+/// comes back with one fresh shell.
 #[test]
 fn restore() {
     let mut app = App::launch();
@@ -123,27 +124,16 @@ fn restore() {
     wait_until("both windows on screen again", SOON, || (app.windows_on_screen().len() == 2).then_some(()));
 
     // The daemon crashes with the window. A new window starts a new daemon,
-    // which brings the sessions back as clean shells in the same folders,
-    // under the same names and in the same order, and says what was lost.
+    // which has none of the old sessions: one fresh shell.
     let run = app.observer().run();
     procs::kill(daemon);
     app.kill_window();
     wait_until("the old daemon gone", SOON, || (!procs::alive(daemon)).then_some(()));
-    let written = app.layout_written();
     app.relaunch();
-    let after = wait_until("the sessions back from the state file", SOON, || {
-        app.sessions().filter(|s| s.len() == before.len() && s.iter().all(|s| s.lifecycle.is_running()))
-    });
+    let after = wait_until("one fresh shell", SOON, || app.sessions().filter(|s| s.len() == 1));
+    assert!(before.iter().all(|s| s.id != after[0].id), "none of the old sessions");
     assert_ne!(app.daemons(), vec![daemon], "a new daemon");
     assert_ne!(app.observer().run(), run, "a new run");
-    let described = |sessions: &[SessionInfo]| {
-        sessions.iter().map(|s| (s.id, s.name.clone(), s.user_name.clone(), s.cwd.clone())).collect::<Vec<_>>()
-    };
-    assert_eq!(described(&after), described(&before), "same sessions, names, folders, order");
-    for session in &after {
-        assert!(session.history_lost, "{} says its history is gone", session.name);
-    }
-    assert_eq!(app.layout_since(written), layout);
     wait_until("the sleep gone with the old daemon", SOON, || (!procs::alive(sleeper)).then_some(()));
 }
 
@@ -195,9 +185,10 @@ fn tray() {
 
 /// An agent's turn as the daemon sees it (S8–S11): the stand-in `claude`
 /// from `fixtures/fake-bin`, found on `PATH` by the daemon's shim; its hooks
-/// travel the real path — shim, `molf-hook`, the hook socket. The first
-/// prompt names the session, the state follows the hooks, the title renames
-/// it (D106), and the end of the process ends the agent.
+/// travel the real path — shim, the `molf-hook` link to `molf-server`, the
+/// hook socket. The first prompt names the session, the state follows the
+/// hooks, the title renames it (D106), and the end of the process ends the
+/// agent.
 #[test]
 fn agent() {
     let fake_bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/fake-bin");

@@ -20,7 +20,7 @@ use molf_proto::*;
 const WAIT: Duration = Duration::from_secs(15);
 
 struct Daemon {
-    hub: molf_daemon::InProcess,
+    hub: molf_server::InProcess,
     dirs: Dirs,
     _temp: tempfile::TempDir,
 }
@@ -53,8 +53,8 @@ fn start(port: u16) -> Daemon {
 fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     daemon_json(&dirs.config, port);
-    let hub = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
-    assert!(until(|| !hub.remote_addrs().is_empty()), "no listener");
+    let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
+    assert!(until(|| !hub.net_addrs().is_empty()), "no listener");
     Daemon { hub, dirs, _temp: temp }
 }
 
@@ -209,7 +209,7 @@ fn a_second_link_of_the_same_daemon_refreshes_addresses_without_pairing_again() 
     assert_eq!(devices(&desk), 1);
     let again = link_of(&desk);
     // Another address in the link: what the phone keeps is the link's.
-    let port = daemon.hub.remote_addrs()[0].port();
+    let port = daemon.hub.net_addrs()[0].port();
     let doctored =
         again.replace(&format!("addr=127.0.0.1:{port}"), &format!("addr=127.0.0.2:{port}&addr=127.0.0.1:{port}"));
     assert_ne!(doctored, again);
@@ -240,7 +240,7 @@ fn a_used_or_wrong_link_is_refused_and_nothing_is_kept() {
     assert!(core.pair(link_of(&desk)).is_ok());
     // Nobody at the address: unreachable, and nothing kept.
     let (other, _) = phone(Arc::new(MemoryStorage::default()));
-    let dead = link_of(&desk).replace(&format!("127.0.0.1:{}", daemon.hub.remote_addrs()[0].port()), "127.0.0.1:1");
+    let dead = link_of(&desk).replace(&format!("127.0.0.1:{}", daemon.hub.net_addrs()[0].port()), "127.0.0.1:1");
     assert_eq!(other.pair(dead), Err(molf_mobile::CoreError::Unreachable));
     assert!(other.hosts().is_empty());
 }
@@ -484,8 +484,11 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     assert!(until(|| noted.notices.lock().unwrap().contains(&"no_such_session".to_string())));
 }
 
+/// DM13: a new daemon has none of the old sessions. The phone connects to
+/// it by itself, and the session it showed is gone from its list and its
+/// screen (a showing that survives a reconnect: the network change below).
 #[test]
-fn a_showing_survives_a_reconnect_with_a_full_screen() {
+fn a_new_daemon_takes_the_shown_session_away() {
     let port = free_port();
     let daemon = start(port);
     let (desk, _) = desk(&daemon);
@@ -505,17 +508,8 @@ fn a_showing_survives_a_reconnect_with_a_full_screen() {
     std::thread::sleep(Duration::from_millis(500));
     let daemon = start_in(temp, port);
     assert!(until(|| core.hosts()[0].state == HostState::Connected));
-    // The session came back as a clean shell; the showing is attached
-    // again by itself and shows its new screen.
-    assert!(
-        until(|| {
-            core.screen(host.clone(), session.id.0).is_some_and(|s| s.cols == 40)
-                && !screen_text(&core, &host, session.id.0).is_empty()
-        }),
-        "{}",
-        screen_text(&core, &host, session.id.0)
-    );
-    assert!(daemon.hub.has_session(session.id));
+    assert!(until(|| core.sessions(host.clone()).iter().all(|s| s.id != session.id.0)));
+    assert!(!daemon.hub.has_session(session.id));
 }
 
 #[test]
@@ -550,10 +544,10 @@ fn the_phone_starts_names_pins_and_stops_sessions() {
     core.set_pinned(host.clone(), other.id.0, true);
     assert!(until(|| core.sessions(host.clone()).first().is_some_and(|s| s.id == other.id.0 && s.pinned)));
     core.set_pinned(host.clone(), other.id.0, false);
-    assert!(until(|| core.sessions(host.clone()).last().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
-    // Dragged to the top of its section: the order is the person's (S3).
-    core.reorder(host.clone(), other.id.0, 0, false);
     assert!(until(|| core.sessions(host.clone()).first().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
+    // Dragged to the end: the order is the phone's (D210).
+    core.reorder(host.clone(), other.id.0, 1, false);
+    assert!(until(|| core.sessions(host.clone()).last().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
 
     core.stop_session(host.clone(), id);
     assert!(until(|| !daemon.hub.has_session(SessionId(id))));
@@ -683,7 +677,7 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
 
     // Off until daemon.json says so (V8), and the phone hears of it live.
     assert!(!core.voice_enabled(host.clone()));
-    let port = daemon.hub.remote_addrs()[0].port();
+    let port = daemon.hub.net_addrs()[0].port();
     daemon_json_with(&daemon.dirs.config, port, r#", "voice": { "enabled": true }"#);
     assert!(until(|| core.voice_enabled(host.clone())), "voice was not switched on");
 
@@ -932,7 +926,7 @@ fn a_held_handle_at_the_edge_keeps_the_selection_while_the_picture_scrolls() {
 }
 
 /// D203: with two computers, the one that hears a dictation is the one
-/// chosen with "Use for voice"; without a choice, the session's own when it
+/// chosen under Runs on (D214); without a choice, the session's own when it
 /// has voice on, else the first that has; and the choice is kept.
 #[test]
 fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
@@ -945,12 +939,12 @@ fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
     assert!(until(|| core.hosts().iter().all(|h| h.state == HostState::Connected)));
     assert_eq!(core.dictation_host(one.clone()), None, "nobody has voice on");
 
-    let port = second.hub.remote_addrs()[0].port();
+    let port = second.hub.net_addrs()[0].port();
     daemon_json_with(&second.dirs.config, port, r#", "voice": { "enabled": true }"#);
     assert!(until(|| core.voice_enabled(two.clone())));
     assert_eq!(core.dictation_host(one.clone()), Some(two.clone()), "the first that hears");
 
-    let port = first.hub.remote_addrs()[0].port();
+    let port = first.hub.net_addrs()[0].port();
     daemon_json_with(&first.dirs.config, port, r#", "voice": { "enabled": true }"#);
     assert!(until(|| core.voice_enabled(one.clone())));
     assert_eq!(core.dictation_host(one.clone()), Some(one.clone()), "the session's own first");
@@ -961,4 +955,21 @@ fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
     drop(core);
     let (again, _) = phone(storage);
     assert!(again.hosts().iter().any(|h| h.id == two && h.voice_host), "the choice is kept");
+}
+
+/// D218: the computer's own name replaces the one it was paired under, live,
+/// and stays for when it is away.
+#[test]
+fn a_renamed_computer_is_renamed_on_the_phone() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let storage = Arc::new(MemoryStorage::default());
+    let (core, _) = phone(storage.clone());
+    core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let edit = SettingEdit { path: vec!["name".into()], value: Some(serde_json::json!("studio")) };
+    assert!(matches!(desk.call_blocking(Call::EditDaemonSettings { edits: vec![edit] }, WAIT), CallResult::Ok));
+    assert!(until(|| core.hosts()[0].name == "studio"), "{:?}", core.hosts());
+    let (again, _) = phone(storage);
+    assert_eq!(again.hosts()[0].name, "studio", "remembered");
 }

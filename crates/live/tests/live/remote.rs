@@ -21,6 +21,10 @@ fn remote() {
     let _ = std::fs::remove_dir_all(&far_root);
     std::fs::create_dir_all(&far_root).unwrap();
     let sshd = Sshd::start(&far_root, &server_binary());
+    // The far side calls itself by its daemon.json (D218): without it, it
+    // would be this machine's host name, the test running on one machine.
+    std::fs::create_dir_all(sshd.dirs.daemon_file().parent().unwrap()).unwrap();
+    std::fs::write(sshd.dirs.daemon_file(), format!(r#"{{ "name": "{HOST}" }}"#)).unwrap();
     let app = App::launch_with(Options {
         settings: Some(format!(r#"{{ "computers": ["{HOST}"] }}"#)),
         path_prepend: Some(sshd.bin.clone()),
@@ -58,9 +62,10 @@ fn remote() {
         there.screen(session.id).filter(|screen| screen.lines().any(|l| l.trim() == typed))
     });
 
-    // For a person to look at: the list with a section per computer.
+    // For a person to look at: one list, the far session with its
+    // computer's name (D211).
     if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
-        let _ = app.x.screenshot(&std::path::Path::new(&dir).join("remote-sections.png"));
+        let _ = app.x.screenshot(&std::path::Path::new(&dir).join("remote-list.png"));
     }
 
     // The layout names the computer, so the next start finds it by name.
@@ -76,31 +81,177 @@ fn remote() {
     live::holds("the window and this machine's daemon stay", std::time::Duration::from_secs(2), || {
         app.windows_processes().len() == 1 && app.daemons() == local
     });
+    // Said at the foot of the list, with a way back (D211).
+    app.wait_for(&live::named(live::role::BUTTON, &format!("{HOST}: Stopped")), SOON);
+    if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
+        let _ = app.x.screenshot(&std::path::Path::new(&dir).join("remote-stopped.png"));
+    }
     drop(app);
     drop(sshd);
     let _ = std::fs::remove_dir_all(&far_root);
 }
 
-/// A key behind a passphrase (D201): `ssh` asks through the window's
-/// `SSH_ASKPASS` — `molf` itself, in a small window of its own — and with
-/// the passphrase typed there the computer is reached.
+/// A key behind a passphrase (D201, D213): `ssh` asks through the window's
+/// `SSH_ASKPASS` — `molf` itself, handing the question to the window — and
+/// the window asks it in a sheet: "Passphrase for …", typed there, the
+/// computer is reached. Cancel instead is "Couldn't sign in" at the foot of
+/// the list, and no question comes back by itself.
 #[test]
 fn a_passphrase_is_asked_in_a_window() {
     let far_root = std::path::PathBuf::from(format!("/tmp/molf-far-p-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&far_root);
     std::fs::create_dir_all(&far_root).unwrap();
     let sshd = Sshd::start_with(&far_root, &server_binary(), "open-sesame");
+    let app = App::launch_with(Options { path_prepend: Some(sshd.bin.clone()), ..Options::default() });
+    // Added once the window is up, as a person would: the question then
+    // comes into a window that is already being used.
+    std::fs::write(app.dirs.settings_file(), format!(r#"{{ "computers": ["{HOST}"] }}"#)).unwrap();
+    let connect = live::named(live::role::BUTTON, "Connect");
+    let cancel = live::named(live::role::BUTTON, "Cancel");
+
+    // Said no: the line at the foot, and the question stays away.
+    app.wait_for(&cancel, STARTUP);
+    if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
+        let _ = app.x.screenshot(&std::path::Path::new(&dir).join("remote-ask.png"));
+    }
+    let (x, y) = live::centre(app.locate(1, &cancel));
+    app.x.move_to(x, y);
+    app.x.click(1, 1);
+    let line = live::named(live::role::BUTTON, &format!("{HOST}: Couldn't sign in"));
+    app.wait_for(&line, SOON);
+    live::holds("no question by itself", std::time::Duration::from_secs(7), || app.all(&connect).is_empty());
+
+    // Try again from the line's popover: asked again, answered, in.
+    let (x, y) = live::centre(app.locate(1, &line));
+    app.x.move_to(x, y);
+    app.x.click(1, 1);
+    let again = live::named(live::role::BUTTON, "Try again");
+    app.wait_for(&again, SOON);
+    let (x, y) = live::centre(app.locate(1, &again));
+    app.x.move_to(x, y);
+    app.x.click(1, 1);
+    app.wait_for(&connect, STARTUP);
+    app.x.type_text(app.main_window(), "open-sesame");
+    app.key("Return");
+    wait_until("a daemon over ssh", STARTUP, || sshd.dirs.socket().exists().then_some(()));
+    drop(app);
+    drop(sshd);
+    let _ = std::fs::remove_dir_all(&far_root);
+}
+
+/// No server of this build over there, and the same system here (D212):
+/// the window puts its own there over the same `ssh`, and the computer is
+/// reached without a word from the person.
+#[test]
+fn the_server_is_put_there() {
+    let far_root = std::path::PathBuf::from(format!("/tmp/molf-far-i-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&far_root);
+    std::fs::create_dir_all(&far_root).unwrap();
+    let sshd = Sshd::start(&far_root, &server_binary());
+    std::fs::remove_dir_all(sshd.home.join(".molf/server")).unwrap();
     let app = App::launch_with(Options {
         settings: Some(format!(r#"{{ "computers": ["{HOST}"] }}"#)),
         path_prepend: Some(sshd.bin.clone()),
         ..Options::default()
     });
-    // The question's window: molf's own, titled for it.
-    let window =
-        wait_until("the question's window", STARTUP, || app.x.windows_named("molf: ssh asks").first().copied());
-    app.x.focus(window);
-    app.x.command(window, "open-sesame");
     wait_until("a daemon over ssh", STARTUP, || sshd.dirs.socket().exists().then_some(()));
+    let build =
+        String::from_utf8(std::process::Command::new(server_binary()).arg("version").output().unwrap().stdout).unwrap();
+    let put = sshd.home.join(".molf/server").join(build.trim()).join("molf-server");
+    assert_eq!(std::fs::read(&put).unwrap(), std::fs::read(server_binary()).unwrap(), "this build's, whole");
+    drop(app);
+    drop(sshd);
+    let _ = std::fs::remove_dir_all(&far_root);
+}
+
+/// D214: which computer recognises is the app's, on Microphone, with the
+/// computers to choose from; a daemon's pages do not hold it.
+#[test]
+fn runs_on_is_with_the_microphone() {
+    let far_root = std::path::PathBuf::from(format!("/tmp/molf-far-v-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&far_root);
+    std::fs::create_dir_all(&far_root).unwrap();
+    let sshd = Sshd::start(&far_root, &server_binary());
+    let app = App::launch_with(Options {
+        settings: Some(format!(r#"{{ "computers": ["{HOST}"] }}"#)),
+        path_prepend: Some(sshd.bin.clone()),
+        ..Options::default()
+    });
+    wait_until("a daemon over ssh", STARTUP, || sshd.dirs.socket().exists().then_some(()));
+    let main = app.main_window();
+    app.key("ctrl+shift+p");
+    app.x.type_text(main, "Settings");
+    app.key("Return");
+    wait_until("the settings window", SOON, || (app.x_windows().len() == 2).then_some(()));
+    // The settings window is not in the accessibility tree the test reads:
+    // its page list is clicked where it is drawn.
+    let settings = *app.x_windows().iter().find(|w| **w != main).unwrap();
+    let at = app.x.geometry(settings).unwrap();
+    app.x.move_to(at.0 + 82, at.1 + 220);
+    app.x.click(1, 1);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
+        let _ = app.x.screenshot(&std::path::Path::new(&dir).join("settings-microphone.png"));
+    }
+    drop(app);
+    drop(sshd);
+    let _ = std::fs::remove_dir_all(&far_root);
+}
+
+/// Computers in the settings (D219, D220) and "Add a computer" (D221) on a
+/// real display, for a person to look at: the far computer's page, its
+/// Devices, and a typo said with ssh's own words.
+#[test]
+fn the_computers_in_the_settings() {
+    let far_root = std::path::PathBuf::from(format!("/tmp/molf-far-c-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&far_root);
+    std::fs::create_dir_all(&far_root).unwrap();
+    let sshd = Sshd::start(&far_root, &server_binary());
+    std::fs::create_dir_all(sshd.dirs.daemon_file().parent().unwrap()).unwrap();
+    std::fs::write(sshd.dirs.daemon_file(), r#"{ "name": "studio" }"#).unwrap();
+    let app = App::launch_with(Options {
+        settings: Some(format!(r#"{{ "computers": ["{HOST}"] }}"#)),
+        path_prepend: Some(sshd.bin.clone()),
+        ..Options::default()
+    });
+    wait_until("a daemon over ssh", STARTUP, || sshd.dirs.socket().exists().then_some(()));
+    let main = app.main_window();
+    let shot = |name: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
+            let _ = app.x.screenshot(&std::path::Path::new(&dir).join(name));
+        }
+    };
+
+    // A typo: nothing is added, ssh says why.
+    app.key("ctrl+shift+p");
+    app.x.type_text(main, "Connect a computer");
+    app.key("Return");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    app.x.type_text(main, "no-such-host-anywhere");
+    app.key("Return");
+    // ssh has to give up on the name first.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    shot("add-computer-failed.png");
+    app.key("Escape");
+    let settings_file = std::fs::read_to_string(app.dirs.settings_file()).unwrap();
+    assert!(!settings_file.contains("no-such-host-anywhere"), "{settings_file}");
+
+    app.key("ctrl+shift+p");
+    app.x.type_text(main, "Settings");
+    app.key("Return");
+    wait_until("the settings window", SOON, || (app.x_windows().len() == 2).then_some(()));
+    // Not in the accessibility tree: clicked where it is drawn.
+    let settings = *app.x_windows().iter().find(|w| **w != main).unwrap();
+    let at = app.x.geometry(settings).unwrap();
+    // This computer is open first, its five pages under it; the far one
+    // comes after them, and opens into its own when chosen.
+    app.x.move_to(at.0 + 82, at.1 + 484);
+    app.x.click(1, 1);
+    shot("settings-computer.png");
+    app.x.move_to(at.0 + 82, at.1 + 455);
+    app.x.click(1, 1);
+    shot("settings-devices.png");
     drop(app);
     drop(sshd);
     let _ = std::fs::remove_dir_all(&far_root);

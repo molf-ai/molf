@@ -28,6 +28,7 @@ import molf.core.Storage
 sealed interface Screen {
     data object Home : Screen
     data object Pair : Screen
+    data object Settings : Screen
     data class Terminal(val host: String, val session: ULong) : Screen
 }
 
@@ -234,7 +235,7 @@ class CoreBridge(
     /// some computer (D203): the core's rule, asked when drawn.
     fun canDictate(host: String): Boolean = core.dictationHost(host) != null
 
-    /// "Use for voice" in a computer's menu, or taken back with `null`.
+    /// Runs on in the phone's settings (D214), or Automatic with `null`.
     fun setVoiceHost(host: String?) {
         scope.launch { core.setVoiceHost(host) }
     }
@@ -428,7 +429,7 @@ class CoreBridge(
                 scope.launch { core.detach(screen.host, screen.session) }
                 _state.update { it.copy(screen = Screen.Home, terminal = null) }
             }
-            Screen.Pair -> show(Screen.Home)
+            Screen.Pair, Screen.Settings -> show(Screen.Home)
         }
         return true
     }

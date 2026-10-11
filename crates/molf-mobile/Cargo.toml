@@ -40,7 +40,7 @@ tracing-subscriber.workspace = true
 tracing-android = "0.2"
 
 [dev-dependencies]
-molf-daemon.workspace = true
+molf-server.workspace = true
 molf-agents.workspace = true
 molf-platform.workspace = true
 tempfile = "3"

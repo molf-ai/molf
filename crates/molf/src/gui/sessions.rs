@@ -1,20 +1,20 @@
 //! The session list beside the layout (S1–S3, W10): one list for every
-//! window, in the daemons' order. The window shows it and sends gestures as
-//! calls; the order and the names change only by a person or a reliable
-//! event of an agent.
+//! window, in the person's order (D210). The window shows it and sends
+//! gestures as calls; the order and the names change only by a person or a
+//! reliable event of an agent.
 //!
-//! With one computer the list is as it always was: Pinned, then Sessions.
-//! With more, a section per computer, this machine's first (plan/remote.md):
-//! its name and how its line stands in the head, which folds it; inside, the
-//! pinned rows first, a thin line, the others — three levels of heads would
-//! be noise, and order and pinning stay each daemon's (D115, D123).
+//! One list for every computer (D211): Pinned, then Sessions, as with one.
+//! A session of another computer carries its name under its own; this
+//! machine's carry none. What keeps a computer from being served is one line
+//! at the foot of the list, only while it does: a word, and a click for what
+//! to do about it — infrastructure stays out of sight while all is well.
 
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::{DialogButtonProps, DialogFooter},
     input::{Input, InputEvent, InputState},
-    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
+    menu::{ContextMenuExt as _, PopupMenuItem},
     tooltip::Tooltip,
     v_flex,
 };
@@ -28,9 +28,9 @@ use molf_proto::{AgentState, SessionInfo};
 
 use super::{
     control::control_with_id,
-    link::Refusal,
+    link::{Failure, Refusal},
     shell::{self, Dragged, LinkState, Shell},
-    table::{Computer, HERE, Key, key},
+    table::{Computer, HERE, Key},
 };
 use crate::gui::scale::rems_from_px;
 use crate::t;
@@ -131,16 +131,17 @@ pub struct SessionList {
     editing: Option<Editing>,
     /// The window this list is in: a tab dropped on the list goes to it.
     view: gpui_kit::WeakEntity<super::window::WindowView>,
-    /// Where a row being moved would land: in this computer's list, before
-    /// this index, in the part that is pinned or not (D115).
+    /// Where a row being moved would land: before this index of the list,
+    /// in the part that is pinned or not (D115).
     drop_index: Option<Slot>,
+    /// The computer whose foot line has its popover open.
+    open_line: Option<Computer>,
     _subscription: Subscription,
 }
 
-/// A place in one computer's list.
+/// A place in the list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Slot {
-    computer: Computer,
     index: usize,
     pinned: bool,
 }
@@ -159,6 +160,7 @@ impl SessionList {
             cursor: None,
             editing: None,
             drop_index: None,
+            open_line: None,
             _subscription: cx.observe(&shell, |_, _, cx| cx.notify()),
         }
     }
@@ -181,12 +183,11 @@ impl SessionList {
         self.focus.contains_focused(window, cx)
     }
 
-    /// Through the rows as they are shown: a folded computer's are not.
+    /// Through the rows as they are shown.
     fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
-        let shown: Vec<Key> =
-            shell.sessions().into_iter().map(|(k, _)| k).filter(|k| !shell.folded(k.computer)).collect();
+        let shown: Vec<Key> = shell.sessions().into_iter().map(|(k, _)| k).collect();
         if shown.is_empty() {
             return;
         }
@@ -280,23 +281,18 @@ impl SessionList {
     }
 
     /// A row let go over the list: to where the pointer last said, or to
-    /// `fallback` when it said nothing. Only within its own computer: a
-    /// session lives on its machine, and a row let go in another
-    /// computer's section goes back where it was.
+    /// `fallback` when it said nothing. Anywhere: the order is this
+    /// window's, whichever computer the rows are of (D210).
     fn drop_row(&mut self, drag: &Dragged, fallback: Slot, cx: &mut Context<Self>) {
         let Dragged::Session(session) = *drag else { return };
-        let Slot { computer, index: to, pinned } = self.drop_index.take().unwrap_or(fallback);
+        let Slot { index: to, pinned } = self.drop_index.take().unwrap_or(fallback);
         shell::shell(cx).update(cx, |shell, _| shell.take_drag());
-        // Where it was let go decides, not where the line last stood.
-        if computer != session.computer || fallback.computer != session.computer {
-            return cx.notify();
-        }
         shell::later(cx, move |shell, cx| {
             // A session that ended while it was dragged has no place
             // to move from, and nothing to ask the daemon.
             let Some(from) = shell.position(session) else { return };
-            // `to` counts the row being moved; the daemon's index is
-            // after it is taken out.
+            // `to` counts the row being moved; the order's index is after
+            // it is taken out.
             let index = if to > from { to - 1 } else { to };
             shell.reorder(session, index, pinned, cx);
         });
@@ -306,14 +302,12 @@ impl SessionList {
     /// Where a row goes when dropped on this: `target`, while the pointer
     /// is over it.
     fn track_drop(&mut self, event: &DragMoveEvent<Dragged>, target: Slot, cx: &mut Context<Self>) {
-        let Dragged::Session(dragged) = *event.drag(cx) else { return };
+        let Dragged::Session(_) = *event.drag(cx) else { return };
         if !event.bounds.contains(&event.event.position) {
             return;
         }
-        // Over another computer's section there is no place for it.
-        let slot = (dragged.computer == target.computer).then_some(target);
-        if self.drop_index != slot {
-            self.drop_index = slot;
+        if self.drop_index != Some(target) {
+            self.drop_index = Some(target);
             cx.notify();
         }
     }
@@ -323,7 +317,7 @@ impl SessionList {
     /// pinned rows, the start of the others.
     fn section_head(&self, pinned: bool, count: usize, boundary: usize, cx: &Context<Self>) -> AnyElement {
         let theme: &Theme = cx.theme();
-        let target = Slot { computer: HERE, index: boundary, pinned };
+        let target = Slot { index: boundary, pinned };
         let label = if pinned { t!("sessions-section-pinned") } else { t!("sessions-section-others") };
         div()
             .id(if pinned { "head-pinned" } else { "head-others" })
@@ -349,14 +343,12 @@ impl SessionList {
     }
 
     /// Nothing pinned yet: where to drop a row to pin it.
-    fn pinned_placeholder(&self, computer: Computer, cx: &Context<Self>) -> AnyElement {
+    fn pinned_placeholder(&self, cx: &Context<Self>) -> AnyElement {
         let theme: &Theme = cx.theme();
-        let target = Slot { computer, index: 0, pinned: true };
+        let target = Slot { index: 0, pinned: true };
         div()
-            .id(("pinned-empty", computer as u64))
-            .debug_selector(
-                move || if computer == HERE { "pinned-empty".into() } else { format!("pinned-empty-{computer}") },
-            )
+            .id("pinned-empty")
+            .debug_selector(|| "pinned-empty".into())
             .mx_1()
             .p_3()
             .rounded(theme.radius)
@@ -383,24 +375,25 @@ impl SessionList {
 
     // ── Drawing ─────────────────────────────────────────────────────────
 
-    /// This machine alone: two sections (D115), the pinned rows first, then
-    /// the others, each under its head; the boundary is one index.
-    fn one_computer(&self, focused: bool, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
-        let sessions = shell.sessions_of(HERE);
-        let pinned = shell.pinned_count(HERE);
+    /// Two sections (D115), the pinned rows first, then the others, each
+    /// under its head; the boundary is one index. Every computer's rows in
+    /// them, in the person's order (D211).
+    fn sections(&self, focused: bool, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
+        let sessions = shell.sessions();
+        let pinned = shell.pinned_count();
         let mut rows = vec![self.section_head(true, pinned, pinned, cx)];
         if pinned == 0 {
-            rows.push(self.pinned_placeholder(HERE, cx));
+            rows.push(self.pinned_placeholder(cx));
         }
-        for (i, info) in sessions.iter().enumerate() {
+        for (i, (key, info)) in sessions.iter().enumerate() {
             if i == pinned {
                 rows.push(self.section_head(false, sessions.len() - pinned, pinned, cx));
             }
             let section_end = if info.pinned { pinned } else { sessions.len() };
             // Shown here, in another window, or nowhere: the layout's
             // knowledge; everything else is the daemon's.
-            let place = shell.model().whereabouts(key(HERE, info.id), self.window);
-            rows.push(self.row(HERE, i, section_end, info, place, focused, shell, cx));
+            let place = shell.model().whereabouts(*key, self.window);
+            rows.push(self.row(*key, i, section_end, info, place, focused, shell, cx));
         }
         if sessions.len() == pinned {
             rows.push(self.section_head(false, 0, pinned, cx));
@@ -408,161 +401,112 @@ impl SessionList {
         rows
     }
 
-    /// One computer of several: its head, and unless folded its rows — the
-    /// pinned first, a thin line, the others. No pinned rows, no line; while
-    /// a row of this computer is dragged, a dashed place to pin it (D158).
-    fn computer_section(
-        &self,
-        computer: Computer,
-        focused: bool,
-        shell: &Shell,
-        cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut rows = vec![self.computer_head(computer, shell, cx)];
-        if shell.folded(computer) {
-            return rows;
+    /// The foot of the list: a line per computer that cannot be served as
+    /// it is (D211) — a word, and on a click what it is and what to do.
+    /// A computer that is merely away with its rows in the list has none:
+    /// its rows say "offline".
+    fn foot(&self, shell: &Shell, cx: &Context<Self>) -> Option<AnyElement> {
+        let lines: Vec<AnyElement> = shell
+            .computers()
+            .into_iter()
+            .filter_map(|computer| {
+                let trouble = Trouble::of(shell, computer)?;
+                Some(self.foot_line(computer, trouble, shell, cx))
+            })
+            .collect();
+        if lines.is_empty() {
+            return None;
         }
-        if let LinkState::Refused(refusal) = shell.link_state_of(computer) {
-            rows.push(self.refusal(computer, refusal, shell, cx));
-        }
-        let sessions = shell.sessions_of(computer);
-        let pinned = shell.pinned_count(computer);
-        let dragging_here = matches!(shell.drag(), Some(Dragged::Session(s)) if s.computer == computer);
-        if pinned == 0 && dragging_here {
-            rows.push(self.pinned_placeholder(computer, cx));
-        }
-        for (i, info) in sessions.iter().enumerate() {
-            if i == pinned && pinned > 0 {
-                rows.push(self.pinned_line(cx));
-            }
-            let section_end = if info.pinned { pinned } else { sessions.len() };
-            let place = shell.model().whereabouts(key(computer, info.id), self.window);
-            rows.push(self.row(computer, i, section_end, info, place, focused, shell, cx));
-        }
-        rows
-    }
-
-    /// The thin line between a computer's pinned rows and the others.
-    fn pinned_line(&self, cx: &Context<Self>) -> AnyElement {
         let theme: &Theme = cx.theme();
-        div().mx_2().my_1().h(px(1.)).bg(theme.border).into_any_element()
+        Some(
+            v_flex()
+                .debug_selector(|| "list-foot".into())
+                .flex_none()
+                .p_1()
+                .gap(rems_from_px(2.))
+                .border_t_1()
+                .border_color(theme.border)
+                .children(lines)
+                .into_any_element(),
+        )
     }
 
-    /// A computer's head: its name and how its line stands, in words; a
-    /// click folds it. Another computer's has a menu on hover — taking it
-    /// out of the window is rare and kept behind ⋮ (plan/remote.md). A row
-    /// dropped on the head joins the end of its pinned rows, as on the
-    /// Pinned head of a single list.
-    fn computer_head(&self, computer: Computer, shell: &Shell, cx: &Context<Self>) -> AnyElement {
+    fn foot_line(&self, computer: Computer, trouble: Trouble, shell: &Shell, cx: &Context<Self>) -> AnyElement {
         let theme: &Theme = cx.theme();
         let name = shell.computer_name(computer);
-        let state = state_words(shell.link_state_of(computer));
-        let away = state.is_some();
-        let folded = shell.folded(computer);
-        let target = Slot { computer, index: shell.pinned_count(computer), pinned: true };
-        let dragging_other = matches!(shell.drag(), Some(Dragged::Session(s)) if s.computer != computer);
-        let selector = format!("computer-{computer}");
-        let menu = (computer != HERE).then(|| {
-            Button::new(SharedString::from(format!("computer-menu-{computer}")))
-                .icon(IconName::EllipsisVertical)
-                .ghost()
-                .xsmall()
-                .accessibility_label(t!("computer-menu"))
-                .invisible()
-                .group_hover("computer-head", |s| s.visible())
-                .dropdown_menu(move |menu, _, _| {
-                    menu.item(PopupMenuItem::new(t!("computer-remove")).on_click(move |_, _, cx| {
-                        shell::later(cx, move |shell, cx| shell.remove_computer(computer, cx))
-                    }))
-                })
-        });
-        div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .group("computer-head")
-            .flex()
-            .items_center()
-            .gap_2()
-            .h(rems_from_px(28.))
-            .px_2()
-            .mt_1()
-            .rounded(theme.radius)
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .when(away, |s| s.opacity(0.6))
-            .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
-            .when(dragging_other, |s| s.cursor(gpui_kit::CursorStyle::OperationNotAllowed))
+        let word: SharedString = trouble.word().into();
+        let warn = matches!(trouble, Trouble::OtherBuild | Trouble::NeedsServer { .. } | Trouble::SignIn { .. });
+        let selector = format!("computer-line-{computer}");
+        let spoken = t!("computer-line", host = name.as_str(), state = word.as_ref());
+        let line = Button::new(SharedString::from(selector.clone()))
+            .accessibility_label(spoken)
+            .debug_selector({
+                let selector = selector.clone();
+                move || selector.clone()
+            })
+            .ghost()
+            .w_full()
+            .h(rems_from_px(30.))
             .child(
-                gpui_kit::component::Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown })
-                    .xsmall(),
-            )
-            .child(
-                div()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .child(SharedString::from(name)),
-            )
-            .children(state.map(|state| div().flex_1().overflow_hidden().text_ellipsis().child(state)))
-            .when(!away, |s| s.child(div().flex_1()))
-            // The menu's own click is not the head's: it opens the menu and
-            // folds nothing.
-            .children(menu.map(|menu| {
-                div().id(("computer-menu-slot", computer as u64)).on_click(|_, _, cx| cx.stop_propagation()).child(menu)
-            }))
-            .on_click(move |_, _, cx| shell::later(cx, move |shell, cx| shell.toggle_folded(computer, cx)))
-            .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
-            )
-            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, target, cx)))
-            .into_any_element()
-    }
-
-    /// What is needed before another computer can be served (D202, D204).
-    fn refusal(&self, computer: Computer, refusal: &Refusal, shell: &Shell, cx: &Context<Self>) -> AnyElement {
-        let theme: &Theme = cx.theme();
-        let name = shell.computer_name(computer);
-        let (text, action): (String, Button) = match refusal {
-            Refusal::ServerMissing { build, platform, path } => (
-                t!(
-                    "computer-server-missing",
-                    host = name.as_str(),
-                    build = build.as_str(),
-                    platform = platform.as_str(),
-                    path = path.as_str()
-                ),
-                Button::new(SharedString::from(format!("computer-retry-{computer}")))
-                    .label(t!("computer-retry"))
-                    .xsmall()
-                    .on_click(move |_, _, cx| shell::later(cx, move |shell, _| shell.retry_computer(computer, false))),
-            ),
-            Refusal::OtherBuild { daemon, this } => (
-                t!("remote-build-mismatch", host = name.as_str(), daemon = daemon.as_str(), this = this.as_str()),
-                Button::new(SharedString::from(format!("computer-replace-{computer}")))
-                    .label(t!("computer-restart-daemon"))
-                    .danger()
-                    .xsmall()
-                    .on_click(move |_, _, cx| shell::later(cx, move |shell, _| shell.retry_computer(computer, true))),
-            ),
-        };
-        v_flex()
-            .mx_1()
-            .p_2()
-            .gap_2()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border)
-            .text_xs()
-            .child(div().text_color(theme.foreground).child(SharedString::from(text)))
-            .child(div().flex().child(action))
-            .into_any_element()
+                gpui_kit::component::h_flex()
+                    .w_full()
+                    .gap_2()
+                    .text_sm()
+                    .child(
+                        gpui_kit::component::Icon::new(IconName::HardDrive).xsmall().text_color(theme.muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_left()
+                            .child(SharedString::from(name)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(if warn { theme.warning } else { theme.muted_foreground })
+                            .child(word),
+                    ),
+            );
+        // The copy's progress, a thin bar under the line.
+        let bar =
+            match trouble {
+                Trouble::Installing { done, .. } => Some(div().mx_2().h(px(2.)).rounded_full().bg(theme.border).child(
+                    div().h_full().rounded_full().bg(theme.primary).w(gpui_kit::relative(f32::from(done) / 100.)),
+                )),
+                _ => None,
+            };
+        let open = self.open_line == Some(computer);
+        let list = cx.entity().downgrade();
+        let details = trouble.clone();
+        let popover = gpui_kit::component::popover::Popover::new(SharedString::from(format!("{selector}-popover")))
+            .anchor(gpui_kit::Anchor::BottomLeft)
+            .trigger(line)
+            .trigger_style(gpui_kit::StyleRefinement::default().w_full())
+            .open(open)
+            .on_open_change({
+                let list = list.clone();
+                move |open, _, cx| {
+                    let open = *open;
+                    let _ = list.update(cx, |this, cx| {
+                        this.open_line = open.then_some(computer);
+                        cx.notify();
+                    });
+                }
+            })
+            .content(move |_, _, cx| trouble_details(computer, &details, list.clone(), cx));
+        v_flex().child(popover).children(bar).into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
     fn row(
         &self,
-        computer: Computer,
+        id: Key,
         index: usize,
         section_end: usize,
         info: &SessionInfo,
@@ -572,7 +516,7 @@ impl SessionList {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme: &Theme = cx.theme();
-        let id = key(computer, info.id);
+        let computer = id.computer;
         // A selector a test can name: this machine's sessions by their id as
         // ever, another computer's with its number before it.
         let tag = if computer == HERE { format!("{}", id.id) } else { format!("{computer}-{}", id.id) };
@@ -586,6 +530,9 @@ impl SessionList {
         let at_cursor = focused && self.cursor == Some(id);
         let label: SharedString = info.name.clone().into();
         let cwd = info.cwd.display_from(shell.home_of(computer));
+        // Away: the rows stay where they were, faded, and say so; the
+        // terminal says it once more with what to do (D211).
+        let away = !shell.connected_to(computer);
         // The folder is on the row itself; the tooltip adds the terminal's
         // title, and only when it says something else — a shell's title is
         // often its folder again.
@@ -604,15 +551,21 @@ impl SessionList {
             Some(editing) => Input::new(&editing.input).xsmall().appearance(false).into_any_element(),
             None => div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.clone()).into_any_element(),
         };
-        // Two lines: the name, and under it the folder (S1).
+        // Two lines: the name, and under it the folder (S1) — after the
+        // computer's name, when it is another one (D211).
+        let host = (computer != HERE).then(|| shell.computer_name(computer));
+        let under: SharedString = if away { t!("session-offline").into() } else { cwd.clone().into() };
         let text = v_flex().flex_1().min_w_0().gap(px(1.)).child(name).child(
-            div()
+            gpui_kit::component::h_flex()
+                .gap_2()
                 .text_xs()
                 .text_color(theme.muted_foreground)
                 .overflow_hidden()
-                .text_ellipsis()
                 .whitespace_nowrap()
-                .child(SharedString::from(cwd)),
+                .children(
+                    host.map(|host| div().flex_none().text_color(theme.foreground).child(SharedString::from(host))),
+                )
+                .child(div().min_w_0().overflow_hidden().text_ellipsis().child(under)),
         );
 
         // Where the session is when it is not here: another window, or none.
@@ -673,18 +626,18 @@ impl SessionList {
             // Open elsewhere or nowhere: dimmed, not gone (S1, W3, P15 in
             // the archive). Every window has the same list; its own
             // sessions stand out in it.
-            .when(foreign, |s| s.opacity(0.6))
+            .when(foreign && !away, |s| s.opacity(0.6))
+            .when(away, |s| s.opacity(0.45))
             // The keyboard's row, the way the library's lists mark it.
             .when(at_cursor && !active, |s| s.bg(theme.list_active))
             .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
             // Where a dragged row would land; after the last row of a section
             // the line is under it, since the next row is in the other one.
-            .when(self.drop_index == Some(Slot { computer, index, pinned: info.pinned }), |s| {
+            .when(self.drop_index == Some(Slot { index, pinned: info.pinned }), |s| {
                 s.border_t_2().border_color(theme.drop_target)
             })
             .when(
-                index + 1 == section_end
-                    && self.drop_index == Some(Slot { computer, index: section_end, pinned: info.pinned }),
+                index + 1 == section_end && self.drop_index == Some(Slot { index: section_end, pinned: info.pinned }),
                 |s| s.border_b_2().border_color(theme.drop_target),
             )
             .when_some(tooltip, |row, tooltip| {
@@ -728,14 +681,12 @@ impl SessionList {
                 cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
                     let (b, p) = (event.bounds, event.event.position);
                     let at = if p.y < b.center().y { index } else { index + 1 };
-                    this.track_drop(event, Slot { computer, index: at, pinned }, cx);
+                    this.track_drop(event, Slot { index: at, pinned }, cx);
                 })
             })
             .on_drop({
                 let pinned = info.pinned;
-                cx.listener(move |this, drag: &Dragged, _, cx| {
-                    this.drop_row(drag, Slot { computer, index, pinned }, cx)
-                })
+                cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, Slot { index, pinned }, cx))
             })
             .context_menu({
                 let pin_label = if info.pinned { t!("session-unpin") } else { t!("session-pin") };
@@ -802,15 +753,10 @@ impl Focusable for SessionList {
 impl Render for SessionList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.contains_focused(window, cx);
-        let rows: Vec<AnyElement> = {
+        let (rows, foot) = {
             let shell = shell::shell(cx);
             let shell = shell.read(cx);
-            let computers = shell.computers();
-            if computers.len() == 1 {
-                self.one_computer(focused, shell, cx)
-            } else {
-                computers.into_iter().flat_map(|computer| self.computer_section(computer, focused, shell, cx)).collect()
-            }
+            (self.sections(focused, shell, cx), self.foot(shell, cx))
         };
         // While a name is being typed the list's keys are not the list's:
         // Enter commits the name and must not also show the session, Delete
@@ -859,6 +805,7 @@ impl Render for SessionList {
                 this.keyboard_to_terminal(cx);
             }))
             .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().p_1().gap(rems_from_px(2.)).children(rows))
+            .children(foot)
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {
                 if !event.bounds.contains(&event.event.position) && this.drop_index.take().is_some() {
                     cx.notify();
@@ -889,19 +836,232 @@ impl Render for SessionList {
     }
 }
 
-/// How a computer's line stands, in words for its head; nothing when it is
-/// simply there.
-fn state_words(state: &LinkState) -> Option<SharedString> {
-    let words = match state {
-        LinkState::Connected => return None,
-        LinkState::Connecting => t!("computer-connecting"),
-        LinkState::Reconnecting => t!("computer-unreachable"),
-        LinkState::Failed(_) => t!("computer-failed"),
-        LinkState::SeatTaken => t!("computer-seat-taken"),
-        LinkState::NoSessionList(_) => t!("computer-no-list"),
-        LinkState::Stopped => t!("computer-stopped"),
-        LinkState::Refused(Refusal::ServerMissing { .. }) => t!("computer-server-missing-short"),
-        LinkState::Refused(Refusal::OtherBuild { .. }) => t!("computer-other-build"),
+/// What keeps a computer from being served, as its foot line says it
+/// (D211). This machine's own connecting and failing are the window's
+/// status bar's to say: the window has nothing else to show then.
+#[derive(Clone, Debug)]
+enum Trouble {
+    Connecting,
+    Offline,
+    Stopped,
+    /// No `molf-server` of this build there (D202); what `uname -sm` says.
+    NeedsServer {
+        platform: String,
+        path: String,
+    },
+    OtherBuild,
+    /// `ssh` was not let in (D213); what it said.
+    SignIn {
+        failure: Failure,
+    },
+    /// This build's server on its way over (D212), percent.
+    Installing {
+        done: u8,
+        path: String,
+    },
+}
+
+impl Trouble {
+    fn of(shell: &Shell, computer: Computer) -> Option<Self> {
+        let far = computer != HERE;
+        let rows = shell.sessions().iter().any(|(k, _)| k.computer == computer);
+        Some(match shell.link_state_of(computer) {
+            LinkState::Connecting if far && !rows => Trouble::Connecting,
+            LinkState::Reconnecting if far && !rows => Trouble::Offline,
+            LinkState::Stopped => Trouble::Stopped,
+            LinkState::Refused(Refusal::ServerMissing { platform, path, .. }) => {
+                Trouble::NeedsServer { platform: platform.clone(), path: path.clone() }
+            }
+            LinkState::Refused(Refusal::OtherBuild { .. }) => Trouble::OtherBuild,
+            LinkState::SignInFailed(failure) => Trouble::SignIn { failure: failure.clone() },
+            LinkState::Installing { done, missing: Refusal::ServerMissing { path, .. } } => {
+                Trouble::Installing { done: *done, path: path.clone() }
+            }
+            _ => return None,
+        })
+    }
+
+    fn word(&self) -> String {
+        match self {
+            Trouble::Connecting => t!("computer-connecting"),
+            Trouble::Offline => t!("computer-cant-reach"),
+            Trouble::Stopped => t!("computer-stopped"),
+            Trouble::NeedsServer { platform, .. } => t!("computer-needs-molf", os = os_of(platform)),
+            Trouble::OtherBuild => t!("computer-version-mismatch"),
+            Trouble::SignIn { .. } => t!("computer-sign-in-failed"),
+            Trouble::Installing { .. } => t!("computer-installing"),
+        }
+    }
+}
+
+/// The system in what `uname -sm` says, as people call it.
+fn os_of(platform: &str) -> String {
+    match platform.split_whitespace().next().unwrap_or_default() {
+        "Darwin" => "macOS".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// What a foot line's popover says and offers.
+fn trouble_details(
+    computer: Computer,
+    trouble: &Trouble,
+    list: gpui_kit::WeakEntity<SessionList>,
+    cx: &mut Context<gpui_kit::component::popover::PopoverState>,
+) -> AnyElement {
+    let theme: &Theme = cx.theme();
+    let host = shell::shell(cx).read(cx).computer_name(computer);
+    let close = {
+        let list = list.clone();
+        move |cx: &mut App| {
+            let _ = list.update(cx, |this, cx| {
+                this.open_line = None;
+                cx.notify();
+            });
+        }
     };
-    Some(words.into())
+    let retry = |id: &str, label: String, replace: bool| {
+        let close = close.clone();
+        let id = format!("{id}-{computer}");
+        Button::new(SharedString::from(id.clone()))
+            .debug_selector(move || id.clone())
+            .label(label)
+            .small()
+            .primary()
+            .on_click(move |_, _, cx| {
+                close(cx);
+                shell::later(cx, move |shell, cx| shell.retry_computer(computer, replace, cx));
+            })
+    };
+    let (title, body, command, actions): (String, Vec<String>, Option<String>, Vec<Button>) = match trouble {
+        Trouble::Connecting => (t!("computer-connecting-to", host = host.as_str()), Vec::new(), None, Vec::new()),
+        // What ssh said, as it said it, and how hard molf is trying (D222).
+        Trouble::Offline => {
+            let (failure, tries) = {
+                let shell = shell::shell(cx).read(cx);
+                let (failure, tries) = shell.unreachable(computer);
+                (failure.cloned(), tries)
+            };
+            let tried = if tries >= shell::QUICK_TRIES {
+                t!("computer-tried", count = tries)
+            } else {
+                t!("computer-offline-body")
+            };
+            // `ssh`'s words go in the block below; molf's own reason is a
+            // sentence of the body, before how hard it is trying.
+            let said = failure.as_ref().and_then(|f| f.said()).map(str::to_string);
+            let body = match failure.filter(|f| f.said().is_none()) {
+                Some(ours) => vec![ours.describe(), tried],
+                None => vec![tried],
+            };
+            let settings = Button::new(SharedString::from(format!("computer-settings-{computer}")))
+                .debug_selector(move || format!("computer-settings-{computer}"))
+                .label(t!("computer-settings"))
+                .small()
+                .ghost()
+                .on_click({
+                    let close = close.clone();
+                    move |_, _, cx| {
+                        close(cx);
+                        crate::gui::settings::open_on(
+                            Some(crate::gui::settings::Section::Computer),
+                            Some(computer),
+                            cx,
+                        );
+                    }
+                });
+            (
+                t!("computer-cant-reach-title", host = host.as_str()),
+                body,
+                said,
+                vec![settings, retry("computer-reconnect", t!("computer-retry"), false)],
+            )
+        }
+        Trouble::Stopped => (
+            t!("computer-stopped-title", host = host.as_str()),
+            Vec::new(),
+            None,
+            vec![retry("computer-start", t!("computer-start"), false)],
+        ),
+        // Only where it goes, not a command: what this machine has does not
+        // run there (one that would was put there already, D212), and the
+        // server for that system comes from wherever the person gets molf.
+        Trouble::NeedsServer { platform, path } => (
+            t!("computer-needs-molf-title", host = host.as_str(), os = os_of(platform)),
+            vec![t!("computer-needs-molf-body", os = os_of(platform))],
+            Some(path.clone()),
+            vec![retry("computer-retry", t!("computer-retry"), false)],
+        ),
+        Trouble::Installing { path, .. } => {
+            (t!("computer-installing-title", host = host.as_str()), vec![path.clone()], None, Vec::new())
+        }
+        // What ssh said is data, not a sentence of ours: shown as it is,
+        // the way a terminal would have shown it.
+        Trouble::SignIn { failure } => (
+            t!("computer-sign-in-title", host = host.as_str()),
+            failure.said().is_none().then(|| failure.describe()).into_iter().collect(),
+            failure.said().map(str::to_string),
+            vec![retry("computer-retry", t!("computer-retry"), false)],
+        ),
+        Trouble::OtherBuild => (
+            t!("computer-restart-title", host = host.as_str()),
+            vec![t!("computer-restart-body")],
+            None,
+            vec![
+                Button::new(SharedString::from(format!("computer-not-now-{computer}")))
+                    .debug_selector(move || format!("computer-not-now-{computer}"))
+                    .label(t!("computer-not-now"))
+                    .small()
+                    .ghost()
+                    .on_click({
+                        let close = close.clone();
+                        move |_, _, cx| close(cx)
+                    }),
+                {
+                    let close = close.clone();
+                    Button::new(SharedString::from(format!("computer-restart-{computer}")))
+                        .debug_selector(move || format!("computer-restart-{computer}"))
+                        .label(t!("computer-restart"))
+                        .small()
+                        .danger()
+                        .on_click(move |_, _, cx| {
+                            close(cx);
+                            shell::later(cx, move |shell, cx| shell.retry_computer(computer, true, cx));
+                        })
+                },
+            ],
+        ),
+    };
+    let copy = command.clone().filter(|_| matches!(trouble, Trouble::NeedsServer { .. })).map(|command| {
+        Button::new(SharedString::from(format!("computer-copy-{computer}")))
+            .label(t!("computer-copy"))
+            .small()
+            .ghost()
+            .on_click(move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(command.clone())))
+    });
+    v_flex()
+        .w(rems_from_px(280.))
+        .gap_3()
+        .child(
+            v_flex()
+                .gap_1()
+                .child(div().text_sm().text_color(theme.foreground).child(SharedString::from(title)))
+                .children(
+                    body.into_iter()
+                        .map(|body| div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(body))),
+                ),
+        )
+        .children(command.map(|command| {
+            div()
+                .p_2()
+                .rounded(theme.radius)
+                .bg(theme.secondary)
+                .font_family(theme.mono_font_family.clone())
+                .text_xs()
+                .child(SharedString::from(command))
+        }))
+        .when(!actions.is_empty() || copy.is_some(), |d| {
+            d.child(gpui_kit::component::h_flex().gap_2().justify_end().children(copy).children(actions))
+        })
+        .into_any_element()
 }

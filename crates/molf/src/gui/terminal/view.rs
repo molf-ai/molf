@@ -86,10 +86,8 @@ struct Matches {
 pub enum TerminalEvent {
     /// The person typed into this terminal, which is looking at it (S10).
     Typed,
-    /// Start the shell again in the folder that was missing (DM13).
-    Retry,
-    /// Start the shell in another folder (DM13).
-    ChooseFolder,
+    /// Try the session's computer again now, not at the next retry (D211).
+    Reconnect,
     /// Something the daemon refused, as words for the status bar.
     Problem(String),
 }
@@ -659,15 +657,18 @@ impl TerminalView {
         let at = self.position(position);
         let here = molf_platform::host::name();
         let link = links::link_at(self.row_at(at)?, at.col, here)?;
-        // A `file://` address is a file of the session's machine. Opened
-        // here only when that machine is this one: a daemon elsewhere
-        // writes paths of its own disk, and whatever lies at the same path
-        // here is something else (T8, plan/remote.md step 4).
-        let elsewhere = crate::gui::shell::shell(cx).read(cx).machine().host != here;
-        if elsewhere && link.url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://")) {
-            return None;
-        }
-        Some((at.row, link))
+        self.opens_here(&link.url, cx).then_some((at.row, link))
+    }
+
+    /// Whether a link of this session opens on this machine. A `file://`
+    /// address is a file of the session's machine: opened here only when
+    /// that machine is this one, since a daemon elsewhere writes paths of
+    /// its own disk, and whatever lies at the same path here is something
+    /// else (T8, plan/remote.md step 4). The session's own computer, never
+    /// the one the settings window happens to be about.
+    pub fn opens_here(&self, url: &str, cx: &App) -> bool {
+        let file = url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"));
+        !file || crate::gui::shell::shell(cx).read(cx).machine_of(self.computer).host == molf_platform::host::name()
     }
 
     /// Whether this click belongs to the program: it asked for the mouse, and
@@ -1021,12 +1022,21 @@ impl TerminalView {
         let rows = (0..=screen.rows.len() as u64)
             .map(|i| self.replica.line_at(at.top + i).cloned().unwrap_or_else(|| empty.clone()))
             .collect();
+        // Until the first screen lands the copy is empty and its colours are
+        // zeros: a new tab flashed black for the length of a round trip. The
+        // look's colours are the ones `attach` sends ahead of the screen, so
+        // the first screen arrives painted in exactly them.
+        let (fg, bg) = if screen.rows.is_empty() {
+            (self.look.colors.foreground, self.look.colors.background)
+        } else {
+            (screen.fg, screen.bg)
+        };
         Snapshot {
             rows,
             shift: at.fraction,
             cursor,
-            fg: screen.fg,
-            bg: screen.bg,
+            fg,
+            bg,
             offset: at.top,
             cols: screen.cols,
             grid: self.grid,
@@ -1195,15 +1205,25 @@ impl Render for TerminalView {
 
         // Codes to sentences here, where the words are chosen (L5 in the
         // archive); the daemon sends states, not text.
+        // Another computer away: the session is not gone, it runs there,
+        // and the person may not want to wait for the next try (D211).
+        // Stopped there on purpose, its sessions went with it: Start, not
+        // "still running".
+        let (far, stopped) = {
+            let shell = super::super::shell::shell(cx);
+            let shell = shell.read(cx);
+            let far = (self.computer != super::super::table::HERE).then(|| shell.computer_name(self.computer));
+            (far, shell.link_state_of(self.computer) == &super::super::shell::LinkState::Stopped)
+        };
         let overlay = match (&self.info.lifecycle, self.connected) {
-            (_, false) => Some((t!("session-not-connected"), false)),
-            (Lifecycle::MissingCwd, _) => {
-                Some((t!("session-folder-unavailable", path = self.info.cwd.display()), true))
-            }
-            (Lifecycle::Failed { .. }, _) => Some((t!("session-failed"), false)),
+            (_, false) => Some(match &far {
+                Some(host) if stopped => t!("computer-stopped-title", host = host.as_str()),
+                Some(host) => t!("session-offline-there", host = host.as_str()),
+                None => t!("session-not-connected"),
+            }),
+            (Lifecycle::Failed { .. }, _) => Some(t!("session-failed")),
             _ => None,
         };
-        let history_lost = self.info.history_lost && self.info.lifecycle.is_running();
 
         div()
             .size_full()
@@ -1212,25 +1232,6 @@ impl Render for TerminalView {
             .border_1()
             .border_color(if self.flash { warning } else { gpui_kit::transparent_black() })
             .children(search_bar)
-            .when(history_lost, |el| {
-                // Said, not hidden: what was on this screen went with the
-                // daemon that held it (DM13).
-                // A label of its own: plain text is not in the
-                // accessibility tree, and this is news a person must hear.
-                // A label's accessible name is its value, not its label.
-                let said = SharedString::from(t!("session-history-lost"));
-                el.child(
-                    div()
-                        .id("history-lost")
-                        .role(gpui_kit::Role::Label)
-                        .aria_value(said.clone())
-                        .px(rems_from_px(8.))
-                        .py(rems_from_px(2.))
-                        .text_xs()
-                        .text_color(muted)
-                        .child(said),
-                )
-            })
             .child(
                 control(gpui_kit::Role::Terminal, t!("terminal-screen"))
                     // `dictating` while the microphone is open, in every
@@ -1345,7 +1346,7 @@ impl Render for TerminalView {
                         )
                     }),
             )
-            .when_some(overlay, |el, (text, missing)| {
+            .when_some(overlay, |el, text| {
                 let connected = self.connected;
                 el.child(
                     h_flex()
@@ -1359,20 +1360,12 @@ impl Render for TerminalView {
                         .text_sm()
                         .text_color(muted)
                         .child(SharedString::from(text))
-                        .when(connected && !self.info.lifecycle.is_running(), |el| {
-                            el.child(
-                                Button::new("retry")
-                                    .label(t!("session-retry"))
+                        .when(!connected && far.is_some(), |el| {
+                            el.child(div().flex_1()).child(
+                                Button::new("reconnect")
+                                    .label(if stopped { t!("computer-start") } else { t!("computer-reconnect") })
                                     .small()
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Retry))),
-                            )
-                        })
-                        .when(connected && missing, |el| {
-                            el.child(
-                                Button::new("choose-folder")
-                                    .label(t!("session-choose-folder"))
-                                    .small()
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::ChooseFolder))),
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Reconnect))),
                             )
                         }),
                 )

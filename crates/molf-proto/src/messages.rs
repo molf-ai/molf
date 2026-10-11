@@ -70,14 +70,12 @@ pub struct ClientHello {
     /// (A4 is about the windows of this machine), and it is not an observer
     /// for want of it: it types and sizes like a phone (MB3). A role, not a
     /// trust boundary — every client of the unix socket is trusted alike.
-    #[serde(default)]
     pub remote: bool,
     /// This machine's window says where its desktop is (D208): the values
     /// of [`DESKTOP_VARS`] it has, the ones it lacks left out. The daemon
     /// keeps the last a window of this machine sent and starts new sessions
     /// with them, as tmux's `update-environment` does. `None` from every
     /// other client: the tray, the command line, a window from afar.
-    #[serde(default)]
     pub desktop: Option<Vec<(String, String)>>,
 }
 
@@ -90,15 +88,27 @@ impl ClientHello {
 
 /// Where a window's desktop is (D208): what only the window knows for sure
 /// — it draws on that display — and neither the login shell nor a terminal
-/// the daemon was started from does.
+/// the daemon was started from does. The sockets of the graphical login
+/// (D215): `WAYLAND_DISPLAY` is a name inside `XDG_RUNTIME_DIR`, so one
+/// without the other leaves Electron unable to start; the agent the desk
+/// unlocked; the cursor the compositor hands its own children; and the
+/// control socket of whichever compositor it is. No X11-only names
+/// (`WINDOWID`, `I3SOCK`): the window draws on Wayland only.
 pub const DESKTOP_VARS: &[&str] = &[
     "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
     "DISPLAY",
     "XAUTHORITY",
     "DBUS_SESSION_BUS_ADDRESS",
     "XDG_CURRENT_DESKTOP",
     "XDG_SESSION_TYPE",
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
+    "XCURSOR_THEME",
+    "XCURSOR_SIZE",
     "NIRI_SOCKET",
+    "SWAYSOCK",
+    "HYPRLAND_INSTANCE_SIGNATURE",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,17 +131,6 @@ pub enum Call {
     /// a connection that never subscribed.
     SubscribeSessions,
     Spawn(Spawn),
-    /// A clean pty and a clean engine in the same session, for one that has
-    /// none: its folder was gone when the daemon brought it back (DM13 —
-    /// Retry and Choose folder). Not a rerun of whatever agent was there.
-    RestartSession {
-        session: SessionId,
-        /// The process the caller saw there, as in every call that names one.
-        incarnation: u32,
-        /// A new working directory, for a session whose folder is gone (ST10).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cwd: Option<WirePath>,
-    },
     /// Subscribe to a session's screen. The reply is the full screen; deltas
     /// follow until `Detach`.
     Attach {
@@ -170,13 +169,11 @@ pub enum Call {
         #[serde(default)]
         name: Option<String>,
     },
-    /// The person moved the row: the list order is theirs, not activity's
-    /// (S3). `index` is the position in the list after the move; `pinned`
-    /// is the section the row lands in (D115). Pinned sessions always come
-    /// first, so an index on the wrong side of the boundary lands on it.
-    ReorderSession {
+    /// Into the pinned section or out of it (D115). Where the row stands in
+    /// a list is its client's (D210); pinning is the session's own — it
+    /// decides what closing its tab does (S3a).
+    SetPinned {
         session: SessionId,
-        index: u32,
         pinned: bool,
     },
     /// Ends the process and removes the session from the map.
@@ -387,6 +384,9 @@ pub struct Machine {
     /// `gethostname(2)`: a `file://` link names this host when it is a file
     /// of that machine (T8).
     pub host: String,
+    /// What the computer is called (D218): `name` in its daemon.json, else
+    /// `host`. `Update::Named` when it changes.
+    pub name: String,
     pub os: Os,
     /// Where its `daemon.json` lies, as a path on that machine.
     pub daemon_file: WirePath,
@@ -496,10 +496,6 @@ pub enum Update {
     SessionRemoved {
         session: SessionId,
     },
-    /// The list's order, whole, after a person moved a row (S3).
-    SessionsReordered {
-        order: Vec<SessionId>,
-    },
     /// Only to the sender (PR12). The event was not queued for the pty at all.
     InputRejected {
         input_id: u64,
@@ -560,6 +556,11 @@ pub enum Update {
     Voice {
         enabled: bool,
     },
+    /// To everyone, whenever `name` in daemon.json changes (D218): what this
+    /// computer is called now.
+    Named {
+        name: String,
+    },
     /// To a connection that asked with `SubscribeDaemonSettings`, whenever
     /// the values of `daemon.json` change: an editor's save or an edit.
     DaemonSettings(DaemonSettingsState),
@@ -571,15 +572,6 @@ pub enum Update {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DaemonProblem {
-    /// The state file could not be read. It was moved aside to `kept_as` as
-    /// evidence, and the daemon started without the sessions it named (ST8).
-    StateSetAside { kept_as: WirePath, detail: String },
-    /// The state file could not be read and could not be moved aside. It is
-    /// left where it is, and nothing is saved in this run of the daemon.
-    StateUnreadable { path: WirePath, detail: String },
-    /// The last write of the state file failed; the file still holds what
-    /// was written before it. Gone once a later write succeeds.
-    StateNotWritten { path: WirePath, detail: String },
     /// An entry of `remote.listen` in daemon.json is not listened on: a
     /// wildcard, a spelling that is neither `<interface>:<port>` nor
     /// `<ip>:<port>`, or a port that is taken (MB5). The other entries

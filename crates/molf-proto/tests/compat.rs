@@ -15,14 +15,13 @@ fn session() -> SessionInfo {
         title: "zsh".into(),
         cols: 120,
         rows: 40,
-        lifecycle: Lifecycle::MissingCwd,
+        lifecycle: Lifecycle::Failed { reason: "no such file".into() },
         agent: Some(AgentInfo {
             name: "claude".into(),
             state: AgentState::Waiting,
             what: Some("permission".into()),
             seen: false,
         }),
-        history_lost: false,
         pinned: false,
     }
 }
@@ -98,7 +97,7 @@ fn a_known_call_with_a_malformed_body_is_an_error() {
 fn an_unknown_field_is_ignored_and_a_missing_one_is_an_error() {
     let hello = json!({"t": "hello", "body": {
         "daemon_version": "0.1.0", "run": "r1", "uptime_secs": 3, "home": null,
-        "machine": {"host": "h", "os": "linux", "daemon_file": "/d", "shells": [], "login_shell": "/bin/sh"},
+        "machine": {"host": "h", "name": "h", "os": "linux", "daemon_file": "/d", "shells": [], "login_shell": "/bin/sh"},
         "from_the_future": {"x": 1}
     }});
     for encoding in BOTH {
@@ -151,8 +150,8 @@ fn every_error_code_round_trips_and_a_code_nobody_knows_is_an_error() {
 fn daemon_problems_round_trip_and_a_kind_nobody_knows_is_an_error() {
     let update = ServerMessage::Update(Update::Problems {
         problems: vec![
-            DaemonProblem::StateSetAside { kept_as: WirePath::from("/s/state.json.unusable-1"), detail: "EOF".into() },
-            DaemonProblem::StateNotWritten { path: WirePath::from("/s/state.json"), detail: "disk full".into() },
+            DaemonProblem::RemoteListen { listen: "*:7600".into(), detail: "a wildcard".into() },
+            DaemonProblem::RemoteListen { listen: "wlan0:7600".into(), detail: "port taken".into() },
         ],
     });
     for back in round_trip(&update) {
@@ -299,21 +298,10 @@ fn links_travel_in_the_delta() {
 }
 
 #[test]
-fn a_reorder_names_the_whole_order() {
-    let update =
-        ServerMessage::Update(Update::SessionsReordered { order: vec![SessionId(3), SessionId(1), SessionId(2)] });
-    for back in round_trip(&update) {
-        let ServerMessage::Update(Update::SessionsReordered { order }) = back else { panic!() };
-        assert_eq!(order, vec![SessionId(3), SessionId(1), SessionId(2)]);
-    }
-    let call = ClientMessage::Request(Request {
-        id: 2,
-        call: Call::ReorderSession { session: SessionId(3), index: 0, pinned: true },
-    });
+fn a_pin_names_the_session_and_the_side() {
+    let call = ClientMessage::Request(Request { id: 2, call: Call::SetPinned { session: SessionId(3), pinned: true } });
     for back in round_trip(&call) {
-        let ClientMessage::Request(Request { call: Call::ReorderSession { session, index, pinned }, .. }) = back else {
-            panic!()
-        };
-        assert_eq!((session, index, pinned), (SessionId(3), 0, true));
+        let ClientMessage::Request(Request { call: Call::SetPinned { session, pinned }, .. }) = back else { panic!() };
+        assert_eq!((session, pinned), (SessionId(3), true));
     }
 }

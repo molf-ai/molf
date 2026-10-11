@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,8 +74,8 @@ import molf.core.SessionRow
 /// computer and, under it, one line: its link, else another computer's
 /// agent waiting, else its address. The name is always the switch: it
 /// raises the list of computers, which also holds Pair and Forget, so the
-/// bar keeps nothing but "+" (D150). With none paired, the first-launch
-/// screen.
+/// bar keeps "+" and ⋮, which leads to the phone's settings (D150, D214).
+/// With none paired, the first-launch screen.
 @Composable
 fun HomeScreen(
     hosts: List<HostInfo>,
@@ -93,7 +92,7 @@ fun HomeScreen(
     /// Every computer's sessions, a section each (plan/remote.md).
     all: Boolean = false,
     sessionsOf: (String) -> List<SessionRow> = { emptyList() },
-    onVoiceHost: (String?) -> Unit = {},
+    onSettings: () -> Unit = {},
     /// The list of computers is up from the start: for the screenshots.
     computers: Boolean = false,
 ) {
@@ -112,12 +111,13 @@ fun HomeScreen(
                 IconButton(onClick = { asking = true }, modifier = Modifier.testTag("new-session")) {
                     Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
                 }
+                Overflow(onSettings)
             }
             Spacer(Modifier.height(10.dp))
             AllSessions(hosts, sessionsOf, onOpen = onOpen, menuFor = menuFor, modifier = Modifier.weight(1f))
         }
         if (sheet) {
-            ComputersSheet(hosts, null, onPick = { sheet = false; onChoose(it) }, onPair = { sheet = false; onPair() }, onForget = {}, onVoiceHost = onVoiceHost, onDismiss = { sheet = false })
+            ComputersSheet(hosts, null, onPick = { sheet = false; onChoose(it) }, onPair = { sheet = false; onPair() }, onForget = {}, onDismiss = { sheet = false })
         }
         if (asking) {
             NewSessionOn(hosts.filter { it.state == HostState.CONNECTED }, onPick = { asking = false; onNew(it) }, onDismiss = { asking = false })
@@ -135,6 +135,7 @@ fun HomeScreen(
             IconButton(onClick = { onNew(null) }, modifier = Modifier.testTag("new-session")) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
             }
+            Overflow(onSettings)
         }
         Spacer(Modifier.height(10.dp))
         // No link: the list stays, as last seen, but dimmed. It takes the
@@ -174,7 +175,6 @@ fun HomeScreen(
                 sheet = false
                 forgetting = true
             },
-            onVoiceHost = onVoiceHost,
             onDismiss = { sheet = false },
         )
     }
@@ -236,7 +236,6 @@ private fun ComputersSheet(
     onPick: (String) -> Unit,
     onPair: () -> Unit,
     onForget: () -> Unit,
-    onVoiceHost: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -255,7 +254,7 @@ private fun ComputersSheet(
         Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 16.dp).testTag("computers")) {
             // On top while there are two to put together (plan/remote.md).
             if (hosts.size > 1) AllComputersRow(selected = current == null, onClick = { onPick(molf.app.ALL_COMPUTERS) })
-            current?.let { CurrentComputer(it, onForget, onVoiceHost) }
+            current?.let { CurrentComputer(it, onForget) }
             hosts.filter { it.id != current?.id }.forEach { host ->
                 Row(
                     Modifier
@@ -298,7 +297,7 @@ private fun ComputersSheet(
 /// The current computer, on a card of its own: which one the list below
 /// switches away from, and the only place its ⋮ lives.
 @Composable
-private fun CurrentComputer(host: HostInfo, onForget: () -> Unit, onVoiceHost: (String?) -> Unit) {
+private fun CurrentComputer(host: HostInfo, onForget: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(
         Modifier
@@ -324,23 +323,6 @@ private fun CurrentComputer(host: HostInfo, onForget: () -> Unit, onVoiceHost: (
                 border = BorderStroke(1.dp, Ayu.keyBorder),
                 modifier = Modifier.width(220.dp),
             ) {
-                // Which computer turns dictation into text (D203): this one,
-                // or — ticked already — let the phone choose again.
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .clickable {
-                            menu = false
-                            onVoiceHost(if (host.voiceHost) null else host.id)
-                        }
-                        .padding(horizontal = 16.dp)
-                        .testTag("use-for-voice"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(stringResource(R.string.use_for_voice), style = MaterialTheme.typography.bodyLarge, maxLines = 1, modifier = Modifier.weight(1f))
-                    if (host.voiceHost) Icon(Icons.Filled.Check, contentDescription = null, tint = Ayu.accent, modifier = Modifier.size(18.dp))
-                }
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -355,6 +337,40 @@ private fun CurrentComputer(host: HostInfo, onForget: () -> Unit, onVoiceHost: (
                 ) {
                     Text(stringResource(R.string.forget_on_phone), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
                 }
+            }
+        }
+    }
+}
+
+/// ⋮ in the bar: what is rare and the phone's own — its settings (D214).
+@Composable
+private fun Overflow(onSettings: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag("home-more")) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more), tint = Ayu.text)
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            shape = RoundedCornerShape(6.dp),
+            containerColor = Ayu.row,
+            border = BorderStroke(1.dp, Ayu.keyBorder),
+            modifier = Modifier.width(200.dp),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clickable {
+                        open = false
+                        onSettings()
+                    }
+                    .padding(horizontal = 16.dp)
+                    .testTag("open-settings"),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(stringResource(R.string.settings), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
             }
         }
     }

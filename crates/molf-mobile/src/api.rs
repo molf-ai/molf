@@ -105,11 +105,24 @@ impl Core {
     }
 
     pub fn hosts(&self) -> Vec<HostInfo> {
+        let links = self.inner.links.lock().unwrap();
         let (stored, voice_host) = {
-            let stored = self.inner.stored.lock().unwrap();
+            let mut stored = self.inner.stored.lock().unwrap();
+            // The name a computer gives itself replaces the one it was
+            // paired under, and is remembered for when it is away (D218).
+            let mut renamed = false;
+            for host in &mut stored.hosts {
+                let named = host.fingerprint().and_then(|fp| links.get(&fp)).and_then(HostLink::name);
+                if let Some(name) = named.filter(|name| *name != host.name) {
+                    host.name = name;
+                    renamed = true;
+                }
+            }
+            if renamed {
+                stored.save(self.inner.storage.as_ref());
+            }
             (stored.hosts.clone(), stored.voice_host.clone())
         };
-        let links = self.inner.links.lock().unwrap();
         stored
             .into_iter()
             .map(|host| {
@@ -129,9 +142,18 @@ impl Core {
             .collect()
     }
 
+    /// A host's sessions in the person's order (D210): pinned first.
     pub fn sessions(&self, host: String) -> Vec<SessionRow> {
+        let order = self.inner.stored.lock().unwrap().order.clone();
         self.with_link_value(&host, |link| {
-            link.sessions(|all, home| all.iter().map(|s| SessionRow::new(s, home)).collect())
+            link.sessions(|all, home| {
+                let arranged = order.arrange(all.iter().map(|s| ((host.clone(), s.id.0), s.pinned)));
+                arranged
+                    .iter()
+                    .filter_map(|(_, id)| all.iter().find(|s| s.id.0 == *id))
+                    .map(|s| SessionRow::new(s, home))
+                    .collect()
+            })
         })
         .unwrap_or_default()
     }
@@ -333,18 +355,38 @@ impl Core {
         self.call(&host, Call::Rename { session: SessionId(session), name });
     }
 
-    /// Into the pinned section at its top, or out of it to the end (D115).
+    /// Into the pinned section or out of it (D115); the row keeps its rank
+    /// among those it stood by.
     pub fn set_pinned(&self, host: String, session: u64, pinned: bool) {
-        let index = if pinned { 0 } else { u32::MAX };
-        self.call(&host, Call::ReorderSession { session: SessionId(session), index, pinned });
+        self.call(&host, Call::SetPinned { session: SessionId(session), pinned });
     }
 
-    /// The row dragged to `index` — its place in the whole list once it
-    /// is taken out — and into the section `pinned` names (S3, D115). The
-    /// daemon keeps pinned rows first whatever the index says, and its
-    /// `SessionsReordered` is what the list follows.
+    /// The row dragged to `index` of its host's list — counted once it is
+    /// taken out — into the section `pinned` names (S3, D115). The place is
+    /// the phone's (D210), kept with the hosts; a pin is the session's, and
+    /// its daemon is told.
     pub fn reorder(&self, host: String, session: u64, index: u32, pinned: bool) {
-        self.call(&host, Call::ReorderSession { session: SessionId(session), index, pinned });
+        let Some(rows) = self.with_link_value(&host, |link| {
+            link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>())
+        }) else {
+            return;
+        };
+        let was = rows.iter().find(|(id, _)| *id == session).map(|(_, pinned)| *pinned);
+        if was.is_none() {
+            return;
+        }
+        {
+            let mut stored = self.inner.stored.lock().unwrap();
+            // Forgotten here: what this host no longer has.
+            stored.order.retain(|(h, id)| *h != host || rows.iter().any(|(r, _)| r == id));
+            let shown = stored.order.arrange(rows.iter().map(|(id, pinned)| ((host.clone(), *id), *pinned)));
+            stored.order.place(&shown, (host.clone(), session), index as usize);
+            stored.save(self.inner.storage.as_ref());
+        }
+        if was != Some(pinned) {
+            self.set_pinned(host.clone(), session, pinned);
+        }
+        self.inner.listener.sessions_changed(host);
     }
 
     /// Ends the process and the session (DM10). The question about a

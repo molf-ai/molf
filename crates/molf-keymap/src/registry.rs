@@ -257,7 +257,10 @@ commands! {
         NewSessionOn () => "cmd-workspace-new-session-on";
         /// Another computer into the window, chosen from `~/.ssh/config` or
         /// typed: its name joins `computers` in `settings.json`.
-        AddComputer () => "cmd-workspace-add-computer";
+        ConnectComputer () => "cmd-workspace-connect-computer";
+        /// Another computer out of the window: its name leaves `computers`,
+        /// its sessions run on there (D211).
+        DisconnectComputer () => "cmd-workspace-disconnect-computer";
         /// Close the active tab: a pinned session's is hidden and lives on in
         /// the list; any other session ends, with a question when a program
         /// is running in it (D115).

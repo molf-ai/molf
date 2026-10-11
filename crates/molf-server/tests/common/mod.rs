@@ -1,0 +1,235 @@
+//! A daemon of the test's own, in this process, on its own directories:
+//! two tests adopting each other's sessions is not a test.
+
+#![allow(dead_code)]
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        mpsc::{Receiver, channel},
+    },
+    time::{Duration, Instant},
+};
+
+use molf_client::{Client, Event};
+use molf_platform::Dirs;
+use molf_proto::*;
+use molf_server::InProcess;
+
+pub const WAIT: Duration = Duration::from_secs(10);
+
+pub struct Daemon {
+    pub hub: InProcess,
+    pub dirs: Dirs,
+    pub _temp: tempfile::TempDir,
+}
+
+/// A unix socket path is capped near 108 bytes, so the runtime directory goes
+/// under `/tmp` whatever `TMPDIR` says.
+pub fn start() -> Daemon {
+    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    start_in(temp)
+}
+
+pub fn start_in(temp: tempfile::TempDir) -> Daemon {
+    let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
+    Daemon { hub, dirs, _temp: temp }
+}
+
+impl Daemon {
+    pub fn into_temp(self) -> tempfile::TempDir {
+        self._temp
+    }
+}
+
+pub struct Peer {
+    pub client: Arc<Client>,
+    pub events: Receiver<Event>,
+    /// Updates already taken off the channel while waiting for another one.
+    seen: Mutex<Vec<Update>>,
+}
+
+pub fn connect(daemon: &Daemon) -> Peer {
+    connect_as(daemon, Encoding::MessagePack)
+}
+
+pub fn connect_as(daemon: &Daemon, encoding: Encoding) -> Peer {
+    let connected = molf_client::connect(&daemon.dirs.socket(), encoding, "test").expect("connect");
+    peer(connected)
+}
+
+/// A window on another machine, as `molf-server proxy` would carry it
+/// (D206): the proxy only pipes bytes, so the unix socket itself stands in.
+pub fn connect_afar(daemon: &Daemon) -> Peer {
+    let stream = std::os::unix::net::UnixStream::connect(daemon.dirs.socket()).expect("socket");
+    peer(molf_client::connect_remote(stream, Encoding::MessagePack, "test-afar").expect("connect"))
+}
+
+/// The tray's kind of client (TR3).
+pub fn connect_watcher(daemon: &Daemon) -> Peer {
+    peer(molf_client::connect_watcher(&daemon.dirs.socket(), Encoding::MessagePack, "test-watcher").expect("connect"))
+}
+
+pub fn peer<S: Transport>((framed, hello): (Framed<S>, ServerHello)) -> Peer {
+    let (tx, rx) = channel();
+    let client = Client::start(
+        framed,
+        hello,
+        Box::new(move |event| {
+            let _ = tx.send(event);
+        }),
+    )
+    .expect("client");
+    Peer { client, events: rx, seen: Mutex::new(Vec::new()) }
+}
+
+impl Peer {
+    pub fn call(&self, call: Call) -> CallResult {
+        self.client.call_blocking(call, WAIT)
+    }
+
+    pub fn ok(&self, call: Call) {
+        match self.call(call) {
+            CallResult::Ok => {}
+            other => panic!("expected ok, got {other:?}"),
+        }
+    }
+
+    pub fn error(&self, call: Call) -> CallError {
+        match self.call(call) {
+            CallResult::Error(error) => error,
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
+
+    pub fn spawn(&self, cwd: &Path) -> SessionInfo {
+        self.spawn_program(cwd, None, &[])
+    }
+
+    pub fn spawn_program(&self, cwd: &Path, program: Option<&str>, args: &[&str]) -> SessionInfo {
+        let request = Spawn {
+            cwd: WirePath::new(cwd),
+            program: program.map(str::to_string),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            cols: 80,
+            rows: 24,
+            name: None,
+            colors: None,
+            palette: None,
+        };
+        match self.call(Call::Spawn(request)) {
+            CallResult::Spawned { session } => session,
+            other => panic!("spawn: {other:?}"),
+        }
+    }
+
+    pub fn attach(&self, session: SessionId) -> ScreenReplica {
+        let mut replica = ScreenReplica::default();
+        match self.call(Call::Attach { session, cols: 80, rows: 24, interval_ms: None, observer: false, overscan: 0 }) {
+            CallResult::Screen { screen } => {
+                replica.apply(&screen).expect("the first screen is a full one");
+            }
+            other => panic!("attach: {other:?}"),
+        }
+        replica
+    }
+
+    pub fn type_line(&self, session: &SessionInfo, line: &str) {
+        self.client.input(session.id, session.incarnation, InputEvent::Text { text: line.to_string() });
+        self.client.input(
+            session.id,
+            session.incarnation,
+            InputEvent::Key(KeyInput { key: "enter".into(), mods: 0, text: None, action: KeyAction::Press }),
+        );
+    }
+
+    /// Whether the daemon ended the connection, within the wait.
+    pub fn closed(&self) -> bool {
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            match self.events.recv_timeout(Duration::from_millis(50)) {
+                Ok(Event::Closed { .. }) => return true,
+                Ok(Event::Update(update)) => self.seen.lock().unwrap().push(*update),
+                Err(_) => {}
+            }
+        }
+        false
+    }
+
+    /// The first update the predicate accepts, within the wait. Everything
+    /// else seen on the way is kept for later calls.
+    pub fn wait_for<T>(&self, mut pick: impl FnMut(&Update) -> Option<T>) -> Option<T> {
+        {
+            let mut seen = self.seen.lock().unwrap();
+            if let Some(index) = seen.iter().position(|u| pick(u).is_some()) {
+                let update = seen.remove(index);
+                return pick(&update);
+            }
+        }
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            match self.events.recv_timeout(Duration::from_millis(50)) {
+                Ok(Event::Update(update)) => {
+                    if let Some(found) = pick(&update) {
+                        return Some(found);
+                    }
+                    self.seen.lock().unwrap().push(*update);
+                }
+                Ok(Event::Closed { .. }) => return None,
+                Err(_) => {}
+            }
+        }
+        None
+    }
+
+    /// Folds screen updates into the replica until the text shows up.
+    pub fn wait_for_text(&self, session: SessionId, replica: &mut ScreenReplica, needle: &str) -> bool {
+        if text_of(replica).contains(needle) {
+            return true;
+        }
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            let delta = self.wait_for(|u| match u {
+                Update::Screen { delta } if delta.session == session => Some(delta.clone()),
+                _ => None,
+            });
+            let Some(delta) = delta else { return false };
+            if replica.apply(&delta).is_err() {
+                *replica = self.attach(session);
+            }
+            if text_of(replica).contains(needle) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+pub fn text_of(replica: &ScreenReplica) -> String {
+    replica
+        .screen
+        .rows
+        .iter()
+        .map(|row| row.iter().map(|span| span.text.as_str()).collect::<String>().trim_end().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn folder(temp: &Path, name: &str) -> PathBuf {
+    let dir = temp.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::canonicalize(dir).unwrap()
+}
+
+pub fn until(mut check: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}

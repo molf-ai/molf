@@ -1,0 +1,226 @@
+//! The daemon: it owns the ptys, the engine and the list of sessions, and it
+//! outlives every window that shows them (A2).
+//!
+//! The window comes to it and goes; the work goes on. Nothing here knows GPUI
+//! or a layout, and nothing here produces a sentence a person reads: what
+//! crosses the wire is codes and data (L3).
+//!
+//! This library is the daemon; `main.rs` is the program that runs it and the
+//! commands beside it (`cli.rs`, `proxy.rs`, `login.rs`, the hook), whose
+//! modules it declares itself. The library is a library so that tests — this
+//! package's and the phone core's — can run the same daemon inside their own
+//! process (`run_in_process`).
+
+mod adapters;
+mod agent;
+mod clock;
+mod compress;
+mod convert;
+mod cwd;
+mod entry;
+mod hub;
+mod launch;
+mod lifecycle;
+mod machine;
+mod names;
+mod net;
+mod process_watch;
+mod pump;
+mod registry;
+mod seat;
+mod server;
+mod settings;
+mod signal;
+mod tray;
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{Receiver, channel},
+};
+
+use molf_platform::Dirs;
+use molf_proto::{SessionId, SessionInfo};
+
+use crate::{hub::Hub, launch::Launcher, settings::DaemonConfigFile};
+pub use crate::{
+    net::{
+        accept::HANDSHAKES,
+        listen::{AddressSource, LOOPBACK, SystemAddresses},
+    },
+    tray::StartTray,
+};
+
+/// Runs as the daemon: detach, take the lock, bind, serve, and leave when
+/// the hub says so. Returns only when another daemon already holds the lock.
+/// `tray` starts the tray's process (TR2); `None` runs without one. `build`
+/// is the build's identifier (D204), written beside the lock. `settle` runs
+/// once this process is the daemon and before anyone is served, on its only
+/// thread: where the environment is made the login shell's (D208).
+pub fn run(dirs: Dirs, tray: Option<StartTray>, build: &str, settle: impl FnOnce()) -> std::io::Result<()> {
+    lifecycle::daemonise(&dirs)?;
+    abort_on_panic();
+    // The lock decides which of several daemons started at the same moment
+    // gets to be the daemon. Every loser must leave before touching the
+    // socket file: unlinking a socket the winner just bound is how you end up
+    // with two daemons serving two different sets of sessions (DM2).
+    let Some(lock) = lifecycle::try_lock(&dirs)? else {
+        return Ok(());
+    };
+    // Before the socket: whoever finds the socket answering may read it.
+    molf_platform::atomic::write(&dirs.build_file(), format!("{build}\n").as_bytes())?;
+    settle();
+    let listener = lifecycle::bind(&dirs, &lock)?;
+    // After `bind`: the helper's first act is to connect.
+    let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses));
+    let hub = daemon.hub.clone();
+    tracing::info!(build, run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
+    std::thread::Builder::new().name("accept".into()).spawn(move || server::listen(listener, hub))?;
+    let _ = leaving.recv();
+    daemon.close();
+    // The lock goes with the process; nothing after this needs it.
+    std::process::exit(0)
+}
+
+/// The same daemon inside the calling process, without detaching and without
+/// the lock, on the socket of `dirs` — for tests, which each get their own
+/// (DM7). Leaving closes everything the daemon owns but does not end the
+/// process: the test runner is not the daemon's to end.
+pub fn run_in_process(dirs: Dirs) -> std::io::Result<InProcess> {
+    run_in_process_with(dirs, Box::new(SystemAddresses))
+}
+
+/// As `run_in_process`, with the interfaces' addresses coming from
+/// `addresses` instead of the kernel: a test makes an interface appear.
+pub fn run_in_process_with(dirs: Dirs, addresses: Box<dyn AddressSource>) -> std::io::Result<InProcess> {
+    dirs.ensure_runtime()?;
+    let _ = std::fs::remove_file(dirs.socket());
+    let listener = std::os::unix::net::UnixListener::bind(dirs.socket())?;
+    let (daemon, leaving) = Daemon::assemble(dirs, None, addresses);
+    let hub = daemon.hub.clone();
+    let serving = hub.clone();
+    std::thread::spawn(move || server::listen(listener, serving));
+    let left = Arc::new(AtomicBool::new(false));
+    let flag = left.clone();
+    std::thread::spawn(move || {
+        if leaving.recv().is_ok() {
+            daemon.close();
+            flag.store(true, Ordering::Release);
+        }
+    });
+    Ok(InProcess { hub, left })
+}
+
+/// A daemon running inside a test, and what the test may look at of it.
+pub struct InProcess {
+    hub: Arc<Hub>,
+    left: Arc<AtomicBool>,
+}
+
+impl InProcess {
+    /// The list, as a window that asked for it would see it.
+    pub fn sessions(&self) -> Vec<SessionInfo> {
+        self.hub.snapshot()
+    }
+
+    pub fn has_session(&self, id: SessionId) -> bool {
+        self.hub.find(id).is_ok()
+    }
+
+    /// A hook event, as if an agent adapter had delivered it.
+    pub fn agent_event(&self, event: molf_agents::HookEvent) {
+        self.hub.agent_event(event);
+    }
+
+    /// Whether the daemon has decided to leave and closed what it owns.
+    pub fn has_left(&self) -> bool {
+        self.left.load(Ordering::Acquire)
+    }
+
+    /// The addresses the daemon listens on for phones right now (MB5).
+    pub fn net_addrs(&self) -> Vec<std::net::SocketAddr> {
+        self.hub.net().bound()
+    }
+
+    /// The daemon's own certificate fingerprint, once the network is on.
+    pub fn net_fingerprint(&self) -> Option<String> {
+        self.hub.net().identity_fingerprint().map(|fp| fp.to_string())
+    }
+
+    /// Asks the network side to look at the interfaces now rather than at
+    /// its next five-second look.
+    pub fn poke_net(&self) {
+        self.hub.net().poke();
+    }
+}
+
+/// Everything that lives as long as the daemon, in one place: the hub, the
+/// watch on `daemon.json` and the listener for agent hooks. Dropped nowhere
+/// by accident, and closed in one order.
+struct Daemon {
+    hub: Arc<Hub>,
+    _config: DaemonConfigFile,
+    hooks: Option<molf_agents::ListenerHandle>,
+}
+
+impl Daemon {
+    /// The daemon's parts, and the channel on which the hub says it is time
+    /// to leave.
+    fn assemble(dirs: Dirs, tray: Option<StartTray>, addresses: Box<dyn AddressSource>) -> (Self, Receiver<()>) {
+        let config = settings::open(&dirs);
+        // The shim and the hook socket before any session: a pty started without
+        // them would run an agent nobody hears from (DM15).
+        let agents = Arc::new(std::sync::Mutex::new(Vec::new()));
+        adapters::install(&dirs, agents.clone(), |_| {});
+        let launcher = Launcher::install(&dirs);
+        let (leave, leaving) = channel();
+        let hub =
+            Hub::new(dirs, config.config(), launcher, tray::Tray::new(tray), leave, addresses, config.file(), agents);
+        config.attach(&hub);
+        let hooks = adapters::listen(&hub);
+        hub.net().start();
+
+        let pumping = hub.clone();
+        std::thread::Builder::new().name("pump".into()).spawn(move || pump::run(pumping)).expect("pump thread");
+        let compressing = hub.clone();
+        std::thread::Builder::new()
+            .name("compress".into())
+            .spawn(move || compress::run(compressing))
+            .expect("compress thread");
+        // A daemon started by a command that then never connects must not stay
+        // for ever; one started by a window is kept alive by its connection.
+        hub.consider_idle_exit();
+        (Self { hub, _config: config, hooks }, leaving)
+    }
+
+    /// The socket first, so that nobody new arrives; then the hooks, whose
+    /// listener is taken out of the hub's reach before it is stopped; then
+    /// what is still to be written to the clients.
+    fn close(self) {
+        let _ = std::fs::remove_file(self.hub.dirs.socket());
+        self.hub.net().stop();
+        if let Some(hooks) = self.hooks {
+            hooks.shutdown();
+        }
+        self.hub.drain_outboxes();
+        tracing::info!("leaving");
+    }
+}
+
+/// A panic anywhere ends the daemon. Unwinding would leave a poisoned lock
+/// behind — every later call on it panics in turn — or a dead helper thread
+/// such as the clock, and the result is a daemon that accepts connections
+/// and serves none of them. Dying is the recovery that is designed: the next
+/// window starts a new daemon — empty (DM13), but one that works.
+///
+/// A hook rather than `panic = "abort"` in the profile: a profile is the
+/// whole workspace's, and the window, built from it too, need not go down
+/// for a panic in one view.
+fn abort_on_panic() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        // The message and the place go to the daemon's log first.
+        report(info);
+        std::process::abort();
+    }));
+}

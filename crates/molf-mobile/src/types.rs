@@ -125,7 +125,7 @@ pub struct HostInfo {
     pub waiting: u32,
     /// Its daemon has voice input on (V8).
     pub voice: bool,
-    /// Chosen with "Use for voice" (D203).
+    /// Chosen under Runs on in the phone's settings (D214).
     pub voice_host: bool,
 }
 

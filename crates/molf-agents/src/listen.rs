@@ -5,7 +5,7 @@
 //! CLI's payload as it came, and closes:
 //!
 //! ```text
-//! {"v":2,"agent":"claude","event":"Stop","session":7,"incarnation":2,"run":"4711-1726740000"}\n
+//! {"v":1,"agent":"claude","event":"Stop","session":7,"incarnation":2,"run":"4711-1726740000"}\n
 //! <payload bytes until end of file>
 //! ```
 //!
@@ -79,8 +79,8 @@ use serde_json::Value;
 
 use crate::{Agent, HookEvent};
 
-/// The header's `v`; `molf-hook` writes the same number.
-const VERSION: u32 = 2;
+/// The header's `v`; `molf-hook` (`hook.rs`) writes this number.
+pub(crate) const VERSION: u32 = 1;
 
 /// `molf-hook` is done within a second. A connection older than this is not a
 /// hook that is slow, it is something that will never finish.
@@ -267,7 +267,7 @@ struct Envelope {
 /// One connection's bytes into signals. Anything that is not the protocol, and
 /// anything that is but means nothing, is an empty list: either way there is
 /// nothing to tell the daemon, and nothing to log (see the module doc).
-fn parse(message: &[u8]) -> Vec<HookEvent> {
+pub(crate) fn parse(message: &[u8]) -> Vec<HookEvent> {
     let Some(end) = message.iter().position(|&byte| byte == b'\n') else {
         return Vec::new();
     };
@@ -305,7 +305,7 @@ mod tests {
     use crate::Signal;
 
     fn header(event: &str) -> String {
-        format!(r#"{{"v":2,"agent":"claude","event":"{event}","session":7,"incarnation":2,"run":"41-9"}}"#)
+        format!(r#"{{"v":1,"agent":"claude","event":"{event}","session":7,"incarnation":2,"run":"41-9"}}"#)
     }
 
     fn message(event: &str, payload: &str) -> String {
@@ -320,12 +320,12 @@ mod tests {
     fn the_header_is_the_whole_address_or_nothing() {
         assert_eq!(parse(message("Stop", "").as_bytes()), vec![done()]);
         for bad in [
-            r#"{"v":2,"agent":"claude","event":"Stop","incarnation":2,"run":"41-9"}"#,
-            r#"{"v":1,"agent":"claude","event":"Stop","session":7,"incarnation":2,"run":"41-9"}"#,
-            r#"{"v":2,"agent":"claude","event":"Stop","session":-1,"incarnation":2,"run":"41-9"}"#,
-            r#"{"v":2,"agent":"claude","event":"Stop","session":7,"incarnation":4294967296,"run":"41-9"}"#,
+            r#"{"v":1,"agent":"claude","event":"Stop","incarnation":2,"run":"41-9"}"#,
+            r#"{"v":2,"agent":"claude","event":"Stop","session":7,"incarnation":2,"run":"41-9"}"#,
+            r#"{"v":1,"agent":"claude","event":"Stop","session":-1,"incarnation":2,"run":"41-9"}"#,
+            r#"{"v":1,"agent":"claude","event":"Stop","session":7,"incarnation":4294967296,"run":"41-9"}"#,
             // serde_json would keep the last of two keys; the header refuses.
-            r#"{"v":2,"agent":"claude","event":"Stop","session":7,"session":99,"incarnation":2,"run":"41-9"}"#,
+            r#"{"v":1,"agent":"claude","event":"Stop","session":7,"session":99,"incarnation":2,"run":"41-9"}"#,
             "[1]",
             "not json",
             "",
@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn what_means_nothing_is_nothing() {
         assert_eq!(parse(message("PreCompact", "{}").as_bytes()), vec![]);
-        let aider = r#"{"v":2,"agent":"aider","event":"Stop","session":7,"incarnation":2,"run":"41-9"}"#;
+        let aider = r#"{"v":1,"agent":"aider","event":"Stop","session":7,"incarnation":2,"run":"41-9"}"#;
         assert_eq!(parse(format!("{aider}\n{{}}").as_bytes()), vec![]);
     }
 
@@ -406,7 +406,7 @@ mod tests {
         // event behind it would not arrive at all.
         let bench = bench(NEVER);
         let mut stuck = UnixStream::connect(&bench.socket).unwrap();
-        stuck.write_all(br#"{"v":2,"agent":"claude","event":"St"#).unwrap();
+        stuck.write_all(br#"{"v":1,"agent":"claude","event":"St"#).unwrap();
 
         bench.send(&message("Stop", ""));
         assert_eq!(bench.next(), Signal::Done);
@@ -440,7 +440,7 @@ mod tests {
         bench.send("");
         bench.send(&message("PreCompact", "{}"));
         // A connection that ends in the middle of its header.
-        bench.send("{\"v\":2,");
+        bench.send("{\"v\":1,");
         // Served in order, so anything the rubbish had produced would come
         // before this.
         bench.send(&message("Stop", ""));
@@ -468,7 +468,7 @@ mod tests {
     fn a_connection_nobody_finishes_is_closed_not_kept() {
         let bench = bench(Duration::from_millis(150));
         let mut abandoned = UnixStream::connect(&bench.socket).unwrap();
-        abandoned.write_all(b"{\"v\":2").unwrap();
+        abandoned.write_all(b"{\"v\":1").unwrap();
         // Closed from our side: the client sees end-of-file.
         abandoned.set_read_timeout(Some(PATIENCE)).unwrap();
         assert_eq!(abandoned.read(&mut [0u8; 8]).unwrap(), 0);

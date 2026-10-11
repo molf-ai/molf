@@ -64,6 +64,9 @@ pub enum RefusedReason {
     NoSuchDevice,
     /// `OpenPairing` while no named interface has an address to listen on.
     NoAddress,
+    /// Input into a session whose process has ended (D217): its own reason,
+    /// so the window can say which session, rather than "it failed".
+    Ended,
 }
 
 /// Why `Transcribe` gave no text (V6). Typed, so the window picks its own

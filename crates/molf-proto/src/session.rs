@@ -4,9 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::path::WirePath;
 
-/// A session's lasting identity (ST3). Random, so a state file rolled back
-/// from a backup cannot hand a new session the id an old tab still points at;
-/// below 2^53, so a JSON client keeps every bit.
+/// A session's identity for the life of its daemon. Random, so a tab in
+/// `windows.json` left from an earlier daemon cannot bind to a new session
+/// that happens to get its number (D216); below 2^53, so a JSON client keeps
+/// every bit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct SessionId(pub u64);
@@ -22,9 +23,6 @@ impl std::fmt::Display for SessionId {
 pub enum Lifecycle {
     #[default]
     Running,
-    /// The folder is gone; nothing is started anywhere else (DM13). Waits
-    /// for Retry or another folder (`RestartSession`).
-    MissingCwd,
     /// The process could not be started at all.
     Failed { reason: String },
 }
@@ -75,12 +73,6 @@ pub struct SessionInfo {
     pub lifecycle: Lifecycle,
     #[serde(default)]
     pub agent: Option<AgentInfo>,
-    /// The daemon brought this session back from its state file: what was
-    /// on the screen before went with the daemon that held it, and the clean
-    /// shell says so rather than pass for the same terminal (DM13). It holds
-    /// for the whole run of this daemon — nothing the new shell prints brings
-    /// the old output back — so nothing clears it.
-    pub history_lost: bool,
     /// Pinned by the person (D115): at the top of the list, and closing its
     /// tab hides it instead of ending it.
     #[serde(default)]

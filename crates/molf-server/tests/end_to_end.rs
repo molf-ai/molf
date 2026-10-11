@@ -451,7 +451,7 @@ fn a_payload_that_was_not_asked_for_never_leaves_the_agent() {
     let (header, payload) = raw_message(&["claude", "PreToolUse", "-"], secret);
     assert_eq!(
         header,
-        serde_json::json!({"v": 2, "agent": "claude", "event": "PreToolUse", "session": 7, "incarnation": 2, "run": "41-9"})
+        serde_json::json!({"v": 1, "agent": "claude", "event": "PreToolUse", "session": 7, "incarnation": 2, "run": "41-9"})
     );
     assert_eq!(payload, "");
 }

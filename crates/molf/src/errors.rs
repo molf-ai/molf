@@ -9,6 +9,12 @@ use molf_proto::{CallError, ErrorCode, RefusedReason, VoiceFailure};
 use crate::t;
 
 pub fn describe(error: &CallError) -> String {
+    describe_on(error, None)
+}
+
+/// [`describe`], for a call to another computer: what says nothing of its
+/// own names `host`, so a toast tells where it happened (D217).
+pub fn describe_on(error: &CallError, host: Option<&str>) -> String {
     match error.code {
         ErrorCode::NoSuchSession => t!("error-no-such-session"),
         ErrorCode::StaleIncarnation => t!("error-stale-incarnation"),
@@ -27,7 +33,10 @@ pub fn describe(error: &CallError) -> String {
                 // The status is a code, not a count: shown as it is.
                 t!("voice-refused", status = status.to_string(), detail = message.as_str())
             }
-            None => t!("error-failed"),
+            None => match host {
+                Some(host) => t!("error-failed-on", host = host),
+                None => t!("error-failed"),
+            },
         },
         ErrorCode::Refused => match error.reason() {
             Some(RefusedReason::Busy) => t!("error-refused-busy"),
@@ -41,6 +50,7 @@ pub fn describe(error: &CallError) -> String {
             Some(RefusedReason::PairingClosed) => t!("error-refused-pairing-closed"),
             Some(RefusedReason::NoSuchDevice) => t!("error-refused-no-such-device"),
             Some(RefusedReason::NoAddress) => t!("error-refused-no-address"),
+            Some(RefusedReason::Ended) => t!("error-refused-ended"),
             _ => t!("error-refused"),
         },
         // Whether it happened is not known. Said as such: not as a success,

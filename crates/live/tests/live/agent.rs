@@ -6,8 +6,8 @@
 //!
 //! The agent is the stand-in `claude` from `fixtures/fake-bin`, found on
 //! `PATH` by the daemon's shim exactly as the real one is; its hooks travel
-//! the real path — shim, `molf-hook`, the daemon's hook socket. The test
-//! opens each beat of its turn with a gate file.
+//! the real path — shim, the `molf-hook` link to `molf-server`, the daemon's
+//! hook socket. The test opens each beat of its turn with a gate file.
 
 use std::{path::Path, time::Duration};
 

@@ -31,15 +31,27 @@ daemon-connecting = Connecting to the daemon…
 daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
 daemon-failed = The daemon could not be started. See { $log }
 daemon-seat-taken = Another molf window is connected to the daemon now. This one no longer follows it; close it and use the other.
-daemon-state-set-aside = The daemon could not read its saved sessions and started without them. The file was set aside, not deleted. { $detail }
-daemon-state-unreadable = The daemon could not read its saved sessions and left the file where it is; nothing is saved until the daemon starts again. { $detail }
-daemon-state-not-written = The daemon could not save its sessions; the file still holds what was saved before. { $detail }
 daemon-remote-listen = This entry of remote.listen in daemon.json is not listened on. { $detail }
 daemon-remote-identity = The daemon cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
 device-paired = { $name } paired.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
+# A problem of another computer's daemon: where, on which computer.
+problem-place-on = { $host }: { $place }
+# This machine's daemon is of another build and has sessions (D223).
+daemon-other-build-title = molf is running another build
+daemon-other-build-body = { $count ->
+    [0] Restart it? No session is running in it.
+    [one] Restart it? Its one session will close.
+   *[other] Restart it? Its { $count } sessions will close.
+}
+daemon-other-build-body-unknown = Restart it? Its sessions will close.
 
 error-failed = That did not work.
+error-failed-on = That did not work on { $host }.
+error-refused-ended = The program in that session has ended.
+input-ended = “{ $name }” has ended
+input-ended-on = “{ $name }” on { $host } has ended
+input-ended-body = What you typed did not reach it.
 error-missing = Not found.
 error-no-such-session = That session no longer exists.
 error-refused = That is not possible right now.
@@ -64,12 +76,9 @@ search-close = Close search
 search-no-match = No matches
 search-placeholder = Find in terminal
 
-session-choose-folder = Choose folder…
 session-failed = The process could not be started.
-session-folder-unavailable = Folder unavailable: { $path }
-session-history-lost = Earlier output was lost when the daemon restarted.
 session-not-connected = Not connected
-session-retry = Retry
+session-offline-there = Offline. The session is still running on { $host }.
 
 state-unusable = The saved layout could not be read ({ $reason }); it was kept as { $path }.
 state-not-saved = The layout could not be saved ({ $reason }). It is tried again with the next change.
@@ -85,7 +94,8 @@ window-badge = Window { $n }
 
 cmd-workspace-new-terminal = New terminal
 cmd-workspace-new-session-on = New session on…
-cmd-workspace-add-computer = Add a computer…
+cmd-workspace-connect-computer = Connect a computer…
+cmd-workspace-disconnect-computer = Disconnect a computer…
 cmd-workspace-close-tab = Close tab
 cmd-workspace-cancel-drag = Cancel drag
 cmd-workspace-split-right = Split right
@@ -250,31 +260,73 @@ sessions-pinned-empty = Drag a session here to pin it
 
 ## Other computers in the list (plan/remote.md)
 
-computer-menu = Computer menu
-computer-remove = Remove from this window
+computer-line = { $host }: { $state }
 computer-connecting = Connecting…
-computer-unreachable = Unreachable, retrying
-computer-failed = Not connected
-computer-seat-taken = Taken by another window
-computer-no-list = No session list
+computer-connecting-to = Connecting to { $host }…
+computer-offline = Offline
+computer-cant-reach = Can't reach
+computer-cant-reach-title = molf can't reach { $host }
+computer-offline-body = molf tries again in a few seconds.
+computer-tried = { $count ->
+    [one] Tried once, now every minute.
+   *[other] Tried { $count } times, now every minute.
+}
+computer-settings = Settings…
+computer-reconnect = Reconnect
 computer-stopped = Stopped
-computer-server-missing-short = No molf-server
-computer-other-build = Different build
-computer-server-missing = { $host } has no molf-server of this build. Put the build { $build } for { $platform } at { $path } there, then try again.
+computer-stopped-title = molf was stopped on { $host }
+computer-start = Start
+computer-needs-molf = Needs molf for { $os }
+computer-needs-molf-title = { $host } needs molf for { $os }
+computer-needs-molf-body = molf can't install itself there. Put molf-server for { $os } of this version at this path by hand, then try again.
+computer-copy = Copy
 computer-retry = Try again
-remote-build-mismatch = { $host } runs a different molf-server build ({ $daemon }; this app: { $this }). Restart it with this app's build? All sessions on { $host } will stop.
-computer-restart-daemon = Restart with this build
+computer-version-mismatch = Version mismatch
+computer-sign-in-failed = Couldn't sign in
+computer-installing = Installing molf…
+# Why a computer could not be reached, in molf's own words; what ssh
+# itself said is shown as it came, never through these.
+link-failed-no-ssh = ssh could not be run: { $detail }
+link-failed-no-answer = The computer did not answer within a minute.
+link-failed-closed = The connection closed before molf there answered.
+link-failed-server = molf is there but could not start.
+link-failed-unexpected = molf there answered in a way this version does not understand.
+link-failed-old-stayed = The other build of molf did not stop: { $detail }
+link-failed-daemon = molf there did not answer as expected: { $detail }
+link-failed-copy = molf could not be copied there: { $detail }
+runs-on = Runs on
+runs-on-elsewhere = Which computer recognises this app's dictation is chosen in Microphone.
+runs-on-automatic-choice = Automatic
+runs-on-choice-away = { $host } (cannot hear now)
+runs-on-automatic = The computer of the session you dictate into, or the first one that can hear.
+runs-on-there = Speech is recognised on { $host }.
+runs-on-away = { $host } cannot hear now: it is offline or has dictation off.
+runs-on-nobody = No computer can hear now: turn dictation on below.
+computer-installing-title = Installing molf on { $host }
+computer-sign-in-title = { $host } did not let molf in
+computer-restart-title = Restart molf on { $host }?
+computer-restart-body = It runs another build. Its sessions will close.
+computer-restart = Restart
+computer-not-now = Not now
+session-offline = offline
 computer-pick-placeholder = Which computer?
 computer-pick-none = No computer is connected.
 computer-this-machine = this computer
-computer-add-placeholder = A host from ~/.ssh/config, or any name ssh knows
-computer-add-none = Type the name ssh knows the computer by.
-computer-add-typed = Add { $host }
-computer-folder-placeholder = A folder on { $host }
-computer-folder-none = Type the folder's path; the daemon there checks it.
-computer-folder-typed = Start in { $path }
-askpass-title = molf: ssh asks
-askpass-ok = Continue
+computer-disconnect-placeholder = Which computer to disconnect?
+computer-disconnect-none = No other computer is in this window.
+computer-sessions-count = { $count ->
+    [one] { $count } session
+   *[other] { $count } sessions
+}
+new-terminal-on = New terminal on
+new-terminal-choose = Choose a computer
+ask-passphrase = Passphrase for { $key }
+ask-password = Password for { $account }
+ask-new-host = First time connecting to { $host }
+ask-other = ssh asks
+ask-not-kept = Asked by ssh. molf does not keep it.
+ask-connect = Connect
+ask-trust = Trust
 close-confirm-title = Close “{ $name }”?
 close-confirm-body = “{ $program }” is running in this session. Closing the tab ends it. Pin the session to hide the tab and keep it running.
 close-confirm-stop = Stop
@@ -379,8 +431,63 @@ keymap-refused = This binding was not accepted: { $detail }
 settings-title = Settings
 settings-close = Close settings
 settings-group-app = This app
-settings-group-daemon = Daemon
-settings-daemon-shared = Shared by every window on this computer and every device connected to it.
+settings-group-computers = Computers
+settings-add-computer = Add a computer…
+settings-computer-here-about = This computer
+settings-computer-about = Another computer, reached over SSH
+computer-running = Running
+computer-connected = Connected
+computer-not-running = Not running
+computer-sessions = { $waiting ->
+    [0] { $count ->
+        [0] No sessions
+        [one] One session
+       *[other] { $count } sessions
+    }
+   *[other] { $count ->
+        [one] One session
+       *[other] { $count } sessions
+    } · { $waiting } waiting for you
+}
+computer-offline-since = Offline since { $time }
+computer-offline-page-body = molf tries again on its own. The sessions there keep running.
+computer-needs-molf-page = Needs molf
+computer-needs-molf-page-body = Its line at the foot of the session list says where to put it.
+computer-name = Name
+computer-name-about-here = What phones and other computers call this one.
+computer-name-about = In the session list, on tabs and on your phone. The SSH host stays { $host }.
+computer-here-note = This is the computer the app runs on: it cannot be removed. Its sessions, agents, dictation and devices are the pages under its name.
+computer-ssh = SSH
+computer-molf-there = molf there
+computer-same-build = Same build as this app · { $os }
+computer-ssh-note = Your own ssh does the connecting: ~/.ssh/config, keys, agent, ProxyJump. Over Tailscale too — it is just another address.
+computer-remove = Remove from this app
+computer-remove-about = Its sessions keep running on { $host }. Add it again and they are back.
+computer-remove-button = Remove…
+computer-remove-title = Remove { $host }?
+computer-remove-body = { $count ->
+    [0] Nothing of it is left in this app. Add { $host } again to see its sessions.
+    [one] Its session keeps running there; this app stops showing it. Add { $host } again and it is back.
+   *[other] Its { $count } sessions keep running there; this app stops showing them. Add { $host } again and they are back.
+}
+computer-remove-confirm = Remove
+computer-change = Change…
+add-computer-title = Add a computer
+add-computer-change-title = Reach this computer another way
+add-computer-host = Host
+add-computer-host-about = A Host from ~/.ssh/config or user@address — what you would type after ssh.
+add-computer-host-placeholder = user@address
+add-computer-from-config = From ~/.ssh/config
+add-computer-name = Name · optional
+add-computer-name-placeholder = Its own name, until you name it
+add-computer-about = molf signs in with your ssh. If molf is not there yet, it installs itself — nothing to do on the other side.
+add-computer-signing-in = Signing in to { $host }…
+add-computer-installing = Installing molf there… { $percent } %
+add-computer-failed = molf could not reach “{ $host }”.
+add-computer-nothing-added = Nothing was added. Correct the host and try again.
+add-computer-known = “{ $host }” is already in this app.
+add-computer-connect = Connect
+add-computer-change = Change
 settings-open-file = Open { $file } in your editor
 settings-daemon-away = The daemon is not connected; its settings show once it is.
 settings-daemon-asking = Asking the daemon…
@@ -638,30 +745,19 @@ settings-try-again = Again
 settings-try-microphone = Through this computer’s microphone: { $microphone }.
 settings-try-took = { $model } · { $seconds } s
 
-settings-remote = Remote access
-settings-remote-about = Reaching this computer’s sessions from another device.
-settings-listen = Listen on the network
-settings-listen-about = Opens a TCP port on the interfaces below. Only paired devices get past the encrypted handshake. While on, the daemon keeps running with no window open.
-settings-remote-off = No port is open. Paired devices cannot reach this computer.
-settings-remote-listening = Listening on { $entries }. { $devices ->
-    [0] No device connected.
-    [one] One device connected.
-   *[other] { $devices } devices connected.
-}
-settings-remote-nothing-bound = On, but nothing is listened on yet: none of the interfaces below has an address, or the port is taken. { $devices ->
-    [0] No device connected.
-    [one] One device connected.
-   *[other] { $devices } devices connected.
-}
-settings-interfaces = Interfaces
+settings-remote = Devices
+settings-remote-about = Who reaches this computer directly, without SSH.
 settings-listen-bound = Listening
 settings-listen-not-bound = Not listening
 settings-listen-off = Off
-settings-listen-remove = Stop listening here
-settings-listen-pick = Interfaces of this computer
-settings-listen-add = Add
-settings-listen-add-about = Pick one this computer has, or type an interface or an address with a port. Never every interface at once.
 settings-paired-devices = Paired devices
+devices-let-in = Let paired devices in
+devices-let-in-about = Phones you paired reach this computer over the network. Only a paired device gets past the encrypted handshake. While on, molf keeps running with no window open.
+devices-reachable-on = Reachable on
+devices-reachable-note = Tick the networks a phone may come in by: Tailscale works from anywhere, the local network only at home.
+devices-network-local = Local network
+devices-network-docker = Docker bridge
+devices-port = Port
 settings-pair-phone = Pair a phone
 settings-copy-fingerprint = Copy fingerprint
 settings-revoke = Revoke…

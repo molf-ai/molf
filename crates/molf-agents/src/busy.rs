@@ -1,4 +1,4 @@
-//! Tests only, shared by this crate's shim tests and `molf-hook`'s end-to-end
+//! Tests only, shared by this crate's shim tests and `molf-server`'s end-to-end
 //! tests (which include this file by path, having no other way to reach a
 //! test helper of another crate).
 //!

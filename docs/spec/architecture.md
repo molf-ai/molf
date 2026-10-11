@@ -240,7 +240,9 @@ Alt, пока не попросят (`option_as_alt`, D133). Трей — `NSSta
 секунду, разбор экрана msgpack 89,5 → 26,9 мкс, история 50 сессий ~500 →
 116 МиБ; слой 1 — `slow_client`,
 `compressed_history_reads_searches_and_reflows_as_before`. Пакет (A10a,
-2026-09-25): `nix build` собрал `molf` и `molf-hook` с иконкой и
+2026-09-25): `nix build` собрал `molf` и `molf-hook` (тогда отдельный
+бинарник; с 2026-10-11 его место занял `molf-server`, а `molf-hook` —
+ссылка на него, A1 и [remote.md](remote.md) RM1) с иконкой и
 `molf.desktop`; владелец ставит его из `~/nixos`. macOS (2026-09-26, на
 ноутбуке владельца по ssh, macOS 26.6, M1): `cargo build` в `nix develop`,
 `cargo test --workspace --exclude live` зелёный, `cargo clippy`, `cargo

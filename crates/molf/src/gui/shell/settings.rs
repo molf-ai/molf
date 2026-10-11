@@ -139,8 +139,7 @@ impl Shell {
             return;
         }
         let line = self.line_mut(computer);
-        line.restarting = true;
-        line.restart_tries = 10;
+        line.reconnect.restart();
         self.save(cx);
         self.flush();
         self.request(computer, Call::Shutdown, |_, _, _| {});

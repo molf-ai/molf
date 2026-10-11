@@ -2,7 +2,7 @@
 //! answered in their place among the updates, the seat (A4), the list of
 //! sessions, and what happens when the line is lost.
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use futures::StreamExt as _;
 use gpui_kit::Context;
@@ -11,7 +11,11 @@ use molf_proto::{Call, CallResult, DaemonProblem, Machine, RefusedReason, Sessio
 
 use crate::{
     gui::{
-        computer::link::{self, Backend, Link, RECONNECT_AFTER},
+        computer::{
+            link::{self, Backend, Link},
+            origin::{Origin, Seat},
+            reconnect::{Next, Reconnect},
+        },
         connection::Connection,
         shell::{Shell, settings::DaemonView},
         table::{Computer, HERE},
@@ -53,24 +57,15 @@ pub enum LinkState {
     },
 }
 
-/// How long after another computer's line was lost — or could not be made —
-/// the next attempt is made. Longer than this machine's: an ssh connection
-/// costs a handshake, and an unreachable machine is usually away for a while.
-const RECONNECT_REMOTE: Duration = Duration::from_secs(5);
-/// After `QUICK_TRIES` quick tries, an unreachable computer is tried once a
-/// minute (D222): a machine switched off for the day is not knocked on
-/// every five seconds.
-const RECONNECT_SLOW: Duration = Duration::from_secs(60);
-pub const QUICK_TRIES: u32 = 3;
-
 pub(in crate::gui) type Reply = Box<dyn FnOnce(&mut Shell, CallResult, &mut Context<Shell>)>;
 
 /// The line to one computer's daemon.
 pub(in crate::gui) struct Line {
-    /// The computer's name for `ssh`; `None` for this machine.
-    pub(in crate::gui) name: Option<String>,
+    /// Where it goes: this machine, or another by `ssh`.
+    pub(in crate::gui) origin: Origin,
     pub(in crate::gui) link: Link,
-    pub(in crate::gui) state: LinkState,
+    /// Where it stands, and how it is kept (PR16, D222).
+    pub(in crate::gui) reconnect: Reconnect,
     /// Its daemon has voice input on (V8, `Update::Voice`).
     pub(in crate::gui) voice: bool,
     /// The daemon's machine, as its hello said (plan/remote.md, step 4).
@@ -81,13 +76,6 @@ pub(in crate::gui) struct Line {
     /// What is wrong with the daemon's own files, as it last said: the
     /// whole set each time.
     pub(in crate::gui) problems: Vec<DaemonProblem>,
-    /// Logged that the line went down before the seat was answered, since
-    /// the last seat taken: a daemon that drops every connection would
-    /// otherwise print a line per reconnect, once a second, for ever.
-    told_register_lost: bool,
-    /// Windows other `molf` asked for (A4) while this connection's list of
-    /// sessions was still on its way: honoured once it is in.
-    pub(in crate::gui) opens_waiting: Vec<(String, Option<PathBuf>)>,
     /// `daemon.json` as the daemon last said it (C13). Asked for when the
     /// settings window first opens on this connection, and kept up to date
     /// by the daemon from then on.
@@ -96,24 +84,6 @@ pub(in crate::gui) struct Line {
     /// daemon more after a change can tell one happened.
     pub(in crate::gui) daemon_settings_revision: u64,
     pub(in crate::gui) settings_asked: bool,
-    /// The daemon is being restarted from the settings window: its end is
-    /// not the end of molf, and a new one is started (C13).
-    pub(in crate::gui) restarting: bool,
-    /// Attempts left at starting the next daemon after a restart. The old
-    /// one holds its lock until its process is gone, and a new one started
-    /// before that steps aside; a failed attempt is tried again.
-    pub(in crate::gui) restart_tries: u8,
-    /// Since when the computer has been out of reach, for "Offline since
-    /// 14:02" on its page in the settings (D219).
-    pub(in crate::gui) away_since: Option<std::time::SystemTime>,
-    /// Why the computer could not be reached last time: `ssh`'s words or
-    /// molf's own reason (D222).
-    pub(in crate::gui) last_said: Option<link::Failure>,
-    /// Failed tries in a row since it was last reached or asked for.
-    pub(in crate::gui) tries: u32,
-    /// Being tried from "Add a computer": not in `computers` until it
-    /// answers, and not in the window's lists meanwhile (D221).
-    pub(in crate::gui) trial: bool,
     /// The name given in "Add a computer", for its `daemon.json`: kept
     /// until a daemon there answers, since a computer that only needs molf
     /// is added before there is anyone to tell (D221).
@@ -129,7 +99,7 @@ impl Line {
     /// A line over `backend`, its news taken in by the shell, tagged with
     /// the computer it came from. Not connected yet.
     pub(in crate::gui) fn new(
-        name: Option<String>,
+        origin: Origin,
         backend: Box<dyn Backend>,
         machine: Machine,
         batch: Duration,
@@ -152,25 +122,17 @@ impl Line {
         })
         .detach();
         Line {
-            name,
+            origin,
             link,
-            state: LinkState::Connecting,
+            reconnect: Reconnect::default(),
             voice: false,
             machine,
             replies: HashMap::new(),
             next_token: 1,
             problems: Vec::new(),
-            told_register_lost: false,
-            opens_waiting: Vec::new(),
             daemon_settings: None,
             daemon_settings_revision: 0,
             settings_asked: false,
-            restarting: false,
-            restart_tries: 0,
-            away_since: None,
-            last_said: None,
-            tries: 0,
-            trial: false,
             name_to_give: None,
             quiet_replace: true,
         }
@@ -208,9 +170,8 @@ impl Shell {
         });
     }
 
-    /// The line could not be made. A restart's next daemon may still be
-    /// stepping aside for the old one; anything else is said, and tried
-    /// again or not by whose line it is.
+    /// The line could not be made: said, and tried again or not by
+    /// whose line it is (`Reconnect::failed`).
     pub(in crate::gui) fn on_failed(
         &mut self,
         computer: Computer,
@@ -218,35 +179,26 @@ impl Shell {
         said_no: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.line(computer).restart_tries > 0 {
-            self.line_mut(computer).restart_tries -= 1;
-            self.line_mut(computer).state = LinkState::Reconnecting;
-            return self.connect_later(computer, RECONNECT_AFTER, cx);
+        let line = self.line_mut(computer);
+        // A restart's next daemon still stepping aside for the old one is
+        // no news. Otherwise the reason is a diagnostic; the sentence is
+        // ours.
+        if !line.reconnect.restart_pending() {
+            tracing::warn!(computer, "daemon: {reason}");
         }
-        // The reason is a diagnostic; the sentence is ours.
-        tracing::warn!(computer, "daemon: {reason}");
-        if computer == HERE {
-            self.line_mut(computer).state = LinkState::Failed(reason);
-            self.show_first_window(cx);
-        } else if said_no || sign_in_refused(&reason) {
-            self.line_mut(computer).state = LinkState::SignInFailed(reason);
-        } else if self.line(computer).trial {
-            // Tried from "Add a computer": what ssh said is the
-            // answer, and nothing is tried again behind it.
-            self.line_mut(computer).state = LinkState::Failed(reason);
-        } else {
-            // Unreachable is a state that passes: the machine
-            // wakes, the network comes back (plan/remote.md) —
-            // quickly at first, then once a minute (D222).
-            let line = self.line_mut(computer);
-            line.last_said = Some(reason);
-            line.tries += 1;
-            line.state = LinkState::Reconnecting;
-            line.away_since.get_or_insert_with(std::time::SystemTime::now);
-            let wait = if line.tries < QUICK_TRIES { RECONNECT_REMOTE } else { RECONNECT_SLOW };
-            self.connect_later(computer, wait, cx);
-        }
+        let next = line.reconnect.failed(&line.origin, reason, said_no, std::time::SystemTime::now());
+        self.carry_out(computer, next, cx);
         cx.notify();
+    }
+
+    /// What `Reconnect` said comes next.
+    fn carry_out(&mut self, computer: Computer, next: Next, cx: &mut Context<Self>) {
+        match next {
+            Next::RetryIn(wait) => self.connect_later(computer, wait, cx),
+            Next::Quit => self.quit(cx),
+            Next::ShowWindow => self.show_first_window(cx),
+            Next::Nothing => {}
+        }
     }
 
     /// The computer answered and cannot be served as it is (D202, D204).
@@ -266,11 +218,12 @@ impl Shell {
             return self.retry_computer(computer, true, cx);
         }
         tracing::warn!(computer, "refused: {refusal:?}");
-        self.line_mut(computer).state = LinkState::Refused(refusal);
+        let line = self.line_mut(computer);
+        line.reconnect.set(LinkState::Refused(refusal));
         // This machine's: there is no window yet to ask in, and
         // what is asked is said at the foot of the list (D211),
         // so the window opens with its list showing.
-        if computer == HERE {
+        if line.origin.failure_shows_window() {
             if let Some(window) = self.layout.model.windows().first().map(|w| w.id) {
                 let edge = self.list_edge();
                 let _ = self.apply(cx, |ws| ws.show_list(window, edge));
@@ -287,7 +240,7 @@ impl Shell {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |shell, _| {
                 if let Some(line) = shell.lines.get(&computer)
-                    && line.state == LinkState::Reconnecting
+                    && line.reconnect.retry_due()
                 {
                     line.link.connect(true);
                 }
@@ -303,11 +256,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         cx.global_mut::<Connection>().set(computer, client);
-        self.line_mut(computer).restart_tries = 0;
-        self.line_mut(computer).away_since = None;
-        self.line_mut(computer).last_said = None;
-        self.line_mut(computer).tries = 0;
-        if computer != HERE {
+        let line = self.line_mut(computer);
+        line.reconnect.connected();
+        if !line.origin.takes_seat() {
             self.give_name(computer);
             // A window on another machine takes no seat there (D206): the
             // list at once.
@@ -321,13 +272,13 @@ impl Shell {
 
     fn on_registered(&mut self, result: CallResult, cx: &mut Context<Self>) {
         match result {
-            CallResult::Ok => self.line_mut(HERE).told_register_lost = false,
+            CallResult::Ok => self.seat().told_register_lost = false,
             // Only the daemon's own refusal means another process holds the
             // seat. Any other failure is the line itself going down, and its
             // `Closed` — before or after this answer — brings the reconnect;
             // reading it as a lost seat would stop the reconnecting for good.
             CallResult::Error(error) if error.reason() != Some(RefusedReason::GuiAlreadyRegistered) => {
-                if !std::mem::replace(&mut self.line_mut(HERE).told_register_lost, true) {
+                if !std::mem::replace(&mut self.seat().told_register_lost, true) {
                     // What ended the line is known to the daemon, not here:
                     // it dropped the connection, and its log says why.
                     tracing::warn!(
@@ -355,8 +306,9 @@ impl Shell {
                 CallResult::Error(error) => crate::errors::describe(&error),
                 _ => t!("error-unsupported"),
             };
-            shell.line_mut(computer).state = LinkState::NoSessionList(reason);
-            if computer == HERE {
+            let line = shell.line_mut(computer);
+            line.reconnect.set(LinkState::NoSessionList(reason));
+            if line.origin.takes_seat() {
                 shell.show_first_window(cx);
                 shell.open_waiting(cx);
             }
@@ -368,7 +320,7 @@ impl Shell {
         if self.launch.restored {
             // Lost the seat while away: another window process has it now,
             // and this one would no longer hear of anything.
-            self.line_mut(HERE).state = LinkState::SeatTaken;
+            self.line_mut(HERE).reconnect.set(LinkState::SeatTaken);
             cx.notify();
         } else {
             let request =
@@ -384,12 +336,13 @@ impl Shell {
     fn on_snapshot(&mut self, computer: Computer, sessions: Vec<SessionInfo>, cx: &mut Context<Self>) {
         self.table.replace(computer, sessions);
         let line = self.line_mut(computer);
-        line.state = LinkState::Connected;
+        line.reconnect.set(LinkState::Connected);
         line.quiet_replace = false;
+        let seat = line.origin.takes_seat();
         if self.settings_window.is_some() && computer == self.settings_computer {
             self.ask_daemon_settings();
         }
-        if computer == HERE && !self.launch.restored {
+        if seat && !self.launch.restored {
             self.restore(cx);
         } else if self.launch.restored {
             // A computer heard from for the first time this run kept the
@@ -406,41 +359,22 @@ impl Shell {
         // Said by a daemon that is gone; the next one says its own.
         line.problems.clear();
         line.settings_asked = false;
-        // A restart: the daemon's end was asked for, and the next one is
-        // started as after a crash.
-        let intended = intended && !std::mem::take(&mut line.restarting);
         for (_, (view, _)) in self.views.iter().filter(|(k, _)| k.computer == computer) {
             view.update(cx, |view, cx| view.connection_changed(false, cx));
         }
         if self.quitting {
             return;
         }
-        if intended && computer == HERE {
-            // Normally `ShuttingDown` has already closed everything; this is
-            // the same end for a daemon whose last words were lost.
-            self.quit(cx);
-        } else if intended {
-            // Stopped over there on purpose: not started again from here
-            // behind the person's back (PR16).
-            self.line_mut(computer).state = LinkState::Stopped;
-        } else {
-            self.line_mut(computer).state = LinkState::Reconnecting;
-            self.line_mut(computer).away_since.get_or_insert_with(std::time::SystemTime::now);
-            let wait = if computer == HERE { RECONNECT_AFTER } else { RECONNECT_REMOTE };
-            self.connect_later(computer, wait, cx);
-        }
+        let line = self.line_mut(computer);
+        let next = line.reconnect.closed(&line.origin, intended, std::time::SystemTime::now());
+        self.carry_out(computer, next, cx);
         cx.notify();
     }
-}
 
-/// What `ssh` says when it was not let in, as opposed to not getting
-/// through: trying again by itself would only fail, or ask, again (D213).
-/// Only `ssh`'s own words can say it did not let molf in.
-fn sign_in_refused(failure: &link::Failure) -> bool {
-    let Some(said) = failure.said() else { return false };
-    ["Permission denied", "Host key verification failed", "Too many authentication failures"]
-        .iter()
-        .any(|words| said.contains(words))
+    /// This machine's seat (A4).
+    fn seat(&mut self) -> &mut Seat {
+        self.line_mut(HERE).origin.seat_mut().expect("this machine's line holds the seat")
+    }
 }
 
 fn request_id() -> String {

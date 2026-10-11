@@ -554,7 +554,7 @@ impl SessionList {
         };
         // Two lines: the name, and under it the folder (S1) — after the
         // computer's name, when it is another one (D211).
-        let host = (computer != HERE).then(|| shell.computer_name(computer));
+        let host = shell.far_name(computer);
         let under: SharedString = if away { t!("session-offline").into() } else { cwd.clone().into() };
         let text = v_flex().flex_1().min_w_0().gap(px(1.)).child(name).child(
             gpui_kit::component::h_flex()
@@ -946,7 +946,7 @@ fn trouble_details(
                 let (failure, tries) = shell.unreachable(computer);
                 (failure.cloned(), tries)
             };
-            let tried = if tries >= super::computer::line::QUICK_TRIES {
+            let tried = if tries >= super::computer::reconnect::QUICK_TRIES {
                 t!("computer-tried", count = tries)
             } else {
                 t!("computer-offline-body")

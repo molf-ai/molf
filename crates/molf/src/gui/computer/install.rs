@@ -5,7 +5,7 @@ use gpui_kit::Context;
 use crate::gui::{
     computer::{line::LinkState, link},
     shell::Shell,
-    table::{Computer, HERE},
+    table::Computer,
 };
 
 impl Shell {
@@ -25,19 +25,19 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         let link::Refusal::ServerMissing { path, .. } = refusal else { return false };
-        if !(computer != HERE && self.installed.insert(computer) && self.can_install(refusal)) {
+        if !(self.line(computer).origin.can_install() && self.installed.insert(computer) && self.can_install(refusal)) {
             return false;
         }
         tracing::info!(computer, "putting this build's molf-server at {path}");
         self.line(computer).link.install(path.clone());
-        self.line_mut(computer).state = LinkState::Installing { done: 0, missing: refusal.clone() };
+        self.line_mut(computer).reconnect.set(LinkState::Installing { done: 0, missing: refusal.clone() });
         cx.notify();
         true
     }
 
     /// How much of the server is over there.
     pub(in crate::gui) fn on_installing(&mut self, computer: Computer, sent: u64, size: u64, cx: &mut Context<Self>) {
-        if let LinkState::Installing { done, .. } = &mut self.line_mut(computer).state {
+        if let LinkState::Installing { done, .. } = self.line_mut(computer).reconnect.state_mut() {
             *done = (sent * 100 / size.max(1)).min(100) as u8;
         }
         cx.notify();
@@ -52,15 +52,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let line = self.line_mut(computer);
-        let LinkState::Installing { missing, .. } = &line.state else { return };
+        let LinkState::Installing { missing, .. } = line.reconnect.state() else { return };
         match outcome {
             Ok(()) => {
-                line.state = LinkState::Connecting;
+                line.reconnect.set(LinkState::Connecting);
                 line.link.connect(true);
             }
             Err(reason) => {
                 tracing::warn!(computer, "molf-server not put there: {reason}");
-                line.state = LinkState::Refused(missing.clone());
+                let missing = missing.clone();
+                line.reconnect.set(LinkState::Refused(missing));
             }
         }
         cx.notify();

@@ -40,6 +40,7 @@ use crate::{
         computer::{
             line::{Line, LinkState},
             link::{self, Backend, LinkEvent},
+            origin::{Origin, Seat},
         },
         folders::home_or_root,
         notify::Desktop,
@@ -210,7 +211,8 @@ impl Shell {
         cx: &mut App,
     ) -> Entity<Shell> {
         let shell = cx.new(|cx| {
-            let line = Line::new(None, backend, molf_client::machine::local(&dirs), batch, HERE, cx);
+            let line =
+                Line::new(Origin::Here(Seat::default()), backend, molf_client::machine::local(&dirs), batch, HERE, cx);
             Shell {
                 dirs,
                 config: Config {
@@ -413,11 +415,9 @@ impl Shell {
                 let name = self.session(session).map(|s| s.name.clone());
                 match name.filter(|_| error.reason() == Some(RefusedReason::Ended)) {
                     Some(name) if self.told_ended.insert((session, incarnation)) => {
-                        let title = if computer == HERE {
-                            t!("input-ended", name = name.as_str())
-                        } else {
-                            let host = self.computer_name(computer);
-                            t!("input-ended-on", name = name.as_str(), host = host.as_str())
+                        let title = match self.far_name(computer) {
+                            None => t!("input-ended", name = name.as_str()),
+                            Some(host) => t!("input-ended-on", name = name.as_str(), host = host.as_str()),
                         };
                         self.notice_titled(title, t!("input-ended-body"), cx);
                     }
@@ -427,7 +427,7 @@ impl Shell {
             }
             // Only the seat's holder is asked, and that is this machine's
             // window (A4).
-            Update::OpenWindow { request_id, cwd } if computer == HERE => {
+            Update::OpenWindow { request_id, cwd } if self.line(computer).origin.takes_seat() => {
                 let cwd = cwd.map(PathBuf::from);
                 // The seat is taken before the list of sessions is asked
                 // for, so another `molf` can hand its request over in
@@ -435,8 +435,11 @@ impl Shell {
                 // layout not yet restored, or be dropped for want of a
                 // connection — and the other process waits for the answer
                 // for ever.
-                if matches!(self.line(HERE).state, LinkState::Connecting | LinkState::Reconnecting) {
-                    self.line_mut(HERE).opens_waiting.push((request_id, cwd));
+                let line = self.line_mut(HERE);
+                if matches!(line.reconnect.state(), LinkState::Connecting | LinkState::Reconnecting)
+                    && let Some(seat) = line.origin.seat_mut()
+                {
+                    seat.opens_waiting.push((request_id, cwd));
                 } else {
                     self.on_open_window(request_id, cwd, cx);
                 }
@@ -448,8 +451,8 @@ impl Shell {
             // window would only show terminals that are gone. Another
             // computer's daemon stopping closes nothing here: its section
             // says so (plan/remote.md).
-            Update::ShuttingDown if self.line(computer).restarting => {}
-            Update::ShuttingDown if computer == HERE => self.quit(cx),
+            Update::ShuttingDown if self.line(computer).reconnect.restarting() => {}
+            Update::ShuttingDown if self.line(computer).origin.shutdown_quits() => self.quit(cx),
             Update::ShuttingDown => {}
             // Beside the configuration's problems, with the same badge.
             Update::Problems { problems } => {
@@ -504,7 +507,8 @@ impl Shell {
     }
 
     pub(super) fn open_waiting(&mut self, cx: &mut Context<Self>) {
-        for (request_id, cwd) in std::mem::take(&mut self.line_mut(HERE).opens_waiting) {
+        let waiting = self.line_mut(HERE).origin.seat_mut().map(|seat| std::mem::take(&mut seat.opens_waiting));
+        for (request_id, cwd) in waiting.unwrap_or_default() {
             self.on_open_window(request_id, cwd, cx);
         }
     }

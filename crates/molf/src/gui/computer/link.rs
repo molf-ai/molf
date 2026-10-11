@@ -24,10 +24,6 @@ use molf_proto::{
 
 use crate::t;
 
-/// How long after a lost connection the next attempt is made (PR16). A
-/// daemon that crashed is started again; one that was told to stop is not.
-pub const RECONNECT_AFTER: Duration = Duration::from_secs(1);
-
 pub enum LinkEvent {
     /// Connected. The client is what terminals talk to directly — input and
     /// screens; a stand-in daemon in the tests has none. The machine is

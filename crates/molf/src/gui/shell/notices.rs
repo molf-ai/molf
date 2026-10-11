@@ -6,7 +6,7 @@ use molf_proto::CallError;
 
 use crate::gui::{
     shell::{Shell, shell},
-    table::{Computer, HERE},
+    table::Computer,
 };
 
 /// Something said in a window: a problem stays until dismissed, news goes
@@ -39,11 +39,11 @@ impl Shell {
     /// it is not this one, and logged with the daemon's own words — "That
     /// did not work." alone says neither what nor where (D217).
     pub fn fail(&mut self, computer: Computer, error: &CallError, cx: &mut Context<Self>) {
-        let host = (computer != HERE).then(|| self.computer_name(computer));
+        let host = self.far_name(computer);
         tracing::warn!(computer, host = host.as_deref().unwrap_or("here"), "refused: {error}");
         // Another computer off the line has its own row at the foot of the
         // session list saying so; a notice on top would say it twice.
-        if computer != HERE && !self.connected_to(computer) {
+        if host.is_some() && !self.connected_to(computer) {
             return;
         }
         self.notice(crate::errors::describe_on(error, host.as_deref()), cx);

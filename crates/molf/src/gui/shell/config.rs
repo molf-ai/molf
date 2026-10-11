@@ -14,7 +14,7 @@ use crate::{
         look::{self, TerminalLook},
         scale,
         shell::Shell,
-        table::{Computer, HERE},
+        table::Computer,
     },
     t,
 };
@@ -289,9 +289,12 @@ impl Shell {
         // An empty variable is as good as none: `VISUAL=` must not hide `EDITOR`.
         let set = |name: &str| std::env::var(name).ok().filter(|e| !e.trim().is_empty());
         let editor = set("VISUAL").or_else(|| set("EDITOR"));
+        // The file is on this machine: the desktop can open it, and its
+        // folder can be made from here.
+        let local = self.line(computer).origin.is_here();
         let editor = match editor {
             Some(editor) => editor,
-            None if computer == HERE => return cx.open_with_system(&path),
+            None if local => return cx.open_with_system(&path),
             // What a terminal there opens a file in when nobody said.
             None => "${VISUAL:-${EDITOR:-vi}}".to_string(),
         };
@@ -299,7 +302,7 @@ impl Shell {
             return;
         }
         let folder = path.parent().map(PathBuf::from).unwrap_or_else(|| self.home_or_root(computer));
-        if computer == HERE {
+        if local {
             let _ = std::fs::create_dir_all(&folder);
         }
         // The editor may be a command with arguments of its own; the shell

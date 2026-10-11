@@ -1213,7 +1213,7 @@ impl Render for TerminalView {
         let (far, stopped) = {
             let shell = super::super::shell::shell(cx);
             let shell = shell.read(cx);
-            let far = (self.computer != super::super::table::HERE).then(|| shell.computer_name(self.computer));
+            let far = shell.far_name(self.computer);
             (far, shell.link_state_of(self.computer) == &super::super::computer::line::LinkState::Stopped)
         };
         let overlay = match (&self.info.lifecycle, self.connected) {

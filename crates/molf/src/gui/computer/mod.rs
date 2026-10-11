@@ -10,6 +10,8 @@ pub(crate) mod ask;
 mod install;
 pub(crate) mod line;
 pub(crate) mod link;
+pub(crate) mod origin;
+pub(crate) mod reconnect;
 
 use std::path::{Path, PathBuf};
 
@@ -18,7 +20,10 @@ use molf_proto::{Call, CallResult, Machine, SettingEdit};
 use molf_settings::Edit;
 
 use crate::gui::{
-    computer::line::{Line, LinkState},
+    computer::{
+        line::{Line, LinkState},
+        origin::Origin,
+    },
     connection::Connection,
     shell::Shell,
     table::{Computer, HERE, Key},
@@ -37,12 +42,12 @@ impl Shell {
 
     /// The computer `ssh` knows by `name`, if the window has it.
     pub(in crate::gui) fn computer_named(&self, name: &str) -> Option<Computer> {
-        self.lines.iter().find(|(_, line)| line.name.as_deref() == Some(name)).map(|(c, _)| *c)
+        self.lines.iter().find(|(_, line)| line.origin.host() == Some(name)).map(|(c, _)| *c)
     }
 
     /// Every computer the window has, this machine first.
     pub fn computers(&self) -> Vec<Computer> {
-        self.lines.iter().filter(|(_, line)| !line.trial).map(|(c, _)| *c).collect()
+        self.lines.iter().filter(|(_, line)| !line.origin.trial()).map(|(c, _)| *c).collect()
     }
 
     /// A computer's machine, as its daemon's hello said.
@@ -70,12 +75,19 @@ impl Shell {
         if named.is_empty() { self.computer_key(computer) } else { named.clone() }
     }
 
+    /// A computer's name when it is another one than this: what a
+    /// sentence about it names (D211, D217). `None` for this machine,
+    /// which goes without saying.
+    pub fn far_name(&self, computer: Computer) -> Option<String> {
+        self.lines.get(&computer).filter(|line| !line.origin.is_here()).map(|_| self.computer_name(computer))
+    }
+
     /// What a computer is known by in this window's files — `computers`,
     /// `voice.host`, `windows.json`: the name `ssh` knows it under, this
     /// machine's host name. A rename does not change it.
     pub fn computer_key(&self, computer: Computer) -> String {
-        match &self.line(computer).name {
-            Some(name) => name.clone(),
+        match self.line(computer).origin.host() {
+            Some(host) => host.to_string(),
             None => self.machine_of(computer).host.clone(),
         }
     }
@@ -83,33 +95,33 @@ impl Shell {
     /// How the line to this machine's daemon stands: what the window says
     /// in its own status (PR7).
     pub fn link_state(&self) -> &LinkState {
-        &self.line(HERE).state
+        self.line(HERE).reconnect.state()
     }
 
     pub fn link_state_of(&self, computer: Computer) -> &LinkState {
-        &self.line(computer).state
+        self.line(computer).reconnect.state()
     }
 
     pub fn connected_to(&self, computer: Computer) -> bool {
-        self.lines.get(&computer).is_some_and(|line| line.state == LinkState::Connected)
+        self.lines.get(&computer).is_some_and(|line| line.reconnect.state() == &LinkState::Connected)
     }
 
     /// What `ssh` said when it last could not reach `computer`, and how many
     /// tries in a row have failed (D222).
     pub fn unreachable(&self, computer: Computer) -> (Option<&link::Failure>, u32) {
         let line = self.line(computer);
-        (line.last_said.as_ref(), line.tries)
+        (line.reconnect.last_said(), line.reconnect.tries())
     }
 
     /// Since when `computer` has been out of reach, while it is.
     pub fn away_since(&self, computer: Computer) -> Option<std::time::SystemTime> {
-        self.line(computer).away_since
+        self.line(computer).reconnect.away_since()
     }
 
     /// Whether `computer` is on the line and recognises speech: a
     /// dictation could go there (D203).
     pub fn hears(&self, computer: Computer) -> bool {
-        self.lines.get(&computer).is_some_and(|l| l.voice && l.state == LinkState::Connected)
+        self.lines.get(&computer).is_some_and(|l| l.voice && l.reconnect.state() == &LinkState::Connected)
     }
 
     /// Whose daemon recognises a dictation into a session of `near`
@@ -138,7 +150,9 @@ impl Shell {
         let gone: Vec<Computer> = self
             .lines
             .iter()
-            .filter(|(_, line)| !line.trial && line.name.as_ref().is_some_and(|name| !wanted.contains(name)))
+            .filter(|(_, line)| {
+                !line.origin.trial() && line.origin.host().is_some_and(|host| !wanted.iter().any(|w| w == host))
+            })
             .map(|(c, _)| *c)
             .collect();
         for computer in gone {
@@ -159,8 +173,7 @@ impl Shell {
         self.next_computer += 1;
         let backend = (self.remote_backend)(&host, &self.dirs, self.encoding);
         let machine = link::unknown(&host);
-        let mut line = Line::new(Some(host), backend, machine, self.batch, computer, cx);
-        line.trial = trial;
+        let line = Line::new(Origin::ssh(host, trial), backend, machine, self.batch, computer, cx);
         line.link.connect(true);
         self.lines.insert(computer, line);
         computer
@@ -201,7 +214,7 @@ impl Shell {
 
     /// How a computer being tried stands, while it is one.
     pub fn trial_state(&self, computer: Computer) -> Option<&LinkState> {
-        self.lines.get(&computer).filter(|line| line.trial).map(|line| &line.state)
+        self.lines.get(&computer).filter(|line| line.origin.trial()).map(|line| line.reconnect.state())
     }
 
     /// The computer tried answered: into `computers` — in the place of
@@ -214,11 +227,11 @@ impl Shell {
         replacing: Option<Computer>,
         cx: &mut Context<Self>,
     ) {
-        let Some(line) = self.lines.get_mut(&computer).filter(|line| line.trial) else { return };
-        line.trial = false;
-        let Some(host) = line.name.clone() else { return };
+        let Some(line) = self.lines.get_mut(&computer).filter(|line| line.origin.trial()) else { return };
+        line.origin.adopt();
+        let Some(host) = line.origin.host().map(str::to_string) else { return };
         let mut list = self.settings().computers.clone();
-        match replacing.and_then(|old| self.lines.get(&old)).and_then(|line| line.name.clone()) {
+        match replacing.and_then(|old| self.lines.get(&old)).and_then(|line| line.origin.host().map(str::to_string)) {
             Some(old) => {
                 for entry in &mut list {
                     if entry.trim() == old {
@@ -261,7 +274,7 @@ impl Shell {
 
     /// The person gave up on a computer being tried: its line goes.
     pub fn drop_trial(&mut self, computer: Computer, cx: &mut Context<Self>) {
-        if self.lines.get(&computer).is_some_and(|line| line.trial) {
+        if self.lines.get(&computer).is_some_and(|line| line.origin.trial()) {
             self.drop_computer(computer, cx);
             cx.notify();
         }
@@ -270,7 +283,7 @@ impl Shell {
     /// "Remove" in a computer's menu: out of `computers`, which takes it out
     /// of the window.
     pub fn remove_computer(&mut self, computer: Computer, cx: &mut Context<Self>) {
-        let Some(name) = self.line(computer).name.clone() else { return };
+        let Some(name) = self.line(computer).origin.host().map(str::to_string) else { return };
         let left: Vec<String> = self.settings().computers.iter().filter(|n| n.trim() != name).cloned().collect();
         self.edit_settings(vec![Edit::set(&["computers"], left)], cx);
     }
@@ -289,9 +302,8 @@ impl Shell {
         if replace {
             line.link.replace_next();
         }
-        line.state = LinkState::Connecting;
-        // Asked for: quick tries again (D222).
-        line.tries = 0;
+        // Asked for: at once, and quick tries again (D222).
+        line.reconnect.asked();
         line.link.connect(true);
         cx.notify();
     }

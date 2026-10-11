@@ -283,7 +283,7 @@ impl Shell {
     pub(in crate::gui) fn save(&mut self, cx: &mut Context<Self>) {
         let Some(writer) = &self.layout.writer else { return };
         let failure = writer.last_error();
-        let computers = self.lines.iter().filter_map(|(c, line)| Some((*c, line.name.clone()?))).collect();
+        let computers = self.lines.iter().filter_map(|(c, line)| Some((*c, line.origin.host()?.to_string()))).collect();
         writer.save_owned(WindowsState {
             version: WindowsState::VERSION,
             computers,

@@ -146,7 +146,10 @@ impl Shell {
     /// is answered no at once: nobody waits for that answer.
     pub(in crate::gui) fn on_ask(&mut self, pending: Pending, cx: &mut Context<Self>) {
         let trying = |line: &Line| {
-            matches!(line.state, LinkState::Connecting | LinkState::Reconnecting | LinkState::Installing { .. })
+            matches!(
+                line.reconnect.state(),
+                LinkState::Connecting | LinkState::Reconnecting | LinkState::Installing { .. }
+            )
         };
         let Some(computer) = self.computer_named(&pending.computer).filter(|c| trying(self.line(*c))) else {
             tracing::debug!(computer = %pending.computer, "ssh asks for a try that is over");

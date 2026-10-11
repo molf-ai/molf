@@ -139,20 +139,30 @@ impl App {
         self.root.join(format!("window-{start}.stderr"))
     }
 
-    /// The environment every `molf` of this test runs with.
+    /// The environment every `molf` of this test runs with. What the test
+    /// adds — stand-in agents first on `PATH`, their gates, a key — goes
+    /// where a person's own goes: into the login shell's environment, which
+    /// is the one the daemon gives its sessions (D208). The window gets it
+    /// too, as it would from that shell.
     fn apply(&self, command: &mut Command) {
         self.env.apply(command);
+        let mut exports: Vec<(String, String)> = self.options.env.clone();
         if let Some(dir) = &self.options.path_prepend {
             let path = std::env::var_os("PATH").unwrap_or_default();
             let joined = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&path)))
                 .expect("PATH entries without a colon");
             command.env("PATH", joined);
+            exports.push(("PATH".into(), format!("{}:$PATH", dir.display())));
         }
         command.envs(self.options.env.iter().map(|(k, v)| (k, v)));
         for (name, dir) in &self.options.dirs_in_root {
             let dir = self.root.join(dir);
             std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("could not create {}: {err}", dir.display()));
-            command.env(name, dir);
+            command.env(name, &dir);
+            exports.push((name.clone(), dir.display().to_string()));
+        }
+        if !exports.is_empty() {
+            command.env("SHELL", crate::login_shell(&self.root, &exports));
         }
     }
 
@@ -251,9 +261,7 @@ impl App {
     /// The daemons serving this test's directories. They are nobody's
     /// children, so they are found by the directories in their command line.
     pub fn daemons(&self) -> Vec<u32> {
-        procs::with_cmdline(|args| {
-            args.iter().any(|a| a == "--daemon") && args.iter().any(|a| procs::mentions(a, &self.root))
-        })
+        procs::with_cmdline(|args| procs::is_daemon(args) && args.iter().any(|a| procs::mentions(a, &self.root)))
     }
 
     /// The tray's processes (TR2): the daemon's children, found the same way.
@@ -266,7 +274,8 @@ impl App {
     /// Window processes of this test (daemons and the tray excluded).
     pub fn windows_processes(&self) -> Vec<u32> {
         procs::with_cmdline(|args| {
-            !args.iter().any(|a| a == "--daemon" || a == "--tray")
+            !procs::is_daemon(args)
+                && !args.iter().any(|a| a == "--tray")
                 && args.iter().any(|a| procs::mentions(a, &self.root))
         })
     }
@@ -368,7 +377,7 @@ impl App {
     /// The session whose tab has the keyboard, as the written layout says.
     pub fn front_session(&self) -> SessionId {
         let layout = self.wait_layout("a layout with a session in front", |l| l.front_session().is_some());
-        SessionId(layout.front_session().expect("just checked").0)
+        SessionId(layout.front_session().expect("just checked").id)
     }
 
     pub fn a11y(&self) -> &xa11y::App {
@@ -561,12 +570,18 @@ impl Drop for App {
 /// the entities) — and a test of that binary tests something no person runs. `CARGO_BIN_EXE_*` only exists
 /// for binaries of the same package, so the build is asked for by name, the
 /// way `xtask` asks: afterwards the path holds the plain build again.
+/// `molf-server` of the build under test, beside the window.
+pub fn server_binary() -> PathBuf {
+    app_binary().with_file_name("molf-server")
+}
+
 fn app_binary() -> PathBuf {
     static BUILT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     if let Some(named) = std::env::var_os("MOLF_APP_BIN").map(PathBuf::from) {
-        // The hook too: the daemon runs the one beside its own executable.
+        // The server too: the window starts the one beside its own
+        // executable, and the hook is that file.
         refuse_stale(&named);
-        refuse_stale(&named.with_file_name("molf-hook"));
+        refuse_stale(&named.with_file_name("molf-server"));
         return named;
     }
     // Once per test binary: the tests beside this one wait for the same build.
@@ -576,11 +591,11 @@ fn app_binary() -> PathBuf {
             let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let built = Command::new(cargo)
                 .current_dir(&workspace)
-                .args(["build", "-p", "molf", "-p", "molf-hook"])
+                .args(["build", "-p", "molf", "-p", "molf-server"])
                 .status()
                 .map_err(|err| format!("cargo did not run: {err}"))?;
             if !built.success() {
-                return Err(format!("`cargo build -p molf -p molf-hook` failed: {built}"));
+                return Err(format!("`cargo build -p molf -p molf-server` failed: {built}"));
             }
             Ok(target_dir().join("debug").join("molf"))
         })

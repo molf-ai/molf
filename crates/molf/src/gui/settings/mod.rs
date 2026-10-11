@@ -32,7 +32,10 @@ use gpui_kit::{
 use molf_proto::SettingEdit;
 use serde::Serialize;
 
-use super::shell::{self, Shell};
+use super::{
+    shell::{self, Shell},
+    table::HERE,
+};
 use crate::gui::scale::rems_from_px;
 use crate::{assets::Glyph, t};
 
@@ -137,7 +140,16 @@ const HEIGHT: f32 = 760.;
 /// and turns it there. Outside the shell's update: a window that opens
 /// draws at once, and its view reads the shell.
 pub fn open(section: Option<Section>, cx: &mut App) {
+    open_on(section, None, cx)
+}
+
+/// [`open`], its Daemon pages about `computer`: the one of the tab the
+/// window was opened from (plan/remote.md).
+pub fn open_on(section: Option<Section>, computer: Option<u16>, cx: &mut App) {
     let shell = shell::shell(cx);
+    if let Some(computer) = computer {
+        shell.update(cx, |shell, cx| shell.set_settings_computer(computer, cx));
+    }
     if let Some((handle, view)) = shell.read(cx).settings_window() {
         if let Some(section) = section {
             view.update(cx, |view, cx| view.go(section, cx));
@@ -170,6 +182,38 @@ pub fn open(section: Option<Section>, cx: &mut App) {
         }
         Err(error) => tracing::error!("the settings window did not open: {error}"),
     }
+}
+
+/// Which computer the Daemon pages are about, when the window has more
+/// than one (plan/remote.md): a page of its own per computer would be five
+/// pages times each computer.
+fn computer_select(colors: Colors, cx: &App) -> Option<AnyElement> {
+    let shell = shell::shell(cx);
+    let shell = shell.read(cx);
+    let computers = shell.computers();
+    if computers.len() < 2 {
+        return None;
+    }
+    let current = shell.settings_computer();
+    let named: Vec<(u16, String)> = computers.into_iter().map(|c| (c, shell.computer_name(c))).collect();
+    let shown = named.iter().find(|(c, _)| *c == current).map(|(_, n)| n.clone()).unwrap_or_default();
+    let menu = move |mut menu: gpui_kit::component::menu::PopupMenu, _: &mut Window, _: &mut Context<_>| {
+        for (computer, name) in &named {
+            let computer = *computer;
+            menu = menu.item(widgets::choice(name.clone(), computer == current, move |_, cx| {
+                shell::later(cx, move |shell, cx| shell.set_settings_computer(computer, cx))
+            }));
+        }
+        menu
+    };
+    Some(
+        div()
+            .px_2()
+            .pb_1()
+            .debug_selector(|| "settings-computer".into())
+            .child(widgets::select(colors, "settings-computer", 212., SharedString::from(shown), menu))
+            .into_any_element(),
+    )
 }
 
 /// The window's own close button.
@@ -296,6 +340,7 @@ impl SettingsView {
             .child(item(Section::Microphone, t!("settings-microphone").into(), Some(Glyph::Mic), cx))
             .child(div().h_4())
             .child(group(t!("settings-group-daemon").into()))
+            .children(computer_select(colors, cx))
             .child(item(Section::Sessions, t!("settings-sessions").into(), Some(Glyph::List), cx))
             .child(item(Section::Agents, t!("settings-agents").into(), Some(Glyph::Bot), cx))
             .children(Agent::ALL.map(|agent| item(Section::Agent(agent), agent.name().into(), None, cx)))
@@ -350,13 +395,17 @@ impl SettingsView {
                 )
                 .on_click(move |_, _, cx| {
                     shell::later(cx, move |shell, cx| {
-                        let path = match file {
-                            File::Settings => shell.dirs().settings_file(),
-                            File::Keymap => shell.dirs().keymap_file(),
-                            File::Daemon => shell.dirs().daemon_file(),
+                        let (computer, path) = match file {
+                            File::Settings => (HERE, shell.dirs().settings_file()),
+                            File::Keymap => (HERE, shell.dirs().keymap_file()),
+                            // A path on the machine of the daemon these
+                            // pages are about.
+                            File::Daemon => {
+                                (shell.settings_computer(), shell.machine().daemon_file.as_path().to_path_buf())
+                            }
                         };
                         let window = shell.active_window();
-                        shell.open_config_file(path, window, cx);
+                        shell.open_config_file(computer, path, window, cx);
                     })
                 })
         });

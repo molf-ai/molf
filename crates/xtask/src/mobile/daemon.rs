@@ -1,4 +1,4 @@
-//! A real daemon for the phone's scenarios: `molf --daemon` on
+//! A real daemon for the phone's scenarios: `molf-server daemon` on
 //! directories of its own under `target/mobile-live`, with the network on
 //! a fixed loopback port the emulator reaches as `10.0.2.2`, and a local
 //! client that does what the window would.
@@ -35,7 +35,7 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    /// Builds `molf` and `molf-hook`, then starts a daemon on fresh
+    /// Builds `molf-server`, then starts a daemon on fresh
     /// directories.
     pub fn start(workspace: &Path, out: &Path) -> Result<Self, String> {
         Self::start_with(workspace, out, Vec::new())
@@ -47,13 +47,13 @@ impl Daemon {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let built = Command::new(&cargo)
             .current_dir(workspace)
-            .args(["build", "-q", "-p", "molf", "-p", "molf-hook"])
+            .args(["build", "-q", "-p", "molf-server"])
             .status()
             .map_err(|e| e.to_string())?;
         if !built.success() {
-            return Err("molf did not build".into());
+            return Err("molf-server did not build".into());
         }
-        let binary = super::target_dir(workspace).join("debug").join("molf");
+        let binary = super::target_dir(workspace).join("debug").join("molf-server");
         // A second daemon in the same run — a second computer for the
         // phone — gets directories of its own.
         static STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -117,18 +117,45 @@ impl Daemon {
         self.write_config_with("", enabled)
     }
 
+    /// The person's shell with `env` exported after the profile: a shell
+    /// script that puts the exports in front of the command it is asked to
+    /// run. Written once per daemon, under its root.
+    fn login_shell(&self) -> Result<PathBuf, String> {
+        let real = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/sh".into());
+        let prefix: String = self
+            .env
+            .iter()
+            .map(|(name, value)| format!("export {name}='{}'; ", value.replace('\'', r"'\''")))
+            .collect();
+        let script = format!(
+            "#!/bin/sh\nn=$#; i=0\nfor arg do\n  shift; i=$((i + 1))\n  if [ \"$i\" -eq \"$n\" ]; then set -- \"$@\" {}\"$arg\"; else set -- \"$@\" \"$arg\"; fi\ndone\nexec {real} \"$@\"\n",
+            shell_word(&prefix)
+        );
+        let path = self.root.join("login-shell");
+        std::fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
+        std::fs::write(&path, script).map_err(|e| e.to_string())?;
+        let mut permissions = std::fs::metadata(&path).map_err(|e| e.to_string())?.permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        std::fs::set_permissions(&path, permissions).map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+
     fn spawn(&self) -> Result<(), String> {
         let status = Command::new(&self.binary)
-            .arg("--daemon")
+            .arg("daemon")
             .args(self.dirs.as_args())
             .envs(self.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            // The daemon's sessions get the login shell's environment, not
+            // the daemon's (D208): the stand-ins go through a login shell
+            // of the run's own, as `live::login_shell` does for the window.
+            .env("SHELL", self.login_shell()?)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .map_err(|e| format!("molf --daemon: {e}"))?;
+            .map_err(|e| format!("molf-server daemon: {e}"))?;
         if !status.success() {
-            return Err("molf --daemon did not start".into());
+            return Err("molf-server daemon did not start".into());
         }
         eprintln!("==> daemon on {} (port {})", self.root.display(), self.port);
         Ok(())
@@ -368,4 +395,9 @@ impl Desk {
     pub fn close(self) {
         drop(self.client);
     }
+}
+
+/// `text` as one single-quoted shell word.
+fn shell_word(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }

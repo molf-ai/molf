@@ -20,6 +20,12 @@ pub struct GuiSettings {
     pub sidebar: Sidebar,
     pub agent: Agent,
     pub microphone: Microphone,
+    pub voice: Voice,
+    /// Other computers whose sessions this window shows beside its own, by
+    /// the name `ssh` knows them under — a host or an alias of
+    /// `~/.ssh/config` (D201). The window reaches each through the system's
+    /// `ssh` and starts `molf-server` there.
+    pub computers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -116,6 +122,15 @@ pub struct Agent {
 pub enum Sound {
     System,
     None,
+}
+
+/// Whose daemon turns dictation into text (D203).
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Voice {
+    /// A computer by its name in the window — this one's host name, or a
+    /// name from `computers`; `null` chooses: the computer of the session
+    /// dictated into when its daemon has voice on, else the first that has.
+    pub host: Option<String>,
 }
 
 /// The input this window records dictation from (V3).

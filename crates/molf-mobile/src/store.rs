@@ -42,6 +42,10 @@ pub struct Stored {
     pub identity: Option<(String, String)>,
     #[serde(default)]
     pub hosts: Vec<StoredHost>,
+    /// The host that turns dictation into text, by fingerprint (D203):
+    /// "Use for voice" in its menu. `None` lets the core choose.
+    #[serde(default)]
+    pub voice_host: Option<String>,
 }
 
 impl Stored {

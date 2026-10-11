@@ -97,7 +97,9 @@ fn a_known_call_with_a_malformed_body_is_an_error() {
 #[test]
 fn an_unknown_field_is_ignored_and_a_missing_one_is_an_error() {
     let hello = json!({"t": "hello", "body": {
-        "daemon_version": "0.1.0", "run": "r1", "uptime_secs": 3, "from_the_future": {"x": 1}
+        "daemon_version": "0.1.0", "run": "r1", "uptime_secs": 3, "home": null,
+        "machine": {"host": "h", "os": "linux", "daemon_file": "/d", "shells": [], "login_shell": "/bin/sh"},
+        "from_the_future": {"x": 1}
     }});
     for encoding in BOTH {
         let bytes = encoding.encode(&hello).unwrap();

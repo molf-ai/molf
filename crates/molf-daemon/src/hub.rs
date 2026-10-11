@@ -72,6 +72,8 @@ pub struct Hub {
     /// Names this start of the daemon (PR3).
     pub run: String,
     pub started: Instant,
+    /// What every hello says of this machine (step 4 of plan/remote.md).
+    pub machine: molf_proto::Machine,
     clock: Clock,
     launcher: Launcher,
     registry: Mutex<Registry>,
@@ -147,6 +149,7 @@ impl Hub {
                 remote,
                 run: new_run_id(),
                 started: Instant::now(),
+                machine: crate::machine::read(&dirs),
                 clock,
                 launcher,
                 registry: Mutex::new(Registry::new(problem)),
@@ -310,6 +313,16 @@ impl Hub {
 
     /// The client said it only watches (TR3). It may have been the last thing
     /// keeping the daemon, so the idle check runs again.
+    /// How sessions are started: what a window's hello tells it (D208).
+    pub fn launcher(&self) -> &Launcher {
+        &self.launcher
+    }
+
+    /// A window on another machine said so in its hello (D206).
+    pub fn client_is_window_afar(&self, client: u64) {
+        self.registry.lock().unwrap().set_window_afar(client);
+    }
+
     pub fn client_watches(self: &Arc<Self>, client: u64) {
         self.registry.lock().unwrap().set_watcher(client);
         self.consider_idle_exit();
@@ -686,13 +699,19 @@ impl Hub {
                 }));
             }
             Event::Pwd(Some(path)) => self.cwd_reported(entry, path),
-            // No GUI, no clipboard: a copy made while no window runs is
+            // To the machine of whoever typed here last, when that was a
+            // window from another one: a copy belongs where the person is,
+            // not in the buffer of a machine they are not at (herdr does the
+            // same, research/remote-ssh §4). Otherwise to this machine's
+            // window. No window, no clipboard: a copy made while none runs is
             // lost, as it would be in a terminal that is closed.
             Event::Clipboard { clipboard, text } => {
                 let registry = self.registry.lock().unwrap();
-                if let Some(gui) = registry.gui() {
+                let typist = entry.last_typist.load(Ordering::Acquire);
+                let to = if registry.is_window_afar(typist) { Some(typist) } else { registry.gui() };
+                if let Some(to) = to {
                     let primary = clipboard == Clipboard::Primary;
-                    registry.send_to(gui, Update::Clipboard { session: id, primary, text });
+                    registry.send_to(to, Update::Clipboard { session: id, primary, text });
                 }
             }
             Event::Pwd(None) | Event::Notification { .. } => {}
@@ -860,16 +879,25 @@ impl Hub {
 
     // ------------------------------------------------------------ the GUI seat (A4)
 
+    /// The seat is this machine's (A4): a window from another one never
+    /// takes it, or the window here would lose its own.
     pub fn register_gui(&self, client: u64) -> Result<(), CallError> {
-        self.registry.lock().unwrap().register_gui(client)
+        let mut registry = self.registry.lock().unwrap();
+        if registry.is_window_afar(client) {
+            return Err(CallError::refused(RefusedReason::Remote));
+        }
+        registry.register_gui(client)
     }
 
     /// Whether `client` looks without touching: somebody else holds the
-    /// seat (DM8). A phone never does: it shows the session at its own size,
-    /// and the size follows whoever typed last (MB3).
+    /// seat (DM8). A phone never does, nor a window on another machine: each
+    /// shows the session at its own size, and the size follows whoever typed
+    /// last (MB3).
     pub fn is_observer(&self, client: u64) -> bool {
         let registry = self.registry.lock().unwrap();
-        !registry.is_remote(client) && registry.gui().is_some_and(|gui| gui != client)
+        !registry.is_remote(client)
+            && !registry.is_window_afar(client)
+            && registry.gui().is_some_and(|gui| gui != client)
     }
 
     /// `None` means the answer comes later, when the GUI confirms.

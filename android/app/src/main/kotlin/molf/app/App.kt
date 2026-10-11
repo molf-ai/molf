@@ -48,12 +48,15 @@ fun App(bridge: CoreBridge) {
         androidx.compose.foundation.layout.Box(
             Modifier.fillMaxSize().safeDrawingPadding().semantics { testTagsAsResourceId = true },
         ) {
-            val menu = SessionMenu(
-                onRename = { bridge.showRename(it.id) },
-                onPin = { row, pinned -> bridge.setPinned(row.id, pinned) },
-                onResetName = { bridge.rename(it.id, null) },
-                onStop = { bridge.askStop(it.id) },
-            )
+            // A row's menu acts on the row's own computer.
+            val menuFor = { host: String ->
+                SessionMenu(
+                    onRename = { bridge.showRename(host, it.id) },
+                    onPin = { row, pinned -> bridge.setPinned(host, row.id, pinned) },
+                    onResetName = { bridge.rename(host, it.id, null) },
+                    onStop = { bridge.askStop(host, it.id) },
+                )
+            }
             when (val screen = state.screen) {
                 Screen.Home -> {
                     val current = state.hosts.firstOrNull { it.id == state.current }
@@ -66,9 +69,12 @@ fun App(bridge: CoreBridge) {
                         onLink = bridge::pair,
                         onForget = bridge::forget,
                         onNew = bridge::newSession,
-                        onOpen = { row -> current?.let { bridge.openTerminal(it.id, row.id) } },
-                        menu = menu,
-                        onReorder = { session, index, pinned -> bridge.reorder(session.id, index, pinned) },
+                        onOpen = { host, row -> bridge.openTerminal(host, row.id) },
+                        menuFor = menuFor,
+                        onReorder = { host, session, index, pinned -> bridge.reorder(host, session.id, index, pinned) },
+                        all = state.current == ALL_COMPUTERS,
+                        sessionsOf = { state.sessions[it].orEmpty() },
+                        onVoiceHost = bridge::setVoiceHost,
                     )
                 }
                 is Screen.Terminal -> {
@@ -83,9 +89,11 @@ fun App(bridge: CoreBridge) {
                         onBack = { bridge.back() },
                         textLine = state.textLine,
                         onTextLine = bridge::setTextLine,
-                        menu = menu,
+                        menu = menuFor(screen.host),
                         dictation = state.dictation,
-                        voice = state.voice[screen.host] ?: false,
+                        // Some computer hears it, not only this one (D203);
+                        // read again whenever the state moves.
+                        voice = state.voice.isNotEmpty() && state.hosts.isNotEmpty() && bridge.canDictate(screen.host),
                         onMic = {
                             when {
                                 state.dictation != null -> bridge.stopDictation()
@@ -104,11 +112,15 @@ fun App(bridge: CoreBridge) {
                     onLink = bridge::pair,
                 )
             }
-            state.renaming?.let(bridge::sessionRow)?.let { row ->
-                RenameDialog(session = row, onDismiss = bridge::dismissDialog, onRename = { bridge.rename(row.id, it) })
+            state.renaming?.let { ref ->
+                bridge.sessionRow(ref)?.let { row ->
+                    RenameDialog(session = row, onDismiss = bridge::dismissDialog, onRename = { bridge.rename(ref.host, row.id, it) })
+                }
             }
-            state.stopping?.let(bridge::sessionRow)?.let { row ->
-                StopDialog(session = row, onDismiss = bridge::dismissDialog, onStop = { bridge.stop(row.id) })
+            state.stopping?.let { ref ->
+                bridge.sessionRow(ref)?.let { row ->
+                    StopDialog(session = row, onDismiss = bridge::dismissDialog, onStop = { bridge.stop(ref.host, row.id) })
+                }
             }
         }
     }

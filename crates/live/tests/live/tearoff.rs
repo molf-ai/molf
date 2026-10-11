@@ -97,13 +97,14 @@ fn drag_until(app: &App, from: u32, selector: &str, to: (i32, i32), what: &str, 
 }
 
 fn window_of(layout: &Workspace, session: SessionId) -> Option<u32> {
-    let id = molf_layout::SessionId(session.0);
+    let id = molf_layout::SessionId::new(0, session.0);
     layout.windows().iter().find(|w| w.tabs().any(|t| t.session() == Some(id))).map(|w| w.number)
 }
 
 fn assert_each_once(app: &App, layout: &Workspace) {
     let shown: Vec<_> = layout.windows().iter().flat_map(|w| w.tabs()).filter_map(|t| t.session()).collect();
-    let mut sessions: Vec<_> = app.sessions().unwrap().into_iter().map(|s| molf_layout::SessionId(s.id.0)).collect();
+    let mut sessions: Vec<_> =
+        app.sessions().unwrap().into_iter().map(|s| molf_layout::SessionId::new(0, s.id.0)).collect();
     let mut sorted = shown.clone();
     sorted.sort();
     sessions.sort();

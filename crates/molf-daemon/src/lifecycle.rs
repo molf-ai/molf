@@ -19,8 +19,17 @@ use std::{
 
 use molf_platform::Dirs;
 
+/// The longest socket path both systems accept.
+const SOCKET_PATH_MAX: usize = 103;
+
 pub struct DaemonLock {
     _file: std::fs::File,
+    /// The runtime directory itself, held under a shared lock for the
+    /// daemon's life. `systemd-tmpfiles` empties `/tmp` of anything older
+    /// than ten days, but skips an object under a BSD lock "with everything
+    /// below it" (`tmpfiles.d(5)`) — and a daemon that runs for weeks would
+    /// otherwise lose its socket from under it (research/remote-ssh §1).
+    _dir: std::fs::File,
 }
 
 /// `Ok(None)` means somebody else holds it, which is the same as "a daemon is
@@ -30,7 +39,20 @@ pub fn try_lock(dirs: &Dirs) -> std::io::Result<Option<DaemonLock>> {
     let file = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dirs.lock())?;
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if rc == 0 {
-        return Ok(Some(DaemonLock { _file: file }));
+        // The pid, for `molf-server proxy --replace`: a daemon of another
+        // build cannot be asked to leave in a protocol it does not speak
+        // (D204). Read only while the lock is held, so never a stale one.
+        let mut file = file;
+        let _ = file.set_len(0).and_then(|()| {
+            use std::io::Write;
+            writeln!(file, "{}", std::process::id())
+        });
+        let dir = std::fs::File::open(&dirs.runtime)?;
+        // SAFETY: a plain syscall on a descriptor we own.
+        if unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } != 0 {
+            tracing::warn!("runtime directory not locked: {}", std::io::Error::last_os_error());
+        }
+        return Ok(Some(DaemonLock { _file: file, _dir: dir }));
     }
     let error = std::io::Error::last_os_error();
     if error.raw_os_error() == Some(libc::EWOULDBLOCK) { Ok(None) } else { Err(error) }
@@ -77,6 +99,15 @@ pub fn daemonise(dirs: &Dirs) -> std::io::Result<()> {
 /// is alive is never reached here.
 pub fn bind(dirs: &Dirs, _lock: &DaemonLock) -> std::io::Result<UnixListener> {
     let path = dirs.socket();
+    // `sun_path` is 104 bytes on macOS and 108 on Linux, the terminating
+    // zero included; past that `bind` fails with a message that names
+    // neither the path nor the limit.
+    if path.as_os_str().len() > SOCKET_PATH_MAX {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            format!("socket path is longer than {SOCKET_PATH_MAX} bytes: {}", path.display()),
+        ));
+    }
     if UnixStream::connect(&path).is_ok() {
         return Err(std::io::Error::new(ErrorKind::AddrInUse, "another daemon answers on this socket"));
     }

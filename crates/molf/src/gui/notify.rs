@@ -30,7 +30,7 @@ impl Note {
 pub use linux::Desktop;
 
 #[cfg(not(target_os = "linux"))]
-use molf_proto::SessionId;
+use super::table::Key;
 
 #[cfg(not(target_os = "linux"))]
 pub struct Desktop;
@@ -39,11 +39,11 @@ pub struct Desktop;
 impl Desktop {
     /// Elsewhere GPUI's own system notifications serve (`Shell` falls back
     /// to them when this is `None`).
-    pub fn connect(_clicked: impl Fn(SessionId) + Send + 'static) -> Option<Self> {
+    pub fn connect(_clicked: impl Fn(Key) + Send + 'static) -> Option<Self> {
         None
     }
-    pub fn show(&self, _session: SessionId, _note: Note) {}
-    pub fn retract(&self, _session: SessionId) {}
+    pub fn show(&self, _session: Key, _note: Note) {}
+    pub fn retract(&self, _session: Key) {}
 }
 
 #[cfg(target_os = "linux")]
@@ -53,7 +53,7 @@ mod linux {
         sync::{Arc, Mutex, PoisonError, mpsc},
     };
 
-    use molf_proto::SessionId;
+    use super::super::table::Key;
     use zbus::{
         MatchRule,
         blocking::{Connection, MessageIterator, Proxy},
@@ -70,18 +70,18 @@ mod linux {
     const DEFAULT_ACTION: &str = "default";
 
     enum Command {
-        Show(SessionId, Note),
-        Retract(SessionId),
+        Show(Key, Note),
+        Retract(Key),
     }
 
     /// The server's id of each session's note on screen. Both threads need
     /// it: the sender to replace and close, the listener to name the
     /// session a click was on.
     #[derive(Default)]
-    struct Shown(HashMap<SessionId, u32>);
+    struct Shown(HashMap<Key, u32>);
 
     impl Shown {
-        fn session_of(&self, id: u32) -> Option<SessionId> {
+        fn session_of(&self, id: u32) -> Option<Key> {
             self.0.iter().find(|(_, shown)| **shown == id).map(|(session, _)| *session)
         }
     }
@@ -96,7 +96,7 @@ mod linux {
     impl Desktop {
         /// `None` without a session bus: the dot in the list and on the tab
         /// is still there (S11).
-        pub fn connect(clicked: impl Fn(SessionId) + Send + 'static) -> Option<Self> {
+        pub fn connect(clicked: impl Fn(Key) + Send + 'static) -> Option<Self> {
             let connection = Connection::session()
                 .inspect_err(|error| tracing::warn!("notifications: no session bus: {error}"))
                 .ok()?;
@@ -118,11 +118,11 @@ mod linux {
             Some(Desktop { commands })
         }
 
-        pub fn show(&self, session: SessionId, note: Note) {
+        pub fn show(&self, session: Key, note: Note) {
             let _ = self.commands.send(Command::Show(session, note));
         }
 
-        pub fn retract(&self, session: SessionId) {
+        pub fn retract(&self, session: Key) {
             let _ = self.commands.send(Command::Retract(session));
         }
     }
@@ -163,7 +163,7 @@ mod linux {
                         Ok(id) => {
                             shown.lock().unwrap_or_else(PoisonError::into_inner).0.insert(session, id);
                         }
-                        Err(error) => tracing::warn!(%session, "notification not shown: {error}"),
+                        Err(error) => tracing::warn!(?session, "notification not shown: {error}"),
                     }
                 }
                 Command::Retract(session) => {
@@ -171,7 +171,7 @@ mod linux {
                     if let Some(id) = id
                         && let Err(error) = server.call::<_, _, ()>("CloseNotification", &(id,))
                     {
-                        tracing::debug!(%session, "notification not closed: {error}");
+                        tracing::debug!(?session, "notification not closed: {error}");
                     }
                 }
             }
@@ -182,7 +182,7 @@ mod linux {
     /// not replaced but shown anew, as its id may be given out again. One
     /// stream for both, in the order sent — a click is followed by the note
     /// closing, and read apart the close could win and lose the click.
-    fn listen(connection: Connection, shown: Arc<Mutex<Shown>>, clicked: impl Fn(SessionId)) {
+    fn listen(connection: Connection, shown: Arc<Mutex<Shown>>, clicked: impl Fn(Key)) {
         let rule = MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface(DESTINATION)

@@ -7,7 +7,6 @@ use gpui_kit::component::{Sizable as _, ThemeMode, ThemeRegistry, h_flex, v_flex
 use gpui_kit::{
     AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, div, prelude::*, px,
 };
-use molf_platform::Platform;
 use molf_settings::{
     Edit,
     daemon::{OptionAsAlt, OptionSide},
@@ -285,8 +284,9 @@ impl SettingsView {
             ),
         ];
         // Option as Alt is the daemon's (D133): its engine encodes the keys.
-        // Shown here all the same, where a person looks for it.
-        if Platform::current() == Platform::MacOs
+        // Shown here all the same, where a person looks for it — when the
+        // daemon's machine is a Mac, whatever this one is.
+        if shell.read(cx).machine().os == molf_proto::Os::Macos
             && let Some(daemon) = shell.read(cx).daemon_settings()
         {
             let current = daemon.settings.terminal.option_as_alt;

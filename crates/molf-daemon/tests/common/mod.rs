@@ -60,6 +60,13 @@ pub fn connect_as(daemon: &Daemon, encoding: Encoding) -> Peer {
     peer(connected)
 }
 
+/// A window on another machine, as `molf-server proxy` would carry it
+/// (D206): the proxy only pipes bytes, so the unix socket itself stands in.
+pub fn connect_afar(daemon: &Daemon) -> Peer {
+    let stream = std::os::unix::net::UnixStream::connect(daemon.dirs.socket()).expect("socket");
+    peer(molf_client::connect_remote(stream, Encoding::MessagePack, "test-afar").expect("connect"))
+}
+
 /// The tray's kind of client (TR3).
 pub fn connect_watcher(daemon: &Daemon) -> Peer {
     peer(molf_client::connect_watcher(&daemon.dirs.socket(), Encoding::MessagePack, "test-watcher").expect("connect"))

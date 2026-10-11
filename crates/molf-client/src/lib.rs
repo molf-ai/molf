@@ -29,7 +29,9 @@ use molf_proto::{
     ServerHello, ServerMessage, SessionId, Transport, Update,
 };
 
-pub use connect::{connect, connect_or_start, connect_tls, connect_watcher};
+pub use connect::{
+    connect, connect_as, connect_or_start, connect_or_start_as, connect_remote, connect_tls, connect_watcher,
+};
 
 /// What reaches the owner of the connection without having been asked for.
 #[derive(Debug)]

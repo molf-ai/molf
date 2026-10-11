@@ -1,5 +1,6 @@
 //! The whole path with everything real except the CLI: the installed shim, the
-//! generated hook configuration, this package's `molf-hook`, the socket and the
+//! generated hook configuration, this package's `molf-server` called as
+//! `molf-hook`, the socket and the
 //! adapter's translation.
 //!
 //! The CLI is played in two halves. A stand-in executable is what the shim
@@ -39,7 +40,23 @@ use serde_json::Value;
 #[path = "../../molf-agents/src/busy.rs"]
 mod busy;
 
-const HOOK: &str = env!("CARGO_BIN_EXE_molf-hook");
+/// The hook is `molf-server` under the name `molf-hook` (D202): what the
+/// daemon installs is the server, and agents call the link.
+const SERVER: &str = env!("CARGO_BIN_EXE_molf-server");
+
+/// A link named `molf-hook` to the server, for the tests that call the hook
+/// by hand the way an agent does.
+fn hook() -> &'static Path {
+    static LINK: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("hook-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = dir.join("molf-hook");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(SERVER, &link).unwrap();
+        link
+    });
+    &LINK
+}
 
 struct Bench {
     root: tempfile::TempDir,
@@ -72,7 +89,7 @@ fn bench() -> Bench {
         std::fs::set_permissions(real.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let (sender, reports) = std::sync::mpsc::channel();
-    molf_agents::install_with_path(&shims, &runtime, Path::new(HOOK), real.clone().into(), move |reports| {
+    molf_agents::install_with_path(&shims, &runtime, Path::new(SERVER), real.clone().into(), move |reports| {
         sender.send(reports).unwrap()
     })
     .unwrap();
@@ -160,7 +177,7 @@ impl Bench {
     /// they ran, so once a hook fired after all the others has arrived, every
     /// event before it has — and an event too many would be among them.
     fn signals(&self) -> Vec<HookEvent> {
-        let mut command = Command::new(HOOK);
+        let mut command = Command::new(hook());
         command.args(["claude", "Stop", "-"]);
         run_hook(command, address(&self.socket, SENTINEL), &Value::Null, 5);
         let deadline = Instant::now() + PATIENCE;
@@ -302,7 +319,7 @@ fn an_event_nobody_has_a_meaning_for_is_ignored_not_guessed() {
     let bench = bench();
     let launch = bench.launch("claude", &[]);
     for (agent, event) in [("claude", "PreCompact"), ("claude", "stop"), ("aider", "Stop")] {
-        let mut command = Command::new(HOOK);
+        let mut command = Command::new(hook());
         command.args([agent, event]);
         run_hook(command, bench.agent_env(&launch), &serde_json::json!({}), 5);
     }
@@ -318,7 +335,7 @@ fn an_incomplete_address_does_not_even_connect() {
     let complete = address(&socket, "41-9");
     for missing in ["MOLF_SOCKET", "MOLF_SESSION", "MOLF_INCARNATION", "MOLF_AGENT_RUN"] {
         let env: Vec<_> = complete.iter().filter(|(name, _)| *name != missing).cloned().collect();
-        let mut command = Command::new(HOOK);
+        let mut command = Command::new(hook());
         command.args(["claude", "Stop"]);
         run_hook(command, env, &Value::Null, 1);
     }
@@ -326,7 +343,7 @@ fn an_incomplete_address_does_not_even_connect() {
     // not be pasted into the header as it is.
     let mut env = complete.clone();
     env[1].1 = "7,\"event\":\"Stop\"".into();
-    let mut command = Command::new(HOOK);
+    let mut command = Command::new(hook());
     command.args(["claude", "Stop"]);
     run_hook(command, env, &Value::Null, 1);
 
@@ -340,7 +357,7 @@ fn outside_molf_the_hook_is_silent_and_does_not_even_read_stdin() {
     let (mut unread, mut agent) = std::io::pipe().unwrap();
     agent.write_all(b"{\"prompt\":\"secret\"}").unwrap();
     // The agent's end stays open while the hook runs, as a CLI's may.
-    let output = Command::new(HOOK)
+    let output = Command::new(hook())
         .args(["claude", "UserPromptSubmit"])
         .env_clear()
         .stdin(unread.try_clone().unwrap())
@@ -352,7 +369,7 @@ fn outside_molf_the_hook_is_silent_and_does_not_even_read_stdin() {
     unread.read_to_string(&mut left).unwrap();
     assert_eq!(left, "{\"prompt\":\"secret\"}", "the hook read what was not its business");
 
-    assert_silent_success(&Command::new(HOOK).env_clear().output().unwrap());
+    assert_silent_success(&Command::new(hook()).env_clear().output().unwrap());
 }
 
 #[test]
@@ -363,7 +380,7 @@ fn a_dead_socket_costs_a_moment_and_no_noise() {
     drop(UnixListener::bind(&left_behind).unwrap());
 
     for socket in [&never_there, &left_behind] {
-        let mut command = Command::new(HOOK);
+        let mut command = Command::new(hook());
         command.args(["claude", "Stop", "-"]);
         run_hook(command, address(socket, "1-1"), &Value::Null, 1);
     }
@@ -379,7 +396,7 @@ fn a_daemon_that_stopped_reading_holds_the_agent_for_a_second_at_most() {
     let huge = serde_json::json!({ "prompt": "x".repeat(8 * 1024 * 1024) });
 
     let started = Instant::now();
-    let mut command = Command::new(HOOK);
+    let mut command = Command::new(hook());
     command.args(["claude", "UserPromptSubmit"]);
     run_hook(command, address(&socket, "1-1"), &huge, 5);
     assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
@@ -390,7 +407,7 @@ fn an_agent_that_never_closes_stdin_still_gets_its_event_through() {
     let bench = bench();
     let launch = bench.launch("codex", &[]);
     let started = Instant::now();
-    let mut child = Command::new(HOOK)
+    let mut child = Command::new(hook())
         .args(["codex", "Stop"])
         .env_clear()
         .envs(bench.agent_env(&launch))
@@ -415,7 +432,7 @@ fn raw_message(args: &[&str], stdin: &str) -> (Value, String) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("raw.sock");
     let listener = UnixListener::bind(&socket).unwrap();
-    let mut command = Command::new(HOOK);
+    let mut command = Command::new(hook());
     command.args(args);
     let mut child =
         command.env_clear().envs(address(&socket, "41-9")).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
@@ -472,7 +489,7 @@ fn the_listener_outlives_its_clients_and_not_the_other_way_round() {
     bench.handle.shutdown();
     assert!(UnixStream::connect(&socket).is_err());
     // A hook that fires after the daemon is gone is the dead-socket case.
-    let mut command = Command::new(HOOK);
+    let mut command = Command::new(hook());
     command.args(["claude", "Stop", "-"]);
     run_hook(command, address(&socket, "1-1"), &Value::Null, 1);
 }

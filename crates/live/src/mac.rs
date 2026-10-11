@@ -255,7 +255,7 @@ impl App {
     /// The daemons serving this test's directories, found by the
     /// directories in their command line: they are nobody's children.
     pub fn daemons(&self) -> Vec<u32> {
-        procs::with_cmdline(|line| line.contains("--daemon") && procs::mentions(line, &self.root))
+        procs::with_cmdline(|line| line.contains("molf-server daemon") && procs::mentions(line, &self.root))
     }
 
     /// The tray's processes (TR2), found the same way.
@@ -268,7 +268,7 @@ impl App {
         procs::with_cmdline(|line| {
             procs::mentions(line, &self.root)
                 && line.starts_with(self.binary.to_string_lossy().as_ref())
-                && !line.contains("--daemon")
+                && !line.contains("molf-server")
                 && !line.contains("--tray")
         })
     }
@@ -374,7 +374,7 @@ impl App {
     /// The session whose tab has the keyboard, as the written layout says.
     pub fn front_session(&self) -> SessionId {
         let layout = self.wait_layout("a layout with a session in front", |l| l.front_session().is_some());
-        SessionId(layout.front_session().expect("just checked").0)
+        SessionId(layout.front_session().expect("just checked").id)
     }
 
     // ── What the desktop says ───────────────────────────────────────────
@@ -440,11 +440,11 @@ fn app_binary() -> PathBuf {
             let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let built = Command::new(cargo)
                 .current_dir(&workspace)
-                .args(["build", "-p", "molf", "-p", "molf-hook"])
+                .args(["build", "-p", "molf", "-p", "molf-server"])
                 .status()
                 .map_err(|err| format!("cargo did not run: {err}"))?;
             if !built.success() {
-                return Err(format!("`cargo build -p molf -p molf-hook` failed: {built}"));
+                return Err(format!("`cargo build -p molf -p molf-server` failed: {built}"));
             }
             let target = match std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) {
                 Some(dir) if dir.is_relative() => workspace.join(dir),

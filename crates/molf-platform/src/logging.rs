@@ -1,7 +1,8 @@
 //! Where diagnostics go (D102). Every crate emits `tracing` events; this is
-//! the one place a subscriber is installed, once per process, writing to
-//! stderr — which for the daemon becomes `daemon.log` the moment it detaches,
-//! because detaching redirects the descriptor and not the writer.
+//! the one place a subscriber is installed, once per process, the window's
+//! and `molf-server`'s alike. It writes to stderr, which for the daemon
+//! becomes `daemon.log` the moment it detaches, because detaching redirects
+//! the descriptor and not the writer.
 //!
 //! What gets through is `MOLF_LOG`, in the syntax of `RUST_LOG` (`debug`,
 //! `molf_daemon=debug,molf_session::pty=trace`). The variable has a name of

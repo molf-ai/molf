@@ -3,6 +3,7 @@
 //! it is; `switcher::ShowHere` opens it in this window. Choosing never
 //! changes a session's folder, process or place in the list.
 
+use super::table::Key;
 use gpui_kit::component::{
     ActiveTheme as _, WindowExt as _,
     command::{Command, CommandItem, CommandState},
@@ -11,7 +12,6 @@ use gpui_kit::component::{
 use gpui_kit::{App, AppContext as _, Context, Entity, Focusable as _, SharedString, Window, div, prelude::*};
 use molf_keymap::actions::switcher::ShowHere;
 use molf_layout::Place;
-use molf_proto::SessionId;
 
 use super::{
     palette::{Needle, fuzzy_score, haystack},
@@ -23,7 +23,7 @@ use crate::t;
 struct Switcher {
     window: molf_layout::WindowId,
     search: Entity<CommandState>,
-    visible: Vec<SessionId>,
+    visible: Vec<Key>,
 }
 
 pub fn open(window_id: molf_layout::WindowId, window: &mut Window, cx: &mut App) {
@@ -74,10 +74,10 @@ impl Render for Switcher {
         let items: Vec<CommandItem> = shell
             .sessions_by_recency()
             .into_iter()
-            .filter_map(|session| {
+            .filter_map(|(key, session)| {
                 let cwd = session.cwd.display();
                 fuzzy_score(&needle, &haystack(&format!("{} {} {}", session.name, cwd, session.title)))?;
-                self.visible.push(session.id);
+                self.visible.push(key);
                 let label = SharedString::from(session.name.clone());
                 // The folder and the title are two facts, not one phrase:
                 // the message puts them together.
@@ -86,7 +86,7 @@ impl Render for Switcher {
                 } else {
                     t!("switcher-detail", folder = cwd, title = session.title.as_str())
                 });
-                let location = match shell.window_of_session(session.id) {
+                let location = match shell.window_of_session(key) {
                     Some(window) if window != self.window => {
                         shell.model().window(window).map(|w| t!("session-in-window", n = w.number)).unwrap_or_default()
                     }

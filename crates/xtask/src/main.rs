@@ -1,4 +1,4 @@
-//! `cargo xtask live [filter] [-- test args]`: build `molf` and `molf-hook`,
+//! `cargo xtask live [filter] [-- test args]`: build `molf` and `molf-server`,
 //! then run the `live` tests against that build (TS5).
 //! `cargo xtask mobile-live [scenario…]`: the phone's layer 3, in `mobile.rs`.
 //!
@@ -33,8 +33,9 @@ fn live(passed_on: &[String]) -> ExitCode {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
 
-    // `molf-hook` too: the daemon looks for it next to its own executable.
-    let built = Command::new(&cargo).current_dir(&workspace).args(["build", "-p", "molf", "-p", "molf-hook"]).status();
+    // `molf-server` too: the window starts the daemon from beside itself.
+    let built =
+        Command::new(&cargo).current_dir(&workspace).args(["build", "-p", "molf", "-p", "molf-server"]).status();
     if !built.is_ok_and(|status| status.success()) {
         eprintln!("cargo xtask live: the application did not build");
         return ExitCode::FAILURE;

@@ -65,7 +65,7 @@ impl State {
         let view = cx.weak_entity();
         self.rescanning = rescan;
         shell::later(cx, move |shell, _| {
-            shell.request(Call::Agents { rescan }, move |_, result, cx| {
+            shell.request(shell.settings_computer(), Call::Agents { rescan }, move |_, result, cx| {
                 let _ = view.update(cx, |view, cx| {
                     view.daemon.rescanning = false;
                     if let CallResult::Agents { agents } = result {
@@ -130,7 +130,9 @@ impl SettingsView {
         let font = mono(cx);
         show(&self.daemon.scrollback, terminal.scrollback.to_string(), window, cx);
 
-        let login = login_shell();
+        // The daemon's machine's, not this one's (plan/remote.md, step 4).
+        let machine = shell.read(cx).machine().clone();
+        let login = shell_name(&machine.login_shell);
         let current = terminal.shell.as_ref().map(|program| program.as_str().to_string());
         let shown: AnyElement = match &current {
             None => h_flex()
@@ -143,7 +145,7 @@ impl SettingsView {
                 div().font_family(font.clone()).text_size(rems_from_px(13.)).child(path.clone()).into_any_element()
             }
         };
-        let shells = listed_shells();
+        let shells = machine.shells;
         let view = cx.entity();
         let shell_select = select(colors, "shell", 300., shown, move |mut menu, _, _| {
             menu = menu.item(choice(
@@ -198,7 +200,7 @@ impl SettingsView {
                 .child(div().text_xs().text_color(colors.description).child(t!("settings-lines"))),
         ));
 
-        let sessions = shell.read(cx).sessions();
+        let sessions = shell.read(cx).sessions_of(shell.read(cx).settings_computer());
         let count = sessions.len();
         let working =
             sessions.iter().filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Working)).count();
@@ -345,7 +347,7 @@ impl SettingsView {
         let track = shell.read(cx).daemon_settings().is_some_and(|daemon| daemon.settings.agents.track);
         let now = shell
             .read(cx)
-            .sessions()
+            .sessions_of(shell.read(cx).settings_computer())
             .iter()
             .filter(|s| s.agent.as_ref().is_some_and(|a| a.name == agent.command()))
             .count();
@@ -377,7 +379,7 @@ impl SettingsView {
                 .whitespace_nowrap()
                 .font_family(font.clone())
                 .text_size(rems_from_px(13.))
-                .child(path.display_from(shell.read(cx).dirs().home.as_deref()))
+                .child(path.display_from(shell.read(cx).home()))
                 .into_any_element(),
             None => div()
                 .text_xs()
@@ -449,34 +451,37 @@ impl SettingsView {
         show(&self.daemon.idle, idle.to_string(), window, cx);
         let font = mono(cx);
         let about = if remote { t!("settings-idle-remote") } else { t!("settings-idle-about") };
+        // The tray is this machine's: another computer's daemon has no
+        // desktop to put an icon on (plan/remote.md).
+        let here = shell.read(cx).settings_computer() == crate::gui::table::HERE;
+        let tray_row = here.then(|| {
+            row(
+                colors,
+                t!("settings-tray"),
+                Some(t!("settings-tray-about").into()),
+                switch("tray", t!("settings-tray"), tray, |on, _, cx| {
+                    with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["tray"], on)], cx))
+                }),
+            )
+        });
         v_flex()
             .gap_6()
             .child(card(
                 colors,
-                [
-                    row(
-                        colors,
-                        t!("settings-tray"),
-                        Some(t!("settings-tray-about").into()),
-                        switch("tray", t!("settings-tray"), tray, |on, _, cx| {
-                            with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["tray"], on)], cx))
-                        }),
-                    ),
-                    row(
-                        colors,
-                        div().when(remote, |this| this.text_color(colors.faint)).child(t!("settings-idle")),
-                        Some(about.into()),
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .w(rems_from_px(80.))
-                                    .child(Input::new(&self.daemon.idle).font_family(font).disabled(remote)),
-                            )
-                            .child(div().text_xs().text_color(colors.description).child(t!("settings-seconds"))),
-                    ),
-                ],
+                tray_row.into_iter().chain([row(
+                    colors,
+                    div().when(remote, |this| this.text_color(colors.faint)).child(t!("settings-idle")),
+                    Some(about.into()),
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(rems_from_px(80.))
+                                .child(Input::new(&self.daemon.idle).font_family(font).disabled(remote)),
+                        )
+                        .child(div().text_xs().text_color(colors.description).child(t!("settings-seconds"))),
+                )]),
             ))
             .into_any_element()
     }
@@ -526,77 +531,7 @@ fn confirm_stop_all(sessions: usize, working: usize, window: &mut Window, cx: &m
     });
 }
 
-/// The person's login shell by name, as the daemon would start it.
-fn login_shell() -> String {
-    let path = molf_session::login_shell();
-    std::path::Path::new(&path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or(path)
-}
-
-/// `/etc/shells`, the list a person's system says it has. The daemon runs
-/// on this computer, so the window can read it here.
-fn listed_shells() -> Vec<String> {
-    let text = std::fs::read_to_string("/etc/shells").unwrap_or_default();
-    distinct_shells(&text, |path| std::fs::canonicalize(path).ok())
-}
-
-/// The listed shells, one entry per program. NixOS lists every shell twice,
-/// once under `/run/current-system` and once by its store path, and the
-/// store paths are too long for the menu. Two entries are one program when
-/// they lead to the same file under the same name: the name counts because
-/// `sh` and `bash` are one binary that behaves differently by `argv[0]`.
-/// The shortest path of a program wins, whatever the order of the file: it
-/// fits the menu, and on NixOS it is the one that outlives a garbage
-/// collection. Programs keep the order of their first line.
-fn distinct_shells(text: &str, resolve: impl Fn(&str) -> Option<std::path::PathBuf>) -> Vec<String> {
-    let mut programs: Vec<((std::path::PathBuf, std::ffi::OsString), &str)> = Vec::new();
-    for line in text.lines().map(str::trim).filter(|line| line.starts_with('/')) {
-        let Some(target) = resolve(line) else { continue };
-        let Some(name) = std::path::Path::new(line).file_name() else { continue };
-        let key = (target, name.to_os_string());
-        match programs.iter_mut().find(|(seen, _)| *seen == key) {
-            Some((_, path)) if line.len() < path.len() => *path = line,
-            Some(_) => {}
-            None => programs.push((key, line)),
-        }
-    }
-    programs.into_iter().map(|(_, path)| path.to_string()).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-
-    fn resolve(path: &str) -> Option<PathBuf> {
-        match path {
-            "/gone/fish" => None,
-            p if p.ends_with("zsh") => Some("/nix/store/npyxhaz89j3cj2lqnh01c36m1i3amahp-zsh-5.9.1/bin/zsh".into()),
-            _ => Some("/nix/store/bp3vb652rrh4jnxpnzy33pgwhv6ihr7i-bash-interactive-5.3p9/bin/bash".into()),
-        }
-    }
-
-    #[test]
-    fn a_shell_listed_twice_under_two_paths_is_offered_once() {
-        let text = "\
-# comment
-/run/current-system/sw/bin/zsh
-/nix/store/npyxhaz89j3cj2lqnh01c36m1i3amahp-zsh-5.9.1/bin/zsh
-/run/current-system/sw/bin/bash
-/run/current-system/sw/bin/sh
-/nix/store/bp3vb652rrh4jnxpnzy33pgwhv6ihr7i-bash-interactive-5.3p9/bin/bash
-/nix/store/bp3vb652rrh4jnxpnzy33pgwhv6ihr7i-bash-interactive-5.3p9/bin/sh
-/bin/sh
-/gone/fish
-";
-        assert_eq!(
-            distinct_shells(text, resolve),
-            ["/run/current-system/sw/bin/zsh", "/run/current-system/sw/bin/bash", "/bin/sh"],
-        );
-    }
-
-    #[test]
-    fn the_short_path_wins_even_when_the_store_path_comes_first() {
-        let text = "/nix/store/npyxhaz89j3cj2lqnh01c36m1i3amahp-zsh-5.9.1/bin/zsh\n/run/current-system/sw/bin/zsh\n";
-        assert_eq!(distinct_shells(text, resolve), ["/run/current-system/sw/bin/zsh"]);
-    }
+/// A shell's name, without its folder.
+fn shell_name(path: &str) -> String {
+    std::path::Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or(path.into())
 }

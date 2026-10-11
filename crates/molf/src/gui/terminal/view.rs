@@ -45,7 +45,15 @@ use super::{
 use molf_keymap::actions::{terminal::*, voice as voice_actions};
 
 use crate::{
-    gui::{connection, control::control, look::TerminalLook, scale::rems_from_px, shell, voice},
+    gui::{
+        connection,
+        control::control,
+        look::TerminalLook,
+        scale::rems_from_px,
+        shell,
+        table::{Computer, Key, key},
+        voice,
+    },
     t,
 };
 
@@ -86,7 +94,12 @@ pub enum TerminalEvent {
     Problem(String),
 }
 
+/// How long a panel's size must hold before the daemon hears of it.
+const RESIZE_SETTLES: std::time::Duration = std::time::Duration::from_millis(120);
+
 pub struct TerminalView {
+    /// Whose daemon the session is on: the line its calls go down.
+    computer: Computer,
     session: SessionId,
     info: SessionInfo,
     replica: ScreenReplica,
@@ -114,6 +127,8 @@ pub struct TerminalView {
     at: ScrollView,
     /// Brings the picture to rest on a whole row once the wheel is quiet.
     settle: Option<gpui_kit::Task<()>>,
+    /// The `Resize` for a panel still changing size, sent once it stops.
+    resize_later: Option<gpui_kit::Task<()>>,
     /// Wheel travel not yet worth a notch for a program: a trackpad reports
     /// fractions, and rounding each one away loses slow scrolls entirely.
     wheel_debt: f32,
@@ -182,8 +197,9 @@ fn text_run(text: &str, line_break: bool) -> gpui_kit::accesskit::Node {
 }
 
 impl TerminalView {
-    pub fn new(info: SessionInfo, look: TerminalLook, cx: &mut Context<Self>) -> Self {
+    pub fn new(computer: Computer, info: SessionInfo, look: TerminalLook, cx: &mut Context<Self>) -> Self {
         Self {
+            computer,
             session: info.id,
             grid: (info.cols, info.rows),
             info,
@@ -202,6 +218,7 @@ impl TerminalView {
             scroller: Scroller::new(),
             at: ScrollView { top: 0, fraction: 0.0 },
             settle: None,
+            resize_later: None,
             wheel_debt: 0.0,
             thumb_grab: None,
             search: None,
@@ -216,13 +233,13 @@ impl TerminalView {
     }
 
     fn client(&self, cx: &App) -> Option<Arc<Client>> {
-        connection::client(cx)
+        connection::client(cx, self.computer)
     }
 
     /// The session and the process behind this view right now: what a
     /// result that took its time checks before landing (V2).
-    pub fn address(&self) -> (SessionId, u32) {
-        (self.session, self.info.incarnation)
+    pub fn address(&self) -> (Key, u32) {
+        (key(self.computer, self.session), self.info.incarnation)
     }
 
     fn running(&self) -> bool {
@@ -345,10 +362,11 @@ impl TerminalView {
         // without them (DM13).
         self.send_colors(cx);
         let view = cx.entity().downgrade();
+        let computer = self.computer;
         crate::gui::shell::later(cx, move |shell, _| {
             let call =
                 Call::Attach { session, cols, rows, interval_ms: None, observer: false, overscan: overscan(rows) };
-            shell.request(call, move |_, result, cx| {
+            shell.request(computer, call, move |_, result, cx| {
                 let Some(view) = view.upgrade() else { return };
                 view.update(cx, |view, cx| view.attached_with(result, cx));
             });
@@ -391,7 +409,22 @@ impl TerminalView {
             return;
         }
         self.grid = (cols, rows);
-        if self.attached { self.resize(cx) } else { self.attach(cx) }
+        if !self.attached {
+            return self.attach(cx);
+        }
+        // Once the size has settled, not on every step of a drag: each
+        // change of width makes an agent's TUI redraw, and the frame it
+        // drew at the old width stays behind in the history — a dragged
+        // split edge used to leave a stack of them (research/remote-ssh §4).
+        // Meanwhile the frame of the old size is drawn as it is (T3).
+        self.resize_later = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RESIZE_SETTLES).await;
+            let _ = this.update(cx, |view, cx| {
+                if (view.info.cols, view.info.rows) != view.grid {
+                    view.resize(cx);
+                }
+            });
+        }));
     }
 
     fn resize(&mut self, cx: &mut Context<Self>) {
@@ -531,7 +564,7 @@ impl TerminalView {
         }
         let lines = text.trim_end_matches(['\n', '\r']).lines().count();
         if self.look.confirm_multiline_paste && lines > 1 {
-            let (session, incarnation) = (self.session, self.info.incarnation);
+            let (computer, session, incarnation) = (self.computer, self.session, self.info.incarnation);
             let view = cx.entity().downgrade();
             window.open_alert_dialog(cx, move |alert, _, _| {
                 let (text, view) = (text.clone(), view.clone());
@@ -546,7 +579,7 @@ impl TerminalView {
                             .cancel_text(t!("dialog-cancel")),
                     )
                     .on_ok(move |_, _, cx| {
-                        if let Some(client) = connection::client(cx) {
+                        if let Some(client) = connection::client(cx, computer) {
                             client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
                         }
                         if let Some(view) = view.upgrade() {
@@ -565,7 +598,7 @@ impl TerminalView {
     /// pressed in; a start needs a process here to type into.
     fn on_dictate(&mut self, _: &voice_actions::Dictate, _: &mut Window, cx: &mut Context<Self>) {
         let target = self.running().then(|| voice::Target {
-            session: self.session,
+            session: key(self.computer, self.session),
             incarnation: self.info.incarnation,
             view: cx.weak_entity(),
         });
@@ -622,9 +655,18 @@ impl TerminalView {
         self.replica.line_at(pos.row)
     }
 
-    fn link_at(&self, position: gpui_kit::Point<Pixels>) -> Option<(u64, Link)> {
+    fn link_at(&self, position: gpui_kit::Point<Pixels>, cx: &App) -> Option<(u64, Link)> {
         let at = self.position(position);
-        let link = links::link_at(self.row_at(at)?, at.col, molf_platform::host::name())?;
+        let here = molf_platform::host::name();
+        let link = links::link_at(self.row_at(at)?, at.col, here)?;
+        // A `file://` address is a file of the session's machine. Opened
+        // here only when that machine is this one: a daemon elsewhere
+        // writes paths of its own disk, and whatever lies at the same path
+        // here is something else (T8, plan/remote.md step 4).
+        let elsewhere = crate::gui::shell::shell(cx).read(cx).machine().host != here;
+        if elsewhere && link.url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://")) {
+            return None;
+        }
         Some((at.row, link))
     }
 
@@ -670,7 +712,7 @@ impl TerminalView {
                 // click is a selection (T8). Only what `links` allows is a
                 // link at all.
                 if event.modifiers.secondary()
-                    && let Some((_, link)) = self.link_at(event.position)
+                    && let Some((_, link)) = self.link_at(event.position, cx)
                 {
                     cx.open_url(&link.url);
                     return;
@@ -724,7 +766,7 @@ impl TerminalView {
     }
 
     fn hover(&mut self, position: gpui_kit::Point<Pixels>, modifier: bool, cx: &mut Context<Self>) {
-        let link = modifier.then(|| self.link_at(position)).flatten();
+        let link = modifier.then(|| self.link_at(position, cx)).flatten();
         if link != self.hovered_link {
             self.hovered_link = link;
             cx.notify();
@@ -901,8 +943,9 @@ impl TerminalView {
             direction,
         };
         let view = cx.entity().downgrade();
+        let computer = self.computer;
         crate::gui::shell::later(cx, move |shell, _| {
-            shell.request(call, move |_, result, cx| {
+            shell.request(computer, call, move |_, result, cx| {
                 let Some(view) = view.upgrade() else { return };
                 view.update(cx, |view, cx| view.found(result, cx));
             });

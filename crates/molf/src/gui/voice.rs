@@ -28,7 +28,9 @@ use gpui_kit::{
     Stateful, Task, WeakEntity, div, prelude::*, px,
 };
 use molf_keymap::actions::voice as actions;
-use molf_proto::{Call, CallResult, SessionId};
+use molf_proto::{Call, CallResult};
+
+use super::table::{Computer, Key};
 use molf_voice::{Error, Recorder, record::Level, wav};
 
 use super::{
@@ -48,7 +50,7 @@ pub enum Phase {
 /// Where the text goes, taken when the recording starts.
 #[derive(Clone)]
 pub struct Target {
-    pub session: SessionId,
+    pub session: Key,
     pub incarnation: u32,
     pub view: WeakEntity<TerminalView>,
 }
@@ -57,6 +59,8 @@ pub struct Dictation {
     pub phase: Phase,
     /// The terminal the text goes to (V2).
     pub target: Target,
+    /// Whose daemon recognises it (D203), chosen when it started.
+    host: Computer,
     /// Held while recording; taken by the thread that stops it. `None`
     /// while the microphone is still opening, and after the stop.
     recorder: Option<Recorder>,
@@ -85,8 +89,6 @@ pub struct Voice {
     /// Where recordings come from: the default microphone, or in the tests,
     /// which have none, a recorder nobody feeds.
     open: Open,
-    /// What the daemon said last (V8): off until it says otherwise.
-    pub enabled: bool,
 }
 
 /// Opens a recording from the named microphone, the default for `None`; the
@@ -99,7 +101,7 @@ fn open_named(name: Option<String>, ended: Box<dyn FnOnce() + Send>) -> Result<R
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice { active: None, generations: 0, open: open_named, enabled: false }
+        Voice { active: None, generations: 0, open: open_named }
     }
 }
 
@@ -115,10 +117,10 @@ impl Shell {
         self.voice.active.as_ref()
     }
 
-    /// Whether the daemon has voice input on (V8): the key and the palette
-    /// entry do nothing without it.
+    /// Whether some daemon would recognise (V8, D203): the key and the
+    /// palette entry do nothing without one.
     pub fn voice_enabled(&self) -> bool {
-        self.voice.enabled
+        self.voice_host(None).is_some()
     }
 
     /// `voice::Dictate`: start, or stop what is recording. A press while the
@@ -133,16 +135,13 @@ impl Shell {
     }
 
     fn start_dictation(&mut self, target: Target, cx: &mut Context<Self>) {
-        // Off in daemon.json (V8): the key does nothing, and the palette
-        // has already said why.
-        if !self.voice.enabled {
+        // Off in every daemon.json, or none on the line (V8): the key does
+        // nothing, and the palette has already said why. Chosen now, at the
+        // start: a minute spoken into a recording nobody can send is a
+        // minute lost.
+        let Some(host) = self.voice_host(Some(target.session.computer)) else {
             return;
-        }
-        // Not without the daemon: it is the daemon that recognises, and a
-        // minute spoken into a recording nobody can send is a minute lost.
-        if !self.connected() {
-            return self.notice(t!("palette-disconnected"), cx);
-        }
+        };
         let generation = self.voice.generations + 1;
         self.voice.generations = generation;
         // The microphone may go away before anyone says "stop" (V3): its
@@ -179,6 +178,7 @@ impl Shell {
         self.voice.active = Some(Dictation {
             phase: Phase::Recording,
             target,
+            host,
             recorder: None,
             stop_when_open: false,
             started: Instant::now(),
@@ -228,7 +228,7 @@ impl Shell {
         };
         dictation.watch = None;
         dictation.phase = Phase::Transcribing;
-        let generation = dictation.generation;
+        let (generation, host) = (dictation.generation, dictation.host);
         cx.notify();
 
         let (sender, receiver) = oneshot::channel();
@@ -246,8 +246,8 @@ impl Shell {
                 receiver.await.unwrap_or_else(|_| Err(Error::Transport("the recording thread ended".into())));
             let _ = this.update(cx, |shell, cx| match recorded {
                 Err(error) => shell.dictated(generation, Err(describe(&error)), cx),
-                Ok(_) if !shell.connected() => shell.dictated(generation, Err(t!("palette-disconnected")), cx),
-                Ok(audio) => shell.request(Call::Transcribe { audio }, move |shell, result, cx| {
+                Ok(_) if !shell.connected_to(host) => shell.dictated(generation, Err(t!("palette-disconnected")), cx),
+                Ok(audio) => shell.request(host, Call::Transcribe { audio }, move |shell, result, cx| {
                     let outcome = match result {
                         CallResult::Text { text } => Ok(text),
                         CallResult::Error(error) => Err(crate::errors::describe(&error)),

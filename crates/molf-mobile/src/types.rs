@@ -123,6 +123,10 @@ pub struct HostInfo {
     pub sessions: u32,
     /// Sessions whose agent waits for an answer and has not been seen.
     pub waiting: u32,
+    /// Its daemon has voice input on (V8).
+    pub voice: bool,
+    /// Chosen with "Use for voice" (D203).
+    pub voice_host: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

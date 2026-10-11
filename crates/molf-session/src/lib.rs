@@ -100,6 +100,8 @@ pub struct Launch {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    /// Taken out of the daemon's environment for this process.
+    pub unset: Vec<String>,
     pub cols: u16,
     pub rows: u16,
     pub scrollback: usize,
@@ -119,6 +121,7 @@ impl Launch {
             args: Vec::new(),
             cwd: cwd.into(),
             env: Vec::new(),
+            unset: Vec::new(),
             cols: 80,
             rows: 24,
             scrollback: 10_000,
@@ -960,10 +963,11 @@ fn start(id: SessionId, launch: &Launch, slave: File) -> io::Result<libc::pid_t>
         .args(&launch.args)
         .current_dir(&launch.cwd)
         .envs(default_env(id))
-        .envs(launch.env.iter().map(|(key, value)| (key, value)))
-        .stdin(slave.try_clone()?)
-        .stdout(slave.try_clone()?)
-        .stderr(slave);
+        .envs(launch.env.iter().map(|(key, value)| (key, value)));
+    for name in &launch.unset {
+        command.env_remove(name);
+    }
+    command.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
     // SAFETY: setsid, ioctl and fcntl are async-signal-safe, and nothing
     // else runs here. Standard input is the slave by the time this closure
     // runs.

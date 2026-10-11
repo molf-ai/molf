@@ -11,10 +11,11 @@
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 use molf_platform::Dirs;
-use molf_proto::SessionId;
+use molf_proto::{DESKTOP_VARS, SessionId};
 use molf_session::Launch;
 
 use crate::config::Config;
@@ -28,7 +29,11 @@ pub struct Launcher {
     shell_dir: PathBuf,
     shim_dir: PathBuf,
     hooks_socket: PathBuf,
+    ssh_agent_link: PathBuf,
     installed: bool,
+    /// Where the desktop is, as this machine's window last said (D208);
+    /// `None` until a window has.
+    desktop: Mutex<Option<Vec<(String, String)>>>,
 }
 
 impl Launcher {
@@ -38,7 +43,22 @@ impl Launcher {
         let shell_dir = dirs.shell_dir();
         let installed =
             write_scripts(&shell_dir).map_err(|e| tracing::warn!("shell integration not installed: {e}")).is_ok();
-        Self { shell_dir, shim_dir: dirs.shim_dir(), hooks_socket: dirs.hooks_socket(), installed }
+        Self {
+            shell_dir,
+            shim_dir: dirs.shim_dir(),
+            hooks_socket: dirs.hooks_socket(),
+            ssh_agent_link: dirs.ssh_agent_link(),
+            installed,
+            desktop: Mutex::new(None),
+        }
+    }
+
+    /// A window of this machine said where its desktop is: what new
+    /// sessions get from now on. Sessions already running keep theirs, as
+    /// panes do under tmux.
+    pub fn set_desktop(&self, desktop: Vec<(String, String)>) {
+        let desktop = desktop.into_iter().filter(|(name, _)| DESKTOP_VARS.contains(&name.as_str())).collect();
+        *self.desktop.lock().unwrap() = Some(desktop);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -78,6 +98,24 @@ impl Launcher {
         let path = std::env::var("PATH").unwrap_or_default();
         let path = if config.track_agents { format!("{}:{path}", self.shim_dir.display()) } else { path };
         env.push(("PATH".to_string(), path));
+        // A daemon `molf-server proxy` started has no agent of its own; its
+        // sessions use the newest connection's, through a link the proxy
+        // moves (tmux's `update-environment`). A daemon started at a desk
+        // keeps the desk's agent.
+        if std::env::var_os("SSH_AUTH_SOCK").is_none() && self.ssh_agent_link.symlink_metadata().is_ok() {
+            env.push(("SSH_AUTH_SOCK".to_string(), self.ssh_agent_link.to_string_lossy().into_owned()));
+        }
+
+        // The desktop of the window that spoke last; one it did not name is
+        // taken out, or a session would be told of the window before it.
+        if let Some(desktop) = self.desktop.lock().unwrap().as_ref() {
+            env.extend(desktop.iter().cloned());
+            launch.unset = DESKTOP_VARS
+                .iter()
+                .filter(|name| !desktop.iter().any(|(n, _)| n == *name))
+                .map(|n| n.to_string())
+                .collect();
+        }
 
         if is_shell && config.shell_integration && self.installed {
             self.integrate(&mut launch, &mut env);

@@ -1,9 +1,13 @@
-//! `molf --status` and `molf --stop` (TR8): the daemon from a terminal, where
-//! there is no tray. Both connect as watchers — neither starts a daemon, and
-//! neither keeps one that was about to leave. `molf --pair` and
-//! `molf --devices` (MB4) are the pairing dialog and the device list for a
-//! machine without a window; `--pair` starts the daemon like the window
-//! does, since without one there would be nothing to pair with.
+//! `status` and `stop` (TR8): the daemon from a terminal, where there is no
+//! tray. Both connect as watchers — neither starts a daemon, and neither
+//! keeps one that was about to leave. `pair` and `devices` (MB4) are the
+//! pairing dialog and the device list for a machine without a window;
+//! `pair` starts the daemon like the window does, since without one there
+//! would be nothing to pair with.
+//!
+//! They live here and not in `molf` so that a server without a window has
+//! them too: a phone pairs with a server the same way (plan/remote.md).
+//! `molf --status` and the rest hand over to these.
 
 use std::{
     sync::{
@@ -13,11 +17,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use chrono::{Local, TimeZone as _};
 use molf_client::{Client, Event};
 use molf_platform::Dirs;
-use molf_proto::{Call, CallResult, Encoding, PairingClosedReason, RefusedReason, Update};
+use molf_proto::{Call, CallResult, DeviceInfo, Encoding, PairingClosedReason, RefusedReason, Update};
 
-use crate::{devices, t};
+use crate::t;
 
 /// How long an answer may take. The daemon answers these at once; a daemon
 /// that does not is itself the news.
@@ -79,13 +84,8 @@ pub fn stop(dirs: &Dirs) -> i32 {
 pub fn pair(dirs: &Dirs) -> i32 {
     let name = format!("molf-cli/{}", env!("CARGO_PKG_VERSION"));
     let never = AtomicBool::new(false);
-    let connected = molf_client::connect_or_start(
-        &dirs.socket(),
-        Encoding::MessagePack,
-        &name,
-        || crate::gui::link::spawn_daemon(dirs),
-        &never,
-    );
+    let connected =
+        molf_client::connect_or_start(&dirs.socket(), Encoding::MessagePack, &name, || spawn_daemon(dirs), &never);
     let (framed, hello) = match connected {
         Ok(connected) => connected,
         Err(error) => {
@@ -130,12 +130,7 @@ pub fn pair(dirs: &Dirs) -> i32 {
             println!();
             println!(
                 "{}",
-                t!(
-                    "cli-pair-this-computer",
-                    name = name,
-                    fingerprint = devices::short(&fingerprint),
-                    addrs = addrs.join(", ")
-                )
+                t!("cli-pair-this-computer", name = name, fingerprint = short(&fingerprint), addrs = addrs.join(", "))
             );
             println!("{}", t!("cli-pair-waiting", minutes = expires_in_secs.div_ceil(60)));
             wait_for_pairing(&updates, id, Duration::from_secs(expires_in_secs) + ANSWER)
@@ -207,11 +202,8 @@ pub fn devices(dirs: &Dirs, revoke: Option<&str>) -> i32 {
             println!("{}", t!("cli-devices-none"));
         }
         for device in &devices {
-            println!(
-                "{}",
-                t!("cli-device-line", name = device.name.clone(), fingerprint = devices::short(&device.fingerprint))
-            );
-            println!("{}", devices::dates(device));
+            println!("{}", t!("cli-device-line", name = device.name.clone(), fingerprint = short(&device.fingerprint)));
+            println!("{}", dates(device));
         }
         return 0;
     };
@@ -225,7 +217,7 @@ pub fn devices(dirs: &Dirs, revoke: Option<&str>) -> i32 {
         CallResult::Ok => {
             println!(
                 "{}",
-                t!("cli-device-revoked", name = device.name.clone(), fingerprint = devices::short(&device.fingerprint))
+                t!("cli-device-revoked", name = device.name.clone(), fingerprint = short(&device.fingerprint))
             );
             0
         }
@@ -252,4 +244,38 @@ fn connect(dirs: &Dirs) -> Option<(std::sync::Arc<Client>, std::sync::mpsc::Rece
     )
     .ok()?;
     Some((client, gone))
+}
+
+/// The daemon is this same file with `daemon` (A1), on the same directories.
+fn spawn_daemon(dirs: &Dirs) -> std::io::Result<()> {
+    std::process::Command::new(std::env::current_exe()?)
+        .arg("daemon")
+        .args(dirs.as_args())
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        // The child forks and its parent half exits at once; waiting for it
+        // leaves no zombie behind.
+        .and_then(|mut child| child.wait())
+        .map(drop)
+}
+
+/// The first eight hex digits: what a person compares by eye. The window
+/// shows the same (`molf/src/devices.rs`).
+fn short(fingerprint: &str) -> String {
+    fingerprint.chars().take(8).collect()
+}
+
+/// When the phone was paired and last seen, exactly, in the computer's own
+/// time zone — a phone paired in the evening must not read as paired the
+/// next morning. Two whole sentences, never a fragment in a slot.
+fn dates(device: &DeviceInfo) -> String {
+    let local = |secs: u64| match Local.timestamp_opt(secs as i64, 0).single() {
+        Some(at) => at.format("%Y-%m-%d %H:%M").to_string(),
+        None => String::new(),
+    };
+    let paired = local(device.paired_at);
+    match device.last_seen {
+        Some(at) => t!("device-dates-seen", paired = paired, seen = local(at)),
+        None => t!("device-dates-never-seen", paired = paired),
+    }
 }

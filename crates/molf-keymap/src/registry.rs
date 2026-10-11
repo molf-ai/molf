@@ -252,6 +252,12 @@ commands! {
         /// A new terminal in the active group, in the active tab's folder
         /// (S5).
         NewTerminal () needs [Daemon] => "cmd-workspace-new-terminal";
+        /// A new terminal in the active group on a computer chosen from the
+        /// window's (plan/remote.md), in its home.
+        NewSessionOn () => "cmd-workspace-new-session-on";
+        /// Another computer into the window, chosen from `~/.ssh/config` or
+        /// typed: its name joins `computers` in `settings.json`.
+        AddComputer () => "cmd-workspace-add-computer";
         /// Close the active tab: a pinned session's is hidden and lives on in
         /// the list; any other session ends, with a question when a program
         /// is running in it (D115).

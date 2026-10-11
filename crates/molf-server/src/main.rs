@@ -1,0 +1,164 @@
+//! molf-server: the daemon and what runs beside it, without a window (D202).
+//!
+//!   molf-server daemon    the service that owns the sessions; `molf` starts
+//!                         it from the same directory when none answers
+//!   molf-server status    whether the daemon runs, and with how many sessions
+//!   molf-server stop      stop the daemon and every session in it (DM4)
+//!   molf-server pair      show a code for pairing a phone (MB4)
+//!   molf-server devices   the paired phones; with --revoke FINGERPRINT,
+//!                         forget one
+//!   molf-server proxy     for a window on another machine, through ssh:
+//!                         start the daemon if need be, then join stdio to
+//!                         its socket (`proxy.rs`); `--replace` replaces a
+//!                         daemon of another build
+//!   molf-server print-env FILE
+//!                         this environment into FILE, for `login.rs`
+//!   molf-server hook …    an agent's hook event (also as `molf-hook`, the
+//!                         name of the link agents call; see `hook.rs`)
+//!   molf-server version   this build
+//!
+//! `molf --status` and its kin run these. Every command but `hook` and
+//! `version` takes `--config-dir`, `--state-dir` and `--runtime-dir`, as
+//! every role of `molf` does, so a test never touches the person's own
+//! files.
+
+mod cli;
+mod hook;
+mod i18n;
+mod login;
+mod proxy;
+
+use std::path::Path;
+
+use molf_platform::{Dirs, logging};
+
+/// This build (D204, `build.rs`).
+pub const BUILD: &str = env!("MOLF_BUILD");
+
+/// The flags that take a directory; `Dirs` reads them.
+const DIR_FLAGS: &[&str] = &["--config-dir", "--state-dir", "--runtime-dir"];
+
+fn main() {
+    let mut args = std::env::args();
+    let program = args.next().unwrap_or_default();
+    // First and before anything else: an agent waits for its hooks, and the
+    // hook needs neither a subscriber nor a directory.
+    if Path::new(&program).file_name().is_some_and(|name| name == "molf-hook") {
+        hook::run(args);
+        return;
+    }
+    let Some(command) = args.next() else {
+        eprintln!("{}", t!("server-no-command"));
+        std::process::exit(2);
+    };
+    match command.as_str() {
+        "hook" => hook::run(args),
+        "version" => println!("{}", BUILD),
+        "daemon" => {
+            let (dirs, _) = options(args.collect(), false);
+            logging::init(logging::Role::Daemon);
+            // Not the environment it was started with (D208).
+            let runtime = dirs.runtime.clone();
+            let settle = move || match login::environment(&runtime) {
+                Some(env) => login::become_(env),
+                None => tracing::warn!("login: no environment from the login shell; keeping the one given"),
+            };
+            if let Err(error) = molf_daemon::run(dirs.clone(), start_tray(&dirs), BUILD, settle) {
+                tracing::error!("daemon did not start: {error}");
+                std::process::exit(1);
+            }
+        }
+        "proxy" => {
+            let mut rest: Vec<String> = args.collect();
+            let replace = rest.iter().any(|arg| arg == "--replace");
+            rest.retain(|arg| arg != "--replace");
+            let (dirs, _) = options(rest, false);
+            // Its stderr is the window's ssh's: what goes wrong here is
+            // read there.
+            logging::init(logging::Role::Window);
+            std::process::exit(proxy::run(&dirs, replace, BUILD));
+        }
+        "print-env" => std::process::exit(login::print_env(&args.next().unwrap_or_default())),
+        "status" | "stop" | "pair" | "devices" => {
+            let (dirs, revoke) = options(args.collect(), command == "devices");
+            logging::init(logging::Role::Window);
+            std::process::exit(match command.as_str() {
+                "status" => cli::status(&dirs),
+                "stop" => cli::stop(&dirs),
+                "pair" => cli::pair(&dirs),
+                _ => cli::devices(&dirs, revoke.as_deref()),
+            });
+        }
+        _ => {
+            eprintln!("{}", t!("server-unknown-command", command = command));
+            std::process::exit(2);
+        }
+    }
+}
+
+/// The directory flags, and `--revoke` where `revoke` allows it; anything
+/// else is refused rather than ignored, so a typo does not start a daemon on
+/// the wrong files.
+fn options(args: Vec<String>, revoke: bool) -> (Dirs, Option<String>) {
+    let mut flags = Vec::new();
+    let mut revoked = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--revoke" || arg.starts_with("--revoke=") {
+            if !revoke {
+                eprintln!("{}", t!("server-revoke-alone"));
+                std::process::exit(2);
+            }
+            revoked = match arg.strip_prefix("--revoke=") {
+                Some(value) => Some(value.to_string()),
+                None => match args.next() {
+                    Some(value) => Some(value),
+                    None => {
+                        eprintln!("{}", t!("server-missing-value", option = arg));
+                        std::process::exit(2);
+                    }
+                },
+            };
+        } else if DIR_FLAGS.contains(&arg.as_str()) {
+            let Some(value) = args.next() else {
+                eprintln!("{}", t!("server-missing-value", option = arg));
+                std::process::exit(2);
+            };
+            flags.extend([arg, value]);
+        } else if arg.split_once('=').is_some_and(|(flag, _)| DIR_FLAGS.contains(&flag)) {
+            flags.push(arg);
+        } else {
+            eprintln!("{}", t!("server-unknown-option", option = arg));
+            std::process::exit(2);
+        }
+    }
+    (Dirs::resolve(&flags), revoked)
+}
+
+/// The tray is `molf --tray` with the daemon's directories (TR2), when `molf`
+/// lies beside this file. On a server it does not, and there is no tray —
+/// nor a desktop to show one on.
+fn start_tray(dirs: &Dirs) -> Option<molf_daemon::StartTray> {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
+        return None;
+    }
+    let molf = std::env::current_exe().ok()?.with_file_name("molf");
+    if !molf.is_file() {
+        return None;
+    }
+    let args = dirs.as_args();
+    // The tray is a process of the desktop, like the window, not a session:
+    // it starts in the environment the daemon was started from, taken now,
+    // before the daemon's becomes the login shell's (D208) — which knows no
+    // display and no bus to put an icon on.
+    let started_with: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    Some(Box::new(move || {
+        std::process::Command::new(&molf)
+            .arg("--tray")
+            .args(&args)
+            .env_clear()
+            .envs(started_with.iter().map(|(name, value)| (name, value)))
+            .stdin(std::process::Stdio::null())
+            .spawn()
+    }))
+}

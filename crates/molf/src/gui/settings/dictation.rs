@@ -515,7 +515,7 @@ impl SettingsView {
                     let started = Instant::now();
                     let weak = cx.weak_entity();
                     shell::later(cx, move |shell, _| {
-                        shell.request(Call::Transcribe { audio }, move |_, result, cx| {
+                        shell.request(shell.settings_computer(), Call::Transcribe { audio }, move |_, result, cx| {
                             let _ = weak.update(cx, |view, cx| {
                                 if !matches!(view.dictation.trial, Trial::Waiting { generation: g } if g == generation)
                                 {

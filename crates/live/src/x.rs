@@ -50,6 +50,12 @@ impl X {
         found.stdout.lines().filter_map(|line| line.trim().parse().ok()).collect()
     }
 
+    /// The mapped windows titled `name`, whoever's they are.
+    pub fn windows_named(&self, name: &str) -> Vec<Win> {
+        let found = self.xdotool(&["search", "--onlyvisible", "--name", name]);
+        found.stdout.lines().filter_map(|line| line.trim().parse().ok()).collect()
+    }
+
     pub fn name(&self, win: Win) -> String {
         self.xdotool(&["getwindowname", &win.to_string()]).stdout.trim().to_string()
     }

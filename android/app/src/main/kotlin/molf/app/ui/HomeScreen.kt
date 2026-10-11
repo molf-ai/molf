@@ -25,10 +25,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,26 +86,53 @@ fun HomeScreen(
     onPair: () -> Unit,
     onLink: (String) -> Unit,
     onForget: (String) -> Unit,
-    onNew: () -> Unit,
-    onOpen: (SessionRow) -> Unit,
-    menu: SessionMenu,
-    onReorder: (SessionRow, Int, Boolean) -> Unit,
+    onNew: (String?) -> Unit,
+    onOpen: (String, SessionRow) -> Unit,
+    menuFor: (String) -> SessionMenu,
+    onReorder: (String, SessionRow, Int, Boolean) -> Unit,
+    /// Every computer's sessions, a section each (plan/remote.md).
+    all: Boolean = false,
+    sessionsOf: (String) -> List<SessionRow> = { emptyList() },
+    onVoiceHost: (String?) -> Unit = {},
     /// The list of computers is up from the start: for the screenshots.
     computers: Boolean = false,
 ) {
-    if (current == null) {
+    if (current == null && !all) {
         ConnectScreen(onScan = onPair, onLink = onLink)
         return
     }
     var sheet by remember { mutableStateOf(computers) }
+    var asking by remember { mutableStateOf(false) }
+    if (all || current == null) {
+        Column(Modifier.fillMaxSize().testTag("sessions")) {
+            TopBar {
+                Spacer(Modifier.width(4.dp))
+                AllTitle(hosts, onClick = { sheet = true }, modifier = Modifier.weight(1f))
+                // Which computer the new session goes to is asked first.
+                IconButton(onClick = { asking = true }, modifier = Modifier.testTag("new-session")) {
+                    Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            AllSessions(hosts, sessionsOf, onOpen = onOpen, menuFor = menuFor, modifier = Modifier.weight(1f))
+        }
+        if (sheet) {
+            ComputersSheet(hosts, null, onPick = { sheet = false; onChoose(it) }, onPair = { sheet = false; onPair() }, onForget = {}, onVoiceHost = onVoiceHost, onDismiss = { sheet = false })
+        }
+        if (asking) {
+            NewSessionOn(hosts.filter { it.state == HostState.CONNECTED }, onPick = { asking = false; onNew(it) }, onDismiss = { asking = false })
+        }
+        return
+    }
     var forgetting by remember { mutableStateOf(false) }
     val connected = current.state == HostState.CONNECTED
+    val menu = menuFor(current.id)
     Column(Modifier.fillMaxSize().testTag("sessions")) {
         TopBar {
             Spacer(Modifier.width(4.dp))
             HostTitle(current, hosts, onClick = { sheet = true }, modifier = Modifier.weight(1f))
             // A shell in the computer's home, right away (MB-4).
-            IconButton(onClick = onNew, modifier = Modifier.testTag("new-session")) {
+            IconButton(onClick = { onNew(null) }, modifier = Modifier.testTag("new-session")) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
             }
         }
@@ -120,7 +149,13 @@ fun HomeScreen(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                 )
             }
-            SessionList(sessions, onOpen = onOpen, menu = menu, onReorder = onReorder, modifier = Modifier.fillMaxSize())
+            SessionList(
+                sessions,
+                onOpen = { onOpen(current.id, it) },
+                menu = menu,
+                onReorder = { row, index, pinned -> onReorder(current.id, row, index, pinned) },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
     if (sheet) {
@@ -139,6 +174,7 @@ fun HomeScreen(
                 sheet = false
                 forgetting = true
             },
+            onVoiceHost = onVoiceHost,
             onDismiss = { sheet = false },
         )
     }
@@ -195,10 +231,12 @@ private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, onClick: () -> U
 @Composable
 private fun ComputersSheet(
     hosts: List<HostInfo>,
-    current: HostInfo,
+    /// `null` while all computers are shown.
+    current: HostInfo?,
     onPick: (String) -> Unit,
     onPair: () -> Unit,
     onForget: () -> Unit,
+    onVoiceHost: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -215,8 +253,10 @@ private fun ComputersSheet(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
     ) {
         Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 16.dp).testTag("computers")) {
-            CurrentComputer(current, onForget)
-            hosts.filter { it.id != current.id }.forEach { host ->
+            // On top while there are two to put together (plan/remote.md).
+            if (hosts.size > 1) AllComputersRow(selected = current == null, onClick = { onPick(molf.app.ALL_COMPUTERS) })
+            current?.let { CurrentComputer(it, onForget, onVoiceHost) }
+            hosts.filter { it.id != current?.id }.forEach { host ->
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -258,7 +298,7 @@ private fun ComputersSheet(
 /// The current computer, on a card of its own: which one the list below
 /// switches away from, and the only place its ⋮ lives.
 @Composable
-private fun CurrentComputer(host: HostInfo, onForget: () -> Unit) {
+private fun CurrentComputer(host: HostInfo, onForget: () -> Unit, onVoiceHost: (String?) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(
         Modifier
@@ -284,6 +324,23 @@ private fun CurrentComputer(host: HostInfo, onForget: () -> Unit) {
                 border = BorderStroke(1.dp, Ayu.keyBorder),
                 modifier = Modifier.width(220.dp),
             ) {
+                // Which computer turns dictation into text (D203): this one,
+                // or — ticked already — let the phone choose again.
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clickable {
+                            menu = false
+                            onVoiceHost(if (host.voiceHost) null else host.id)
+                        }
+                        .padding(horizontal = 16.dp)
+                        .testTag("use-for-voice"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.use_for_voice), style = MaterialTheme.typography.bodyLarge, maxLines = 1, modifier = Modifier.weight(1f))
+                    if (host.voiceHost) Icon(Icons.Filled.Check, contentDescription = null, tint = Ayu.accent, modifier = Modifier.size(18.dp))
+                }
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -433,3 +490,166 @@ private fun marked(sentence: String, command: String, cli: String): AnnotatedStr
 
 /// The first address without its port.
 private fun address(host: HostInfo): String = host.addrs.firstOrNull()?.substringBeforeLast(':')?.trim('[', ']') ?: ""
+
+/// The bar while all computers are shown: the words, ▾, and under them
+/// how many are reachable — or who is waiting.
+@Composable
+private fun AllTitle(hosts: List<HostInfo>, onClick: () -> Unit, modifier: Modifier) {
+    val waiting = hosts.filter { it.waiting > 0u }
+    val (line, color) = when {
+        waiting.size == 1 -> stringResource(R.string.waiting_elsewhere, waiting[0].name) to Ayu.orange
+        waiting.size > 1 -> pluralStringResource(R.plurals.waiting_elsewhere_count, waiting.size, waiting.size) to Ayu.orange
+        else -> pluralStringResource(R.plurals.computers_count, hosts.size, hosts.size) to Ayu.cwd
+    }
+    Column(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClickLabel = stringResource(R.string.switch_computer), onClick = onClick)
+            .padding(horizontal = 8.dp)
+            .testTag("switch-computer"),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.all_computers), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Ayu.muted, modifier = Modifier.size(18.dp))
+        }
+        Text(line, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("host-line"))
+    }
+}
+
+/// "All computers" at the top of the sheet: a row like a computer's, the
+/// accent when it is what home shows.
+@Composable
+private fun AllComputersRow(selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .padding(start = 4.dp, end = 4.dp, bottom = 8.dp)
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Ayu.row else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("all-computers"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ComputerBadge(if (selected) Ayu.badge else Ayu.row, if (selected) Ayu.accent else Ayu.muted)
+        Text(stringResource(R.string.all_computers), style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/// Every computer's sessions, a section each, as the desktop's list has
+/// them: the computer's name and, beside it, its state in words; the
+/// pinned rows first, a thin line, the others. A tap opens a session, its
+/// ⋮ is its menu on its own computer. Moving rows is done in a computer's
+/// own list: a row held here does nothing.
+@Composable
+private fun AllSessions(
+    hosts: List<HostInfo>,
+    sessionsOf: (String) -> List<SessionRow>,
+    onOpen: (String, SessionRow) -> Unit,
+    menuFor: (String) -> SessionMenu,
+    modifier: Modifier,
+) {
+    androidx.compose.foundation.lazy.LazyColumn(modifier.fillMaxWidth().testTag("all-sessions")) {
+        hosts.forEach { host ->
+            val rows = sessionsOf(host.id)
+            val pinned = rows.filter { it.pinned }
+            val rest = rows.filter { !it.pinned }
+            val menu = menuFor(host.id)
+            val away = host.state != HostState.CONNECTED
+            item(key = "host-${host.id}") { HostSection(host) }
+            items(pinned, key = { "${host.id}-${it.id}" }) { row -> AllRow(row, away, onOpen = { onOpen(host.id, row) }, menu = menu) }
+            if (pinned.isNotEmpty() && rest.isNotEmpty()) {
+                item(key = "line-${host.id}") {
+                    Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).fillMaxWidth().height(1.dp).background(Ayu.border))
+                }
+            }
+            items(rest, key = { "${host.id}-${it.id}" }) { row -> AllRow(row, away, onOpen = { onOpen(host.id, row) }, menu = menu) }
+            item(key = "gap-${host.id}") { Spacer(Modifier.height(10.dp)) }
+        }
+    }
+}
+
+/// A computer's head in the list of all: its name, and how it stands when
+/// it is not simply there.
+@Composable
+private fun HostSection(host: HostInfo) {
+    val state = when (host.state) {
+        HostState.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.accent
+        HostState.OFFLINE -> stringResource(R.string.host_unreachable) to Ayu.muted
+        else -> null
+    }
+    Row(
+        Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 20.dp).testTag("host-section"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(host.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        state?.let { (words, color) -> Text(words, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1) }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.lazy.LazyItemScope.AllRow(session: SessionRow, away: Boolean, onOpen: () -> Unit, menu: SessionMenu) {
+    Row(
+        Modifier
+            .animateItem()
+            .padding(horizontal = 8.dp)
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .alpha(if (away) 0.45f else 1f)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onOpen)
+            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp)
+            .testTag("session"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AgentDotView(session.agent)
+        Spacer(Modifier.width(12.dp))
+        TwoLines(session.name, session.cwd)
+        SessionMenuButton(session, menu)
+    }
+}
+
+/// `+` while all computers are shown: which one the session goes to,
+/// as a sheet of the reachable ones.
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
+@Composable
+private fun NewSessionOn(hosts: List<HostInfo>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+        containerColor = Ayu.bar,
+        scrimColor = Color(0x8C000000),
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
+    ) {
+        Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 16.dp).testTag("new-session-on")) {
+            Text(
+                stringResource(R.string.new_session_on),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+            hosts.forEach { host ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = { onPick(host.id) })
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("new-on-host"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ComputerBadge(Ayu.row, Ayu.muted)
+                    ComputerLines(host, big = false)
+                }
+            }
+        }
+    }
+}
+

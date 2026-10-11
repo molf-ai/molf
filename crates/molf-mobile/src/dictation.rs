@@ -1,5 +1,6 @@
 //! Dictation from the phone (MB12): Kotlin records, the core gathers the
-//! PCM, and the daemon of the session's host turns it into text.
+//! PCM, and a daemon turns it into text — the one chosen for it, else the
+//! session's own, else any that can (D203).
 
 use molf_proto::{Call, CallResult, InputEvent, SessionId};
 
@@ -17,6 +18,34 @@ const TRANSCRIBE_WAIT: std::time::Duration = std::time::Duration::from_secs(120)
 
 #[uniffi::export]
 impl Core {
+    /// "Use for voice" (D203): `host` turns every dictation into text from
+    /// now on; `None` lets the core choose again. Kept with the hosts.
+    pub fn set_voice_host(&self, host: Option<String>) {
+        {
+            let mut stored = self.inner.stored.lock().unwrap();
+            stored.voice_host = host;
+            stored.save(self.inner.storage.as_ref());
+        }
+        self.inner.listener.hosts_changed();
+    }
+
+    /// Who turns a dictation into a session of `host` into text (D203): the
+    /// host chosen with "Use for voice", when it is connected and has voice
+    /// on; without a choice, `host` itself when it has, else the first that
+    /// has. `None`: nobody would, and the microphone is not offered.
+    pub fn dictation_host(&self, host: String) -> Option<String> {
+        let chosen = self.inner.stored.lock().unwrap().voice_host.clone();
+        let hears =
+            |id: &String| self.with_link_value(id, |link| link.voice() && link.client().is_some()).unwrap_or(false);
+        if let Some(chosen) = chosen {
+            return hears(&chosen).then_some(chosen);
+        }
+        if hears(&host) {
+            return Some(host);
+        }
+        self.hosts().into_iter().map(|h| h.id).find(hears)
+    }
+
     /// The microphone opened for `session`: the address is taken now (V2),
     /// whatever is in front when it ends.
     pub fn dictation_start(&self, host: String, session: u64) {
@@ -56,17 +85,22 @@ impl Core {
             listener.dictation_done(host.clone(), session, text, delivered, notice.to_string());
         };
         let audio = molf_voice::wav::wrap(&pcm);
-        let Some(client) = self.with_link_value(&host, crate::host::HostLink::client).flatten() else {
+        // Heard by the host chosen for it (D203); the text goes into the
+        // session, on its own host.
+        let hearer = self.dictation_host(host.clone());
+        let Some(listening) = hearer.and_then(|h| self.with_link_value(&h, crate::host::HostLink::client).flatten())
+        else {
             return done(String::new(), false, "voice_failed");
         };
-        match client.call_blocking(Call::Transcribe { audio }, TRANSCRIBE_WAIT) {
+        match listening.call_blocking(Call::Transcribe { audio }, TRANSCRIBE_WAIT) {
             CallResult::Text { text } if text.trim().is_empty() => done(String::new(), false, "voice_nothing_heard"),
             CallResult::Text { text } => {
                 // Into the session the recording began in (V2); gone
                 // meanwhile, the text is the interface's to keep.
                 let incarnation = self.with_link_value(&host, |link| link.incarnation(SessionId(session))).flatten();
-                match incarnation {
-                    Some(incarnation) => {
+                let client = self.with_link_value(&host, crate::host::HostLink::client).flatten();
+                match incarnation.zip(client) {
+                    Some((incarnation, client)) => {
                         client.input(
                             SessionId(session),
                             incarnation,

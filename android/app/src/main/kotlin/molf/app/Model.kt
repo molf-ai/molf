@@ -47,12 +47,21 @@ interface LastHost {
 
 enum class PairError { NotALink, Unreachable, Refused, Failed }
 
+/// What home shows instead of one computer: every computer's sessions,
+/// a section each (plan/remote.md, step 8). Kept as the current one is.
+const val ALL_COMPUTERS = "*all*"
+
+/// A session on its computer: what a dialog about a row is about, now that
+/// home may show rows of several.
+data class SessionRef(val host: String, val id: ULong)
+
 /// Everything the interface draws, as one value: the core's snapshots and
 /// where the person is.
 data class AppState(
     val hosts: List<HostInfo> = emptyList(),
     val sessions: Map<String, List<SessionRow>> = emptyMap(),
-    /// The computer home shows; none only while nothing is paired.
+    /// The computer home shows, or [ALL_COMPUTERS]; none only while nothing
+    /// is paired.
     val current: String? = null,
     val screen: Screen = Screen.Home,
     val pairing: Boolean = false,
@@ -67,8 +76,8 @@ data class AppState(
     val notice: String? = null,
     /// The session whose name is being edited, or whose stop is being
     /// asked about. The menu before them is the row's own.
-    val renaming: ULong? = null,
-    val stopping: ULong? = null,
+    val renaming: SessionRef? = null,
+    val stopping: SessionRef? = null,
     /// The microphone is open, or the daemon is listening to what it heard.
     val dictation: Dictation? = null,
 )
@@ -108,10 +117,13 @@ class CoreBridge(
     /// The state with `hosts` in it and a current computer that is one of
     /// them: the one asked for, else the one kept, else the first. A
     /// forgotten current gives way to the next paired one.
+    /// "All computers" only while there are two or more to show.
     private fun withHosts(state: AppState, hosts: List<HostInfo>, wanted: String? = state.current): AppState {
-        val current = wanted?.takeIf { w -> hosts.any { it.id == w } } ?: hosts.firstOrNull()?.id
+        val all = wanted == ALL_COMPUTERS && hosts.size > 1
+        val current = if (all) ALL_COMPUTERS else wanted?.takeIf { w -> hosts.any { it.id == w } } ?: hosts.firstOrNull()?.id
         if (current != null && current != state.current) lastHost.save(current)
-        val sessions = if (current != null && current !in state.sessions) state.sessions + (current to core.sessions(current)) else state.sessions
+        val shown = if (all) hosts.map { it.id } else listOfNotNull(current)
+        val sessions = state.sessions + shown.filter { it !in state.sessions }.associateWith { core.sessions(it) }
         return state.copy(hosts = hosts, current = current, sessions = sessions)
     }
 
@@ -190,7 +202,7 @@ class CoreBridge(
     fun startDictation(context: android.content.Context) {
         val shown = _state.value.screen as? Screen.Terminal ?: return
         // No key on screen without it; a call from elsewhere is still no.
-        if (_state.value.voice[shown.host] != true) return
+        if (!canDictate(shown.host)) return
         if (_state.value.dictation != null) return
         core.dictationStart(shown.host, shown.session)
         _state.update { it.copy(dictation = Dictation(shown.host, shown.session)) }
@@ -216,6 +228,15 @@ class CoreBridge(
         recorder = null
         core.dictationDiscard()
         _state.update { it.copy(dictation = null) }
+    }
+
+    /// Whether a dictation into a session of `host` would be heard by
+    /// some computer (D203): the core's rule, asked when drawn.
+    fun canDictate(host: String): Boolean = core.dictationHost(host) != null
+
+    /// "Use for voice" in a computer's menu, or taken back with `null`.
+    fun setVoiceHost(host: String?) {
+        scope.launch { core.setVoiceHost(host) }
     }
 
     /// Who posts the agents' notifications (MB9); none on the JVM.
@@ -319,16 +340,18 @@ class CoreBridge(
 
     // ---------------------------------------------------------------- managing (MB-4)
 
+    /// The computer a new session goes to without asking: the one shown.
     private fun host(): String? = when (val screen = _state.value.screen) {
         is Screen.Terminal -> screen.host
-        else -> _state.value.current
+        else -> _state.value.current?.takeIf { it != ALL_COMPUTERS }
     }
 
-    fun sessionRow(id: ULong): SessionRow? = host()?.let { h -> _state.value.sessions[h].orEmpty().firstOrNull { it.id == id } }
+    fun sessionRow(ref: SessionRef): SessionRow? = _state.value.sessions[ref.host].orEmpty().firstOrNull { it.id == ref.id }
 
-    /// A shell in the home of the host, then straight into it.
-    fun newSession() {
-        val host = host() ?: return
+    /// A shell in the home of `host` — the one shown when none is named —
+    /// then straight into it.
+    fun newSession(on: String? = null) {
+        val host = on ?: host() ?: return
         scope.launch {
             try {
                 val id = core.spawn(host, cells.first.toUShort(), cells.second.toUShort())
@@ -342,42 +365,38 @@ class CoreBridge(
     /// The rename or stop dialog goes away with nothing done.
     fun dismissDialog() = _state.update { it.copy(renaming = null, stopping = null) }
 
-    fun showRename(id: ULong) = _state.update { it.copy(renaming = id, stopping = null) }
+    fun showRename(host: String, id: ULong) = _state.update { it.copy(renaming = SessionRef(host, id), stopping = null) }
 
-    fun rename(id: ULong, name: String?) {
-        val host = host() ?: return
+    fun rename(host: String, id: ULong, name: String?) {
         _state.update { it.copy(renaming = null) }
         scope.launch { core.rename(host, id, name) }
     }
 
-    fun setPinned(id: ULong, pinned: Boolean) {
-        val host = host() ?: return
+    fun setPinned(host: String, id: ULong, pinned: Boolean) {
         scope.launch { core.setPinned(host, id, pinned) }
     }
 
-    /// A row dragged to `index` of the whole list, into the section
+    /// A row dragged to `index` of its computer's list, into the section
     /// `pinned` names (S3, D115). The list shows the daemon's answer.
-    fun reorder(id: ULong, index: Int, pinned: Boolean) {
-        val host = host() ?: return
+    fun reorder(host: String, id: ULong, index: Int, pinned: Boolean) {
         scope.launch { core.reorder(host, id, index.toUInt(), pinned) }
     }
 
     /// Stop asks first when an agent lives in the session (S2); a shell
     /// goes without a question.
-    fun askStop(id: ULong) {
-        val row = sessionRow(id)
-        if (row?.agent != null) {
-            _state.update { it.copy(renaming = null, stopping = id) }
+    fun askStop(host: String, id: ULong) {
+        val ref = SessionRef(host, id)
+        if (sessionRow(ref)?.agent != null) {
+            _state.update { it.copy(renaming = null, stopping = ref) }
         } else {
-            stop(id)
+            stop(host, id)
         }
     }
 
-    fun stop(id: ULong) {
-        val host = host() ?: return
+    fun stop(host: String, id: ULong) {
         val shown = _state.value.screen
         _state.update { it.copy(stopping = null) }
-        if (shown is Screen.Terminal && shown.session == id) back()
+        if (shown is Screen.Terminal && shown.host == host && shown.session == id) back()
         scope.launch { core.stopSession(host, id) }
     }
 
@@ -414,7 +433,8 @@ class CoreBridge(
         return true
     }
 
-    /// Another computer picked in home's bar; kept for the next launch.
+    /// Another computer picked in home's bar, or [ALL_COMPUTERS]; kept for
+    /// the next launch.
     fun choose(host: String) {
         _state.update { withHosts(it, it.hosts, wanted = host) }
     }

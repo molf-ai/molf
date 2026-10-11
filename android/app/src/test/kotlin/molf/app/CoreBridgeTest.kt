@@ -245,6 +245,32 @@ class CoreBridgeTest {
         assertEquals("a", state.current)
     }
 
+    /// The IO pool runs what was launched in any order: whatever order the
+    /// writes of a quick A → B → A run in, the core keeps A.
+    @Test
+    fun aQuickBackAndForthKeepsTheLastChoice() {
+        val queued = mutableListOf<Runnable>()
+        val pool = CoroutineScope(Executor { queued += it }.asCoroutineDispatcher())
+        fun drainBackwards() {
+            while (queued.isNotEmpty()) {
+                val batch = queued.reversed()
+                queued.clear()
+                batch.forEach { it.run() }
+            }
+        }
+        core.hosts = listOf(host("a"), host("b"))
+        val bridge = CoreBridge(NoStorage, "jvm", scope = pool, pty = inline) { _, _ -> core }
+        drainBackwards()
+        assertEquals("a", core.current)
+        bridge.choose("b")
+        bridge.choose("a")
+        bridge.choose("b")
+        bridge.choose("a")
+        drainBackwards()
+        assertEquals("a", bridge.state.value.current)
+        assertEquals("a", core.current)
+    }
+
     @Test
     fun forgettingTheCurrentComputerMovesToTheNext() {
         core.hosts = listOf(host("a"), host("b"))

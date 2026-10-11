@@ -5,6 +5,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import molf.app.ui.TerminalActions
@@ -111,8 +113,6 @@ class CoreBridge(
     private fun withHosts(state: AppState, hosts: List<HostInfo>, wanted: String? = state.current): AppState {
         val all = wanted == ALL_COMPUTERS && hosts.size > 1
         val current = if (all) ALL_COMPUTERS else wanted?.takeIf { w -> hosts.any { it.id == w } } ?: hosts.firstOrNull()?.id
-        // Kept by the core between launches: the app opens on it (D149).
-        if (current != null && current != state.current) scope.launch { core.setCurrentHost(current) }
         val shown = if (all) hosts.map { it.id } else listOfNotNull(current)
         val sessions = state.sessions + shown.filter { it !in state.sessions }.associateWith { core.sessions(it) }
         return state.copy(hosts = hosts, current = current, sessions = sessions)
@@ -401,6 +401,16 @@ class CoreBridge(
         val hosts = core.hosts()
         val kept = core.currentHost() ?: formerCurrent
         _state.update { withHosts(it, hosts, kept) }
+        // Kept by the core between launches: the app opens on it (D149).
+        // Written from the state, by one collector: not from inside
+        // `update`, whose function runs again when another update wins the
+        // race, nor as a launch per change, whose order the IO pool does not
+        // keep — after a quick A → B → A the core could keep B.
+        scope.launch {
+            state.map { it.current }.distinctUntilChanged().collect { current ->
+                if (current != null) core.setCurrentHost(current)
+            }
+        }
     }
 
     fun start() = core.start()

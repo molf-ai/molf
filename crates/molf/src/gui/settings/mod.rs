@@ -33,7 +33,7 @@ use molf_proto::SettingEdit;
 use serde::Serialize;
 
 use super::{
-    shell::{self, Shell},
+    shell::{self, LinkState, Shell},
     table::HERE,
 };
 use crate::gui::scale::rems_from_px;
@@ -195,8 +195,24 @@ fn computer_select(colors: Colors, cx: &App) -> Option<AnyElement> {
         return None;
     }
     let current = shell.settings_computer();
-    let named: Vec<(u16, String)> = computers.into_iter().map(|c| (c, shell.computer_name(c))).collect();
-    let shown = named.iter().find(|(c, _)| *c == current).map(|(_, n)| n.clone()).unwrap_or_default();
+    let shown = shell.computer_name(current);
+    // Each with how it stands, in words: a page of a computer that is away
+    // shows nothing to change (D211).
+    let named: Vec<(u16, String)> = computers
+        .into_iter()
+        .map(|c| {
+            let host = shell.computer_name(c);
+            let label = match shell.link_state_of(c) {
+                _ if c == HERE => t!("computer-choice-here", host = host.as_str()),
+                LinkState::Connected => host,
+                LinkState::Connecting | LinkState::Reconnecting | LinkState::Stopped => {
+                    t!("computer-choice-away", host = host.as_str())
+                }
+                _ => t!("computer-choice-trouble", host = host.as_str()),
+            };
+            (c, label)
+        })
+        .collect();
     let menu = move |mut menu: gpui_kit::component::menu::PopupMenu, _: &mut Window, _: &mut Context<_>| {
         for (computer, name) in &named {
             let computer = *computer;
@@ -354,7 +370,16 @@ impl SettingsView {
                     .text_xs()
                     .line_height(rems_from_px(17.))
                     .text_color(colors.faint)
-                    .child(t!("settings-daemon-shared")),
+                    .child({
+                        let shell = shell::shell(cx).read(cx);
+                        let computer = shell.settings_computer();
+                        if computer == HERE {
+                            t!("settings-daemon-shared")
+                        } else {
+                            let host = shell.computer_name(computer);
+                            t!("settings-daemon-shared-there", host = host.as_str())
+                        }
+                    }),
             )
     }
 

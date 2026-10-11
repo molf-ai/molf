@@ -826,6 +826,12 @@ impl Shell {
         cx.notify();
     }
 
+    /// Whether `computer` is on the line and recognises speech: a
+    /// dictation could go there (D203).
+    pub fn hears(&self, computer: Computer) -> bool {
+        self.lines.get(&computer).is_some_and(|l| l.voice && l.state == LinkState::Connected)
+    }
+
     pub fn computers(&self) -> Vec<Computer> {
         self.lines.keys().copied().collect()
     }

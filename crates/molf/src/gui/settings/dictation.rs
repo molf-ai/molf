@@ -131,10 +131,56 @@ impl SettingsView {
         });
     }
 
+    /// Which computer recognises (D214): a setting of this window's,
+    /// `voice.host` in `settings.json`, first on the page of the thing it
+    /// is about — and under it, in words, what that means now.
+    fn runs_on(&self, colors: Colors, cx: &Context<Self>) -> AnyElement {
+        let shell = shell::shell(cx);
+        let shell = shell.read(cx);
+        let named = shell.settings().voice.host.clone();
+        let computers: Vec<(u16, String, bool)> =
+            shell.computers().into_iter().map(|c| (c, shell.computer_name(c), shell.hears(c))).collect();
+        let now = match &named {
+            Some(host) if computers.iter().any(|(_, name, hears)| name == host && *hears) => {
+                t!("runs-on-there", host = host.as_str())
+            }
+            Some(host) => t!("runs-on-away", host = host.as_str()),
+            None => match computers.iter().find(|(_, _, hears)| *hears) {
+                Some(_) => t!("runs-on-automatic"),
+                None => t!("runs-on-nobody"),
+            },
+        };
+        let shown: SharedString = named.clone().unwrap_or_else(|| t!("runs-on-automatic-choice")).into();
+        let picker = super::widgets::select(colors, "runs-on", 212., shown, move |mut menu, _, _| {
+            menu = menu.item(choice(t!("runs-on-automatic-choice"), named.is_none(), |_, cx| {
+                shell::later(cx, |shell, cx| shell.edit_settings(vec![molf_settings::Edit::remove(&["voice", "host"])], cx))
+            }));
+            menu = menu.separator();
+            for (_, name, hears) in &computers {
+                let label = if *hears { name.clone() } else { t!("runs-on-choice-away", host = name.as_str()) };
+                let picked = name.clone();
+                menu = menu.item(choice(label, named.as_deref() == Some(name.as_str()), move |_, cx| {
+                    let picked = picked.clone();
+                    shell::later(cx, move |shell, cx| {
+                        shell.edit_settings(vec![molf_settings::Edit::set(&["voice", "host"], picked)], cx)
+                    })
+                }));
+            }
+            menu
+        });
+        let picker = div().debug_selector(|| "runs-on".into()).child(picker);
+        card(colors, [row(colors, t!("runs-on"), Some(now.into()), picker)]).into_any_element()
+    }
+
     pub(super) fn dictation_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let runs_on = self.runs_on(colors, cx);
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings() else {
-            return div().text_sm().text_color(colors.description).child(t!("settings-daemon-away")).into_any_element();
+            return v_flex()
+                .gap_6()
+                .child(runs_on)
+                .child(div().text_sm().text_color(colors.description).child(t!("settings-daemon-away")))
+                .into_any_element();
         };
         let voice = daemon.settings.voice.clone();
         let font = mono(cx);
@@ -287,6 +333,7 @@ impl SettingsView {
         let dimmed = !voice.enabled;
         v_flex()
             .gap_6()
+            .child(runs_on)
             .child(enabled)
             .child(
                 v_flex()

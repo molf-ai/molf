@@ -247,9 +247,10 @@ TR3). Окно с другой машины называет себя `remote` (
 `InputRejected`, `OpenWindow`,
 `Clipboard { session, primary, text }` — только окну на месте GUI
 ([terminal.md](terminal.md) T5, D200),
-`ShuttingDown`, `Problems` — что не так с файлом состояния (отложен как
-улика, не читается, не пишется) и с сетью (`remote_listen`,
-`remote_identity`), всем набором сразу, кодами и данными (D91);
+`ShuttingDown`, `Problems` — что не так с сетью (`remote_listen`,
+`remote_identity`), всем набором сразу, кодами и данными (D91; проблем
+файла состояния нет с тех пор, как его нет, D216); `Named { name }` — всем,
+когда меняется `name` в `daemon.json` (D218);
 `DevicePaired`, `PairingClosed { reason }`, `MobileSettings { extra_keys }`
 — [mobile.md](mobile.md); `Voice { enabled }` подписчику вслед за `Problems` и
 при смене `voice.enabled` — [voice.md](voice.md) V8; `DaemonSettings` —

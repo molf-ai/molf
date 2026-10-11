@@ -283,6 +283,7 @@ link-failed-server = molf is there but could not start.
 link-failed-unexpected = molf there answered in a way this version does not understand.
 link-failed-old-stayed = The other build of molf did not stop: { $detail }
 link-failed-daemon = molf there did not answer as expected: { $detail }
+link-failed-here = molf on this computer did not answer as expected: { $detail }
 link-failed-copy = molf could not be copied there: { $detail }
 runs-on = Runs on
 runs-on-elsewhere = Which computer recognises this app's dictation is chosen in Microphone.

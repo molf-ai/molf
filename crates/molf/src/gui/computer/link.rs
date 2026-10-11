@@ -78,9 +78,11 @@ pub enum Failure {
     Unexpected,
     /// This machine's daemon of another build did not stop for this one.
     OldStayed(String),
-    /// The daemon's line broke during the handshake, or this machine's
-    /// daemon could not be reached or started.
+    /// The line to the daemon there broke during the handshake.
     Daemon(String),
+    /// This machine's daemon could not be reached or started, or its line
+    /// broke during the handshake: not "there", and its log is here.
+    Here(String),
     /// This machine's file could not be read or the copy not written.
     Copy(String),
 }
@@ -105,6 +107,7 @@ impl Failure {
             Failure::Unexpected => t!("link-failed-unexpected"),
             Failure::OldStayed(detail) => t!("link-failed-old-stayed", detail = detail.as_str()),
             Failure::Daemon(detail) => t!("link-failed-daemon", detail = detail.as_str()),
+            Failure::Here(detail) => t!("link-failed-here", detail = detail.as_str()),
             Failure::Copy(detail) => t!("link-failed-copy", detail = detail.as_str()),
         }
     }
@@ -312,11 +315,11 @@ impl Backend for Daemon {
                     // A daemon that cannot start says why in its log.
                     Err(error @ (NoDaemon::NotStarted(_) | NoDaemon::Cancelled)) => {
                         let detail = format!("{error}; see {}", dirs.daemon_log().display());
-                        let _ = sender.unbounded_send(LinkEvent::Failed(Failure::Daemon(detail)));
+                        let _ = sender.unbounded_send(LinkEvent::Failed(Failure::Here(detail)));
                         return;
                     }
                     Err(error @ NoDaemon::NotRunning(_)) => {
-                        let _ = sender.unbounded_send(LinkEvent::Failed(Failure::Daemon(error.to_string())));
+                        let _ = sender.unbounded_send(LinkEvent::Failed(Failure::Here(error.to_string())));
                         return;
                     }
                 };
@@ -325,7 +328,7 @@ impl Backend for Daemon {
                 // sessions there (D208).
                 let hello = ClientHello::new(&name, Role::Window { desktop: Some(desktop()) });
                 let connection = molf_client::over(stream, encoding, hello);
-                start_client(connection, &sender);
+                start_client(connection, &sender, Failure::Here);
             })
             .expect("connect thread");
     }
@@ -340,6 +343,7 @@ impl Backend for Daemon {
 fn start_client<S: Transport>(
     connection: Result<(molf_proto::Framed<S>, ServerHello), ProtocolError>,
     sender: &UnboundedSender<LinkEvent>,
+    failure: fn(String) -> Failure,
 ) {
     let events = sender.clone();
     let gate = Arc::new(Mutex::new(()));
@@ -362,7 +366,7 @@ fn start_client<S: Transport>(
     });
     let _ = sender.unbounded_send(match started {
         Ok((client, machine)) => LinkEvent::Connected(Some(client), Box::new(machine)),
-        Err(error) => LinkEvent::Failed(Failure::Daemon(error.to_string())),
+        Err(error) => LinkEvent::Failed(failure(error.to_string())),
     });
     drop(held);
 }
@@ -812,7 +816,7 @@ impl Backend for Remote {
                     let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
                     let connection =
                         molf_client::over(stream, this.encoding, ClientHello::new(&name, Role::WindowAfar));
-                    start_client(connection, &sender);
+                    start_client(connection, &sender, Failure::Daemon);
                 }
                 Err(Outcome::Refused(refusal)) => {
                     let _ = sender.unbounded_send(LinkEvent::Refused(refusal));

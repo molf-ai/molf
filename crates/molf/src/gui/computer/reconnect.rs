@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn this_machines_failure_opens_the_window() {
         let mut line = Reconnect::default();
-        let failure = Failure::Daemon("no socket".into());
+        let failure = Failure::Here("no socket".into());
         assert_eq!(line.failed(&here(), failure.clone(), false, SystemTime::UNIX_EPOCH), Next::ShowWindow);
         assert_eq!(line.state(), &LinkState::Failed(failure));
     }
@@ -265,11 +265,11 @@ mod tests {
         assert!(!line.restarting());
         for _ in 0..RESTART_TRIES {
             assert_eq!(
-                line.failed(&here(), Failure::Daemon("busy".into()), false, now),
+                line.failed(&here(), Failure::Here("busy".into()), false, now),
                 Next::RetryIn(RECONNECT_AFTER)
             );
         }
-        assert_eq!(line.failed(&here(), Failure::Daemon("busy".into()), false, now), Next::ShowWindow);
+        assert_eq!(line.failed(&here(), Failure::Here("busy".into()), false, now), Next::ShowWindow);
     }
 
     /// PR16, D105: stopped on purpose, this machine's daemon takes molf

@@ -20,7 +20,7 @@ use molf_proto::*;
 const WAIT: Duration = Duration::from_secs(15);
 
 struct Daemon {
-    hub: molf_daemon::InProcess,
+    hub: molf_server::InProcess,
     dirs: Dirs,
     _temp: tempfile::TempDir,
 }
@@ -53,7 +53,7 @@ fn start(port: u16) -> Daemon {
 fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     daemon_json(&dirs.config, port);
-    let hub = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
+    let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
     assert!(until(|| !hub.remote_addrs().is_empty()), "no listener");
     Daemon { hub, dirs, _temp: temp }
 }

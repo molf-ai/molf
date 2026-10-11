@@ -4,6 +4,12 @@
 //! The window comes to it and goes; the work goes on. Nothing here knows GPUI
 //! or a layout, and nothing here produces a sentence a person reads: what
 //! crosses the wire is codes and data (L3).
+//!
+//! This library is the daemon; `main.rs` is the program that runs it and the
+//! commands beside it (`cli.rs`, `proxy.rs`, `login.rs`, the hook), whose
+//! modules it declares itself. The library is a library so that tests — this
+//! package's and the phone core's — can run the same daemon inside their own
+//! process (`run_in_process`).
 
 mod adapters;
 mod agent;

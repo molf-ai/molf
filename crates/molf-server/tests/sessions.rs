@@ -401,11 +401,11 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
 
     let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let started: Arc<Mutex<Vec<molf_daemon::InProcess>>> = Arc::default();
+    let started: Arc<Mutex<Vec<molf_server::InProcess>>> = Arc::default();
     let launcher = {
         let (dirs, started) = (dirs.clone(), started.clone());
         move || {
-            started.lock().unwrap().push(molf_daemon::run_in_process(dirs.clone())?);
+            started.lock().unwrap().push(molf_server::run_in_process(dirs.clone())?);
             Ok(())
         }
     };

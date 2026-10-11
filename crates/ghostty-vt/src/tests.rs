@@ -771,7 +771,7 @@ mod grid_access {
             assert_eq!(result, Compression::Complete);
         }
         // Reading pages back leaves the token alone: whoever reads history
-        // restarts the wait before compressing again (molf-daemon's compress).
+        // restarts the wait before compressing again (molf-server's compress).
         let compressed = term.compression_activity();
         assert_eq!(everything(&term), before);
         assert_eq!(term.compression_activity(), compressed);

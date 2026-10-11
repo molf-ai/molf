@@ -209,7 +209,7 @@ Reset name, клик по скрытой, перестановка и бросо
 |---|---|
 | `crates/molf-agents`, `crates/molf-hook` (с 2026-10-11 — `molf-server hook`) | целиком, с тестами и фикстурами настоящих CLI |
 | `crates/molf-daemon/src/agents.rs`, редуктор статуса в `hub.rs` | состояния, seen, поздние хуки |
-| `crates/molf-model/src/names.rs` | лестница имени и чистка промпта — теперь `molf-daemon/src/names.rs` |
+| `crates/molf-model/src/names.rs` | лестница имени и чистка промпта — теперь `molf-server/src/names.rs` |
 | `crates/molf/src/gui/panels/projects.rs` | отрисовку строк, hover-кнопки, курсор клавиатуры, drop-цели — без проектов и групп |
 | `crates/molf/src/gui/switcher.rs`, `notify.rs` | переключатель и уведомления |
 | `docs/implementation/subsystems/agents.md` | карту сигналов, честные пробелы, X5 |

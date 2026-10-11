@@ -158,7 +158,7 @@ CoreAudio тратит на это 0,3–1,7 с, PipeWire — миллисеку
    без перезапуска клавиша и кнопка работают.
 
 Проверено 2026-09-23: слой 1 (`molf-voice`: WAV, тело запроса, разбор
-ответа и отказов; `molf-daemon`: `Transcribe` без ключа — `NoApiKey`,
+ответа и отказов; `molf-server`: `Transcribe` без ключа — `NoApiKey`,
 длиннее лимита — `TooLong` без похода к сервису), слой 2 (старт для
 сфокусированного терминала, отмена из другого). Пункты 1, 3 и 7 вживую с
 микрофоном тогда не проверялись: микрофон на машине был выключен (пункт 1
@@ -180,7 +180,7 @@ CoreAudio тратит на это 0,3–1,7 с, PipeWire — миллисеку
 Terminal.app, `ctrl-q` — macOS спросила разрешение для Terminal, после
 него фраза распознана и вставлена.
 
-Проверено 2026-09-26 (V8): слой 1 — `molf-daemon/tests/remote.rs`:
+Проверено 2026-09-26 (V8): слой 1 — `molf-server/tests/remote.rs`:
 `Update::Voice { enabled: false }` окну и телефону с подпиской на список,
 `{ enabled: true }` обоим после правки `daemon.json`, `Transcribe` при
 выключенном — `Disabled`; `molf-mobile/tests/core.rs`: `voice_enabled`

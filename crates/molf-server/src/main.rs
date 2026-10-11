@@ -21,6 +21,9 @@
 //! `version` takes `--config-dir`, `--state-dir` and `--runtime-dir`, as
 //! every role of `molf` does, so a test never touches the person's own
 //! files.
+//!
+//! The daemon itself is this package's library (`lib.rs`); the modules
+//! declared here are the commands, and none of them is part of it.
 
 mod cli;
 mod hook;
@@ -63,7 +66,7 @@ fn main() {
                 Some(env) => login::become_(env),
                 None => tracing::warn!("login: no environment from the login shell; keeping the one given"),
             };
-            if let Err(error) = molf_daemon::run(dirs.clone(), start_tray(&dirs), BUILD, settle) {
+            if let Err(error) = molf_server::run(dirs.clone(), start_tray(&dirs), BUILD, settle) {
                 tracing::error!("daemon did not start: {error}");
                 std::process::exit(1);
             }
@@ -138,7 +141,7 @@ fn options(args: Vec<String>, revoke: bool) -> (Dirs, Option<String>) {
 /// The tray is `molf --tray` with the daemon's directories (TR2), when `molf`
 /// lies beside this file. On a server it does not, and there is no tray —
 /// nor a desktop to show one on.
-fn start_tray(dirs: &Dirs) -> Option<molf_daemon::StartTray> {
+fn start_tray(dirs: &Dirs) -> Option<molf_server::StartTray> {
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
         return None;
     }

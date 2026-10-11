@@ -13,7 +13,7 @@ use std::{
 };
 
 use common::*;
-use molf_daemon::{AddressSource, LOOPBACK};
+use molf_server::{AddressSource, LOOPBACK};
 use molf_proto::*;
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
@@ -44,14 +44,14 @@ fn loopback_json(more: &str) -> String {
 /// A daemon with the network on, listening on the loopback interface at a
 /// port of the kernel's choosing.
 fn start_remote() -> Daemon {
-    start_remote_with(&loopback_json(""), Box::new(molf_daemon::SystemAddresses))
+    start_remote_with(&loopback_json(""), Box::new(molf_server::SystemAddresses))
 }
 
 fn start_remote_with(json: &str, addresses: Box<dyn AddressSource>) -> Daemon {
     let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
     daemon_json(temp.path(), json);
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let hub = molf_daemon::run_in_process_with(dirs.clone(), addresses).expect("daemon");
+    let hub = molf_server::run_in_process_with(dirs.clone(), addresses).expect("daemon");
     Daemon { hub, dirs, _temp: temp }
 }
 
@@ -366,7 +366,7 @@ fn handshakes_beyond_the_limit_are_closed_at_once() {
     let daemon = start_remote();
     let addr = listening(&daemon);
     let silent: Vec<std::net::TcpStream> =
-        (0..molf_daemon::HANDSHAKES).map(|_| std::net::TcpStream::connect(addr).unwrap()).collect();
+        (0..molf_server::HANDSHAKES).map(|_| std::net::TcpStream::connect(addr).unwrap()).collect();
     let mut one_more = std::net::TcpStream::connect(addr).unwrap();
     assert!(closed_within(&mut one_more, Duration::from_secs(3)), "a handshake beyond the limit was kept");
     drop(silent);
@@ -475,7 +475,7 @@ fn a_named_interface_is_listened_on_as_its_addresses_come_and_go() {
 fn a_wildcard_is_a_problem_and_not_a_port() {
     let daemon = start_remote_with(
         &format!(r#"{{ "remote": {{ "enabled": true, "listen": ["0.0.0.0:0", "{LOOPBACK}:0"] }} }}"#),
-        Box::new(molf_daemon::SystemAddresses),
+        Box::new(molf_server::SystemAddresses),
     );
     let desk = connect(&daemon);
     subscribe(&desk);
@@ -498,7 +498,7 @@ fn an_unreadable_key_is_a_problem_and_never_a_new_key() {
     std::fs::write(remote_dir.join("cert.pem"), "garbage").unwrap();
     daemon_json(temp.path(), &loopback_json(""));
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let hub = molf_daemon::run_in_process_with(dirs.clone(), Box::new(FakeAddresses::default())).expect("daemon");
+    let hub = molf_server::run_in_process_with(dirs.clone(), Box::new(FakeAddresses::default())).expect("daemon");
     let daemon = Daemon { hub, dirs, _temp: temp };
     let desk = connect(&daemon);
     subscribe(&desk);
@@ -537,7 +537,7 @@ fn switching_the_network_off_closes_the_port_and_every_phone() {
 fn with_the_network_on_the_daemon_outlives_its_last_window() {
     let daemon = start_remote_with(
         &format!(r#"{{ "idle_exit_seconds": 1, "remote": {{ "enabled": true, "listen": ["{LOOPBACK}:0"] }} }}"#),
-        Box::new(molf_daemon::SystemAddresses),
+        Box::new(molf_server::SystemAddresses),
     );
     let addr = listening(&daemon);
     {

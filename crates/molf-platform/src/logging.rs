@@ -5,7 +5,7 @@
 //! the descriptor and not the writer.
 //!
 //! What gets through is `MOLF_LOG`, in the syntax of `RUST_LOG` (`debug`,
-//! `molf_daemon=debug,molf_session::pty=trace`). The variable has a name of
+//! `molf_server=debug,molf_session::pty=trace`). The variable has a name of
 //! its own on purpose: the daemon's environment is inherited by every pty it
 //! opens, so a `RUST_LOG` set for molf would be seen by every Rust program a
 //! person runs inside it.
@@ -48,7 +48,7 @@ pub fn init(role: Role) {
 }
 
 /// Ours at `info`, everyone else's at `warn`. A directive's target is a
-/// prefix, so `molf` covers `molf_daemon`, `molf_session` and the rest.
+/// prefix, so `molf` covers `molf_server`, `molf_session` and the rest.
 fn default_filter() -> Targets {
     Targets::new().with_default(LevelFilter::WARN).with_target("molf", LevelFilter::INFO)
 }
@@ -63,7 +63,7 @@ mod tests {
     fn the_default_covers_every_molf_crate_by_prefix() {
         let filter = default_filter();
         assert!(filter.would_enable("molf::gui::shell", &Level::INFO));
-        assert!(filter.would_enable("molf_daemon::hub", &Level::INFO));
+        assert!(filter.would_enable("molf_server::hub", &Level::INFO));
         assert!(!filter.would_enable("molf_session::pty", &Level::DEBUG));
         assert!(filter.would_enable("gpui_kit::platform", &Level::WARN));
         assert!(!filter.would_enable("gpui_kit::platform", &Level::INFO));

@@ -126,7 +126,7 @@
             ./crates/molf/assets
             ./crates/molf/i18n
             ./crates/molf/themes
-            ./crates/molf-daemon/shell
+            ./crates/molf-server/shell
             ./crates/molf-keymap/keymaps
             ./crates/molf-settings/src/defaults
             ./crates/molf-server/i18n

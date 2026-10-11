@@ -4,8 +4,8 @@
 //! glibc's):
 //!
 //! ```text
-//! cargo test --release -p molf-daemon --test throughput -- --ignored --nocapture
-//! cargo test --release -p molf-daemon --test throughput --target x86_64-unknown-linux-musl -- --ignored --nocapture
+//! cargo test --release -p molf-server --test throughput -- --ignored --nocapture
+//! cargo test --release -p molf-server --test throughput --target x86_64-unknown-linux-musl -- --ignored --nocapture
 //! ```
 mod common;
 use common::*;

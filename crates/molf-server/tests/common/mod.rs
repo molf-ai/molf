@@ -13,7 +13,7 @@ use std::{
 };
 
 use molf_client::{Client, Event};
-use molf_daemon::InProcess;
+use molf_server::InProcess;
 use molf_platform::Dirs;
 use molf_proto::*;
 
@@ -34,7 +34,7 @@ pub fn start() -> Daemon {
 
 pub fn start_in(temp: tempfile::TempDir) -> Daemon {
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let hub = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
+    let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
     Daemon { hub, dirs, _temp: temp }
 }
 

@@ -239,7 +239,7 @@ OSC 52 (D200, 2026-10-10). Слой 1: `ghostty-vt` — `c`, `p`, `s`
 |---|---|
 | `crates/ghostty-vt`, `crates/molf-session` | целиком, с тестами |
 | `crates/molf/src/gui/terminal/` | `element.rs`, `grid.rs`, `selection.rs`, `links.rs`, `keys.rs`; `view.rs` — переписан под новую вкладку, логика дельт, поиска и прокрутки взята |
-| `crates/molf-daemon/shell/` | скрипты интеграции оболочки |
+| `crates/molf-server/shell/` | скрипты интеграции оболочки |
 | `crates/molf/assets/fonts/`, `crates/molf/themes/`, `src/fonts.rs`, `src/themes.rs`, `src/gui/appearance.rs` | шрифты, темы (21 файл), регистрация |
 | `docs/implementation/subsystems/terminal-engine.md` | ограничения C API и принятые там решения |
 | `research/terminal-engine/log.md` п. 9–10 | схема «поток pty → мьютекс на один `update`», приёмы рендерера |

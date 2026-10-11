@@ -72,8 +72,8 @@ fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
 fn reconnect_answered(cx: &mut TestAppContext, daemon: &Daemon, register: CallResult) {
     *daemon.0.register.borrow_mut() = Some(register);
     let events = daemon.0.events.borrow().clone().expect("connected");
-    let _ = events.unbounded_send(LinkEvent::Closed { intended: false });
-    let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(daemon.machine())));
+    events.send(LinkEvent::Closed { intended: false });
+    events.send(LinkEvent::Connected(None, Box::new(daemon.machine())));
     cx.run_until_parked();
 }
 
@@ -185,8 +185,8 @@ fn a_new_daemon_with_none_of_the_sessions_gives_the_window_a_shell(cx: &mut Test
     assert_eq!(old.len(), 2);
     daemon.0.sessions.borrow_mut().clear();
     let events = daemon.0.events.borrow().clone().expect("connected");
-    let _ = events.unbounded_send(LinkEvent::Closed { intended: false });
-    let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(daemon.machine())));
+    events.send(LinkEvent::Closed { intended: false });
+    events.send(LinkEvent::Connected(None, Box::new(daemon.machine())));
     cx.run_until_parked();
 
     let now = model(cx).sessions();

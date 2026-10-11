@@ -98,8 +98,8 @@ fn another_computers_daemon_stopping_closes_no_window(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
     let devbox = Others::get(cx, "devbox");
     let events = devbox.0.events.borrow().clone().expect("connected");
-    let _ = events.unbounded_send(LinkEvent::Update(Update::ShuttingDown));
-    let _ = events.unbounded_send(LinkEvent::Closed { intended: true });
+    events.send(LinkEvent::Update(Update::ShuttingDown));
+    events.send(LinkEvent::Closed { intended: true });
     cx.run_until_parked();
     cx.update(|cx| {
         let shell = shell::shell(cx).read(cx);
@@ -163,7 +163,7 @@ fn a_computer_in_trouble_is_a_line_at_the_foot(cx: &mut TestAppContext) {
     let window = cx.windows()[0];
     let devbox = Others::get(cx, "devbox");
     let events = devbox.0.events.borrow().clone().expect("connected");
-    let _ = events.unbounded_send(LinkEvent::Closed { intended: true });
+    events.send(LinkEvent::Closed { intended: true });
     cx.run_until_parked();
     let mut vcx = VisualTestContext::from_window(window, cx);
     let line = center(&mut vcx, "computer-line-1");
@@ -200,7 +200,7 @@ fn ask(cx: &mut TestAppContext, id: u64, computer: &str) -> std::os::unix::net::
 /// The try at `name` ends as `event` says.
 fn end_try(cx: &mut TestAppContext, name: &str, event: LinkEvent) {
     let events = Others::get(cx, name).0.events.borrow().clone().expect("a try");
-    let _ = events.unbounded_send(event);
+    events.send(event);
     cx.run_until_parked();
 }
 
@@ -512,7 +512,7 @@ fn a_terminal_does_not_restart_its_computer_in_one_click(cx: &mut TestAppContext
     });
     cx.run_until_parked();
     let events = devbox.0.events.borrow().clone().expect("connected");
-    let _ = events.unbounded_send(LinkEvent::Closed { intended: true });
+    events.send(LinkEvent::Closed { intended: true });
     cx.run_until_parked();
     assert!(has(cx, window, "terminal-reconnect"), "stopped there: Start, one click");
     assert!(!has(cx, window, "terminal-computer-settings"));
@@ -585,4 +585,27 @@ fn only_ssh_can_refuse_a_sign_in() {
     assert_eq!(Failure::Said("Permission denied (publickey).".into()).said(), Some("Permission denied (publickey)."));
     assert_eq!(Failure::NoSsh("Permission denied".into()).said(), None);
     assert!(!Failure::NoAnswer.describe().is_empty());
+}
+
+/// A try given up on for a newer one still reports its end — its killed
+/// `ssh` failing — and that end is not the newer try's: the newer one's
+/// question stays open, the line stays connecting, nothing is planned on
+/// top of it, and what was said last is not the old try's.
+#[gpui_kit::test]
+fn the_end_of_an_earlier_try_is_not_the_current_ones(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["slow-devbox"] }"#));
+    let window = cx.windows()[0];
+    let first = Others::get(cx, "slow-devbox").0.events.borrow().clone().expect("a try");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
+    cx.run_until_parked();
+    let _askpass = ask(cx, 1, "slow-devbox");
+    first.send(LinkEvent::Failed(crate::gui::computer::link::Failure::Said("Killed by signal 15.".into())));
+    cx.run_until_parked();
+    assert!(has(cx, window, "ask-sheet"), "the new try's question is still open");
+    assert!(Others::get(cx, "slow-devbox").0.asking.get());
+    cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        assert_eq!(shell.link_state_of(1), &crate::gui::computer::line::LinkState::Connecting);
+        assert_eq!(shell.line(1).reconnect.last_said(), None);
+    });
 }

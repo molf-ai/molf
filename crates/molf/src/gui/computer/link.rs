@@ -8,7 +8,7 @@
 //! daemon sent them.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     os::unix::net::UnixStream,
     path::PathBuf,
     rc::Rc,
@@ -55,6 +55,28 @@ pub enum LinkEvent {
     },
     /// It is there, or why not.
     Installed(Result<(), Failure>),
+}
+
+/// What a line's channel carries: an event, and the try it belongs to.
+/// `None` is news of no try — a call's answer, a copy of the server.
+pub type Tagged = (Option<u64>, LinkEvent);
+
+/// Where one try sends its news: a try's events carry its number, so the
+/// line can tell those of a try it has since given up on. A killed `ssh`'s
+/// thread still reports its end — and, unnumbered, that end would be taken
+/// for the try now running: its question answered no, its line marked
+/// lost and tried again on top of it.
+#[derive(Clone)]
+pub struct Events {
+    attempt: Option<u64>,
+    sender: UnboundedSender<Tagged>,
+}
+
+impl Events {
+    /// Sends `event` as this try's; false once nobody listens.
+    pub fn send(&self, event: LinkEvent) -> bool {
+        self.sender.unbounded_send((self.attempt, event)).is_ok()
+    }
 }
 
 /// Why a line could not be made. `Said` is `ssh`'s own last line — data,
@@ -145,7 +167,7 @@ pub fn unknown(name: &str) -> Machine {
 pub trait Backend: 'static {
     /// Connect in the background, starting this machine's daemon when none
     /// runs. The outcome and every update after it arrive through `events`.
-    fn connect(&self, events: UnboundedSender<LinkEvent>);
+    fn connect(&self, events: Events);
     /// A call while the line has no client — before the first connection,
     /// or with a stand-in daemon that answers in its place. A real daemon
     /// is spoken to only through the client.
@@ -163,9 +185,9 @@ pub trait Backend: 'static {
     }
     /// Puts this build's `molf-server` at `path` over there (D212); the
     /// progress and the outcome arrive through `events`.
-    fn install(&self, path: String, events: UnboundedSender<LinkEvent>) {
+    fn install(&self, path: String, events: Events) {
         let _ = path;
-        let _ = events.unbounded_send(LinkEvent::Installed(Err(Failure::Unexpected)));
+        events.send(LinkEvent::Installed(Err(Failure::Unexpected)));
     }
 }
 
@@ -197,13 +219,26 @@ pub struct Link {
     /// is ended.
     client: ClientSlot,
     backend: Box<dyn Backend>,
-    sender: UnboundedSender<LinkEvent>,
+    sender: UnboundedSender<Tagged>,
+    /// The number of the latest try; news of an earlier one is stale.
+    attempt: Cell<u64>,
 }
 
 impl Link {
-    pub fn new(backend: Box<dyn Backend>) -> (Self, UnboundedReceiver<LinkEvent>) {
+    pub fn new(backend: Box<dyn Backend>) -> (Self, UnboundedReceiver<Tagged>) {
         let (sender, receiver) = unbounded();
-        (Self { client: ClientSlot::default(), backend, sender }, receiver)
+        (Self { client: ClientSlot::default(), backend, sender, attempt: Cell::new(0) }, receiver)
+    }
+
+    /// Whether news of try `attempt` is still wanted: it is of no try, or
+    /// of the latest one.
+    pub fn current(&self, attempt: Option<u64>) -> bool {
+        attempt.is_none_or(|attempt| attempt == self.attempt.get())
+    }
+
+    /// News of no try in particular.
+    fn untied(&self) -> Events {
+        Events { attempt: None, sender: self.sender.clone() }
     }
 
     /// The client of the present connection, for the views that talk to
@@ -222,7 +257,8 @@ impl Link {
     /// not tried again (`Reconnect`), and only the person's Start does — a
     /// window merely left open must not undo the stop (PR16).
     pub fn connect(&self) {
-        self.backend.connect(self.sender.clone());
+        self.attempt.set(self.attempt.get() + 1);
+        self.backend.connect(Events { attempt: Some(self.attempt.get()), sender: self.sender.clone() });
     }
 
     /// The next connection replaces a daemon of another build (D204).
@@ -237,7 +273,7 @@ impl Link {
 
     /// This build's server over there, at `path` (D212).
     pub fn install(&self, path: String) {
-        self.backend.install(path, self.sender.clone());
+        self.backend.install(path, self.untied());
     }
 
     /// A call whose answer arrives through the same channel as the updates.
@@ -245,9 +281,9 @@ impl Link {
     /// sent after it — a screen after an `Attach`, a removal after a `Spawn` —
     /// and then be taken in against a newer picture.
     pub fn request(&self, call: Call, token: u64) {
-        let sender = self.sender.clone();
+        let events = self.untied();
         let reply = move |result| {
-            let _ = sender.unbounded_send(LinkEvent::Reply { token, result });
+            events.send(LinkEvent::Reply { token, result });
         };
         match self.client.0.borrow().as_ref() {
             Some(client) => client.request_with(call, reply),
@@ -285,7 +321,7 @@ impl Backend for Daemon {
         self.replace.store(true, std::sync::atomic::Ordering::Release);
     }
 
-    fn connect(&self, sender: UnboundedSender<LinkEvent>) {
+    fn connect(&self, sender: Events) {
         let (dirs, encoding) = (self.dirs.clone(), self.encoding);
         let replace = self.replace.swap(false, std::sync::atomic::Ordering::AcqRel);
         std::thread::Builder::new()
@@ -304,21 +340,21 @@ impl Backend for Daemon {
                     Ok(stream) => stream,
                     Err(NoDaemon::OtherBuild { build, sessions }) => {
                         let refusal = Refusal::OtherBuild { daemon: build, this: this.to_string(), sessions };
-                        let _ = sender.unbounded_send(LinkEvent::Refused(refusal));
+                        sender.send(LinkEvent::Refused(refusal));
                         return;
                     }
                     Err(NoDaemon::NotStopped(error)) => {
-                        let _ = sender.unbounded_send(LinkEvent::Failed(Failure::OldStayed(error.to_string())));
+                        sender.send(LinkEvent::Failed(Failure::OldStayed(error.to_string())));
                         return;
                     }
                     // A daemon that cannot start says why in its log.
                     Err(error @ (NoDaemon::NotStarted(_) | NoDaemon::Cancelled)) => {
                         let detail = format!("{error}; see {}", dirs.daemon_log().display());
-                        let _ = sender.unbounded_send(LinkEvent::Failed(Failure::Here(detail)));
+                        sender.send(LinkEvent::Failed(Failure::Here(detail)));
                         return;
                     }
                     Err(error @ NoDaemon::NotRunning(_)) => {
-                        let _ = sender.unbounded_send(LinkEvent::Failed(Failure::Here(error.to_string())));
+                        sender.send(LinkEvent::Failed(Failure::Here(error.to_string())));
                         return;
                     }
                 };
@@ -341,7 +377,7 @@ impl Backend for Daemon {
 /// until `Connected` is out.
 fn start_client<S: Transport>(
     connection: Result<(molf_proto::Framed<S>, ServerHello), ProtocolError>,
-    sender: &UnboundedSender<LinkEvent>,
+    sender: &Events,
     failure: fn(String) -> Failure,
 ) {
     let events = sender.clone();
@@ -355,7 +391,7 @@ fn start_client<S: Transport>(
             hello,
             Box::new(move |event| {
                 let _order = reader_gate.lock().unwrap();
-                let _ = events.unbounded_send(match event {
+                events.send(match event {
                     Event::Update(update) => LinkEvent::Update(*update),
                     Event::Closed { intended } => LinkEvent::Closed { intended },
                 });
@@ -363,7 +399,7 @@ fn start_client<S: Transport>(
         )
         .map(|client| (client, machine))
     });
-    let _ = sender.unbounded_send(match started {
+    sender.send(match started {
         Ok((client, machine)) => LinkEvent::Connected(Some(client), Box::new(machine)),
         Err(error) => LinkEvent::Failed(failure(error.to_string())),
     });
@@ -558,7 +594,7 @@ impl Reach {
     }
 
     /// Copies this executable's `molf-server` to `path` over there (D212).
-    fn put_server(&self, path: &str, events: &UnboundedSender<LinkEvent>) -> Result<(), Failure> {
+    fn put_server(&self, path: &str, events: &Events) -> Result<(), Failure> {
         let local = server_binary().map_err(|e| Failure::Copy(e.to_string()))?;
         self.put_file(&local, path, events)
     }
@@ -572,7 +608,7 @@ impl Reach {
         &self,
         local: &std::path::Path,
         path: &str,
-        events: &UnboundedSender<LinkEvent>,
+        events: &Events,
     ) -> Result<(), Failure> {
         use std::{
             io::{Read as _, Write as _},
@@ -610,7 +646,7 @@ impl Reach {
                     }
                     stdin.write_all(&buffer[..read])?;
                     let now = sent.fetch_add(read as u64, Ordering::AcqRel) + read as u64;
-                    let _ = events.unbounded_send(LinkEvent::Installing { sent: now, size });
+                    events.send(LinkEvent::Installing { sent: now, size });
                 }
             })
         };
@@ -806,7 +842,7 @@ fn status_line(stream: &mut UnixStream, wait: Duration, asking: &AtomicBool) -> 
 }
 
 impl Backend for Remote {
-    fn connect(&self, sender: UnboundedSender<LinkEvent>) {
+    fn connect(&self, sender: Events) {
         let this = self.reach.clone();
         std::thread::Builder::new()
             .name("remote-connect".into())
@@ -818,10 +854,10 @@ impl Backend for Remote {
                     start_client(connection, &sender, Failure::Daemon);
                 }
                 Err(Outcome::Refused(refusal)) => {
-                    let _ = sender.unbounded_send(LinkEvent::Refused(refusal));
+                    sender.send(LinkEvent::Refused(refusal));
                 }
                 Err(Outcome::Failed(reason)) => {
-                    let _ = sender.unbounded_send(LinkEvent::Failed(reason));
+                    sender.send(LinkEvent::Failed(reason));
                 }
             })
             .expect("connect thread");
@@ -835,13 +871,13 @@ impl Backend for Remote {
         self.reach.asking.store(open, std::sync::atomic::Ordering::Release);
     }
 
-    fn install(&self, path: String, events: UnboundedSender<LinkEvent>) {
+    fn install(&self, path: String, events: Events) {
         let this = self.reach.clone();
         std::thread::Builder::new()
             .name("remote-install".into())
             .spawn(move || {
                 let outcome = this.put_server(&path, &events);
-                let _ = events.unbounded_send(LinkEvent::Installed(outcome));
+                events.send(LinkEvent::Installed(outcome));
             })
             .expect("install thread");
     }
@@ -989,7 +1025,7 @@ mod tests {
         let remote = remote(dir.path(), "exec sleep 30", Duration::from_millis(500));
         let big = dir.path().join("molf-server");
         std::fs::write(&big, vec![0u8; 4 << 20]).unwrap();
-        let (events, _) = unbounded();
+        let events = Events { attempt: None, sender: unbounded().0 };
         let started = std::time::Instant::now();
         assert_eq!(remote.reach.put_file(&big, "/x/molf-server", &events), Err(Failure::NoAnswer));
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -1006,7 +1042,7 @@ mod tests {
         std::fs::write(&big, vec![0u8; 4 << 20]).unwrap();
         let reach = remote.reach.clone();
         let copy = std::thread::spawn(move || {
-            let (events, _) = unbounded();
+            let events = Events { attempt: None, sender: unbounded().0 };
             reach.put_file(&big, "/x/molf-server", &events)
         });
         let reach = remote.reach.clone();

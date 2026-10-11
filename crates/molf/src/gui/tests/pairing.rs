@@ -41,7 +41,7 @@ fn the_pairing_dialog_shows_the_code_and_hears_the_daemon(cx: &mut TestAppContex
     assert!(daemon.0.calls.borrow().iter().any(|c| matches!(c, Call::OpenPairing)));
 
     let events = daemon.0.events.borrow().clone().unwrap();
-    let _ = events.unbounded_send(LinkEvent::Update(Update::PairingClosed {
+    events.send(LinkEvent::Update(Update::PairingClosed {
         id: 7,
         reason: molf_proto::PairingClosedReason::Paired,
     }));
@@ -62,7 +62,7 @@ fn a_failed_pairing_brings_a_new_code(cx: &mut TestAppContext) {
     let settings = settings_window(cx);
     let before = daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::OpenPairing)).count();
     let events = daemon.0.events.borrow().clone().unwrap();
-    let _ = events.unbounded_send(LinkEvent::Update(Update::PairingClosed {
+    events.send(LinkEvent::Update(Update::PairingClosed {
         id: 7,
         reason: molf_proto::PairingClosedReason::Failed,
     }));
@@ -87,7 +87,7 @@ fn the_pairing_dialog_ignores_the_closing_of_another_code(cx: &mut TestAppContex
     assert!(has(cx, settings, "pair-qr"));
     let before = daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::OpenPairing)).count();
     let events = daemon.0.events.borrow().clone().unwrap();
-    let _ = events.unbounded_send(LinkEvent::Update(Update::PairingClosed {
+    events.send(LinkEvent::Update(Update::PairingClosed {
         id: 6,
         reason: molf_proto::PairingClosedReason::Expired,
     }));

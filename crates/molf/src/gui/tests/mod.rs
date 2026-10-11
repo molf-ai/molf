@@ -16,13 +16,12 @@ mod voice;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
-use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::{AnyWindowHandle, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px};
 use molf_layout::{Node, Place, SessionId};
 use molf_proto::{Call, CallResult, SessionInfo, Update};
 
 use super::{
-    computer::link::{Backend, LinkEvent},
+    computer::link::{Backend, Events, LinkEvent},
     shell::{self, Shell},
 };
 use fake_daemon::Daemon;

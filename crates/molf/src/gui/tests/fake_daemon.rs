@@ -7,7 +7,7 @@ use super::*;
 /// then its answer, through the one channel.
 #[derive(Default)]
 pub(super) struct StandIn {
-    pub(super) events: RefCell<Option<UnboundedSender<LinkEvent>>>,
+    pub(super) events: RefCell<Option<Events>>,
     pub(super) sessions: RefCell<Vec<SessionInfo>>,
     pub(super) next: RefCell<u64>,
     /// Spawned programs exit before the daemon lists them.
@@ -205,7 +205,7 @@ impl Backend for Daemon {
         self.0.asking.set(open);
     }
 
-    fn connect(&self, events: UnboundedSender<LinkEvent>) {
+    fn connect(&self, events: Events) {
         if self.0.hang.get() {
             *self.0.events.borrow_mut() = Some(events);
             return;
@@ -218,7 +218,7 @@ impl Backend for Daemon {
                     this: "test".into(),
                     sessions,
                 };
-                let _ = events.unbounded_send(LinkEvent::Refused(refusal));
+                events.send(LinkEvent::Refused(refusal));
                 return;
             }
             self.0.replaced.set(self.0.replaced.get() + 1);
@@ -227,18 +227,18 @@ impl Backend for Daemon {
             *self.0.other_build.borrow_mut() = None;
         }
         if let Some(said) = self.0.unreachable.borrow().clone() {
-            let _ = events.unbounded_send(LinkEvent::Failed(said));
+            events.send(LinkEvent::Failed(said));
             return;
         }
         if self.0.bare.get() {
-            let _ = events.unbounded_send(LinkEvent::Refused(crate::gui::computer::link::Refusal::ServerMissing {
+            events.send(LinkEvent::Refused(crate::gui::computer::link::Refusal::ServerMissing {
                 build: "test".into(),
                 platform: "Plan9 mips".into(),
                 path: "/home/u/.molf/server/test/molf-server".into(),
             }));
             return;
         }
-        let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(self.machine())));
+        events.send(LinkEvent::Connected(None, Box::new(self.machine())));
         *self.0.events.borrow_mut() = Some(events);
     }
 
@@ -246,7 +246,7 @@ impl Backend for Daemon {
         let (result, updates) = self.0.answer(call);
         if let Some(events) = self.0.events.borrow().as_ref() {
             for update in updates {
-                let _ = events.unbounded_send(LinkEvent::Update(update));
+                events.send(LinkEvent::Update(update));
             }
         }
         reply(result);

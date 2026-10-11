@@ -325,12 +325,16 @@ impl Shell {
         self.request(HERE, Call::Shutdown, |_, _, cx| cx.quit());
     }
 
-    pub(super) fn on_link_events(&mut self, computer: Computer, batch: Vec<LinkEvent>, cx: &mut Context<Self>) {
-        for event in batch {
+    pub(super) fn on_link_events(&mut self, computer: Computer, batch: Vec<link::Tagged>, cx: &mut Context<Self>) {
+        for (attempt, event) in batch {
             // A computer taken out of the window while its news was on the
             // way: nothing of it is wanted any more.
-            if !self.lines.contains_key(&computer) {
-                return;
+            let Some(line) = self.lines.get(&computer) else { return };
+            // A try given up on for a newer one still reports its end: it
+            // is not the end of the try now running.
+            if !line.link.current(attempt) {
+                tracing::debug!(computer, "news of an earlier try, dropped");
+                continue;
             }
             // Whatever ends a try ends what its `ssh` asked, and the no
             // said to it is read once, here.

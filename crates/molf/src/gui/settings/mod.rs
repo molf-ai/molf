@@ -249,6 +249,12 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
+    /// The computer the Daemon pages are about (C13, D219): named by every
+    /// page that reads its daemon, never assumed by the shell.
+    pub(super) fn about(&self, cx: &App) -> super::table::Computer {
+        shell::shell(cx).read(cx).settings_computer()
+    }
+
     fn new(section: Section, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let shell = shell::shell(cx);
         let observe = cx.observe(&shell, |_, _, cx| cx.notify());
@@ -499,7 +505,10 @@ impl SettingsView {
                             // A path on the machine of the daemon these
                             // pages are about.
                             File::Daemon => {
-                                (shell.settings_computer(), shell.machine().daemon_file.as_path().to_path_buf())
+                                {
+                                let computer = shell.settings_computer();
+                                (computer, shell.machine_of(computer).daemon_file.as_path().to_path_buf())
+                            }
                             }
                         };
                         let window = shell.active_window();

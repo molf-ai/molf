@@ -564,12 +564,6 @@ impl Shell {
         self.lines.get_mut(&computer).expect("a line for every computer a key names")
     }
 
-    /// The machine of the computer the settings window is about: its home,
-    /// host, system, shells, files.
-    pub fn machine(&self) -> &Machine {
-        self.machine_of(self.settings_computer)
-    }
-
     /// A computer's machine, as its daemon's hello said.
     pub fn machine_of(&self, computer: Computer) -> &Machine {
         &self.line(computer).facts.machine
@@ -579,11 +573,6 @@ impl Shell {
     /// window's own: the two differ for a daemon on another machine.
     pub fn home_of(&self, computer: Computer) -> Option<&Path> {
         self.line(computer).facts.home.as_deref()
-    }
-
-    /// The home of the computer the settings window is about.
-    pub fn home(&self) -> Option<&Path> {
-        self.home_of(self.settings_computer)
     }
 
     /// Where a terminal opens when nothing better is known: the daemon's
@@ -604,10 +593,9 @@ impl Shell {
         &self.config.problems
     }
 
-    /// What the settings window's computer's daemon says is wrong with its
-    /// files.
-    pub fn daemon_problems(&self) -> &[DaemonProblem] {
-        &self.line(self.settings_computer).problems
+    /// What a computer's daemon says is wrong with its files.
+    pub fn daemon_problems_of(&self, computer: Computer) -> &[DaemonProblem] {
+        &self.line(computer).problems
     }
 
     pub fn model(&self) -> &Workspace {
@@ -652,11 +640,6 @@ impl Shell {
             self.ask_daemon_settings();
         }
         cx.notify();
-    }
-
-    /// The settings window's computer is on the line.
-    pub fn connected(&self) -> bool {
-        self.connected_to(self.settings_computer)
     }
 
     pub fn connected_to(&self, computer: Computer) -> bool {
@@ -1198,12 +1181,12 @@ impl Shell {
 
     /// `daemon.json` as the daemon said it; `None` before it has, or without
     /// a daemon.
-    pub fn daemon_settings(&self) -> Option<&DaemonView> {
-        self.line(self.settings_computer).daemon_settings.as_ref()
+    pub fn daemon_settings_of(&self, computer: Computer) -> Option<&DaemonView> {
+        self.line(computer).daemon_settings.as_ref()
     }
 
-    pub fn daemon_settings_revision(&self) -> u64 {
-        self.line(self.settings_computer).daemon_settings_revision
+    pub fn daemon_settings_revision_of(&self, computer: Computer) -> u64 {
+        self.line(computer).daemon_settings_revision
     }
 
     /// Once per connection: the answer, and every change after it.
@@ -1237,7 +1220,7 @@ impl Shell {
     /// Changes of `daemon.json`, written by the daemon (C13). A refusal is
     /// said; what is on screen follows the daemon's word either way.
     pub fn edit_daemon(&mut self, edits: Vec<SettingEdit>, cx: &mut Context<Self>) {
-        if !self.connected() {
+        if !self.connected_to(self.settings_computer) {
             return self.notice(t!("settings-daemon-away"), cx);
         }
         self.request(self.settings_computer, Call::EditDaemonSettings { edits }, |shell, result, cx| {

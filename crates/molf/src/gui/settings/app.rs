@@ -286,8 +286,9 @@ impl SettingsView {
         // Option as Alt is the daemon's (D133): its engine encodes the keys.
         // Shown here all the same, where a person looks for it — when the
         // daemon's machine is a Mac, whatever this one is.
-        if shell.read(cx).machine().os == molf_proto::Os::Macos
-            && let Some(daemon) = shell.read(cx).daemon_settings()
+        let computer = self.about(cx);
+        if shell.read(cx).machine_of(computer).os == molf_proto::Os::Macos
+            && let Some(daemon) = shell.read(cx).daemon_settings_of(computer)
         {
             let current = daemon.settings.terminal.option_as_alt;
             behavior.push(row(

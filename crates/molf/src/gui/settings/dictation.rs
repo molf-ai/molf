@@ -86,7 +86,7 @@ impl SettingsView {
     fn commit_key(&mut self, cx: &mut Context<Self>) {
         let typed = self.dictation.key.read(cx).value().trim().to_string();
         let shell = shell::shell(cx);
-        let Some(daemon) = shell.read(cx).daemon_settings() else { return };
+        let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return };
         let current = daemon.settings.voice.gemini.api_key.clone().unwrap_or_default();
         if typed == current {
             return;
@@ -106,7 +106,7 @@ impl SettingsView {
     ) {
         let typed = input.read(cx).value().trim().to_string();
         let shell = shell::shell(cx);
-        let Some(daemon) = shell.read(cx).daemon_settings() else { return };
+        let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return };
         let mut list = match key {
             "languages" => daemon.settings.voice.languages.clone(),
             _ => daemon.settings.voice.vocabulary.clone(),
@@ -121,7 +121,7 @@ impl SettingsView {
 
     fn remove_from_list(key: &'static str, word: String, cx: &mut gpui_kit::App) {
         with_shell(cx, move |shell, cx| {
-            let Some(daemon) = shell.daemon_settings() else { return };
+            let Some(daemon) = shell.daemon_settings_of(shell.settings_computer()) else { return };
             let mut list = match key {
                 "languages" => daemon.settings.voice.languages.clone(),
                 _ => daemon.settings.voice.vocabulary.clone(),
@@ -206,7 +206,7 @@ impl SettingsView {
             )
             .into_any_element();
         let shell = shell::shell(cx);
-        let Some(daemon) = shell.read(cx).daemon_settings() else {
+        let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else {
             return v_flex()
                 .gap_6()
                 .child(runs_on)

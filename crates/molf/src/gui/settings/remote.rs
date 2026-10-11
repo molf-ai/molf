@@ -135,7 +135,7 @@ impl SettingsView {
     fn commit_port(&mut self, cx: &mut Context<Self>) {
         let Ok(port) = self.remote.port.read(cx).value().trim().parse::<u16>() else { return };
         let shell = shell::shell(cx);
-        let Some(daemon) = shell.read(cx).daemon_settings() else { return };
+        let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return };
         let listen = daemon.settings.remote.listen.clone();
         if listen.iter().all(|entry| split(entry).1 == Some(port)) {
             return;
@@ -146,12 +146,12 @@ impl SettingsView {
 
     pub(super) fn remote_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
-        let revision = shell.read(cx).daemon_settings_revision();
+        let revision = shell.read(cx).daemon_settings_revision_of(self.about(cx));
         if revision != self.remote.seen {
             self.remote.seen = revision;
             self.remote.ask_soon(cx);
         }
-        let Some(daemon) = shell.read(cx).daemon_settings() else {
+        let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else {
             return div().text_sm().text_color(colors.description).child(t!("settings-daemon-away")).into_any_element();
         };
         let remote = daemon.settings.remote.clone();

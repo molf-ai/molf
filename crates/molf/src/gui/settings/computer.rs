@@ -129,10 +129,10 @@ impl SettingsView {
         let typed = self.computer.name.read(cx).value().trim().to_string();
         let shell = shell::shell(cx).read(cx);
         let computer = shell.settings_computer();
-        if typed == shell.computer_name(computer) || !shell.connected() {
+        if typed == shell.computer_name(computer) || !shell.connected_to(computer) {
             return;
         }
-        let value = (!typed.is_empty() && typed != shell.machine().host).then(|| serde_json::json!(typed));
+        let value = (!typed.is_empty() && typed != shell.machine_of(computer).host).then(|| serde_json::json!(typed));
         with_shell(cx, move |shell, cx| shell.edit_daemon(vec![SettingEdit { path: vec!["name".into()], value }], cx));
     }
 
@@ -143,7 +143,7 @@ impl SettingsView {
         let here = computer == HERE;
         let name = shell.computer_name(computer);
         let key = shell.computer_key(computer);
-        let connected = shell.connected();
+        let connected = shell.connected_to(computer);
         let standing = standing(shell, computer, colors);
         let sessions = shell.sessions_of(computer).len();
         let os = shell.machine_of(computer).os;

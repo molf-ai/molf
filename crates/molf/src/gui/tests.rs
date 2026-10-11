@@ -1305,7 +1305,7 @@ fn a_session_stopped_before_its_spawn_is_answered_leaves_no_tab(cx: &mut TestApp
 #[gpui_kit::test]
 fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
     let _window = start(cx, 1);
-    let problems = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).daemon_problems().to_vec());
+    let problems = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).daemon_problems_of(super::table::HERE).to_vec());
     let say = |cx: &mut TestAppContext, problems: Vec<molf_proto::DaemonProblem>| {
         cx.update(|cx| {
             shell::shell(cx)
@@ -1853,7 +1853,7 @@ fn a_daemon_setting_is_an_edit_for_the_daemon(cx: &mut TestAppContext) {
     let edit = edit.expect("no edit sent");
     assert_eq!(edit[0].path, ["tray"]);
     assert_eq!(edit[0].value, Some(serde_json::json!(false)));
-    assert!(cx.update(|cx| !shell::shell(cx).read(cx).daemon_settings().unwrap().settings.tray));
+    assert!(cx.update(|cx| !shell::shell(cx).read(cx).daemon_settings_of(super::table::HERE).unwrap().settings.tray));
 }
 
 /// The pencil records the next keys; a key nobody has is saved at once,
@@ -1929,14 +1929,14 @@ fn the_daemons_machine_is_what_its_hello_says(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let shell = shell::shell(cx).read(cx);
         let window = shell.model().windows()[0].id;
-        assert_eq!(shell.home(), Some(std::path::Path::new("/srv/nobody-here")));
+        assert_eq!(shell.home_of(super::table::HERE), Some(std::path::Path::new("/srv/nobody-here")));
         // Not on this disk, and not second-guessed: the daemon checks it.
         assert_eq!(shell.cwd_for(window), PathBuf::from("/srv/nobody-here/project"));
         assert_eq!(
-            shell.machine().daemon_file.as_path(),
+            shell.machine_of(super::table::HERE).daemon_file.as_path(),
             std::path::Path::new("/srv/nobody-here/.config/molf/daemon.json")
         );
-        assert_eq!(shell.machine().os, molf_proto::Os::Macos);
+        assert_eq!(shell.machine_of(super::table::HERE).os, molf_proto::Os::Macos);
     });
 }
 
@@ -2428,4 +2428,61 @@ fn a_daemon_of_another_build_with_sessions_asks_in_the_window(cx: &mut TestAppCo
     assert_eq!(link_state(cx), shell::LinkState::Connected);
     assert!(spawned_in(&daemon).contains(&PathBuf::from("/work")), "{:?}", spawned_in(&daemon));
     assert!(!has(cx, window, "other-build"));
+}
+
+/// Another computer whose daemon says it runs on "devbox", in a window
+/// started against this machine's stand-in; its number and the window.
+fn with_devbox(cx: &mut TestAppContext) -> (super::table::Computer, AnyWindowHandle) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+    let devbox = Others::get(cx, "devbox");
+    *devbox.0.machine.borrow_mut() = Some(Facts::unknown("devbox"));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.retry_computer(1, false)));
+    cx.run_until_parked();
+    (1, cx.windows()[0])
+}
+
+/// A `file://` link opens by the session's own computer, whichever one
+/// the settings window is about.
+#[gpui_kit::test]
+fn a_file_link_is_judged_by_the_sessions_computer(cx: &mut TestAppContext) {
+    let (devbox, _) = with_devbox(cx);
+    let id = cx.update(|cx| shell::shell(cx).read(cx).model().windows()[0].id);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.spawn_at(devbox, PathBuf::from("/srv"), Place::Window(id), cx);
+            shell.set_settings_computer(devbox, cx);
+        })
+    });
+    cx.run_until_parked();
+    let opens = |cx: &mut TestAppContext, session: SessionId| {
+        cx.update(|cx| {
+            let view = shell::shell(cx).read(cx).view(session).cloned().expect("a view");
+            view.read(cx).opens_here("file:///etc/hosts", cx)
+        })
+    };
+    assert!(opens(cx, SessionId::new(0, 1)), "this machine's session, with the settings on devbox");
+    assert!(!opens(cx, SessionId::new(devbox, 1)), "devbox's file is not this machine's");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_computer(0, cx)));
+    assert!(!opens(cx, SessionId::new(devbox, 1)), "nor with the settings here");
+}
+
+/// The top bar's problems are every computer's daemon's, not only the one
+/// the settings window is about; another computer's are named by it.
+#[gpui_kit::test]
+fn the_top_bar_says_every_computers_problems(cx: &mut TestAppContext) {
+    let (devbox, window) = with_devbox(cx);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_computer(devbox, cx)));
+    assert!(!has(cx, window, "config-problems"));
+    let problem = molf_proto::DaemonProblem::RemoteListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
+    let say = |cx: &mut TestAppContext, computer, problems: Vec<molf_proto::DaemonProblem>| {
+        cx.update(|cx| {
+            shell::shell(cx).update(cx, |shell, cx| shell.on_update(computer, Update::Problems { problems }, cx))
+        });
+    };
+    say(cx, super::table::HERE, vec![problem.clone()]);
+    assert!(has(cx, window, "config-problems"), "this machine's, with the settings on devbox");
+    say(cx, super::table::HERE, Vec::new());
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_computer(0, cx)));
+    say(cx, devbox, vec![problem]);
+    assert!(has(cx, window, "config-problems"), "devbox's, with the settings here");
 }

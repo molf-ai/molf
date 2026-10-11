@@ -1024,8 +1024,20 @@ impl WindowView {
             .config_problems()
             .iter()
             .map(|problem| (super::problems::place(problem).into(), super::problems::message(&problem.kind).into()))
-            .chain(shell.daemon_problems().iter().map(|problem| {
-                (super::problems::daemon_place(problem).into(), super::problems::daemon_message(problem).into())
+            // Every computer's, not only the one the settings window is
+            // about: the list beside shows all their sessions (D211), and
+            // a broken file of any of them is this window's business.
+            // Another computer's place names it.
+            .chain(shell.computers().into_iter().flat_map(|computer| {
+                let host = (computer != HERE).then(|| shell.computer_name(computer));
+                shell.daemon_problems_of(computer).iter().map(move |problem| {
+                    let place = super::problems::daemon_place(problem);
+                    let place = match &host {
+                        Some(host) => t!("problem-place-on", host = host.as_str(), place = place),
+                        None => place,
+                    };
+                    (place.into(), super::problems::daemon_message(problem).into())
+                })
             }))
             .collect();
         let count = problems.len();
@@ -1034,6 +1046,7 @@ impl WindowView {
         let mono: SharedString = shell.settings().terminal.font_family.clone().into();
         let badge = (count > 0).then(|| {
             Button::new("config-problems")
+                .debug_selector(|| "config-problems".into())
                 .label(SharedString::from(t!("config-problems", count = count)))
                 .danger()
                 .xsmall()

@@ -657,15 +657,18 @@ impl TerminalView {
         let at = self.position(position);
         let here = molf_platform::host::name();
         let link = links::link_at(self.row_at(at)?, at.col, here)?;
-        // A `file://` address is a file of the session's machine. Opened
-        // here only when that machine is this one: a daemon elsewhere
-        // writes paths of its own disk, and whatever lies at the same path
-        // here is something else (T8, plan/remote.md step 4).
-        let elsewhere = crate::gui::shell::shell(cx).read(cx).machine().host != here;
-        if elsewhere && link.url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://")) {
-            return None;
-        }
-        Some((at.row, link))
+        self.opens_here(&link.url, cx).then_some((at.row, link))
+    }
+
+    /// Whether a link of this session opens on this machine. A `file://`
+    /// address is a file of the session's machine: opened here only when
+    /// that machine is this one, since a daemon elsewhere writes paths of
+    /// its own disk, and whatever lies at the same path here is something
+    /// else (T8, plan/remote.md step 4). The session's own computer, never
+    /// the one the settings window happens to be about.
+    pub fn opens_here(&self, url: &str, cx: &App) -> bool {
+        let file = url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"));
+        !file || crate::gui::shell::shell(cx).read(cx).machine_of(self.computer).host == molf_platform::host::name()
     }
 
     /// Whether this click belongs to the program: it asked for the mouse, and

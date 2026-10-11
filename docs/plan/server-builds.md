@@ -27,12 +27,12 @@
 Файлов два — `molf` и `molf-server`; `molf` находит соседа через
 `current_exe()` и сам ничего не качает.
 
-| платформа | что получает человек | внутри |
-|---|---|---|
-| NixOS, nix-darwin (сейчас, только владелец) | пакет | `bin/molf`, `bin/molf-server` |
-| macOS | `molf.app` в `.dmg` или `.zip` | оба в `Contents/MacOS` (A10b) |
-| Linux для остальных, когда понадобится | `molf-linux-<arch>.tar.gz` и скрипт установки в `~/.local`, как у Zed; позже `.deb` | `bin/`, иконка, `.desktop` |
-| удалённый | `molf-server-<платформа>` | тот же файл, что внутри архива |
+| платформа | что получает человек | внутри | найдёт ли вход по ssh (D228) |
+|---|---|---|---|
+| NixOS, nix-darwin (сейчас, только владелец) | пакет | `bin/molf`, `bin/molf-server` | да: `PATH` без профиля (`/etc/zshenv`, `set-environment`); в nix-darwin ещё и `molf.app` в `/Applications` |
+| macOS | `molf.app` в `.dmg` или `.zip` | оба в `Contents/MacOS` (A10b) | да, если app в `/Applications` или `~/Applications`; Homebrew — нет, его `PATH` только в `.zprofile` |
+| Linux для остальных, когда понадобится | `molf-linux-<arch>.tar.gz` и скрипт установки в `~/.local`, как у Zed; позже `.deb` | `bin/`, иконка, `.desktop` | да: `~/.local/bin/molf-server` назван явно; `.deb` — через `PATH` (`/usr/bin`) |
+| удалённый | `molf-server-<платформа>` | тот же файл, что внутри архива | да: `~/.molf/server/<сборка>/` — первое место |
 
 Не годятся: AppImage — монтируется на время запуска, а демон переживает
 окно и потерял бы свой бинарник; Flatpak — песочница мешает запускать

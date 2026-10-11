@@ -739,14 +739,20 @@ impl Reach {
 }
 
 /// What runs over there, through whatever shell the account has: this
-/// build's server where it is expected (D202), handed over to its proxy;
-/// otherwise a line saying where it was looked for, and on what. Plain `sh`
-/// whatever the login shell is, and no single quote inside, so fish and csh
-/// pass it through untouched.
+/// build's server, handed over to its proxy, from the first place that has
+/// one (D202, D228) — the copy the window puts there, a Linux archive's
+/// `~/.local/bin`, a Mac's `molf.app`, then `PATH`, where nix and packages
+/// put it. A `molf-server` of another build is passed over: the window
+/// would not understand it (D99). None — a line saying where the copy goes,
+/// and on what. Plain `sh` (`dash` will do) whatever the login shell is,
+/// and no single quote inside, so fish and csh pass it through untouched.
+///
+/// The known places are tried by name, `PATH` last: `ssh host cmd` reads no
+/// profile, so Homebrew's, `~/.local/bin` and an app bundle are not on it.
 fn remote_command(build: &str, replace: bool) -> String {
     let proxy = if replace { "proxy --replace" } else { "proxy" };
     let script = format!(
-        r#"f="$HOME/.molf/server/{build}/molf-server"; if [ -x "$f" ] && [ "$("$f" version 2>/dev/null)" = "{build}" ]; then exec "$f" {proxy}; fi; printf '{{"status":"missing","platform":"%s","path":"%s"}}\n' "$(uname -sm)" "$f""#
+        r#"b="{build}"; c="$HOME/.molf/server/$b/molf-server"; for f in "$c" "$HOME/.local/bin/molf-server" "/Applications/molf.app/Contents/MacOS/molf-server" "$HOME/Applications/molf.app/Contents/MacOS/molf-server" "$(command -v molf-server 2>/dev/null)"; do if [ -n "$f" ] && [ -x "$f" ] && [ "$("$f" version 2>/dev/null)" = "$b" ]; then exec "$f" {proxy}; fi; done; printf '{{"status":"missing","platform":"%s","path":"%s"}}\n' "$(uname -sm)" "$c""#
     );
     // The script's own quotes are single ones only in printf's format,
     // which the outer single quotes cannot hold: they are closed and
@@ -985,6 +991,63 @@ mod tests {
         assert_eq!(status["status"], "missing");
         assert!(status["path"].as_str().unwrap().ends_with(".molf/server/abc123/molf-server"));
         assert!(!status["platform"].as_str().unwrap().is_empty());
+    }
+
+    /// A `molf-server` of `build` at `path`: says its build, and what it
+    /// was run as otherwise.
+    fn server_at(path: &std::path::Path, build: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let script = format!("#!/bin/sh\nif [ \"$1\" = version ]; then echo {build}; else echo \"ran $0 $*\"; fi\n");
+        std::fs::write(path, script).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// What the far side prints for `remote_command`, with `home` as its
+    /// `HOME` and `bin` first on a `PATH` that has nothing else of molf's.
+    fn far_side(home: &std::path::Path, bin: &std::path::Path) -> String {
+        let path = format!("{}:/usr/bin:/bin:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+        // The test's own PATH may hold a real molf-server: it goes after a
+        // shadow that is of no build.
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(remote_command("abc123", false))
+            .env("HOME", home)
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// Each place is found, in its order; another build is passed over;
+    /// none is `missing` with the copy's place.
+    #[test]
+    fn the_server_is_looked_for_where_molf_is_installed() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let (h, b) = (home.path(), bin.path());
+        // A shadow of no build first on PATH, so that a real one further on
+        // is never what the test finds.
+        server_at(&b.join("molf-server"), "zzz");
+        assert!(far_side(h, b).contains("\"status\":\"missing\""));
+        assert!(far_side(h, b).contains(".molf/server/abc123/molf-server"));
+
+        server_at(&b.join("molf-server"), "abc123");
+        assert_eq!(far_side(h, b).trim(), format!("ran {}/molf-server proxy", b.display()), "from PATH");
+
+        let app = h.join("Applications/molf.app/Contents/MacOS/molf-server");
+        server_at(&app, "abc123");
+        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", app.display()), "an app before PATH");
+
+        let local = h.join(".local/bin/molf-server");
+        server_at(&local, "other");
+        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", app.display()), "another build passed over");
+        server_at(&local, "abc123");
+        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", local.display()), "~/.local/bin before an app");
+
+        let copy = h.join(".molf/server/abc123/molf-server");
+        server_at(&copy, "abc123");
+        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", copy.display()), "the window's copy first");
     }
 
     /// A stand-in for `ssh`: a script that ignores its arguments.

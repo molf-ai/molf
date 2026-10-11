@@ -6,22 +6,24 @@ use std::sync::Arc;
 use molf_proto::{DaemonSettingsState, Update};
 
 use super::Hub;
-use crate::{config::Config, settings::SettingsFile};
+use molf_settings::DaemonSettings;
+
+use crate::settings::{SettingsFile, extra_keys};
 
 impl Hub {
-    pub fn config(&self) -> Config {
+    pub fn config(&self) -> DaemonSettings {
         self.config.read().unwrap().clone()
     }
 
-    pub fn set_config(&self, config: Config) {
+    pub fn set_config(&self, config: DaemonSettings) {
         self.tray.want(config.tray);
         self.net.configure(&config.remote);
         let (extra_keys_changed, voice_changed, name_changed) = {
             let mut current = self.config.write().unwrap();
             let changed = (
-                current.extra_keys != config.extra_keys,
+                current.mobile.extra_keys != config.mobile.extra_keys,
                 current.voice.enabled != config.voice.enabled,
-                current.name != config.name,
+                name_of(&current) != name_of(&config),
             );
             *current = config;
             changed
@@ -35,7 +37,7 @@ impl Hub {
         // change the moment daemon.json is reread (MB6); so does everyone
         // of the voice switch (V8).
         if extra_keys_changed {
-            let extra_keys = self.config().extra_keys;
+            let extra_keys = extra_keys(&self.config());
             self.registry.lock().unwrap().tell_devices(Update::MobileSettings { extra_keys });
         }
         if voice_changed {
@@ -47,7 +49,7 @@ impl Hub {
     /// What this computer is called: `name` in daemon.json, else its host
     /// name (D218).
     pub fn name(&self) -> String {
-        self.config.read().unwrap().name.clone().unwrap_or_else(|| self.machine.host.clone())
+        name_of(&self.config.read().unwrap()).unwrap_or_else(|| self.machine.host.clone())
     }
 
     /// The machine as a hello tells it: with the name as it is now.
@@ -69,4 +71,9 @@ impl Hub {
     pub fn settings_changed(&self, state: DaemonSettingsState) {
         self.registry.lock().unwrap().tell_settings(state);
     }
+}
+
+/// `name` in daemon.json, if it says anything: blank is the host name.
+fn name_of(settings: &DaemonSettings) -> Option<String> {
+    settings.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_string)
 }

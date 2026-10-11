@@ -6,19 +6,13 @@
 //! the hub gets the new configuration, and every settings window hears the
 //! new values.
 
-use std::{
-    sync::{Arc, Mutex, OnceLock, Weak},
-    time::Duration,
-};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use molf_platform::{Dirs, Platform};
 use molf_proto::{CallError, DaemonSettingsState, SettingEdit};
-use molf_settings::{
-    ApplyError, DaemonSettings, Edit, Store, Watch,
-    daemon::{OptionAsAlt, OptionSide},
-};
+use molf_settings::{ApplyError, DaemonSettings, Edit, Store, Watch};
 
-use crate::{config::Config, hub::Hub};
+use crate::hub::Hub;
 
 type Shared = Arc<Mutex<Store<DaemonSettings>>>;
 
@@ -74,8 +68,8 @@ pub fn open(dirs: &Dirs) -> DaemonConfigFile {
 
 impl DaemonConfigFile {
     /// What the store holds now, to build the hub with.
-    pub fn config(&self) -> Config {
-        to_config(self.file.store.lock().unwrap().settings())
+    pub fn config(&self) -> DaemonSettings {
+        self.file.store.lock().unwrap().settings().clone()
     }
 
     pub fn file(&self) -> Arc<SettingsFile> {
@@ -88,7 +82,7 @@ impl DaemonConfigFile {
     pub fn attach(&self, hub: &Arc<Hub>) {
         let store = self.file.store.lock().unwrap();
         let _ = self.file.hub.set(Arc::downgrade(hub));
-        hub.set_config(to_config(store.settings()));
+        hub.set_config(store.settings().clone());
     }
 }
 
@@ -137,7 +131,7 @@ impl SettingsFile {
     fn changed(&self, store: &Store<DaemonSettings>) {
         log_problems(store);
         if let Some(hub) = self.hub.get().and_then(Weak::upgrade) {
-            hub.set_config(to_config(store.settings()));
+            hub.set_config(store.settings().clone());
             hub.settings_changed(state(store));
         }
     }
@@ -148,39 +142,18 @@ fn state(store: &Store<DaemonSettings>) -> DaemonSettingsState {
     DaemonSettingsState { values: snapshot.values.clone(), overridden: snapshot.overridden.clone() }
 }
 
-fn to_config(settings: &DaemonSettings) -> Config {
-    Config {
-        name: settings.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_string),
-        shell: settings.terminal.shell.as_ref().map(|program| program.as_str().to_string()),
-        scrollback: settings.terminal.scrollback,
-        shell_integration: settings.terminal.shell_integration,
-        option_as_alt: match settings.terminal.option_as_alt {
-            OptionAsAlt::Both(false) => molf_session::OptionAsAlt::False,
-            OptionAsAlt::Both(true) => molf_session::OptionAsAlt::True,
-            OptionAsAlt::Side(OptionSide::Left) => molf_session::OptionAsAlt::Left,
-            OptionAsAlt::Side(OptionSide::Right) => molf_session::OptionAsAlt::Right,
-        },
-        track_agents: settings.agents.track,
-        names_from_prompt: settings.agents.names_from_prompt,
-        names_from_agent: settings.agents.names_from_agent,
-        idle_exit: Duration::from_secs(settings.idle_exit_seconds),
-        tray: settings.tray,
-        voice: settings.voice.clone(),
-        remote: settings.remote.clone(),
-        extra_keys: settings
-            .mobile
-            .extra_keys
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|key| molf_proto::ExtraKey {
-                        key: key.key().to_string(),
-                        popup: key.popup().map(str::to_string),
-                    })
-                    .collect()
-            })
-            .collect(),
-    }
+/// The phone's extra key rows (MB6), in the protocol's shape.
+pub fn extra_keys(settings: &DaemonSettings) -> Vec<Vec<molf_proto::ExtraKey>> {
+    settings
+        .mobile
+        .extra_keys
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|key| molf_proto::ExtraKey { key: key.key().to_string(), popup: key.popup().map(str::to_string) })
+                .collect()
+        })
+        .collect()
 }
 
 fn log_problems(store: &Store<DaemonSettings>) {

@@ -18,7 +18,10 @@ use molf_platform::Dirs;
 use molf_proto::{DESKTOP_VARS, SessionId};
 use molf_session::Launch;
 
-use crate::config::Config;
+use molf_settings::{
+    DaemonSettings,
+    daemon::{OptionAsAlt, OptionSide},
+};
 
 const ZSHENV: &str = include_str!("../shell/zshenv");
 const ZSH: &str = include_str!("../shell/molf.zsh");
@@ -64,7 +67,7 @@ impl Launcher {
     #[allow(clippy::too_many_arguments)]
     pub fn launch(
         &self,
-        config: &Config,
+        config: &DaemonSettings,
         session: SessionId,
         incarnation: u32,
         cwd: PathBuf,
@@ -77,12 +80,14 @@ impl Launcher {
     ) -> Launch {
         let mut launch = Launch::shell(cwd);
         let is_shell = program.is_none();
-        launch.program = program.or_else(|| config.shell.clone()).unwrap_or_else(molf_session::login_shell);
+        launch.program = program
+            .or_else(|| config.terminal.shell.as_ref().map(|shell| shell.as_str().to_string()))
+            .unwrap_or_else(molf_session::login_shell);
         launch.args = args;
         launch.cols = cols;
         launch.rows = rows;
-        launch.scrollback = config.scrollback as usize;
-        launch.option_as_alt = config.option_as_alt;
+        launch.scrollback = config.terminal.scrollback as usize;
+        launch.option_as_alt = option_as_alt(config.terminal.option_as_alt);
         launch.colors = colors.map(|(fg, bg)| (crate::convert::to_rgb(fg), crate::convert::to_rgb(bg)));
         launch.palette = palette;
 
@@ -96,7 +101,7 @@ impl Launcher {
         // Without the shims first on the PATH an agent is an ordinary
         // program: no hooks, no state, no names (`agents.track`).
         let path = std::env::var("PATH").unwrap_or_default();
-        let path = if config.track_agents { format!("{}:{path}", self.shim_dir.display()) } else { path };
+        let path = if config.agents.track { format!("{}:{path}", self.shim_dir.display()) } else { path };
         env.push(("PATH".to_string(), path));
         // The desktop of the window that spoke last; one it did not name is
         // taken out, or a session would be told of the window before it.
@@ -120,7 +125,7 @@ impl Launcher {
                 .collect();
         }
 
-        if is_shell && config.shell_integration && self.installed {
+        if is_shell && config.terminal.shell_integration && self.installed {
             self.integrate(&mut launch, &mut env);
         }
         launch.env = env;
@@ -177,4 +182,14 @@ fn write_scripts(dir: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// daemon.json's spelling of Option-as-Alt (T4) in the engine's terms.
+fn option_as_alt(setting: OptionAsAlt) -> molf_session::OptionAsAlt {
+    match setting {
+        OptionAsAlt::Both(false) => molf_session::OptionAsAlt::False,
+        OptionAsAlt::Both(true) => molf_session::OptionAsAlt::True,
+        OptionAsAlt::Side(OptionSide::Left) => molf_session::OptionAsAlt::Left,
+        OptionAsAlt::Side(OptionSide::Right) => molf_session::OptionAsAlt::Right,
+    }
 }

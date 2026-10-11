@@ -42,7 +42,7 @@ impl Hub {
                 self.arm_proc_poll();
             }
             Event::Title(title) => {
-                let names_from_agent = self.config.read().unwrap().names_from_agent;
+                let names_from_agent = self.config.read().unwrap().agents.names_from_agent;
                 let renamed = {
                     let mut meta = entry.meta.lock().unwrap();
                     meta.title = title.clone();
@@ -153,7 +153,8 @@ impl Hub {
     /// Returns whether another look is already known to be needed: a folder
     /// read once waits for its second, equal reading (T14).
     fn poll_proc(&self) -> bool {
-        let configured_shell = self.config().shell;
+        let config = self.config();
+        let configured_shell = config.terminal.shell.as_ref().map(|shell| shell.as_str());
         let mut again = false;
         for entry in self.entries() {
             let active = entry.activity.swap(false, Ordering::AcqRel);
@@ -169,7 +170,7 @@ impl Hub {
             if entry.meta.lock().unwrap().agent.presence(molf_agents::Agent::from_name(&foreground.comm)) {
                 self.changed(&entry);
             }
-            let is_shell = is_shell(&foreground.comm, configured_shell.as_deref());
+            let is_shell = is_shell(&foreground.comm, configured_shell);
             let reading = {
                 let mut meta = entry.meta.lock().unwrap();
                 // A shell that has reported its folder itself is not

@@ -41,7 +41,7 @@ impl Hub {
             if entry.incarnation() != event.incarnation || !meta.lifecycle.is_running() {
                 return;
             }
-            let changed = meta.agent.apply(&event, config.names_from_prompt);
+            let changed = meta.agent.apply(&event, config.agents.names_from_prompt);
             let mut renamed = changed.name.is_some() && changed.name != meta.agent_name;
             if renamed {
                 meta.agent_name = changed.name.clone();
@@ -50,7 +50,7 @@ impl Hub {
             // conversation shows its name at once, before `SessionStart` is
             // delivered — is looked at again now that there is a run it can
             // belong to.
-            renamed |= name_from_agent(&mut meta, config.names_from_agent);
+            renamed |= name_from_agent(&mut meta, config.agents.names_from_agent);
             (changed.shown || renamed, changed.watch)
         };
         let (shown, watch) = changed;

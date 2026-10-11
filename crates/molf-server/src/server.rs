@@ -470,7 +470,7 @@ impl Connection {
     /// The rows of extra keys are this host's to decide (MB6), and a paired
     /// phone's to know.
     fn tell_mobile_settings(&self) {
-        let extra_keys = self.hub.config().extra_keys;
+        let extra_keys = crate::settings::extra_keys(&self.hub.config());
         self.outbox.update(Update::MobileSettings { extra_keys });
     }
 

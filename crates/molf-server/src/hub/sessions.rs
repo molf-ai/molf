@@ -190,7 +190,7 @@ impl Hub {
     /// that no longer says who owns it has nothing left to lose.
     fn running_program(&self, entry: &Entry) -> Option<String> {
         let foreground = entry.live()?.foreground()?;
-        let shell = is_shell(&foreground.comm, self.config().shell.as_deref());
+        let shell = is_shell(&foreground.comm, self.config().terminal.shell.as_ref().map(|shell| shell.as_str()));
         (!(foreground.leader && shell)).then(|| foreground.command())
     }
 

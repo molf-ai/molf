@@ -44,11 +44,11 @@ use std::{
 
 use molf_platform::Dirs;
 use molf_proto::{InstalledAgent, Update};
+use molf_settings::DaemonSettings;
 
 pub(crate) use self::sessions::home;
 use crate::{
     clock::Clock,
-    config::Config,
     entry::Entry,
     launch::Launcher,
     net::{Net, listen::AddressSource},
@@ -93,7 +93,9 @@ pub struct Hub {
     // settings
     /// What every hello says of this machine (step 4 of plan/remote.md).
     machine: molf_proto::Machine,
-    config: RwLock<Config>,
+    /// `daemon.json` as last read: what the daemon reads it as is the
+    /// settings crate's type itself (D227).
+    config: RwLock<DaemonSettings>,
     /// `daemon.json`, which the settings window reads and edits through
     /// the daemon (C13).
     settings: Arc<SettingsFile>,
@@ -110,7 +112,7 @@ impl Hub {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         dirs: Dirs,
-        config: Config,
+        config: DaemonSettings,
         launcher: Launcher,
         tray: Arc<Tray>,
         leaving: Sender<()>,
@@ -203,7 +205,7 @@ impl Hub {
     /// and there is no window to bring the daemon back for it.
     pub fn consider_idle_exit(self: &Arc<Self>) {
         let hub = Arc::downgrade(self);
-        self.clock.after(self.config().idle_exit, move || {
+        self.clock.after(Duration::from_secs(self.config().idle_exit_seconds), move || {
             let Some(hub) = hub.upgrade() else { return };
             if hub.config().remote.enabled {
                 return;

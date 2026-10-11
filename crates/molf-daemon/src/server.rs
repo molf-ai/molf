@@ -337,7 +337,7 @@ impl Connection {
             run: self.hub.run.clone(),
             uptime_secs: self.hub.started.elapsed().as_secs(),
             home: crate::hub::home().map(WirePath::new),
-            machine: self.hub.machine.clone(),
+            machine: self.hub.machine(),
         }))?;
         loop {
             // A revoked phone, or the network switched off (MB4, MB5): the

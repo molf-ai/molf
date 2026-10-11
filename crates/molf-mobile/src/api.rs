@@ -105,11 +105,24 @@ impl Core {
     }
 
     pub fn hosts(&self) -> Vec<HostInfo> {
+        let links = self.inner.links.lock().unwrap();
         let (stored, voice_host) = {
-            let stored = self.inner.stored.lock().unwrap();
+            let mut stored = self.inner.stored.lock().unwrap();
+            // The name a computer gives itself replaces the one it was
+            // paired under, and is remembered for when it is away (D218).
+            let mut renamed = false;
+            for host in &mut stored.hosts {
+                let named = host.fingerprint().and_then(|fp| links.get(&fp)).and_then(HostLink::name);
+                if let Some(name) = named.filter(|name| *name != host.name) {
+                    host.name = name;
+                    renamed = true;
+                }
+            }
+            if renamed {
+                stored.save(self.inner.storage.as_ref());
+            }
             (stored.hosts.clone(), stored.voice_host.clone())
         };
-        let links = self.inner.links.lock().unwrap();
         stored
             .into_iter()
             .map(|host| {

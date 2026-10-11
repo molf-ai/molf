@@ -183,6 +183,9 @@ struct HostModel {
     run: Option<String>,
     /// The daemon's home, what session folders are shown from.
     home: Option<std::path::PathBuf>,
+    /// What the computer calls itself, as its last hello or `Named` said
+    /// (D218).
+    name: Option<String>,
     /// The live connection, while there is one: what input goes through.
     client: Option<Arc<Client>>,
     showings: HashMap<SessionId, Showing>,
@@ -385,6 +388,11 @@ impl HostLink {
 
     pub fn voice(&self) -> bool {
         self.model.lock().unwrap().voice
+    }
+
+    /// The computer's own name, once its daemon has said it (D218).
+    pub fn name(&self) -> Option<String> {
+        self.model.lock().unwrap().name.clone()
     }
 
     /// Reads a showing that has had its first screen; reading moves a
@@ -631,6 +639,7 @@ impl Worker {
                 model.run = Some(hello.run.clone());
             }
             model.home = hello.home.map(|home| home.0);
+            model.name = Some(hello.machine.name.clone()).filter(|name| !name.is_empty());
         }
         match client.call_blocking(Call::SubscribeSessions, ANSWER) {
             CallResult::Sessions { sessions } => {
@@ -751,6 +760,10 @@ impl Worker {
             Update::MobileSettings { extra_keys } => {
                 self.model.lock().unwrap().extra_keys = Some(extra_keys);
                 self.listener.settings_changed(self.host());
+            }
+            Update::Named { name } => {
+                self.model.lock().unwrap().name = Some(name);
+                self.listener.hosts_changed();
             }
             Update::Voice { enabled } => {
                 self.model.lock().unwrap().voice = enabled;

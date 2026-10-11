@@ -12,6 +12,9 @@ use crate::{Document, values::Program};
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct DaemonSettings {
+    /// What this computer is called everywhere it is shown (D218); `None`
+    /// is its host name.
+    pub name: Option<String>,
     /// How long the daemon outlives its last session, client and job.
     pub idle_exit_seconds: u64,
     /// An icon in the system tray for as long as the daemon runs (TR1).

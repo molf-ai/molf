@@ -82,6 +82,7 @@ impl Facts {
             home: dirs.home.clone(),
             machine: Machine {
                 host: molf_platform::host::name().to_string(),
+                name: molf_platform::host::name().to_string(),
                 os: match molf_platform::Platform::current() {
                     molf_platform::Platform::Linux => Os::Linux,
                     molf_platform::Platform::MacOs => Os::Macos,
@@ -100,6 +101,7 @@ impl Facts {
             home: None,
             machine: Machine {
                 host: name.to_string(),
+                name: name.to_string(),
                 os: Os::Linux,
                 daemon_file: WirePath::new(""),
                 shells: Vec::new(),

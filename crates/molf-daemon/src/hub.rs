@@ -135,12 +135,21 @@ impl Hub {
     pub fn set_config(&self, config: Config) {
         self.tray.want(config.tray);
         self.remote.configure(&config.remote);
-        let (extra_keys_changed, voice_changed) = {
+        let (extra_keys_changed, voice_changed, name_changed) = {
             let mut current = self.config.write().unwrap();
-            let changed = (current.extra_keys != config.extra_keys, current.voice.enabled != config.voice.enabled);
+            let changed = (
+                current.extra_keys != config.extra_keys,
+                current.voice.enabled != config.voice.enabled,
+                current.name != config.name,
+            );
             *current = config;
             changed
         };
+        // One name in every window and on every phone (D218).
+        if name_changed {
+            let name = self.name();
+            self.registry.lock().unwrap().tell_everyone(Update::Named { name });
+        }
         // The rows are a property of this host, and the phone hears of a
         // change the moment daemon.json is reread (MB6); so does everyone
         // of the voice switch (V8).
@@ -152,6 +161,17 @@ impl Hub {
             let enabled = self.config().voice.enabled;
             self.registry.lock().unwrap().broadcast(Update::Voice { enabled });
         }
+    }
+
+    /// What this computer is called: `name` in daemon.json, else its host
+    /// name (D218).
+    pub fn name(&self) -> String {
+        self.config.read().unwrap().name.clone().unwrap_or_else(|| self.machine.host.clone())
+    }
+
+    /// The machine as a hello tells it: with the name as it is now.
+    pub fn machine(&self) -> molf_proto::Machine {
+        molf_proto::Machine { name: self.name(), ..self.machine.clone() }
     }
 
     pub fn remote(&self) -> &Arc<Remote> {

@@ -386,6 +386,10 @@ pub struct Machine {
     /// `gethostname(2)`: a `file://` link names this host when it is a file
     /// of that machine (T8).
     pub host: String,
+    /// What the computer is called (D218): `name` in its daemon.json, else
+    /// `host`. `Update::Named` when it changes.
+    #[serde(default)]
+    pub name: String,
     pub os: Os,
     /// Where its `daemon.json` lies, as a path on that machine.
     pub daemon_file: WirePath,
@@ -554,6 +558,11 @@ pub enum Update {
     /// that never heard this takes voice as off.
     Voice {
         enabled: bool,
+    },
+    /// To everyone, whenever `name` in daemon.json changes (D218): what this
+    /// computer is called now.
+    Named {
+        name: String,
     },
     /// To a connection that asked with `SubscribeDaemonSettings`, whenever
     /// the values of `daemon.json` change: an editor's save or an edit.

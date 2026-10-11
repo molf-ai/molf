@@ -86,3 +86,22 @@ fn the_agents_and_the_network_are_told() {
     assert!(status.listening.is_empty(), "off by default: nothing listens");
     assert_eq!(status.connected, 0);
 }
+
+/// D218: a computer's name is its daemon.json's, in every hello and told
+/// to everyone connected when it changes; without it, the host name.
+#[test]
+fn the_name_is_in_the_hello_and_told_when_it_changes() {
+    let daemon = start();
+    let hello = |daemon: &Daemon| molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, "test").unwrap().1;
+    let first = hello(&daemon).machine;
+    assert_eq!(first.name, first.host, "no name: the host's");
+
+    let peer = connect(&daemon);
+    peer.ok(Call::EditDaemonSettings { edits: vec![edit(&["name"], Some(json!("studio")))] });
+    let told = peer.wait_for(|u| match u {
+        Update::Named { name } => Some(name.clone()),
+        _ => None,
+    });
+    assert_eq!(told.as_deref(), Some("studio"));
+    assert_eq!(hello(&daemon).machine.name, "studio");
+}

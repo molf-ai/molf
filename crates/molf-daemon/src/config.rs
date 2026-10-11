@@ -7,6 +7,8 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
+    /// `name` in daemon.json: what this computer is called (D218).
+    pub name: Option<String>,
     /// `None`: the login shell from the password database (DM9).
     pub shell: Option<String>,
     pub scrollback: u32,

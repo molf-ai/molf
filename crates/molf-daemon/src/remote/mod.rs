@@ -432,7 +432,9 @@ impl Remote {
                 }
             });
         }
-        let name = molf_platform::host::name().to_string();
+        // The phone keeps the name it was paired under until a hello says
+        // another (D218).
+        let name = self.hub.upgrade().map(|hub| hub.name()).unwrap_or_else(|| molf_platform::host::name().to_string());
         let link = PairingLink { addrs: addrs.clone(), fingerprint: identity.fingerprint, secret, name: name.clone() };
         tracing::info!("pairing window open for {PAIRING_LIFETIME:?}");
         Ok(CallResult::PairingOpened {

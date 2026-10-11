@@ -956,3 +956,20 @@ fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
     let (again, _) = phone(storage);
     assert!(again.hosts().iter().any(|h| h.id == two && h.voice_host), "the choice is kept");
 }
+
+/// D218: the computer's own name replaces the one it was paired under, live,
+/// and stays for when it is away.
+#[test]
+fn a_renamed_computer_is_renamed_on_the_phone() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let storage = Arc::new(MemoryStorage::default());
+    let (core, _) = phone(storage.clone());
+    core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let edit = SettingEdit { path: vec!["name".into()], value: Some(serde_json::json!("studio")) };
+    assert!(matches!(desk.call_blocking(Call::EditDaemonSettings { edits: vec![edit] }, WAIT), CallResult::Ok));
+    assert!(until(|| core.hosts()[0].name == "studio"), "{:?}", core.hosts());
+    let (again, _) = phone(storage);
+    assert_eq!(again.hosts()[0].name, "studio", "remembered");
+}

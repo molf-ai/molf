@@ -801,7 +801,7 @@ impl Shell {
     pub fn voice_host(&self, near: Option<Computer>) -> Option<Computer> {
         let ready = |c: &Computer| self.lines.get(c).is_some_and(|l| l.voice && l.state == LinkState::Connected);
         if let Some(name) = self.settings().voice.host.as_deref() {
-            return self.computers().into_iter().find(|c| self.computer_name(*c) == name).filter(ready);
+            return self.computers().into_iter().find(|c| self.computer_key(*c) == name).filter(ready);
         }
         near.filter(ready).or_else(|| self.computers().into_iter().find(ready))
     }
@@ -845,9 +845,18 @@ impl Shell {
         self.lines.keys().copied().collect()
     }
 
-    /// What a computer is called in the window: this machine by its host
-    /// name, another by the name `ssh` knows it under.
+    /// What a computer is called (D218): the name its daemon gives itself,
+    /// the same in every window and on every phone; before its hello, the
+    /// name it is known by.
     pub fn computer_name(&self, computer: Computer) -> String {
+        let named = &self.machine_of(computer).name;
+        if named.is_empty() { self.computer_key(computer) } else { named.clone() }
+    }
+
+    /// What a computer is known by in this window's files — `computers`,
+    /// `voice.host`, `windows.json`: the name `ssh` knows it under, this
+    /// machine's host name. A rename does not change it.
+    pub fn computer_key(&self, computer: Computer) -> String {
         match &self.line(computer).name {
             Some(name) => name.clone(),
             None => self.machine_of(computer).host.clone(),
@@ -1843,7 +1852,7 @@ impl Shell {
                 LinkEvent::Failed(reason) => {
                     // The reason is a diagnostic; the sentence is ours.
                     tracing::warn!(computer, "daemon: {reason}");
-                    let name = self.computer_name(computer);
+                    let name = self.computer_key(computer);
                     if computer == HERE {
                         self.line_mut(computer).state = LinkState::Failed(reason);
                         self.show_first_window(cx);
@@ -2290,6 +2299,10 @@ impl Shell {
                 cx.notify();
             }
             Update::DaemonSettings(state) => self.take_daemon_settings(computer, state, cx),
+            Update::Named { name } => {
+                self.line_mut(computer).facts.machine.name = name;
+                cx.notify();
+            }
         }
     }
 

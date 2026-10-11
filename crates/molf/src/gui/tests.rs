@@ -1849,6 +1849,7 @@ fn the_daemons_machine_is_what_its_hello_says(cx: &mut TestAppContext) {
         home: Some(PathBuf::from("/srv/nobody-here")),
         machine: molf_proto::Machine {
             host: "devbox-that-is-not-this-machine".into(),
+            name: String::new(),
             os: molf_proto::Os::Macos,
             daemon_file: molf_proto::WirePath::from("/srv/nobody-here/.config/molf/daemon.json"),
             shells: vec!["/bin/zsh".into(), "/bin/fish".into()],
@@ -2134,4 +2135,23 @@ fn an_ended_session_is_said_once_by_name(cx: &mut TestAppContext) {
     let said = cx.update(|cx| shell::shell(cx).read(cx).said.clone());
     let ended: Vec<&String> = said.iter().filter(|s| s.contains("ended")).collect();
     assert_eq!(ended, vec!["“session 1” has ended / What you typed did not reach it."], "said: {said:?}");
+}
+
+/// D218: a computer is shown by the name its daemon gives itself, which
+/// follows a rename; what the window's files know it by does not change.
+#[gpui_kit::test]
+fn a_computer_is_shown_by_its_own_name(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+    let names = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let shell = shell::shell(cx).read(cx);
+            (shell.computer_name(1), shell.computer_key(1))
+        })
+    };
+    // The stand-in's hello names the machine the test runs on.
+    assert_eq!(names(cx), (molf_platform::host::name().to_string(), "devbox".to_string()));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| shell.on_update(1, Update::Named { name: "studio".into() }, cx))
+    });
+    assert_eq!(names(cx), ("studio".to_string(), "devbox".to_string()));
 }

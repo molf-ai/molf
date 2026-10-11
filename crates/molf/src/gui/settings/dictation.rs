@@ -139,28 +139,40 @@ impl SettingsView {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
         let named = shell.settings().voice.host.clone();
-        let computers: Vec<(u16, String, bool)> =
-            shell.computers().into_iter().map(|c| (c, shell.computer_name(c), shell.hears(c))).collect();
+        // Stored by what the window knows the computer by, shown by its name.
+        let computers: Vec<(String, String, bool)> = shell
+            .computers()
+            .into_iter()
+            .map(|c| (shell.computer_key(c), shell.computer_name(c), shell.hears(c)))
+            .collect();
+        let shown_of = |key: &str| {
+            computers.iter().find(|(k, _, _)| k == key).map_or_else(|| key.to_string(), |(_, name, _)| name.clone())
+        };
         let now = match &named {
-            Some(host) if computers.iter().any(|(_, name, hears)| name == host && *hears) => {
+            Some(host) if computers.iter().any(|(key, _, hears)| key == host && *hears) => {
+                let host = shown_of(host);
                 t!("runs-on-there", host = host.as_str())
             }
-            Some(host) => t!("runs-on-away", host = host.as_str()),
+            Some(host) => {
+                let host = shown_of(host);
+                t!("runs-on-away", host = host.as_str())
+            }
             None => match computers.iter().find(|(_, _, hears)| *hears) {
                 Some(_) => t!("runs-on-automatic"),
                 None => t!("runs-on-nobody"),
             },
         };
-        let shown: SharedString = named.clone().unwrap_or_else(|| t!("runs-on-automatic-choice")).into();
+        let shown: SharedString =
+            named.as_deref().map(shown_of).unwrap_or_else(|| t!("runs-on-automatic-choice")).into();
         let picker = super::widgets::select(colors, "runs-on", 212., shown, move |mut menu, _, _| {
             menu = menu.item(choice(t!("runs-on-automatic-choice"), named.is_none(), |_, cx| {
                 shell::later(cx, |shell, cx| shell.edit_settings(vec![molf_settings::Edit::remove(&["voice", "host"])], cx))
             }));
             menu = menu.separator();
-            for (_, name, hears) in &computers {
+            for (key, name, hears) in &computers {
                 let label = if *hears { name.clone() } else { t!("runs-on-choice-away", host = name.as_str()) };
-                let picked = name.clone();
-                menu = menu.item(choice(label, named.as_deref() == Some(name.as_str()), move |_, cx| {
+                let picked = key.clone();
+                menu = menu.item(choice(label, named.as_deref() == Some(key.as_str()), move |_, cx| {
                     let picked = picked.clone();
                     shell::later(cx, move |shell, cx| {
                         shell.edit_settings(vec![molf_settings::Edit::set(&["voice", "host"], picked)], cx)

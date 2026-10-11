@@ -12,6 +12,8 @@ use molf_proto::{Machine, Os, WirePath};
 pub fn read(dirs: &Dirs) -> Machine {
     Machine {
         host: molf_platform::host::name().to_string(),
+        // The hub puts the configured name in each hello.
+        name: molf_platform::host::name().to_string(),
         os: match Platform::current() {
             Platform::Linux => Os::Linux,
             Platform::MacOs => Os::Macos,

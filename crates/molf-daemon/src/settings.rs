@@ -150,6 +150,7 @@ fn state(store: &Store<DaemonSettings>) -> DaemonSettingsState {
 
 fn to_config(settings: &DaemonSettings) -> Config {
     Config {
+        name: settings.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_string),
         shell: settings.terminal.shell.as_ref().map(|program| program.as_str().to_string()),
         scrollback: settings.terminal.scrollback,
         shell_integration: settings.terminal.shell_integration,

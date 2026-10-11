@@ -116,19 +116,19 @@ fn ask_shell(shell: &str, flags: &str, answer: &Path) -> io::Result<BTreeMap<Str
     let mut process = child.spawn()?;
     let deadline = Instant::now() + LOGIN_SHELL;
     let finished = loop {
-        if process.try_wait()?.is_some() {
-            break true;
+        match process.try_wait() {
+            Ok(Some(_)) => break Ok(true),
+            Ok(None) if Instant::now() > deadline => break Ok(false),
+            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            // Not returned at once: the group below must go either way.
+            Err(error) => break Err(error),
         }
-        if Instant::now() > deadline {
-            break false;
-        }
-        std::thread::sleep(Duration::from_millis(5));
     };
     // Whatever the profile left running in the background goes with it.
     // SAFETY: a signal to the group the child leads.
     unsafe { libc::kill(-(process.id() as libc::pid_t), libc::SIGKILL) };
     let _ = process.wait();
-    if !finished {
+    if !finished? {
         return Err(io::Error::new(io::ErrorKind::TimedOut, "no answer in ten seconds"));
     }
     // A non-zero exit is borne when the list came through whole: some

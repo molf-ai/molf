@@ -19,6 +19,12 @@ pub struct SessionList {
     /// Where each session is in `sessions`: every tab and row of every frame
     /// looks a session up, and the list changes far less often than that.
     index: HashMap<SessionId, usize>,
+    /// Pins this client set and the daemon has not yet echoed. An update
+    /// that left the daemon before the `SetPinned` did carries the old flag:
+    /// it is no change of side, and the row stays where the person put it.
+    /// The echo clears it; so do a new snapshot and the session's end —
+    /// the daemon refuses `SetPinned` only for a session it does not have.
+    pending: HashMap<SessionId, bool>,
 }
 
 impl SessionList {
@@ -64,11 +70,27 @@ impl SessionList {
     /// The whole list, as `SubscribeSessions` answers it.
     pub fn replace(&mut self, sessions: Vec<SessionInfo>) {
         self.sessions = sessions;
+        self.pending.clear();
         self.reindex();
     }
 
-    /// Changed in place, or added at the end.
-    pub fn upsert(&mut self, session: SessionInfo) {
+    /// Whether `session`, as the daemon now says it, moves the row to the
+    /// other side: a pin from elsewhere. This client's own pin, shown
+    /// before the daemon's echo, and an update older than it, are not one.
+    pub fn flips(&self, session: &SessionInfo) -> bool {
+        !self.pending.contains_key(&session.id) && self.get(session.id).is_some_and(|b| b.pinned != session.pinned)
+    }
+
+    /// Changed in place, or added at the end. A pin still on its way keeps
+    /// its flag over an update older than it.
+    pub fn upsert(&mut self, mut session: SessionInfo) {
+        if let Some(&pinned) = self.pending.get(&session.id) {
+            if session.pinned == pinned {
+                self.pending.remove(&session.id);
+            } else {
+                session.pinned = pinned;
+            }
+        }
         match self.position(session.id) {
             Some(at) => self.sessions[at] = session,
             None => {
@@ -80,17 +102,22 @@ impl SessionList {
 
     pub fn remove(&mut self, id: SessionId) -> bool {
         let Some(at) = self.position(id) else { return false };
+        self.pending.remove(&id);
         self.sessions.remove(at);
         self.reindex();
         true
     }
 
     /// Pinned or not, shown at once, before the daemon confirms it; where
-    /// the row then stands is [`Order::pin`](crate::Order::pin)'s. `false`
-    /// when there is no such session.
+    /// the row then stands is [`Order::pin`](crate::Order::pin)'s. Kept as
+    /// pending until the daemon echoes it (see `pending`). `false` when
+    /// there is no such session.
     pub fn set_pinned(&mut self, id: SessionId, pinned: bool) -> bool {
         let Some(at) = self.position(id) else { return false };
-        self.sessions[at].pinned = pinned;
+        if self.sessions[at].pinned != pinned {
+            self.sessions[at].pinned = pinned;
+            self.pending.insert(id, pinned);
+        }
         true
     }
 
@@ -183,6 +210,27 @@ mod tests {
 
     fn ids(list: &SessionList) -> Vec<u64> {
         list.all().iter().map(|s| s.id.0).collect()
+    }
+
+    /// A pin set here and an update that left the daemon before it: the
+    /// old flag is no change of side, the echo clears the wait, and a pin
+    /// from elsewhere after it is a flip again.
+    #[test]
+    fn an_update_older_than_a_pin_set_here_does_not_undo_it() {
+        let mut list = list(vec![info(1), with_agent(2, AgentState::Working, false)]);
+        assert!(list.set_pinned(SessionId(2), true));
+        let stale = with_agent(2, AgentState::Waiting, false);
+        assert!(!list.flips(&stale), "an older update is no flip");
+        list.upsert(stale);
+        assert!(list.get(SessionId(2)).unwrap().pinned, "the pin set here stays");
+        assert_eq!(list.get(SessionId(2)).unwrap().agent.as_ref().unwrap().state, AgentState::Waiting);
+        let echo = SessionInfo { pinned: true, ..with_agent(2, AgentState::Waiting, false) };
+        assert!(!list.flips(&echo), "the echo is no flip");
+        list.upsert(echo);
+        let elsewhere = with_agent(2, AgentState::Waiting, false);
+        assert!(list.flips(&elsewhere), "unpinned elsewhere after the echo");
+        list.upsert(elsewhere);
+        assert!(!list.get(SessionId(2)).unwrap().pinned);
     }
 
     /// The rows stay in the order they came, pinned or not: ordering is

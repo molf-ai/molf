@@ -138,11 +138,12 @@ impl SessionTable {
         let id = key(computer, session.id);
         let before = self.get(id);
         let attention = attention(before, &session, wanted);
-        let reshaped = before.is_none_or(|b| b.pinned != session.pinned);
         // Pinned or unpinned elsewhere — another window process, the
         // phone: to the line here too (D115). This window's own pins are on
-        // the list before the daemon's echo, and are no flip by then.
-        let flipped = before.is_some_and(|b| b.pinned != session.pinned);
+        // the list before the daemon's echo, and neither the echo nor an
+        // update older than it is a flip (`SessionList::flips`).
+        let flipped = self.lists.get(&computer).is_some_and(|list| list.flips(&session));
+        let reshaped = before.is_none() || flipped;
         // The daemon has answered a `MarkSeen` once the session shows it,
         // or once the agent moved on: that is a new state to be seen.
         let answered = match (before.and_then(|s| s.agent.as_ref()), session.agent.as_ref()) {
@@ -395,6 +396,25 @@ mod tests {
         // Pinned elsewhere, heard from the daemon: to the line as well.
         table.upsert(HERE, SessionInfo { pinned: true, ..info(2) }, Notify::Never);
         assert_eq!(shown(&table), vec![k(3), k(2), k(1)]);
+    }
+
+    /// A row dragged across the line stays where it was dropped though the
+    /// daemon says something older first — an agent's change sent before
+    /// the `SetPinned` arrived — and then echoes the pin.
+    #[test]
+    fn a_drop_across_the_line_outlives_an_update_older_than_the_pin() {
+        let mut table = table(&[1, 2, 3]);
+        assert!(table.set_pinned(k(1), true));
+        table.upsert(HERE, SessionInfo { pinned: true, ..info(1) }, Notify::Never);
+        assert!(table.move_to(k(3), 0, true), "dropped first among the pinned");
+        assert_eq!(shown(&table), vec![k(3), k(1), k(2)]);
+        table.upsert(HERE, info(3), Notify::Never);
+        assert_eq!(shown(&table), vec![k(3), k(1), k(2)], "the older update moved the row");
+        table.upsert(HERE, SessionInfo { pinned: true, ..info(3) }, Notify::Never);
+        assert_eq!(shown(&table), vec![k(3), k(1), k(2)], "the echo moved the row");
+        // Unpinned elsewhere afterwards: a flip, to the line.
+        table.upsert(HERE, info(3), Notify::Never);
+        assert_eq!(shown(&table), vec![k(1), k(3), k(2)]);
     }
 
     /// D210: a row of another computer goes between two of this one's and

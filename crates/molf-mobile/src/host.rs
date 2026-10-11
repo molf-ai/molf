@@ -194,11 +194,27 @@ struct HostModel {
     /// The live connection, while there is one: what input goes through.
     client: Option<Arc<Client>>,
     showings: HashMap<SessionId, Showing>,
-    /// Sessions whose pin the daemon says changed — somebody else's, or
-    /// this phone's before it was on the list — for the order to put at
-    /// the line when it is next read (D115, D233). The order is the core's
-    /// and sits behind another lock.
+    /// Sessions whose pin the daemon says changed — somebody else's: this
+    /// phone's own, and an update older than it, are none
+    /// (`SessionList::flips`) — for the order to put at the line when it is
+    /// next read (D115, D233). The order is the core's and sits behind
+    /// another lock.
     flipped: Vec<SessionId>,
+}
+
+impl HostModel {
+    /// An update of the list taken in; whether it was one.
+    fn take_in(&mut self, update: &Update) -> bool {
+        if let Update::SessionRemoved { session } = update {
+            self.showings.remove(session);
+        }
+        if let Update::SessionChanged { session } = update
+            && self.sessions.flips(session)
+        {
+            self.flipped.push(session.id);
+        }
+        self.sessions.apply(update)
+    }
 }
 
 /// What reaches the host's thread: the connection's events, the answers
@@ -845,18 +861,7 @@ impl Worker {
                     }
                     _ => None,
                 };
-                let changed = {
-                    let mut model = self.model.lock().unwrap();
-                    if let Update::SessionRemoved { session } = &other {
-                        model.showings.remove(session);
-                    }
-                    if let Update::SessionChanged { session } = &other
-                        && model.sessions.get(session.id).is_some_and(|before| before.pinned != session.pinned)
-                    {
-                        model.flipped.push(session.id);
-                    }
-                    model.sessions.apply(&other)
-                };
+                let changed = self.model.lock().unwrap().take_in(&other);
                 if changed {
                     self.listener.sessions_changed(self.host());
                 }
@@ -944,4 +949,42 @@ pub fn connect_first(
         }
     }
     Err(last_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use molf_proto::{Lifecycle, WirePath};
+
+    fn info(id: u64, pinned: bool) -> SessionInfo {
+        SessionInfo {
+            id: SessionId(id),
+            incarnation: 1,
+            name: format!("s{id}"),
+            user_name: None,
+            cwd: WirePath::new("/"),
+            title: String::new(),
+            cols: 80,
+            rows: 24,
+            lifecycle: Lifecycle::Running,
+            agent: None,
+            pinned,
+        }
+    }
+
+    /// The phone's own pin, an update the daemon sent before it, and the
+    /// echo: none of them is a flip for the order to put at the line — the
+    /// row stays where it was dropped. A pin from elsewhere afterwards is.
+    #[test]
+    fn only_a_pin_from_elsewhere_is_a_flip() {
+        let mut model = HostModel::default();
+        model.sessions.replace(vec![info(1, true), info(2, false)]);
+        model.sessions.set_pinned(SessionId(2), true);
+        assert!(model.take_in(&Update::SessionChanged { session: info(2, false) }));
+        assert!(model.sessions.get(SessionId(2)).unwrap().pinned, "the older update undid the pin");
+        assert!(model.take_in(&Update::SessionChanged { session: info(2, true) }));
+        assert!(model.flipped.is_empty(), "{:?}", model.flipped);
+        assert!(model.take_in(&Update::SessionChanged { session: info(2, false) }));
+        assert_eq!(model.flipped, vec![SessionId(2)]);
+    }
 }

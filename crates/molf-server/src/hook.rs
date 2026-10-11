@@ -1,5 +1,7 @@
 //! `molf-hook <agent> <event> [payload-mode]` — what an agent CLI runs on each
-//! of its hook events. It opens one connection to molf's hook socket, writes a
+//! of its hook events. `molf-hook` is a link to `molf-server` in the runtime
+//! directory, and `main` recognises the name; `molf-server hook …` is the same
+//! thing spelled out. It opens one connection to molf's hook socket, writes a
 //! header line with the address and then the CLI's payload as it came, shuts
 //! it down and gets out of the way:
 //!
@@ -25,6 +27,11 @@
 //! nothing — the payload is not even looked at, the daemon reads it apart from
 //! the address.
 //!
+//! It used to be a binary of its own, for a fast start. A static
+//! `molf-server` starts as fast (plan/remote.md, step 2, measured), and one
+//! file is what goes to a server. `main` reaches this before anything else —
+//! no logging, no directories.
+//!
 //! It must never get in the agent's way. It prints nothing, always exits 0,
 //! and every step has a deadline — an agent waits for its hooks, so a stuck
 //! daemon must cost the agent a second at most, not its turn. Outside molf, or
@@ -46,8 +53,8 @@ const STDIN_DEADLINE: Duration = Duration::from_millis(500);
 /// and `connect` takes no timeout in std — hence a thread and a wait on it.
 const SEND_DEADLINE: Duration = Duration::from_millis(500);
 
-fn main() {
-    let mut args = std::env::args().skip(1);
+/// `args` are what follows the program's name (or `hook`).
+pub fn run(mut args: impl Iterator<Item = String>) {
     let (Some(agent), Some(event)) = (args.next(), args.next()) else {
         return;
     };
@@ -95,8 +102,9 @@ fn main() {
         let _ = done.send(());
     });
     let _ = finished.recv_timeout(SEND_DEADLINE);
-    // Returning from `main` exits the process without joining the thread,
-    // which is the point: a connect that never returns is simply abandoned.
+    // `main` exits the process when this returns, without joining the
+    // thread, which is the point: a connect that never returns is simply
+    // abandoned.
 }
 
 fn number(name: &str) -> Option<u64> {

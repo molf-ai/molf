@@ -25,10 +25,13 @@ pub fn install(
     found: Arc<Mutex<Vec<InstalledAgent>>>,
     then: impl FnOnce(Vec<InstalledAgent>) + Send + 'static,
 ) {
+    // The hook is `molf-server` itself, called through a link named
+    // `molf-hook` (D202). By name rather than `current_exe` alone: inside a
+    // test the executable is the test runner, and a hook must never run that.
     let hook_bin = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("molf-hook")))
-        .unwrap_or_else(|| "molf-hook".into());
+        .map(|exe| exe.with_file_name("molf-server"))
+        .unwrap_or_else(|| "molf-server".into());
     let shim_dir = dirs.shim_dir();
     {
         let mut found = found.lock().unwrap();

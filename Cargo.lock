@@ -4656,7 +4656,6 @@ dependencies = [
  "ksni",
  "libc",
  "molf-client",
- "molf-daemon",
  "molf-keymap",
  "molf-layout",
  "molf-platform",
@@ -4727,16 +4726,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "molf-hook"
-version = "0.1.0"
-dependencies = [
- "molf-agents",
- "serde_json",
- "tempfile",
- "toml 1.1.8+spec-1.1.0",
-]
-
-[[package]]
 name = "molf-keymap"
 version = "0.1.0"
 dependencies = [
@@ -4788,6 +4777,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -4799,6 +4789,23 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "tungstenite",
+]
+
+[[package]]
+name = "molf-server"
+version = "0.1.0"
+dependencies = [
+ "i18n-embed",
+ "i18n-embed-fl",
+ "molf-agents",
+ "molf-daemon",
+ "molf-platform",
+ "once_cell",
+ "rust-embed",
+ "serde_json",
+ "tempfile",
+ "toml 1.1.8+spec-1.1.0",
+ "tracing",
 ]
 
 [[package]]

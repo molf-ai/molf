@@ -7,6 +7,7 @@
 pub mod atomic;
 pub mod fds;
 pub mod host;
+pub mod logging;
 pub mod paths;
 pub mod persist;
 pub mod wake;

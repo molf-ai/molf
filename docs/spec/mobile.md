@@ -541,7 +541,7 @@ KVM; `rust-toolchain.toml` держит цели `aarch64-linux-android`
   `failure.png`, дерево, logcat, уведомления и `dumpsys package`.
   Сценарии: `hosts` — приложение открылось на экране «Connect your
   computer»;
-  `sessions` — настоящий `molf --daemon` на своих каталогах с
+  `sessions` — настоящий `molf-server daemon` на своих каталогах с
   `remote.listen = ["127.0.0.1:<порт>"]` (эмулятор видит его как
   `10.0.2.2`), ссылка из `OpenPairing` через `adb shell am start -d`,
   `PairingClosed paired` у окна, две сессии с именами видны на телефоне,

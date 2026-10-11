@@ -6,8 +6,8 @@
 //! account's quota. They need a CLI that is installed and logged in.
 //!
 //! ```text
-//! cargo test -p molf-hook --test live -- --ignored --nocapture claude_live
-//! cargo test -p molf-hook --test live -- --ignored --nocapture codex_live
+//! cargo test -p molf-server --test live -- --ignored --nocapture claude_live
+//! cargo test -p molf-server --test live -- --ignored --nocapture codex_live
 //! ```
 //!
 //! - `MOLF_LIVE_PROMPT` — the prompt (default: a one-word reply, no tools).
@@ -41,7 +41,9 @@ use std::{
 
 use molf_agents::{HookEvent, Signal};
 
-const HOOK: &str = env!("CARGO_BIN_EXE_molf-hook");
+/// The hook is `molf-server` under the name `molf-hook` (D202): what the
+/// daemon installs is the server, and agents call the link to it.
+const SERVER: &str = env!("CARGO_BIN_EXE_molf-server");
 
 struct Live {
     root: tempfile::TempDir,
@@ -63,7 +65,7 @@ fn live() -> Live {
     // Waited for: a CLI too old for its adapter loses its shim only once its
     // version is known.
     let (sender, reports) = mpsc::channel();
-    molf_agents::install(&shims, &runtime, Path::new(HOOK), move |reports| sender.send(reports).unwrap()).unwrap();
+    molf_agents::install(&shims, &runtime, Path::new(SERVER), move |reports| sender.send(reports).unwrap()).unwrap();
     for report in reports.recv().unwrap() {
         println!("{report}");
     }

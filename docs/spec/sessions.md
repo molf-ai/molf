@@ -175,7 +175,7 @@ Linux; а вне bundle — `cargo run`, голый бинарник — GPUI о
 9. Хуки пользователя из `~/.claude/settings.json` срабатывают рядом с нашими.
 
 Проверено (шаги 5 и 7 — 7 на подменном агенте; D106 и D109 —
-2026-09-24; D115 — 2026-09-25). Слой 1: тесты `molf-agents` и `molf-hook`; адаптер
+2026-09-24; D115 — 2026-09-25). Слой 1: тесты `molf-agents` и хука (`molf-server`); адаптер
 узнаёт заголовок Claude; `kill_if_idle_spares_a_running_program_and_names_it`,
 `pinned_sessions_come_first_and_stay_pinned`, `the_linux_layer_is_table_w11`.
 Слой 2: переименование и выход `Escape`, `Delete` в поле не останавливает,
@@ -201,7 +201,7 @@ Reset name, клик по скрытой, перестановка и бросо
 
 | откуда | берём |
 |---|---|
-| `crates/molf-agents`, `crates/molf-hook` | целиком, с тестами и фикстурами настоящих CLI |
+| `crates/molf-agents`, `crates/molf-hook` (с 2026-10-11 — `molf-server hook`) | целиком, с тестами и фикстурами настоящих CLI |
 | `crates/molf-daemon/src/agents.rs`, редуктор статуса в `hub.rs` | состояния, seen, поздние хуки |
 | `crates/molf-model/src/names.rs` | лестница имени и чистка промпта — теперь `molf-daemon/src/names.rs` |
 | `crates/molf/src/gui/panels/projects.rs` | отрисовку строк, hover-кнопки, курсор клавиатуры, drop-цели — без проектов и групп |

@@ -32,9 +32,7 @@ fn a_flood_reaches_the_client() {
 
     let started = Instant::now();
     let mut screens = 0u32;
-    let done = |replica: &ScreenReplica| {
-        replica.screen.rows.iter().any(|line| grid::text(line).contains("FLOOD-DONE"))
-    };
+    let done = |replica: &ScreenReplica| replica.screen.rows.iter().any(|line| grid::text(line).contains("FLOOD-DONE"));
     loop {
         assert!(started.elapsed() < Duration::from_secs(300), "the flood never ended");
         match framed.recv::<ServerMessage>() {

@@ -1,4 +1,4 @@
-//! A real daemon for the phone's scenarios: `molf --daemon` on
+//! A real daemon for the phone's scenarios: `molf-server daemon` on
 //! directories of its own under `target/mobile-live`, with the network on
 //! a fixed loopback port the emulator reaches as `10.0.2.2`, and a local
 //! client that does what the window would.
@@ -35,7 +35,7 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    /// Builds `molf` and `molf-hook`, then starts a daemon on fresh
+    /// Builds `molf-server`, then starts a daemon on fresh
     /// directories.
     pub fn start(workspace: &Path, out: &Path) -> Result<Self, String> {
         Self::start_with(workspace, out, Vec::new())
@@ -47,13 +47,13 @@ impl Daemon {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let built = Command::new(&cargo)
             .current_dir(workspace)
-            .args(["build", "-q", "-p", "molf", "-p", "molf-hook"])
+            .args(["build", "-q", "-p", "molf-server"])
             .status()
             .map_err(|e| e.to_string())?;
         if !built.success() {
-            return Err("molf did not build".into());
+            return Err("molf-server did not build".into());
         }
-        let binary = super::target_dir(workspace).join("debug").join("molf");
+        let binary = super::target_dir(workspace).join("debug").join("molf-server");
         // A second daemon in the same run — a second computer for the
         // phone — gets directories of its own.
         static STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -119,16 +119,16 @@ impl Daemon {
 
     fn spawn(&self) -> Result<(), String> {
         let status = Command::new(&self.binary)
-            .arg("--daemon")
+            .arg("daemon")
             .args(self.dirs.as_args())
             .envs(self.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .map_err(|e| format!("molf --daemon: {e}"))?;
+            .map_err(|e| format!("molf-server daemon: {e}"))?;
         if !status.success() {
-            return Err("molf --daemon did not start".into());
+            return Err("molf-server daemon did not start".into());
         }
         eprintln!("==> daemon on {} (port {})", self.root.display(), self.port);
         Ok(())

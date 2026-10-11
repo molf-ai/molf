@@ -251,9 +251,7 @@ impl App {
     /// The daemons serving this test's directories. They are nobody's
     /// children, so they are found by the directories in their command line.
     pub fn daemons(&self) -> Vec<u32> {
-        procs::with_cmdline(|args| {
-            args.iter().any(|a| a == "--daemon") && args.iter().any(|a| procs::mentions(a, &self.root))
-        })
+        procs::with_cmdline(|args| procs::is_daemon(args) && args.iter().any(|a| procs::mentions(a, &self.root)))
     }
 
     /// The tray's processes (TR2): the daemon's children, found the same way.
@@ -266,7 +264,8 @@ impl App {
     /// Window processes of this test (daemons and the tray excluded).
     pub fn windows_processes(&self) -> Vec<u32> {
         procs::with_cmdline(|args| {
-            !args.iter().any(|a| a == "--daemon" || a == "--tray")
+            !procs::is_daemon(args)
+                && !args.iter().any(|a| a == "--tray")
                 && args.iter().any(|a| procs::mentions(a, &self.root))
         })
     }
@@ -564,9 +563,10 @@ impl Drop for App {
 fn app_binary() -> PathBuf {
     static BUILT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     if let Some(named) = std::env::var_os("MOLF_APP_BIN").map(PathBuf::from) {
-        // The hook too: the daemon runs the one beside its own executable.
+        // The server too: the window starts the one beside its own
+        // executable, and the hook is that file.
         refuse_stale(&named);
-        refuse_stale(&named.with_file_name("molf-hook"));
+        refuse_stale(&named.with_file_name("molf-server"));
         return named;
     }
     // Once per test binary: the tests beside this one wait for the same build.
@@ -576,11 +576,11 @@ fn app_binary() -> PathBuf {
             let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let built = Command::new(cargo)
                 .current_dir(&workspace)
-                .args(["build", "-p", "molf", "-p", "molf-hook"])
+                .args(["build", "-p", "molf", "-p", "molf-server"])
                 .status()
                 .map_err(|err| format!("cargo did not run: {err}"))?;
             if !built.success() {
-                return Err(format!("`cargo build -p molf -p molf-hook` failed: {built}"));
+                return Err(format!("`cargo build -p molf -p molf-server` failed: {built}"));
             }
             Ok(target_dir().join("debug").join("molf"))
         })

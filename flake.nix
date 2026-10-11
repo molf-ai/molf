@@ -128,6 +128,9 @@
             ./crates/molf-daemon/shell
             ./crates/molf-keymap/keymaps
             ./crates/molf-settings/src/defaults
+            ./crates/molf-server/i18n
+            # The musl build's linker (plan/remote.md).
+            ./.cargo/config.toml
           ];
         };
 
@@ -139,8 +142,10 @@
           strictDeps = true;
           nativeBuildInputs = [ pkgs.pkg-config pkgs.rustPlatform.bindgenHook ];
           buildInputs = lib.optionals isLinux gpuiLibs ++ audioLibs;
-          # The window and the hook; `live` and `xtask` are development tools.
-          cargoExtraArgs = "--locked -p molf -p molf-hook";
+          # The window, and on macOS the server beside it; on Linux the server
+          # is the static build below. `live` and `xtask` are development
+          # tools.
+          cargoExtraArgs = "--locked -p molf" + lib.optionalString isDarwin " -p molf-server";
           # The tests need a display and a bus (TS3); the plan's test command
           # runs them, not the package.
           doCheck = false;
@@ -151,6 +156,46 @@
         # The dependencies alone, built once and kept until Cargo.lock moves.
         # A change in our crates rebuilds only our crates.
         cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+
+        # `molf-server` on Linux: static, musl, baseline CPU — the same file
+        # that would go to a server (plan/remote.md, D202). libghostty-vt
+        # for musl is Ghostty's own expression with Zig's target; the C of
+        # `ring` is compiled and the whole linked by the wrappers the dev
+        # shell uses (`.cargo/config.toml`), so no nixpkgs cross stdenv is
+        # involved.
+        muslTarget = "${pkgs.stdenv.hostPlatform.parsed.cpu.name}-unknown-linux-musl";
+        libghostty-vt-musl = libghostty-vt.overrideAttrs (old: {
+          zigBuildFlags = old.zigBuildFlags ++ [ "-Dtarget=${pkgs.stdenv.hostPlatform.parsed.cpu.name}-linux-musl" ];
+        });
+        serverArgs = {
+          pname = "molf-server";
+          inherit version src;
+          strictDeps = true;
+          nativeBuildInputs = [ pkgs.zig_0_16 ];
+          CARGO_BUILD_TARGET = muslTarget;
+          cargoExtraArgs = "--locked -p molf-server";
+          doCheck = false;
+          # By store path rather than through `.cargo/config.toml`'s relative
+          # ones: the dependencies are built from crane's dummy source, which
+          # has no `tools/`. An environment variable wins over `[env]`.
+          env = let underscored = builtins.replaceStrings [ "-" ] [ "_" ] muslTarget; in {
+            GHOSTTY_VT_LIB_DIR = "${libghostty-vt-musl.dev}/lib";
+            "CC_${underscored}" = "${./tools/zig-cc}";
+            "AR_${underscored}" = "${./tools/zig-ar}";
+          };
+          # `zig cc` wants a cache, and the sandbox's home is not writable.
+          preBuild = ''
+            export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-cache" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-cache"
+          '';
+        };
+        molf-server = craneLib.buildPackage (serverArgs // {
+          cargoArtifacts = craneLib.buildDepsOnly serverArgs;
+          meta = {
+            description = "molf's daemon, static: the sessions without a window";
+            mainProgram = "molf-server";
+            platforms = lib.platforms.linux;
+          };
+        });
 
         # macOS asks for the icon as one `.icns` with every size inside; the
         # `.app` below takes it from the same 1024px source the desktops get.
@@ -202,13 +247,15 @@
 
           # Linux: the icon is kept once, at 1024px; the sizes a desktop looks
           # for are derived here rather than committed eight times.
-          # macOS (MC1): the same two binaries, inside an `.app` — the window,
-          # the daemon and the tray are one executable, and `molf-hook` must
-          # sit next to it (`current_exe`), so both move into `Contents/MacOS`
-          # and `bin/` keeps symlinks: `molf` on the command line is the same
-          # build, and a launch from the Dock is the one that has a bundle
-          # identifier.
+          # The server lies beside the window: the window starts it from its
+          # own directory (D202).
+          # macOS (MC1): the same two binaries, inside an `.app` — `molf`
+          # (window and tray) and `molf-server` must sit next to each other
+          # (`current_exe`), so both move into `Contents/MacOS` and `bin/`
+          # keeps symlinks: `molf` on the command line is the same build, and
+          # a launch from the Dock is the one that has a bundle identifier.
           postInstall = if isLinux then ''
+            install -Dm755 ${molf-server}/bin/molf-server "$out/bin/molf-server"
             for size in 16 24 32 48 64 128 256 512; do
               dir="$out/share/icons/hicolor/''${size}x''${size}/apps"
               mkdir -p "$dir"
@@ -220,9 +267,9 @@
             mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
             install -Dm644 ${infoPlist} "$app/Contents/Info.plist"
             install -Dm644 ${icns} "$app/Contents/Resources/molf.icns"
-            mv "$out/bin/molf" "$out/bin/molf-hook" "$app/Contents/MacOS/"
+            mv "$out/bin/molf" "$out/bin/molf-server" "$app/Contents/MacOS/"
             ln -s "$app/Contents/MacOS/molf" "$out/bin/molf"
-            ln -s "$app/Contents/MacOS/molf-hook" "$out/bin/molf-hook"
+            ln -s "$app/Contents/MacOS/molf-server" "$out/bin/molf-server"
           '';
 
           # After the fixup hooks: the shrink step would otherwise drop the
@@ -242,6 +289,8 @@
         packages = {
           default = molf;
           inherit molf libghostty-vt;
+        } // lib.optionalAttrs isLinux {
+          inherit molf-server;
         };
 
         devShells.default = pkgs.mkShell {

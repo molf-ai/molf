@@ -163,13 +163,13 @@ impl Backend for Daemon {
     }
 }
 
-/// The daemon is this executable with `--daemon` and the directories this
-/// process was given, so both look at the same files (A1). Started
-/// unconditionally; the lock sorts out on the daemon's side which of several
-/// started at once gets to serve (DM2).
+/// The daemon is `molf-server daemon` from beside this executable (D202),
+/// with the directories this process was given, so both look at the same
+/// files (A1). Started unconditionally; the lock sorts out on the daemon's
+/// side which of several started at once gets to serve (DM2).
 pub(crate) fn spawn_daemon(dirs: &Dirs) -> std::io::Result<()> {
-    std::process::Command::new(std::env::current_exe()?)
-        .arg("--daemon")
+    std::process::Command::new(server_binary()?)
+        .arg("daemon")
         .args(dirs.as_args())
         .stdin(std::process::Stdio::null())
         .spawn()
@@ -177,4 +177,14 @@ pub(crate) fn spawn_daemon(dirs: &Dirs) -> std::io::Result<()> {
         // leaves no zombie behind.
         .and_then(|mut child| child.wait())
         .map(drop)
+}
+
+/// `molf-server` beside this executable: one delivery, one build (D99).
+pub(crate) fn server_binary() -> std::io::Result<std::path::PathBuf> {
+    let server = std::env::current_exe()?.with_file_name("molf-server");
+    if server.is_file() {
+        Ok(server)
+    } else {
+        Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{} is missing", server.display())))
+    }
 }

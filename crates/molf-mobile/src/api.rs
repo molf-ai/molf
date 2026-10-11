@@ -252,6 +252,12 @@ impl Core {
         {
             let mut stored = self.inner.stored.lock().unwrap();
             stored.hosts.retain(|h| h.fingerprint != host);
+            // Runs on named it: a choice of a computer the phone no longer
+            // has would leave dictation with nobody, everywhere, for good.
+            // Back to Automatic.
+            if stored.voice_host.as_deref() == Some(host.as_str()) {
+                stored.voice_host = None;
+            }
             stored.save(self.inner.storage.as_ref());
         }
         self.inner.listener.hosts_changed();

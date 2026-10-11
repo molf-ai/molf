@@ -988,6 +988,12 @@ fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
     drop(core);
     let (again, _) = phone(storage);
     assert!(again.hosts().iter().any(|h| h.id == two && h.voice_host), "the choice is kept");
+
+    // The chosen computer forgotten: back to Automatic, and the session's
+    // own computer hears again — not nobody, for ever.
+    again.forget(two.clone());
+    assert!(until(|| again.voice_enabled(one.clone())));
+    assert_eq!(again.dictation_host(one.clone()), Some(one.clone()), "Automatic again");
 }
 
 /// D218: the computer's own name replaces the one it was paired under, live,

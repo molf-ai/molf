@@ -409,18 +409,14 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
             Ok(())
         }
     };
-    let (_framed, _hello) =
-        molf_client::connect_or_start(&dirs.socket(), Encoding::Json, "test", launcher, &AtomicBool::new(false))
-            .expect("connected");
+    let mut launch = launcher;
+    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut launch), false, &AtomicBool::new(false))
+        .expect("a daemon");
+    let (_framed, _hello) = molf_client::over(stream, Encoding::Json, ClientHello::named("test")).expect("connected");
     assert_eq!(started.lock().unwrap().len(), 1);
 
-    let again = molf_client::connect_or_start(
-        &dirs.socket(),
-        Encoding::Json,
-        "test",
-        || panic!("a running daemon is not started again"),
-        &AtomicBool::new(false),
-    );
+    let mut never = || panic!("a running daemon is not started again");
+    let again = molf_client::daemon::ensure(&dirs, "test", Some(&mut never), false, &AtomicBool::new(false));
     assert!(again.is_ok());
 }
 

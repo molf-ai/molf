@@ -1,0 +1,139 @@
+//! "A daemon of my build, and a socket to it" — the one way every client on
+//! this machine gets there: the window, the commands of `molf-server`, and
+//! the proxy a window on another machine runs through `ssh` (DM1, D204).
+//!
+//! It used to be written three times, and the three disagreed on what
+//! "running" means: the window knocked on the socket, the proxy asked the
+//! lock, and the command line did not ask which build answered at all. Now
+//! one rule holds. Whether a daemon runs and which build it is are read from
+//! its files — the lock it holds for its whole life and the build written
+//! beside it (`molf_platform::running`) — because a daemon of another build
+//! must never be spoken to (D99, D204). Only then is the socket connected,
+//! and the connection is kept and handed back: never one opened just to look,
+//! which is a broken handshake in the daemon's log.
+//!
+//! A daemon inside a test holds no lock and writes no build; it is found by
+//! its socket answering, which is why the socket is still tried when the
+//! lock is free.
+//!
+//! The client still knows no executable: the caller hands in how a daemon is
+//! started, usually [`spawn`] with the path of its `molf-server`.
+
+use std::{
+    io,
+    os::unix::net::UnixStream,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+use molf_platform::{Dirs, running};
+
+/// How long between looks at the socket while a daemon is starting. Measured
+/// in the spike: 21 ms from "no daemon" to "connected".
+const POLL: Duration = Duration::from_millis(10);
+
+/// After this long with the lock still free the daemon is started once more:
+/// the one before may have lost the race for the lock to a daemon that was
+/// just then leaving, and left with it. Only while the lock is free — a
+/// daemon that holds it is on its way, however slowly its login shell
+/// answers (D208), and a second start would only lose the race.
+const RESPAWN_AFTER: Duration = Duration::from_secs(2);
+
+/// Why there is no socket to a daemon of this build.
+#[derive(Debug)]
+pub enum NoDaemon {
+    /// A daemon of another build runs here (D204): `build` is its own, as
+    /// written beside its lock. It was not spoken to, and was left running.
+    OtherBuild { build: String },
+    /// Nothing runs, and the caller asked not to start anything (PR16).
+    NotRunning(io::Error),
+    /// The daemon of another build was to be replaced and did not leave.
+    NotStopped(io::Error),
+    /// Starting one failed before it was on its way.
+    NotStarted(io::Error),
+    /// `cancel` was set while waiting for a daemon to answer.
+    Cancelled,
+}
+
+impl std::fmt::Display for NoDaemon {
+    /// For logs and for a detail inside a catalogue message; a person reads
+    /// the catalogue's sentence first.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NoDaemon::OtherBuild { build } => write!(f, "a daemon of build {build} runs here"),
+            NoDaemon::NotRunning(error) => write!(f, "no daemon runs: {error}"),
+            NoDaemon::NotStopped(error) => write!(f, "the daemon of another build did not stop: {error}"),
+            NoDaemon::NotStarted(error) => write!(f, "cannot start the daemon: {error}"),
+            NoDaemon::Cancelled => write!(f, "cancelled before a daemon answered"),
+        }
+    }
+}
+
+impl std::error::Error for NoDaemon {}
+
+/// A socket to the daemon of `dirs`, of `build`.
+///
+/// A daemon of another build is named and left alone, unless `replace`:
+/// then it is stopped first — every session in it ends (DM13) — and ours
+/// started. With `start` `None` nothing is started: a window must not bring
+/// back a daemon the person stopped (PR16), and a command that only looks
+/// must not leave one behind. `start` must return once the daemon is on its
+/// way, not once it serves; it is called again when the lock stays free.
+///
+/// Blocks, so a window calls it from a background thread; `cancel` ends the
+/// wait. There is no deadline of its own (D66): a machine under load takes
+/// what it takes, and the person can give up.
+pub fn ensure(
+    dirs: &Dirs,
+    build: &str,
+    mut start: Option<&mut dyn FnMut() -> io::Result<()>>,
+    replace: bool,
+    cancel: &AtomicBool,
+) -> Result<UnixStream, NoDaemon> {
+    if let Some(running) = running::build(dirs).filter(|running| running != build) {
+        if !replace {
+            return Err(NoDaemon::OtherBuild { build: running });
+        }
+        running::stop(dirs).map_err(NoDaemon::NotStopped)?;
+    }
+    let first = match UnixStream::connect(dirs.socket()) {
+        Ok(socket) => return Ok(socket),
+        Err(error) => error,
+    };
+    let Some(start) = start.as_mut() else { return Err(NoDaemon::NotRunning(first)) };
+    start().map_err(NoDaemon::NotStarted)?;
+    let mut started_at = Instant::now();
+    loop {
+        if let Ok(socket) = UnixStream::connect(dirs.socket()) {
+            return Ok(socket);
+        }
+        if cancel.load(Ordering::Acquire) {
+            return Err(NoDaemon::Cancelled);
+        }
+        if started_at.elapsed() > RESPAWN_AFTER && !running::lock_held(dirs).unwrap_or(false) {
+            start().map_err(NoDaemon::NotStarted)?;
+            started_at = Instant::now();
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// `server daemon` on the directories of `dirs`, so the daemon and whoever
+/// started it look at the same files (A1). Started unconditionally: the lock
+/// sorts out on the daemon's side which of several started at once gets to
+/// serve (DM2). Its standard output is nobody's — the proxy's is the
+/// protocol — and its error output is the starter's until it detaches,
+/// so a daemon that cannot even get that far says so where someone looks.
+pub fn spawn(server: &Path, dirs: &Dirs) -> io::Result<()> {
+    std::process::Command::new(server)
+        .arg("daemon")
+        .args(dirs.as_args())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        // The child forks and its parent half exits at once; waiting for it
+        // leaves no zombie behind.
+        .and_then(|mut child| child.wait())
+        .map(drop)
+}

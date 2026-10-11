@@ -15,7 +15,7 @@ use std::{
 };
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use molf_client::{Client, Event};
+use molf_client::{Client, Event, daemon::NoDaemon};
 use molf_platform::Dirs;
 use molf_proto::{
     Call, CallError, CallResult, ClientHello, DESKTOP_VARS, Encoding, Machine, Os, ProtocolError, ServerHello,
@@ -283,41 +283,43 @@ impl Backend for Daemon {
             .name("daemon-connect".into())
             .spawn(move || {
                 // A daemon of another build would not understand a word of
-                // ours (D99): asked first, from its files, never spoken to
-                // (D204). On the person's word it is stopped for this one.
+                // ours (D99): named from its files, never spoken to (D204).
+                // On the person's word it is stopped for this one.
                 let this = env!("MOLF_BUILD");
-                if let Some(running) = molf_platform::running::build(&dirs).filter(|b| b != this) {
-                    if !replace {
+                // Nothing in the window gives up on a daemon that is
+                // starting: a machine under load takes what it takes (DM1,
+                // D66), and the window says it is connecting.
+                let never = AtomicBool::new(false);
+                let mut spawn = || molf_client::daemon::spawn(&server_binary()?, &dirs);
+                let start: Option<&mut dyn FnMut() -> std::io::Result<()>> = if start { Some(&mut spawn) } else { None };
+                let stream = match molf_client::daemon::ensure(&dirs, this, start, replace, &never) {
+                    Ok(stream) => stream,
+                    Err(NoDaemon::OtherBuild { build }) => {
                         let sessions = running_sessions(&dirs);
-                        let refusal = Refusal::OtherBuild { daemon: running, this: this.to_string(), sessions };
+                        let refusal = Refusal::OtherBuild { daemon: build, this: this.to_string(), sessions };
                         let _ = sender.unbounded_send(LinkEvent::Refused(refusal));
                         return;
                     }
-                    if let Err(error) = molf_platform::running::stop(&dirs) {
+                    Err(NoDaemon::NotStopped(error)) => {
                         let _ = sender.unbounded_send(LinkEvent::Failed(Failure::OldStayed(error.to_string())));
                         return;
                     }
-                }
+                    // A daemon that cannot start says why in its log.
+                    Err(error @ (NoDaemon::NotStarted(_) | NoDaemon::Cancelled)) => {
+                        let detail = format!("{error}; see {}", dirs.daemon_log().display());
+                        let _ = sender.unbounded_send(LinkEvent::Failed(Failure::Daemon(detail)));
+                        return;
+                    }
+                    Err(error @ NoDaemon::NotRunning(_)) => {
+                        let _ = sender.unbounded_send(LinkEvent::Failed(Failure::Daemon(error.to_string())));
+                        return;
+                    }
+                };
                 let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
                 // Where this window's desktop is: the daemon starts its
                 // sessions there (D208).
                 let hello = ClientHello { desktop: Some(desktop()), ..ClientHello::named(&name) };
-                let connection = if start {
-                    // Nothing in the window gives up on a daemon that is
-                    // starting: a machine under load takes what it takes
-                    // (DM1, D66), and the window says it is connecting.
-                    let never = AtomicBool::new(false);
-                    molf_client::connect_or_start_as(&dirs.socket(), encoding, &hello, || spawn_daemon(&dirs), &never)
-                        // A daemon that cannot start says why in its log.
-                        .map_err(|error| {
-                            ProtocolError::Io(std::io::Error::other(format!(
-                                "{error}; see {}",
-                                dirs.daemon_log().display()
-                            )))
-                        })
-                } else {
-                    molf_client::connect_as(&dirs.socket(), encoding, &hello)
-                };
+                let connection = molf_client::over(stream, encoding, hello);
                 start_client(connection, &sender, &slot);
             })
             .expect("connect thread");
@@ -943,22 +945,6 @@ fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
 /// The variables of [`DESKTOP_VARS`] this process has: where it draws.
 fn desktop() -> Vec<(String, String)> {
     DESKTOP_VARS.iter().filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?))).collect()
-}
-
-/// The daemon is `molf-server daemon` from beside this executable (D202),
-/// with the directories this process was given, so both look at the same
-/// files (A1). Started unconditionally; the lock sorts out on the daemon's
-/// side which of several started at once gets to serve (DM2).
-pub(crate) fn spawn_daemon(dirs: &Dirs) -> std::io::Result<()> {
-    std::process::Command::new(server_binary()?)
-        .arg("daemon")
-        .args(dirs.as_args())
-        .stdin(std::process::Stdio::null())
-        .spawn()
-        // The child forks and its parent half exits at once; waiting for it
-        // leaves no zombie behind.
-        .and_then(|mut child| child.wait())
-        .map(drop)
 }
 
 /// `molf-server` beside this executable: one delivery, one build (D99).

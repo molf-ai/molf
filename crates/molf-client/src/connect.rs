@@ -1,31 +1,17 @@
-//! Finding the daemon, and starting one when nothing answers (DM1).
-//!
-//! The client never takes the daemon's lock (DM2) and never believes a file:
-//! a socket can outlive its owner, and only an answer on it means a daemon.
+//! The handshake and the hello, over whatever reaches a daemon: its unix
+//! socket, a stream through `ssh`, TLS over TCP. Finding the daemon and
+//! starting one is `daemon.rs`.
 
 use std::{
-    io,
     net::{SocketAddr, TcpStream},
     os::unix::net::UnixStream,
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::{Duration, Instant},
+    sync::Arc,
+    time::Duration,
 };
 
 use molf_proto::{ClientHello, ClientMessage, Encoding, Framed, ProtocolError, ServerHello, ServerMessage, Transport};
 use molf_tls::ClientStream;
-
-/// How long between looks at the socket while a daemon is starting. Measured
-/// in the spike: 21 ms from "no daemon" to "connected".
-const POLL: Duration = Duration::from_millis(10);
-
-/// After this long without an answer the daemon is started once more: the one
-/// before may have lost the race for the lock to a daemon that was just then
-/// leaving, and left with it.
-const RESPAWN_AFTER: Duration = Duration::from_secs(2);
 
 /// Connects without starting anything. What tests use, and a window that
 /// must not bring back a daemon the person stopped (PR16).
@@ -118,58 +104,14 @@ fn hello<S: Transport>(mut framed: Framed<S>, hello: ClientHello) -> Result<(Fra
     }
 }
 
-/// Connects to `socket`, calling `start` when nothing answers.
-///
-/// How a daemon is started is the caller's business — which executable, with
-/// which arguments — so the client knows a socket and nothing of the binary.
-/// `start` is called again when the daemon it started does not answer in
-/// time; it must return once the daemon is on its way, not once it serves.
-///
-/// Blocks, so it is called from a background thread; `cancel` ends the wait.
-/// There is no deadline of its own (D66): a machine under load takes what it
-/// takes, and the person can give up.
-pub fn connect_or_start(
-    socket: &Path,
+/// The handshake and `hello` over a stream already connected — the one
+/// [`crate::daemon::ensure`] hands back.
+pub fn over<S: Transport>(
+    stream: S,
     encoding: Encoding,
-    client: &str,
-    start: impl FnMut() -> io::Result<()>,
-    cancel: &AtomicBool,
-) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
-    connect_or_start_as(socket, encoding, &ClientHello::named(client), start, cancel)
-}
-
-/// As [`connect_or_start`], saying `hello`: the window's, with its desktop.
-pub fn connect_or_start_as(
-    socket: &Path,
-    encoding: Encoding,
-    hello: &ClientHello,
-    mut start: impl FnMut() -> io::Result<()>,
-    cancel: &AtomicBool,
-) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
-    if let Ok(connected) = connect_as(socket, encoding, hello) {
-        return Ok(connected);
-    }
-    let mut start = || {
-        start().map_err(|e| io::Error::new(e.kind(), format!("cannot start the daemon: {e}")))?;
-        Ok::<_, ProtocolError>(Instant::now())
-    };
-    let mut started_at = start()?;
-    loop {
-        if let Ok(connected) = connect_as(socket, encoding, hello) {
-            return Ok(connected);
-        }
-        if cancel.load(Ordering::Acquire) {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                format!("cancelled; no daemon on {} yet", socket.display()),
-            )
-            .into());
-        }
-        if started_at.elapsed() > RESPAWN_AFTER {
-            started_at = start()?;
-        }
-        std::thread::sleep(POLL);
-    }
+    hello_: ClientHello,
+) -> Result<(Framed<S>, ServerHello), ProtocolError> {
+    hello(handshake(stream, encoding)?, hello_)
 }
 
 /// The WebSocket handshake, carrying our version and encoding in the

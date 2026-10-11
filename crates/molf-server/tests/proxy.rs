@@ -130,6 +130,28 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     let _ = child.wait();
 }
 
+/// D229: the commands find the daemon as the proxy does, so one of another
+/// build is never spoken to — `status` names it, `devices` refuses, and
+/// `stop` stops it by its lock.
+#[test]
+fn the_commands_do_not_talk_to_a_daemon_of_another_build() {
+    let dirs = dirs();
+    let (mut stream, mut child) = local(&dirs, &[]);
+    assert_eq!(status(&mut stream)["status"], "ready");
+    drop(stream);
+    let _ = child.wait();
+    std::fs::write(dirs.runtime.join("daemon.build"), "a1b2c3d\n").unwrap();
+
+    let run = |command: &str| Command::new(SERVER).arg(command).args(&dirs.flags).output().unwrap();
+    let status = run("status");
+    assert_eq!(status.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&status.stdout).contains("a1b2c3d"), "{status:?}");
+    assert_eq!(run("devices").status.code(), Some(2));
+    let stopped = run("stop");
+    assert_eq!(stopped.status.code(), Some(0), "{stopped:?}");
+    assert_eq!(run("status").status.code(), Some(1), "gone");
+}
+
 /// The same through `ssh`, against a real machine of this platform.
 #[test]
 #[ignore = "needs MOLF_TEST_SSH=host"]

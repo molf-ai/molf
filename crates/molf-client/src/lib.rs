@@ -11,6 +11,7 @@
 //! daemon, and `molf-server`'s tests drive it against a real one.
 
 pub mod connect;
+pub mod daemon;
 
 use std::{
     collections::HashMap,
@@ -29,9 +30,7 @@ use molf_proto::{
     ServerHello, ServerMessage, SessionId, Transport, Update,
 };
 
-pub use connect::{
-    connect, connect_as, connect_or_start, connect_or_start_as, connect_remote, connect_tls, connect_watcher,
-};
+pub use connect::{connect, connect_as, connect_remote, connect_tls, connect_watcher, over};
 
 /// What reaches the owner of the connection without having been asked for.
 #[derive(Debug)]

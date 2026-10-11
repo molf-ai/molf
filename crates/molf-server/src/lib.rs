@@ -24,10 +24,10 @@ mod launch;
 mod lifecycle;
 mod machine;
 mod names;
+mod net;
 mod process_watch;
 mod pump;
 mod registry;
-mod remote;
 mod seat;
 mod server;
 mod settings;
@@ -45,7 +45,7 @@ use molf_proto::{SessionId, SessionInfo};
 
 use crate::{hub::Hub, launch::Launcher, settings::DaemonConfigFile};
 pub use crate::{
-    remote::{
+    net::{
         accept::HANDSHAKES,
         listen::{AddressSource, LOOPBACK, SystemAddresses},
     },
@@ -139,19 +139,19 @@ impl InProcess {
     }
 
     /// The addresses the daemon listens on for phones right now (MB5).
-    pub fn remote_addrs(&self) -> Vec<std::net::SocketAddr> {
-        self.hub.remote().bound()
+    pub fn net_addrs(&self) -> Vec<std::net::SocketAddr> {
+        self.hub.net().bound()
     }
 
     /// The daemon's own certificate fingerprint, once the network is on.
-    pub fn remote_fingerprint(&self) -> Option<String> {
-        self.hub.remote().identity_fingerprint().map(|fp| fp.to_string())
+    pub fn net_fingerprint(&self) -> Option<String> {
+        self.hub.net().identity_fingerprint().map(|fp| fp.to_string())
     }
 
     /// Asks the network side to look at the interfaces now rather than at
     /// its next five-second look.
-    pub fn poke_remote(&self) {
-        self.hub.remote().poke();
+    pub fn poke_net(&self) {
+        self.hub.net().poke();
     }
 }
 
@@ -179,7 +179,7 @@ impl Daemon {
             Hub::new(dirs, config.config(), launcher, tray::Tray::new(tray), leave, addresses, config.file(), agents);
         config.attach(&hub);
         let hooks = adapters::listen(&hub);
-        hub.remote().start();
+        hub.net().start();
 
         let pumping = hub.clone();
         std::thread::Builder::new().name("pump".into()).spawn(move || pump::run(pumping)).expect("pump thread");
@@ -199,7 +199,7 @@ impl Daemon {
     /// what is still to be written to the clients.
     fn close(self) {
         let _ = std::fs::remove_file(self.hub.dirs.socket());
-        self.hub.remote().stop();
+        self.hub.net().stop();
         if let Some(hooks) = self.hooks {
             hooks.shutdown();
         }

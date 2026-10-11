@@ -13,8 +13,8 @@ use std::{
 };
 
 use common::*;
-use molf_server::{AddressSource, LOOPBACK};
 use molf_proto::*;
+use molf_server::{AddressSource, LOOPBACK};
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
 const CONNECT: Duration = Duration::from_secs(5);
@@ -56,13 +56,13 @@ fn start_remote_with(json: &str, addresses: Box<dyn AddressSource>) -> Daemon {
 }
 
 fn listening(daemon: &Daemon) -> SocketAddr {
-    assert!(until(|| !daemon.hub.remote_addrs().is_empty()), "no listener came up");
-    daemon.hub.remote_addrs()[0]
+    assert!(until(|| !daemon.hub.net_addrs().is_empty()), "no listener came up");
+    daemon.hub.net_addrs()[0]
 }
 
 fn daemon_fingerprint(daemon: &Daemon) -> Fingerprint {
-    assert!(until(|| daemon.hub.remote_fingerprint().is_some()));
-    Fingerprint::parse(&daemon.hub.remote_fingerprint().unwrap()).unwrap()
+    assert!(until(|| daemon.hub.net_fingerprint().is_some()));
+    Fingerprint::parse(&daemon.hub.net_fingerprint().unwrap()).unwrap()
 }
 
 fn phone() -> Identity {
@@ -143,7 +143,7 @@ fn the_right_secret_pairs_and_the_device_then_logs_in_on_its_own() {
     let link = open_pairing(&desk);
     // Exactly what is bound: the loopback interface has an IPv6 address
     // too on most machines.
-    assert_eq!(link.addrs, daemon.hub.remote_addrs());
+    assert_eq!(link.addrs, daemon.hub.net_addrs());
     assert!(link.addrs.contains(&addr));
     assert_eq!(link.name, molf_platform::host::name());
 
@@ -454,20 +454,20 @@ fn a_named_interface_is_listened_on_as_its_addresses_come_and_go() {
     subscribe(&desk);
     let _ = problems(&desk);
     std::thread::sleep(Duration::from_millis(300));
-    assert!(daemon.hub.remote_addrs().is_empty(), "listened with no address");
+    assert!(daemon.hub.net_addrs().is_empty(), "listened with no address");
     let error = desk.error(Call::OpenPairing);
     assert_eq!(error.reason(), Some(RefusedReason::NoAddress));
 
     addresses.0.lock().unwrap().push("127.0.0.1".parse().unwrap());
-    daemon.hub.poke_remote();
-    assert!(until(|| !daemon.hub.remote_addrs().is_empty()), "the address that appeared was not listened on");
-    let addr = daemon.hub.remote_addrs()[0];
+    daemon.hub.poke_net();
+    assert!(until(|| !daemon.hub.net_addrs().is_empty()), "the address that appeared was not listened on");
+    let addr = daemon.hub.net_addrs()[0];
     assert_eq!(addr.ip(), "127.0.0.1".parse::<IpAddr>().unwrap());
     assert_eq!(open_pairing(&desk).addrs, vec![addr]);
 
     addresses.0.lock().unwrap().clear();
-    daemon.hub.poke_remote();
-    assert!(until(|| daemon.hub.remote_addrs().is_empty()), "the vanished address stayed bound");
+    daemon.hub.poke_net();
+    assert!(until(|| daemon.hub.net_addrs().is_empty()), "the vanished address stayed bound");
     assert!(std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_err());
 }
 
@@ -505,7 +505,7 @@ fn an_unreadable_key_is_a_problem_and_never_a_new_key() {
     let found = until(|| problems(&desk).iter().any(|p| matches!(p, DaemonProblem::RemoteIdentity { .. })));
     assert!(found, "no problem about the key");
     std::thread::sleep(Duration::from_millis(300));
-    assert!(daemon.hub.remote_addrs().is_empty(), "listened without an identity");
+    assert!(daemon.hub.net_addrs().is_empty(), "listened without an identity");
     assert_eq!(std::fs::read_to_string(remote_dir.join("key.pem")).unwrap(), "garbage", "the key was replaced");
 }
 
@@ -523,7 +523,7 @@ fn switching_the_network_off_closes_the_port_and_every_phone() {
         &format!(r#"{{ "remote": {{ "enabled": false, "listen": ["{LOOPBACK}:0"] }} }}"#),
     );
     assert!(live.closed(), "the phone's connection survived enabled: false");
-    assert!(until(|| daemon.hub.remote_addrs().is_empty()));
+    assert!(until(|| daemon.hub.net_addrs().is_empty()));
     assert!(until(|| std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_err()));
     let error = desk.error(Call::OpenPairing);
     assert_eq!(error.reason(), Some(RefusedReason::RemoteDisabled));

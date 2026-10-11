@@ -1,0 +1,293 @@
+//! What clients ask of a session: start it, end it, name it, pin it, size
+//! it, colour it (DM6, DM8, D115).
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::Ordering},
+};
+
+use molf_proto::{CallError, ErrorCode, Lifecycle, RefusedReason, SessionId, SessionInfo, Spawn, Update};
+use molf_session::Session;
+
+use super::{Hub, random_u64};
+use crate::{
+    entry::{Entry, Meta},
+    launch::Launcher,
+    registry::{Registry, Removed},
+};
+
+/// Names of shells, for "a shell is in the foreground" (T14, D115): only
+/// then does the kernel's idea of the folder mean the person's `cd` and not a
+/// build tool's, and only then is closing the tab losing nothing.
+const SHELLS: &[&str] = &["sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "pwsh", "xonsh", "elvish"];
+
+impl Hub {
+    /// How sessions are started: what a window's hello tells it (D208).
+    pub fn launcher(&self) -> &Launcher {
+        &self.launcher
+    }
+
+    pub fn find(&self, id: SessionId) -> Result<Arc<Entry>, CallError> {
+        self.registry.lock().unwrap().get(id).ok_or_else(|| CallError::new(ErrorCode::NoSuchSession))
+    }
+
+    pub fn entries(&self) -> Vec<Arc<Entry>> {
+        self.registry.lock().unwrap().listed().cloned().collect()
+    }
+
+    pub fn spawn(self: &Arc<Self>, request: Spawn) -> Result<SessionInfo, CallError> {
+        let cwd = existing_dir(request.cwd.as_path())?;
+        let entry = {
+            let mut registry = self.registry.lock().unwrap();
+            if registry.shutting_down {
+                return Err(CallError::refused(RefusedReason::ShuttingDown));
+            }
+            let entry = Entry::new(
+                new_session_id(&registry),
+                Meta {
+                    user_name: request.name.filter(|n| !n.trim().is_empty()),
+                    cwd: crate::cwd::CwdTrack::new(cwd.clone()),
+                    cols: request.cols,
+                    rows: request.rows,
+                    colors: request.colors,
+                    palette: request.palette,
+                    ..Default::default()
+                },
+            );
+            // Registered before the pty exists: a program that exits at once
+            // still finds the record its exit belongs to (DM6). Nobody is told
+            // about the session until it has actually started.
+            registry.register(entry.clone());
+            entry
+        };
+
+        match self.start_process(&entry, cwd, request.program, request.args) {
+            Ok(()) => {
+                let mut registry = self.registry.lock().unwrap();
+                let info = entry.info();
+                // The reader can finish before spawn lists the entry: an exit
+                // already took the record out, and the row is not resurrected
+                // (DM10).
+                if registry.list(entry.id) {
+                    registry.broadcast(Update::SessionAdded { session: info.clone() });
+                }
+                Ok(info)
+            }
+            Err(error) => {
+                self.registry.lock().unwrap().remove(entry.id);
+                Err(error)
+            }
+        }
+    }
+
+    /// A new pty and a new engine for this session: a new incarnation.
+    fn start_process(
+        self: &Arc<Self>,
+        entry: &Arc<Entry>,
+        cwd: PathBuf,
+        program: Option<String>,
+        args: Vec<String>,
+    ) -> Result<(), CallError> {
+        // Checked again right at the start, and never replaced by home or `/`
+        // (DM9): a shell in another folder than the one asked for is worse
+        // than no shell.
+        if !cwd.is_dir() {
+            return Err(CallError::new(ErrorCode::Missing).with_message(format!("{} is not a folder", cwd.display())));
+        }
+        let config = self.config();
+        let (incarnation, cols, rows, colors, palette) = {
+            let mut meta = entry.meta.lock().unwrap();
+            let incarnation = entry.next_incarnation(&mut meta);
+            meta.lifecycle = Lifecycle::Running;
+            // The new shell may have no integration at all: its folder is
+            // polled again until it speaks for itself (T14).
+            meta.cwd.restart(cwd.clone());
+            meta.agent.reset();
+            meta.title.clear();
+            (incarnation, meta.cols, meta.rows, meta.colors, meta.palette)
+        };
+
+        let palette = palette.map(|colors| colors.map(crate::convert::to_rgb));
+        let launch =
+            self.launcher.launch(&config, entry.id, incarnation, cwd, program, args, cols, rows, colors, palette);
+        let (hub, weak_entry) = (Arc::downgrade(self), Arc::downgrade(entry));
+        // Holds neither the hub nor the entry: a session that is gone must
+        // not be kept by the reader of its dying pty.
+        let listener: molf_session::Listener = Arc::new(move |_, event| {
+            let (Some(hub), Some(entry)) = (hub.upgrade(), weak_entry.upgrade()) else { return };
+            // A reader thread of the process that was here before a restart
+            // may still be finishing; nothing it says concerns the new one.
+            if entry.incarnation() == incarnation {
+                hub.on_session_event(&entry, incarnation, event);
+            }
+        });
+        match Session::spawn(molf_session::SessionId(entry.id.0), launch, listener) {
+            Ok(session) => {
+                entry.set_live(Arc::new(session), incarnation);
+                self.request_pump();
+                self.arm_proc_poll();
+                Ok(())
+            }
+            Err(error) => {
+                // The incarnation was counted for a process that never came:
+                // a process of an earlier one must not stay as if it were it.
+                entry.clear_live();
+                entry.meta.lock().unwrap().lifecycle = Lifecycle::Failed { reason: error.to_string() };
+                Err(CallError::failed(error.to_string()))
+            }
+        }
+    }
+
+    /// `Kill` with `if_idle` (D115): refused while something other than a
+    /// shell at its prompt is in the foreground, naming it.
+    pub fn refuse_if_busy(&self, id: SessionId, incarnation: u32) -> Result<(), CallError> {
+        let entry = self.find(id)?;
+        let current = entry.incarnation();
+        if current != incarnation {
+            return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
+        }
+        match self.running_program(&entry) {
+            Some(program) => {
+                let mut error = CallError::refused(RefusedReason::ProgramRunning);
+                error.details.get_or_insert_default().program = Some(program.into());
+                Err(error)
+            }
+            None => Ok(()),
+        }
+    }
+
+    pub fn kill(self: &Arc<Self>, id: SessionId, incarnation: u32) -> Result<(), CallError> {
+        let entry = self.find(id)?;
+        let current = entry.incarnation();
+        if current != incarnation {
+            return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
+        }
+        if let Some(session) = entry.live() {
+            session.kill();
+        }
+        let mut registry = self.registry.lock().unwrap();
+        // The process may have ended on its own in the meantime, and its
+        // exit has then already removed the session and said so.
+        if registry.remove(id) == Removed::Listed {
+            registry.broadcast(Update::SessionRemoved { session: id });
+        }
+        drop(registry);
+        entry.wake_watchers();
+        self.consider_idle_exit();
+        Ok(())
+    }
+
+    pub fn rename(&self, id: SessionId, name: Option<String>) -> Result<(), CallError> {
+        let entry = self.find(id)?;
+        entry.meta.lock().unwrap().user_name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        self.changed(&entry);
+        Ok(())
+    }
+
+    /// What closing the tab of this session would end besides a shell at
+    /// its prompt (D115): the foreground group when it is not the session's
+    /// own, or the session's own program when that is not a shell. A pty
+    /// that no longer says who owns it has nothing left to lose.
+    fn running_program(&self, entry: &Entry) -> Option<String> {
+        let foreground = entry.live()?.foreground()?;
+        let shell = is_shell(&foreground.comm, self.config().shell.as_deref());
+        (!(foreground.leader && shell)).then(|| foreground.command())
+    }
+
+    /// A session pinned or unpinned (D115). Only the section is the
+    /// daemon's: the order of rows is each client's own (D210). A session
+    /// that changed sides goes to every client as a change of the session;
+    /// one already on that side changes nothing.
+    pub fn set_pinned(&self, id: SessionId, pinned: bool) -> Result<(), CallError> {
+        let mut registry = self.registry.lock().unwrap();
+        let flipped = registry.set_pinned(id, pinned).ok_or_else(|| CallError::new(ErrorCode::NoSuchSession))?;
+        if let Some(entry) = flipped.then(|| registry.get(id)).flatten() {
+            registry.broadcast(Update::SessionChanged { session: entry.info() });
+        }
+        Ok(())
+    }
+
+    pub fn mark_seen(&self, id: SessionId) -> Result<(), CallError> {
+        let entry = self.find(id)?;
+        if entry.meta.lock().unwrap().agent.mark_seen() {
+            self.changed(&entry);
+        }
+        Ok(())
+    }
+
+    /// The interactive client's geometry (DM8). Not written down: the next
+    /// window to show the session sets its own.
+    pub fn resize(&self, entry: &Entry, cols: u16, rows: u16) {
+        if let Some(live) = entry.live() {
+            live.resize(cols, rows);
+        }
+        {
+            let mut meta = entry.meta.lock().unwrap();
+            meta.cols = cols;
+            meta.rows = rows;
+        }
+        entry.dirty.store(true, Ordering::Release);
+        self.request_pump();
+    }
+
+    /// The theme of the window watching (T12). Kept so that a restart of the
+    /// process starts in it; not written down.
+    pub fn set_colors(&self, entry: &Entry, fg: u32, bg: u32, palette: Option<[u32; 16]>) {
+        {
+            let mut meta = entry.meta.lock().unwrap();
+            meta.colors = Some((fg, bg));
+            if palette.is_some() {
+                meta.palette = palette;
+            }
+        }
+        if let Some(live) = entry.live() {
+            live.set_colors(crate::convert::to_rgb(fg), crate::convert::to_rgb(bg));
+            if let Some(colors) = palette {
+                live.set_palette(colors.map(crate::convert::to_rgb));
+            }
+        }
+        entry.dirty.store(true, Ordering::Release);
+        self.request_pump();
+    }
+}
+
+/// Whether a process called `comm` is a shell: one of the known ones, or the
+/// one daemon.json names.
+pub(super) fn is_shell(comm: &str, configured: Option<&str>) -> bool {
+    SHELLS.contains(&comm) || configured.is_some_and(|s| Path::new(s).file_name().is_some_and(|n| n == comm))
+}
+
+/// Random and below 2^53: see `SessionId`.
+fn new_session_id(registry: &Registry) -> SessionId {
+    loop {
+        let id = SessionId(random_u64() & ((1 << 53) - 1));
+        if id.0 != 0 && !registry.contains(id) {
+            return id;
+        }
+    }
+}
+
+pub(super) fn canonical(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+/// The daemon's home, as a session's cwd would name it.
+pub(crate) fn home() -> Option<PathBuf> {
+    canonical(Path::new(&std::env::var_os("HOME")?))
+}
+
+/// `~` is the daemon's home: a phone cannot know it and asks for it by
+/// name (spec/mobile.md, MB-4). Anything else is taken as written (DM11).
+fn existing_dir(path: &Path) -> Result<PathBuf, CallError> {
+    let home;
+    let path = if path == Path::new("~") {
+        home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("~"));
+        home.as_path()
+    } else {
+        path
+    };
+    match canonical(path) {
+        Some(dir) if dir.is_dir() => Ok(dir),
+        _ => Err(CallError::new(ErrorCode::Missing).with_message(format!("{} is not a folder", path.display()))),
+    }
+}

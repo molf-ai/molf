@@ -54,7 +54,7 @@ fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     daemon_json(&dirs.config, port);
     let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
-    assert!(until(|| !hub.remote_addrs().is_empty()), "no listener");
+    assert!(until(|| !hub.net_addrs().is_empty()), "no listener");
     Daemon { hub, dirs, _temp: temp }
 }
 
@@ -209,7 +209,7 @@ fn a_second_link_of_the_same_daemon_refreshes_addresses_without_pairing_again() 
     assert_eq!(devices(&desk), 1);
     let again = link_of(&desk);
     // Another address in the link: what the phone keeps is the link's.
-    let port = daemon.hub.remote_addrs()[0].port();
+    let port = daemon.hub.net_addrs()[0].port();
     let doctored =
         again.replace(&format!("addr=127.0.0.1:{port}"), &format!("addr=127.0.0.2:{port}&addr=127.0.0.1:{port}"));
     assert_ne!(doctored, again);
@@ -240,7 +240,7 @@ fn a_used_or_wrong_link_is_refused_and_nothing_is_kept() {
     assert!(core.pair(link_of(&desk)).is_ok());
     // Nobody at the address: unreachable, and nothing kept.
     let (other, _) = phone(Arc::new(MemoryStorage::default()));
-    let dead = link_of(&desk).replace(&format!("127.0.0.1:{}", daemon.hub.remote_addrs()[0].port()), "127.0.0.1:1");
+    let dead = link_of(&desk).replace(&format!("127.0.0.1:{}", daemon.hub.net_addrs()[0].port()), "127.0.0.1:1");
     assert_eq!(other.pair(dead), Err(molf_mobile::CoreError::Unreachable));
     assert!(other.hosts().is_empty());
 }
@@ -677,7 +677,7 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
 
     // Off until daemon.json says so (V8), and the phone hears of it live.
     assert!(!core.voice_enabled(host.clone()));
-    let port = daemon.hub.remote_addrs()[0].port();
+    let port = daemon.hub.net_addrs()[0].port();
     daemon_json_with(&daemon.dirs.config, port, r#", "voice": { "enabled": true }"#);
     assert!(until(|| core.voice_enabled(host.clone())), "voice was not switched on");
 
@@ -939,12 +939,12 @@ fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
     assert!(until(|| core.hosts().iter().all(|h| h.state == HostState::Connected)));
     assert_eq!(core.dictation_host(one.clone()), None, "nobody has voice on");
 
-    let port = second.hub.remote_addrs()[0].port();
+    let port = second.hub.net_addrs()[0].port();
     daemon_json_with(&second.dirs.config, port, r#", "voice": { "enabled": true }"#);
     assert!(until(|| core.voice_enabled(two.clone())));
     assert_eq!(core.dictation_host(one.clone()), Some(two.clone()), "the first that hears");
 
-    let port = first.hub.remote_addrs()[0].port();
+    let port = first.hub.net_addrs()[0].port();
     daemon_json_with(&first.dirs.config, port, r#", "voice": { "enabled": true }"#);
     assert!(until(|| core.voice_enabled(one.clone())));
     assert_eq!(core.dictation_host(one.clone()), Some(one.clone()), "the session's own first");

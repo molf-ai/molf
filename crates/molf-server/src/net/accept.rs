@@ -34,15 +34,15 @@ pub const HANDSHAKES: usize = 16;
 
 /// Serves a connection a listener accepted, on a thread of its own.
 pub fn accept(stream: TcpStream, peer: SocketAddr, hub: Arc<Hub>) {
-    let Some(slot) = Slot::take(&hub.remote().handshakes) else {
+    let Some(slot) = Slot::take(&hub.net().handshakes) else {
         tracing::warn!(%peer, "too many handshakes at once; closed");
         return;
     };
-    let spawned = std::thread::Builder::new().name("remote connection".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("phone connection".into()).spawn(move || {
         if let Err(error) = run(stream, hub, slot)
             && !matches!(error, ProtocolError::Closed)
         {
-            tracing::warn!(%peer, "remote connection ended: {error}");
+            tracing::warn!(%peer, "phone connection ended: {error}");
         }
     });
     if let Err(error) = spawned {
@@ -56,7 +56,7 @@ fn run(stream: TcpStream, hub: Arc<Hub>, slot: Slot) -> Result<(), ProtocolError
     // The socket's own bound stays for writes: a phone that stops reading
     // holds up only its own thread, and not for ever (A7).
     stream.set_write_timeout(Some(HANDSHAKE_WAIT))?;
-    let Some(config) = hub.remote().server_config() else {
+    let Some(config) = hub.net().server_config() else {
         return Err(ProtocolError::Handshake("the daemon has no remote identity".into()));
     };
     let connection = rustls::ServerConnection::new(config).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
@@ -65,7 +65,7 @@ fn run(stream: TcpStream, hub: Arc<Hub>, slot: Slot) -> Result<(), ProtocolError
     let Some(fingerprint) = tls.peer_fingerprint() else {
         return Err(ProtocolError::Handshake("no client certificate".into()));
     };
-    let Some(peer) = hub.remote().arrived(fingerprint) else {
+    let Some(peer) = hub.net().arrived(fingerprint) else {
         return Err(ProtocolError::Handshake(format!("{} is not admitted", fingerprint.short())));
     };
     tracing::info!(fingerprint = %fingerprint.short(), guest = matches!(peer, Peer::Guest(_)), "phone connected");
@@ -74,7 +74,7 @@ fn run(stream: TcpStream, hub: Arc<Hub>, slot: Slot) -> Result<(), ProtocolError
         drop(slot);
     });
     // `serve` said who it ended as: a guest that paired left as a device.
-    hub.remote().left(result.peer.unwrap_or(peer));
+    hub.net().left(result.peer.unwrap_or(peer));
     tracing::info!(fingerprint = %fingerprint.short(), "phone disconnected");
     // The TLS session is over with the socket; no goodbye of its own.
     result.ended

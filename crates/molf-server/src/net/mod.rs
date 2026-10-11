@@ -18,6 +18,12 @@
 //!
 //! The connections themselves are `accept`'s up to the protocol, and the
 //! server's from there on.
+//!
+//! Called `net` and not `remote`: "remote" now also means a window on another
+//! machine, through ssh (D206), which has nothing to do with this. Names the
+//! person or the wire sees keep their word — daemon.json's `remote` section,
+//! `remote/` in the state folder, `RemoteStatus` and the `Remote*` problems in
+//! the protocol — and the daemon's own code says `net`.
 
 pub mod accept;
 pub mod devices;
@@ -97,7 +103,7 @@ struct State {
     stopping: bool,
 }
 
-pub struct Remote {
+pub struct Net {
     /// Handshakes under way on every listener (`accept::HANDSHAKES`).
     handshakes: Arc<std::sync::atomic::AtomicUsize>,
     hub: Weak<Hub>,
@@ -108,8 +114,10 @@ pub struct Remote {
     addresses: Box<dyn AddressSource>,
 }
 
-impl Remote {
+impl Net {
     pub fn new(hub: Weak<Hub>, dirs: &Dirs, addresses: Box<dyn AddressSource>) -> Self {
+        // `remote/` on disk, as the daemon has always kept it: renaming the
+        // folder would unpair every phone.
         let dir = dirs.state.join("remote");
         Self {
             handshakes: Arc::default(),
@@ -124,20 +132,20 @@ impl Remote {
 
     /// Starts the reconciling thread. Once, after the hub exists.
     pub fn start(self: &Arc<Self>) {
-        let remote = Arc::downgrade(self);
+        let net = Arc::downgrade(self);
         std::thread::Builder::new()
-            .name("remote".into())
+            .name("net".into())
             .spawn(move || {
                 loop {
-                    let Some(remote) = remote.upgrade() else { return };
-                    if remote.state.lock().unwrap().stopping {
+                    let Some(net) = net.upgrade() else { return };
+                    if net.state.lock().unwrap().stopping {
                         return;
                     }
-                    remote.reconcile();
-                    remote.signal.wait(Some(Instant::now() + POLL));
+                    net.reconcile();
+                    net.signal.wait(Some(Instant::now() + POLL));
                 }
             })
-            .expect("remote thread");
+            .expect("net thread");
     }
 
     /// New values from daemon.json: applied by the thread, now.
@@ -170,7 +178,7 @@ impl Remote {
             listener.close();
         }
         if let Some(hub) = self.hub.upgrade() {
-            hub.close_remote_clients(|_| true);
+            hub.close_peers(|_| true);
         }
         self.devices.lock().unwrap().flush();
     }
@@ -251,13 +259,13 @@ impl Remote {
             listener.close();
         }
         if close_connections && let Some(hub) = self.hub.upgrade() {
-            hub.close_remote_clients(|_| true);
+            hub.close_peers(|_| true);
         }
         let after = self.problems();
         if before != after
             && let Some(hub) = self.hub.upgrade()
         {
-            hub.remote_problems_changed();
+            hub.net_problems_changed();
         }
     }
 
@@ -272,18 +280,18 @@ impl Remote {
             Ok(None) => {
                 let identity = Identity::generate("molf");
                 if let Err(error) = identity.save(&self.dir) {
-                    tracing::error!("remote identity not written: {error}");
+                    tracing::error!("network identity not written: {error}");
                     state.identity_problem = Some(DaemonProblem::RemoteIdentity {
                         path: WirePath::new(self.dir.join("key.pem")),
                         detail: error.to_string(),
                     });
                     return;
                 }
-                tracing::info!(fingerprint = %identity.fingerprint.short(), "made the daemon's remote identity");
+                tracing::info!(fingerprint = %identity.fingerprint.short(), "made the daemon's network identity");
                 identity
             }
             Err(error) => {
-                tracing::error!("remote identity unreadable: {error}");
+                tracing::error!("network identity unreadable: {error}");
                 state.identity_problem = Some(DaemonProblem::RemoteIdentity {
                     path: WirePath::new(self.dir.join("key.pem")),
                     detail: error.to_string(),
@@ -291,9 +299,9 @@ impl Remote {
                 return;
             }
         };
-        let remote = self.hub.upgrade().map(|hub| Arc::downgrade(hub.remote()));
+        let net = self.hub.upgrade().map(|hub| Arc::downgrade(hub.net()));
         let trust: molf_tls::Trust = Arc::new(move |fingerprint| {
-            remote.as_ref().and_then(Weak::upgrade).is_some_and(|remote| remote.admits(fingerprint))
+            net.as_ref().and_then(Weak::upgrade).is_some_and(|net| net.admits(fingerprint))
         });
         match molf_tls::server_config(&identity, trust) {
             Ok(config) => {
@@ -302,7 +310,7 @@ impl Remote {
                 state.identity_problem = None;
             }
             Err(error) => {
-                tracing::error!("remote tls configuration failed: {error}");
+                tracing::error!("network tls configuration failed: {error}");
                 state.identity_problem = Some(DaemonProblem::RemoteIdentity {
                     path: WirePath::new(self.dir.join("cert.pem")),
                     detail: error.to_string(),
@@ -424,11 +432,11 @@ impl Remote {
         state.pairing = Some(Pairing { id, secret: secret.clone(), opener, opened: Instant::now() });
         drop(state);
 
-        let remote = Arc::downgrade(self);
+        let net = Arc::downgrade(self);
         if let Some(hub) = self.hub.upgrade() {
             hub.after(PAIRING_LIFETIME, move || {
-                if let Some(remote) = remote.upgrade() {
-                    remote.expire_pairing(id);
+                if let Some(net) = net.upgrade() {
+                    net.expire_pairing(id);
                 }
             });
         }
@@ -525,7 +533,7 @@ impl Remote {
         }
         tracing::info!(fingerprint = %fingerprint.short(), "revoked");
         if let Some(hub) = self.hub.upgrade() {
-            hub.close_remote_clients(|peer| peer == fingerprint);
+            hub.close_peers(|peer| peer == fingerprint);
         }
         Ok(())
     }

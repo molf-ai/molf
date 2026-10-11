@@ -24,7 +24,7 @@ use molf_tls::Fingerprint;
 
 use crate::{
     entry::Entry,
-    remote::Peer,
+    net::Peer,
     seat::{Open, Pending, Seat},
 };
 
@@ -106,7 +106,7 @@ struct Client {
     /// only pair. `None` is the unix socket. The connection keeps its own
     /// copy for every message it reads; this one is for what is sent to
     /// many, and follows it when a guest pairs.
-    remote: Option<Peer>,
+    peer: Option<Peer>,
     /// Said so in its hello: a window on another machine, through
     /// `molf-server proxy` (D206). Neither the seat's holder nor its
     /// observer.
@@ -139,7 +139,7 @@ pub struct Registry {
     pub shutting_down: bool,
     /// What the network side reports: an entry of `remote.listen` not
     /// listened on, an unreadable key (MB5).
-    remote_problems: Vec<DaemonProblem>,
+    net_problems: Vec<DaemonProblem>,
 }
 
 impl Registry {
@@ -151,7 +151,7 @@ impl Registry {
 
     /// `None` once the daemon is leaving: a client served now would be
     /// talking to a daemon about to exit without telling it.
-    pub fn add_client(&mut self, outbox: Outbox, remote: Option<Peer>) -> Option<u64> {
+    pub fn add_client(&mut self, outbox: Outbox, peer: Option<Peer>) -> Option<u64> {
         if self.shutting_down {
             return None;
         }
@@ -159,28 +159,28 @@ impl Registry {
         self.next_client += 1;
         self.clients.insert(
             id,
-            Client { outbox, subscribed: false, watcher: false, settings: false, remote, window_afar: false },
+            Client { outbox, subscribed: false, watcher: false, settings: false, peer, window_afar: false },
         );
         Some(id)
     }
 
     /// Whether a client came over the network.
-    pub fn is_remote(&self, client: u64) -> bool {
-        self.clients.get(&client).is_some_and(|c| c.remote.is_some())
+    pub fn is_peer(&self, client: u64) -> bool {
+        self.clients.get(&client).is_some_and(|c| c.peer.is_some())
     }
 
     /// A paired guest is a device from now on.
-    pub fn set_remote(&mut self, client: u64, peer: Peer) {
+    pub fn set_peer(&mut self, client: u64, peer: Peer) {
         if let Some(slot) = self.clients.get_mut(&client) {
-            slot.remote = Some(peer);
+            slot.peer = Some(peer);
         }
     }
 
     /// Ends the connections of the network clients, guests or paired, whose
     /// certificate `matches` picks.
-    pub fn close_remote_clients(&self, matches: impl Fn(Fingerprint) -> bool) {
+    pub fn close_peers(&self, matches: impl Fn(Fingerprint) -> bool) {
         for client in self.clients.values() {
-            if client.remote.is_some_and(|peer| matches(peer.fingerprint())) {
+            if client.peer.is_some_and(|peer| matches(peer.fingerprint())) {
                 client.outbox.close();
             }
         }
@@ -188,7 +188,7 @@ impl Registry {
 
     /// To every paired phone (MB6); a guest learns nothing of the host.
     pub fn tell_devices(&self, update: Update) {
-        for client in self.clients.values().filter(|c| matches!(c.remote, Some(Peer::Device(_)))) {
+        for client in self.clients.values().filter(|c| matches!(c.peer, Some(Peer::Device(_)))) {
             client.outbox.update(update.clone());
         }
     }
@@ -250,12 +250,12 @@ impl Registry {
 
     /// Paired phones connected now.
     pub fn devices_connected(&self) -> u32 {
-        self.clients.values().filter(|c| matches!(c.remote, Some(Peer::Device(_)))).count() as u32
+        self.clients.values().filter(|c| matches!(c.peer, Some(Peer::Device(_)))).count() as u32
     }
 
     /// Whether a paired phone with this fingerprint is connected now.
     pub fn device_connected(&self, fingerprint: Fingerprint) -> bool {
-        self.clients.values().any(|c| c.remote == Some(Peer::Device(fingerprint)))
+        self.clients.values().any(|c| c.peer == Some(Peer::Device(fingerprint)))
     }
 
     pub fn snapshot(&self) -> Vec<SessionInfo> {
@@ -392,15 +392,15 @@ impl Registry {
     // ------------------------------------------------------------ problems
 
     pub fn problems(&self) -> Vec<DaemonProblem> {
-        self.remote_problems.clone()
+        self.net_problems.clone()
     }
 
     /// Returns whether it changed.
-    pub fn set_remote_problems(&mut self, problems: Vec<DaemonProblem>) -> bool {
-        if self.remote_problems == problems {
+    pub fn set_net_problems(&mut self, problems: Vec<DaemonProblem>) -> bool {
+        if self.net_problems == problems {
             return false;
         }
-        self.remote_problems = problems;
+        self.net_problems = problems;
         true
     }
 }

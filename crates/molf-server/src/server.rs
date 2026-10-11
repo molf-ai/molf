@@ -30,8 +30,8 @@ use crate::{
     convert,
     entry::{Entry, Watcher},
     hub::Hub,
+    net::Peer,
     registry::Outbox,
-    remote::Peer,
 };
 
 /// How long a new connection may take to finish its handshake. It is counted
@@ -96,7 +96,7 @@ struct Connection {
     attachments: HashMap<SessionId, Attachment>,
     /// Over the network, with a certificate: a paired device, or a guest
     /// that may only `Pair` (MB4). `None` is the unix socket.
-    remote: Option<Peer>,
+    peer: Option<Peer>,
     /// A guest's time to send `Pair`.
     guest_deadline: Option<Instant>,
 }
@@ -120,22 +120,22 @@ struct Opened {
 /// Counted as a client from here on. `None` once the daemon is leaving:
 /// the connection closes unanswered, and its client starts the next
 /// daemon as after any other lost connection.
-fn open(hub: &Hub, remote: Option<Peer>) -> std::io::Result<Option<Opened>> {
+fn open(hub: &Hub, peer: Option<Peer>) -> std::io::Result<Option<Opened>> {
     let (waker, wake_reader) = wake::pair()?;
     let (sender, receiver) = channel::<ServerMessage>();
     let outbox = Outbox::new(sender, Arc::new(waker));
-    Ok(hub.add_client(outbox.clone(), remote).map(|client| Opened { client, outbox, receiver, wake_reader }))
+    Ok(hub.add_client(outbox.clone(), peer).map(|client| Opened { client, outbox, receiver, wake_reader }))
 }
 
 /// A connection from its WebSocket handshake to its end, over whatever it
-/// runs on — the unix socket, or TLS that `remote::accept` has admitted.
+/// runs on — the unix socket, or TLS that `net::accept` has admitted.
 /// `shaken` is called once the handshake is done: what bounds it is the
 /// caller's.
-pub fn serve<S: Transport>(stream: S, hub: Arc<Hub>, remote: Option<Peer>, shaken: impl FnOnce()) -> Served {
-    match open(&hub, remote) {
-        Ok(Some(opened)) => serve_opened(stream, hub, opened, remote, shaken),
-        Ok(None) => Served { ended: Err(ProtocolError::Closed), peer: remote },
-        Err(error) => Served { ended: Err(error.into()), peer: remote },
+pub fn serve<S: Transport>(stream: S, hub: Arc<Hub>, peer: Option<Peer>, shaken: impl FnOnce()) -> Served {
+    match open(&hub, peer) {
+        Ok(Some(opened)) => serve_opened(stream, hub, opened, peer, shaken),
+        Ok(None) => Served { ended: Err(ProtocolError::Closed), peer },
+        Err(error) => Served { ended: Err(error.into()), peer },
     }
 }
 
@@ -143,7 +143,7 @@ fn serve_opened<S: Transport>(
     stream: S,
     hub: Arc<Hub>,
     opened: Opened,
-    remote: Option<Peer>,
+    peer: Option<Peer>,
     shaken: impl FnOnce(),
 ) -> Served {
     let Opened { client, outbox, receiver, wake_reader } = opened;
@@ -152,8 +152,8 @@ fn serve_opened<S: Transport>(
         client,
         outbox,
         attachments: HashMap::new(),
-        remote,
-        guest_deadline: matches!(remote, Some(Peer::Guest(_))).then(|| Instant::now() + GUEST_WAIT),
+        peer,
+        guest_deadline: matches!(peer, Some(Peer::Guest(_))).then(|| Instant::now() + GUEST_WAIT),
     };
     let ended = handshake(stream).and_then(|framed| {
         shaken();
@@ -163,7 +163,7 @@ fn serve_opened<S: Transport>(
         attachment.entry.remove_watcher(client);
     }
     hub.remove_client(client);
-    Served { ended, peer: connection.remote }
+    Served { ended, peer: connection.peer }
 }
 
 /// The unix socket's clients: the window, the command line, the hooks.
@@ -218,7 +218,7 @@ pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
 
 /// What a connection may do with one message: the whole of who may do what
 /// (MB4, MB5), so that it is read in one place. The unix socket may do
-/// anything; a paired phone what `allowed_remotely` lists; a guest may say
+/// anything; a paired phone what `allowed_to_phones` lists; a guest may say
 /// hello, and its one request is `Pair`.
 enum Gate {
     Pass,
@@ -229,12 +229,12 @@ enum Gate {
     Close(&'static str),
 }
 
-fn gate(remote: Option<Peer>, message: &ClientMessage) -> Gate {
-    match (remote, message) {
+fn gate(peer: Option<Peer>, message: &ClientMessage) -> Gate {
+    match (peer, message) {
         (None, _) => Gate::Pass,
         (Some(Peer::Guest(_)), ClientMessage::Input { .. }) => Gate::Close("input from an unpaired certificate"),
         (Some(Peer::Guest(fingerprint)), ClientMessage::Request(_)) => Gate::Pair(fingerprint),
-        (Some(Peer::Device(_)), ClientMessage::Request(request)) if !allowed_remotely(&request.call) => Gate::Refuse,
+        (Some(Peer::Device(_)), ClientMessage::Request(request)) if !allowed_to_phones(&request.call) => Gate::Refuse,
         (Some(_), _) => Gate::Pass,
     }
 }
@@ -243,7 +243,7 @@ fn gate(remote: Option<Peer>, message: &ClientMessage) -> Gate {
 /// sessions and what is done in them, and dictation. Not the GUI seat, not
 /// the daemon's end, not the palette the window puts into the engine, not
 /// pairing and devices — those are the desk's.
-fn allowed_remotely(call: &Call) -> bool {
+fn allowed_to_phones(call: &Call) -> bool {
     matches!(
         call,
         Call::ConnectionStats
@@ -418,7 +418,7 @@ impl Connection {
     /// An error ends the connection: a guest that does anything but `Pair`
     /// (MB4), or a frame nobody should have sent.
     fn handle(&mut self, message: ClientMessage) -> Result<(), ProtocolError> {
-        match gate(self.remote, &message) {
+        match gate(self.peer, &message) {
             Gate::Pass => {}
             Gate::Close(why) => return Err(ProtocolError::Handshake(why.into())),
             Gate::Pair(fingerprint) => {
@@ -438,15 +438,15 @@ impl Connection {
                 }
                 // Only over the unix socket: a phone is a phone whatever
                 // its hello says, and the listener decides that (D206).
-                if hello.remote && self.remote.is_none() {
+                if hello.remote && self.peer.is_none() {
                     self.hub.client_is_window_afar(self.client);
                 }
                 // This machine's window only: a desktop elsewhere is not a
                 // display here (D208).
-                if let Some(desktop) = hello.desktop.filter(|_| !hello.remote && self.remote.is_none()) {
+                if let Some(desktop) = hello.desktop.filter(|_| !hello.remote && self.peer.is_none()) {
                     self.hub.launcher().set_desktop(desktop);
                 }
-                if let Some(Peer::Device(_)) = self.remote {
+                if let Some(Peer::Device(_)) = self.peer {
                     self.tell_mobile_settings();
                 }
             }
@@ -482,14 +482,14 @@ impl Connection {
             self.outbox.reply(id, CallResult::Error(CallError::refused(RefusedReason::PairingClosed)));
             return Err(ProtocolError::Handshake("a call other than Pair from an unpaired certificate".into()));
         };
-        match self.hub.remote().pair(fingerprint, &secret, name) {
+        match self.hub.net().pair(fingerprint, &secret, name) {
             Ok(_) => {
                 // The guest's slot goes free here, not in `pair`: a known
                 // phone pairing again never took one.
-                self.hub.remote().left(Peer::Guest(fingerprint));
-                self.remote = Some(Peer::Device(fingerprint));
+                self.hub.net().left(Peer::Guest(fingerprint));
+                self.peer = Some(Peer::Device(fingerprint));
                 self.guest_deadline = None;
-                self.hub.set_remote(self.client, Peer::Device(fingerprint));
+                self.hub.set_peer(self.client, Peer::Device(fingerprint));
                 self.outbox.reply(id, CallResult::Ok);
                 self.tell_mobile_settings();
                 Ok(())
@@ -644,7 +644,7 @@ impl Connection {
                     attachment.entry.remove_watcher(self.client);
                     // A phone that goes to the background detaches (MB7);
                     // the live layer reads it here.
-                    if self.remote.is_some() {
+                    if self.peer.is_some() {
                         tracing::info!(session = session.0, "phone detached");
                     }
                 }
@@ -791,7 +791,7 @@ impl Connection {
                     Err(error) => CallResult::Error(CallError::failed(format!("no thread for the request: {error}"))),
                 }
             }
-            Call::OpenPairing => match hub.remote().open_pairing(self.client) {
+            Call::OpenPairing => match hub.net().open_pairing(self.client) {
                 Ok(result) => result,
                 Err(error) => CallResult::Error(error),
             },
@@ -799,12 +799,12 @@ impl Connection {
             // through the window like anyone else: the code is the proof, and
             // the daemon remembering the phone is no reason to strand it
             // (D130). The window itself has nothing to pair.
-            Call::Pair { secret, name } => match self.remote {
-                Some(Peer::Device(fingerprint)) => ok(hub.remote().pair(fingerprint, &secret, name).map(drop)),
+            Call::Pair { secret, name } => match self.peer {
+                Some(Peer::Device(fingerprint)) => ok(hub.net().pair(fingerprint, &secret, name).map(drop)),
                 _ => CallResult::Error(CallError::refused(RefusedReason::PairingClosed)),
             },
             Call::ListDevices => CallResult::Devices { devices: hub.devices() },
-            Call::RevokeDevice { fingerprint } => ok(hub.remote().revoke(&fingerprint)),
+            Call::RevokeDevice { fingerprint } => ok(hub.net().revoke(&fingerprint)),
             Call::SubscribeDaemonSettings => {
                 hub.subscribe_settings(self.client, id);
                 return None;
@@ -818,7 +818,7 @@ impl Connection {
                 hub.rescan_agents(move |agents| outbox.reply(id, CallResult::Agents { agents }));
                 return None;
             }
-            Call::RemoteStatus => CallResult::RemoteStatus(hub.remote_status()),
+            Call::RemoteStatus => CallResult::RemoteStatus(hub.net_status()),
             Call::Shutdown => {
                 tracing::info!("shutting down on request");
                 // The answer means "heard"; the end itself is announced to

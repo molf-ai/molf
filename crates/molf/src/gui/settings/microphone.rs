@@ -133,7 +133,7 @@ impl SettingsView {
     ) -> AnyElement {
         let shell = shell::shell(cx);
         let device = shell.read(cx).settings().microphone.device.clone();
-        let voice_on = shell.read(cx).voice_enabled();
+        let voice_off = shell.read(cx).voice_unavailable();
         let font = mono(cx);
         let state = &mut self.microphone;
         let (devices, default) = state.devices.clone().unwrap_or_default();
@@ -221,7 +221,14 @@ impl SettingsView {
                 row(
                     colors,
                     t!("settings-dictation"),
-                    Some(if voice_on { t!("settings-dictation-on") } else { t!("settings-dictation-off") }.into()),
+                    Some(
+                        voice_off
+                            .map_or_else(
+                                || t!("settings-dictation-on"),
+                                |why| why.sentence(|| t!("settings-dictation-off")),
+                            )
+                            .into(),
+                    ),
                     h_flex()
                         .gap_3()
                         .items_center()

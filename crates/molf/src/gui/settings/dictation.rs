@@ -153,10 +153,7 @@ impl SettingsView {
                 let host = shown_of(host);
                 t!("runs-on-there", host = host.as_str())
             }
-            Some(host) => {
-                let host = shown_of(host);
-                t!("runs-on-away", host = host.as_str())
-            }
+            Some(_) => shell.voice_unavailable().map(|why| why.sentence(String::new)).unwrap_or_default(),
             None => match computers.iter().find(|(_, _, hears)| *hears) {
                 Some(_) => t!("runs-on-automatic"),
                 None => t!("runs-on-nobody"),

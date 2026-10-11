@@ -166,7 +166,11 @@ impl Palette {
                 Need::Daemon if !shell.connected_to(shell.computer_for(self.window)) => {
                     return Some(t!("palette-disconnected"));
                 }
-                Need::Voice if !shell.voice_enabled() => return Some(t!("palette-no-voice")),
+                Need::Voice => {
+                    if let Some(why) = shell.voice_unavailable() {
+                        return Some(why.sentence(|| t!("palette-no-voice")));
+                    }
+                }
                 _ => {}
             }
         }

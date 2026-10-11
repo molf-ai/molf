@@ -163,3 +163,37 @@ fn runs_on_is_on_the_apps_microphone_page(cx: &mut TestAppContext) {
     let host = cx.update(|cx| shell::shell(cx).read(cx).voice_host(Some(0)));
     assert_eq!(host, Some(1));
 }
+
+/// D214: with "Runs on" naming a computer that cannot hear, the reason
+/// said is that computer's — out of reach, or dictation off there — and
+/// not "set voice.enabled in daemon.json", which would send the person
+/// to the wrong file.
+#[gpui_kit::test]
+fn the_reason_dictation_cannot_start_names_the_chosen_computer(cx: &mut TestAppContext) {
+    use crate::gui::voice::NoHearer;
+    launch_with_settings(
+        cx,
+        Daemon::default(),
+        Some(r#"{ "computers": ["devbox", "mute-box"], "voice": { "host": "mute-box" } }"#),
+    );
+    let why = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).voice_unavailable());
+    assert_eq!(why(cx), Some(NoHearer::Away("mute-box".into())), "this machine hears, but it is not chosen");
+    assert!(why(cx).unwrap().sentence(String::new).contains("can't reach"));
+
+    let edit = molf_settings::Edit::set(&["voice", "host"], "devbox");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.edit_settings(vec![edit], cx)));
+    cx.run_until_parked();
+    assert_eq!(why(cx), None);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(1, Update::Voice { enabled: false }, cx)));
+    let name = cx.update(|cx| shell::shell(cx).read(cx).computer_name(1));
+    assert_eq!(why(cx), Some(NoHearer::OffThere(name)));
+
+    cx.update(|cx| {
+        shell::shell(cx)
+            .update(cx, |shell, cx| shell.edit_settings(vec![molf_settings::Edit::remove(&["voice", "host"])], cx))
+    });
+    cx.run_until_parked();
+    assert_eq!(why(cx), None, "automatic: this machine hears");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(0, Update::Voice { enabled: false }, cx)));
+    assert_eq!(why(cx), Some(NoHearer::Nowhere));
+}

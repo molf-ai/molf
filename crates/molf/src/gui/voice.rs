@@ -112,6 +112,29 @@ impl Voice {
     }
 }
 
+/// Why no daemon would recognise a dictation now (`Shell::voice_unavailable`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoHearer {
+    /// Chosen automatically, and dictation is off in every daemon.json.
+    Nowhere,
+    /// The computer chosen in "Runs on" cannot be reached.
+    Away(String),
+    /// The computer chosen is on the line, with dictation off there.
+    OffThere(String),
+}
+
+impl NoHearer {
+    /// As a sentence; `nowhere` is what the place saying it says when
+    /// dictation is off everywhere.
+    pub fn sentence(&self, nowhere: impl FnOnce() -> String) -> String {
+        match self {
+            NoHearer::Nowhere => nowhere(),
+            NoHearer::Away(host) => t!("runs-on-away", host = host.as_str()),
+            NoHearer::OffThere(host) => t!("runs-on-off", host = host.as_str()),
+        }
+    }
+}
+
 impl Shell {
     pub fn dictation(&self) -> Option<&Dictation> {
         self.voice.active.as_ref()
@@ -121,6 +144,24 @@ impl Shell {
     /// palette entry do nothing without one.
     pub fn voice_enabled(&self) -> bool {
         self.voice_host(None).is_some()
+    }
+
+    /// Why nobody would recognise now: the computer chosen in "Runs on"
+    /// (D214) out of reach or with dictation off there, or — chosen
+    /// automatically — dictation off everywhere. `None` while some daemon
+    /// would. One answer for every place that says it: the palette,
+    /// Microphone's Dictation row and the line under "Runs on".
+    pub fn voice_unavailable(&self) -> Option<NoHearer> {
+        if self.voice_enabled() {
+            return None;
+        }
+        let Some(named) = self.settings().voice.host.clone() else { return Some(NoHearer::Nowhere) };
+        let chosen = self.computers().into_iter().find(|c| self.computer_key(*c) == named);
+        Some(match chosen {
+            Some(computer) if self.connected_to(computer) => NoHearer::OffThere(self.computer_name(computer)),
+            Some(computer) => NoHearer::Away(self.computer_name(computer)),
+            None => NoHearer::Away(named),
+        })
     }
 
     /// `voice::Dictate`: start, or stop what is recording. A press while the

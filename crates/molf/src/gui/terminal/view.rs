@@ -86,6 +86,9 @@ pub enum TerminalEvent {
     Problem(String),
 }
 
+/// How long a panel's size must hold before the daemon hears of it.
+const RESIZE_SETTLES: std::time::Duration = std::time::Duration::from_millis(120);
+
 pub struct TerminalView {
     session: SessionId,
     info: SessionInfo,
@@ -114,6 +117,8 @@ pub struct TerminalView {
     at: ScrollView,
     /// Brings the picture to rest on a whole row once the wheel is quiet.
     settle: Option<gpui_kit::Task<()>>,
+    /// The `Resize` for a panel still changing size, sent once it stops.
+    resize_later: Option<gpui_kit::Task<()>>,
     /// Wheel travel not yet worth a notch for a program: a trackpad reports
     /// fractions, and rounding each one away loses slow scrolls entirely.
     wheel_debt: f32,
@@ -202,6 +207,7 @@ impl TerminalView {
             scroller: Scroller::new(),
             at: ScrollView { top: 0, fraction: 0.0 },
             settle: None,
+            resize_later: None,
             wheel_debt: 0.0,
             thumb_grab: None,
             search: None,
@@ -391,7 +397,22 @@ impl TerminalView {
             return;
         }
         self.grid = (cols, rows);
-        if self.attached { self.resize(cx) } else { self.attach(cx) }
+        if !self.attached {
+            return self.attach(cx);
+        }
+        // Once the size has settled, not on every step of a drag: each
+        // change of width makes an agent's TUI redraw, and the frame it
+        // drew at the old width stays behind in the history — a dragged
+        // split edge used to leave a stack of them (research/remote-ssh §4).
+        // Meanwhile the frame of the old size is drawn as it is (T3).
+        self.resize_later = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RESIZE_SETTLES).await;
+            let _ = this.update(cx, |view, cx| {
+                if (view.info.cols, view.info.rows) != view.grid {
+                    view.resize(cx);
+                }
+            });
+        }));
     }
 
     fn resize(&mut self, cx: &mut Context<Self>) {

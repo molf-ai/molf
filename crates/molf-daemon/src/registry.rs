@@ -108,6 +108,10 @@ struct Client {
     /// copy for every message it reads; this one is for what is sent to
     /// many, and follows it when a guest pairs.
     remote: Option<Peer>,
+    /// Said so in its hello: a window on another machine, through
+    /// `molf-server proxy` (D206). Neither the seat's holder nor its
+    /// observer.
+    window_afar: bool,
 }
 
 /// What became of a session taken out of the registry.
@@ -158,7 +162,10 @@ impl Registry {
         }
         let id = self.next_client;
         self.next_client += 1;
-        self.clients.insert(id, Client { outbox, subscribed: false, watcher: false, settings: false, remote });
+        self.clients.insert(
+            id,
+            Client { outbox, subscribed: false, watcher: false, settings: false, remote, window_afar: false },
+        );
         Some(id)
     }
 
@@ -202,6 +209,16 @@ impl Registry {
     /// whose hello has not arrived yet may be a window.
     pub fn has_clients(&self) -> bool {
         self.clients.values().any(|client| !client.watcher)
+    }
+
+    pub fn set_window_afar(&mut self, client: u64) {
+        if let Some(slot) = self.clients.get_mut(&client) {
+            slot.window_afar = true;
+        }
+    }
+
+    pub fn is_window_afar(&self, client: u64) -> bool {
+        self.clients.get(&client).is_some_and(|c| c.window_afar)
     }
 
     pub fn set_watcher(&mut self, client: u64) {

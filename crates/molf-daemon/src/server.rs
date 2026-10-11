@@ -436,6 +436,11 @@ impl Connection {
                 if hello.watcher {
                     self.hub.client_watches(self.client);
                 }
+                // Only over the unix socket: a phone is a phone whatever
+                // its hello says, and the listener decides that (D206).
+                if hello.remote && self.remote.is_none() {
+                    self.hub.client_is_window_afar(self.client);
+                }
                 if let Some(Peer::Device(_)) = self.remote {
                     self.tell_mobile_settings();
                 }
@@ -522,10 +527,19 @@ impl Connection {
         let Some(session) = entry.live().filter(|s| s.is_alive()) else {
             return self.outbox.update(reject(CallError::failed("the process has ended")));
         };
+        let answers = matches!(
+            &input.3,
+            InputEvent::Key(key) if key.action != molf_proto::KeyAction::Release
+        ) || matches!(&input.3, InputEvent::Text { .. } | InputEvent::Paste { .. });
         // The size follows whoever typed last (MB3): a showing of another
         // size takes the pty over with its first key, and gives it back the
         // same way. The other showings see a full screen of the new size.
-        if let Some(attachment) = self.attachments.get(&session_id).filter(|a| !a.observer) {
+        // Typing only — a window gaining focus, a pointer passing over it,
+        // a key let go do not make it the last (research/remote-ssh §4):
+        // every change of width leaves a copy of an agent's frame in the
+        // history, and two windows side by side would trade it on every
+        // glance.
+        if answers && let Some(attachment) = self.attachments.get(&session_id).filter(|a| !a.observer) {
             let (cols, rows) = {
                 let meta = entry.meta.lock().unwrap();
                 (meta.cols, meta.rows)
@@ -534,11 +548,8 @@ impl Connection {
                 self.hub.resize(&entry, attachment.cols, attachment.rows);
             }
         }
-        let answers = matches!(
-            &input.3,
-            InputEvent::Key(key) if key.action != molf_proto::KeyAction::Release
-        ) || matches!(&input.3, InputEvent::Text { .. } | InputEvent::Paste { .. });
         if answers {
+            entry.last_typist.store(self.client, Ordering::Release);
             self.hub.typed_into(&entry);
         }
         let outcome = match input.3 {
@@ -619,6 +630,7 @@ impl Connection {
                 CallResult::Ok
             }
             Call::Resize { session, cols, rows, overscan } => ok(self.interactive(session).map(|attachment| {
+                let (cols, rows) = least_size(cols, rows);
                 attachment.cols = cols;
                 attachment.rows = rows;
                 attachment.entry.set_overscan(client, overscan);
@@ -807,6 +819,7 @@ impl Connection {
         overscan: u16,
     ) -> Result<CallResult, CallError> {
         let entry = self.hub.find(session)?;
+        let (cols, rows) = least_size(cols, rows);
         // One interactive showing per session, and it belongs to the GUI
         // (DM8). Anyone else looking while a GUI is there looks and does not
         // touch: no resize, no scroll, no typing.
@@ -879,4 +892,16 @@ impl Connection {
         }
         Ok(entry)
     }
+}
+
+/// The smallest pty a showing may give a session. A window folded to a
+/// strip, or one caught mid-resize, asks for one row, and an agent's TUI
+/// then redraws a single line for ever (Claude Code under tmux at 145×1,
+/// research/remote-ssh §4). Below this the showing draws a corner of a
+/// larger screen instead (T3).
+pub const LEAST_COLS: u16 = 20;
+pub const LEAST_ROWS: u16 = 4;
+
+fn least_size(cols: u16, rows: u16) -> (u16, u16) {
+    (cols.max(LEAST_COLS), rows.max(LEAST_ROWS))
 }

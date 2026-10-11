@@ -65,6 +65,13 @@ pub struct ClientHello {
     /// would be the reason it runs.
     #[serde(default)]
     pub watcher: bool,
+    /// A window on another machine, its connection carried by
+    /// `molf-server proxy` over ssh (D206). It does not ask for the seat
+    /// (A4 is about the windows of this machine), and it is not an observer
+    /// for want of it: it types and sizes like a phone (MB3). A role, not a
+    /// trust boundary — every client of the unix socket is trusted alike.
+    #[serde(default)]
+    pub remote: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

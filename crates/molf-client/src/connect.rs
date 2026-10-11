@@ -54,7 +54,19 @@ fn connect_with(
     watcher: bool,
 ) -> Result<(Framed<UnixStream>, ServerHello), ProtocolError> {
     let stream = UnixStream::connect(socket)?;
-    hello(handshake(stream, encoding)?, client, watcher)
+    hello(handshake(stream, encoding)?, ClientHello { client: client.to_string(), watcher, remote: false })
+}
+
+/// A window's connection to a daemon on another machine (D201, D206): the
+/// stream is whatever carries the bytes there — the end of a socket pair
+/// whose other end is `ssh host molf-server proxy`. The hello says so, and
+/// the daemon serves it like a phone rather than as this machine's window.
+pub fn connect_remote<S: Transport>(
+    stream: S,
+    encoding: Encoding,
+    client: &str,
+) -> Result<(Framed<S>, ServerHello), ProtocolError> {
+    hello(handshake(stream, encoding)?, ClientHello { client: client.to_string(), watcher: false, remote: true })
 }
 
 /// The phone's way in (MB5): TCP to one of the daemon's addresses, TLS with
@@ -82,18 +94,14 @@ pub fn connect_tls(
     let mut stream = ClientStream::new(connection, socket);
     stream.complete_handshake().map_err(|e| ProtocolError::Handshake(format!("tls: {e}")))?;
     let framed = handshake(stream, encoding)?;
-    let (mut framed, hello) = hello(framed, client, false)?;
+    let (mut framed, hello) = hello(framed, ClientHello { client: client.to_string(), watcher: false, remote: false })?;
     framed.set_read_timeout(None)?;
     framed.get_mut().socket().set_write_timeout(None)?;
     Ok((framed, hello))
 }
 
-fn hello<S: Transport>(
-    mut framed: Framed<S>,
-    client: &str,
-    watcher: bool,
-) -> Result<(Framed<S>, ServerHello), ProtocolError> {
-    framed.send(&ClientMessage::Hello(ClientHello { client: client.to_string(), watcher }))?;
+fn hello<S: Transport>(mut framed: Framed<S>, hello: ClientHello) -> Result<(Framed<S>, ServerHello), ProtocolError> {
+    framed.send(&ClientMessage::Hello(hello))?;
     match framed.recv_message::<ServerMessage>()? {
         ServerMessage::Hello(hello) => Ok((framed, hello)),
         _ => Err(ProtocolError::Handshake("first message was not a hello".into())),

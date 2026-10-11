@@ -5,7 +5,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::Instant,
 };
@@ -96,6 +96,10 @@ pub struct Entry {
     /// since the compressor last looked. The token does not always say so:
     /// a read that moves no viewport restores pages without moving it.
     pub history_read: AtomicBool,
+    /// The client that typed into this session last; 0 for nobody yet. A
+    /// copy the program makes goes to that client's machine (OSC 52), not
+    /// to whichever window happens to hold this machine's seat.
+    pub last_typist: AtomicU64,
     /// Held from clearing `dirty` to publishing. The pump thread renders, and
     /// so does a connection that must answer with the newest picture (a
     /// scroll, a search, an attach); without a turn each, the one that took
@@ -119,6 +123,7 @@ impl Entry {
             activity: AtomicBool::new(false),
             history_touched: AtomicBool::new(false),
             history_read: AtomicBool::new(false),
+            last_typist: AtomicU64::new(0),
             render: Mutex::new(None),
             published: Mutex::new(Published::default()),
             watchers: Mutex::new(Vec::new()),

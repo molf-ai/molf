@@ -250,6 +250,10 @@ fn the_commands_do_not_talk_to_a_daemon_of_another_build() {
     assert_eq!(via.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&via.stdout).contains("\"molf --stop\""), "{via:?}");
     assert_eq!(run("devices").status.code(), Some(2));
+    // `pair` would start a daemon, and does not replace this one for it.
+    let pair = run("pair");
+    assert_eq!(pair.status.code(), Some(2), "{pair:?}");
+    assert!(String::from_utf8_lossy(&pair.stderr).contains("a1b2c3d"), "{pair:?}");
     let stopped = run("stop");
     assert_eq!(stopped.status.code(), Some(0), "{stopped:?}");
     assert_eq!(run("status").status.code(), Some(1), "gone");

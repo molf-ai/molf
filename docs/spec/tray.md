@@ -147,7 +147,7 @@ Center: пока помощник жив, у слоя строки меню (25)
 `--status`/`--stop` с кодами, трей уходит с демоном; трижды подряд зелёный.
 С демоном другой сборки (D229, D243) — `molf-server` `proxy.rs`
 `the_commands_do_not_talk_to_a_daemon_of_another_build` (`status`,
-`devices`, `stop`, подсказка по набранной команде) и
+`devices`, `pair`, `stop`, подсказка по набранной команде) и
 `sigterm_is_an_orderly_stop` (`ShuttingDown` и закрытие «нарочно» по
 `SIGTERM`). Причины «демона нет» — каждая своим сообщением каталога, в слоте
 только слова системы об ошибке — модульный `cli.rs`

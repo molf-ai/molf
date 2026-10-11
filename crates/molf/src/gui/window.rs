@@ -451,11 +451,11 @@ impl WindowView {
                 shell.open_config_file(computer, file, id, cx)
             })
         }))
-        // The phones live on the settings window's Remote access page (C13):
+        // The phones live on the settings window's Devices page (C13):
         // the list there, and the pairing dialog over it.
         .on_action(cx.listener(|_, _: &daemon_actions::PairPhone, _, cx| super::pairing::pair_phone(cx)))
         .on_action(cx.listener(|_, _: &daemon_actions::PairedDevices, _, cx| {
-            super::settings::open(Some(super::settings::Section::Remote), cx)
+            super::settings::open(Some(super::settings::Section::Devices), cx)
         }))
         .on_action(cx.listener(|this, _: &ws_actions::Quit, _, cx| this.act(cx, |shell, _, cx| shell.quit(cx))))
         .on_action(cx.listener(|this, _: &ws_actions::QuitAndStopSessions, _, cx| {

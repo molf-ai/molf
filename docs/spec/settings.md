@@ -136,7 +136,7 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 | `appearance` | `SelectTheme { name }`, `SelectModeSystem`, `SelectModeLight`, `SelectModeDark`; `ZoomIn` (`ctrl-=` и `ctrl-+` / `cmd-=` и `cmd-+`), `ZoomOut` (`ctrl--` / `cmd--`), `ResetZoom` (`ctrl-0` / `cmd-0`) — C18 |
 | `settings`, `keymap`, `daemon` | `OpenFile` |
 | `settings` | `Open` — окно настроек (C13): `ctrl-,` на Linux (вне зоны `ctrl-shift-*`, как у Ghostty и VS Code: `ctrl-,` не управляющий байт), `cmd-,` на macOS |
-| `daemon` | `PairPhone` — окно настроек на Remote access и диалог поверх; `PairedDevices` — та же страница ([mobile.md](mobile.md) MB4) |
+| `daemon` | `PairPhone` — окно настроек на Devices и диалог поверх; `PairedDevices` — та же страница ([mobile.md](mobile.md) MB4) |
 
 `SelectMode` — три команды, а не одна со слотом (отхождение X4 архива: в слот
 перевода слово не подставляется).
@@ -192,7 +192,7 @@ Microphone. **Computers** (D219) — каждый компьютер отдел�
 («Offline», «Connecting…», «Stopped»); выбранный раскрывается страницами
 своего `daemon.json`, общими для всех окон и телефонов этого компьютера:
 Sessions, Agents (под ним, пока он открыт, Claude Code и Codex),
-Dictation, Remote access, Background. Последний пункт группы — «Add a
+Dictation, Devices, Background. Последний пункт группы — «Add a
 computer…». Страница самого компьютера — состояние одной строкой
 («Connected», «Running», «Offline since 14:02» с Reconnect, «Couldn't
 sign in» с ответом `ssh` и Try again…), Name — `name` в его `daemon.json`
@@ -248,12 +248,15 @@ sign in» с ответом `ssh` и Try again…), Name — `name` в его `d
 построенного: пока одна модель Google), её параметры — ключ API скрытым
 полем с Show, Smart/Verbatim, языки фишками — общий словарь фишками и
 пробная запись: микрофон окна, `Transcribe`, текст и время ответа на
-странице. Remote access — выключатель, итог («Listening on …. N devices connected.»
-по `RemoteStatus`), записи `remote.listen` с тем, к чему каждая привязана
-(адресов у проводного интерфейса бывает пять — они переносятся строками,
-а не выталкивают состояние за карточку), добавление с выбором из
-интерфейсов компьютера, спаренные телефоны с ⋮ (Copy fingerprint, Revoke…
-с вопросом) и Pair a phone ([mobile.md](mobile.md) MB4). Под именем
+странице. Devices (D220, было Remote access) — выключатель «Let paired
+devices in», «Reachable on» — сети машины строками с галочкой: Tailscale
+(`tailscale*` или адрес 100.64.0.0/10), Local network (`wl*`, `en*`,
+`eth*`), Docker bridge, остальные именем интерфейса; `lo` и интерфейсы без
+адреса не предлагаются; галочка — запись `<интерфейс>:<порт>` в
+`remote.listen`, справа «Listening» / «Not listening» / «Off» по
+`RemoteStatus`; запись, не совпавшая ни с одним интерфейсом, — своей
+строкой; Port — один на все записи. Ниже спаренные телефоны с ⋮ (Copy
+fingerprint, Revoke… с вопросом) и Pair a phone ([mobile.md](mobile.md) MB4). Под именем
 телефона — «Paired 2 days ago · Last seen 3 hours ago», а подключённый
 сейчас — «Connected now» цветом успеха; точные даты в часовом поясе
 компьютера — во всплывающей подсказке и в `molf --devices`. Background — трей и `idle_exit_seconds` (при включённой сети не
@@ -308,8 +311,8 @@ Codex к хукам (плашка «has not trusted molf's hooks yet») не с�
     забирает её у Split right.
 16. Sessions → Restart… → Restart — новый демон, окно на месте, сессии
     закрылись, в окне одна новая оболочка (DM13).
-17. Remote access: включить сеть, добавить `lo:7337` — итог «Listening on
-    lo:7337»; Pair a phone — диалог с шагами и кодом.
+17. Devices: включить, отметить сеть — запись в `remote.listen` и
+    «Listening» у строки; Pair a phone — диалог с шагами и кодом.
 18. `ctrl-=` дважды — терминал и интерфейс крупнее, в `settings.json`
     `"zoom": 1.25`, окно настроек показывает 125 %; `ctrl-0` — 100 %, ключа
     в файле нет.

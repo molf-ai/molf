@@ -1,14 +1,18 @@
-//! Daemon · Remote access (C13, MB4, MB5): the switch, where the daemon
-//! listens, the paired phones and pairing a new one. The switch and the
-//! list of interfaces are `remote` in `daemon.json`; what is bound and who
-//! is connected is asked of the daemon when the page opens and after each
-//! change — the network side settles on its own thread, so a moment later.
+//! A computer's Devices (C13, MB4, MB5, D220; was Remote access): whether
+//! paired devices get in, the networks they reach it on, the paired ones
+//! and pairing another. The switch and the networks are `remote` in its
+//! `daemon.json` — a network ticked is an `<interface>:<port>` entry of
+//! `remote.listen`, so a hand edit and a tick are the same thing; what is
+//! bound and who is connected is asked of the daemon when the page opens
+//! and after each change — the network side settles on its own thread, so
+//! a moment later.
 
 use std::time::Duration;
 
 use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _, WindowExt as _,
+    Icon, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
     dialog::DialogFooter,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -16,10 +20,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*,
+    AnyElement, ClipboardItem, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Subscription, Window, div, prelude::*,
 };
-use molf_proto::{Call, CallResult, DeviceInfo, RemoteStatus};
+use molf_proto::{Call, CallResult, DeviceInfo, Interface, RemoteStatus};
 
 use super::{
     SettingsView, daemon_set, mono,
@@ -33,11 +37,11 @@ use crate::{
     t,
 };
 
-/// The port a new entry gets when the person names only an interface.
+/// The port when no entry names one yet.
 const DEFAULT_PORT: u16 = 7337;
 
 pub struct State {
-    add: Entity<InputState>,
+    port: Entity<InputState>,
     status: Option<RemoteStatus>,
     devices: Option<Vec<DeviceInfo>>,
     /// The revision of `daemon.json` the status was asked after.
@@ -46,16 +50,16 @@ pub struct State {
 
 impl State {
     pub fn new(window: &mut Window, cx: &mut Context<SettingsView>, subscriptions: &mut Vec<Subscription>) -> Self {
-        let add = cx.new(|cx| InputState::new(window, cx).placeholder("wlan0:7337"));
-        subscriptions.push(cx.subscribe_in(&add, window, |view, _, event: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                view.add_listen(window, cx);
+        let port = cx.new(|cx| InputState::new(window, cx));
+        subscriptions.push(cx.subscribe_in(&port, window, |view, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                view.commit_port(cx);
             }
         }));
-        Self { add, status: None, devices: None, seen: 0 }
+        Self { port, status: None, devices: None, seen: 0 }
     }
 
-    /// What is bound, who is connected, which phones are paired.
+    /// What is bound, who is connected, which devices are paired.
     pub fn ask(&mut self, cx: &mut Context<SettingsView>) {
         let view = cx.weak_entity();
         shell::later(cx, move |shell, _| {
@@ -89,22 +93,54 @@ impl State {
     }
 }
 
+/// What a network is to a person, by its interface (plan/computers.md,
+/// assumption): Tailscale by its name or its 100.64.0.0/10 address.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Tailscale,
+    Local,
+    Docker,
+    Other,
+}
+
+fn kind(interface: &Interface) -> Kind {
+    let name = interface.name.as_str();
+    let cgnat = interface.addrs.iter().any(|addr| {
+        let mut parts = addr.split('.');
+        parts.next() == Some("100") && parts.next().and_then(|b| b.parse::<u8>().ok()).is_some_and(|b| (64..128).contains(&b))
+    });
+    if name.starts_with("tailscale") || cgnat {
+        Kind::Tailscale
+    } else if name.starts_with("docker") || name.starts_with("br-") || name.starts_with("veth") {
+        Kind::Docker
+    } else if ["wl", "en", "eth"].iter().any(|prefix| name.starts_with(prefix)) {
+        Kind::Local
+    } else {
+        Kind::Other
+    }
+}
+
+/// The interface an entry names, and its port.
+fn split(entry: &str) -> (&str, Option<u16>) {
+    match entry.rsplit_once(':') {
+        Some((host, port)) => (host, port.parse().ok()),
+        None => (entry, None),
+    }
+}
+
 impl SettingsView {
-    fn add_listen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let entry = self.remote.add.read(cx).value().trim().to_string();
-        if entry.is_empty() {
-            return;
-        }
-        // An interface alone is that interface on the usual port.
-        let entry = if entry.contains(':') { entry } else { format!("{entry}:{DEFAULT_PORT}") };
+    /// A new port for every entry: one port per computer is what a person
+    /// thinks of.
+    fn commit_port(&mut self, cx: &mut Context<Self>) {
+        let Ok(port) = self.remote.port.read(cx).value().trim().parse::<u16>() else { return };
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings() else { return };
-        let mut listen = daemon.settings.remote.listen.clone();
-        if !listen.contains(&entry) {
-            listen.push(entry);
+        let listen = daemon.settings.remote.listen.clone();
+        if listen.iter().all(|entry| split(entry).1 == Some(port)) {
+            return;
         }
-        self.remote.add.update(cx, |input, cx| input.set_value("", window, cx));
-        with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["remote", "listen"], listen)], cx));
+        let moved: Vec<String> = listen.iter().map(|entry| format!("{}:{port}", split(entry).0)).collect();
+        with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["remote", "listen"], moved)], cx));
     }
 
     pub(super) fn remote_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -120,148 +156,112 @@ impl SettingsView {
         let remote = daemon.settings.remote.clone();
         let font = mono(cx);
         let status = self.remote.status.clone();
+        let port = remote.listen.iter().find_map(|entry| split(entry).1).unwrap_or(DEFAULT_PORT);
+        let focused = self.remote.port.read(cx).focus_handle(cx).is_focused(window);
+        if !focused && self.remote.port.read(cx).value() != port.to_string().as_str() {
+            self.remote.port.update(cx, |input, cx| input.set_value(port.to_string(), window, cx));
+        }
 
-        let summary = if remote.enabled {
-            let bound: Vec<String> = status
-                .iter()
-                .flat_map(|status| status.listening.iter())
-                .filter(|listen| !listen.bound.is_empty())
-                .map(|listen| listen.entry.clone())
-                .collect();
-            let connected = status.as_ref().map_or(0, |status| status.connected);
-            if bound.is_empty() {
-                t!("settings-remote-nothing-bound", devices = connected)
-            } else {
-                t!("settings-remote-listening", entries = bound.join(", "), devices = connected)
+        // Every network the computer has, best known first, and any entry
+        // naming one it has not (an address, an interface gone).
+        let mut interfaces: Vec<Interface> = status
+            .iter()
+            .flat_map(|status| status.interfaces.iter())
+            .filter(|interface| interface.name != "lo" && !interface.addrs.is_empty())
+            .cloned()
+            .collect();
+        interfaces.sort_by_key(|interface| (kind(interface), interface.name.clone()));
+        let mut rows: Vec<(String, String, String, Option<String>)> = interfaces
+            .iter()
+            .map(|interface| {
+                let label = match kind(interface) {
+                    Kind::Tailscale => "Tailscale".to_string(),
+                    Kind::Local => t!("devices-network-local"),
+                    Kind::Docker => t!("devices-network-docker"),
+                    Kind::Other => interface.name.clone(),
+                };
+                let entry = remote.listen.iter().find(|entry| split(entry).0 == interface.name).cloned();
+                (interface.name.clone(), label, interface.addrs.join(", "), entry)
+            })
+            .collect();
+        for entry in &remote.listen {
+            if !rows.iter().any(|(_, _, _, e)| e.as_deref() == Some(entry.as_str())) {
+                let name = split(entry).0.to_string();
+                rows.push((name.clone(), name, String::new(), Some(entry.clone())));
             }
-        } else {
-            t!("settings-remote-off")
-        };
-        let top = card(
-            colors,
-            [
-                row(
-                    colors,
-                    t!("settings-listen"),
-                    Some(t!("settings-listen-about").into()),
-                    switch("remote-enabled", t!("settings-listen"), remote.enabled, |on, _, cx| {
-                        with_shell(cx, move |shell, cx| {
-                            shell.edit_daemon(vec![daemon_set(&["remote", "enabled"], on)], cx)
-                        })
-                    }),
-                ),
-                div()
-                    .px_4()
-                    .py(rems_from_px(10.))
-                    .text_xs()
-                    .line_height(rems_from_px(17.))
-                    .text_color(if remote.enabled { colors.text } else { colors.description })
-                    .debug_selector(|| "remote-summary".into())
-                    .child(summary)
-                    .into_any_element(),
-            ],
-        );
-
-        let entries = remote.listen.clone();
-        let rows = entries.iter().enumerate().map(|(index, entry)| {
-            let bound: Vec<String> = status
-                .as_ref()
-                .and_then(|status| status.listening.iter().find(|listen| listen.entry == *entry))
-                .map(|listen| listen.bound.clone())
-                .unwrap_or_default();
-            let state = if !remote.enabled {
-                t!("settings-listen-off")
-            } else if bound.is_empty() {
-                t!("settings-listen-not-bound")
-            } else {
-                t!("settings-listen-bound")
+        }
+        let networks = rows.into_iter().enumerate().map(|(index, (name, label, addrs, entry))| {
+            let ticked = entry.is_some();
+            let bound = entry.as_ref().is_some_and(|entry| {
+                status.as_ref().is_some_and(|status| {
+                    status.listening.iter().any(|listen| listen.entry == *entry && !listen.bound.is_empty())
+                })
+            });
+            let state = match (ticked, remote.enabled, bound) {
+                (false, _, _) => None,
+                (true, false, _) => Some((t!("settings-listen-off"), colors.description)),
+                (true, true, true) => Some((t!("settings-listen-bound"), colors.success)),
+                (true, true, false) => Some((t!("settings-listen-not-bound"), colors.warning)),
             };
-            let rest: Vec<String> = entries.iter().filter(|other| *other != entry).cloned().collect();
-            // A wired interface easily has an IPv4 and several IPv6
-            // addresses: they wrap under each other rather than push the
-            // state and the button out of the card.
+            let listen = remote.listen.clone();
+            // The whole line is the target, not only the box.
+            let toggle = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+                let mut listen = listen.clone();
+                match (&entry, !ticked) {
+                    (Some(entry), false) => listen.retain(|e| e != entry),
+                    (None, true) => listen.push(format!("{name}:{port}")),
+                    _ => return,
+                }
+                with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["remote", "listen"], listen)], cx));
+            };
             h_flex()
-                .min_h(rems_from_px(48.))
-                .py(rems_from_px(8.))
-                .pl_4()
-                .pr_2()
+                .id(("network-row", index))
+                .debug_selector(move || format!("network-{index}"))
+                .min_h(rems_from_px(40.))
+                .px_4()
+                .py(rems_from_px(6.))
                 .gap_3()
                 .items_center()
-                .child(div().flex_none().w(rems_from_px(150.)).font_family(font.clone()).text_sm().child(entry.clone()))
+                .cursor_pointer()
+                .hover(|this| this.bg(colors.selected.opacity(0.5)))
+                .on_click(toggle)
+                .child(Checkbox::new(("network", index)).checked(ticked))
+                .child(div().flex_none().w(rems_from_px(130.)).text_sm().child(label))
                 .child(
-                    h_flex()
+                    div()
                         .flex_1()
                         .min_w_0()
-                        .flex_wrap()
-                        .gap_x_3()
-                        .gap_y(rems_from_px(2.))
                         .font_family(font.clone())
                         .text_size(rems_from_px(13.))
                         .text_color(colors.description)
-                        .children(bound.into_iter().map(|address| div().child(address))),
+                        .child(addrs),
                 )
-                .child(div().flex_none().text_xs().text_color(colors.description).child(state))
-                .child(
-                    Button::new(("remove-listen", index))
-                        .icon(Icon::new(Glyph::X).size_3())
-                        .ghost()
-                        .xsmall()
-                        .tooltip(t!("settings-listen-remove"))
-                        .accessibility_label(t!("settings-listen-remove"))
-                        .on_click(move |_, _, cx| {
-                            let rest = rest.clone();
-                            with_shell(cx, move |shell, cx| {
-                                shell.edit_daemon(vec![daemon_set(&["remote", "listen"], rest)], cx)
-                            })
-                        }),
-                )
+                .children(state.map(|(word, color)| div().flex_none().text_xs().text_color(color).child(word)))
                 .into_any_element()
         });
-        let interfaces = status.as_ref().map(|status| status.interfaces.clone()).unwrap_or_default();
-        let add_input = self.remote.add.clone();
-        let pick = Button::new("pick-interface")
-            .icon(Icon::new(Glyph::ChevronDown).size_3p5())
-            .ghost()
-            .small()
-            .tooltip(t!("settings-listen-pick"))
-            .accessibility_label(t!("settings-listen-pick"))
-            .disabled(interfaces.is_empty())
-            .dropdown_menu(move |mut menu, _, _| {
-                for interface in &interfaces {
-                    let entry = format!("{}:{DEFAULT_PORT}", interface.name);
-                    let label = format!("{} · {}", interface.name, interface.addrs.join(", "));
-                    let input = add_input.clone();
-                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                        input.update(cx, |input, cx| input.set_value(entry.clone(), window, cx));
-                    }));
-                }
-                menu
-            });
-        let add = Button::new("add-listen")
-            .label(t!("settings-listen-add"))
-            .small()
-            .h(rems_from_px(32.))
-            .on_click(cx.listener(|view, _, window, cx| view.add_listen(window, cx)));
-        let add_row = v_flex()
-            .px_4()
-            .pt(rems_from_px(10.))
-            .pb_3()
+        let port_row = row(
+            colors,
+            t!("devices-port"),
+            None,
+            div().w(rems_from_px(100.)).debug_selector(|| "devices-port".into()).child(Input::new(&self.remote.port)),
+        );
+        let top = card(
+            colors,
+            [row(
+                colors,
+                t!("devices-let-in"),
+                Some(t!("devices-let-in-about").into()),
+                switch("remote-enabled", t!("devices-let-in"), remote.enabled, |on, _, cx| {
+                    with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["remote", "enabled"], on)], cx))
+                }),
+            )],
+        );
+        let reachable = v_flex()
             .gap_2()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.remote.add).font_family(font.clone()).suffix(pick)))
-                    .child(add),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .line_height(rems_from_px(17.))
-                    .text_color(colors.description)
-                    .child(t!("settings-listen-add-about")),
-            )
-            .into_any_element();
-        let interfaces_card = card(colors, rows.chain(std::iter::once(add_row)));
+            .when(!remote.enabled, |this| this.opacity(0.45))
+            .child(caption_text(colors, t!("devices-reachable-on")))
+            .child(card(colors, networks.chain(std::iter::once(port_row))))
+            .child(note(colors, t!("devices-reachable-note")));
 
         let devices = self.remote.devices.clone();
         let device_rows: Vec<AnyElement> = match devices {
@@ -294,20 +294,7 @@ impl SettingsView {
             .when(!device_rows.is_empty(), |this| this.child(card(colors, device_rows)))
             .child(note(colors, t!("settings-revoke-note")));
 
-        let _ = window;
-        v_flex()
-            .gap_6()
-            .child(top)
-            .child(
-                v_flex()
-                    .gap_6()
-                    .when(!remote.enabled, |this| this.opacity(0.45))
-                    .child(
-                        v_flex().gap_2().child(caption_text(colors, t!("settings-interfaces"))).child(interfaces_card),
-                    )
-                    .child(devices_block),
-            )
-            .into_any_element()
+        v_flex().gap_6().child(top).child(reachable).child(devices_block).into_any_element()
     }
 
     fn device_row(&self, device: &DeviceInfo, colors: Colors, cx: &mut Context<Self>) -> AnyElement {

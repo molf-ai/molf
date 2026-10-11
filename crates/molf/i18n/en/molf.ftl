@@ -705,30 +705,19 @@ settings-try-again = Again
 settings-try-microphone = Through this computer’s microphone: { $microphone }.
 settings-try-took = { $model } · { $seconds } s
 
-settings-remote = Remote access
-settings-remote-about = Reaching this computer’s sessions from another device.
-settings-listen = Listen on the network
-settings-listen-about = Opens a TCP port on the interfaces below. Only paired devices get past the encrypted handshake. While on, the daemon keeps running with no window open.
-settings-remote-off = No port is open. Paired devices cannot reach this computer.
-settings-remote-listening = Listening on { $entries }. { $devices ->
-    [0] No device connected.
-    [one] One device connected.
-   *[other] { $devices } devices connected.
-}
-settings-remote-nothing-bound = On, but nothing is listened on yet: none of the interfaces below has an address, or the port is taken. { $devices ->
-    [0] No device connected.
-    [one] One device connected.
-   *[other] { $devices } devices connected.
-}
-settings-interfaces = Interfaces
+settings-remote = Devices
+settings-remote-about = Who reaches this computer directly, without SSH.
 settings-listen-bound = Listening
 settings-listen-not-bound = Not listening
 settings-listen-off = Off
-settings-listen-remove = Stop listening here
-settings-listen-pick = Interfaces of this computer
-settings-listen-add = Add
-settings-listen-add-about = Pick one this computer has, or type an interface or an address with a port. Never every interface at once.
 settings-paired-devices = Paired devices
+devices-let-in = Let paired devices in
+devices-let-in-about = Phones you paired reach this computer over the network. Only a paired device gets past the encrypted handshake. While on, molf keeps running with no window open.
+devices-reachable-on = Reachable on
+devices-reachable-note = Tick the networks a phone may come in by: Tailscale works from anywhere, the local network only at home.
+devices-network-local = Local network
+devices-network-docker = Docker bridge
+devices-port = Port
 settings-pair-phone = Pair a phone
 settings-copy-fingerprint = Copy fingerprint
 settings-revoke = Revoke…

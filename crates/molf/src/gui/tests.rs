@@ -185,7 +185,11 @@ impl StandIn {
                 CallResult::RemoteStatus(molf_proto::RemoteStatus {
                     listening: Vec::new(),
                     connected: 0,
-                    interfaces: Vec::new(),
+                    interfaces: vec![
+                        molf_proto::Interface { name: "wlan0".into(), addrs: vec!["192.168.1.40".into()] },
+                        molf_proto::Interface { name: "tailscale0".into(), addrs: vec!["100.94.12.7".into()] },
+                        molf_proto::Interface { name: "lo".into(), addrs: vec!["127.0.0.1".into()] },
+                    ],
                 }),
                 Vec::new(),
             ),
@@ -1610,7 +1614,7 @@ fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: &'st
     settings
 }
 
-/// `PairPhone` opens the settings window at Remote access with the dialog
+/// `PairPhone` opens the settings window at Devices with the dialog
 /// over it; the dialog asks for a code as it opens, shows it, and says
 /// "paired" when the daemon closes the window.
 #[gpui_kit::test]
@@ -1704,7 +1708,7 @@ fn the_pairing_dialog_says_when_the_network_is_off(cx: &mut TestAppContext) {
     assert!(!has(cx, settings, "pair-qr"));
 }
 
-/// `PairedDevices` is the Remote access page, which names each phone.
+/// `PairedDevices` is the Devices page, which names each phone.
 #[gpui_kit::test]
 fn the_paired_phones_are_on_the_remote_page(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
@@ -2191,4 +2195,19 @@ fn a_computer_is_renamed_and_removed_from_its_page(cx: &mut TestAppContext) {
     let computers = cx.update(|cx| shell::shell(cx).read(cx).settings().computers.clone());
     assert!(computers.is_empty(), "{computers:?}");
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).computers()), vec![0]);
+}
+
+/// D220: the networks are named and ticked; a tick is an entry of
+/// `remote.listen` on the computer's port, Tailscale listed first.
+#[gpui_kit::test]
+fn a_network_is_ticked_into_remote_listen(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_with(cx, 1, daemon.clone());
+    let settings = open_settings(cx, window, "nav-computer-0");
+    press(cx, settings, "nav-devices");
+    assert!(has(cx, settings, "network-1") && !has(cx, settings, "network-2"), "lo is not a network to offer");
+    // Tailscale is ticked by the defaults; the local network joins it.
+    press(cx, settings, "network-1");
+    let json = daemon.0.daemon_json.borrow().clone().unwrap();
+    assert_eq!(json["remote"]["listen"], serde_json::json!(["tailscale0:7337", "wlan0:7337"]));
 }

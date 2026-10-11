@@ -57,7 +57,7 @@ pub enum Section {
     Agents,
     Agent(Agent),
     Dictation,
-    Remote,
+    Devices,
     Background,
 }
 
@@ -115,7 +115,7 @@ impl Section {
             | Section::Agents
             | Section::Agent(_)
             | Section::Dictation
-            | Section::Remote
+            | Section::Devices
             | Section::Background => Some(File::Daemon),
         }
     }
@@ -133,7 +133,7 @@ impl Section {
             Section::Agent(Agent::Claude) => "agent-claude",
             Section::Agent(Agent::Codex) => "agent-codex",
             Section::Dictation => "dictation",
-            Section::Remote => "remote",
+            Section::Devices => "devices",
             Section::Background => "background",
         }
     }
@@ -285,7 +285,7 @@ impl SettingsView {
     fn entered(&mut self, cx: &mut Context<Self>) {
         match self.section {
             Section::Agents | Section::Agent(_) => self.daemon.ask_agents(false, cx),
-            Section::Remote => self.remote.ask(cx),
+            Section::Devices => self.remote.ask(cx),
             Section::Microphone => self.microphone.enter(cx),
             _ => {}
         }
@@ -419,7 +419,7 @@ impl SettingsView {
                 }
             }
             out.push(self.sub_item(Section::Dictation, t!("settings-dictation").into(), colors, cx));
-            out.push(self.sub_item(Section::Remote, t!("settings-remote").into(), colors, cx));
+            out.push(self.sub_item(Section::Devices, t!("settings-remote").into(), colors, cx));
             out.push(self.sub_item(Section::Background, t!("settings-background").into(), colors, cx));
         }
         out
@@ -467,7 +467,7 @@ impl SettingsView {
             Section::Agents => (t!("settings-agents"), t!("settings-agents-about")),
             Section::Agent(agent) => (agent.name().to_string(), t!("settings-agent-about")),
             Section::Dictation => (t!("settings-dictation"), t!("settings-dictation-about")),
-            Section::Remote => (t!("settings-remote"), t!("settings-remote-about")),
+            Section::Devices => (t!("settings-remote"), t!("settings-remote-about")),
             Section::Background => (t!("settings-background"), t!("settings-background-about")),
         };
         let font = mono(cx);
@@ -539,7 +539,7 @@ impl SettingsView {
             Section::Agents => self.agents_page(colors, cx),
             Section::Agent(agent) => self.agent_page(agent, colors, cx),
             Section::Dictation => self.dictation_page(colors, window, cx),
-            Section::Remote => self.remote_page(colors, window, cx),
+            Section::Devices => self.remote_page(colors, window, cx),
             Section::Background => self.background_page(colors, window, cx),
         }
     }

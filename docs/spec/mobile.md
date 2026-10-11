@@ -240,7 +240,7 @@ pty на его размер, остальные показы получают �
   `tests/remote.rs`). `RevokeDevice { fingerprint }` удаляет
   запись и рвёт живые соединения этого сертификата; неизвестный —
   `refused` `no_such_device`.
-- Окно: телефоны живут на странице Remote access окна настроек
+- Окно: телефоны живут на странице Devices окна настроек
   ([settings.md](settings.md) C16; решено владельцем 2026-09-27, D155):
   список спаренных с ⋮ (Copy fingerprint, Revoke… с вопросом) и кнопка Pair
   a phone — диалог поверх страницы по макету: три шага, QR модулями,
@@ -525,7 +525,7 @@ KVM; `rust-toolchain.toml` держит цели `aarch64-linux-android`
   берёт настоящее ядро (`nonsense` — не ссылка, закрытый порт —
   недостижим). Диалоги окна — `#[gpui::test]` (код показан, `PairingClosed`
   услышан, неудачное спаривание приносит новый код, сеть выключена,
-  спаренные телефоны на странице Remote access); отзыв — на уровне
+  спаренные телефоны на странице Devices); отзыв — на уровне
   демона (`strangers_and_revoked_phones_fail_the_handshake_and_a_revoke_ends_a_live_connection`),
   кнопки Revoke окна тест не нажимает.
 - **Слой 3** — `cargo xtask mobile-live [сценарий…]`: Gradle собирает APK,

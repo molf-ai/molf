@@ -251,6 +251,11 @@ struct Line {
     /// until a daemon there answers, since a computer that only needs molf
     /// is added before there is anyone to tell (D221).
     name_to_give: Option<String>,
+    /// A daemon of another build with no sessions may still be replaced
+    /// without a question (D223): only until this line first reaches a
+    /// daemon, and only once, so two builds' windows cannot take turns
+    /// replacing each other's.
+    quiet_replace: bool,
 }
 
 impl Line {
@@ -300,6 +305,7 @@ impl Line {
             tries: 0,
             trial: false,
             name_to_give: None,
+            quiet_replace: true,
         }
     }
 }
@@ -334,9 +340,6 @@ struct Launch {
     cwd: Option<PathBuf>,
     /// Where `molf` was started: the first terminal opens here (W12).
     start_dir: PathBuf,
-    /// A daemon of another build with no sessions was replaced at this
-    /// start (D223): once, so two builds' windows cannot take turns.
-    replaced: bool,
 }
 
 pub struct Shell {
@@ -437,7 +440,7 @@ impl Shell {
             .ok()
             .and_then(|d| std::fs::canonicalize(d).ok())
             .unwrap_or_else(|| home_or_root(&dirs));
-        let launch = Launch { restored: false, cwd: launch_cwd, start_dir, replaced: false };
+        let launch = Launch { restored: false, cwd: launch_cwd, start_dir };
         let remote: RemoteBackend =
             Box::new(|name, dirs, encoding| Box::new(link::Remote::new(name.to_string(), dirs, encoding)));
         let shell = Self::new(dirs, settings, keymap, (backend, remote), launch, BATCH, encoding, cx);
@@ -541,7 +544,7 @@ impl Shell {
     ) -> Entity<Shell> {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
-        let launch = Launch { restored: false, cwd, start_dir, replaced: false };
+        let launch = Launch { restored: false, cwd, start_dir };
         Self::new(dirs, settings, keymap, (backend, remote), launch, Duration::ZERO, Encoding::MessagePack, cx)
     }
 
@@ -2074,17 +2077,18 @@ impl Shell {
                     }
                     cx.notify();
                 }
-                // This machine's daemon of another build, with no sessions,
-                // as the window starts: nothing of the person's goes with
+                // A daemon of another build with no sessions, before this
+                // line first reached a daemon — here as the window starts,
+                // or on another computer: nothing of the person's goes with
                 // it, so it is replaced without a question and the start
                 // goes on — the terminal `molf DIR` asked for included
                 // (D223).
                 LinkEvent::Refused(link::Refusal::OtherBuild { sessions: Some(0), .. })
-                    if computer == HERE && !self.launch.restored && !self.launch.replaced =>
+                    if self.line(computer).quiet_replace =>
                 {
-                    tracing::info!("a daemon of another build with no sessions runs here: replaced");
-                    self.launch.replaced = true;
-                    self.retry_computer(HERE, true, cx);
+                    tracing::info!(computer, "a daemon of another build with no sessions: replaced");
+                    self.line_mut(computer).quiet_replace = false;
+                    self.retry_computer(computer, true, cx);
                 }
                 LinkEvent::Refused(refusal) => {
                     tracing::warn!(computer, "refused: {refusal:?}");
@@ -2210,7 +2214,9 @@ impl Shell {
     /// follows it.
     fn on_snapshot(&mut self, computer: Computer, sessions: Vec<SessionInfo>, cx: &mut Context<Self>) {
         self.table.replace(computer, sessions);
-        self.line_mut(computer).state = LinkState::Connected;
+        let line = self.line_mut(computer);
+        line.state = LinkState::Connected;
+        line.quiet_replace = false;
         if self.settings_window.is_some() && computer == self.settings_computer {
             self.ask_daemon_settings();
         }

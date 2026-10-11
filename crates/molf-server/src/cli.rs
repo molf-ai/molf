@@ -47,8 +47,11 @@ const GONE: Duration = Duration::from_secs(10);
 pub fn status(dirs: &Dirs) -> i32 {
     let (client, _) = match connect(dirs) {
         Ok(connected) => connected,
-        Err(NoDaemon::OtherBuild { build }) => {
-            println!("{}", t!("cli-daemon-other-build", build = build));
+        Err(NoDaemon::OtherBuild { build, sessions }) => {
+            match sessions {
+                Some(count) => println!("{}", t!("cli-daemon-other-build-running", build = build, count = count)),
+                None => println!("{}", t!("cli-daemon-other-build", build = build)),
+            }
             return 2;
         }
         Err(_) => {
@@ -129,7 +132,7 @@ pub fn pair(dirs: &Dirs) -> i32 {
     });
     let client = match reach(dirs, true, false, sink) {
         Ok(client) => client,
-        Err(Reach::Daemon(NoDaemon::OtherBuild { build })) => {
+        Err(Reach::Daemon(NoDaemon::OtherBuild { build, .. })) => {
             eprintln!("{}", t!("cli-daemon-other-build", build = build));
             return 2;
         }
@@ -217,7 +220,7 @@ fn wait_for_pairing(updates: &Receiver<Option<(u64, PairingClosedReason)>>, id: 
 pub fn devices(dirs: &Dirs, revoke: Option<&str>) -> i32 {
     let (client, _) = match connect(dirs) {
         Ok(connected) => connected,
-        Err(NoDaemon::OtherBuild { build }) => {
+        Err(NoDaemon::OtherBuild { build, .. }) => {
             eprintln!("{}", t!("cli-daemon-other-build", build = build));
             return 2;
         }

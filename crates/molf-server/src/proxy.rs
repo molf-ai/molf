@@ -9,11 +9,14 @@
 //!
 //! ```text
 //! {"status":"ready"}
-//! {"status":"build_mismatch","daemon":"a1b2c3d","proxy":"e4f5g6h"}
+//! {"status":"build_mismatch","daemon":"a1b2c3d","proxy":"e4f5g6h","sessions":2}
 //! {"status":"failed"}
 //! ```
 //!
-//! Codes, not sentences: the window words them from its own catalogue. On
+//! Codes, not sentences: the window words them from its own catalogue.
+//! `sessions` is counted by the daemon's processes (`null` when they could
+//! not be read), so the window replaces an empty one without asking
+//! (D223). On
 //! `build_mismatch` the proxy leaves; `--replace` stops the daemon of the
 //! other build first — every session on it stops with it — and starts this
 //! one.
@@ -42,8 +45,15 @@ pub fn run(dirs: &Dirs, replace: bool, build: &str) -> i32 {
     let mut start = || daemon::spawn(&std::env::current_exe()?, dirs);
     let socket = match daemon::ensure(dirs, build, Some(&mut start), replace, &never) {
         Ok(socket) => socket,
-        Err(NoDaemon::OtherBuild { build: daemon }) => {
-            say(&format!(r#"{{"status":"build_mismatch","daemon":{},"proxy":{}}}"#, json(&daemon), json(build)));
+        Err(NoDaemon::OtherBuild { build: daemon, sessions }) => {
+            // Counted here, where its processes are, so that the window
+            // treats a computer afar as it treats its own (D223).
+            let sessions = sessions.map_or("null".to_string(), |n| n.to_string());
+            say(&format!(
+                r#"{{"status":"build_mismatch","daemon":{},"proxy":{},"sessions":{sessions}}}"#,
+                json(&daemon),
+                json(build)
+            ));
             return 0;
         }
         Err(error) => {

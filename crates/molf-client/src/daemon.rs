@@ -44,8 +44,10 @@ const RESPAWN_AFTER: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub enum NoDaemon {
     /// A daemon of another build runs here (D204): `build` is its own, as
-    /// written beside its lock. It was not spoken to, and was left running.
-    OtherBuild { build: String },
+    /// written beside its lock, and `sessions` how many it has, counted by
+    /// its processes (`None` where they could not be read, D223). It was
+    /// not spoken to, and was left running.
+    OtherBuild { build: String, sessions: Option<usize> },
     /// Nothing runs, and the caller asked not to start anything (PR16).
     NotRunning(io::Error),
     /// The daemon of another build was to be replaced and did not leave.
@@ -61,7 +63,7 @@ impl std::fmt::Display for NoDaemon {
     /// the catalogue's sentence first.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            NoDaemon::OtherBuild { build } => write!(f, "a daemon of build {build} runs here"),
+            NoDaemon::OtherBuild { build, .. } => write!(f, "a daemon of build {build} runs here"),
             NoDaemon::NotRunning(error) => write!(f, "no daemon runs: {error}"),
             NoDaemon::NotStopped(error) => write!(f, "the daemon of another build did not stop: {error}"),
             NoDaemon::NotStarted(error) => write!(f, "cannot start the daemon: {error}"),
@@ -93,7 +95,7 @@ pub fn ensure(
 ) -> Result<UnixStream, NoDaemon> {
     if let Some(running) = running::build(dirs).filter(|running| running != build) {
         if !replace {
-            return Err(NoDaemon::OtherBuild { build: running });
+            return Err(NoDaemon::OtherBuild { build: running, sessions: running::sessions(dirs) });
         }
         running::stop(dirs).map_err(NoDaemon::NotStopped)?;
     }

@@ -362,6 +362,13 @@ fn launch_full(
             // A host named "slow-…" keeps its tries open until the test
             // ends them.
             daemon.0.hang.set(name.starts_with("slow-"));
+            // "empty-old-…" runs a daemon of another build with no
+            // sessions, "old-…" one with two (D223).
+            if name.starts_with("empty-old-") {
+                *daemon.0.other_build.borrow_mut() = Some(Some(0));
+            } else if name.starts_with("old-") {
+                *daemon.0.other_build.borrow_mut() = Some(Some(2));
+            }
             others.0.borrow_mut().insert(name.to_string(), daemon.clone());
             Box::new(daemon)
         });
@@ -2530,6 +2537,34 @@ fn a_daemon_of_another_build_with_sessions_asks_in_the_window(cx: &mut TestAppCo
     assert_eq!(link_state(cx), shell::LinkState::Connected);
     assert!(spawned_in(&daemon).contains(&PathBuf::from("/work")), "{:?}", spawned_in(&daemon));
     assert!(!has(cx, window, "other-build"));
+}
+
+/// D223 for other computers: the proxy counts the sessions there, so an
+/// empty daemon of another build is replaced without a question — until the
+/// line first reaches a daemon — and one with sessions is asked about.
+#[gpui_kit::test]
+fn another_computers_daemon_of_another_build_is_treated_as_this_ones(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["empty-old-box", "old-box"] }"#));
+    let state = |cx: &mut TestAppContext, computer| {
+        cx.update(|cx| shell::shell(cx).read(cx).link_state_of(computer).clone())
+    };
+    let empty = Others::get(cx, "empty-old-box");
+    assert_eq!(empty.0.replaced.get(), 1, "replaced without a question");
+    assert_eq!(state(cx, 1), shell::LinkState::Connected);
+
+    let full = Others::get(cx, "old-box");
+    assert_eq!(full.0.replaced.get(), 0);
+    assert!(
+        matches!(state(cx, 2), shell::LinkState::Refused(super::link::Refusal::OtherBuild { sessions: Some(2), .. })),
+        "asked, with its count"
+    );
+
+    // Reached once: from now on it is always asked.
+    *empty.0.other_build.borrow_mut() = Some(Some(0));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
+    cx.run_until_parked();
+    assert_eq!(empty.0.replaced.get(), 1);
+    assert!(matches!(state(cx, 1), shell::LinkState::Refused(_)));
 }
 
 /// Another computer whose daemon says it runs on "devbox", in a window

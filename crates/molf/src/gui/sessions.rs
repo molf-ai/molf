@@ -435,7 +435,7 @@ impl SessionList {
         let theme: &Theme = cx.theme();
         let name = shell.computer_name(computer);
         let word: SharedString = trouble.word().into();
-        let warn = matches!(trouble, Trouble::OtherBuild | Trouble::NeedsServer { .. } | Trouble::SignIn { .. });
+        let warn = matches!(trouble, Trouble::OtherBuild { .. } | Trouble::NeedsServer { .. } | Trouble::SignIn { .. });
         let selector = format!("computer-line-{computer}");
         let spoken = t!("computer-line", host = name.as_str(), state = word.as_ref());
         let line = Button::new(SharedString::from(selector.clone()))
@@ -849,7 +849,10 @@ enum Trouble {
         platform: String,
         path: String,
     },
-    OtherBuild,
+    /// A daemon of another build there, with this many sessions (D223).
+    OtherBuild {
+        sessions: Option<usize>,
+    },
     /// `ssh` was not let in (D213); what it said.
     SignIn {
         failure: Failure,
@@ -872,7 +875,7 @@ impl Trouble {
             LinkState::Refused(Refusal::ServerMissing { platform, path, .. }) => {
                 Trouble::NeedsServer { platform: platform.clone(), path: path.clone() }
             }
-            LinkState::Refused(Refusal::OtherBuild { .. }) => Trouble::OtherBuild,
+            LinkState::Refused(Refusal::OtherBuild { sessions, .. }) => Trouble::OtherBuild { sessions: *sessions },
             LinkState::SignInFailed(failure) => Trouble::SignIn { failure: failure.clone() },
             LinkState::Installing { done, missing: Refusal::ServerMissing { path, .. } } => {
                 Trouble::Installing { done: *done, path: path.clone() }
@@ -887,7 +890,7 @@ impl Trouble {
             Trouble::Offline => t!("computer-cant-reach"),
             Trouble::Stopped => t!("computer-stopped"),
             Trouble::NeedsServer { platform, .. } => t!("computer-needs-molf", os = os_of(platform)),
-            Trouble::OtherBuild => t!("computer-version-mismatch"),
+            Trouble::OtherBuild { .. } => t!("computer-version-mismatch"),
             Trouble::SignIn { .. } => t!("computer-sign-in-failed"),
             Trouble::Installing { .. } => t!("computer-installing"),
         }
@@ -1003,9 +1006,9 @@ fn trouble_details(
             failure.said().map(str::to_string),
             vec![retry("computer-retry", t!("computer-retry"), false)],
         ),
-        Trouble::OtherBuild => (
+        Trouble::OtherBuild { sessions } => (
             t!("computer-restart-title", host = host.as_str()),
-            vec![t!("computer-restart-body")],
+            vec![restart_body(*sessions)],
             None,
             vec![
                 Button::new(SharedString::from(format!("computer-not-now-{computer}")))
@@ -1064,4 +1067,13 @@ fn trouble_details(
             d.child(gpui_kit::component::h_flex().gap_2().justify_end().children(copy).children(actions))
         })
         .into_any_element()
+}
+
+/// What restarting a daemon of another build there costs, in sessions
+/// counted by its processes (D223).
+pub(crate) fn restart_body(sessions: Option<usize>) -> String {
+    match sessions {
+        Some(count) => t!("computer-restart-body", count = count),
+        None => t!("computer-restart-body-unknown"),
+    }
 }

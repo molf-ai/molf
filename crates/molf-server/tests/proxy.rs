@@ -119,6 +119,8 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     assert_eq!(answer["status"], "build_mismatch");
     assert_eq!(answer["daemon"], "a1b2c3d");
     assert_eq!(answer["proxy"], ours.as_str());
+    // Counted by its processes there, for the window's D223.
+    assert_eq!(answer["sessions"], 0);
     let _ = child.wait();
 
     let pid = std::fs::read_to_string(dirs.runtime.join("daemon.lock")).unwrap();

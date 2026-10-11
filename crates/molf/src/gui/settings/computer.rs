@@ -91,10 +91,10 @@ fn standing(shell: &Shell, computer: Computer, colors: Colors) -> Standing {
             body: Some(t!("computer-stopped-title", host = host.as_str())),
             action: Some((t!("computer-start"), false)),
         },
-        LinkState::Refused(Refusal::OtherBuild { .. }) => Standing {
+        LinkState::Refused(Refusal::OtherBuild { sessions, .. }) => Standing {
             color: colors.warning,
             head: t!("computer-version-mismatch"),
-            body: Some(t!("computer-restart-body")),
+            body: Some(crate::gui::sessions::restart_body(*sessions)),
             action: Some((t!("computer-restart"), true)),
         },
         LinkState::Refused(Refusal::ServerMissing { .. }) => Standing {

@@ -305,7 +305,12 @@ runs-on-nobody = No computer can hear now: turn dictation on below.
 computer-installing-title = Installing molf on { $host }
 computer-sign-in-title = { $host } did not let molf in
 computer-restart-title = Restart molf on { $host }?
-computer-restart-body = It runs another build. Its sessions will close.
+computer-restart-body = { $count ->
+    [0] It runs another build, with no session in it.
+    [one] It runs another build. Its one session will close.
+   *[other] It runs another build. Its { $count } sessions will close.
+}
+computer-restart-body-unknown = It runs another build. Its sessions will close.
 computer-restart = Restart
 computer-not-now = Not now
 session-offline = offline

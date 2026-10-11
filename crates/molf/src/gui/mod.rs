@@ -2,6 +2,7 @@
 //! no pty, no engine.
 
 mod ask;
+mod computers;
 mod connection;
 mod control;
 mod folders;

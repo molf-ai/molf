@@ -187,9 +187,19 @@ GPUI Kit. Строка — имя команды и её клавиша; неч�
 
 Слева — список разделов двумя группами. **This app** — то, что у каждого
 окна своё, файлы окна: Appearance, Terminal, Notifications, Keyboard,
-Microphone. **Daemon** — общее для всех окон и телефонов этого
-компьютера, `daemon.json`: Sessions, Agents (под ним страницы Claude Code
-и Codex), Dictation, Remote access, Background. Справа — страница:
+Microphone. **Computers** (D219) — каждый компьютер отдельным пунктом,
+этот первым (значок монитора), остальные со словом состояния справа
+(«Offline», «Connecting…», «Stopped»); выбранный раскрывается страницами
+своего `daemon.json`, общими для всех окон и телефонов этого компьютера:
+Sessions, Agents (под ним, пока он открыт, Claude Code и Codex),
+Dictation, Remote access, Background. Последний пункт группы — «Add a
+computer…». Страница самого компьютера — состояние одной строкой
+(«Connected», «Running», «Offline since 14:02» с Reconnect, «Couldn't
+sign in» с ответом `ssh` и Try again…), Name — `name` в его `daemon.json`
+(D218), фиксируется по Enter и уходу из поля, пустое возвращает имя
+хоста; у другого компьютера — SSH-хост из `computers` и «molf there»,
+внизу «Remove from this app» с вопросом «Remove rednite?» (сессии там
+продолжают работать); этот компьютер удалить нельзя. Справа — страница:
 заголовок, одна строка о ней и кнопка с именем её файла (C5). Страница —
 карточки строк: слева название и что оно делает, справа переключатель,
 сегменты, выпадающий список, степпер или поле. Точек «изменено» нет:

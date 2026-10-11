@@ -2132,7 +2132,12 @@ fn an_ended_session_is_said_once_by_name(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    let said = cx.update(|cx| shell::shell(cx).read(cx).said.clone());
+    // Fluent may wrap a slot in isolation marks; the words are what count.
+    let said: Vec<String> = cx
+        .update(|cx| shell::shell(cx).read(cx).said.clone())
+        .into_iter()
+        .map(|s| s.replace(['\u{2068}', '\u{2069}'], ""))
+        .collect();
     let ended: Vec<&String> = said.iter().filter(|s| s.contains("ended")).collect();
     assert_eq!(ended, vec!["“session 1” has ended / What you typed did not reach it."], "said: {said:?}");
 }
@@ -2154,4 +2159,36 @@ fn a_computer_is_shown_by_its_own_name(cx: &mut TestAppContext) {
         shell::shell(cx).update(cx, |shell, cx| shell.on_update(1, Update::Named { name: "studio".into() }, cx))
     });
     assert_eq!(names(cx), ("studio".to_string(), "devbox".to_string()));
+}
+
+/// D219: each computer is an item of the settings window's sidebar; its page
+/// renames it in its own daemon.json and takes it out of `computers`, after
+/// a question, leaving this machine alone.
+#[gpui_kit::test]
+fn a_computer_is_renamed_and_removed_from_its_page(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+    let devbox = Others::get(cx, "devbox");
+    let window = cx.windows()[0];
+    let settings = open_settings(cx, window, "nav-computer-1");
+    assert!(has(cx, settings, "computer-standing"));
+    assert!(has(cx, settings, "nav-sessions"), "the chosen computer opens into its pages");
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).settings_computer()) == 1);
+
+    press(cx, settings, "computer-name");
+    let mut vcx = VisualTestContext::from_window(settings, cx);
+    vcx.simulate_keystrokes("ctrl-a");
+    vcx.simulate_input("studio");
+    vcx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let json = devbox.0.daemon_json.borrow().clone().expect("devbox was asked for its daemon.json");
+    assert_eq!(json["name"], serde_json::json!("studio"));
+
+    press(cx, settings, "computer-remove");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    VisualTestContext::from_window(settings, cx).update(|window, _| window.refresh());
+    press(cx, settings, "computer-remove-confirm");
+    cx.run_until_parked();
+    let computers = cx.update(|cx| shell::shell(cx).read(cx).settings().computers.clone());
+    assert!(computers.is_empty(), "{computers:?}");
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).computers()), vec![0]);
 }

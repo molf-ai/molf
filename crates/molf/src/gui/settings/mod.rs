@@ -10,10 +10,12 @@
 //! the same thing, and each shows up in the other at once.
 //!
 //! The sections split by who owns them: "This app" is the window's —
-//! `settings.json`, `keymap.json`, the microphone — and "Daemon" is what
-//! every window and every phone connected to this computer share.
+//! `settings.json`, `keymap.json`, the microphone — and under "Computers"
+//! each computer is an item of its own (D219), its pages what every window
+//! and every phone connected to it share.
 
 mod app;
+mod computer;
 mod daemon;
 mod dictation;
 mod keyboard;
@@ -49,6 +51,8 @@ pub enum Section {
     Notifications,
     Keyboard,
     Microphone,
+    /// A computer's own page: how it stands, its name, how it is reached.
+    Computer,
     Sessions,
     Agents,
     Agent(Agent),
@@ -106,7 +110,8 @@ impl Section {
             Section::Appearance | Section::Terminal | Section::Notifications => Some(File::Settings),
             Section::Microphone => Some(File::Settings),
             Section::Keyboard => Some(File::Keymap),
-            Section::Sessions
+            Section::Computer
+            | Section::Sessions
             | Section::Agents
             | Section::Agent(_)
             | Section::Dictation
@@ -122,6 +127,7 @@ impl Section {
             Section::Notifications => "notifications",
             Section::Keyboard => "keyboard",
             Section::Microphone => "microphone",
+            Section::Computer => "computer",
             Section::Sessions => "sessions",
             Section::Agents => "agents",
             Section::Agent(Agent::Claude) => "agent-claude",
@@ -184,52 +190,39 @@ pub fn open_on(section: Option<Section>, computer: Option<u16>, cx: &mut App) {
     }
 }
 
-/// Which computer the Daemon pages are about, when the window has more
-/// than one (plan/remote.md): a page of its own per computer would be five
-/// pages times each computer.
-fn computer_select(colors: Colors, cx: &App) -> Option<AnyElement> {
-    let shell = shell::shell(cx);
-    let shell = shell.read(cx);
-    let computers = shell.computers();
-    if computers.len() < 2 {
-        return None;
+/// The word beside a computer in the sidebar, when there is one to say,
+/// and whether it is a warning: a computer that is plainly there has none.
+fn state_word(shell: &Shell, computer: u16) -> Option<(String, bool)> {
+    match shell.link_state_of(computer) {
+        LinkState::Connected => None,
+        LinkState::Connecting | LinkState::Installing { .. } => Some((t!("computer-connecting"), false)),
+        LinkState::Stopped => Some((t!("computer-stopped"), false)),
+        _ if computer == HERE => Some((t!("computer-not-running"), true)),
+        _ => Some((t!("computer-offline"), true)),
     }
-    let current = shell.settings_computer();
-    let shown = shell.computer_name(current);
-    // Each with how it stands, in words: a page of a computer that is away
-    // shows nothing to change (D211).
-    let named: Vec<(u16, String)> = computers
-        .into_iter()
-        .map(|c| {
-            let host = shell.computer_name(c);
-            let label = match shell.link_state_of(c) {
-                _ if c == HERE => t!("computer-choice-here", host = host.as_str()),
-                LinkState::Connected => host,
-                LinkState::Connecting | LinkState::Reconnecting | LinkState::Stopped => {
-                    t!("computer-choice-away", host = host.as_str())
-                }
-                _ => t!("computer-choice-trouble", host = host.as_str()),
-            };
-            (c, label)
-        })
-        .collect();
-    let menu = move |mut menu: gpui_kit::component::menu::PopupMenu, _: &mut Window, _: &mut Context<_>| {
-        for (computer, name) in &named {
-            let computer = *computer;
-            menu = menu.item(widgets::choice(name.clone(), computer == current, move |_, cx| {
-                shell::later(cx, move |shell, cx| shell.set_settings_computer(computer, cx))
-            }));
-        }
-        menu
-    };
-    Some(
-        div()
-            .px_2()
-            .pb_1()
-            .debug_selector(|| "settings-computer".into())
-            .child(widgets::select(colors, "settings-computer", 212., SharedString::from(shown), menu))
-            .into_any_element(),
-    )
+}
+
+/// The last item of the group: a computer comes in through its dialog.
+fn add_computer(colors: Colors) -> AnyElement {
+    div()
+        .id("nav-add-computer")
+        .debug_selector(|| "nav-add-computer".into())
+        .h(rems_from_px(32.))
+        .flex_none()
+        .pl(rems_from_px(12.))
+        .pr_3()
+        .flex()
+        .items_center()
+        .gap(rems_from_px(10.))
+        .rounded(rems_from_px(6.))
+        .cursor_pointer()
+        .text_size(rems_from_px(14.))
+        .text_color(colors.description)
+        .hover(|this| this.bg(colors.selected.opacity(0.5)))
+        .on_click(|_, window, cx| crate::gui::computers::open_add(None, window, cx))
+        .child(Icon::new(Glyph::Plus).size(rems_from_px(15.)))
+        .child(t!("settings-add-computer"))
+        .into_any_element()
 }
 
 /// The window's own close button.
@@ -243,6 +236,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     scroll: ScrollHandle,
     app: app::State,
+    computer: computer::State,
     daemon: daemon::State,
     dictation: dictation::State,
     remote: remote::State,
@@ -261,6 +255,7 @@ impl SettingsView {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             app: app::State::default(),
+            computer: computer::State::new(window, cx, &mut subscriptions),
             daemon: daemon::State::new(window, cx, &mut subscriptions),
             dictation: dictation::State::new(window, cx, &mut subscriptions),
             remote: remote::State::new(window, cx, &mut subscriptions),
@@ -355,32 +350,103 @@ impl SettingsView {
             .child(item(Section::Keyboard, t!("settings-keyboard").into(), Some(Glyph::Keyboard), cx))
             .child(item(Section::Microphone, t!("settings-microphone").into(), Some(Glyph::Mic), cx))
             .child(div().h_4())
-            .child(group(t!("settings-group-daemon").into()))
-            .children(computer_select(colors, cx))
-            .child(item(Section::Sessions, t!("settings-sessions").into(), Some(Glyph::List), cx))
-            .child(item(Section::Agents, t!("settings-agents").into(), Some(Glyph::Bot), cx))
-            .children(Agent::ALL.map(|agent| item(Section::Agent(agent), agent.name().into(), None, cx)))
-            .child(item(Section::Dictation, t!("settings-dictation").into(), Some(Glyph::AudioLines), cx))
-            .child(item(Section::Remote, t!("settings-remote").into(), Some(Glyph::Wifi), cx))
-            .child(item(Section::Background, t!("settings-background").into(), Some(Glyph::Power), cx))
-            .child(
+            .child(group(t!("settings-group-computers").into()))
+            .children(self.computers(colors, cx))
+            .child(add_computer(colors))
+    }
+
+    /// Every computer an item of its own, this one first, each with a word
+    /// when it is not plainly there; the one the pages are about opens into
+    /// them (D219).
+    fn computers(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shell = shell::shell(cx);
+        let (computers, current) = {
+            let shell = shell.read(cx);
+            let current = shell.settings_computer();
+            let computers: Vec<(u16, String, Option<(String, bool)>)> = shell
+                .computers()
+                .into_iter()
+                .map(|c| (c, shell.computer_name(c), state_word(shell, c)))
+                .collect();
+            (computers, current)
+        };
+        let view = cx.entity();
+        let mut out = Vec::new();
+        for (computer, name, word) in computers {
+            let on = computer == current && self.section == Section::Computer;
+            let view = view.clone();
+            let icon = if computer == HERE { Glyph::Monitor } else { Glyph::Server };
+            out.push(
                 div()
-                    .px_3()
-                    .pt(rems_from_px(6.))
-                    .text_xs()
-                    .line_height(rems_from_px(17.))
-                    .text_color(colors.faint)
-                    .child({
-                        let shell = shell::shell(cx).read(cx);
-                        let computer = shell.settings_computer();
-                        if computer == HERE {
-                            t!("settings-daemon-shared")
-                        } else {
-                            let host = shell.computer_name(computer);
-                            t!("settings-daemon-shared-there", host = host.as_str())
-                        }
-                    }),
-            )
+                    .id(SharedString::from(format!("nav-computer-{computer}")))
+                    .debug_selector(move || format!("nav-computer-{computer}"))
+                    .h(rems_from_px(32.))
+                    .flex_none()
+                    .pl(rems_from_px(12.))
+                    .pr_3()
+                    .flex()
+                    .items_center()
+                    .gap(rems_from_px(10.))
+                    .rounded(rems_from_px(6.))
+                    .cursor_pointer()
+                    .text_size(rems_from_px(14.))
+                    .when(on, |this| this.bg(colors.selected).text_color(colors.strong))
+                    .when(!on, |this| this.text_color(colors.text).hover(|this| this.bg(colors.selected.opacity(0.5))))
+                    .on_click(move |_, _, cx| {
+                        shell::later(cx, move |shell, cx| shell.set_settings_computer(computer, cx));
+                        view.update(cx, |view, cx| view.go(Section::Computer, cx));
+                    })
+                    .child(Icon::new(icon).size(rems_from_px(15.)))
+                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(name))
+                    .children(word.map(|(word, warn)| {
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(if warn { colors.warning } else { colors.faint })
+                            .child(word)
+                    }))
+                    .into_any_element(),
+            );
+            if computer != current {
+                continue;
+            }
+            let agents_open = matches!(self.section, Section::Agents | Section::Agent(_));
+            out.push(self.sub_item(Section::Sessions, t!("settings-sessions").into(), colors, cx));
+            out.push(self.sub_item(Section::Agents, t!("settings-agents").into(), colors, cx));
+            if agents_open {
+                for agent in Agent::ALL {
+                    out.push(self.sub_item(Section::Agent(agent), agent.name().into(), colors, cx));
+                }
+            }
+            out.push(self.sub_item(Section::Dictation, t!("settings-dictation").into(), colors, cx));
+            out.push(self.sub_item(Section::Remote, t!("settings-remote").into(), colors, cx));
+            out.push(self.sub_item(Section::Background, t!("settings-background").into(), colors, cx));
+        }
+        out
+    }
+
+    /// A page under a computer, or an agent under Agents, a step further in.
+    fn sub_item(&self, section: Section, label: SharedString, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.section == section;
+        let deeper = matches!(section, Section::Agent(_));
+        let view = cx.entity();
+        div()
+            .id(SharedString::from(format!("nav-{}", section.id())))
+            .debug_selector(move || format!("nav-{}", section.id()))
+            .h(rems_from_px(28.))
+            .flex_none()
+            .pl(rems_from_px(if deeper { 51. } else { 37. }))
+            .pr_3()
+            .flex()
+            .items_center()
+            .rounded(rems_from_px(6.))
+            .cursor_pointer()
+            .text_size(rems_from_px(13.))
+            .when(on, |this| this.bg(colors.selected).text_color(colors.strong))
+            .when(!on, |this| this.text_color(colors.text).hover(|this| this.bg(colors.selected.opacity(0.5))))
+            .on_click(move |_, _, cx| view.update(cx, |view, cx| view.go(section, cx)))
+            .child(div().flex_1().child(label))
+            .into_any_element()
     }
 
     fn header(&self, colors: Colors, cx: &App) -> impl IntoElement {
@@ -390,6 +456,13 @@ impl SettingsView {
             Section::Notifications => (t!("settings-notifications"), t!("settings-notifications-about")),
             Section::Keyboard => (t!("settings-keyboard"), t!("settings-keyboard-about")),
             Section::Microphone => (t!("settings-microphone"), t!("settings-microphone-about")),
+            Section::Computer => {
+                let shell = shell::shell(cx).read(cx);
+                let computer = shell.settings_computer();
+                let about =
+                    if computer == HERE { t!("settings-computer-here-about") } else { t!("settings-computer-about") };
+                (shell.computer_name(computer), about)
+            }
             Section::Sessions => (t!("settings-sessions"), t!("settings-sessions-about")),
             Section::Agents => (t!("settings-agents"), t!("settings-agents-about")),
             Section::Agent(agent) => (agent.name().to_string(), t!("settings-agent-about")),
@@ -461,6 +534,7 @@ impl SettingsView {
             Section::Notifications => self.notifications_page(colors, cx),
             Section::Keyboard => self.keyboard_page(colors, window, cx),
             Section::Microphone => self.microphone_page(colors, window, cx),
+            Section::Computer => self.computer_page(colors, window, cx),
             Section::Sessions => self.sessions_page(colors, window, cx),
             Section::Agents => self.agents_page(colors, cx),
             Section::Agent(agent) => self.agent_page(agent, colors, cx),

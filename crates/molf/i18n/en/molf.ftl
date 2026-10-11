@@ -408,12 +408,46 @@ keymap-refused = This binding was not accepted: { $detail }
 settings-title = Settings
 settings-close = Close settings
 settings-group-app = This app
-settings-group-daemon = Daemon
-settings-daemon-shared = Shared by every window on this computer and every device connected to it.
-settings-daemon-shared-there = The settings of molf on { $host }, shared by every window and device connected to it.
-computer-choice-here = { $host } — this computer
-computer-choice-away = { $host } — offline
-computer-choice-trouble = { $host } — not connected
+settings-group-computers = Computers
+settings-add-computer = Add a computer…
+settings-computer-here-about = This computer
+settings-computer-about = Another computer, reached over SSH
+computer-running = Running
+computer-connected = Connected
+computer-not-running = Not running
+computer-sessions = { $waiting ->
+    [0] { $count ->
+        [0] No sessions
+        [one] One session
+       *[other] { $count } sessions
+    }
+   *[other] { $count ->
+        [one] One session
+       *[other] { $count } sessions
+    } · { $waiting } waiting for you
+}
+computer-offline-since = Offline since { $time }
+computer-offline-page-body = molf tries again on its own. The sessions there keep running.
+computer-needs-molf-page = Needs molf
+computer-needs-molf-page-body = Its line at the foot of the session list says what to run there.
+computer-name = Name
+computer-name-about-here = What phones and other computers call this one.
+computer-name-about = In the session list, on tabs and on your phone. The SSH host stays { $host }.
+computer-here-note = This is the computer the app runs on: it cannot be removed. Its sessions, agents, dictation and devices are the pages under its name.
+computer-ssh = SSH
+computer-molf-there = molf there
+computer-same-build = Same build as this app · { $os }
+computer-ssh-note = Your own ssh does the connecting: ~/.ssh/config, keys, agent, ProxyJump. Over Tailscale too — it is just another address.
+computer-remove = Remove from this app
+computer-remove-about = Its sessions keep running on { $host }. Add it again and they are back.
+computer-remove-button = Remove…
+computer-remove-title = Remove { $host }?
+computer-remove-body = { $count ->
+    [0] Nothing of it is left in this app. Add { $host } again to see its sessions.
+    [one] Its session keeps running there; this app stops showing it. Add { $host } again and it is back.
+   *[other] Its { $count } sessions keep running there; this app stops showing them. Add { $host } again and they are back.
+}
+computer-remove-confirm = Remove
 settings-open-file = Open { $file } in your editor
 settings-daemon-away = The daemon is not connected; its settings show once it is.
 settings-daemon-asking = Asking the daemon…

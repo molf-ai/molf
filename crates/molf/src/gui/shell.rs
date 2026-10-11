@@ -229,6 +229,9 @@ struct Line {
     /// one holds its lock until its process is gone, and a new one started
     /// before that steps aside; a failed attempt is tried again.
     restart_tries: u8,
+    /// Since when the computer has been out of reach, for "Offline since
+    /// 14:02" on its page in the settings (D219).
+    away_since: Option<std::time::SystemTime>,
 }
 
 impl Line {
@@ -273,6 +276,7 @@ impl Line {
             settings_asked: false,
             restarting: false,
             restart_tries: 0,
+            away_since: None,
         }
     }
 }
@@ -593,6 +597,11 @@ impl Shell {
 
     pub fn link_state_of(&self, computer: Computer) -> &LinkState {
         &self.line(computer).state
+    }
+
+    /// Since when `computer` has been out of reach, while it is.
+    pub fn away_since(&self, computer: Computer) -> Option<std::time::SystemTime> {
+        self.line(computer).away_since
     }
 
     /// The computer the settings window's Daemon pages are about.
@@ -1862,6 +1871,7 @@ impl Shell {
                         // Unreachable is a state that passes: the machine
                         // wakes, the network comes back (plan/remote.md).
                         self.line_mut(computer).state = LinkState::Reconnecting;
+                        self.line_mut(computer).away_since.get_or_insert_with(std::time::SystemTime::now);
                         self.connect_later(computer, RECONNECT_REMOTE, cx);
                     }
                     cx.notify();
@@ -1944,6 +1954,7 @@ impl Shell {
     fn on_connected(&mut self, computer: Computer, client: Option<Arc<Client>>, cx: &mut Context<Self>) {
         cx.global_mut::<Connection>().set(computer, client);
         self.line_mut(computer).restart_tries = 0;
+        self.line_mut(computer).away_since = None;
         if computer != HERE {
             // A window on another machine takes no seat there (D206): the
             // list at once.
@@ -2142,6 +2153,7 @@ impl Shell {
             self.line_mut(computer).state = LinkState::Stopped;
         } else {
             self.line_mut(computer).state = LinkState::Reconnecting;
+            self.line_mut(computer).away_since.get_or_insert_with(std::time::SystemTime::now);
             let wait = if computer == HERE { RECONNECT_AFTER } else { RECONNECT_REMOTE };
             self.connect_later(computer, wait, cx);
         }

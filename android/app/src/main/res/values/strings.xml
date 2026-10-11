@@ -6,12 +6,22 @@
     <string name="pair_a_computer">Pair a computer</string>
     <string name="all_computers">All computers</string>
     <string name="new_session_on">New session on…</string>
-    <string name="use_for_voice">Use for voice</string>
     <plurals name="computers_count">
         <item quantity="one">%1$d computer</item>
         <item quantity="other">%1$d computers</item>
     </plurals>
     <string name="computer_actions">Computer actions</string>
+    <string name="more">More</string>
+
+    <!-- The phone's settings (D214) -->
+    <string name="settings">Settings</string>
+    <string name="settings_dictation">Dictation</string>
+    <string name="runs_on">Runs on</string>
+    <string name="runs_on_automatic">Automatic</string>
+    <string name="runs_on_automatic_now">Automatic: the computer of the session, or the first one that can hear</string>
+    <string name="runs_on_there">%1$s</string>
+    <string name="runs_on_away">%1$s cannot hear now: it is offline or has dictation off</string>
+    <string name="runs_on_choice_away">%1$s (cannot hear now)</string>
     <string name="forget_on_phone">Forget on this phone</string>
     <string name="forget_confirm_title">Forget %1$s?</string>
     <string name="forget_confirm_body">The phone stops showing its sessions. To see them again, pair it anew from the computer.</string>

@@ -203,16 +203,60 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/home-all.png")
     }
 
-    /// "All computers" heads the sheet while there are two, and the current
-    /// one's ⋮ holds "Use for voice" (D203).
+    /// "All computers" heads the sheet while there are two; the current
+    /// one's ⋮ holds Forget and nothing of the phone's own choices (D214).
     @Test
-    fun homeComputersWithAllAndVoice() {
+    fun homeComputersWithAll() {
         compose.setContent { Home(hosts = listOf(workstation.copy(voiceHost = true), laptop2), computers = true) }
         compose.onNodeWithTag("all-computers").assertExists()
         compose.onNodeWithTag("computer-more").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("use-for-voice").assertExists()
-        captureScreenRoboImage("screenshots/home-computers-voice.png")
+        compose.onNodeWithTag("forget").assertExists()
+        compose.onAllNodesWithTag("use-for-voice").assertCountEquals(0)
+        captureScreenRoboImage("screenshots/home-computers-all.png")
+    }
+
+    /// D214: which computer hears the phone is the phone's setting — ⋮ in
+    /// home's bar, Settings, Dictation, Runs on — said in words, chosen in a
+    /// dialog of Automatic and the computers.
+    @Test
+    fun settingsRunsOn() {
+        var picked: String? = "unset"
+        compose.setContent {
+            MolfTheme {
+                molf.app.ui.SettingsScreen(
+                    hosts = listOf(workstation, laptop2.copy(voiceHost = true)),
+                    onBack = {},
+                    onVoiceHost = { picked = it },
+                )
+            }
+        }
+        compose.onNodeWithText("laptop cannot hear now: it is offline or has dictation off").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/settings.png")
+        compose.onNodeWithTag("runs-on").performClick()
+        compose.waitForIdle()
+        captureScreenRoboImage("screenshots/settings-runs-on.png")
+        compose.onNodeWithTag("runs-on-automatic").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(null, picked)
+    }
+
+    @Test
+    fun homeMoreLeadsToSettings() {
+        var opened = false
+        compose.setContent {
+            MolfTheme {
+                HomeScreen(
+                    hosts = listOf(workstation), current = workstation, sessions = homeRows, onChoose = {}, onPair = {}, onLink = {},
+                    onForget = {}, onNew = {}, onOpen = { _, _ -> }, menuFor = { noMenu }, onReorder = { _, _, _, _ -> },
+                    onSettings = { opened = true },
+                )
+            }
+        }
+        compose.onNodeWithTag("home-more").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("open-settings").performClick()
+        org.junit.Assert.assertTrue(opened)
     }
 
     @Test

@@ -74,9 +74,14 @@ fun App(bridge: CoreBridge) {
                         onReorder = { host, session, index, pinned -> bridge.reorder(host, session.id, index, pinned) },
                         all = state.current == ALL_COMPUTERS,
                         sessionsOf = { state.sessions[it].orEmpty() },
-                        onVoiceHost = bridge::setVoiceHost,
+                        onSettings = { bridge.show(Screen.Settings) },
                     )
                 }
+                Screen.Settings -> molf.app.ui.SettingsScreen(
+                    hosts = state.hosts,
+                    onBack = { bridge.back() },
+                    onVoiceHost = bridge::setVoiceHost,
+                )
                 is Screen.Terminal -> {
                     val askMicrophone = androidx.activity.compose.rememberLauncherForActivityResult(
                         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),

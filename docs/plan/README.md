@@ -16,6 +16,7 @@
 
 | что | файл | состояние |
 |---|---|---|
+| `daemon.json` другого компьютера не открывается: редактор окна запускается на той машине | [remote-config-editor.md](remote-config-editor.md) | найдено 2026-10-12, способ — вопрос к владельцу |
 | Уведомления по одному стандарту: уровни, места, свой `UNUserNotificationCenter` на macOS, каналы Android | [notifications.md](notifications.md) | решено (D157), не начат — следующий |
 | Релизная сборка Android — strip, релизное ядро, одна ABI, R8 | [android-release.md](android-release.md) | отложено владельцем 2026-09-26 |
 | Боковые панели на обоих краях: сессии, git и другое | [side-panels.md](side-panels.md) | решено (D154), на будущее |

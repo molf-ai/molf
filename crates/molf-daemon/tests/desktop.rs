@@ -53,3 +53,29 @@ fn a_new_session_starts_on_the_desktop_this_machines_window_named() {
     let env = session_env(&next, dir.path());
     assert!(env.contains("DISPLAY=:9\n") && !env.contains("WAYLAND_DISPLAY="), "{env}");
 }
+
+#[test]
+fn the_desk_agent_and_runtime_dir_reach_a_session_and_the_proxy_link_stands_in_for_a_missing_agent() {
+    let daemon = start();
+    let dir = tempfile::tempdir().unwrap();
+    let link = daemon.dirs.ssh_agent_link();
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("agent"), &link).unwrap();
+
+    let desk = [
+        ("WAYLAND_DISPLAY", "wayland-1"),
+        ("XDG_RUNTIME_DIR", "/run/user/7"),
+        ("SSH_AUTH_SOCK", "/run/user/7/gcr/ssh"),
+    ];
+    let window = connect_with(&daemon, hello(&desk, false));
+    let env = session_env(&window, dir.path());
+    assert!(env.contains("XDG_RUNTIME_DIR=/run/user/7\n"), "{env}");
+    assert!(env.contains("SSH_AUTH_SOCK=/run/user/7/gcr/ssh\n"), "the desk's agent wins over the link: {env}");
+
+    let window = connect_with(&daemon, hello(&[("WAYLAND_DISPLAY", "wayland-1")], false));
+    let env = session_env(&window, dir.path());
+    assert!(
+        env.contains(&format!("SSH_AUTH_SOCK={}\n", link.display())),
+        "a window without an agent leaves the link: {env}"
+    );
+}

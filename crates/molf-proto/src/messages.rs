@@ -90,15 +90,27 @@ impl ClientHello {
 
 /// Where a window's desktop is (D208): what only the window knows for sure
 /// — it draws on that display — and neither the login shell nor a terminal
-/// the daemon was started from does.
+/// the daemon was started from does. The sockets of the graphical login
+/// (D215): `WAYLAND_DISPLAY` is a name inside `XDG_RUNTIME_DIR`, so one
+/// without the other leaves Electron unable to start; the agent the desk
+/// unlocked; the cursor the compositor hands its own children; and the
+/// control socket of whichever compositor it is. No X11-only names
+/// (`WINDOWID`, `I3SOCK`): the window draws on Wayland only.
 pub const DESKTOP_VARS: &[&str] = &[
     "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
     "DISPLAY",
     "XAUTHORITY",
     "DBUS_SESSION_BUS_ADDRESS",
     "XDG_CURRENT_DESKTOP",
     "XDG_SESSION_TYPE",
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
+    "XCURSOR_THEME",
+    "XCURSOR_SIZE",
     "NIRI_SOCKET",
+    "SWAYSOCK",
+    "HYPRLAND_INSTANCE_SIGNATURE",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

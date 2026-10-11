@@ -67,7 +67,7 @@ pub(in crate::gui) struct Line {
     pub(in crate::gui) reconnect: Reconnect,
     /// Its daemon has voice input on (V8, `Update::Voice`).
     pub(in crate::gui) voice: bool,
-    /// The daemon's machine, as its hello said (plan/remote.md, step 4).
+    /// The daemon's machine, as its hello said (spec/remote.md RM7).
     pub(in crate::gui) machine: Machine,
     /// Calls answered in order with the updates (`Link::request`).
     pub(in crate::gui) replies: HashMap<u64, Reply>,

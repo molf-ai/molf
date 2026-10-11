@@ -250,7 +250,7 @@ sessions-section-pinned = Pinned
 sessions-section-others = Sessions
 sessions-pinned-empty = Drag a session here to pin it
 
-## Other computers in the list (plan/remote.md)
+## Other computers in the list (spec/remote.md RM11)
 
 computer-line = { $host }: { $state }
 computer-connecting = Connecting…

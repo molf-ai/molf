@@ -1,4 +1,4 @@
-//! Another computer in the window (plan/remote.md, step 5), against an
+//! Another computer in the window (spec/remote.md RM4), against an
 //! `sshd` of the test's own on this machine: the window reaches it through
 //! the system's `ssh`, `molf-server proxy` there starts a daemon of its own,
 //! a session of that daemon shows up in the window's list beside this

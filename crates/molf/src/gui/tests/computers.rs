@@ -4,7 +4,7 @@
 use super::*;
 
 /// What the window knows of the daemon's machine comes from the daemon's
-/// hello, not from its own machine (plan/remote.md, step 4): a folder that
+/// hello, not from its own machine (spec/remote.md RM7): a folder that
 /// does not exist here is still where a new terminal opens, `~` is the
 /// daemon's home, and `daemon.json` is the daemon's path.
 #[gpui_kit::test]
@@ -46,7 +46,7 @@ fn the_daemons_machine_is_what_its_hello_says(cx: &mut TestAppContext) {
     });
 }
 
-/// Two computers in one window (plan/remote.md, step 5): each daemon numbers
+/// Two computers in one window (spec/remote.md RM9): each daemon numbers
 /// its sessions from one, and the window keeps them apart by computer — in
 /// the list, in the layout, in the views. A new terminal goes to the
 /// computer of the tab in front; a computer taken out of `computers` takes

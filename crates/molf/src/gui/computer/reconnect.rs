@@ -136,7 +136,7 @@ impl Reconnect {
             return Next::Nothing;
         }
         // Unreachable is a state that passes: the machine wakes, the
-        // network comes back (plan/remote.md) — quickly at first, then once
+        // network comes back (spec/remote.md RM10) — quickly at first, then once
         // a minute (D222).
         self.state = LinkState::Reconnecting;
         Next::RetryIn(self.retry.failed(origin.base_delay(), failure, now))

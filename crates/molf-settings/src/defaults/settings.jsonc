@@ -63,6 +63,8 @@
   },
   // Other computers whose sessions this window shows beside this one's, by
   // the name ssh knows them under: "devbox", or an alias of ~/.ssh/config.
-  // molf-server must be in ~/.molf/server/<build>/ there.
+  // Nothing to install by hand on the same system: the window finds an
+  // installed molf-server of its build there, or puts its own there over
+  // ssh.
   "computers": []
 }

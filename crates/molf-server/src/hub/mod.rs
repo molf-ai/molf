@@ -90,7 +90,7 @@ pub struct Hub {
     agents: Arc<Mutex<Vec<InstalledAgent>>>,
 
     // settings
-    /// What every hello says of this machine (step 4 of plan/remote.md).
+    /// What every hello says of this machine (spec/remote.md RM7).
     machine: molf_proto::Machine,
     /// `daemon.json` as last read: what the daemon reads it as is the
     /// settings crate's type itself (D227).

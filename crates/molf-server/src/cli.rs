@@ -11,7 +11,7 @@
 //! `devices` say so and leave it running — its sessions are the person's.
 //!
 //! They live here and not in `molf` so that a server without a window has
-//! them too: a phone pairs with a server the same way (plan/remote.md).
+//! them too: a phone pairs with a server the same way (spec/remote.md RM1).
 //! `molf --status` and the rest hand over to these.
 
 use std::{

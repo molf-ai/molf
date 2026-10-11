@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# The daemon (A2) and the program that runs it (plan/remote.md, D202).
+# The daemon (A2) and the program that runs it (spec/remote.md RM1, D202).
 #
 # The library is the daemon: everything that must outlive the window — ptys
 # and the terminal engine, the list of sessions, agent hooks and the daemon's

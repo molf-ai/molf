@@ -389,7 +389,7 @@ pub struct ServerHello {
     pub uptime_secs: u64,
     /// What a client must know of the daemon's machine rather than
     /// guess from its own: the two are the same machine only for a window
-    /// that started its daemon (plan/remote.md, step 4).
+    /// that started its daemon (spec/remote.md RM7).
     pub machine: Machine,
 }
 

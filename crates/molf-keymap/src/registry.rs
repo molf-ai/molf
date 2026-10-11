@@ -253,7 +253,7 @@ commands! {
         /// (S5).
         NewTerminal () needs [Daemon] => "cmd-workspace-new-terminal";
         /// A new terminal in the active group on a computer chosen from the
-        /// window's (plan/remote.md), in its home.
+        /// window's (spec/remote.md RM12), in its home.
         NewSessionOn () => "cmd-workspace-new-session-on";
         /// Another computer into the window, chosen from `~/.ssh/config` or
         /// typed: its name joins `computers` in `settings.json`.

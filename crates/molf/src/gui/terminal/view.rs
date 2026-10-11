@@ -676,7 +676,7 @@ impl TerminalView {
     /// address is a file of the session's machine: opened here only when
     /// that machine is this one, since a daemon elsewhere writes paths of
     /// its own disk, and whatever lies at the same path here is something
-    /// else (T8, plan/remote.md step 4). The session's own computer, never
+    /// else (T8, spec/remote.md RM7). The session's own computer, never
     /// the one the settings window happens to be about.
     pub fn opens_here(&self, url: &str, cx: &App) -> bool {
         let file = url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"));

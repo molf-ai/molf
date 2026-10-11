@@ -1,4 +1,4 @@
-//! Another computer for the window, on this one (plan/remote.md, step 5):
+//! Another computer for the window, on this one (spec/remote.md RM4):
 //! an `sshd` of the test's own on a free port of 127.0.0.1, its own keys,
 //! and a client configuration that names it `molftest`. The window's `ssh`
 //! is a wrapper first on its `PATH` that reads that configuration — `ssh`

@@ -10,7 +10,7 @@
 //!
 //! A session is named by its [`Key`]: the computer and that computer's
 //! daemon's id. Two daemons number their sessions independently, so the id
-//! alone names nothing in a window that shows several (plan/remote.md).
+//! alone names nothing in a window that shows several (spec/remote.md RM9).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

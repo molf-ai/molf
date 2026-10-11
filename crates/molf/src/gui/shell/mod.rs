@@ -451,7 +451,7 @@ impl Shell {
             // layout written down for the next start (D105). Left open, a
             // window would only show terminals that are gone. Another
             // computer's daemon stopping closes nothing here: its section
-            // says so (plan/remote.md).
+            // says so (spec/remote.md RM11).
             Update::ShuttingDown if self.line(computer).reconnect.restarting() => {}
             Update::ShuttingDown if self.line(computer).origin.shutdown_quits() => self.quit(cx),
             Update::ShuttingDown => {}

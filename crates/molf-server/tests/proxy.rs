@@ -4,7 +4,7 @@
 //!
 //! `MOLF_TEST_SSH=host cargo test -p molf-server --test proxy -- --ignored`
 //! runs the same against a real machine through `ssh`, with this build
-//! copied to where a window expects it (plan/remote.md, step 5).
+//! copied to where a window expects it (spec/remote.md RM4, D212).
 
 use std::{
     io::Read,

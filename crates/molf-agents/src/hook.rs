@@ -29,7 +29,7 @@
 //! the address.
 //!
 //! It used to be a binary of its own, for a fast start. A static
-//! `molf-server` starts as fast (plan/remote.md, step 2, measured), and one
+//! `molf-server` starts as fast (spec/remote.md RM1, measured), and one
 //! file is what goes to a server: its `main` reaches this before anything
 //! else — no logging, no directories. The code living in this crate rather
 //! than in the server's changes nothing at run time: the server links this

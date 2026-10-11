@@ -988,7 +988,7 @@ fn a_window_carried_away_by_its_only_terminal_takes_its_list() {
 
 /// A layout written by a run that numbered the computers otherwise comes
 /// back under this run's numbers; a computer this run does not have loses
-/// its tabs (plan/remote.md, step 5).
+/// its tabs (spec/remote.md RM9).
 #[test]
 fn sessions_are_renumbered_by_computer() {
     let (mut ws, _) = with_tabs(2);

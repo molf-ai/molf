@@ -151,7 +151,7 @@ pub fn open(section: Option<Section>, cx: &mut App) {
 }
 
 /// [`open`], its Daemon pages about `computer`: the one of the tab the
-/// window was opened from (plan/remote.md).
+/// window was opened from (spec/remote.md RM13).
 pub fn open_on(section: Option<Section>, computer: Option<u16>, cx: &mut App) {
     let shell = shell::shell(cx);
     if let Some(computer) = computer {

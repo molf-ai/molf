@@ -35,7 +35,7 @@ use molf_proto::SettingEdit;
 use serde::Serialize;
 
 use super::{
-    computer::line::LinkState,
+    computer::status::Level,
     shell::{self, Shell},
     table::HERE,
 };
@@ -197,13 +197,8 @@ type Word = (String, bool);
 /// The word beside a computer in the sidebar, when there is one to say,
 /// and whether it is a warning: a computer that is plainly there has none.
 fn state_word(shell: &Shell, computer: u16) -> Option<Word> {
-    match shell.link_state_of(computer) {
-        LinkState::Connected => None,
-        LinkState::Connecting | LinkState::Installing { .. } => Some((t!("computer-connecting"), false)),
-        LinkState::Stopped => Some((t!("computer-stopped"), false)),
-        _ if computer == HERE => Some((t!("computer-not-running"), true)),
-        _ => Some((t!("computer-offline"), true)),
-    }
+    let status = shell.status(computer);
+    (status.level != Level::Done).then(|| (status.word, status.level >= Level::Attention))
 }
 
 /// The last item of the group: a computer comes in through its dialog.

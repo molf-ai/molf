@@ -12,6 +12,7 @@ pub(crate) mod line;
 pub(crate) mod link;
 pub(crate) mod origin;
 pub(crate) mod reconnect;
+pub(crate) mod status;
 
 use std::path::{Path, PathBuf};
 
@@ -75,6 +76,14 @@ impl Shell {
         if named.is_empty() { self.computer_key(computer) } else { named.clone() }
     }
 
+    /// How `computer` stands, in the words every place says it in.
+    pub fn status(&self, computer: Computer) -> status::Status {
+        let line = self.line(computer);
+        let (host, log) = (self.computer_name(computer), self.dirs.daemon_log());
+        let facts = status::Facts { host: &host, sessions: self.sessions_of(computer), daemon_log: &log };
+        status::of(&line.origin, &line.reconnect, &facts)
+    }
+
     /// A computer's name when it is another one than this: what a
     /// sentence about it names (D211, D217). `None` for this machine,
     /// which goes without saying.
@@ -92,30 +101,21 @@ impl Shell {
         }
     }
 
-    /// How the line to this machine's daemon stands: what the window says
-    /// in its own status (PR7).
+    // The tests read the state itself; every view reads `status`.
+    /// How the line to this machine's daemon stands. The tests read the
+    /// state itself; every view reads `status`.
+    #[cfg(test)]
     pub fn link_state(&self) -> &LinkState {
         self.line(HERE).reconnect.state()
     }
 
+    #[cfg(test)]
     pub fn link_state_of(&self, computer: Computer) -> &LinkState {
         self.line(computer).reconnect.state()
     }
 
     pub fn connected_to(&self, computer: Computer) -> bool {
         self.lines.get(&computer).is_some_and(|line| line.reconnect.state() == &LinkState::Connected)
-    }
-
-    /// What `ssh` said when it last could not reach `computer`, and how many
-    /// tries in a row have failed (D222).
-    pub fn unreachable(&self, computer: Computer) -> (Option<&link::Failure>, u32) {
-        let line = self.line(computer);
-        (line.reconnect.last_said(), line.reconnect.tries())
-    }
-
-    /// Since when `computer` has been out of reach, while it is.
-    pub fn away_since(&self, computer: Computer) -> Option<std::time::SystemTime> {
-        self.line(computer).reconnect.away_since()
     }
 
     /// Whether `computer` is on the line and recognises speech: a

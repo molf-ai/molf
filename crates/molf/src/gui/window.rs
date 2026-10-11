@@ -21,7 +21,7 @@ use molf_layout::{Axis, Content, GroupId, Node, Place, Side, SplitId, TabId, Win
 use molf_settings::gui::{Mode, Side as SidebarSide};
 
 use super::{
-    computer::line::LinkState,
+    computer::status::Action,
     control::control_with_id,
     sessions::SessionList,
     shell::{self, Dragged, Shell, ShellEvent},
@@ -1168,75 +1168,64 @@ impl WindowView {
             button::{Button, ButtonVariants as _},
             v_flex,
         };
-        let LinkState::Refused(super::computer::link::Refusal::OtherBuild { sessions, .. }) = shell.link_state() else {
+        let status = shell.status(HERE);
+        if status.action != Some(Action::Restart) {
             return None;
-        };
+        }
         let window = shell.model().window(self.id)?;
         if window.groups().any(|group| group.tabs().iter().any(|tab| tab.session().is_some())) {
             return None;
         }
-        let body = match *sessions {
-            Some(count) => t!("daemon-other-build-body", count = count),
-            None => t!("daemon-other-build-body-unknown"),
-        };
         let theme = cx.theme();
-        let panel = div()
-            .debug_selector(|| "other-build".into())
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.background)
-            .child(
-                v_flex()
-                    .w(rems_from_px(360.))
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .child(SharedString::from(t!("daemon-other-build-title"))),
-                    )
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(SharedString::from(body)))
-                    .child(
-                        h_flex().child(
-                            Button::new("other-build-restart")
-                                .debug_selector(|| "other-build-restart".into())
-                                .label(t!("computer-restart"))
-                                .danger()
-                                .small()
-                                .on_click(|_, _, cx| {
-                                    shell::later(cx, |shell, cx| shell.retry_computer(HERE, true, cx))
-                                }),
+        let panel =
+            div()
+                .debug_selector(|| "other-build".into())
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.background)
+                .child(
+                    v_flex()
+                        .w(rems_from_px(360.))
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .child(SharedString::from(status.title)),
+                        )
+                        .children(status.detail.into_iter().map(|body| {
+                            div().text_sm().text_color(theme.muted_foreground).child(SharedString::from(body))
+                        }))
+                        .child(
+                            h_flex().child(
+                                Button::new("other-build-restart")
+                                    .debug_selector(|| "other-build-restart".into())
+                                    .label(Action::Restart.label())
+                                    .danger()
+                                    .small()
+                                    .on_click(|_, _, cx| {
+                                        shell::later(cx, |shell, cx| shell.retry_computer(HERE, true, cx))
+                                    }),
+                            ),
                         ),
-                    ),
-            )
-            .into_any_element();
+                )
+                .into_any_element();
         Some((panel, shell.list_edge() == molf_layout::ListEdge::Right))
     }
 
-    /// What the window says when it has nothing to show, or no daemon.
+    /// What the window says when it has nothing to show, or no daemon:
+    /// only this machine's line is the window's to speak of, and of it
+    /// only what leaves the window nothing to show; anything else is a line
+    /// at the foot of the list, as for any computer (D211).
     fn status(&self, shell: &Shell, cx: &App) -> Option<AnyElement> {
-        let text = match shell.link_state() {
-            LinkState::Connecting => t!("daemon-connecting"),
-            LinkState::Reconnecting => t!("daemon-reconnecting"),
-            LinkState::Failed(_) => t!("daemon-failed", log = shell.dirs().daemon_log().display().to_string()),
-            LinkState::SeatTaken => t!("daemon-seat-taken"),
-            LinkState::NoSessionList(reason) => t!("daemon-no-session-list", reason = reason.as_str()),
-            // Only this machine's line is the window's to speak of, and of
-            // it only what leaves the window nothing to show; a daemon of
-            // another build here is a line at the foot of the list, as for
-            // any computer (D211).
-            LinkState::Connected
-            | LinkState::Stopped
-            | LinkState::Refused(_)
-            | LinkState::SignInFailed(_)
-            | LinkState::Installing { .. } => {
-                return None;
-            }
-        };
+        let status = shell.status(HERE);
+        if !status.bar {
+            return None;
+        }
         let theme = cx.theme();
         Some(
             h_flex()
@@ -1247,7 +1236,7 @@ impl WindowView {
                 .text_sm()
                 .bg(theme.secondary)
                 .text_color(theme.muted_foreground)
-                .child(div().flex_1().child(text))
+                .child(div().flex_1().child(status.title))
                 .into_any_element(),
         )
     }

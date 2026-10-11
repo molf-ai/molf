@@ -442,7 +442,7 @@ fn a_computer_is_reached_another_way(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_unreachable_computer_is_tried_less_often(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["bad-u-prod"] }"#));
-    let tries = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).unreachable(1).1);
+    let tries = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).line(1).reconnect.tries());
     let wait = |cx: &mut TestAppContext, secs| {
         cx.executor().advance_clock(std::time::Duration::from_secs(secs));
         cx.run_until_parked();
@@ -455,7 +455,7 @@ fn an_unreachable_computer_is_tried_less_often(cx: &mut TestAppContext) {
     assert_eq!(tries(cx), 3, "no longer every five seconds");
     wait(cx, 60);
     assert_eq!(tries(cx), 4);
-    let said = cx.update(|cx| shell::shell(cx).read(cx).unreachable(1).0.and_then(|f| f.said()).map(str::to_string));
+    let said = cx.update(|cx| shell::shell(cx).read(cx).status(1).said);
     assert!(said.is_some_and(|said| said.contains("Could not resolve hostname")));
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
     cx.run_until_parked();

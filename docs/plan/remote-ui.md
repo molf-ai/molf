@@ -37,7 +37,7 @@ Tailscale, Arc, Linear, Codex — мудборд на холсте) дал об�
 | ставится сервер | Installing molf… и тонкая полоса | — |
 | сервера нет и поставить нечем (другая платформа) | Needs molf for macOS | путь, куда поставить вручную, с Copy, Try again |
 | не пустил ssh (пароль, ключ) | Couldn't sign in | ответ ssh дословно, Try again |
-| недоступен, строк нет | Offline | Reconnect |
+| недоступен, строк нет | Can't reach | Settings…, Try again (слово и кнопка — D236) |
 | демон другой сборки | Version mismatch | «Restart molf on rednite? Its sessions will close.» Restart / Not now |
 | остановлен там нарочно | Stopped | Start |
 
@@ -46,7 +46,7 @@ Tailscale, Arc, Linear, Codex — мудборд на холсте) дал об�
 
 **Недоступен, строки есть.** Строки тускнеют, вместо папки — «offline»;
 вкладка держит последний экран, внизу одна фраза «Offline. The session is
-still running on rednite.» и Reconnect. Сеть вернулась — всё ожило, без
+still running on rednite.» и Try again. Сеть вернулась — всё ожило, без
 уведомлений.
 
 **Подключить.** Палитра → «Connect a computer…»: хосты из `~/.ssh/config`,

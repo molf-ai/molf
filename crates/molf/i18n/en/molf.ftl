@@ -37,14 +37,6 @@ device-paired = { $name } paired.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
 # A problem of another computer's daemon: where, on which computer.
 problem-place-on = { $host }: { $place }
-# This machine's daemon is of another build and has sessions (D223).
-daemon-other-build-title = molf is running another build
-daemon-other-build-body = { $count ->
-    [0] Restart it? No session is running in it.
-    [one] Restart it? Its one session will close.
-   *[other] Restart it? Its { $count } sessions will close.
-}
-daemon-other-build-body-unknown = Restart it? Its sessions will close.
 
 error-failed = That did not work.
 error-failed-on = That did not work on { $host }.
@@ -263,7 +255,6 @@ sessions-pinned-empty = Drag a session here to pin it
 computer-line = { $host }: { $state }
 computer-connecting = Connecting…
 computer-connecting-to = Connecting to { $host }…
-computer-offline = Offline
 computer-cant-reach = Can't reach
 computer-cant-reach-title = molf can't reach { $host }
 computer-offline-body = molf tries again in a few seconds.
@@ -272,7 +263,6 @@ computer-tried = { $count ->
    *[other] Tried { $count } times, now every minute.
 }
 computer-settings = Settings…
-computer-reconnect = Reconnect
 computer-stopped = Stopped
 computer-stopped-title = molf was stopped on { $host }
 computer-start = Start
@@ -454,10 +444,7 @@ computer-sessions = { $waiting ->
        *[other] { $count } sessions
     } · { $waiting } waiting for you
 }
-computer-offline-since = Offline since { $time }
-computer-offline-page-body = molf tries again on its own. The sessions there keep running.
-computer-needs-molf-page = Needs molf
-computer-needs-molf-page-body = Its line at the foot of the session list says where to put it.
+computer-cant-reach-since = Can't reach since { $time }
 computer-name = Name
 computer-name-about-here = What phones and other computers call this one.
 computer-name-about = In the session list, on tabs and on your phone. The SSH host stays { $host }.

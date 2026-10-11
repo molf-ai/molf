@@ -47,6 +47,7 @@ use molf_keymap::actions::{terminal::*, voice as voice_actions};
 
 use crate::{
     gui::{
+        computer::status::Action,
         connection,
         control::control,
         look::TerminalLook,
@@ -87,7 +88,8 @@ struct Matches {
 pub enum TerminalEvent {
     /// The person typed into this terminal, which is looking at it (S10).
     Typed,
-    /// Try the session's computer again now, not at the next retry (D211).
+    /// Do what the session's computer's status offers now — try again,
+    /// start, restart — not wait for the next retry (D211).
     Reconnect,
     /// Something the daemon refused, as words for the status bar.
     Problem(String),
@@ -1210,15 +1212,16 @@ impl Render for TerminalView {
         // and the person may not want to wait for the next try (D211).
         // Stopped there on purpose, its sessions went with it: Start, not
         // "still running".
-        let (far, stopped) = {
+        let (far, status) = {
             let shell = super::super::shell::shell(cx);
             let shell = shell.read(cx);
-            let far = shell.far_name(self.computer);
-            (far, shell.link_state_of(self.computer) == &super::super::computer::line::LinkState::Stopped)
+            (shell.far_name(self.computer), shell.status(self.computer))
         };
+        // What the computer's page would offer: start, try again, restart.
+        let action = status.action.filter(|_| far.is_some());
         let overlay = match (&self.info.lifecycle, self.connected) {
             (_, false) => Some(match &far {
-                Some(host) if stopped => t!("computer-stopped-title", host = host.as_str()),
+                Some(_) if action == Some(Action::Start) => status.title,
                 Some(host) => t!("session-offline-there", host = host.as_str()),
                 None => t!("session-not-connected"),
             }),
@@ -1361,10 +1364,10 @@ impl Render for TerminalView {
                         .text_sm()
                         .text_color(muted)
                         .child(SharedString::from(text))
-                        .when(!connected && far.is_some(), |el| {
+                        .when_some(action.filter(|_| !connected), |el, action| {
                             el.child(div().flex_1()).child(
                                 Button::new("reconnect")
-                                    .label(if stopped { t!("computer-start") } else { t!("computer-reconnect") })
+                                    .label(action.label())
                                     .small()
                                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Reconnect))),
                             )

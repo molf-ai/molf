@@ -83,7 +83,7 @@ pub(crate) fn picker_remove_computer(window: &mut gpui_kit::Window, cx: &mut gpu
                     let count = sessions.iter().filter(|(k, _)| k.computer == c).count();
                     crate::t!("computer-sessions-count", count = count)
                 } else {
-                    crate::t!("computer-offline")
+                    shell.status(c).word
                 }),
                 value: c.to_string(),
             })

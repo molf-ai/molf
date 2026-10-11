@@ -89,7 +89,7 @@ fun HomeScreen(
     onOpen: (String, SessionRow) -> Unit,
     menuFor: (String) -> SessionMenu,
     onReorder: (String, SessionRow, Int, Boolean) -> Unit,
-    /// Every computer's sessions, a section each (plan/remote.md).
+    /// Every computer's sessions, a section each (spec/remote.md RM16).
     all: Boolean = false,
     sessionsOf: (String) -> List<SessionRow> = { emptyList() },
     onSettings: () -> Unit = {},
@@ -252,7 +252,7 @@ private fun ComputersSheet(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
     ) {
         Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 16.dp).testTag("computers")) {
-            // On top while there are two to put together (plan/remote.md).
+            // On top while there are two to put together (spec/remote.md RM16).
             if (hosts.size > 1) AllComputersRow(selected = current == null, onClick = { onPick(molf.app.ALL_COMPUTERS) })
             current?.let { CurrentComputer(it, onForget) }
             hosts.filter { it.id != current?.id }.forEach { host ->

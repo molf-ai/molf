@@ -37,7 +37,7 @@ sealed interface Screen {
 enum class PairError { NotALink, Unreachable, Refused, Failed }
 
 /// What home shows instead of one computer: every computer's sessions,
-/// a section each (plan/remote.md, step 8). Kept as the current one is.
+/// a section each (spec/remote.md RM16). Kept as the current one is.
 const val ALL_COMPUTERS = "*all*"
 
 /// A session on its computer: what a dialog about a row is about, now that
@@ -99,7 +99,7 @@ class CoreBridge(
     private val pty: CoroutineScope = PtyScope,
     /// The current computer as an earlier build kept it, in the app's
     /// preferences: taken over once by the core, which keeps it since
-    /// (D238).
+    /// (D239).
     private val formerCurrent: String? = null,
     makeCore: (Storage, Listener) -> CoreInterface = { s, l -> Core(s, l, deviceName) },
 ) {

@@ -14,7 +14,7 @@ class MolfApplication : Application() {
     }
 }
 
-/// The current computer as builds before D238 kept it, in the app's
+/// The current computer as builds before D239 kept it, in the app's
 /// preferences; the core keeps it now. Read once and removed, so that a
 /// later change of computer is not undone by it.
 private fun takeFormerCurrent(context: Context): String? {

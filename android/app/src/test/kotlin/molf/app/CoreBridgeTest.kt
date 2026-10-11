@@ -210,7 +210,7 @@ class CoreBridgeTest {
         assertEquals("a", core.current)
     }
 
-    /// D238: what an earlier build kept in its preferences is the current
+    /// D239: what an earlier build kept in its preferences is the current
     /// computer until the core keeps one, and from then on the core's.
     @Test
     fun theFormerlyKeptComputerIsTakenOverOnce() {

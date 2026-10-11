@@ -1,5 +1,5 @@
 //! What the phone keeps: its identity, its hosts, and what the person chose
-//! among them (MB4, D126, D238).
+//! among them (MB4, D126, D214, D239).
 //!
 //! One blob, handed to the foreign side as bytes: on Android it goes into a
 //! file wrapped by a key from the Keystore, in tests into memory. The core
@@ -53,7 +53,7 @@ pub struct Stored {
     pub order: molf_client::Order<(String, u64)>,
     /// The computer home shows, by fingerprint, or the interface's word for
     /// all of them (D149): the app opens on it. Which one it is is no
-    /// secret, but one keeper of the phone's choices beats two (D238).
+    /// secret, but one keeper of the phone's choices beats two (D239).
     #[serde(default)]
     pub current: Option<String>,
 }

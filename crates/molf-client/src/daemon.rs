@@ -2,13 +2,10 @@
 //! this machine gets there: the window, the commands of `molf-server`, and
 //! the proxy a window on another machine runs through `ssh` (DM1, D204).
 //!
-//! It used to be written three times, and the three disagreed on what
-//! "running" means: the window knocked on the socket, the proxy asked the
-//! lock, and the command line did not ask which build answered at all. Now
-//! one rule holds. Whether a daemon runs and which build it is are read from
-//! its files — the lock it holds for its whole life and the build written
-//! beside it (`molf_platform::running`) — because a daemon of another build
-//! must never be spoken to (D99, D204). Only then is the socket connected,
+//! Whether a daemon runs and which build it is are read from its lock — held
+//! for its whole life, with its pid and build written in it (D242,
+//! `molf_platform::running`) — because a daemon of another build must never
+//! be spoken to (D99, D204). Only then is the socket connected,
 //! and the connection is kept and handed back: never one opened just to look,
 //! which is a broken handshake in the daemon's log.
 //!

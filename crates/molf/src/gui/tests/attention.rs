@@ -1,0 +1,91 @@
+//! Agents that wait or have finished (S10, S11): notifications and "seen".
+
+use super::*;
+
+/// Tells the shell, as the daemon would, that session `id`'s agent is now in
+/// `state` and nobody has looked since. The stand-in learns it too, so its
+/// answer to `MarkSeen` carries the agent on.
+fn agent_changed(cx: &mut TestAppContext, daemon: &Daemon, id: u64, state: molf_proto::AgentState) {
+    let info = {
+        let mut sessions = daemon.0.sessions.borrow_mut();
+        let info = sessions.iter_mut().find(|s| s.id.0 == id).expect("a made-up session");
+        info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen: false });
+        info.clone()
+    };
+    cx.update(|cx| {
+        shell::shell(cx)
+            .update(cx, |shell, cx| shell.on_update(crate::gui::table::HERE, Update::SessionChanged { session: info }, cx))
+    });
+    cx.run_until_parked();
+}
+
+/// Starts two terminals against `daemon`, with the window focused and system
+/// notifications shown. The test platform shows nothing without an identity
+/// (the real ones need none: Linux names the executable), and focuses no
+/// window until something does, as the desktop does the real one.
+fn start_focused(cx: &mut TestAppContext, daemon: &Daemon) -> AnyWindowHandle {
+    let window = start_with(cx, 2, daemon.clone());
+    cx.update(|cx| cx.set_app_identity("molf", "molf"));
+    VisualTestContext::from_window(window, cx).update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    window
+}
+
+/// S11: one system notification per transition into "waiting" and into
+/// "finished" of a session out of sight, naming it; none for "working",
+/// none for a hook that repeats the state, none for the session in front of
+/// the focused window.
+#[gpui_kit::test]
+fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
+    use molf_proto::AgentState;
+    let daemon = Daemon::default();
+    start_focused(cx, &daemon);
+    let titles = |cx: &mut TestAppContext| -> Vec<String> {
+        cx.shown_system_notifications().into_iter().map(|n| n.title.to_string()).collect()
+    };
+
+    agent_changed(cx, &daemon, 1, AgentState::Working);
+    assert!(titles(cx).is_empty(), "working is nothing to tell: {:?}", titles(cx));
+    agent_changed(cx, &daemon, 1, AgentState::Waiting);
+    assert_eq!(titles(cx).len(), 1);
+    assert!(titles(cx)[0].contains("session 1"), "names the session: {:?}", titles(cx));
+    agent_changed(cx, &daemon, 1, AgentState::Waiting);
+    assert_eq!(titles(cx).len(), 1, "a repeated hook is not a new request");
+    agent_changed(cx, &daemon, 1, AgentState::Done);
+    assert_eq!(titles(cx).len(), 2);
+    assert!(titles(cx)[1].contains("session 1"), "{:?}", titles(cx));
+    // The name is the title as it is, and the body says what happened
+    // and where, one line each.
+    let bodies: Vec<String> = cx.shown_system_notifications().into_iter().map(|n| n.body.to_string()).collect();
+    assert_eq!(bodies[0].lines().next(), Some("Waiting for you"), "{bodies:?}");
+    assert_eq!(bodies[1].lines().next(), Some("Finished its turn"), "{bodies:?}");
+    assert_eq!(bodies[1].lines().count(), 2, "and the folder: {bodies:?}");
+
+    // Session 2 is the tab in front of the only, focused window.
+    agent_changed(cx, &daemon, 2, AgentState::Waiting);
+    assert_eq!(titles(cx).len(), 2, "the person is looking at it: {:?}", titles(cx));
+}
+
+/// S10: a finished turn out of sight is seen when its tab comes to the front
+/// of the focused window — said to the daemon once, not on every return.
+#[gpui_kit::test]
+fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_focused(cx, &daemon);
+    let marked =
+        |daemon: &Daemon| daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::MarkSeen { .. })).count();
+
+    agent_changed(cx, &daemon, 1, molf_proto::AgentState::Done);
+    assert_eq!(marked(&daemon), 0, "out of sight, nobody has looked");
+    let mut cx = VisualTestContext::from_window(window, cx);
+    cx.simulate_keystrokes("alt-1");
+    cx.run_until_parked();
+    assert_eq!(marked(&daemon), 1);
+    let seen = cx.update(|_, cx| shell::shell(cx).read(cx).session(SessionId::new(0, 1)).and_then(|s| s.agent.clone()));
+    assert!(seen.is_some_and(|agent| agent.seen), "the daemon's answer is taken in");
+
+    cx.simulate_keystrokes("alt-2");
+    cx.simulate_keystrokes("alt-1");
+    cx.run_until_parked();
+    assert_eq!(marked(&daemon), 1, "seen once is seen");
+}

@@ -215,7 +215,7 @@ gpui-component (теперь GPUI Kit) со своей полосой сверх
 на `#[gpui::test]`, живой прогон под Xvfb с `xdotool` —
 [research/layout](../../research/layout/README.md). Слой 1:
 `a_strip_follows_the_order_it_is_given`. Слой 2
-(`crates/molf/src/gui/tests.rs`, окно на тестовой платформе с поставляемыми
+(`crates/molf/src/gui/tests/layout.rs`, окно на тестовой платформе с поставляемыми
 клавишами): приёмка 1, 5 (первая половина), 6, 7, drag в полосу, ресайз
 границы, `Escape`, фокус; закрытие одного из двух окон, пустое последнее
 окно без фокуса на скрытом терминале, вкладки с одинаковым именем (найдено

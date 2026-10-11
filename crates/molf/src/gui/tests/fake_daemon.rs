@@ -1,0 +1,251 @@
+//! The stand-in daemon (TS2): the daemon as the window sees it, in memory.
+
+use super::*;
+
+/// The daemon as the window sees it, in memory: sessions named by their
+/// number, and every call answered the daemon's way — the update it causes,
+/// then its answer, through the one channel.
+#[derive(Default)]
+pub(super) struct StandIn {
+    pub(super) events: RefCell<Option<UnboundedSender<LinkEvent>>>,
+    pub(super) sessions: RefCell<Vec<SessionInfo>>,
+    pub(super) next: RefCell<u64>,
+    /// Spawned programs exit before the daemon lists them.
+    pub(super) exit_at_once: std::cell::Cell<bool>,
+    /// What `RegisterGui` is answered with, when not the seat.
+    pub(super) register: RefCell<Option<CallResult>>,
+    /// News sent ahead of the answer to `SubscribeSessions`: what reaches the
+    /// window between taking the seat and having the list.
+    pub(super) before_list: RefCell<Vec<Update>>,
+    /// Every call, in the order it was made.
+    pub(super) calls: RefCell<Vec<Call>>,
+    /// Sessions with a program in the foreground, and its command line:
+    /// `Kill` with `if_idle` is refused for them (D115).
+    pub(super) busy: RefCell<std::collections::HashMap<u64, String>>,
+    /// What `OpenPairing` is answered with (MB4); `None` is a plain Ok
+    /// that the dialog cannot show.
+    pub(super) pairing: RefCell<Option<CallResult>>,
+    /// The paired phones `ListDevices` lists; `RevokeDevice` takes one out.
+    pub(super) devices: RefCell<Vec<molf_proto::DeviceInfo>>,
+    /// `voice.enabled` off in this daemon's json (V8); on by default here,
+    /// so that the dictation tests have a key that does something.
+    pub(super) voice_off: std::cell::Cell<bool>,
+    /// `daemon.json`'s values as this daemon holds them (C13): the
+    /// defaults until an edit arrives.
+    pub(super) daemon_json: RefCell<Option<serde_json::Value>>,
+    /// What this daemon's hello says of its machine; `None` is the
+    /// window's own machine, as a daemon it started would say.
+    pub(super) machine: RefCell<Option<molf_proto::Machine>>,
+    /// Why it cannot be reached: what `ssh` says, or molf's own reason.
+    pub(super) unreachable: RefCell<Option<crate::gui::link::Failure>>,
+    /// ssh lets molf in, and molf itself is not there.
+    pub(super) bare: std::cell::Cell<bool>,
+    /// A daemon of another build runs, with this many sessions, until a
+    /// connection replaces it (D204, D223).
+    pub(super) other_build: RefCell<Option<Option<usize>>>,
+    /// The next connection replaces a daemon of another build.
+    pub(super) replace: std::cell::Cell<bool>,
+    /// How many times one was replaced.
+    pub(super) replaced: std::cell::Cell<u32>,
+    /// A try says nothing until the test does, through `events`: `ssh`
+    /// waiting on a question.
+    pub(super) hang: std::cell::Cell<bool>,
+    /// What the window last said of its questions (`Backend::asking`).
+    pub(super) asking: std::cell::Cell<bool>,
+}
+
+impl StandIn {
+    pub(super) fn daemon_settings(&self) -> molf_proto::DaemonSettingsState {
+        let mut json = self.daemon_json.borrow_mut();
+        let values = json
+            .get_or_insert_with(|| {
+                molf_settings::document::defaults::<molf_settings::DaemonSettings>(molf_platform::Platform::Linux)
+            })
+            .clone();
+        molf_proto::DaemonSettingsState { values, overridden: Vec::new() }
+    }
+
+    pub(super) fn edit_daemon_settings(&self, edits: Vec<molf_proto::SettingEdit>) {
+        self.daemon_settings();
+        let mut json = self.daemon_json.borrow_mut();
+        let root = json.as_mut().unwrap();
+        for edit in edits {
+            let (last, parents) = edit.path.split_last().unwrap();
+            let mut node = &mut *root;
+            for part in parents {
+                node = node.as_object_mut().unwrap().entry(part.clone()).or_insert(serde_json::json!({}));
+            }
+            node.as_object_mut().unwrap().insert(last.clone(), edit.value.unwrap_or(serde_json::Value::Null));
+        }
+    }
+}
+
+impl StandIn {
+    pub(super) fn answer(&self, call: Call) -> (CallResult, Vec<Update>) {
+        let mut sessions = self.sessions.borrow_mut();
+        let changed = |info: &SessionInfo| vec![Update::SessionChanged { session: info.clone() }];
+        self.calls.borrow_mut().push(call.clone());
+        match call {
+            Call::RegisterGui => (self.register.borrow().clone().unwrap_or(CallResult::Ok), Vec::new()),
+            Call::SubscribeSessions => {
+                // The daemon says whether voice is on right after Hello (V8);
+                // the stand-in says it with the list, which is the first
+                // thing the window asks for.
+                let mut updates = vec![Update::Voice { enabled: !self.voice_off.get() }];
+                updates.append(&mut self.before_list.borrow_mut());
+                (CallResult::Sessions { sessions: sessions.clone() }, updates)
+            }
+            Call::Spawn(spawn) => {
+                let mut next = self.next.borrow_mut();
+                *next += 1;
+                let info = SessionInfo {
+                    id: molf_proto::SessionId(*next),
+                    incarnation: 1,
+                    name: format!("session {next}"),
+                    user_name: None,
+                    cwd: spawn.cwd,
+                    title: String::new(),
+                    cols: 80,
+                    rows: 24,
+                    lifecycle: molf_proto::Lifecycle::Running,
+                    agent: None,
+                    pinned: false,
+                };
+                if self.exit_at_once.get() {
+                    return (CallResult::Spawned { session: info }, Vec::new());
+                }
+                sessions.push(info.clone());
+                (CallResult::Spawned { session: info.clone() }, vec![Update::SessionAdded { session: info }])
+            }
+            Call::Rename { session, name } => match sessions.iter_mut().find(|s| s.id == session) {
+                Some(info) => {
+                    info.name = name.clone().unwrap_or_else(|| format!("session {}", session.0));
+                    info.user_name = name;
+                    (CallResult::Ok, changed(info))
+                }
+                None => {
+                    (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::NoSuchSession)), Vec::new())
+                }
+            },
+            Call::Kill { session, if_idle, .. } => {
+                if if_idle && let Some(program) = self.busy.borrow().get(&session.0) {
+                    let mut error = molf_proto::CallError::refused(molf_proto::RefusedReason::ProgramRunning);
+                    error.details.get_or_insert_default().program = Some(program.as_str().into());
+                    return (CallResult::Error(error), Vec::new());
+                }
+                sessions.retain(|s| s.id != session);
+                (CallResult::Ok, vec![Update::SessionRemoved { session }])
+            }
+            Call::SetPinned { session, pinned } => match sessions.iter_mut().find(|s| s.id == session) {
+                Some(info) if info.pinned != pinned => {
+                    info.pinned = pinned;
+                    (CallResult::Ok, changed(info))
+                }
+                _ => (CallResult::Ok, Vec::new()),
+            },
+            Call::MarkSeen { session } => match sessions.iter_mut().find(|s| s.id == session) {
+                Some(info) => {
+                    if let Some(agent) = info.agent.as_mut() {
+                        agent.seen = true;
+                    }
+                    (CallResult::Ok, changed(info))
+                }
+                None => (CallResult::Ok, Vec::new()),
+            },
+            Call::OpenPairing => (self.pairing.borrow().clone().unwrap_or(CallResult::Ok), Vec::new()),
+            Call::ListDevices => (CallResult::Devices { devices: self.devices.borrow().clone() }, Vec::new()),
+            Call::RevokeDevice { fingerprint } => {
+                self.devices.borrow_mut().retain(|d| d.fingerprint != fingerprint);
+                (CallResult::Ok, Vec::new())
+            }
+            Call::SubscribeDaemonSettings => (CallResult::DaemonSettings(self.daemon_settings()), Vec::new()),
+            Call::EditDaemonSettings { edits } => {
+                self.edit_daemon_settings(edits);
+                (CallResult::Ok, vec![Update::DaemonSettings(self.daemon_settings())])
+            }
+            Call::Agents { .. } => (CallResult::Agents { agents: Vec::new() }, Vec::new()),
+            Call::RemoteStatus => (
+                CallResult::RemoteStatus(molf_proto::RemoteStatus {
+                    listening: Vec::new(),
+                    connected: 0,
+                    interfaces: vec![
+                        molf_proto::Interface { name: "wlan0".into(), addrs: vec!["192.168.1.40".into()] },
+                        molf_proto::Interface { name: "tailscale0".into(), addrs: vec!["100.94.12.7".into()] },
+                        molf_proto::Interface { name: "lo".into(), addrs: vec!["127.0.0.1".into()] },
+                    ],
+                }),
+                Vec::new(),
+            ),
+            _ => (CallResult::Ok, Vec::new()),
+        }
+    }
+}
+
+/// Shared with the shell, which owns its backend: the test keeps a handle to
+/// change what the daemon knows.
+#[derive(Clone, Default)]
+pub(super) struct Daemon(pub(super) Rc<StandIn>);
+
+impl Daemon {
+    pub(super) fn machine(&self) -> molf_proto::Machine {
+        self.0
+            .machine
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| molf_client::machine::local(&molf_platform::Dirs::new("/c", "/s", "/r")))
+    }
+}
+
+impl Backend for Daemon {
+    fn replace_next(&self) {
+        self.0.replace.set(true);
+    }
+
+    fn asking(&self, open: bool) {
+        self.0.asking.set(open);
+    }
+
+    fn connect(&self, _: bool, events: UnboundedSender<LinkEvent>) {
+        if self.0.hang.get() {
+            *self.0.events.borrow_mut() = Some(events);
+            return;
+        }
+        let replace = self.0.replace.replace(false);
+        if let Some(sessions) = *self.0.other_build.borrow() {
+            if !replace {
+                let refusal =
+                    crate::gui::link::Refusal::OtherBuild { daemon: "a1b2c3d".into(), this: "test".into(), sessions };
+                let _ = events.unbounded_send(LinkEvent::Refused(refusal));
+                return;
+            }
+            self.0.replaced.set(self.0.replaced.get() + 1);
+        }
+        if replace {
+            *self.0.other_build.borrow_mut() = None;
+        }
+        if let Some(said) = self.0.unreachable.borrow().clone() {
+            let _ = events.unbounded_send(LinkEvent::Failed(said));
+            return;
+        }
+        if self.0.bare.get() {
+            let _ = events.unbounded_send(LinkEvent::Refused(crate::gui::link::Refusal::ServerMissing {
+                build: "test".into(),
+                platform: "Plan9 mips".into(),
+                path: "/home/u/.molf/server/test/molf-server".into(),
+            }));
+            return;
+        }
+        let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(self.machine())));
+        *self.0.events.borrow_mut() = Some(events);
+    }
+
+    fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
+        let (result, updates) = self.0.answer(call);
+        if let Some(events) = self.0.events.borrow().as_ref() {
+            for update in updates {
+                let _ = events.unbounded_send(LinkEvent::Update(update));
+            }
+        }
+        reply(result);
+    }
+}

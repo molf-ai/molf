@@ -2,13 +2,21 @@
 //!
 //!   molf-server daemon    the service that owns the sessions; `molf` starts
 //!                         it from the same directory when none answers
+//!   molf-server status    whether the daemon runs, and with how many sessions
+//!   molf-server stop      stop the daemon and every session in it (DM4)
+//!   molf-server pair      show a code for pairing a phone (MB4)
+//!   molf-server devices   the paired phones; with --revoke FINGERPRINT,
+//!                         forget one
 //!   molf-server hook …    an agent's hook event (also as `molf-hook`, the
 //!                         name of the link agents call; see `hook.rs`)
 //!   molf-server version   this build
 //!
-//! `daemon` takes `--config-dir`, `--state-dir` and `--runtime-dir`, as every
-//! role of `molf` does, so a test never touches the person's own files.
+//! `molf --status` and its kin run these. Every command but `hook` and
+//! `version` takes `--config-dir`, `--state-dir` and `--runtime-dir`, as
+//! every role of `molf` does, so a test never touches the person's own
+//! files.
 
+mod cli;
 mod hook;
 mod i18n;
 
@@ -36,12 +44,22 @@ fn main() {
         "hook" => hook::run(args),
         "version" => println!("{}", env!("CARGO_PKG_VERSION")),
         "daemon" => {
-            let dirs = dirs(args.collect());
+            let (dirs, _) = options(args.collect(), false);
             logging::init(logging::Role::Daemon);
             if let Err(error) = molf_daemon::run(dirs.clone(), start_tray(&dirs)) {
                 tracing::error!("daemon did not start: {error}");
                 std::process::exit(1);
             }
+        }
+        "status" | "stop" | "pair" | "devices" => {
+            let (dirs, revoke) = options(args.collect(), command == "devices");
+            logging::init(logging::Role::Window);
+            std::process::exit(match command.as_str() {
+                "status" => cli::status(&dirs),
+                "stop" => cli::stop(&dirs),
+                "pair" => cli::pair(&dirs),
+                _ => cli::devices(&dirs, revoke.as_deref()),
+            });
         }
         _ => {
             eprintln!("{}", t!("server-unknown-command", command = command));
@@ -50,13 +68,30 @@ fn main() {
     }
 }
 
-/// The directory flags and nothing else; anything else is refused rather
-/// than ignored, so a typo does not start a daemon on the wrong files.
-fn dirs(args: Vec<String>) -> Dirs {
+/// The directory flags, and `--revoke` where `revoke` allows it; anything
+/// else is refused rather than ignored, so a typo does not start a daemon on
+/// the wrong files.
+fn options(args: Vec<String>, revoke: bool) -> (Dirs, Option<String>) {
     let mut flags = Vec::new();
+    let mut revoked = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
-        if DIR_FLAGS.contains(&arg.as_str()) {
+        if arg == "--revoke" || arg.starts_with("--revoke=") {
+            if !revoke {
+                eprintln!("{}", t!("server-revoke-alone"));
+                std::process::exit(2);
+            }
+            revoked = match arg.strip_prefix("--revoke=") {
+                Some(value) => Some(value.to_string()),
+                None => match args.next() {
+                    Some(value) => Some(value),
+                    None => {
+                        eprintln!("{}", t!("server-missing-value", option = arg));
+                        std::process::exit(2);
+                    }
+                },
+            };
+        } else if DIR_FLAGS.contains(&arg.as_str()) {
             let Some(value) = args.next() else {
                 eprintln!("{}", t!("server-missing-value", option = arg));
                 std::process::exit(2);
@@ -69,7 +104,7 @@ fn dirs(args: Vec<String>) -> Dirs {
             std::process::exit(2);
         }
     }
-    Dirs::resolve(&flags)
+    (Dirs::resolve(&flags), revoked)
 }
 
 /// The tray is `molf --tray` with the daemon's directories (TR2), when `molf`

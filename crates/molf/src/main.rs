@@ -21,7 +21,6 @@
 extern crate gpui_kit as gpui;
 
 mod assets;
-mod cli;
 mod devices;
 mod errors;
 mod fonts;
@@ -161,22 +160,10 @@ fn main() {
             i18n::follow_system_language();
             std::process::exit(tray::run(dirs));
         }
-        Role::Status => {
-            i18n::follow_system_language();
-            std::process::exit(cli::status(&dirs));
-        }
-        Role::Stop => {
-            i18n::follow_system_language();
-            std::process::exit(cli::stop(&dirs));
-        }
-        Role::Pair => {
-            i18n::follow_system_language();
-            std::process::exit(cli::pair(&dirs));
-        }
-        Role::Devices => {
-            i18n::follow_system_language();
-            std::process::exit(cli::devices(&dirs, cli.revoke.as_deref()));
-        }
+        Role::Status => hand_over("status", &dirs, None),
+        Role::Stop => hand_over("stop", &dirs, None),
+        Role::Pair => hand_over("pair", &dirs, None),
+        Role::Devices => hand_over("devices", &dirs, cli.revoke.as_deref()),
         Role::Window => {}
     }
 
@@ -195,6 +182,28 @@ fn main() {
         },
     };
     std::process::exit(gui::run(dirs, cwd, cli.json));
+}
+
+/// The commands without a window are `molf-server`'s, so that a server has
+/// them too; `molf --status` is the same command, run from beside the window
+/// with the same directories. Replaces this process: the exit code and the
+/// terminal are the server's.
+fn hand_over(command: &str, dirs: &Dirs, revoke: Option<&str>) -> ! {
+    use std::os::unix::process::CommandExt as _;
+    let error = match gui::link::server_binary() {
+        Ok(server) => {
+            let mut run = std::process::Command::new(server);
+            run.arg(command).args(dirs.as_args());
+            if let Some(fingerprint) = revoke {
+                run.args(["--revoke", fingerprint]);
+            }
+            run.exec()
+        }
+        Err(error) => error,
+    };
+    i18n::follow_system_language();
+    eprintln!("{}", t!("cli-no-server", error = error.to_string()));
+    std::process::exit(2)
 }
 
 #[cfg(test)]

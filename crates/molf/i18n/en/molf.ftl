@@ -10,33 +10,8 @@ cli-missing-value = { $option } needs a value.
 cli-extra-argument = Only one folder can be given; “{ $argument }” is one too many.
 cli-conflicting-options = { $first } and { $second } cannot be used together.
 cli-no-folder-with = { $option } takes no folder.
-cli-daemon-not-running = The daemon is not running.
-cli-daemon-running = { $count ->
-    [one] The daemon is running with { $count } session.
-   *[other] The daemon is running with { $count } sessions.
-}
-cli-daemon-stopped = The daemon has stopped.
-cli-daemon-no-answer = The daemon is running but did not answer.
-cli-daemon-not-stopped = The daemon did not stop in time.
-cli-daemon-not-started = The daemon could not be started: { $error }
-cli-daemon-gone = The connection to the daemon was lost.
 cli-revoke-alone = --revoke goes with --devices.
-
-## Pairing a phone from the terminal (MB4)
-
-cli-pair-scan = Scan this code with molf on your phone, or open the link there.
-cli-pair-this-computer = This computer: { $name }, fingerprint { $fingerprint }, at { $addrs }.
-cli-pair-waiting = Waiting for the phone. The code works once and expires in { $minutes } minutes; Ctrl+C gives up.
-cli-pair-paired = Paired.
-cli-pair-failed = Pairing failed: the phone sent a wrong secret. Run molf --pair again for a new code.
-cli-pair-expired = The code expired before a phone used it.
-cli-pair-remote-disabled = The network is off. Set "remote": {"{"} "enabled": true {"}"} in { $path } and name the interfaces to listen on.
-cli-pair-no-address = None of the interfaces named in remote.listen has an address right now, so there is nothing to put into the code.
-cli-pair-error = Pairing could not be opened: { $error }
-cli-devices-none = No paired phones.
-cli-device-line = { $name } — { $fingerprint }
-cli-device-revoked = Revoked { $name } ({ $fingerprint }).
-cli-device-not-found = No paired phone matches { $fingerprint }.
+cli-no-server = molf-server could not be run from beside molf: { $error }
 
 ## The tray icon (TR4)
 

@@ -4795,12 +4795,16 @@ dependencies = [
 name = "molf-server"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "i18n-embed",
  "i18n-embed-fl",
  "molf-agents",
+ "molf-client",
  "molf-daemon",
  "molf-platform",
+ "molf-proto",
  "once_cell",
+ "qrcode",
  "rust-embed",
  "serde_json",
  "tempfile",

@@ -1,4 +1,6 @@
-//! The catalogue gate (D11): what `fl!` cannot check, this test does.
+//! The catalogue gate (D11): what `fl!` cannot check, this test does — for
+//! the window's catalogue and for `molf-server`'s, which is checked from
+//! here so that the gate stays one file.
 
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -76,10 +78,13 @@ fn rust_sources(dir: &Path, out: &mut Vec<String>) {
 /// wrapped across lines, plus the command labels the registry names (C10) —
 /// those are shown by a key that is data, so the gate is the only thing that
 /// can vouch for them.
-fn keys_used() -> Vec<String> {
+fn keys_used(catalogue: &Catalogue) -> Vec<String> {
     let mut sources = Vec::new();
-    rust_sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut sources);
-    let mut used: Vec<String> = molf_keymap::label_keys().into_iter().map(str::to_string).collect();
+    rust_sources(&catalogue.root().join("src"), &mut sources);
+    let mut used: Vec<String> = match catalogue {
+        Catalogue::Window => molf_keymap::label_keys().into_iter().map(str::to_string).collect(),
+        Catalogue::Server => Vec::new(),
+    };
     for text in sources {
         used.extend(t_calls(&text));
     }
@@ -155,8 +160,33 @@ fn ident_before(bytes: &[u8], i: usize) -> bool {
     i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')
 }
 
-fn english() -> BTreeMap<String, Vec<String>> {
-    messages(&Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n/en/molf.ftl"))
+/// The crates with a catalogue of their own.
+enum Catalogue {
+    Window,
+    Server,
+}
+
+impl Catalogue {
+    const ALL: [Catalogue; 2] = [Catalogue::Window, Catalogue::Server];
+
+    fn root(&self) -> std::path::PathBuf {
+        let molf = Path::new(env!("CARGO_MANIFEST_DIR"));
+        match self {
+            Catalogue::Window => molf.to_path_buf(),
+            Catalogue::Server => molf.join("../molf-server"),
+        }
+    }
+
+    fn file(&self) -> &'static str {
+        match self {
+            Catalogue::Window => "molf.ftl",
+            Catalogue::Server => "molf-server.ftl",
+        }
+    }
+}
+
+fn english(catalogue: &Catalogue) -> BTreeMap<String, Vec<String>> {
+    messages(&catalogue.root().join("i18n/en").join(catalogue.file()))
 }
 
 #[test]
@@ -185,17 +215,19 @@ fn variables_are_found_in_attributes_and_function_arguments() {
 
 #[test]
 fn every_message_in_the_catalogue_is_shown_by_the_code() {
-    let english = english();
-    let used = keys_used();
-    let dead: Vec<&String> = english.keys().filter(|key| !used.contains(key)).collect();
-    assert!(dead.is_empty(), "in the catalogue but never shown: {dead:?}");
+    for catalogue in Catalogue::ALL {
+        let english = english(&catalogue);
+        let used = keys_used(&catalogue);
+        let dead: Vec<&String> = english.keys().filter(|key| !used.contains(key)).collect();
+        assert!(dead.is_empty(), "{}: in the catalogue but never shown: {dead:?}", catalogue.file());
+    }
 }
 
 /// `fl!` checks literals at compile time; a command's label is named by the
 /// registry, so this is where a missing one is caught.
 #[test]
 fn every_command_label_the_registry_names_has_a_message() {
-    let english = english();
+    let english = english(&Catalogue::Window);
     let missing: Vec<&str> = molf_keymap::label_keys().into_iter().filter(|key| !english.contains_key(*key)).collect();
     assert!(missing.is_empty(), "commands without a label in the catalogue: {missing:?}");
 }
@@ -205,11 +237,17 @@ fn every_command_label_the_registry_names_has_a_message() {
 /// not substitute other variables than English does (L6).
 #[test]
 fn translations_follow_the_english_catalogue() {
-    let english = english();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n");
+    for catalogue in Catalogue::ALL {
+        translations_follow(&catalogue);
+    }
+}
+
+fn translations_follow(catalogue: &Catalogue) {
+    let english = english(catalogue);
+    let root = catalogue.root().join("i18n");
     for entry in fs::read_dir(&root).expect("i18n").flatten() {
         let language = entry.file_name().to_string_lossy().into_owned();
-        let file = entry.path().join("molf.ftl");
+        let file = entry.path().join(catalogue.file());
         if language == "en" || !file.is_file() {
             continue;
         }

@@ -154,21 +154,13 @@ impl StandIn {
                 sessions.retain(|s| s.id != session);
                 (CallResult::Ok, vec![Update::SessionRemoved { session }])
             }
-            Call::ReorderSession { session, index, pinned } => {
-                let mut updates = Vec::new();
-                if let Some(from) = sessions.iter().position(|s| s.id == session) {
-                    let mut row = sessions.remove(from);
-                    if row.pinned != pinned {
-                        row.pinned = pinned;
-                        updates.push(Update::SessionChanged { session: row.clone() });
-                    }
-                    let index = (index as usize).min(sessions.len());
-                    sessions.insert(index, row);
-                    sessions.sort_by_key(|s| !s.pinned);
+            Call::SetPinned { session, pinned } => match sessions.iter_mut().find(|s| s.id == session) {
+                Some(info) if info.pinned != pinned => {
+                    info.pinned = pinned;
+                    (CallResult::Ok, changed(info))
                 }
-                updates.push(Update::SessionsReordered { order: sessions.iter().map(|s| s.id).collect() });
-                (CallResult::Ok, updates)
-            }
+                _ => (CallResult::Ok, Vec::new()),
+            },
             Call::MarkSeen { session } => match sessions.iter_mut().find(|s| s.id == session) {
                 Some(info) => {
                     if let Some(agent) = info.agent.as_mut() {
@@ -453,16 +445,6 @@ fn a_tab_crossing_the_line_changes_section(cx: &mut TestAppContext) {
     assert_eq!(sessions(cx), vec![2, 3, 1]);
     assert_eq!(order(&model(cx)), vec![2, 3, 1]);
     assert_eq!(terminal_groups(&model(cx), 0), 1, "no split on the way");
-
-    // Reordered elsewhere — another window, the daemon — the strip follows.
-    cx.update(|cx| {
-        shell::shell(cx).update(cx, |shell, cx| {
-            let order = [1, 3, 2].map(molf_proto::SessionId).to_vec();
-            shell.on_update(super::table::HERE, Update::SessionsReordered { order }, cx);
-        })
-    });
-    cx.run_until_parked();
-    assert_eq!(order(&model(cx)), vec![1, 3, 2]);
 }
 
 /// Acceptance 6: next round the strip, `alt-3`, moving the tab, the cross
@@ -1946,11 +1928,12 @@ fn another_computers_daemon_stopping_closes_no_window(cx: &mut TestAppContext) {
     });
 }
 
-/// Several computers: a section each, this machine's first; a click on a
-/// head folds it; a row of one computer let go in another's section goes
-/// back, and inside its own a drop onto the head pins it (plan/remote.md).
+/// Several computers, one list (D211): another computer's rows among this
+/// one's, in the person's order (D210) — a row of one goes between two of
+/// the other's and stays there, a drop onto the Pinned head pins it at its
+/// own computer. While all is well, nothing else of the computers shows.
 #[gpui_kit::test]
-fn the_list_has_a_section_per_computer(cx: &mut TestAppContext) {
+fn the_list_is_one_for_every_computer(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
     let window = cx.windows()[0];
     cx.update(|cx| {
@@ -1962,33 +1945,55 @@ fn the_list_has_a_section_per_computer(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let mut vcx = VisualTestContext::from_window(window, cx);
-    for selector in ["computer-0", "computer-1", "session-1", "session-1-1", "session-1-2"] {
+    for selector in ["head-pinned", "head-others", "session-1", "session-1-1", "session-1-2"] {
         center(&mut vcx, selector);
     }
-    assert!(vcx.debug_bounds("head-pinned").is_none(), "no Pinned head inside a computer's section");
-
-    // devbox's second row onto this machine's head: nothing moves.
-    let row = center(&mut vcx, "session-1-2");
-    let here = center(&mut vcx, "computer-0");
-    drag(&mut vcx, row, here);
+    assert!(vcx.debug_bounds("list-foot").is_none(), "all is well: no foot");
     let order = |cx: &mut TestAppContext| {
         cx.update(|cx| shell::shell(cx).read(cx).sessions().iter().map(|(k, _)| (k.computer, k.id)).collect::<Vec<_>>())
     };
     assert_eq!(order(cx), vec![(0, 1), (1, 1), (1, 2)]);
 
-    // Onto its own computer's head: pinned there, first in its section.
+    // devbox's second row onto this machine's: after it, and it stays.
     let row = center(&mut vcx, "session-1-2");
-    let head = center(&mut vcx, "computer-1");
-    drag(&mut vcx, row, head);
+    let here = center(&mut vcx, "session-1");
+    drag(&mut vcx, row, here);
     assert_eq!(order(cx), vec![(0, 1), (1, 2), (1, 1)]);
-    assert!(cx.update(|cx| shell::shell(cx).read(cx).session(SessionId::new(1, 2)).unwrap().pinned));
+    let saved = cx.update(|cx| shell::shell(cx).read(cx).dirs().windows_state_file());
+    cx.update(|cx| shell::shell(cx).read(cx).flush_for_tests());
+    let text = std::fs::read_to_string(&saved).unwrap();
+    assert!(text.contains("\"order\""), "{text}");
 
-    // A click on the head folds the section.
-    let head = center(&mut vcx, "computer-1");
-    vcx.simulate_click(head, Modifiers::default());
+    // Onto the Pinned head: pinned at devbox, first in the list.
+    let row = center(&mut vcx, "session-1-1");
+    let head = center(&mut vcx, "head-pinned");
+    drag(&mut vcx, row, head);
+    assert_eq!(order(cx), vec![(1, 1), (0, 1), (1, 2)]);
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).session(SessionId::new(1, 1)).unwrap().pinned));
+    let devbox = Others::get(cx, "devbox");
+    assert!(devbox.0.calls.borrow().iter().any(|call| matches!(call, Call::SetPinned { pinned: true, .. })));
+}
+
+/// D211: what keeps a computer from being served is a line at the foot of
+/// the list, and only while it does; a click says what and offers what to do.
+#[gpui_kit::test]
+fn a_computer_in_trouble_is_a_line_at_the_foot(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+    let window = cx.windows()[0];
+    let devbox = Others::get(cx, "devbox");
+    let events = devbox.0.events.borrow().clone().expect("connected");
+    let _ = events.unbounded_send(LinkEvent::Closed { intended: true });
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let line = center(&mut vcx, "computer-line-1");
+    vcx.simulate_click(line, Modifiers::default());
     vcx.run_until_parked();
-    assert!(vcx.debug_bounds("session-1-1").is_none(), "folded");
-    assert!(cx.update(|cx| shell::shell(cx).read(cx).folded(1)));
+    let start = center(&mut vcx, "computer-start-1");
+    vcx.simulate_click(start, Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()), shell::LinkState::Connected);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    assert!(vcx.debug_bounds("list-foot").is_none(), "back: the line is gone");
 }
 
 /// D203: whose daemon recognises — the one `voice.host` names; without a

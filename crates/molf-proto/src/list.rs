@@ -1,6 +1,7 @@
 //! The daemon's list of sessions as a client holds it (S3, S11): the rows in
-//! the daemon's order, kept by the updates that change them, and what an
-//! agent's change asks of the person.
+//! the daemon's order — pinned first, then by creation — kept by the updates
+//! that change them, and what an agent's change asks of the person. The
+//! order a person sees is laid over it by the client (`Order`, D210).
 //!
 //! Like the replica of a screen, this is what every client does with the
 //! updates and none of it draws anything: the window and the phone once
@@ -66,12 +67,18 @@ impl SessionList {
         self.reindex();
     }
 
-    /// Added or changed. A new row goes where the daemon puts it: at the end
-    /// of its section, pinned ones first (D115). A row that changed sides
-    /// stays put: the daemon's `SessionsReordered` follows at once.
+    /// Added or changed, where the daemon puts it (D115): a new row at the
+    /// end of its section, a row that changed sides at the line — the end
+    /// of the pinned, the start of the others.
     pub fn upsert(&mut self, session: SessionInfo) {
         match self.position(session.id) {
-            Some(at) => self.sessions[at] = session,
+            Some(at) if self.sessions[at].pinned == session.pinned => self.sessions[at] = session,
+            Some(at) => {
+                self.sessions.remove(at);
+                let line = self.pinned_count();
+                self.sessions.insert(line, session);
+                self.reindex();
+            }
             None => {
                 let at = if session.pinned { self.pinned_count() } else { self.sessions.len() };
                 self.sessions.insert(at, session);
@@ -87,28 +94,11 @@ impl SessionList {
         true
     }
 
-    /// The daemon's order (S3). A session it does not name keeps its place
-    /// after the named ones.
-    pub fn reorder(&mut self, order: &[SessionId]) {
-        let rank: HashMap<SessionId, usize> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-        // Stable: sessions the order does not name keep theirs among
-        // themselves.
-        self.sessions.sort_by_key(|s| rank.get(&s.id).copied().unwrap_or(usize::MAX));
-        self.reindex();
-    }
-
-    /// The row moved to `index` by the person, into the section `pinned`
-    /// names: shown at once, before the daemon confirms it. Pinned rows come
-    /// first whatever the index says, as at the daemon (D115). `false` when
-    /// there is no such session.
-    pub fn move_to(&mut self, id: SessionId, index: usize, pinned: bool) -> bool {
-        let Some(from) = self.position(id) else { return false };
-        let mut row = self.sessions.remove(from);
-        row.pinned = pinned;
-        self.sessions.insert(index.min(self.sessions.len()), row);
-        // Stable: within each section the order stays the person's.
-        self.sessions.sort_by_key(|s| !s.pinned);
-        self.reindex();
+    /// Pinned or not, shown at once, before the daemon confirms it.
+    /// `false` when there is no such session.
+    pub fn set_pinned(&mut self, id: SessionId, pinned: bool) -> bool {
+        let Some(row) = self.get(id).cloned() else { return false };
+        self.upsert(SessionInfo { pinned, ..row });
         true
     }
 
@@ -128,10 +118,6 @@ impl SessionList {
                 true
             }
             Update::SessionRemoved { session } => self.remove(*session),
-            Update::SessionsReordered { order } => {
-                self.reorder(order);
-                true
-            }
             _ => false,
         }
     }
@@ -208,13 +194,6 @@ mod tests {
         list.all().iter().map(|s| s.id.0).collect()
     }
 
-    #[test]
-    fn the_daemons_order_puts_unnamed_sessions_last_in_their_own_order() {
-        let mut list = list(vec![info(1), info(2), info(3), info(4)]);
-        list.reorder(&[SessionId(3), SessionId(1)]);
-        assert_eq!(ids(&list), vec![3, 1, 2, 4]);
-    }
-
     /// Where the daemon's registry puts it (`Registry::list`).
     #[test]
     fn a_new_row_goes_to_the_end_of_its_section() {
@@ -226,31 +205,17 @@ mod tests {
     }
 
     #[test]
-    fn a_row_moves_at_once_and_a_vanished_one_does_not() {
+    fn a_pin_shows_at_once_and_a_vanished_row_is_gone() {
         let mut list = list(vec![info(1), info(2), info(3)]);
-        assert!(list.move_to(SessionId(3), 0, false));
-        assert_eq!(ids(&list), vec![3, 1, 2]);
-        assert!(list.move_to(SessionId(3), 99, false), "past the end is the end");
-        assert_eq!(ids(&list), vec![1, 2, 3]);
-        assert!(!list.move_to(SessionId(7), 0, false));
+        assert!(list.set_pinned(SessionId(3), true));
+        assert_eq!(ids(&list), vec![3, 1, 2], "to the end of the pinned");
+        assert!(list.set_pinned(SessionId(2), true));
+        assert!(list.set_pinned(SessionId(3), false));
+        assert_eq!(ids(&list), vec![2, 3, 1], "to the start of the others");
+        assert!(!list.set_pinned(SessionId(7), true));
         assert!(list.apply(&Update::SessionRemoved { session: SessionId(1) }));
         assert!(!list.apply(&Update::SessionRemoved { session: SessionId(1) }), "gone already");
         assert_eq!(list.position(SessionId(3)), Some(1));
-    }
-
-    /// D115: a pinned row stays above the others wherever it is dropped, and
-    /// an unpinned one below them.
-    #[test]
-    fn pinned_rows_lead_the_list() {
-        let mut list = list(vec![info(1), info(2), info(3)]);
-        assert!(list.move_to(SessionId(3), 2, true));
-        assert_eq!(ids(&list), vec![3, 1, 2]);
-        assert_eq!(list.pinned_count(), 1);
-        assert!(list.move_to(SessionId(2), 0, false), "asked above the pinned row");
-        assert_eq!(ids(&list), vec![3, 2, 1]);
-        assert!(list.move_to(SessionId(1), 99, true), "asked below the others");
-        assert_eq!(ids(&list), vec![3, 1, 2]);
-        assert_eq!(list.pinned_count(), 2);
     }
 
     #[test]

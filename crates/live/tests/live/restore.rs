@@ -26,12 +26,13 @@ fn restore() {
         procs::started_in(app.root(), &["sleep", "600"]).first().copied()
     });
 
-    // A name of the person's and an order of the person's, over the
-    // protocol: the list's own gestures are layer 2's business.
+    // A name of the person's and a pin, over the protocol: the list's own
+    // gestures, and the order that is the window's (D210), are layer 2's
+    // business.
     let first = app.sessions().unwrap()[0].id;
     let name = format!("named-{}", nonce());
     rename(&app, first, &name);
-    reorder(&app, marked, 0);
+    pin(&app, marked);
     let before = wait_until("the rename and the move", SOON, || {
         app.sessions().filter(|s| s[0].id == marked && s.iter().any(|s| s.name == name))
     });
@@ -104,7 +105,7 @@ fn rename(app: &App, session: SessionId, name: &str) {
     assert!(matches!(result, Some(CallResult::Ok)), "rename: {result:?}");
 }
 
-fn reorder(app: &App, session: SessionId, index: u32) {
-    let result = app.observer().call(Call::ReorderSession { session, index, pinned: false });
-    assert!(matches!(result, Some(CallResult::Ok)), "reorder: {result:?}");
+fn pin(app: &App, session: SessionId) {
+    let result = app.observer().call(Call::SetPinned { session, pinned: true });
+    assert!(matches!(result, Some(CallResult::Ok)), "pin: {result:?}");
 }

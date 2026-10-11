@@ -255,7 +255,7 @@ fn allowed_remotely(call: &Call) -> bool {
             | Call::Detach { .. }
             | Call::Resize { .. }
             | Call::Rename { .. }
-            | Call::ReorderSession { .. }
+            | Call::SetPinned { .. }
             | Call::Kill { .. }
             | Call::MarkSeen { .. }
             | Call::Scroll { .. }
@@ -649,7 +649,7 @@ impl Connection {
                 attachment.seen_generation = None;
             })),
             Call::Rename { session, name } => ok(hub.rename(session, name)),
-            Call::ReorderSession { session, index, pinned } => ok(hub.reorder(session, index, pinned)),
+            Call::SetPinned { session, pinned } => ok(hub.set_pinned(session, pinned)),
             Call::Kill { session, incarnation, if_idle } => {
                 // Refused before anything is let go: the screen stays
                 // attached for the question the window asks next.

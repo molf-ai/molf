@@ -550,10 +550,10 @@ fn the_phone_starts_names_pins_and_stops_sessions() {
     core.set_pinned(host.clone(), other.id.0, true);
     assert!(until(|| core.sessions(host.clone()).first().is_some_and(|s| s.id == other.id.0 && s.pinned)));
     core.set_pinned(host.clone(), other.id.0, false);
-    assert!(until(|| core.sessions(host.clone()).last().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
-    // Dragged to the top of its section: the order is the person's (S3).
-    core.reorder(host.clone(), other.id.0, 0, false);
     assert!(until(|| core.sessions(host.clone()).first().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
+    // Dragged to the end: the order is the phone's (D210).
+    core.reorder(host.clone(), other.id.0, 1, false);
+    assert!(until(|| core.sessions(host.clone()).last().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
 
     core.stop_session(host.clone(), id);
     assert!(until(|| !daemon.hub.has_session(SessionId(id))));

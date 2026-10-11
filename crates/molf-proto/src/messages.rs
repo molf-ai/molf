@@ -170,13 +170,11 @@ pub enum Call {
         #[serde(default)]
         name: Option<String>,
     },
-    /// The person moved the row: the list order is theirs, not activity's
-    /// (S3). `index` is the position in the list after the move; `pinned`
-    /// is the section the row lands in (D115). Pinned sessions always come
-    /// first, so an index on the wrong side of the boundary lands on it.
-    ReorderSession {
+    /// Into the pinned section or out of it (D115). Where the row stands in
+    /// a list is its client's (D210); pinning is the session's own — it
+    /// decides what closing its tab does (S3a).
+    SetPinned {
         session: SessionId,
-        index: u32,
         pinned: bool,
     },
     /// Ends the process and removes the session from the map.
@@ -495,10 +493,6 @@ pub enum Update {
     /// ended on its own (DM10).
     SessionRemoved {
         session: SessionId,
-    },
-    /// The list's order, whole, after a person moved a row (S3).
-    SessionsReordered {
-        order: Vec<SessionId>,
     },
     /// Only to the sender (PR12). The event was not queued for the pty at all.
     InputRejected {

@@ -50,32 +50,18 @@ fn the_folder_name_follows_cd() {
 }
 
 #[test]
-fn the_order_is_creation_then_the_persons() {
+fn the_order_is_creation() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::SubscribeSessions);
     let ids: Vec<SessionId> =
         (0..3).map(|_| peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id).collect();
     assert_eq!(sessions(&peer).iter().map(|s| s.id).collect::<Vec<_>>(), ids);
-
-    peer.ok(Call::ReorderSession { session: ids[2], index: 0, pinned: false });
-    let order = peer.wait_for(|u| match u {
-        Update::SessionsReordered { order } => Some(order.clone()),
-        _ => None,
-    });
-    assert_eq!(order, Some(vec![ids[2], ids[0], ids[1]]));
-    assert_eq!(sessions(&peer).iter().map(|s| s.id).collect::<Vec<_>>(), vec![ids[2], ids[0], ids[1]]);
-    // Past the end is the end.
-    peer.ok(Call::ReorderSession { session: ids[2], index: 99, pinned: false });
-    assert_eq!(sessions(&peer).iter().map(|s| s.id).collect::<Vec<_>>(), vec![ids[0], ids[1], ids[2]]);
-    assert_eq!(
-        peer.error(Call::ReorderSession { session: SessionId(7), index: 0, pinned: false }).code,
-        ErrorCode::NoSuchSession
-    );
+    assert_eq!(peer.error(Call::SetPinned { session: SessionId(7), pinned: true }).code, ErrorCode::NoSuchSession);
 }
 
-/// D115: pinned sessions head the list, whatever index a move names, and
-/// the pin outlives the daemon.
+/// D115: pinned sessions head the daemon's list, and the pin outlives the
+/// daemon. Where a row stands otherwise is its client's (D210).
 #[test]
 fn pinned_sessions_come_first_and_stay_pinned() {
     let daemon = start();
@@ -85,16 +71,16 @@ fn pinned_sessions_come_first_and_stay_pinned() {
         (0..3).map(|_| peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id).collect();
     let order = |peer: &Peer| sessions(peer).iter().map(|s| (s.id, s.pinned)).collect::<Vec<_>>();
 
-    // Pinned where it stood: it goes up to the boundary, and says so.
-    peer.ok(Call::ReorderSession { session: ids[2], index: 2, pinned: true });
+    peer.ok(Call::SetPinned { session: ids[2], pinned: true });
     let changed = peer.wait_for(|u| match u {
         Update::SessionChanged { session } if session.id == ids[2] => Some(session.pinned),
         _ => None,
     });
     assert_eq!(changed, Some(true));
     assert_eq!(order(&peer), vec![(ids[2], true), (ids[0], false), (ids[1], false)]);
-    // An unpinned one asked to go above it stops below it.
-    peer.ok(Call::ReorderSession { session: ids[1], index: 0, pinned: false });
+    // Unpinned: the start of the others.
+    peer.ok(Call::SetPinned { session: ids[1], pinned: true });
+    peer.ok(Call::SetPinned { session: ids[1], pinned: false });
     assert_eq!(order(&peer), vec![(ids[2], true), (ids[1], false), (ids[0], false)]);
     // A new session joins the unpinned ones.
     let fourth = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id;
@@ -118,7 +104,7 @@ fn metadata_survives_a_new_daemon_and_the_output_does_not() {
     let first = peer.spawn_program(&other, Some("/bin/sh"), &[]);
     let session = peer.spawn_program(&kept, Some("/bin/sh"), &[]);
     peer.ok(Call::Rename { session: session.id, name: Some("named by hand".into()) });
-    peer.ok(Call::ReorderSession { session: session.id, index: 0, pinned: false });
+    peer.ok(Call::SetPinned { session: session.id, pinned: true });
     let mut replica = peer.attach(session.id);
     peer.type_line(&session, "echo only-in-the-te''rminal");
     assert!(peer.wait_for_text(session.id, &mut replica, "only-in-the-terminal"));

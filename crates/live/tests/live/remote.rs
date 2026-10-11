@@ -58,9 +58,10 @@ fn remote() {
         there.screen(session.id).filter(|screen| screen.lines().any(|l| l.trim() == typed))
     });
 
-    // For a person to look at: the list with a section per computer.
+    // For a person to look at: one list, the far session with its
+    // computer's name (D211).
     if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
-        let _ = app.x.screenshot(&std::path::Path::new(&dir).join("remote-sections.png"));
+        let _ = app.x.screenshot(&std::path::Path::new(&dir).join("remote-list.png"));
     }
 
     // The layout names the computer, so the next start finds it by name.
@@ -76,6 +77,11 @@ fn remote() {
     live::holds("the window and this machine's daemon stay", std::time::Duration::from_secs(2), || {
         app.windows_processes().len() == 1 && app.daemons() == local
     });
+    // Said at the foot of the list, with a way back (D211).
+    app.wait_for(&live::named(live::role::BUTTON, &format!("{HOST}: Stopped")), SOON);
+    if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
+        let _ = app.x.screenshot(&std::path::Path::new(&dir).join("remote-stopped.png"));
+    }
     drop(app);
     drop(sshd);
     let _ = std::fs::remove_dir_all(&far_root);

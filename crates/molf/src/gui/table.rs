@@ -1,7 +1,7 @@
-//! The sessions as the window knows them: each computer's list in its
-//! daemon's order (S3), and what the window keeps per session beside it —
-//! when it was last looked at (S6), the bell dot of its tab (T10), a
-//! `MarkSeen` on its way (S10).
+//! The sessions as the window knows them: each computer's list as its daemon
+//! says it, the person's order laid over all of them (D210), and what the
+//! window keeps per session beside it — when it was last looked at (S6), the
+//! bell dot of its tab (T10), a `MarkSeen` on its way (S10).
 //!
 //! No GPUI here, on purpose: every rule of the table is a plain function of
 //! what came from the daemons and what the person did, and is tested as one.
@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub use molf_layout::SessionId as Key;
 pub use molf_proto::Attention;
-use molf_proto::{SessionId, SessionInfo, SessionList};
+use molf_proto::{Order, SessionId, SessionInfo, SessionList};
 use molf_settings::gui::Notify;
 
 /// Which computer's daemon: the index the window gave it. 0 is this machine.
@@ -37,8 +37,14 @@ pub fn wire(key: Key) -> SessionId {
 
 #[derive(Default)]
 pub struct SessionTable {
-    /// Each daemon's list, in its order, the computers in theirs.
+    /// Each daemon's list, as it says it.
     lists: BTreeMap<Computer, SessionList>,
+    /// Where the person put the rows, across computers (D210).
+    order: Order<Key>,
+    /// Every session as the list shows it, and where each one stands there:
+    /// read on every frame, changed far less often.
+    arranged: Vec<Key>,
+    positions: HashMap<Key, usize>,
     /// Newest first: the order of the switcher.
     recent: Vec<Key>,
     /// A bell rang while the session's tab was not looked at.
@@ -57,26 +63,42 @@ impl SessionTable {
         self.lists.get(&key.computer).is_some_and(|list| list.contains(wire(key)))
     }
 
-    /// Every session, computer by computer, each in its daemon's order.
+    /// Every session, as the list shows them: the pinned first, in the
+    /// person's order (D115, D210).
     pub fn all(&self) -> Vec<(Key, &SessionInfo)> {
-        self.lists.iter().flat_map(|(c, list)| list.all().iter().map(move |s| (key(*c, s.id), s))).collect()
+        self.arranged.iter().filter_map(|k| Some((*k, self.get(*k)?))).collect()
     }
 
-    /// One computer's sessions, in its daemon's order.
+    /// One computer's sessions, as its daemon lists them.
     pub fn of(&self, computer: Computer) -> &[SessionInfo] {
         self.lists.get(&computer).map(|list| list.all()).unwrap_or_default()
     }
 
-    /// Where a session stands among all of them: the computers in their
-    /// order, each list in its own. What the strips follow (D123).
+    /// Where a session stands in the list. What the strips follow (D123).
     pub fn position(&self, key: Key) -> Option<usize> {
-        let before: usize = self.lists.range(..key.computer).map(|(_, list)| list.len()).sum();
-        Some(before + self.lists.get(&key.computer)?.position(wire(key))?)
+        self.positions.get(&key).copied()
     }
 
-    /// Where a session stands in its own computer's list.
-    pub fn position_in(&self, key: Key) -> Option<usize> {
-        self.lists.get(&key.computer)?.position(wire(key))
+    /// How many rows are pinned: they are the list's first.
+    pub fn pinned_count(&self) -> usize {
+        self.lists.values().map(SessionList::pinned_count).sum()
+    }
+
+    /// The person's order, for `windows.json`.
+    pub fn order(&self) -> &Order<Key> {
+        &self.order
+    }
+
+    /// The order `windows.json` kept, once its computers are numbered.
+    pub fn set_order(&mut self, order: Order<Key>) {
+        self.order = order;
+        self.arrange();
+    }
+
+    fn arrange(&mut self) {
+        let incoming = self.lists.iter().flat_map(|(c, list)| list.all().iter().map(move |s| (key(*c, s.id), s.pinned)));
+        self.arranged = self.order.arrange(incoming);
+        self.positions = self.arranged.iter().enumerate().map(|(i, k)| (*k, i)).collect();
     }
 
     /// A new picture from a daemon (a snapshot after connecting): what the
@@ -84,6 +106,7 @@ impl SessionTable {
     pub fn replace(&mut self, computer: Computer, sessions: Vec<SessionInfo>) {
         self.lists.entry(computer).or_default().replace(sessions);
         self.forget_gone(computer);
+        self.arrange();
         // A request made over the old connection may never be answered.
         self.seen_asked.retain(|k| k.computer != computer);
     }
@@ -92,6 +115,7 @@ impl SessionTable {
     pub fn drop_computer(&mut self, computer: Computer) {
         self.lists.remove(&computer);
         self.forget_gone(computer);
+        self.arrange();
         self.seen_asked.retain(|k| k.computer != computer);
     }
 
@@ -100,6 +124,7 @@ impl SessionTable {
         let gone = |k: &Key| k.computer == computer && !list.is_some_and(|l| l.contains(wire(*k)));
         self.recent.retain(|k| !gone(k));
         self.bells.retain(|k| !gone(k));
+        self.order.retain(|k| !gone(k));
     }
 
     /// Added or changed. Returns what the change asks of the person, before
@@ -108,6 +133,7 @@ impl SessionTable {
         let id = key(computer, session.id);
         let before = self.get(id);
         let attention = attention(before, &session, wanted);
+        let reshaped = before.is_none_or(|b| b.pinned != session.pinned);
         // The daemon has answered a `MarkSeen` once the session shows it,
         // or once the agent moved on: that is a new state to be seen.
         let answered = match (before.and_then(|s| s.agent.as_ref()), session.agent.as_ref()) {
@@ -120,6 +146,9 @@ impl SessionTable {
             self.seen_asked.remove(&id);
         }
         self.lists.entry(computer).or_default().upsert(session);
+        if reshaped {
+            self.arrange();
+        }
         attention
     }
 
@@ -127,7 +156,10 @@ impl SessionTable {
         self.recent.retain(|s| *s != key);
         self.bells.remove(&key);
         self.seen_asked.remove(&key);
-        self.lists.get_mut(&key.computer).is_some_and(|list| list.remove(wire(key)))
+        self.order.retain(|k| *k != key);
+        let removed = self.lists.get_mut(&key.computer).is_some_and(|list| list.remove(wire(key)));
+        self.arrange();
+        removed
     }
 
     /// The terminal's title, kept for the tooltip and the switcher; never a
@@ -138,23 +170,27 @@ impl SessionTable {
         }
     }
 
-    /// The row moved by the person within its computer's list, shown before
-    /// the daemon confirms it (`SessionList::move_to`).
+    /// The row put by the person at `index` of the list — counted once it
+    /// is taken out — into the section `pinned` names. The pin shows before
+    /// its daemon confirms it. `false` when there is no such session.
     pub fn move_to(&mut self, key: Key, index: usize, pinned: bool) -> bool {
-        self.lists.get_mut(&key.computer).is_some_and(|list| list.move_to(wire(key), index, pinned))
-    }
-
-    /// How many rows the pinned section of a computer holds: they are its
-    /// first ones.
-    pub fn pinned_count(&self, computer: Computer) -> usize {
-        self.lists.get(&computer).map_or(0, |list| list.pinned_count())
-    }
-
-    /// A daemon's order (S3).
-    pub fn reorder(&mut self, computer: Computer, order: &[SessionId]) {
-        if let Some(list) = self.lists.get_mut(&computer) {
-            list.reorder(order);
+        if !self.lists.get_mut(&key.computer).is_some_and(|list| list.set_pinned(wire(key), pinned)) {
+            return false;
         }
+        // The index counts the list as it was shown; a row put on the wrong
+        // side of the line for its pin lands at the line.
+        let arranged = self.arranged.clone();
+        self.order.place(&arranged, key, index);
+        self.arrange();
+        true
+    }
+
+    /// Pinned or not, as asked; it keeps its place among the rows it
+    /// stood by, at that end of the other section.
+    pub fn set_pinned(&mut self, key: Key, pinned: bool) -> bool {
+        let changed = self.lists.get_mut(&key.computer).is_some_and(|list| list.set_pinned(wire(key), pinned));
+        self.arrange();
+        changed
     }
 
     /// Looked at now: first in the switcher.
@@ -319,5 +355,33 @@ mod tests {
         table.drop_computer(3);
         assert!(!table.contains(Key::new(3, 1)) && !table.bell(Key::new(3, 1)));
         assert!(table.contains(k(1)), "the other computer's session of the same number stays");
+    }
+
+    fn shown(table: &SessionTable) -> Vec<Key> {
+        table.all().into_iter().map(|(k, _)| k).collect()
+    }
+
+    /// D210: a row of another computer goes between two of this one's and
+    /// stays there; a row crossing the line is pinned at its computer; a
+    /// computer that comes back with fewer sessions loses only those.
+    #[test]
+    fn the_persons_order_mixes_computers() {
+        let mut table = table(&[1, 2]);
+        table.replace(3, vec![info(1)]);
+        let far = Key::new(3, 1);
+        assert_eq!(shown(&table), vec![k(1), k(2), far], "never placed: in the order they came");
+        assert!(table.move_to(far, 1, false));
+        assert_eq!(shown(&table), vec![k(1), far, k(2)]);
+        assert!(table.move_to(k(2), 0, true), "onto the pinned side");
+        assert_eq!(shown(&table), vec![k(2), k(1), far]);
+        assert!(table.get(k(2)).unwrap().pinned);
+        assert_eq!(table.pinned_count(), 1);
+        // A new session of this machine: at the end.
+        table.upsert(HERE, info(4), Notify::Never);
+        assert_eq!(shown(&table), vec![k(2), k(1), far, k(4)]);
+        // The far computer comes back without its session; the rest stays.
+        table.replace(3, vec![]);
+        assert_eq!(shown(&table), vec![k(2), k(1), k(4)]);
+        assert!(!table.order().keys().contains(&far));
     }
 }

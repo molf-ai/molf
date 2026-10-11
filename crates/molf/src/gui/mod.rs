@@ -70,6 +70,42 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
 /// "Add a computer…" (plan/remote.md): the hosts `~/.ssh/config` names and
 /// the window does not have yet, or any name typed; the choice joins
 /// `computers` in `settings.json`, and the window reaches it from there.
+/// "Disconnect a computer…": another computer out of the window (D211).
+pub(crate) fn picker_remove_computer(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    let choices = {
+        let shell = shell::shell(cx);
+        let shell = shell.read(cx);
+        let sessions = shell.sessions();
+        shell
+            .computers()
+            .into_iter()
+            .filter(|c| *c != table::HERE)
+            .map(|c| picker::Choice {
+                label: shell.computer_name(c),
+                detail: Some(if shell.connected_to(c) {
+                    let count = sessions.iter().filter(|(k, _)| k.computer == c).count();
+                    crate::t!("computer-sessions-count", count = count)
+                } else {
+                    crate::t!("computer-offline")
+                }),
+                value: c.to_string(),
+            })
+            .collect()
+    };
+    picker::open(
+        choices,
+        None,
+        crate::t!("computer-disconnect-placeholder"),
+        crate::t!("computer-disconnect-none"),
+        |value, cx| {
+            let Ok(computer) = value.parse() else { return };
+            shell::later(cx, move |shell, cx| shell.remove_computer(computer, cx))
+        },
+        window,
+        cx,
+    );
+}
+
 pub(crate) fn picker_add_computer(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     let had = shell::shell(cx).read(cx).settings().computers.clone();
     let config = std::env::var_os("HOME")

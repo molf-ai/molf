@@ -299,7 +299,10 @@ impl WindowView {
             cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| this.new_terminal(|w| Place::Window(w.id), cx)),
         )
         .on_action(cx.listener(|this, _: &ws_actions::NewSessionOn, window, cx| this.new_session_on(window, cx)))
-        .on_action(cx.listener(|_, _: &ws_actions::AddComputer, window, cx| super::picker_add_computer(window, cx)))
+        .on_action(cx.listener(|_, _: &ws_actions::ConnectComputer, window, cx| super::picker_add_computer(window, cx)))
+        .on_action(
+            cx.listener(|_, _: &ws_actions::DisconnectComputer, window, cx| super::picker_remove_computer(window, cx)),
+        )
         .on_action(cx.listener(|this, _: &ws_actions::SplitRight, _, cx| {
             this.new_terminal(|w| Place::Edge { group: w.active_group(), side: Side::Right }, cx)
         }))
@@ -760,6 +763,16 @@ impl WindowView {
             })
             .when(bell, |d| d.child(div().size(rems_from_px(7.)).rounded_full().bg(theme.warning)))
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
+            // Another computer's session says whose it is, after its name:
+            // two sessions of one name on two machines are told apart
+            // (D211). This machine's carry nothing.
+            .children(key.filter(|k| k.computer != HERE).map(|k| {
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(SharedString::from(shell.computer_name(k.computer)))
+            }))
             .child(
                 control_with_id(("close", tab_id.0), Role::Button, close_label.clone())
                     .debug_selector(move || format!("close-{}", tab_id.0))
@@ -879,16 +892,71 @@ impl WindowView {
             // here (S2): it goes beside the list, not into its group.
             .when(group.tabs().iter().any(|t| t.is_list()), |strip| {
                 use gpui_kit::component::button::{Button, ButtonVariants as _};
+                use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+                // More than one computer: an arrow beside "+" for the
+                // others (D211); "+" itself goes where the tab in front is.
+                let choose = (shell.computers().len() > 1).then(|| {
+                    let window = self.id;
+                    Button::new(("new-terminal-on", gid.0))
+                        .icon(IconName::ChevronDown)
+                        .ghost()
+                        .xsmall()
+                        .accessibility_label(t!("new-terminal-choose"))
+                        .dropdown_menu(move |menu, _, cx| {
+                            let (front, computers) = {
+                                let shell = shell::shell(cx);
+                                let shell = shell.read(cx);
+                                let front = shell.computer_for(window);
+                                let computers: Vec<(super::table::Computer, String)> = shell
+                                    .computers()
+                                    .into_iter()
+                                    .filter(|c| shell.connected_to(*c))
+                                    .map(|c| (c, shell.computer_name(c)))
+                                    .collect();
+                                (front, computers)
+                            };
+                            let mut menu = menu.label(t!("new-terminal-on"));
+                            for (computer, name) in computers {
+                                menu = menu.item(PopupMenuItem::new(name).checked(computer == front).on_click(
+                                    move |_, _, cx| {
+                                        shell::later(cx, move |shell, cx| {
+                                            let cwd = if computer == shell.computer_for(window) {
+                                                shell.cwd_for(window)
+                                            } else {
+                                                shell
+                                                    .home_of(computer)
+                                                    .map(std::path::Path::to_path_buf)
+                                                    .unwrap_or_else(|| "/".into())
+                                            };
+                                            shell.spawn_at(computer, cwd, Place::Window(window), cx);
+                                        })
+                                    },
+                                ));
+                            }
+                            menu.separator().item(
+                                PopupMenuItem::new(t!("cmd-workspace-connect-computer"))
+                                    .action(Box::new(ws_actions::ConnectComputer)),
+                            )
+                        })
+                });
                 strip.child(div().flex_1()).child(
-                    div().h_full().flex().items_center().px_1().child(
-                        Button::new(("new-terminal", gid.0))
-                            .icon(IconName::Plus)
-                            .ghost()
-                            .xsmall()
-                            .accessibility_label(t!("sessions-new-terminal"))
-                            .tooltip_with_action(t!("sessions-new-terminal"), &ws_actions::NewTerminal, None)
-                            .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::NewTerminal), cx)),
-                    ),
+                    div()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .px_1()
+                        .child(
+                            Button::new(("new-terminal", gid.0))
+                                .icon(IconName::Plus)
+                                .ghost()
+                                .xsmall()
+                                .accessibility_label(t!("sessions-new-terminal"))
+                                .tooltip_with_action(t!("sessions-new-terminal"), &ws_actions::NewTerminal, None)
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(ws_actions::NewTerminal), cx)
+                                }),
+                        )
+                        .children(choose),
                 )
             });
 
@@ -1080,28 +1148,12 @@ impl WindowView {
             LinkState::Failed(_) => t!("daemon-failed", log = shell.dirs().daemon_log().display().to_string()),
             LinkState::SeatTaken => t!("daemon-seat-taken"),
             LinkState::NoSessionList(reason) => t!("daemon-no-session-list", reason = reason.as_str()),
-            // A daemon of another build here (D204): the question, and the
-            // one answer that changes anything.
-            LinkState::Refused(super::link::Refusal::OtherBuild { daemon, this }) => {
-                let host = shell.computer_name(HERE);
-                t!("remote-build-mismatch", host = host.as_str(), daemon = daemon.as_str(), this = this.as_str())
-            }
-            // Only this machine's line is the window's to speak of; another
-            // computer's state is in its section of the list.
+            // Only this machine's line is the window's to speak of, and of
+            // it only what leaves the window nothing to show; a daemon of
+            // another build here is a line at the foot of the list, as for
+            // any computer (D211).
             LinkState::Connected | LinkState::Stopped | LinkState::Refused(_) => return None,
         };
-        use gpui_kit::component::{
-            Sizable as _,
-            button::{Button, ButtonVariants as _},
-        };
-        let restart =
-            matches!(shell.link_state(), LinkState::Refused(super::link::Refusal::OtherBuild { .. })).then(|| {
-                Button::new("restart-other-build")
-                    .label(t!("computer-restart-daemon"))
-                    .danger()
-                    .xsmall()
-                    .on_click(|_, _, cx| shell::later(cx, |shell, _| shell.retry_computer(HERE, true)))
-            });
         let theme = cx.theme();
         Some(
             h_flex()
@@ -1113,7 +1165,6 @@ impl WindowView {
                 .bg(theme.secondary)
                 .text_color(theme.muted_foreground)
                 .child(div().flex_1().child(text))
-                .children(restart)
                 .into_any_element(),
         )
     }

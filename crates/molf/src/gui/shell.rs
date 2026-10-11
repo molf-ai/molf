@@ -10,7 +10,7 @@
 //! to happen (F6 in the archive, D79).
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -28,7 +28,8 @@ use molf_platform::{
     persist::{self, Loaded, Versioned, Writer},
 };
 use molf_proto::{
-    Call, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, PairingClosedReason, RefusedReason,
+    Call, CallResult, DaemonProblem, DaemonSettingsState, Encoding, Machine, Order, PairingClosedReason,
+    RefusedReason,
     SessionInfo, SettingEdit, Spawn, Update, WirePath,
 };
 use molf_settings::{
@@ -113,9 +114,9 @@ struct WindowsState {
     /// them by name.
     #[serde(default)]
     computers: BTreeMap<u16, String>,
-    /// Folded sections of the list, by name; `null` is this machine.
+    /// The person's order of the list, across computers (D210).
     #[serde(default)]
-    folded: Vec<Option<String>>,
+    order: Order<Key>,
     layout: Workspace,
 }
 
@@ -314,8 +315,6 @@ pub struct Shell {
     /// The number the next computer gets; never given twice in a run, so a
     /// key never names a computer it did not name before.
     next_computer: Computer,
-    /// Computers whose section of the list is folded (plan/remote.md).
-    folded: BTreeSet<Computer>,
     /// How a line to another computer is made: `ssh` in the window, a
     /// stand-in in the tests (TS2).
     remote_backend: RemoteBackend,
@@ -425,7 +424,6 @@ impl Shell {
                 batch,
                 encoding,
                 next_computer: HERE + 1,
-                folded: BTreeSet::new(),
                 remote_backend,
                 layout: Layout {
                     model: Workspace::new(),
@@ -745,7 +743,6 @@ impl Shell {
         cx.global_mut::<Connection>().set(computer, None);
         self.table.drop_computer(computer);
         self.views.retain(|key, _| key.computer != computer);
-        self.folded.remove(&computer);
         if self.settings_computer == computer {
             self.settings_computer = HERE;
         }
@@ -784,19 +781,6 @@ impl Shell {
             Some(name) => name.clone(),
             None => self.machine_of(computer).host.clone(),
         }
-    }
-
-    pub fn folded(&self, computer: Computer) -> bool {
-        self.folded.contains(&computer)
-    }
-
-    /// A click on a computer's head: written down with the layout.
-    pub fn toggle_folded(&mut self, computer: Computer, cx: &mut Context<Self>) {
-        if !self.folded.remove(&computer) {
-            self.folded.insert(computer);
-        }
-        self.save(cx);
-        cx.notify();
     }
 
     /// "Add a computer…": into `computers`, which brings it into the window.
@@ -1203,10 +1187,8 @@ impl Shell {
         if !on_line && tabs.get(index).and_then(Tab::session) == Some(moving) {
             return None;
         }
-        // Only the moving session's own computer: a list belongs to its
-        // daemon, and a session never stands among another one's.
         let others = |range: &[Tab]| -> Vec<Key> {
-            range.iter().filter_map(Tab::session).filter(|s| *s != moving && s.computer == moving.computer).collect()
+            range.iter().filter_map(Tab::session).filter(|s| *s != moving && self.table.contains(*s)).collect()
         };
         let (neighbour, after) = match others(&tabs[index..]).first() {
             Some(right) => (*right, false),
@@ -1217,13 +1199,10 @@ impl Shell {
         Some((moving, if after { at + 1 } else { at }, pinned))
     }
 
-    /// Where `of` stands in its computer's list once `taken` is taken out:
-    /// the index `ReorderSession` counts with. `None` for two computers.
+    /// Where `of` stands in the list once `taken` is taken out: the index
+    /// a move counts with.
     fn rank_without(&self, taken: Key, of: Key) -> Option<usize> {
-        if taken.computer != of.computer {
-            return None;
-        }
-        self.table.of(of.computer).iter().filter(|s| s.id != wire(taken)).position(|s| s.id == wire(of))
+        self.table.all().iter().filter(|(k, _)| *k != taken).position(|(k, _)| *k == of)
     }
 
     /// `MoveTabLeft` / `MoveTabRight` (D123): the selected tab steps past
@@ -1237,7 +1216,7 @@ impl Shell {
         let tabs = group.tabs();
         let at = group.selected_index();
         let Some(moving) = tabs.get(at).and_then(Tab::session) else { return };
-        let mine = |tab: &Tab| tab.session().filter(|s| s.computer == moving.computer);
+        let mine = |tab: &Tab| tab.session().filter(|s| self.table.contains(*s));
         let neighbour =
             if delta > 0 { tabs[at + 1..].iter().find_map(mine) } else { tabs[..at].iter().rev().find_map(mine) };
         let Some(neighbour) = neighbour else { return };
@@ -1381,11 +1360,10 @@ impl Shell {
         let Some(writer) = &self.layout.writer else { return };
         let failure = writer.last_error();
         let computers = self.lines.iter().filter_map(|(c, line)| Some((*c, line.name.clone()?))).collect();
-        let folded = self.folded.iter().filter_map(|c| Some(self.lines.get(c)?.name.clone())).collect();
         writer.save_owned(WindowsState {
             version: WindowsState::VERSION,
             computers,
-            folded,
+            order: self.table.order().clone(),
             layout: self.layout.model.clone(),
         });
         match failure {
@@ -1531,6 +1509,7 @@ impl Shell {
             // Typing into it is looking at it (S10).
             TerminalEvent::Typed => self.mark_seen(session, cx),
             TerminalEvent::Retry => self.restart(session, None),
+            TerminalEvent::Reconnect => self.retry_computer(session.computer, false),
             // The folder is on the session's machine: the desktop's dialog
             // shows this one's, so another computer's is a path typed in,
             // which its daemon checks (plan/remote.md).
@@ -1599,27 +1578,32 @@ impl Shell {
         self.call(session.computer, Call::Rename { session: wire(session), name }, cx);
     }
 
-    /// The row moved to `index` of its computer's list, into the section
-    /// `pinned` names (S3, D115): shown at once, confirmed by the daemon's
-    /// `SessionsReordered`. A row that changed sides takes its tab along in
-    /// the strip.
+    /// The row put at `index` of the list — counted once it is taken out
+    /// — into the section `pinned` names (S3, D115). The place is this
+    /// window's (D210) and goes into `windows.json`; a pin is the session's,
+    /// and its daemon is told. A row that changed sides takes its tab along
+    /// in the strip.
     pub fn reorder(&mut self, session: Key, index: usize, pinned: bool, cx: &mut Context<Self>) {
+        let was = self.session(session).map(|s| s.pinned);
         if self.table.move_to(session, index, pinned) {
-            let call = Call::ReorderSession { session: wire(session), index: index as u32, pinned };
-            self.call(session.computer, call, cx);
+            if was != Some(pinned) {
+                self.call(session.computer, Call::SetPinned { session: wire(session), pinned }, cx);
+            }
             self.apply(cx, |_| ());
+            // The order is in `windows.json`, though no layout changed.
+            self.save(cx);
             cx.notify();
         }
     }
 
     /// Pinned: to the end of the pinned rows; unpinned: to the head of the
-    /// others (D115). Asked where it stands, the section's boundary is where
-    /// it lands.
+    /// others (D115) — the row keeps its rank among the rows it stood by.
     pub fn set_pinned(&mut self, session: Key, pinned: bool, cx: &mut Context<Self>) {
-        if let Some(at) = self.position(session)
-            && self.session(session).is_some_and(|s| s.pinned != pinned)
-        {
-            self.reorder(session, at, pinned, cx);
+        if self.session(session).is_some_and(|s| s.pinned != pinned) && self.table.set_pinned(session, pinned) {
+            self.call(session.computer, Call::SetPinned { session: wire(session), pinned }, cx);
+            self.apply(cx, |_| ());
+            self.save(cx);
+            cx.notify();
         }
     }
 
@@ -1686,14 +1670,14 @@ impl Shell {
         self.apply(cx, |ws| ws.tab_of(session).map(|tab| ws.close_tab(tab)));
     }
 
-    /// Where a row is in its computer's list.
+    /// Where a row is in the list.
     pub fn position(&self, session: Key) -> Option<usize> {
-        self.table.position_in(session)
+        self.table.position(session)
     }
 
-    /// A computer's pinned rows are its first this many (D115).
-    pub fn pinned_count(&self, computer: Computer) -> usize {
-        self.table.pinned_count(computer)
+    /// The list's pinned rows are its first this many (D115).
+    pub fn pinned_count(&self) -> usize {
+        self.table.pinned_count()
     }
 
     /// Stop: the process ends and the session leaves the list (S2, DM10).
@@ -1795,6 +1779,11 @@ impl Shell {
         self.request(HERE, Call::Shutdown, |_, _, cx| cx.quit());
     }
 
+    #[cfg(test)]
+    pub(super) fn flush_for_tests(&self) {
+        self.flush();
+    }
+
     fn flush(&self) {
         if let Some(writer) = &self.layout.writer {
             writer.flush();
@@ -1835,8 +1824,14 @@ impl Shell {
                 LinkEvent::Refused(refusal) => {
                     tracing::warn!(computer, "refused: {refusal:?}");
                     self.line_mut(computer).state = LinkState::Refused(refusal);
-                    // This machine's: there is no window yet to ask in.
+                    // This machine's: there is no window yet to ask in, and
+                    // what is asked is said at the foot of the list (D211),
+                    // so the window opens with its list showing.
                     if computer == HERE {
+                        if let Some(window) = self.layout.model.windows().first().map(|w| w.id) {
+                            let edge = self.list_edge();
+                            let _ = self.apply(cx, |ws| ws.show_list(window, edge));
+                        }
                         self.show_first_window(cx);
                     }
                     cx.notify();
@@ -2003,14 +1998,8 @@ impl Shell {
                     .filter_map(|(saved, name)| Some((*saved, self.computer_named(name)?)))
                     .chain([(HERE, HERE)])
                     .collect();
-                self.folded = state
-                    .folded
-                    .iter()
-                    .filter_map(|name| match name {
-                        None => Some(HERE),
-                        Some(name) => self.computer_named(name),
-                    })
-                    .collect();
+                let renumber = |s: &Key| numbers.get(&s.computer).map(|c| Key::new(*c, s.id));
+                self.table.set_order(Order::new(state.order.keys().iter().filter_map(renumber).collect()));
                 let mut layout = state.layout;
                 layout.renumber_sessions(|s| numbers.get(&s.computer).map(|c| Key::new(*c, s.id)));
                 let table = &self.table;
@@ -2152,13 +2141,6 @@ impl Shell {
                 // The tab goes with it, in any window (DM10); the list loses
                 // its row whether or not there was a tab.
                 self.apply(cx, |ws| ws.remove_session(session));
-                cx.notify();
-            }
-            Update::SessionsReordered { order } => {
-                self.table.reorder(computer, &order);
-                // Moved in another window, or by the daemon's own hand:
-                // the strips here follow (D123).
-                self.apply(cx, |_| ());
                 cx.notify();
             }
             Update::InputRejected { error, .. } => {

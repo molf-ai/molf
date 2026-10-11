@@ -69,6 +69,7 @@ session-failed = The process could not be started.
 session-folder-unavailable = Folder unavailable: { $path }
 session-history-lost = Earlier output was lost when the daemon restarted.
 session-not-connected = Not connected
+session-offline-there = Offline. The session is still running on { $host }.
 session-retry = Retry
 
 state-unusable = The saved layout could not be read ({ $reason }); it was kept as { $path }.
@@ -85,7 +86,8 @@ window-badge = Window { $n }
 
 cmd-workspace-new-terminal = New terminal
 cmd-workspace-new-session-on = New session on…
-cmd-workspace-add-computer = Add a computer…
+cmd-workspace-connect-computer = Connect a computer…
+cmd-workspace-disconnect-computer = Disconnect a computer…
 cmd-workspace-close-tab = Close tab
 cmd-workspace-cancel-drag = Cancel drag
 cmd-workspace-split-right = Split right
@@ -250,26 +252,41 @@ sessions-pinned-empty = Drag a session here to pin it
 
 ## Other computers in the list (plan/remote.md)
 
-computer-menu = Computer menu
-computer-remove = Remove from this window
+computer-line = { $host }: { $state }
 computer-connecting = Connecting…
-computer-unreachable = Unreachable, retrying
-computer-failed = Not connected
-computer-seat-taken = Taken by another window
-computer-no-list = No session list
+computer-connecting-to = Connecting to { $host }…
+computer-offline = Offline
+computer-offline-title = { $host } is not reachable
+computer-offline-body = molf tries again every few seconds.
+computer-reconnect = Reconnect
 computer-stopped = Stopped
-computer-server-missing-short = No molf-server
-computer-other-build = Different build
-computer-server-missing = { $host } has no molf-server of this build. Put the build { $build } for { $platform } at { $path } there, then try again.
+computer-stopped-title = molf was stopped on { $host }
+computer-start = Start
+computer-needs-molf = Needs molf for { $os }
+computer-needs-molf-title = { $host } needs molf for { $os }
+computer-needs-molf-body = Run this here, then try again.
+computer-copy = Copy
 computer-retry = Try again
-remote-build-mismatch = { $host } runs a different molf-server build ({ $daemon }; this app: { $this }). Restart it with this app's build? All sessions on { $host } will stop.
-computer-restart-daemon = Restart with this build
+computer-other-build = Other build
+computer-restart-title = Restart molf on { $host }?
+computer-restart-body = It runs another build. Its sessions will close.
+computer-restart = Restart
+computer-not-now = Not now
+session-offline = offline
 computer-pick-placeholder = Which computer?
 computer-pick-none = No computer is connected.
 computer-this-machine = this computer
 computer-add-placeholder = A host from ~/.ssh/config, or any name ssh knows
 computer-add-none = Type the name ssh knows the computer by.
-computer-add-typed = Add { $host }
+computer-add-typed = Connect to “{ $host }”
+computer-disconnect-placeholder = Which computer to disconnect?
+computer-disconnect-none = No other computer is in this window.
+computer-sessions-count = { $count ->
+    [one] { $count } session
+   *[other] { $count } sessions
+}
+new-terminal-on = New terminal on
+new-terminal-choose = Choose a computer
 computer-folder-placeholder = A folder on { $host }
 computer-folder-none = Type the folder's path; the daemon there checks it.
 computer-folder-typed = Start in { $path }

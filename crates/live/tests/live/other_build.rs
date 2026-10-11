@@ -1,7 +1,7 @@
 //! A daemon of another build on this machine (D204): the window does not
 //! speak to it — it would not understand a word — but names both builds and
-//! asks; "Restart with this build" stops that daemon and starts this one,
-//! whose window then works as usual.
+//! says so at the foot of the list (D211); its "Restart" stops that daemon
+//! and starts this one, whose window then works as usual.
 
 use std::process::{Command, Stdio};
 
@@ -27,14 +27,19 @@ fn other_build() {
     std::fs::write(app.dirs.build_file(), "a1b2c3d\n").unwrap();
 
     app.relaunch();
-    let restart = live::named(role::BUTTON, "Restart with this build");
-    wait_until("the question", STARTUP, || (!app.all(&restart).is_empty()).then_some(()));
+    let host = molf_platform::host::name().to_string();
+    let line = live::named(role::BUTTON, &format!("{host}: Other build"));
+    wait_until("the line", STARTUP, || (!app.all(&line).is_empty()).then_some(()));
     // Nothing was started there. The old daemon may also have left by now
     // on its own — nobody stayed connected to it (DM3).
     assert!(app.observer().sessions().unwrap_or_default().is_empty(), "the window spawned nothing there");
 
-    let bounds = app.locate(1, &restart);
-    let (x, y) = (bounds.x + bounds.width as i32 / 2, bounds.y + bounds.height as i32 / 2);
+    let (x, y) = live::centre(app.locate(1, &line));
+    app.x.move_to(x, y);
+    app.x.click(1, 1);
+    let restart = live::named(role::BUTTON, "Restart");
+    wait_until("the question", SOON, || (!app.all(&restart).is_empty()).then_some(()));
+    let (x, y) = live::centre(app.locate(1, &restart));
     app.x.move_to(x, y);
     app.x.click(1, 1);
     wait_until("a daemon of this build", SOON, || {

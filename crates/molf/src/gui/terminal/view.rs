@@ -90,6 +90,8 @@ pub enum TerminalEvent {
     Retry,
     /// Start the shell in another folder (DM13).
     ChooseFolder,
+    /// Try the session's computer again now, not at the next retry (D211).
+    Reconnect,
     /// Something the daemon refused, as words for the status bar.
     Problem(String),
 }
@@ -1195,8 +1197,25 @@ impl Render for TerminalView {
 
         // Codes to sentences here, where the words are chosen (L5 in the
         // archive); the daemon sends states, not text.
+        // Another computer away: the session is not gone, it runs there,
+        // and the person may not want to wait for the next try (D211).
+        // Stopped there on purpose, its sessions went with it: Start, not
+        // "still running".
+        let (far, stopped) = {
+            let shell = super::super::shell::shell(cx);
+            let shell = shell.read(cx);
+            let far = (self.computer != super::super::table::HERE).then(|| shell.computer_name(self.computer));
+            (far, shell.link_state_of(self.computer) == &super::super::shell::LinkState::Stopped)
+        };
         let overlay = match (&self.info.lifecycle, self.connected) {
-            (_, false) => Some((t!("session-not-connected"), false)),
+            (_, false) => Some((
+                match &far {
+                    Some(host) if stopped => t!("computer-stopped-title", host = host.as_str()),
+                    Some(host) => t!("session-offline-there", host = host.as_str()),
+                    None => t!("session-not-connected"),
+                },
+                false,
+            )),
             (Lifecycle::MissingCwd, _) => {
                 Some((t!("session-folder-unavailable", path = self.info.cwd.display()), true))
             }
@@ -1365,6 +1384,14 @@ impl Render for TerminalView {
                                     .label(t!("session-retry"))
                                     .small()
                                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Retry))),
+                            )
+                        })
+                        .when(!connected && far.is_some(), |el| {
+                            el.child(div().flex_1()).child(
+                                Button::new("reconnect")
+                                    .label(if stopped { t!("computer-start") } else { t!("computer-reconnect") })
+                                    .small()
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Reconnect))),
                             )
                         })
                         .when(connected && missing, |el| {

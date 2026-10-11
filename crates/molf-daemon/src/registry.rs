@@ -365,25 +365,23 @@ impl Registry {
         if self.order.len() == before { Removed::Unlisted } else { Removed::Listed }
     }
 
-    /// Moves a session to `index` of the list, into the section `pinned`
-    /// names. Pinned sessions come first whatever the index says (D115): one
-    /// dropped among the others stops at the boundary. Returns the new order
-    /// and whether the session changed sides.
-    pub fn reorder(&mut self, id: SessionId, index: u32, pinned: bool) -> Option<(Vec<SessionId>, bool)> {
+    /// Pins a session or unpins it (D115): a pinned one goes to the end of
+    /// the pinned, an unpinned one to the start of the others. The order a
+    /// person sees is their client's (D210); this one is what a client
+    /// without one starts from. Whether the session changed sides; `None`
+    /// when there is no such session.
+    pub fn set_pinned(&mut self, id: SessionId, pinned: bool) -> Option<bool> {
         let from = self.order.iter().position(|other| *other == id)?;
         let flipped = {
             let mut meta = self.sessions.get(&id)?.meta.lock().unwrap();
             std::mem::replace(&mut meta.pinned, pinned) != pinned
         };
-        self.order.remove(from);
-        let to = (index as usize).min(self.order.len());
-        self.order.insert(to, id);
-        // Stable: within each section the person's order stays.
-        let (mut first, rest): (Vec<SessionId>, Vec<SessionId>) =
-            self.order.iter().partition(|other| self.pinned(**other));
-        first.extend(rest);
-        self.order = first;
-        Some((self.order.clone(), flipped))
+        if flipped {
+            self.order.remove(from);
+            let to = self.pinned_count();
+            self.order.insert(to, id);
+        }
+        Some(flipped)
     }
 
     /// Every session in the list, in its order.

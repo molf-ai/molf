@@ -601,15 +601,13 @@ impl Hub {
     /// The person moved a row of the list (S3), maybe across into the other
     /// section (D115). The order is written down and goes to every window
     /// whole; a row that changed sides goes as a change of the session first.
-    pub fn reorder(&self, id: SessionId, index: u32, pinned: bool) -> Result<(), CallError> {
+    pub fn set_pinned(&self, id: SessionId, pinned: bool) -> Result<(), CallError> {
         let mut registry = self.registry.lock().unwrap();
-        let (order, flipped) =
-            registry.reorder(id, index, pinned).ok_or_else(|| CallError::new(ErrorCode::NoSuchSession))?;
+        let flipped = registry.set_pinned(id, pinned).ok_or_else(|| CallError::new(ErrorCode::NoSuchSession))?;
         if let Some(entry) = flipped.then(|| registry.get(id)).flatten() {
             registry.broadcast(Update::SessionChanged { session: entry.info() });
+            self.persist.save(registry);
         }
-        registry.broadcast(Update::SessionsReordered { order });
-        self.persist.save(registry);
         Ok(())
     }
 

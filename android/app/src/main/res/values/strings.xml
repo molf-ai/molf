@@ -20,7 +20,8 @@
     <string name="runs_on_automatic">Automatic</string>
     <string name="runs_on_automatic_now">Automatic: the computer of the session, or the first one that can hear</string>
     <string name="runs_on_there">%1$s</string>
-    <string name="runs_on_away">%1$s cannot hear now: it is offline or has dictation off</string>
+    <string name="runs_on_away">Dictation runs on %1$s, and molf can\'t reach it now.</string>
+    <string name="runs_on_off">Dictation runs on %1$s, and it is off there.</string>
     <string name="runs_on_choice_away">%1$s (cannot hear now)</string>
     <string name="forget_on_phone">Forget on this phone</string>
     <string name="forget_confirm_title">Forget %1$s?</string>
@@ -28,7 +29,8 @@
     <string name="forget">Forget</string>
     <string name="switch_computer">Switch computer</string>
     <string name="host_connecting">Connecting…</string>
-    <string name="host_unreachable">Unreachable, retrying</string>
+    <!-- The window's words for a computer's state (D236, D246) -->
+    <string name="host_cant_reach">Can\'t reach</string>
     <string name="waiting_elsewhere">%1$s is waiting for you</string>
     <plurals name="waiting_elsewhere_count">
         <item quantity="one">%1$d computer is waiting for you</item>

@@ -150,7 +150,7 @@ class ScreensTest {
     fun homeOffline() {
         val offline = workstation.copy(state = HostState.OFFLINE)
         compose.setContent { Home(hosts = listOf(offline)) }
-        compose.onNodeWithText("Unreachable, retrying").assertIsDisplayed()
+        compose.onNodeWithText("Can't reach").assertIsDisplayed()
         compose.onRoot().captureRoboImage("screenshots/home-offline.png")
     }
 
@@ -172,7 +172,7 @@ class ScreensTest {
         compose.setContent { Home(hosts = listOf(workstation, laptop2, mac), onChoose = { chosen += it }, computers = true) }
         compose.onNodeWithTag("current-computer").assertIsDisplayed()
         compose.onNodeWithText("Waiting for you · 3 sessions").assertIsDisplayed()
-        compose.onNodeWithText("Unreachable, retrying").assertIsDisplayed()
+        compose.onNodeWithText("Can't reach").assertIsDisplayed()
         captureScreenRoboImage("screenshots/home-computers.png")
         compose.onNodeWithText("Waiting for you · 3 sessions").performClick()
         compose.waitForIdle()
@@ -231,7 +231,7 @@ class ScreensTest {
                 )
             }
         }
-        compose.onNodeWithText("laptop cannot hear now: it is offline or has dictation off").assertIsDisplayed()
+        compose.onNodeWithText("Dictation runs on laptop, and it is off there.").assertIsDisplayed()
         compose.onRoot().captureRoboImage("screenshots/settings.png")
         compose.onNodeWithTag("runs-on").performClick()
         compose.waitForIdle()

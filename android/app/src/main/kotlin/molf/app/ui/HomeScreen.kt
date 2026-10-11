@@ -193,7 +193,7 @@ private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, onClick: () -> U
     val others = hosts.filter { it.id != current.id && it.waiting > 0u }
     val (line, color) = when {
         current.state == HostState.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.accent
-        current.state == HostState.OFFLINE -> stringResource(R.string.host_unreachable) to Ayu.muted
+        current.state == HostState.OFFLINE -> stringResource(R.string.host_cant_reach) to Ayu.muted
         others.size == 1 -> stringResource(R.string.waiting_elsewhere, others[0].name) to Ayu.orange
         others.size > 1 -> pluralStringResource(R.plurals.waiting_elsewhere_count, others.size, others.size) to Ayu.orange
         else -> address(current) to Ayu.cwd
@@ -389,7 +389,7 @@ private fun ComputerBadge(fill: Color, tint: Color) {
 private fun RowScope.ComputerLines(host: HostInfo, big: Boolean) {
     val count = host.sessions.toInt()
     val (line, color) = when {
-        host.state == HostState.OFFLINE -> stringResource(R.string.host_unreachable) to Ayu.muted
+        host.state == HostState.OFFLINE -> stringResource(R.string.host_cant_reach) to Ayu.muted
         host.state == HostState.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.accent
         host.waiting > 0u -> pluralStringResource(R.plurals.waiting_sessions_count, count, count) to Ayu.orange
         else -> pluralStringResource(R.plurals.address_sessions_count, count, address(host), count) to Ayu.cwd
@@ -595,7 +595,7 @@ private fun AllSessions(
 private fun HostSection(host: HostInfo) {
     val state = when (host.state) {
         HostState.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.accent
-        HostState.OFFLINE -> stringResource(R.string.host_unreachable) to Ayu.muted
+        HostState.OFFLINE -> stringResource(R.string.host_cant_reach) to Ayu.muted
         else -> null
     }
     Row(

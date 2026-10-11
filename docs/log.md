@@ -487,4 +487,6 @@ molf» с причиной и Try again, который кладёт снова 
 Терминал недоступного компьютера говорит то же, что его состояние везде:
 «molf can't reach …» с Try again вместо «Offline. The session is still
 running on …» (D236); `computer::status::Facts` стал `Context`.
+Телефон говорит о компьютере словами окна: «Can't reach» вместо
+«Unreachable, retrying», под Runs on — те же две фразы, что в окне (D246).
 

@@ -133,6 +133,48 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     let _ = child.wait();
 }
 
+/// RM5: a daemon that dies at start is not started again for ever — the
+/// lock stays free, and after ten seconds of it the proxy says `failed`
+/// with where the daemon's log is, and leaves.
+#[test]
+fn a_daemon_that_cannot_start_is_given_up() {
+    let dirs = dirs();
+    // The state directory is a file: the daemon cannot open its log and
+    // leaves before it takes the lock.
+    let state = PathBuf::from(&dirs.flags[3]);
+    std::fs::write(&state, "not a directory").unwrap();
+    let started = std::time::Instant::now();
+    let (mut stream, mut child) = local(&dirs, &[]);
+    let answer = status(&mut stream);
+    assert_eq!(answer["status"], "failed", "{answer}");
+    assert!(answer["log"].as_str().unwrap().contains("daemon.log"), "{answer}");
+    assert!(started.elapsed() < WAIT, "given up, not waited for ever");
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+/// RM5: the proxy has no terminal, so `ssh` going away sends it no signal;
+/// its standard input closing while it waits for a daemon ends it.
+#[test]
+fn the_proxy_leaves_when_its_window_does() {
+    let dirs = dirs();
+    let state = PathBuf::from(&dirs.flags[3]);
+    std::fs::write(&state, "not a directory").unwrap();
+    let (stream, mut child) = local(&dirs, &[]);
+    std::thread::sleep(Duration::from_millis(500));
+    let left = std::time::Instant::now();
+    drop(stream);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let code = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status.code();
+        }
+        assert!(std::time::Instant::now() < deadline, "the proxy outlived its window");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(code, Some(1));
+    assert!(left.elapsed() < Duration::from_secs(5));
+}
+
 /// D229: the commands find the daemon as the proxy does, so one of another
 /// build is never spoken to — `status` names it, `devices` refuses, and
 /// `stop` stops it by its lock.

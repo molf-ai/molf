@@ -17,7 +17,6 @@
 use std::{
     sync::{
         Arc,
-        atomic::AtomicBool,
         mpsc::{Receiver, channel},
     },
     time::{Duration, Instant},
@@ -300,8 +299,7 @@ enum Reach {
 fn reach(dirs: &Dirs, start: bool, watcher: bool, sink: Sink) -> Result<Arc<Client>, Reach> {
     let mut spawn = || daemon::spawn(&std::env::current_exe()?, dirs);
     let start: Option<&mut dyn FnMut() -> std::io::Result<()>> = if start { Some(&mut spawn) } else { None };
-    let never = AtomicBool::new(false);
-    let stream = daemon::ensure(dirs, BUILD, start, false, &never).map_err(Reach::Daemon)?;
+    let stream = daemon::ensure(dirs, BUILD, start, false, &daemon::Wait::default()).map_err(Reach::Daemon)?;
     let name = format!("molf-cli/{}", env!("CARGO_PKG_VERSION"));
     let hello = if watcher { ClientHello::new(&name, Role::Watcher) } else { ClientHello::window(&name) };
     let (framed, hello) = molf_client::over(stream, Encoding::MessagePack, hello).map_err(|error| {

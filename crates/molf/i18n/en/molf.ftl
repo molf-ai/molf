@@ -280,6 +280,7 @@ link-failed-no-ssh = ssh could not be run: { $detail }
 link-failed-no-answer = The computer did not answer within a minute.
 link-failed-closed = The connection closed before molf there answered.
 link-failed-server = molf is there but could not start.
+link-failed-server-log = molf is there but could not start. Its log there: { $log }
 link-failed-unexpected = molf there answered in a way this version does not understand.
 link-failed-old-stayed = The other build of molf did not stop: { $detail }
 link-failed-daemon = molf there did not answer as expected: { $detail }

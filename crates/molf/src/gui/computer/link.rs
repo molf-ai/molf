@@ -94,8 +94,9 @@ pub enum Failure {
     /// The line closed before molf there said a word, and `ssh` said
     /// nothing.
     Closed,
-    /// molf there could not start its daemon (`{"status":"failed"}`).
-    ServerFailed,
+    /// molf there could not start its daemon (`{"status":"failed"}`), with
+    /// where its log is there, when the proxy named it.
+    ServerFailed(Option<String>),
     /// molf there answered with something this build does not know.
     Unexpected,
     /// This machine's daemon of another build did not stop for this one.
@@ -125,7 +126,8 @@ impl Failure {
             Failure::NoSsh(detail) => t!("link-failed-no-ssh", detail = detail.as_str()),
             Failure::NoAnswer => t!("link-failed-no-answer"),
             Failure::Closed => t!("link-failed-closed"),
-            Failure::ServerFailed => t!("link-failed-server"),
+            Failure::ServerFailed(None) => t!("link-failed-server"),
+            Failure::ServerFailed(Some(log)) => t!("link-failed-server-log", log = log.as_str()),
             Failure::Unexpected => t!("link-failed-unexpected"),
             Failure::OldStayed(detail) => t!("link-failed-old-stayed", detail = detail.as_str()),
             Failure::Daemon(detail) => t!("link-failed-daemon", detail = detail.as_str()),
@@ -334,9 +336,9 @@ impl Backend for Daemon {
                 // Nothing in the window gives up on a daemon that is
                 // starting: a machine under load takes what it takes (DM1,
                 // D66), and the window says it is connecting.
-                let never = AtomicBool::new(false);
+                let wait = molf_client::daemon::Wait::default();
                 let mut spawn = || molf_client::daemon::spawn(&server_binary()?, &dirs);
-                let stream = match molf_client::daemon::ensure(&dirs, this, Some(&mut spawn), replace, &never) {
+                let stream = match molf_client::daemon::ensure(&dirs, this, Some(&mut spawn), replace, &wait) {
                     Ok(stream) => stream,
                     Err(NoDaemon::OtherBuild { build, sessions }) => {
                         let refusal = Refusal::OtherBuild { daemon: build, this: this.to_string(), sessions };
@@ -348,7 +350,7 @@ impl Backend for Daemon {
                         return;
                     }
                     // A daemon that cannot start says why in its log.
-                    Err(error @ (NoDaemon::NotStarted(_) | NoDaemon::Cancelled)) => {
+                    Err(error @ (NoDaemon::NotStarted(_) | NoDaemon::Cancelled | NoDaemon::GaveUp(_))) => {
                         let detail = format!("{error}; see {}", dirs.daemon_log().display());
                         sender.send(LinkEvent::Failed(Failure::Here(detail)));
                         return;
@@ -604,12 +606,7 @@ impl Reach {
     /// the server. A copy that stalls for `stall` (not counting a question
     /// being answered) is given up, and one whose computer is taken out of
     /// the window ends with it.
-    fn put_file(
-        &self,
-        local: &std::path::Path,
-        path: &str,
-        events: &Events,
-    ) -> Result<(), Failure> {
+    fn put_file(&self, local: &std::path::Path, path: &str, events: &Events) -> Result<(), Failure> {
         use std::{
             io::{Read as _, Write as _},
             sync::atomic::{AtomicU64, Ordering},
@@ -763,7 +760,10 @@ impl Reach {
                 platform: text(&status, "platform"),
                 path: text(&status, "path"),
             })),
-            Some("failed") => refused(Outcome::Failed(Failure::ServerFailed)),
+            Some("failed") => {
+                let log = Some(text(&status, "log")).filter(|log| !log.is_empty());
+                refused(Outcome::Failed(Failure::ServerFailed(log)))
+            }
             _ => {
                 tracing::warn!(computer = %self.name, "the proxy said {status}");
                 refused(Outcome::Failed(Failure::Unexpected))
@@ -1077,6 +1077,27 @@ mod tests {
         let quiet = tempfile::tempdir().unwrap();
         let remote = super::tests::remote(quiet.path(), "exit 255", INSTALL_STALL);
         assert!(matches!(remote.reach.attempt().err().unwrap(), Outcome::Failed(Failure::Closed)));
+    }
+
+    /// molf there could not start its daemon: the reason is that, with
+    /// where its log is there — not "no answer" (RM5).
+    #[test]
+    fn a_daemon_that_could_not_start_there_names_its_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = remote(
+            dir.path(),
+            r#"echo '{"status":"failed","log":"/home/u/.local/state/molf/daemon.log"}'"#,
+            INSTALL_STALL,
+        );
+        let failure = match remote.reach.attempt().err().unwrap() {
+            Outcome::Failed(failure) => failure,
+            Outcome::Refused(refusal) => panic!("{refusal:?}"),
+        };
+        assert_eq!(failure, Failure::ServerFailed(Some("/home/u/.local/state/molf/daemon.log".into())));
+        assert!(failure.describe().contains("/home/u/.local/state/molf/daemon.log"));
+        let quiet = tempfile::tempdir().unwrap();
+        let remote = super::tests::remote(quiet.path(), r#"echo '{"status":"failed"}'"#, INSTALL_STALL);
+        assert!(matches!(remote.reach.attempt().err().unwrap(), Outcome::Failed(Failure::ServerFailed(None))));
     }
 
     /// The wait for the status line stands still while a question is

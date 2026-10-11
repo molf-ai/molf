@@ -398,7 +398,7 @@ fn colours_set_later_reach_the_screen() {
 /// launcher started. The client itself knows no executable.
 #[test]
 fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
-    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+    use std::sync::{Arc, Mutex};
 
     let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
@@ -411,13 +411,13 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
         }
     };
     let mut launch = launcher;
-    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut launch), false, &AtomicBool::new(false))
+    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut launch), false, &molf_client::daemon::Wait::default())
         .expect("a daemon");
     let (_framed, _hello) = molf_client::over(stream, Encoding::Json, ClientHello::window("test")).expect("connected");
     assert_eq!(started.lock().unwrap().len(), 1);
 
     let mut never = || panic!("a running daemon is not started again");
-    let again = molf_client::daemon::ensure(&dirs, "test", Some(&mut never), false, &AtomicBool::new(false));
+    let again = molf_client::daemon::ensure(&dirs, "test", Some(&mut never), false, &molf_client::daemon::Wait::default());
     assert!(again.is_ok());
 }
 
@@ -427,7 +427,7 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
 #[test]
 fn a_daemon_on_its_way_is_waited_for_not_started_again() {
     use std::os::fd::AsRawFd as _;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
@@ -448,7 +448,7 @@ fn a_daemon_on_its_way_is_waited_for_not_started_again() {
         starts.fetch_add(1, Ordering::Relaxed);
         Ok(())
     };
-    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), false, &AtomicBool::new(false));
+    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), false, &molf_client::daemon::Wait::default());
     let _daemon = binding.join().unwrap();
     assert!(stream.is_ok());
     assert_eq!(starts.load(Ordering::Relaxed), 0, "a second daemon was started");

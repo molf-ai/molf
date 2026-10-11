@@ -23,7 +23,10 @@ use std::{
     io,
     os::unix::net::UnixStream,
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -56,6 +59,9 @@ pub enum NoDaemon {
     NotStarted(io::Error),
     /// `cancel` was set while waiting for a daemon to answer.
     Cancelled,
+    /// The lock stayed free longer than `give_up` all told, and no socket
+    /// answered: every daemon started left before it served.
+    GaveUp(Duration),
 }
 
 impl std::fmt::Display for NoDaemon {
@@ -68,11 +74,27 @@ impl std::fmt::Display for NoDaemon {
             NoDaemon::NotStopped(error) => write!(f, "the daemon of another build did not stop: {error}"),
             NoDaemon::NotStarted(error) => write!(f, "cannot start the daemon: {error}"),
             NoDaemon::Cancelled => write!(f, "cancelled before a daemon answered"),
+            NoDaemon::GaveUp(after) => write!(f, "no daemon stayed up for {} s", after.as_secs()),
         }
     }
 }
 
 impl std::error::Error for NoDaemon {}
+
+/// How long [`ensure`] waits for a daemon to answer. By default for ever
+/// (D66): a machine under load takes what it takes.
+#[derive(Default)]
+pub struct Wait {
+    /// Set by someone else, it ends the wait: the person gave up, or
+    /// whoever asked is gone.
+    pub cancel: Option<Arc<AtomicBool>>,
+    /// How long, all told, the lock may be seen free without a socket
+    /// before the start is given up. A daemon on its way holds the lock
+    /// and is not counted against it, however slow its login shell (D208);
+    /// one that dies at start leaves the lock free, and without a bound is
+    /// started again every two seconds for ever.
+    pub give_up: Option<Duration>,
+}
 
 /// A socket to the daemon of `dirs`, of `build`.
 ///
@@ -85,15 +107,14 @@ impl std::error::Error for NoDaemon {}
 /// and not at all while a daemon of this build holds the lock and has not
 /// bound its socket yet.
 ///
-/// Blocks, so a window calls it from a background thread; `cancel` ends the
-/// wait. There is no deadline of its own (D66): a machine under load takes
-/// what it takes, and the person can give up.
+/// Blocks, so a window calls it from a background thread; how long is
+/// `wait`'s.
 pub fn ensure(
     dirs: &Dirs,
     build: &str,
     mut start: Option<&mut dyn FnMut() -> io::Result<()>>,
     replace: bool,
-    cancel: &AtomicBool,
+    wait: &Wait,
 ) -> Result<UnixStream, NoDaemon> {
     if let Some(running) = running::build(dirs).filter(|running| running != build) {
         if !replace {
@@ -114,14 +135,24 @@ pub fn ensure(
         start().map_err(NoDaemon::NotStarted)?;
     }
     let mut started_at = Instant::now();
+    let mut free = Duration::ZERO;
+    let mut looked = Instant::now();
     loop {
         if let Ok(socket) = UnixStream::connect(dirs.socket()) {
             return Ok(socket);
         }
-        if cancel.load(Ordering::Acquire) {
+        if wait.cancel.as_ref().is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
             return Err(NoDaemon::Cancelled);
         }
-        if started_at.elapsed() > RESPAWN_AFTER && !running::lock_held(dirs).unwrap_or(false) {
+        let held = running::lock_held(dirs).unwrap_or(false);
+        if !held {
+            free += looked.elapsed();
+            if let Some(limit) = wait.give_up.filter(|limit| free >= *limit) {
+                return Err(NoDaemon::GaveUp(limit));
+            }
+        }
+        looked = Instant::now();
+        if started_at.elapsed() > RESPAWN_AFTER && !held {
             start().map_err(NoDaemon::NotStarted)?;
             started_at = Instant::now();
         }

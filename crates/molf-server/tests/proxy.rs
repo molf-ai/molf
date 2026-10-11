@@ -145,6 +145,45 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     let _ = child.wait();
 }
 
+/// DM4, PR16: SIGTERM — how a client of another build stops the daemon —
+/// is an orderly stop: every client hears `ShuttingDown`, and its line
+/// closes as intended, so a window does not start the daemon again.
+#[test]
+fn sigterm_is_an_orderly_stop() {
+    let dirs = dirs();
+    let (mut stream, mut child) = local(&dirs, &[]);
+    assert_eq!(status(&mut stream)["status"], "ready");
+    let (pid, _) = record(&dirs);
+    let hello = molf_proto::ClientHello::new("test-proxy", molf_proto::Role::WindowAfar);
+    let (framed, hello) = molf_client::over(stream, Encoding::MessagePack, hello).unwrap();
+    let (heard, events) = std::sync::mpsc::channel();
+    let client = molf_client::Client::start(
+        framed,
+        hello,
+        Box::new(move |event| {
+            let _ = heard.send(match event {
+                molf_client::Event::Update(update) => format!("{:?}", *update),
+                molf_client::Event::Closed { intended } => format!("closed intended={intended}"),
+            });
+        }),
+    )
+    .unwrap();
+    assert!(matches!(client.call_blocking(Call::ListSessions, WAIT), CallResult::Sessions { .. }));
+    // SAFETY: a plain syscall.
+    assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) }, 0);
+    let mut seen = Vec::new();
+    while let Ok(event) = events.recv_timeout(WAIT) {
+        let closed = event.starts_with("closed");
+        seen.push(event);
+        if closed {
+            break;
+        }
+    }
+    assert!(seen.iter().any(|e| e == "ShuttingDown"), "{seen:?}");
+    assert_eq!(seen.last().map(String::as_str), Some("closed intended=true"), "{seen:?}");
+    let _ = child.wait();
+}
+
 /// RM5: a daemon that dies at start is not started again for ever — the
 /// lock stays free, and after ten seconds of it the proxy says `failed`
 /// with where the daemon's log is, and leaves.
@@ -204,6 +243,12 @@ fn the_commands_do_not_talk_to_a_daemon_of_another_build() {
     let status = run("status");
     assert_eq!(status.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&status.stdout).contains("a1b2c3d"), "{status:?}");
+    assert!(String::from_utf8_lossy(&status.stdout).contains("\"molf-server stop\""), "{status:?}");
+    // Handed over by `molf --status`: the stop it names is the one the
+    // person would type.
+    let via = Command::new(SERVER).args(["status", "--via-molf"]).args(&dirs.flags).output().unwrap();
+    assert_eq!(via.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&via.stdout).contains("\"molf --stop\""), "{via:?}");
     assert_eq!(run("devices").status.code(), Some(2));
     let stopped = run("stop");
     assert_eq!(stopped.status.code(), Some(0), "{stopped:?}");

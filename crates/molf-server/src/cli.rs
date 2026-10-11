@@ -44,15 +44,32 @@ const GOODBYE: Duration = Duration::from_millis(500);
 /// shells (DM4) plus the time to write what it holds.
 const GONE: Duration = Duration::from_secs(10);
 
-/// 0 — running, 1 — not running, 2 — running and not answering.
-pub fn status(dirs: &Dirs) -> i32 {
+/// Which command the person typed: `molf --status` hands over to
+/// `molf-server status`, and a hint names the stop they would type.
+#[derive(Clone, Copy)]
+pub enum Typed {
+    Molf,
+    Server,
+}
+
+/// That a daemon of another build runs here, with how to stop it in the
+/// person's own words: a whole sentence per command (rule 3).
+fn other_build(build: String, sessions: Option<usize>, typed: Typed) -> String {
+    match (sessions, typed) {
+        (Some(count), Typed::Server) => t!("cli-daemon-other-build-running", build = build, count = count),
+        (Some(count), Typed::Molf) => t!("cli-daemon-other-build-running-molf", build = build, count = count),
+        (None, Typed::Server) => t!("cli-daemon-other-build", build = build),
+        (None, Typed::Molf) => t!("cli-daemon-other-build-molf", build = build),
+    }
+}
+
+/// 0 — running, 1 — not running, 2 — running and not answering, or a
+/// daemon of another build, which is not spoken to (D229).
+pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
     let (client, _) = match connect(dirs) {
         Ok(connected) => connected,
         Err(NoDaemon::OtherBuild { build, sessions }) => {
-            match sessions {
-                Some(count) => println!("{}", t!("cli-daemon-other-build-running", build = build, count = count)),
-                None => println!("{}", t!("cli-daemon-other-build", build = build)),
-            }
+            println!("{}", other_build(build, sessions, typed));
             return 2;
         }
         Err(_) => {
@@ -119,7 +136,7 @@ pub fn stop(dirs: &Dirs) -> i32 {
 /// The pairing code in the terminal (MB4): starts the daemon when none
 /// answers, shows the QR and the link, and waits until the window closes —
 /// paired, failed, or expired. 0 — paired; 1 — not paired; 2 — no daemon.
-pub fn pair(dirs: &Dirs) -> i32 {
+pub fn pair(dirs: &Dirs, typed: Typed) -> i32 {
     let (events, updates) = channel::<Option<(u64, PairingClosedReason)>>();
     let sink: Sink = Box::new(move |event| match event {
         Event::Update(update) => {
@@ -134,7 +151,7 @@ pub fn pair(dirs: &Dirs) -> i32 {
     let client = match reach(dirs, true, false, sink) {
         Ok(client) => client,
         Err(Reach::Daemon(NoDaemon::OtherBuild { build, .. })) => {
-            eprintln!("{}", t!("cli-daemon-other-build", build = build));
+            eprintln!("{}", other_build(build, None, typed));
             return 2;
         }
         Err(Reach::Daemon(error)) => {
@@ -218,11 +235,11 @@ fn wait_for_pairing(updates: &Receiver<Option<(u64, PairingClosedReason)>>, id: 
 /// The paired phones, or with `revoke` one of them forgotten. Lists by
 /// the first eight digits of the fingerprint; `--revoke` takes the whole
 /// one or a prefix that names exactly one device.
-pub fn devices(dirs: &Dirs, revoke: Option<&str>) -> i32 {
+pub fn devices(dirs: &Dirs, revoke: Option<&str>, typed: Typed) -> i32 {
     let (client, _) = match connect(dirs) {
         Ok(connected) => connected,
         Err(NoDaemon::OtherBuild { build, .. }) => {
-            eprintln!("{}", t!("cli-daemon-other-build", build = build));
+            eprintln!("{}", other_build(build, None, typed));
             return 2;
         }
         Err(_) => {

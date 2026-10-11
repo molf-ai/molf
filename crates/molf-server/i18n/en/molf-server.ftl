@@ -24,6 +24,11 @@ cli-daemon-other-build-running = { $count ->
    *[other] A daemon of another build ({ $build }) is running here with { $count } sessions, and this molf-server cannot talk to it. "molf-server stop" stops it, and every session in it.
 }
 cli-daemon-other-build = A daemon of another build ({ $build }) is running here, and this molf-server cannot talk to it. "molf-server stop" stops it, and every session in it.
+cli-daemon-other-build-running-molf = { $count ->
+    [one] A daemon of another build ({ $build }) is running here with { $count } session, and this molf cannot talk to it. "molf --stop" stops it, and the session with it.
+   *[other] A daemon of another build ({ $build }) is running here with { $count } sessions, and this molf cannot talk to it. "molf --stop" stops it, and every session in it.
+}
+cli-daemon-other-build-molf = A daemon of another build ({ $build }) is running here, and this molf cannot talk to it. "molf --stop" stops it, and every session in it.
 
 ## Pairing a phone from the terminal (MB4)
 

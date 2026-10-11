@@ -27,7 +27,7 @@
     };
   };
 
-  outputs = { nixpkgs, flake-utils, crane, rust-overlay, ghostty, ... }:
+  outputs = { self, nixpkgs, flake-utils, crane, rust-overlay, ghostty, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs {
@@ -131,10 +131,18 @@
             ./crates/molf-server/i18n
             # The musl build's linker (plan/remote.md).
             ./.cargo/config.toml
+            ./tools/build-id.rs
           ];
         };
 
         version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
+
+        # The build's identifier (D204, tools/build-id.rs): the sandbox has no
+        # `.git`, so the flake names the commit, as `git rev-parse --short=12`
+        # would. A tree with changes has no commit to name; the hash of its
+        # source stands in, so two different edits are two builds.
+        buildId = if self ? rev then builtins.substring 0 12 self.rev
+          else "dirty-" + builtins.substring 0 8 (builtins.hashString "sha256" self.narHash);
 
         commonArgs = {
           pname = "molf";
@@ -151,6 +159,7 @@
           doCheck = false;
           # build.rs links the prebuilt library instead of running Zig.
           env.GHOSTTY_VT_LIB_DIR = "${libghostty-vt.dev}/lib";
+          env.MOLF_BUILD_ID = buildId;
         };
 
         # The dependencies alone, built once and kept until Cargo.lock moves.
@@ -180,6 +189,7 @@
           # has no `tools/`. An environment variable wins over `[env]`.
           env = let underscored = builtins.replaceStrings [ "-" ] [ "_" ] muslTarget; in {
             GHOSTTY_VT_LIB_DIR = "${libghostty-vt-musl.dev}/lib";
+            MOLF_BUILD_ID = buildId;
             "CC_${underscored}" = "${./tools/zig-cc}";
             "AR_${underscored}" = "${./tools/zig-ar}";
           };

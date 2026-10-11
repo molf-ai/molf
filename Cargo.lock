@@ -4798,6 +4798,7 @@ dependencies = [
  "chrono",
  "i18n-embed",
  "i18n-embed-fl",
+ "libc",
  "molf-agents",
  "molf-client",
  "molf-daemon",

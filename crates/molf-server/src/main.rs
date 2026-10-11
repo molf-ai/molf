@@ -7,6 +7,12 @@
 //!   molf-server pair      show a code for pairing a phone (MB4)
 //!   molf-server devices   the paired phones; with --revoke FINGERPRINT,
 //!                         forget one
+//!   molf-server proxy     for a window on another machine, through ssh:
+//!                         start the daemon if need be, then join stdio to
+//!                         its socket (`proxy.rs`); `--replace` replaces a
+//!                         daemon of another build
+//!   molf-server print-env FD
+//!                         this environment onto FD, for `proxy`
 //!   molf-server hook …    an agent's hook event (also as `molf-hook`, the
 //!                         name of the link agents call; see `hook.rs`)
 //!   molf-server version   this build
@@ -19,10 +25,14 @@
 mod cli;
 mod hook;
 mod i18n;
+mod proxy;
 
 use std::path::Path;
 
 use molf_platform::{Dirs, logging};
+
+/// This build (D204, `build.rs`).
+pub const BUILD: &str = env!("MOLF_BUILD");
 
 /// The flags that take a directory; `Dirs` reads them.
 const DIR_FLAGS: &[&str] = &["--config-dir", "--state-dir", "--runtime-dir"];
@@ -42,15 +52,26 @@ fn main() {
     };
     match command.as_str() {
         "hook" => hook::run(args),
-        "version" => println!("{}", env!("CARGO_PKG_VERSION")),
+        "version" => println!("{}", BUILD),
         "daemon" => {
             let (dirs, _) = options(args.collect(), false);
             logging::init(logging::Role::Daemon);
-            if let Err(error) = molf_daemon::run(dirs.clone(), start_tray(&dirs)) {
+            if let Err(error) = molf_daemon::run(dirs.clone(), start_tray(&dirs), BUILD) {
                 tracing::error!("daemon did not start: {error}");
                 std::process::exit(1);
             }
         }
+        "proxy" => {
+            let mut rest: Vec<String> = args.collect();
+            let replace = rest.iter().any(|arg| arg == "--replace");
+            rest.retain(|arg| arg != "--replace");
+            let (dirs, _) = options(rest, false);
+            // Its stderr is the window's ssh's: what goes wrong here is
+            // read there.
+            logging::init(logging::Role::Window);
+            std::process::exit(proxy::run(&dirs, replace, BUILD));
+        }
+        "print-env" => std::process::exit(proxy::print_env(&args.next().unwrap_or_default())),
         "status" | "stop" | "pair" | "devices" => {
             let (dirs, revoke) = options(args.collect(), command == "devices");
             logging::init(logging::Role::Window);

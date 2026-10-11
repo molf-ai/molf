@@ -49,8 +49,9 @@ pub use crate::{
 
 /// Runs as the daemon: detach, take the lock, bind, serve, and leave when
 /// the hub says so. Returns only when another daemon already holds the lock.
-/// `tray` starts the tray's process (TR2); `None` runs without one.
-pub fn run(dirs: Dirs, tray: Option<StartTray>) -> std::io::Result<()> {
+/// `tray` starts the tray's process (TR2); `None` runs without one. `build`
+/// is the build's identifier (D204), written beside the lock.
+pub fn run(dirs: Dirs, tray: Option<StartTray>, build: &str) -> std::io::Result<()> {
     lifecycle::daemonise(&dirs)?;
     abort_on_panic();
     // The lock decides which of several daemons started at the same moment
@@ -60,11 +61,13 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>) -> std::io::Result<()> {
     let Some(lock) = lifecycle::try_lock(&dirs)? else {
         return Ok(());
     };
+    // Before the socket: whoever finds the socket answering may read it.
+    molf_platform::atomic::write(&dirs.build_file(), format!("{build}\n").as_bytes())?;
     let listener = lifecycle::bind(&dirs, &lock)?;
     // After `bind`: the helper's first act is to connect.
     let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses));
     let hub = daemon.hub.clone();
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
+    tracing::info!(build, run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
     std::thread::Builder::new().name("accept".into()).spawn(move || server::listen(listener, hub))?;
     let _ = leaving.recv();
     daemon.close();

@@ -15,6 +15,8 @@ path = "src/main.rs"
 [dependencies]
 molf-daemon.workspace = true
 molf-platform.workspace = true
+# kill(2), flock(2), pipe(2) and setsid(2) for `proxy`.
+libc.workspace = true
 # The commands without a window (`cli.rs`) are clients of the daemon.
 molf-client.workspace = true
 molf-proto.workspace = true

@@ -39,6 +39,14 @@ pub fn try_lock(dirs: &Dirs) -> std::io::Result<Option<DaemonLock>> {
     let file = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dirs.lock())?;
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if rc == 0 {
+        // The pid, for `molf-server proxy --replace`: a daemon of another
+        // build cannot be asked to leave in a protocol it does not speak
+        // (D204). Read only while the lock is held, so never a stale one.
+        let mut file = file;
+        let _ = file.set_len(0).and_then(|()| {
+            use std::io::Write;
+            writeln!(file, "{}", std::process::id())
+        });
         let dir = std::fs::File::open(&dirs.runtime)?;
         // SAFETY: a plain syscall on a descriptor we own.
         if unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } != 0 {

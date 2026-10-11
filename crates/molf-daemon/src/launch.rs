@@ -28,6 +28,7 @@ pub struct Launcher {
     shell_dir: PathBuf,
     shim_dir: PathBuf,
     hooks_socket: PathBuf,
+    ssh_agent_link: PathBuf,
     installed: bool,
 }
 
@@ -38,7 +39,13 @@ impl Launcher {
         let shell_dir = dirs.shell_dir();
         let installed =
             write_scripts(&shell_dir).map_err(|e| tracing::warn!("shell integration not installed: {e}")).is_ok();
-        Self { shell_dir, shim_dir: dirs.shim_dir(), hooks_socket: dirs.hooks_socket(), installed }
+        Self {
+            shell_dir,
+            shim_dir: dirs.shim_dir(),
+            hooks_socket: dirs.hooks_socket(),
+            ssh_agent_link: dirs.ssh_agent_link(),
+            installed,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -78,6 +85,13 @@ impl Launcher {
         let path = std::env::var("PATH").unwrap_or_default();
         let path = if config.track_agents { format!("{}:{path}", self.shim_dir.display()) } else { path };
         env.push(("PATH".to_string(), path));
+        // A daemon `molf-server proxy` started has no agent of its own; its
+        // sessions use the newest connection's, through a link the proxy
+        // moves (tmux's `update-environment`). A daemon started at a desk
+        // keeps the desk's agent.
+        if std::env::var_os("SSH_AUTH_SOCK").is_none() && self.ssh_agent_link.symlink_metadata().is_ok() {
+            env.push(("SSH_AUTH_SOCK".to_string(), self.ssh_agent_link.to_string_lossy().into_owned()));
+        }
 
         if is_shell && config.shell_integration && self.installed {
             self.integrate(&mut launch, &mut env);

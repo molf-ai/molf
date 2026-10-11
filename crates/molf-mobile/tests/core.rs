@@ -926,7 +926,7 @@ fn a_held_handle_at_the_edge_keeps_the_selection_while_the_picture_scrolls() {
 }
 
 /// D203: with two computers, the one that hears a dictation is the one
-/// chosen with "Use for voice"; without a choice, the session's own when it
+/// chosen under Runs on (D214); without a choice, the session's own when it
 /// has voice on, else the first that has; and the choice is kept.
 #[test]
 fn a_dictation_is_heard_by_the_computer_chosen_for_it() {

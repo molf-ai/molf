@@ -18,7 +18,7 @@ const TRANSCRIBE_WAIT: std::time::Duration = std::time::Duration::from_secs(120)
 
 #[uniffi::export]
 impl Core {
-    /// "Use for voice" (D203): `host` turns every dictation into text from
+    /// Runs on (D203, D214): `host` turns every dictation into text from
     /// now on; `None` lets the core choose again. Kept with the hosts.
     pub fn set_voice_host(&self, host: Option<String>) {
         {
@@ -30,7 +30,7 @@ impl Core {
     }
 
     /// Who turns a dictation into a session of `host` into text (D203): the
-    /// host chosen with "Use for voice", when it is connected and has voice
+    /// host chosen under Runs on, when it is connected and has voice
     /// on; without a choice, `host` itself when it has, else the first that
     /// has. `None`: nobody would, and the microphone is not offered.
     pub fn dictation_host(&self, host: String) -> Option<String> {

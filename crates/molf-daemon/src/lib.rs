@@ -50,8 +50,10 @@ pub use crate::{
 /// Runs as the daemon: detach, take the lock, bind, serve, and leave when
 /// the hub says so. Returns only when another daemon already holds the lock.
 /// `tray` starts the tray's process (TR2); `None` runs without one. `build`
-/// is the build's identifier (D204), written beside the lock.
-pub fn run(dirs: Dirs, tray: Option<StartTray>, build: &str) -> std::io::Result<()> {
+/// is the build's identifier (D204), written beside the lock. `settle` runs
+/// once this process is the daemon and before anyone is served, on its only
+/// thread: where the environment is made the login shell's (D208).
+pub fn run(dirs: Dirs, tray: Option<StartTray>, build: &str, settle: impl FnOnce()) -> std::io::Result<()> {
     lifecycle::daemonise(&dirs)?;
     abort_on_panic();
     // The lock decides which of several daemons started at the same moment
@@ -63,6 +65,7 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>, build: &str) -> std::io::Result<
     };
     // Before the socket: whoever finds the socket answering may read it.
     molf_platform::atomic::write(&dirs.build_file(), format!("{build}\n").as_bytes())?;
+    settle();
     let listener = lifecycle::bind(&dirs, &lock)?;
     // After `bind`: the helper's first act is to connect.
     let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses));

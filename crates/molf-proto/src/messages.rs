@@ -72,7 +72,34 @@ pub struct ClientHello {
     /// trust boundary — every client of the unix socket is trusted alike.
     #[serde(default)]
     pub remote: bool,
+    /// This machine's window says where its desktop is (D208): the values
+    /// of [`DESKTOP_VARS`] it has, the ones it lacks left out. The daemon
+    /// keeps the last a window of this machine sent and starts new sessions
+    /// with them, as tmux's `update-environment` does. `None` from every
+    /// other client: the tray, the command line, a window from afar.
+    #[serde(default)]
+    pub desktop: Option<Vec<(String, String)>>,
 }
+
+impl ClientHello {
+    /// A client that is neither a watcher nor a window: tests, the phone.
+    pub fn named(client: &str) -> Self {
+        Self { client: client.to_string(), watcher: false, remote: false, desktop: None }
+    }
+}
+
+/// Where a window's desktop is (D208): what only the window knows for sure
+/// — it draws on that display — and neither the login shell nor a terminal
+/// the daemon was started from does.
+pub const DESKTOP_VARS: &[&str] = &[
+    "WAYLAND_DISPLAY",
+    "DISPLAY",
+    "XAUTHORITY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_TYPE",
+    "NIRI_SOCKET",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {

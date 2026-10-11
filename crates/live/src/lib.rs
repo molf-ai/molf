@@ -128,6 +128,35 @@ pub fn centre(bounds: Rect) -> (i32, i32) {
     (bounds.x + bounds.width as i32 / 2, bounds.y + bounds.height as i32 / 2)
 }
 
+/// A login shell for a test (D208): the person's own, with `exports` added
+/// after their profile, written under `root` and named by `SHELL`. The
+/// daemon asks `$SHELL -l -i -c COMMAND` for its environment; this puts the
+/// exports in front of the command, so they win over whatever the profile
+/// set. A value may name `$PATH`, which the profile has set by then.
+pub fn login_shell(root: &std::path::Path, exports: &[(String, String)]) -> std::path::PathBuf {
+    let real = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/sh".into());
+    let prefix: String =
+        exports.iter().map(|(name, value)| format!("export {name}=\"{}\"; ", value.replace('"', "\\\""))).collect();
+    let script = format!(
+        "#!/bin/sh\n\
+         # The login shell of a live test: {real}, the test's environment after its profile.\n\
+         n=$#; i=0\n\
+         for arg do\n\
+         \x20 shift; i=$((i + 1))\n\
+         \x20 if [ \"$i\" -eq \"$n\" ]; then set -- \"$@\" '{prefix_quoted}'\"$arg\"; else set -- \"$@\" \"$arg\"; fi\n\
+         done\n\
+         exec {real} \"$@\"\n",
+        prefix_quoted = prefix.replace('\'', r"'\''"),
+    );
+    std::fs::create_dir_all(root).expect("the root is writable");
+    let path = root.join("login-shell");
+    std::fs::write(&path, script).expect("the root is writable");
+    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(&path, permissions).unwrap();
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

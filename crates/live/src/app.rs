@@ -139,20 +139,30 @@ impl App {
         self.root.join(format!("window-{start}.stderr"))
     }
 
-    /// The environment every `molf` of this test runs with.
+    /// The environment every `molf` of this test runs with. What the test
+    /// adds — stand-in agents first on `PATH`, their gates, a key — goes
+    /// where a person's own goes: into the login shell's environment, which
+    /// is the one the daemon gives its sessions (D208). The window gets it
+    /// too, as it would from that shell.
     fn apply(&self, command: &mut Command) {
         self.env.apply(command);
+        let mut exports: Vec<(String, String)> = self.options.env.clone();
         if let Some(dir) = &self.options.path_prepend {
             let path = std::env::var_os("PATH").unwrap_or_default();
             let joined = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&path)))
                 .expect("PATH entries without a colon");
             command.env("PATH", joined);
+            exports.push(("PATH".into(), format!("{}:$PATH", dir.display())));
         }
         command.envs(self.options.env.iter().map(|(k, v)| (k, v)));
         for (name, dir) in &self.options.dirs_in_root {
             let dir = self.root.join(dir);
             std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("could not create {}: {err}", dir.display()));
-            command.env(name, dir);
+            command.env(name, &dir);
+            exports.push((name.clone(), dir.display().to_string()));
+        }
+        if !exports.is_empty() {
+            command.env("SHELL", crate::login_shell(&self.root, &exports));
         }
     }
 

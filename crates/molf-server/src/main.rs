@@ -11,8 +11,8 @@
 //!                         start the daemon if need be, then join stdio to
 //!                         its socket (`proxy.rs`); `--replace` replaces a
 //!                         daemon of another build
-//!   molf-server print-env FD
-//!                         this environment onto FD, for `proxy`
+//!   molf-server print-env FILE
+//!                         this environment into FILE, for `login.rs`
 //!   molf-server hook …    an agent's hook event (also as `molf-hook`, the
 //!                         name of the link agents call; see `hook.rs`)
 //!   molf-server version   this build
@@ -25,6 +25,7 @@
 mod cli;
 mod hook;
 mod i18n;
+mod login;
 mod proxy;
 
 use std::path::Path;
@@ -56,7 +57,13 @@ fn main() {
         "daemon" => {
             let (dirs, _) = options(args.collect(), false);
             logging::init(logging::Role::Daemon);
-            if let Err(error) = molf_daemon::run(dirs.clone(), start_tray(&dirs), BUILD) {
+            // Not the environment it was started with (D208).
+            let runtime = dirs.runtime.clone();
+            let settle = move || match login::environment(&runtime) {
+                Some(env) => login::become_(env),
+                None => tracing::warn!("login: no environment from the login shell; keeping the one given"),
+            };
+            if let Err(error) = molf_daemon::run(dirs.clone(), start_tray(&dirs), BUILD, settle) {
                 tracing::error!("daemon did not start: {error}");
                 std::process::exit(1);
             }
@@ -71,7 +78,7 @@ fn main() {
             logging::init(logging::Role::Window);
             std::process::exit(proxy::run(&dirs, replace, BUILD));
         }
-        "print-env" => std::process::exit(proxy::print_env(&args.next().unwrap_or_default())),
+        "print-env" => std::process::exit(login::print_env(&args.next().unwrap_or_default())),
         "status" | "stop" | "pair" | "devices" => {
             let (dirs, revoke) = options(args.collect(), command == "devices");
             logging::init(logging::Role::Window);
@@ -140,7 +147,18 @@ fn start_tray(dirs: &Dirs) -> Option<molf_daemon::StartTray> {
         return None;
     }
     let args = dirs.as_args();
+    // The tray is a process of the desktop, like the window, not a session:
+    // it starts in the environment the daemon was started from, taken now,
+    // before the daemon's becomes the login shell's (D208) — which knows no
+    // display and no bus to put an icon on.
+    let started_with: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
     Some(Box::new(move || {
-        std::process::Command::new(&molf).arg("--tray").args(&args).stdin(std::process::Stdio::null()).spawn()
+        std::process::Command::new(&molf)
+            .arg("--tray")
+            .args(&args)
+            .env_clear()
+            .envs(started_with.iter().map(|(name, value)| (name, value)))
+            .stdin(std::process::Stdio::null())
+            .spawn()
     }))
 }

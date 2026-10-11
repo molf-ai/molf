@@ -20,16 +20,15 @@
 //!
 //! The daemon it starts is detached like the window's (DM1, DM2), so a
 //! dropped `ssh` or a closed window leaves it running; it goes by DM3. Its
-//! environment is the login shell's, not that of `ssh host cmd`, which on
-//! most systems has not read the person's profile (research/remote-ssh §2).
+//! environment is the login shell's, which every daemon takes for itself
+//! (`login.rs`, D208), not that of `ssh host cmd`, which on most systems
+//! has not read the person's profile (research/remote-ssh §2).
 
 use std::{
-    collections::BTreeMap,
     io::{self, Read, Write},
-    os::unix::{net::UnixStream, process::CommandExt},
+    os::unix::net::UnixStream,
     path::Path,
     process::{Command, Stdio},
-    sync::mpsc,
     time::{Duration, Instant},
 };
 
@@ -39,9 +38,6 @@ use molf_platform::Dirs;
 const START: Duration = Duration::from_secs(10);
 /// How long a replaced daemon may take to let go of its lock.
 const LEAVE: Duration = Duration::from_secs(10);
-/// How long the login shell may take to print its environment; a profile
-/// that waits for input (a conda prompt, a `read`) must not hang the window.
-const LOGIN_SHELL: Duration = Duration::from_secs(10);
 
 pub fn run(dirs: &Dirs, replace: bool, build: &str) -> i32 {
     match ready(dirs, replace, build) {
@@ -147,138 +143,19 @@ fn lock_held(dirs: &Dirs) -> io::Result<bool> {
     Ok(true)
 }
 
-/// This file with `daemon`, in the login shell's environment. It detaches
-/// itself; the parent half exits at once and is waited for.
+/// This file with `daemon`. It detaches itself; the parent half exits at
+/// once and is waited for. Its environment is the login shell's, which the
+/// daemon finds itself (`login.rs`, D208): what `ssh host cmd` has is not
+/// what it runs with.
 fn start_daemon(dirs: &Dirs) -> io::Result<()> {
-    let env = login_environment();
     Command::new(std::env::current_exe()?)
         .arg("daemon")
         .args(dirs.as_args())
-        .env_clear()
-        .envs(env)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .map(drop)
-}
-
-/// What `$SHELL -l -i` would have set, as Zed and VS Code take it: the
-/// shell runs `molf-server print-env` and the list comes back on a pipe of
-/// its own, so whatever the profile prints — banners, `fortune` — is not in
-/// it. Interactive first, since many people set `PATH` in `.bashrc` or
-/// `.zshrc`; without `-i` when that fails; this process's own environment
-/// when neither answers in time.
-fn login_environment() -> BTreeMap<String, String> {
-    let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/sh".into());
-    let found = ["-l -i", "-l"].iter().find_map(|flags| match ask_shell(&shell, flags) {
-        Ok(env) if env.contains_key("PATH") => Some(env),
-        Ok(_) => None,
-        Err(error) => {
-            tracing::warn!("proxy: {shell} {flags} gave no environment: {error}");
-            None
-        }
-    });
-    let mut env = found.unwrap_or_else(|| std::env::vars().collect());
-    // What belongs to one connection or one shell, not to a daemon that
-    // outlives them: the ssh connection's addresses and agent (the agent
-    // comes through `point_agent_link`), the shell's depth, and a runtime
-    // directory another login may see differently (D207).
-    env.retain(|name, _| {
-        !(name.starts_with("SSH_")
-            || matches!(
-                name.as_str(),
-                "SHLVL" | "XDG_RUNTIME_DIR" | "PWD" | "OLDPWD" | "_" | "TERM" | "MOLF_RESOLVING_ENVIRONMENT"
-            ))
-    });
-    env
-}
-
-fn ask_shell(shell: &str, flags: &str) -> io::Result<BTreeMap<String, String>> {
-    let mut fds = [0; 2];
-    // SAFETY: a plain syscall into an array of ours.
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let (read_end, write_end) = (fds[0], fds[1]);
-    let me = std::env::current_exe()?;
-    let command = format!("exec '{}' print-env 3", me.display().to_string().replace('\'', r"'\''"));
-    let mut child = Command::new(shell);
-    child
-        .args(flags.split(' '))
-        .arg("-c")
-        .arg(command)
-        .env("TERM", "dumb")
-        // A profile can skip what is slow or interactive when it sees this.
-        .env("MOLF_RESOLVING_ENVIRONMENT", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    // SAFETY: only async-signal-safe calls between fork and exec. A session
-    // of its own, so an interactive shell does not try to take a terminal,
-    // and so the whole group can be killed on a timeout.
-    unsafe {
-        child.pre_exec(move || {
-            libc::setsid();
-            if libc::dup2(write_end, 3) < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            libc::close(read_end);
-            Ok(())
-        });
-    }
-    let spawned = child.spawn();
-    // SAFETY: ours to close; the child holds its own copy as fd 3.
-    unsafe { libc::close(write_end) };
-    let mut process = match spawned {
-        Ok(process) => process,
-        Err(error) => {
-            unsafe { libc::close(read_end) };
-            return Err(error);
-        }
-    };
-    // SAFETY: the read end is ours alone from here on.
-    let mut reader = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(read_end) };
-    let (done, finished) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = done.send(reader.read_to_end(&mut bytes).map(|_| bytes));
-    });
-    let read = finished.recv_timeout(LOGIN_SHELL);
-    // Whatever the profile left running in the background goes with it.
-    // SAFETY: a signal to the group the child leads.
-    unsafe { libc::kill(-(process.id() as libc::pid_t), libc::SIGKILL) };
-    let _ = process.wait();
-    let bytes = match read {
-        Ok(read) => read?,
-        Err(_) => return Err(io::Error::new(io::ErrorKind::TimedOut, "no answer in ten seconds")),
-    };
-    // A non-zero exit is borne when the list came through whole: some
-    // profiles end with a failing command.
-    Ok(bytes
-        .split(|b| *b == 0)
-        .filter_map(|entry| {
-            let entry = String::from_utf8_lossy(entry);
-            let (name, value) = entry.split_once('=')?;
-            (!name.is_empty()).then(|| (name.to_string(), value.to_string()))
-        })
-        .collect())
-}
-
-/// `molf-server print-env FD`: this process's environment, `NAME=value`
-/// entries separated by NUL, onto descriptor `FD`.
-pub fn print_env(fd: &str) -> i32 {
-    let Ok(fd) = fd.parse::<i32>() else { return 2 };
-    let mut out = Vec::new();
-    for (name, value) in std::env::vars_os() {
-        out.extend(name.as_encoded_bytes());
-        out.push(b'=');
-        out.extend(value.as_encoded_bytes());
-        out.push(0);
-    }
-    // SAFETY: the descriptor was handed to us for this.
-    let mut file = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd) };
-    if file.write_all(&out).is_ok() { 0 } else { 1 }
 }
 
 /// Sessions take `SSH_AUTH_SOCK` from a link that follows the newest

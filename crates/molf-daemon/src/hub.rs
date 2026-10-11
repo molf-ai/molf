@@ -313,6 +313,11 @@ impl Hub {
 
     /// The client said it only watches (TR3). It may have been the last thing
     /// keeping the daemon, so the idle check runs again.
+    /// How sessions are started: what a window's hello tells it (D208).
+    pub fn launcher(&self) -> &Launcher {
+        &self.launcher
+    }
+
     /// A window on another machine said so in its hello (D206).
     pub fn client_is_window_afar(&self, client: u64) {
         self.registry.lock().unwrap().set_window_afar(client);

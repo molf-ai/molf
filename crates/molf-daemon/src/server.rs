@@ -442,6 +442,11 @@ impl Connection {
                 if hello.remote && self.remote.is_none() {
                     self.hub.client_is_window_afar(self.client);
                 }
+                // This machine's window only: a desktop elsewhere is not a
+                // display here (D208).
+                if let Some(desktop) = hello.desktop.filter(|_| !hello.remote && self.remote.is_none()) {
+                    self.hub.launcher().set_desktop(desktop);
+                }
                 if let Some(Peer::Device(_)) = self.remote {
                     self.tell_mobile_settings();
                 }

@@ -18,7 +18,8 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use molf_client::{Client, Event};
 use molf_platform::Dirs;
 use molf_proto::{
-    Call, CallError, CallResult, Encoding, Machine, Os, ProtocolError, ServerHello, Transport, Update, WirePath,
+    Call, CallError, CallResult, ClientHello, DESKTOP_VARS, Encoding, Machine, Os, ProtocolError, ServerHello,
+    Transport, Update, WirePath,
 };
 
 /// How long after a lost connection the next attempt is made (PR16). A
@@ -180,12 +181,15 @@ impl Backend for Daemon {
             .name("daemon-connect".into())
             .spawn(move || {
                 let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
+                // Where this window's desktop is: the daemon starts its
+                // sessions there (D208).
+                let hello = ClientHello { desktop: Some(desktop()), ..ClientHello::named(&name) };
                 let connection = if start {
                     // Nothing in the window gives up on a daemon that is
                     // starting: a machine under load takes what it takes
                     // (DM1, D66), and the window says it is connecting.
                     let never = AtomicBool::new(false);
-                    molf_client::connect_or_start(&dirs.socket(), encoding, &name, || spawn_daemon(&dirs), &never)
+                    molf_client::connect_or_start_as(&dirs.socket(), encoding, &hello, || spawn_daemon(&dirs), &never)
                         // A daemon that cannot start says why in its log.
                         .map_err(|error| {
                             ProtocolError::Io(std::io::Error::other(format!(
@@ -194,7 +198,7 @@ impl Backend for Daemon {
                             )))
                         })
                 } else {
-                    molf_client::connect(&dirs.socket(), encoding, &name)
+                    molf_client::connect_as(&dirs.socket(), encoding, &hello)
                 };
                 start_client(connection, &sender, &slot);
             })
@@ -455,6 +459,10 @@ impl Drop for Remote {
     }
 }
 
+/// The variables of [`DESKTOP_VARS`] this process has: where it draws.
+fn desktop() -> Vec<(String, String)> {
+    DESKTOP_VARS.iter().filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?))).collect()
+}
 
 /// The daemon is `molf-server daemon` from beside this executable (D202),
 /// with the directories this process was given, so both look at the same

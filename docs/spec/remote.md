@@ -38,7 +38,8 @@ cmd` видят разные `XDG_RUNTIME_DIR`, а демон на машине 
 `settings.json` — имена для `ssh` (хост или алиас `~/.ssh/config`); на
 каждое — своя линия окна. `ssh -T` с `ControlMaster=auto`,
 `ControlPath=<runtime>/ssh-%C`, `ControlPersist=60`,
-`ServerAliveInterval=15`: ключи, агент, ProxyJump и `known_hosts` — как в
+`ServerAliveInterval=15`, `ServerAliveCountMax=3` (оборванную линию окно
+замечает примерно за 45 с, а не при следующем нажатии): ключи, агент, ProxyJump и `known_hosts` — как в
 терминале; своего SSH и TLS нет. Пароль, passphrase ключа и «да» новому
 ключу хоста `ssh` спрашивает через `SSH_ASKPASS` — это сам `molf`
 (`SSH_ASKPASS_REQUIRE=force`, `MOLF_ASKPASS` — сокет окна в
@@ -48,7 +49,11 @@ runtime-каталоге, `MOLF_ASKPASS_COMPUTER` — имя компьютер�
 connecting to server» с отпечатком и Trust, остальное как сказал `ssh`;
 пароль и passphrase скрыты при вводе. Cancel или неверный ответ —
 строка «Couldn't sign in» внизу списка с тем, что сказал `ssh`, и Try
-again; сам компьютер в этом случае не повторяется. Вопрос живёт, пока
+again; сам компьютер в этом случае не повторяется. Отказом входа, а не
+недоступностью, считается и последняя строка `ssh` со словами
+«Permission denied», «Host key verification failed» или «Too many
+authentication failures» (`reconnect.rs`, D213) — только слова самого
+`ssh`, не причины molf. Вопрос живёт, пока
 жива попытка, которая его задала: ответ демона, отказ, неудача, новая
 попытка (Try again, Restart) или удалённый компьютер закрывают лист, и
 `askpass` слышит «нет»; вопрос компьютера, который сейчас не пробуется,
@@ -234,7 +239,8 @@ another build. Its N sessions will close.»; на его странице нас
 вкладки впереди, под чертой «Connect a computer…». Палитра: «New session
 on…»; «Connect a computer…» — диалог «Add a computer» (D221, тот же, что
 пункт «Add a computer…» в настройках): Host с подсказками из
-`~/.ssh/config` (без шаблонов), Name по желанию, Connect. Окно пробует
+`~/.ssh/config` (без шаблонов; в пустом поле — «user@address»), Name по
+желанию (в пустом — «Its own name, until you name it»), Connect. Окно пробует
 хост отдельной линией, которой нет ни в `computers`, ни в списке, ни в
 настройках; шаг виден в диалоге («Signing in to …», «Installing molf
 there… N %»), вопрос `ssh` — листом окна. Ответил демон — или `ssh` впустил,

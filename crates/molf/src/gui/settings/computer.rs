@@ -93,7 +93,7 @@ fn standing(shell: &Shell, computer: Computer, colors: Colors) -> Standing {
         },
         LinkState::Refused(Refusal::OtherBuild { .. }) => Standing {
             color: colors.warning,
-            head: t!("computer-other-build"),
+            head: t!("computer-version-mismatch"),
             body: Some(t!("computer-restart-body")),
             action: Some((t!("computer-restart"), true)),
         },

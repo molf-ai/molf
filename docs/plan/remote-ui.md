@@ -38,7 +38,7 @@ Tailscale, Arc, Linear, Codex — мудборд на холсте) дал об�
 | сервера нет и поставить нечем (другая платформа) | Needs molf for macOS | команда `scp` с Copy, Try again |
 | не пустил ssh (пароль, ключ) | Couldn't sign in | ответ ssh дословно, Try again |
 | недоступен, строк нет | Offline | Reconnect |
-| демон другой сборки | Other build | «Restart molf on rednite? Its sessions will close.» Restart / Not now |
+| демон другой сборки | Version mismatch | «Restart molf on rednite? Its sessions will close.» Restart / Not now |
 | остановлен там нарочно | Stopped | Start |
 
 Свой демон другой сборки — та же строка с именем этой машины, вместо

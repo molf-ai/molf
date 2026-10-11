@@ -28,7 +28,7 @@ fn other_build() {
 
     app.relaunch();
     let host = molf_platform::host::name().to_string();
-    let line = live::named(role::BUTTON, &format!("{host}: Other build"));
+    let line = live::named(role::BUTTON, &format!("{host}: Version mismatch"));
     wait_until("the line", STARTUP, || (!app.all(&line).is_empty()).then_some(()));
     // Nothing was started there. The old daemon may also have left by now
     // on its own — nobody stayed connected to it (DM3).

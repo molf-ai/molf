@@ -124,7 +124,7 @@ login-оболочки; переменные рабочего стола даё�
 поповер «molf can't reach …», последняя строка `ssh` дословно, «Tried N
 times, now every minute.», Settings… — страница компьютера в настройках —
 и Try again),
-«Stopped», «Needs molf for …», «Other build»; клик — поповер: что
+«Stopped», «Needs molf for …», «Version mismatch»; клик — поповер: что
 случилось и что сделать (Reconnect, Start; команда `ssh … mkdir && scp
 …` с Copy и Try again; «Restart molf on …? Its sessions will close.» —
 Not now / Restart). Своя машина в строке состояния окна — только пока
@@ -231,7 +231,7 @@ musl против glibc (`throughput.rs`); раскладка — перенум
 окно, ключ с passphrase: лист в окне, Cancel — «Couldn't sign in» и семь
 секунд без нового вопроса, Try again — лист снова, ответ введён —
 компьютер достигнут (снимок `remote-ask.png`); `other_build` — локальный
-демон другой сборки, строка «Other build» внизу списка, Restart в
+демон другой сборки, строка «Version mismatch» внизу списка, Restart в
 поповере, окно работает; `runs_on_is_with_the_microphone` — «Runs on» на странице Microphone
 (снимок `settings-microphone.png`); `the_server_is_put_there` — на той стороне нет
 сервера, окно кладёт свой, байт в байт, и доходит до демона; `agent`, `tray`, `voice` — с окружением

@@ -887,7 +887,7 @@ impl Trouble {
             Trouble::Offline => t!("computer-cant-reach"),
             Trouble::Stopped => t!("computer-stopped"),
             Trouble::NeedsServer { platform, .. } => t!("computer-needs-molf", os = os_of(platform)),
-            Trouble::OtherBuild => t!("computer-other-build"),
+            Trouble::OtherBuild => t!("computer-version-mismatch"),
             Trouble::SignIn { .. } => t!("computer-sign-in-failed"),
             Trouble::Installing { .. } => t!("computer-installing"),
         }

@@ -1023,12 +1023,21 @@ impl TerminalView {
         let rows = (0..=screen.rows.len() as u64)
             .map(|i| self.replica.line_at(at.top + i).cloned().unwrap_or_else(|| empty.clone()))
             .collect();
+        // Until the first screen lands the copy is empty and its colours are
+        // zeros: a new tab flashed black for the length of a round trip. The
+        // look's colours are the ones `attach` sends ahead of the screen, so
+        // the first screen arrives painted in exactly them.
+        let (fg, bg) = if screen.rows.is_empty() {
+            (self.look.colors.foreground, self.look.colors.background)
+        } else {
+            (screen.fg, screen.bg)
+        };
         Snapshot {
             rows,
             shift: at.fraction,
             cursor,
-            fg: screen.fg,
-            bg: screen.bg,
+            fg,
+            bg,
             offset: at.top,
             cols: screen.cols,
             grid: self.grid,

@@ -1,5 +1,5 @@
 //! `remote/devices.json`: the paired phones (MB4). Written by the same kind
-//! of background writer as the state file (DM12), and read once at start.
+//! of background writer as `windows.json` (W12), and read once at start.
 
 use std::{
     path::Path,
@@ -55,7 +55,7 @@ pub fn now_secs() -> u64 {
 
 /// The list and its writer. `writer` is `None` when the file could be
 /// neither read nor set aside: then the list stays empty and nothing is
-/// written, as with the state file (ST8).
+/// written, as with `windows.json`.
 pub struct Devices {
     pub records: Vec<DeviceRecord>,
     writer: Option<Writer>,

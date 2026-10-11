@@ -746,9 +746,9 @@ fn another_program_cannot_keep_a_terminal_slave_open() {
 mod colours {
     use super::*;
 
-    /// A session restored by a new daemon starts without the theme's colours,
-    /// and gets them from the window afterwards (DM13, T11): the next frame
-    /// must carry them, not the engine's defaults from the start.
+    /// A session started before a window has spoken has no theme colours,
+    /// and gets them from the window afterwards (T11): the next frame must
+    /// carry them, not the engine's defaults from the start.
     #[test]
     fn colours_set_after_the_first_frame_reach_the_next_one() {
         let mut probe = Probe::start("echo ready; exec sleep 5");

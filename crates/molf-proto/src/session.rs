@@ -4,9 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::path::WirePath;
 
-/// A session's lasting identity (ST3). Random, so a state file rolled back
-/// from a backup cannot hand a new session the id an old tab still points at;
-/// below 2^53, so a JSON client keeps every bit.
+/// A session's identity for the life of its daemon. Random, so a tab in
+/// `windows.json` left from an earlier daemon cannot bind to a new session
+/// that happens to get its number (D216); below 2^53, so a JSON client keeps
+/// every bit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct SessionId(pub u64);

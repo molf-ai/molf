@@ -78,9 +78,8 @@ pub struct Entry {
     /// it settled.
     incarnation: AtomicU32,
     pub meta: Mutex<Meta>,
-    /// The pty and the engine. `None` for a session whose folder was gone
-    /// when the daemon brought it back (DM13), and for one whose process
-    /// could not be started.
+    /// The pty and the engine. `None` for a session whose process could not
+    /// be started.
     live: Mutex<Option<Live>>,
     /// Set by the pty reader thread, cleared by whoever renders. The engine
     /// already knows what is dirty; this only says "worth asking".

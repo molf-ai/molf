@@ -42,8 +42,8 @@ pub fn build(dirs: &Dirs) -> Option<String> {
 }
 
 /// `SIGTERM` to the pid in the lock file, then a wait for the lock to come
-/// free. Its sessions end as in a crash, and their records stay: the next
-/// daemon brings them back as DM13 says, in their folders.
+/// free. Its sessions end as in a crash; the next daemon starts with none
+/// (DM13).
 pub fn stop(dirs: &Dirs) -> io::Result<()> {
     let pid: libc::pid_t = std::fs::read_to_string(dirs.lock())?
         .trim()

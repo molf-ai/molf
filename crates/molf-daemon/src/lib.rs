@@ -206,10 +206,11 @@ impl Daemon {
 /// behind — every later call on it panics in turn — or a dead helper thread
 /// such as the clock, and the result is a daemon that accepts connections
 /// and serves none of them. Dying is the recovery that is designed: the next
-/// window starts a new daemon, which brings every session back (DM13).
+/// window starts a new daemon — empty (DM13), but one that works.
 ///
-/// A hook rather than `panic = "abort"` in the profile: the window shares the
-/// binary, and there a panic in one view need not take everything down.
+/// A hook rather than `panic = "abort"` in the profile: a profile is the
+/// whole workspace's, and the window, built from it too, need not go down
+/// for a panic in one view.
 fn abort_on_panic() {
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

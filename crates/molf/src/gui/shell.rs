@@ -333,6 +333,9 @@ struct Launch {
     cwd: Option<PathBuf>,
     /// Where `molf` was started: the first terminal opens here (W12).
     start_dir: PathBuf,
+    /// A daemon of another build with no sessions was replaced at this
+    /// start (D223): once, so two builds' windows cannot take turns.
+    replaced: bool,
 }
 
 pub struct Shell {
@@ -432,7 +435,7 @@ impl Shell {
             .ok()
             .and_then(|d| std::fs::canonicalize(d).ok())
             .unwrap_or_else(|| home_or_root(&dirs));
-        let launch = Launch { restored: false, cwd: launch_cwd, start_dir };
+        let launch = Launch { restored: false, cwd: launch_cwd, start_dir, replaced: false };
         let remote: RemoteBackend =
             Box::new(|name, dirs, encoding| Box::new(link::Remote::new(name.to_string(), dirs, encoding)));
         let shell = Self::new(dirs, settings, keymap, (backend, remote), launch, BATCH, encoding, cx);
@@ -525,18 +528,18 @@ impl Shell {
     }
 
     /// Layer 2 (TS2): the window process against a stand-in daemon, with
-    /// the first terminal in `start_dir`.
+    /// the first terminal in `start_dir` and, as `molf DIR`, one in `cwd`.
     #[cfg(test)]
     pub(super) fn start_for_tests(
         dirs: Dirs,
         backend: Box<dyn Backend>,
         remote: RemoteBackend,
-        start_dir: PathBuf,
+        (start_dir, cwd): (PathBuf, Option<PathBuf>),
         cx: &mut App,
     ) -> Entity<Shell> {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
-        let launch = Launch { restored: false, cwd: None, start_dir };
+        let launch = Launch { restored: false, cwd, start_dir, replaced: false };
         Self::new(dirs, settings, keymap, (backend, remote), launch, Duration::ZERO, Encoding::MessagePack, cx)
     }
 
@@ -2028,6 +2031,18 @@ impl Shell {
                         }
                     }
                     cx.notify();
+                }
+                // This machine's daemon of another build, with no sessions,
+                // as the window starts: nothing of the person's goes with
+                // it, so it is replaced without a question and the start
+                // goes on — the terminal `molf DIR` asked for included
+                // (D223).
+                LinkEvent::Refused(link::Refusal::OtherBuild { sessions: Some(0), .. })
+                    if computer == HERE && !self.launch.restored && !self.launch.replaced =>
+                {
+                    tracing::info!("a daemon of another build with no sessions runs here: replaced");
+                    self.launch.replaced = true;
+                    self.retry_computer(HERE, true);
                 }
                 LinkEvent::Refused(refusal) => {
                     tracing::warn!(computer, "refused: {refusal:?}");

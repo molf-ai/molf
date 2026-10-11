@@ -73,6 +73,13 @@ struct StandIn {
     unreachable: RefCell<Option<String>>,
     /// ssh lets molf in, and molf itself is not there.
     bare: std::cell::Cell<bool>,
+    /// A daemon of another build runs, with this many sessions, until a
+    /// connection replaces it (D204, D223).
+    other_build: RefCell<Option<Option<usize>>>,
+    /// The next connection replaces a daemon of another build.
+    replace: std::cell::Cell<bool>,
+    /// How many times one was replaced.
+    replaced: std::cell::Cell<u32>,
 }
 
 impl StandIn {
@@ -214,7 +221,24 @@ impl Daemon {
 }
 
 impl Backend for Daemon {
+    fn replace_next(&self) {
+        self.0.replace.set(true);
+    }
+
     fn connect(&self, _: bool, events: UnboundedSender<LinkEvent>) {
+        let replace = self.0.replace.replace(false);
+        if let Some(sessions) = *self.0.other_build.borrow() {
+            if !replace {
+                let refusal =
+                    super::link::Refusal::OtherBuild { daemon: "a1b2c3d".into(), this: "test".into(), sessions };
+                let _ = events.unbounded_send(LinkEvent::Refused(refusal));
+                return;
+            }
+            self.0.replaced.set(self.0.replaced.get() + 1);
+        }
+        if replace {
+            *self.0.other_build.borrow_mut() = None;
+        }
         if let Some(said) = self.0.unreachable.borrow().clone() {
             let _ = events.unbounded_send(LinkEvent::Failed(said));
             return;
@@ -279,6 +303,17 @@ fn launch_with_settings(cx: &mut TestAppContext, daemon: Daemon, settings: Optio
 /// [`launch`] with a `settings.json` and a `windows.json` in place before
 /// the start.
 fn launch_with_files(cx: &mut TestAppContext, daemon: Daemon, settings: Option<&str>, windows: Option<&str>) {
+    launch_full(cx, daemon, settings, windows, None);
+}
+
+/// [`launch_with_files`] as `molf DIR` starts: a terminal in `cwd` too.
+fn launch_full(
+    cx: &mut TestAppContext,
+    daemon: Daemon,
+    settings: Option<&str>,
+    windows: Option<&str>,
+    cwd: Option<PathBuf>,
+) {
     let temp = tempfile::tempdir().unwrap();
     let dirs = molf_platform::Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
     if let Some(settings) = settings {
@@ -309,7 +344,7 @@ fn launch_with_files(cx: &mut TestAppContext, daemon: Daemon, settings: Option<&
             others.0.borrow_mut().insert(name.to_string(), daemon.clone());
             Box::new(daemon)
         });
-        Shell::start_for_tests(dirs, Box::new(daemon), remote, PathBuf::from("/"), cx);
+        Shell::start_for_tests(dirs, Box::new(daemon), remote, (PathBuf::from("/"), cwd), cx);
     });
     cx.run_until_parked();
 }
@@ -2343,4 +2378,54 @@ fn an_unreachable_computer_is_tried_less_often(cx: &mut TestAppContext) {
     cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.retry_computer(1, false)));
     cx.run_until_parked();
     assert_eq!(tries(cx), 1, "Try again starts over");
+}
+
+/// The `Spawn`s the window asked of `daemon`, by folder.
+fn spawned_in(daemon: &Daemon) -> Vec<PathBuf> {
+    daemon
+        .0
+        .calls
+        .borrow()
+        .iter()
+        .filter_map(|call| match call {
+            Call::Spawn(spawn) => Some(spawn.cwd.as_path().to_path_buf()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// D223: a daemon of another build with no sessions is replaced as the
+/// window starts, without a question, and `molf DIR` gets its terminal.
+#[gpui_kit::test]
+fn an_empty_daemon_of_another_build_is_replaced_at_start(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.other_build.borrow_mut() = Some(Some(0));
+    launch_full(cx, daemon.clone(), None, None, Some(PathBuf::from("/work")));
+    assert_eq!(daemon.0.replaced.get(), 1);
+    assert_eq!(link_state(cx), shell::LinkState::Connected);
+    assert!(spawned_in(&daemon).contains(&PathBuf::from("/work")), "{:?}", spawned_in(&daemon));
+    let window = cx.windows()[0];
+    assert!(!has(cx, window, "other-build"));
+    assert!(!has(cx, window, "list-foot"), "nothing to say at the foot of the list");
+}
+
+/// D223: one with sessions is not replaced behind the person's back: the
+/// window says so where the terminal would be, and its Restart brings the
+/// terminal of `molf DIR`.
+#[gpui_kit::test]
+fn a_daemon_of_another_build_with_sessions_asks_in_the_window(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.other_build.borrow_mut() = Some(Some(3));
+    launch_full(cx, daemon.clone(), None, None, Some(PathBuf::from("/work")));
+    assert_eq!(daemon.0.replaced.get(), 0);
+    assert!(spawned_in(&daemon).is_empty(), "nothing started there");
+    let window = cx.windows()[0];
+    assert!(has(cx, window, "other-build"), "the question is in the window");
+    assert!(has(cx, window, "list-foot"), "and the line at the foot of the list stays");
+
+    press(cx, window, "other-build-restart");
+    assert_eq!(daemon.0.replaced.get(), 1);
+    assert_eq!(link_state(cx), shell::LinkState::Connected);
+    assert!(spawned_in(&daemon).contains(&PathBuf::from("/work")), "{:?}", spawned_in(&daemon));
+    assert!(!has(cx, window, "other-build"));
 }

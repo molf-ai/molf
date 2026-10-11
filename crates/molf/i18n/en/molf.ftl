@@ -35,6 +35,14 @@ daemon-remote-listen = This entry of remote.listen in daemon.json is not listene
 daemon-remote-identity = The daemon cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
 device-paired = { $name } paired.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
+# This machine's daemon is of another build and has sessions (D223).
+daemon-other-build-title = molf is running another build
+daemon-other-build-body = { $count ->
+    [0] Restart it? No session is running in it.
+    [one] Restart it? Its one session will close.
+   *[other] Restart it? Its { $count } sessions will close.
+}
+daemon-other-build-body-unknown = Restart it? Its sessions will close.
 
 error-failed = That did not work.
 error-failed-on = That did not work on { $host }.

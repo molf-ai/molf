@@ -62,8 +62,10 @@ pub enum Refusal {
     /// No `molf-server` of this build at `path` there (D202). `platform`
     /// is what `uname -sm` says, so the right build can be fetched.
     ServerMissing { build: String, platform: String, path: String },
-    /// A daemon of another build runs there (D204).
-    OtherBuild { daemon: String, this: String },
+    /// A daemon of another build runs there (D204), with this many
+    /// sessions; `None` where that cannot be told — over `ssh`, or here
+    /// when its processes could not be read (D223).
+    OtherBuild { daemon: String, this: String, sessions: Option<usize> },
 }
 
 /// What the daemon said of the machine it runs on (plan/remote.md, step 4).
@@ -213,7 +215,8 @@ impl Backend for Daemon {
                 let this = env!("MOLF_BUILD");
                 if let Some(running) = molf_platform::running::build(&dirs).filter(|b| b != this) {
                     if !replace {
-                        let refusal = Refusal::OtherBuild { daemon: running, this: this.to_string() };
+                        let sessions = running_sessions(&dirs);
+                        let refusal = Refusal::OtherBuild { daemon: running, this: this.to_string(), sessions };
                         let _ = sender.unbounded_send(LinkEvent::Refused(refusal));
                         return;
                     }
@@ -458,6 +461,7 @@ impl Remote {
             Some("build_mismatch") => Err(Outcome::Refused(Refusal::OtherBuild {
                 daemon: text(&status, "daemon"),
                 this: text(&status, "proxy"),
+                sessions: None,
             })),
             Some("missing") => Err(Outcome::Refused(Refusal::ServerMissing {
                 build: env!("MOLF_BUILD").to_string(),
@@ -581,6 +585,68 @@ impl Drop for Remote {
     }
 }
 
+/// How many sessions the daemon running here has, told by its processes
+/// rather than by asking it: a daemon of another build is not spoken to
+/// (D204, D223). Every session is a child of the daemon that leads a
+/// terminal of its own (`setsid` and `TIOCSCTTY` in molf-session); the
+/// other things it starts — an agent's `--version`, the login shell asked
+/// for the environment — have no terminal. `None` when the processes could
+/// not be read: then the person is asked, never the daemon replaced.
+fn running_sessions(dirs: &Dirs) -> Option<usize> {
+    let pid: u32 = std::fs::read_to_string(dirs.lock()).ok()?.trim().parse().ok()?;
+    children_with_terminal(pid)
+}
+
+#[cfg(target_os = "linux")]
+fn children_with_terminal(parent: u32) -> Option<usize> {
+    // A pid whose process is gone would count nothing, and nothing would
+    // read as "no sessions".
+    if !std::path::Path::new(&format!("/proc/{parent}")).is_dir() {
+        return None;
+    }
+    let mut count = 0;
+    for entry in std::fs::read_dir("/proc").ok()?.map_while(Result::ok) {
+        let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
+        // Gone meanwhile: not a session.
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
+        if stat_parent_with_terminal(&stat) == Some(parent) {
+            count += 1;
+        }
+    }
+    Some(count)
+}
+
+/// The parent of a `/proc/<pid>/stat` line's process when it has a
+/// controlling terminal. The name in parentheses may hold spaces and
+/// parentheses of its own: the fields are counted from its last `)`.
+#[cfg(any(target_os = "linux", test))]
+fn stat_parent_with_terminal(stat: &str) -> Option<u32> {
+    let (_, rest) = stat.rsplit_once(')')?;
+    // state ppid pgrp session tty_nr
+    let fields: Vec<&str> = rest.split_whitespace().take(5).collect();
+    let tty: i64 = fields.get(4)?.parse().ok()?;
+    (tty != 0).then(|| fields[1].parse().ok()).flatten()
+}
+
+#[cfg(target_os = "macos")]
+fn children_with_terminal(parent: u32) -> Option<usize> {
+    let out = std::process::Command::new("/bin/ps").args(["-A", "-o", "ppid=,tty="]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let parent = parent.to_string();
+    let listed = String::from_utf8_lossy(&out.stdout);
+    // `??` is no terminal.
+    let count = listed
+        .lines()
+        .filter(|line| {
+            let mut fields = line.split_whitespace();
+            fields.next() == Some(parent.as_str()) && fields.next().is_some_and(|tty| !tty.starts_with('?'))
+        })
+        .count();
+    Some(count)
+}
+
 /// The variables of [`DESKTOP_VARS`] this process has: where it draws.
 fn desktop() -> Vec<(String, String)> {
     DESKTOP_VARS.iter().filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?))).collect()
@@ -632,5 +698,62 @@ mod tests {
         assert_eq!(status["status"], "missing");
         assert!(status["path"].as_str().unwrap().ends_with(".molf/server/abc123/molf-server"));
         assert!(!status["platform"].as_str().unwrap().is_empty());
+    }
+
+    /// A session is a child with a terminal; a name with a parenthesis
+    /// and spaces of its own does not shift the fields.
+    #[test]
+    fn a_session_is_a_child_with_a_terminal() {
+        assert_eq!(stat_parent_with_terminal("812 (zsh) S 700 812 812 34817 812 4194560 0"), Some(700));
+        assert_eq!(stat_parent_with_terminal("813 (claude (x) y) S 700 813 813 34818 813 0"), Some(700));
+        assert_eq!(stat_parent_with_terminal("900 (bash) S 700 900 900 0 -1 0"), None, "no terminal");
+        assert_eq!(stat_parent_with_terminal("garbage"), None);
+    }
+
+    /// The window's own children: one that leads a terminal is counted,
+    /// one without is not, and a pid nobody has is not "no sessions".
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn children_are_counted_by_their_terminal() {
+        use std::os::{fd::FromRawFd as _, unix::process::CommandExt as _};
+        let (mut leader, mut follower) = (0, 0);
+        // SAFETY: plain calls; the descriptors are owned right after.
+        let opened = unsafe {
+            libc::openpty(&mut leader, &mut follower, std::ptr::null_mut(), std::ptr::null(), std::ptr::null())
+        };
+        assert_eq!(opened, 0);
+        let (_leader, follower) =
+            unsafe { (std::fs::File::from_raw_fd(leader), std::fs::File::from_raw_fd(follower)) };
+        let alone = || {
+            let mut command = std::process::Command::new("sleep");
+            command.arg("30");
+            // SAFETY: async-signal-safe calls between fork and exec.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::setsid();
+                    Ok(())
+                })
+            };
+            command
+        };
+        let before = children_with_terminal(std::process::id()).unwrap();
+        let mut without = alone().spawn().unwrap();
+        let mut session = alone();
+        session.stdin(follower.try_clone().unwrap());
+        // SAFETY: as above; stdin is the terminal by then.
+        unsafe {
+            session.pre_exec(|| {
+                libc::ioctl(0, libc::TIOCSCTTY, 0);
+                Ok(())
+            })
+        };
+        let mut with = session.spawn().unwrap();
+        let after = children_with_terminal(std::process::id()).unwrap();
+        for child in [&mut without, &mut with] {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert_eq!(after, before + 1);
+        assert_eq!(children_with_terminal(u32::MAX), None);
     }
 }

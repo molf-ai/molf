@@ -1146,6 +1146,62 @@ impl WindowView {
             .into_any_element()
     }
 
+    /// A daemon of another build here, with sessions, and this window has
+    /// no terminal to show: the question in the terminal's place, not only
+    /// at the foot of the list, since `molf DIR` from a hotkey otherwise
+    /// opens a window with nothing in it (D223). With the list's edge.
+    fn other_build(&self, shell: &Shell, cx: &App) -> Option<(AnyElement, bool)> {
+        use gpui_kit::component::{
+            button::{Button, ButtonVariants as _},
+            v_flex,
+        };
+        let LinkState::Refused(super::link::Refusal::OtherBuild { sessions, .. }) = shell.link_state() else {
+            return None;
+        };
+        let window = shell.model().window(self.id)?;
+        if window.groups().any(|group| group.tabs().iter().any(|tab| tab.session().is_some())) {
+            return None;
+        }
+        let body = match *sessions {
+            Some(count) => t!("daemon-other-build-body", count = count),
+            None => t!("daemon-other-build-body-unknown"),
+        };
+        let theme = cx.theme();
+        let panel = div()
+            .debug_selector(|| "other-build".into())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.background)
+            .child(
+                v_flex()
+                    .w(rems_from_px(360.))
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .child(SharedString::from(t!("daemon-other-build-title"))),
+                    )
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(SharedString::from(body)))
+                    .child(
+                        h_flex().child(
+                            Button::new("other-build-restart")
+                                .debug_selector(|| "other-build-restart".into())
+                                .label(t!("computer-restart"))
+                                .danger()
+                                .small()
+                                .on_click(|_, _, cx| shell::later(cx, |shell, _| shell.retry_computer(HERE, true))),
+                        ),
+                    ),
+            )
+            .into_any_element();
+        Some((panel, shell.list_edge() == molf_layout::ListEdge::Right))
+    }
+
     /// What the window says when it has nothing to show, or no daemon.
     fn status(&self, shell: &Shell, cx: &App) -> Option<AnyElement> {
         let text = match shell.link_state() {
@@ -1235,7 +1291,7 @@ impl Focusable for WindowView {
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shell_entity = shell::shell(cx);
-        let (title, dragging, layout, status, top_bar) = {
+        let (title, dragging, layout, status, top_bar, other_build) = {
             let shell = shell_entity.read(cx);
             let Some(model) = shell.model().window(self.id) else { return div().into_any_element() };
             // "molf", and with two or more windows "molf — N" (W8).
@@ -1247,7 +1303,8 @@ impl Render for WindowView {
             let targets: Targets =
                 shell.model().windows().iter().filter(|w| w.id != self.id).map(|w| (w.number, w.id)).collect();
             let layout = self.node(model.root(), model.active_group(), shell, &targets, cx);
-            (title, shell.drag().is_some(), layout, self.status(shell, cx), self.top_bar(shell, cx))
+            let other_build = self.other_build(shell, cx);
+            (title, shell.drag().is_some(), layout, self.status(shell, cx), self.top_bar(shell, cx), other_build)
         };
         if title != self.title {
             window.set_window_title(&title);
@@ -1279,8 +1336,17 @@ impl Render for WindowView {
                 }),
             );
         let root = self.register_actions(root, cx);
-        let body =
-            div().id("body").flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().flex().child(layout));
+        let layout = div().min_w_0().h_full().flex().child(layout);
+        let body = div().id("body").flex_1().min_h_0().flex();
+        let body = match other_build {
+            // The list keeps a column of its own at its edge, and the
+            // question takes the place of the terminal (D223).
+            Some((panel, list_right)) => {
+                let list = layout.flex_none().w(rems_from_px(300.));
+                if list_right { body.child(panel).child(list) } else { body.child(list).child(panel) }
+            }
+            None => body.child(layout.flex_1()),
+        };
         root.child(top_bar).children(status).child(body).children(sheet).into_any_element()
     }
 }

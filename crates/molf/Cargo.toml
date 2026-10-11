@@ -13,8 +13,6 @@ gpui-kit = { workspace = true, features = ["component", "assets"] }
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# gethostname(3): a `file://` link opens only when it names this machine (T8).
-libc.workspace = true
 molf-layout.workspace = true
 molf-proto.workspace = true
 molf-client.workspace = true
@@ -70,6 +68,8 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+# A child that leads a terminal, as a session does, for counting them (D223).
+libc.workspace = true
 fluent-syntax = "0.12"
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"

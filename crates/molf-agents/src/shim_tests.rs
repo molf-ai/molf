@@ -1,6 +1,6 @@
 //! The installed shims, run for real through `/bin/sh` against stand-ins for
 //! the CLIs. A stand-in only reports how it was started; what a CLI then does
-//! with its hooks is played in `molf-hook`'s end-to-end tests, where the hook
+//! with its hooks is played in `molf-server`'s end-to-end tests, where the hook
 //! binary exists.
 
 use std::{

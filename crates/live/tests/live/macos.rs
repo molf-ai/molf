@@ -185,9 +185,10 @@ fn tray() {
 
 /// An agent's turn as the daemon sees it (S8–S11): the stand-in `claude`
 /// from `fixtures/fake-bin`, found on `PATH` by the daemon's shim; its hooks
-/// travel the real path — shim, `molf-hook`, the hook socket. The first
-/// prompt names the session, the state follows the hooks, the title renames
-/// it (D106), and the end of the process ends the agent.
+/// travel the real path — shim, the `molf-hook` link to `molf-server`, the
+/// hook socket. The first prompt names the session, the state follows the
+/// hooks, the title renames it (D106), and the end of the process ends the
+/// agent.
 #[test]
 fn agent() {
     let fake_bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/fake-bin");

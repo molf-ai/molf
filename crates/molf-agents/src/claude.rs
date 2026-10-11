@@ -14,7 +14,7 @@
 //!
 //! **What was checked.** The hook schema and the payload builders were read
 //! out of the 2.1.278 bundle, and two real `claude -p` runs were made with it
-//! through the shim (`molf-hook/tests/live.rs` repeats them): `SessionStart`,
+//! through the shim (`molf-server/tests/live.rs` repeats them): `SessionStart`,
 //! `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `Stop` and
 //! `SessionEnd` fired, in that order, next to the user's own hooks for the same
 //! events. The other events below are subscribed to on the strength of the

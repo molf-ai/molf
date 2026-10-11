@@ -33,7 +33,6 @@ use molf_layout::{Place, WindowId, Workspace};
 use molf_platform::Dirs;
 use molf_proto::{Call, CallResult, Encoding, PairingClosedReason, RefusedReason, Update};
 use molf_settings::{GuiSettings, Store, gui::Bell};
-use notices::Notice;
 
 use crate::{
     gui::{
@@ -45,15 +44,17 @@ use crate::{
         folders::home_or_root,
         notify::Desktop,
         settings::SettingsView,
-        shell::{
-            config::{Config, Zoom},
-            layout::Layout,
-        },
         table::{Computer, HERE, Key, SessionTable, key},
         terminal::TerminalView,
         voice,
     },
     t,
+};
+
+use self::{
+    config::{Config, Zoom},
+    layout::Layout,
+    notices::Notice,
 };
 
 /// What is being dragged into the layout: a tab, or a row of the session list

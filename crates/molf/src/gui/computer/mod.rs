@@ -1,9 +1,11 @@
 //! The computers of the window (D201): this machine and every other one
 //! `computers` names, each with a line to its daemon. Here the shell keeps
 //! the list of them — follows `computers`, tries a new one, takes one out,
-//! names them — and the files beside say how one is reached (`link`), how
-//! its line stands and is kept (`line`), what its `ssh` asks (`ask`), how a
-//! server is put there (`install`), and the dialog that adds one (`add`).
+//! names them — and the files beside say how one is reached (`link`), what
+//! its line does (`line`), what differs between this machine and another
+//! (`origin`), how the line is kept (`reconnect`), how it stands in words
+//! (`status`), what its `ssh` asks (`ask`), how a server is put there
+//! (`install`), and the dialog that adds one (`add`).
 
 pub(crate) mod add;
 pub(crate) mod ask;
@@ -100,7 +102,6 @@ impl Shell {
         }
     }
 
-    // The tests read the state itself; every view reads `status`.
     /// How the line to this machine's daemon stands. The tests read the
     /// state itself; every view reads `status`.
     #[cfg(test)]

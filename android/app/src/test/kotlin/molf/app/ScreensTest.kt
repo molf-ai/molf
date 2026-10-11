@@ -241,6 +241,22 @@ class ScreensTest {
         org.junit.Assert.assertEquals(null, picked)
     }
 
+    /// D246: the window's two sentences under Runs on — the chosen
+    /// computer out of reach is not "dictation off there".
+    @Test
+    fun settingsRunsOnAway() {
+        compose.setContent {
+            MolfTheme {
+                molf.app.ui.SettingsScreen(
+                    hosts = listOf(workstation, laptop2.copy(state = HostState.OFFLINE, voiceHost = true)),
+                    onBack = {},
+                    onVoiceHost = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Dictation runs on laptop, and molf can't reach it now.").assertIsDisplayed()
+    }
+
     @Test
     fun homeMoreLeadsToSettings() {
         var opened = false

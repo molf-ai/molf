@@ -71,6 +71,8 @@ struct StandIn {
     machine: RefCell<Option<Facts>>,
     /// What `ssh` says instead of reaching it.
     unreachable: RefCell<Option<String>>,
+    /// ssh lets molf in, and molf itself is not there.
+    bare: std::cell::Cell<bool>,
 }
 
 impl StandIn {
@@ -217,6 +219,14 @@ impl Backend for Daemon {
             let _ = events.unbounded_send(LinkEvent::Failed(said));
             return;
         }
+        if self.0.bare.get() {
+            let _ = events.unbounded_send(LinkEvent::Refused(super::link::Refusal::ServerMissing {
+                build: "test".into(),
+                platform: "Plan9 mips".into(),
+                path: "/home/u/.molf/server/test/molf-server".into(),
+            }));
+            return;
+        }
         let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(self.facts())));
         *self.0.events.borrow_mut() = Some(events);
     }
@@ -294,6 +304,8 @@ fn launch_with_files(cx: &mut TestAppContext, daemon: Daemon, settings: Option<&
                 *daemon.0.unreachable.borrow_mut() =
                     Some(format!("ssh: Could not resolve hostname {name}: Name or service not known"));
             }
+            // A host named "bare-…" lets molf in and has no molf.
+            daemon.0.bare.set(name.starts_with("bare-"));
             others.0.borrow_mut().insert(name.to_string(), daemon.clone());
             Box::new(daemon)
         });
@@ -2252,6 +2264,31 @@ fn a_computer_is_added_only_once_it_answers(cx: &mut TestAppContext) {
     assert_eq!(computers(cx), vec!["rednite".to_string()]);
     let rednite = Others::get(cx, "rednite");
     let json = rednite.0.daemon_json.borrow().clone().expect("its daemon.json was edited");
+    assert_eq!(json["name"], serde_json::json!("studio"));
+}
+
+/// D221: a computer that only needs molf is added with the name given; the
+/// name waits for its daemon instead of failing in a notice, since the foot
+/// of the session list already says what is missing.
+#[gpui_kit::test]
+fn a_computer_without_molf_gets_its_name_once_molf_is_there(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    VisualTestContext::from_window(window, cx).update(|window, cx| super::computers::open_add(None, window, cx));
+    cx.run_until_parked();
+    cx.simulate_input(window, "bare-mac");
+    cx.simulate_keystrokes(window, "tab");
+    cx.simulate_input(window, "studio");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert!(!dialog_open(cx, window), "it is in");
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).said.clone()), Vec::<String>::new(), "no notice");
+
+    let mac = Others::get(cx, "bare-mac");
+    assert!(mac.0.daemon_json.borrow().is_none());
+    mac.0.bare.set(false);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.retry_computer(1, false)));
+    cx.run_until_parked();
+    let json = mac.0.daemon_json.borrow().clone().expect("its daemon.json was edited");
     assert_eq!(json["name"], serde_json::json!("studio"));
 }
 

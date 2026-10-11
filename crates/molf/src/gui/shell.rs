@@ -246,6 +246,10 @@ struct Line {
     /// Being tried from "Add a computer": not in `computers` until it
     /// answers, and not in the window's lists meanwhile (D221).
     trial: bool,
+    /// The name given in "Add a computer", for its `daemon.json`: kept
+    /// until a daemon there answers, since a computer that only needs molf
+    /// is added before there is anyone to tell (D221).
+    name_to_give: Option<String>,
 }
 
 impl Line {
@@ -294,6 +298,7 @@ impl Line {
             last_said: None,
             tries: 0,
             trial: false,
+            name_to_give: None,
         }
     }
 }
@@ -937,14 +942,23 @@ impl Shell {
             }
         }
         if let Some(name) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
-            let edit = SettingEdit { path: vec!["name".into()], value: Some(serde_json::json!(name)) };
-            self.request(computer, Call::EditDaemonSettings { edits: vec![edit] }, move |shell, result, cx| {
-                if let CallResult::Error(error) = result {
-                    shell.fail(computer, &error, cx);
-                }
-            });
+            self.line_mut(computer).name_to_give = Some(name);
+            if self.connected_to(computer) {
+                self.give_name(computer);
+            }
         }
         cx.notify();
+    }
+
+    /// The name given in "Add a computer" goes to the daemon there.
+    fn give_name(&mut self, computer: Computer) {
+        let Some(name) = self.line_mut(computer).name_to_give.take() else { return };
+        let edit = SettingEdit { path: vec!["name".into()], value: Some(serde_json::json!(name)) };
+        self.request(computer, Call::EditDaemonSettings { edits: vec![edit] }, move |shell, result, cx| {
+            if let CallResult::Error(error) = result {
+                shell.fail(computer, &error, cx);
+            }
+        });
     }
 
     /// The person gave up on a computer being tried: its line goes.
@@ -1885,6 +1899,11 @@ impl Shell {
     pub fn fail(&mut self, computer: Computer, error: &CallError, cx: &mut Context<Self>) {
         let host = (computer != HERE).then(|| self.computer_name(computer));
         tracing::warn!(computer, host = host.as_deref().unwrap_or("here"), "refused: {error}");
+        // Another computer off the line has its own row at the foot of the
+        // session list saying so; a notice on top would say it twice.
+        if computer != HERE && !self.connected_to(computer) {
+            return;
+        }
         self.notice(crate::errors::describe_on(error, host.as_deref()), cx);
     }
 
@@ -2059,6 +2078,7 @@ impl Shell {
         self.line_mut(computer).last_said = None;
         self.line_mut(computer).tries = 0;
         if computer != HERE {
+            self.give_name(computer);
             // A window on another machine takes no seat there (D206): the
             // list at once.
             return self.subscribe(computer);

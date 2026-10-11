@@ -976,17 +976,15 @@ fn trouble_details(
             None,
             vec![retry("computer-start", t!("computer-start"), false)],
         ),
-        Trouble::NeedsServer { platform, path } => {
-            let local = super::link::server_binary().map(|p| p.display().to_string()).unwrap_or_default();
-            let dir = std::path::Path::new(path).parent().map(|d| d.display().to_string()).unwrap_or_default();
-            let command = format!("ssh {host} mkdir -p {dir} && scp {local} {host}:{path}");
-            (
-                t!("computer-needs-molf-title", host = host.as_str(), os = os_of(platform)),
-                Some(t!("computer-needs-molf-body")),
-                Some(command),
-                vec![retry("computer-retry", t!("computer-retry"), false)],
-            )
-        }
+        // Only where it goes, not a command: what this machine has does not
+        // run there (one that would was put there already, D212), and the
+        // server for that system comes from wherever the person gets molf.
+        Trouble::NeedsServer { platform, path } => (
+            t!("computer-needs-molf-title", host = host.as_str(), os = os_of(platform)),
+            Some(t!("computer-needs-molf-body", os = os_of(platform))),
+            Some(path.clone()),
+            vec![retry("computer-retry", t!("computer-retry"), false)],
+        ),
         Trouble::Installing { path, .. } => {
             (t!("computer-installing-title", host = host.as_str()), Some(path.clone()), None, Vec::new())
         }

@@ -487,12 +487,19 @@ fn a_line_without_its_list_is_made_again() {
     let a = line.attempt();
     assert_eq!(connects(&line.apply(Event::Fired(Timer::Retry(a), T0))), [a + 1]);
 
-    let mut line = serving(far());
+    let mut line = serving(phone());
     assert_eq!(line.apply(Event::Fired(Timer::List(1), T0)), [], "listed in time");
-    let mut line = far();
+    let mut line = phone();
     line.apply(Event::Start);
     line.apply(Event::Reached(1));
     let effects = line.apply(Event::Listed(1, Err(None), T0));
     assert_eq!(effects[0], Effect::Disconnect);
     assert_eq!(waits(&effects), [QUICK]);
+
+    // The window waits as long as the connection lives, and says a refusal.
+    let mut line = far();
+    line.apply(Event::Start);
+    line.apply(Event::Reached(1));
+    line.apply(Event::Listed(1, Err(None), T0));
+    assert_eq!(line.state(), &LinkState::NoSessionList(None));
 }

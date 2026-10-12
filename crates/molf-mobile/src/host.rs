@@ -182,12 +182,7 @@ impl HostLink {
 
     /// Where the line stands, as the phone shows it (D246, D250).
     pub fn state(&self) -> HostState {
-        match self.model.lock().unwrap().line.state() {
-            LinkState::Connected => HostState::Connected,
-            LinkState::Connecting => HostState::Connecting,
-            LinkState::SignInFailed(_) => HostState::NotPaired,
-            _ => HostState::Offline,
-        }
+        shown(&self.model.lock().unwrap().line)
     }
 
     /// Asks for the screen of `session` at this size: a new showing, or a
@@ -392,6 +387,19 @@ impl HostLink {
     }
 }
 
+/// Where a line stands, as the phone shows it (D246, D250).
+fn shown(line: &molf_core::line::Line) -> HostState {
+    match line.state() {
+        LinkState::Connected => HostState::Connected,
+        LinkState::Connecting => HostState::Connecting,
+        // The phone says every try as it makes it, the retries of a
+        // computer out of reach too (its words since MB7).
+        LinkState::Reconnecting if line.trying() => HostState::Connecting,
+        LinkState::SignInFailed(_) => HostState::NotPaired,
+        _ => HostState::Offline,
+    }
+}
+
 /// `Attach` for a showing, answered to the host's thread with the try it
 /// was asked in.
 fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, attempt: Attempt, session: SessionId) {
@@ -481,9 +489,19 @@ impl Worker {
 
     /// An event of the line, and what its core says to do.
     fn line(&mut self, event: Event) {
-        let effects = self.model.lock().unwrap().line.apply(event);
+        let (before, effects, after) = {
+            let mut model = self.model.lock().unwrap();
+            let before = shown(&model.line);
+            let effects = model.line.apply(event);
+            (before, effects, shown(&model.line))
+        };
         for effect in effects {
             self.carry_out(effect);
+        }
+        // What the phone shows of the host moved — a state, or a try begun
+        // or over.
+        if before != after {
+            self.inner.listener.hosts_changed();
         }
     }
 
@@ -515,7 +533,6 @@ impl Worker {
             Effect::Changed => {
                 let online = self.model.lock().unwrap().line.connected();
                 self.inner.online(&self.host, online);
-                self.inner.listener.hosts_changed();
             }
             // The phone has no seat, no `ssh`, no window and no server to
             // put anywhere: its policy never asks for these.

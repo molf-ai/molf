@@ -59,8 +59,10 @@ pub struct Policy {
     /// How long a line outlives its client's trip to the background (D126).
     pub grace: Duration,
     /// How long the list may take once the line is up, before the line is
-    /// taken for broken: a half-open socket says nothing (MB7). `None`:
-    /// waited for as long as the connection lives.
+    /// taken for broken: a half-open socket says nothing (MB7) — and a
+    /// refused list, too, is then a broken line, tried again. `None`: the
+    /// list is waited for as long as the connection lives, and a refusal is
+    /// said (`NoSessionList`) and waits for the person, as the window does.
     pub list_wait: Option<Duration>,
 }
 
@@ -420,6 +422,11 @@ impl Line {
         self.trial
     }
 
+    /// A try is under way now.
+    pub fn trying(&self) -> bool {
+        self.trying
+    }
+
     pub fn attempt(&self) -> Attempt {
         self.attempt
     }
@@ -733,12 +740,14 @@ impl Line {
             }
             // The daemon beside the window that will not list is said: the
             // window has nothing else to show.
-            Err(error) if self.policy.local => {
+            Err(error) if self.policy.list_wait.is_none() => {
                 self.state = LinkState::NoSessionList(error);
-                out.push(Effect::ShowWindow { list: false });
+                if self.policy.local {
+                    out.push(Effect::ShowWindow { list: false });
+                }
             }
-            // Another computer's: a line that serves nothing is a line
-            // that broke, tried again at the pace of one out of reach.
+            // A client that bounds the wait: a line that serves nothing is a
+            // line that broke, tried again at the pace of one out of reach.
             Err(error) => {
                 let reason = error.map_or_else(|| "no session list".to_string(), |e| e.to_string());
                 self.list_failed(Failure::Daemon(reason), at, out);

@@ -35,9 +35,9 @@
    - `ScreenReplica` в `molf-server` нужна только тестам (`tracker.rs`)
      — dev-зависимость.
    - `machine::local` (`molf-client/src/machine.rs`; зовут демон в
-     `hub/mod.rs:129` и окно в `gui/shell/mod.rs:210`): чтение машины —
-     оболочки из `/etc/shells` (`distinct_shells`), домашний каталог,
-     оболочка входа — в `molf-platform::host`, рядом с `host::name`.
+     `hub/mod.rs:129` и окно в `gui/shell/mod.rs:210`): оболочки из
+     `/etc/shells` (`distinct_shells`) — в `molf-platform::host`, рядом с
+     `host::name`, `home` и `login_shell`, которые уже там.
      Сборка `molf_proto::Machine` из этих фактов остаётся в
      `molf-client`: целиком в `molf-platform` она не переезжает, у него
      нет ребра к `molf-proto` и не нужно.

@@ -779,8 +779,6 @@ private class ScriptedCore : CoreInterface {
     }
     override fun pair(link: String): String = pair.invoke()
     override fun forget(computer: String) { calls += "forget $computer" }
-    override fun start() { calls += "start" }
-    override fun stop() { calls += "stop" }
     override fun background() { calls += "background" }
     override fun foreground() { calls += "foreground" }
     override fun networkChanged() { calls += "networkChanged" }

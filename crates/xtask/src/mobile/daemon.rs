@@ -32,6 +32,9 @@ pub struct Daemon {
     /// What the daemon's environment gets on top of ours: the stand-in
     /// agent's directory on `PATH`, its gate.
     env: Vec<(String, String)>,
+    /// What the computer calls itself in its `daemon.json` (D218); the
+    /// host's name without one.
+    name: Option<String>,
 }
 
 impl Daemon {
@@ -44,6 +47,22 @@ impl Daemon {
     /// As `start`, with `env` added to the daemon's environment — and so
     /// to every shell it starts.
     pub fn start_with(workspace: &Path, out: &Path, env: Vec<(String, String)>) -> Result<Self, String> {
+        Self::start_as(workspace, out, env, None)
+    }
+
+    /// As `start`, a computer that calls itself `name` (D218): a second
+    /// daemon on the same machine is told apart from the first by it, as
+    /// two computers are.
+    pub fn start_named(workspace: &Path, out: &Path, name: &str) -> Result<Self, String> {
+        Self::start_as(workspace, out, Vec::new(), Some(name.to_string()))
+    }
+
+    fn start_as(
+        workspace: &Path,
+        out: &Path,
+        env: Vec<(String, String)>,
+        name: Option<String>,
+    ) -> Result<Self, String> {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let built = Command::new(&cargo)
             .current_dir(workspace)
@@ -73,7 +92,7 @@ impl Daemon {
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
             .map_err(|e| e.to_string())?;
-        let daemon = Self { dirs, binary, root, port, env };
+        let daemon = Self { dirs, binary, root, port, env, name };
         daemon.write_config()?;
         daemon.spawn()?;
         Ok(daemon)
@@ -96,10 +115,11 @@ impl Daemon {
         } else {
             format!(r#", "mobile": {{ "extra_keys": {extra_keys} }}"#)
         };
+        let name = self.name.as_ref().map(|name| format!(r#", "name": "{name}""#)).unwrap_or_default();
         std::fs::write(
             self.dirs.daemon_file(),
             format!(
-                r#"{{ "tray": false, "net": {{ "enabled": true, "listen": ["127.0.0.1:{}"] }}, "voice": {{ "enabled": {voice} }}{mobile} }}"#,
+                r#"{{ "tray": false, "net": {{ "enabled": true, "listen": ["127.0.0.1:{}"] }}, "voice": {{ "enabled": {voice} }}{mobile}{name} }}"#,
                 self.port
             ),
         )
@@ -219,15 +239,15 @@ impl Daemon {
 
     pub fn stop(&self) -> Result<(), String> {
         let status = Command::new(&self.binary)
-            .arg("--stop")
+            .arg("stop")
             .args(self.dirs.as_args())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .map_err(|e| format!("molf --stop: {e}"))?;
+            .map_err(|e| format!("molf-server stop: {e}"))?;
         if !status.success() {
-            return Err("molf --stop failed".into());
+            return Err("molf-server stop failed".into());
         }
         Ok(())
     }
@@ -236,7 +256,7 @@ impl Daemon {
 /// A scenario that failed returns early, past its `stop`: the daemon is
 /// stopped here all the same. With `net.enabled` it never leaves by
 /// itself (MB11), and every failed run left one behind — dozens of them
-/// were found running. A second `--stop` after the scenario's own finds no
+/// were found running. A second `stop` after the scenario's own finds no
 /// daemon and changes nothing.
 impl Drop for Daemon {
     fn drop(&mut self) {

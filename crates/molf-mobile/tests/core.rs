@@ -479,6 +479,20 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
         screen_text(&core, &host, session.id.0)
     );
     core.key(host.clone(), session.id.0, "c".into(), 2, Some("c".into()));
+    // Ended, the mouse off and a line from the desk: the phone sees it.
+    // Typed only once `^C` is through — over another connection, and the
+    // terminal throws away whatever input was waiting when it took it.
+    assert!(until(|| screen_text(&core, &host, session.id.0).contains("^C")));
+    desk.input(
+        session.id,
+        session.incarnation,
+        InputEvent::Text { text: "printf '\\033[?1000l'; echo after-cat-v\n".into() },
+    );
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("after-cat-v")),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
     core.mark_seen(host.clone(), session.id.0);
 
     // Detached: no more screens; a wrong session is a notice, not a crash.

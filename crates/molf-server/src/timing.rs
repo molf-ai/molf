@@ -83,9 +83,8 @@ impl Timing {
         for pair in text.split(',').map(str::trim).filter(|pair| !pair.is_empty()) {
             // Zero is as bad as no number: a zero socket timeout is refused
             // outright (every handshake would fail), and a zero poll spins.
-            let parsed = pair
-                .split_once('=')
-                .and_then(|(name, ms)| Some((name, ms.parse::<u64>().ok().filter(|ms| *ms > 0)?)));
+            let parsed =
+                pair.split_once('=').and_then(|(name, ms)| Some((name, ms.parse::<u64>().ok().filter(|ms| *ms > 0)?)));
             let Some((name, ms)) = parsed else {
                 tracing::warn!("{ENV}: not name=milliseconds above zero: {pair}");
                 continue;

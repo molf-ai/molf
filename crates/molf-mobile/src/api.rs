@@ -10,6 +10,7 @@ use molf_client::Client;
 use molf_core::{
     attention::{self, Ask},
     line, lists,
+    order::Order,
     provider::{Candidate, Capability},
     sessions,
 };
@@ -87,6 +88,13 @@ pub(crate) struct Inner {
     /// are: two writers racing out of `stored` must not let the older
     /// bytes land last.
     written: Mutex<u64>,
+    /// The number of the last copy of the order taken out of `lists`,
+    /// counted under `lists`; and of the one last put into `stored`,
+    /// changed under `stored`. The two locks are never held together, so
+    /// two threads that both saw the order change may reach `stored` in
+    /// either order: the copy taken later wins, the earlier one is dropped.
+    order_taken: std::sync::atomic::AtomicU64,
+    order_kept: std::sync::atomic::AtomicU64,
     links: Mutex<HashMap<Fingerprint, ComputerLink>>,
     /// Whether the app is in front: a line is started only then (MB7). One
     /// already running keeps its connection for the grace on its own.
@@ -119,6 +127,8 @@ impl Core {
                 lists: Mutex::new(lists),
                 made: std::sync::atomic::AtomicU64::new(0),
                 written: Mutex::new(0),
+                order_taken: std::sync::atomic::AtomicU64::new(0),
+                order_kept: std::sync::atomic::AtomicU64::new(0),
                 links: Mutex::new(HashMap::new()),
                 active: std::sync::atomic::AtomicBool::new(false),
                 dictation: Mutex::new(None),
@@ -706,13 +716,8 @@ impl Inner {
             }
         }
         if order {
-            let order = self.lists.lock().sessions().order().clone();
-            let write = {
-                let mut stored = self.stored.lock();
-                stored.order = order;
-                self.snapshot(&stored)
-            };
-            self.write(write);
+            let order = self.take_order();
+            self.keep_order(order);
         }
         for computer in changed {
             self.listener.sessions_changed(computer);
@@ -734,6 +739,30 @@ impl Inner {
                 }
             }
         }
+    }
+
+    /// The person's order as `lists` has it now, numbered under their lock:
+    /// numbers then follow the order of the copies.
+    fn take_order(&self) -> (u64, Order<Key>) {
+        let lists = self.lists.lock();
+        let number = self.order_taken.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        (number, lists.sessions().order().clone())
+    }
+
+    /// A copy of the order into `stored` and the blob, unless one taken
+    /// after it is there already: the late thread would put an older
+    /// order back.
+    fn keep_order(&self, (number, order): (u64, Order<Key>)) {
+        let write = {
+            let mut stored = self.stored.lock();
+            if number < self.order_kept.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            self.order_kept.store(number, std::sync::atomic::Ordering::Relaxed);
+            stored.order = order;
+            self.snapshot(&stored)
+        };
+        self.write(write);
     }
 
     fn send(&self, computer: &str, call: Call) {
@@ -806,4 +835,44 @@ fn init_logging() {
                 tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).with_writer(std::io::stderr).try_init();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Deaf;
+    impl Listener for Deaf {
+        fn computers_changed(&self) {}
+        fn sessions_changed(&self, _: String) {}
+        fn screen_changed(&self, _: String, _: u64) {}
+        fn settings_changed(&self, _: String) {}
+        fn notice(&self, _: String, _: Notice) {}
+        fn attention(&self, _: String, _: u64, _: String, _: AgentDot) {}
+        fn attention_gone(&self, _: String, _: u64) {}
+        fn dictation_done(&self, _: String, _: u64, _: String, _: bool, _: Option<Notice>, _: Option<String>) {}
+    }
+
+    /// Two threads both saw the order change, and the one that copied it
+    /// first reaches `stored` last: the later copy stays, in memory and in
+    /// the blob.
+    #[test]
+    fn an_older_copy_of_the_order_does_not_land_last() {
+        let storage: Arc<crate::store::MemoryStorage> = Arc::default();
+        let core = Core::new(storage.clone(), Arc::new(Deaf), "Pixel 8".into());
+        let inner = &core.inner;
+        let restore = |keys: Vec<Key>| {
+            let _ = inner.lists.lock().apply(lists::Event::Sessions(sessions::Event::Restore(Order::new(keys))));
+        };
+        restore(vec![Key::new("a", 1)]);
+        let older = inner.take_order();
+        restore(vec![Key::new("a", 2), Key::new("a", 1)]);
+        let newer = inner.take_order();
+        let now = newer.1.clone();
+        inner.keep_order(newer);
+        inner.keep_order(older);
+        assert_eq!(inner.stored.lock().order, now);
+        let kept = Stored::load(crate::store::MemoryStorage::with(storage.bytes().expect("written")).as_ref());
+        assert_eq!(kept.order, now);
+    }
 }

@@ -267,7 +267,9 @@ impl Window {
     fn same_layout(&self, other: &Window) -> bool {
         self.id == other.id
             && self.number == other.number
-            && self.list_share == other.list_share
+            // Bit for bit: any change of the share is a change of the
+            // layout, however small.
+            && self.list_share.to_bits() == other.list_share.to_bits()
             && self.root == other.root
             && self.active_group == other.active_group
     }

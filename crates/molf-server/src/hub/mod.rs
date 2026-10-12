@@ -111,21 +111,23 @@ pub struct Hub {
     net: Arc<Net>,
 }
 
+/// Everything the daemon's parts are, handed to [`Hub::new`] once, by
+/// `Daemon::assemble` (and the hub's own tests).
+pub struct Parts {
+    pub dirs: Dirs,
+    pub config: DaemonSettings,
+    pub launcher: Launcher,
+    pub tray: Arc<Tray>,
+    pub leaving: Sender<()>,
+    pub addresses: Box<dyn AddressSource>,
+    pub settings: Arc<SettingsFile>,
+    pub agents: Arc<Mutex<Vec<InstalledAgent>>>,
+    pub timing: Timing,
+}
+
 impl Hub {
-    // Everything the daemon's parts are, handed over once, by `Daemon::assemble`
-    // only: a struct for it would be this list again under another name.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        dirs: Dirs,
-        config: DaemonSettings,
-        launcher: Launcher,
-        tray: Arc<Tray>,
-        leaving: Sender<()>,
-        addresses: Box<dyn AddressSource>,
-        settings: Arc<SettingsFile>,
-        agents: Arc<Mutex<Vec<InstalledAgent>>>,
-        timing: Timing,
-    ) -> Arc<Self> {
+    pub fn new(parts: Parts) -> Arc<Self> {
+        let Parts { dirs, config, launcher, tray, leaving, addresses, settings, agents, timing } = parts;
         let clock = Clock::start();
         Arc::new_cyclic(|hub: &Weak<Hub>| {
             let net = Arc::new(Net::new(hub.clone(), &dirs, addresses));

@@ -244,17 +244,17 @@ impl Daemon {
         adapters::install(&dirs, agents.clone(), |_| {});
         let launcher = Launcher::install(&dirs);
         let (leave, leaving) = channel();
-        let hub = Hub::new(
+        let hub = Hub::new(hub::Parts {
             dirs,
-            config.config(),
+            config: config.config(),
             launcher,
-            tray::Tray::new(tray),
-            leave,
+            tray: tray::Tray::new(tray),
+            leaving: leave,
             addresses,
-            config.file(),
+            settings: config.file(),
             agents,
             timing,
-        );
+        });
         config.attach(&hub);
         let hooks = adapters::listen(&hub);
         hub.net().start();

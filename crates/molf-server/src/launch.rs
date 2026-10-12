@@ -23,6 +23,22 @@ use molf_settings::{
     daemon::{OptionAsAlt, OptionSide},
 };
 
+/// One process of one session, as the hub asks for it: everything
+/// [`Launcher::launch`] needs that is not the daemon's settings.
+pub struct Start {
+    pub session: SessionId,
+    pub incarnation: u32,
+    pub cwd: PathBuf,
+    /// `None` is the shell: the setting's, else the login shell.
+    pub program: Option<String>,
+    pub args: Vec<String>,
+    pub cols: u16,
+    pub rows: u16,
+    /// Foreground and background a client asked for, `0xRRGGBB`.
+    pub colors: Option<(u32, u32)>,
+    pub palette: Option<[molf_session::Rgb; 16]>,
+}
+
 const ZSHENV: &str = include_str!("../shell/zshenv");
 const ZSH: &str = include_str!("../shell/molf.zsh");
 const BASHRC: &str = include_str!("../shell/bashrc");
@@ -64,20 +80,8 @@ impl Launcher {
         *self.desktop.lock().unwrap() = Some(desktop);
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn launch(
-        &self,
-        config: &DaemonSettings,
-        session: SessionId,
-        incarnation: u32,
-        cwd: PathBuf,
-        program: Option<String>,
-        args: Vec<String>,
-        cols: u16,
-        rows: u16,
-        colors: Option<(u32, u32)>,
-        palette: Option<[molf_session::Rgb; 16]>,
-    ) -> Launch {
+    pub fn launch(&self, config: &DaemonSettings, start: Start) -> Launch {
+        let Start { session, incarnation, cwd, program, args, cols, rows, colors, palette } = start;
         let mut launch = Launch::shell(cwd);
         let is_shell = program.is_none();
         launch.program = program

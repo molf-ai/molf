@@ -20,3 +20,6 @@ tungstenite = { workspace = true, optional = true }
 [features]
 default = ["framing"]
 framing = ["dep:tungstenite"]
+
+[lints]
+workspace = true

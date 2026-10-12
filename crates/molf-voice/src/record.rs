@@ -344,6 +344,10 @@ fn resample(samples: &[i16], rate: u32) -> Result<Vec<i16>, Error> {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::float_cmp,
+    reason = "each value compared is exact by construction (a table, a file, a literal, an exact division): equality is the claim"
+)]
 mod tests {
     use std::{sync::mpsc, thread};
 

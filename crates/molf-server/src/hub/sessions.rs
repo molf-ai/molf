@@ -12,7 +12,7 @@ use molf_session::Session;
 use super::{Hub, random_u64};
 use crate::{
     entry::{Entry, Meta},
-    launch::Launcher,
+    launch::{Launcher, Start},
     registry::{Registry, Removed},
 };
 
@@ -108,8 +108,8 @@ impl Hub {
         };
 
         let palette = palette.map(|colors| colors.map(crate::convert::to_rgb));
-        let launch =
-            self.launcher.launch(&config, entry.id, incarnation, cwd, program, args, cols, rows, colors, palette);
+        let start = Start { session: entry.id, incarnation, cwd, program, args, cols, rows, colors, palette };
+        let launch = self.launcher.launch(&config, start);
         let (hub, weak_entry) = (Arc::downgrade(self), Arc::downgrade(entry));
         // Holds neither the hub nor the entry: a session that is gone must
         // not be kept by the reader of its dying pty.

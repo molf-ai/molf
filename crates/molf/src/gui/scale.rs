@@ -49,6 +49,10 @@ pub fn scaled_px(px: f32, window: &Window) -> Pixels {
     rems_from_px(px).to_pixels(window.rem_size())
 }
 
+#[allow(
+    clippy::float_cmp,
+    reason = "each value compared is exact by construction (a table, a file, a literal, an exact division): equality is the claim"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;

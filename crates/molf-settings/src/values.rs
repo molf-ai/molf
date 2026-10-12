@@ -120,6 +120,10 @@ impl JsonSchema for Program {
     }
 }
 
+#[allow(
+    clippy::float_cmp,
+    reason = "each value compared is exact by construction (a table, a file, a literal, an exact division): equality is the claim"
+)]
 #[cfg(test)]
 mod tests {
     use serde_json::json;

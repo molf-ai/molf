@@ -53,3 +53,6 @@ molf-server.workspace = true
 molf-agents.workspace = true
 molf-platform.workspace = true
 tempfile = "3"
+
+[lints]
+workspace = true

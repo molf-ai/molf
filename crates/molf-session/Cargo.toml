@@ -10,3 +10,6 @@ libc.workspace = true
 # `wake`: the reader hears of the program's exit while it waits on the pty.
 molf-platform.workspace = true
 tracing.workspace = true
+
+[lints]
+workspace = true

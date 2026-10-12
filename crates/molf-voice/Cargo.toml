@@ -35,3 +35,6 @@ service = ["dep:serde_json", "dep:base64", "dep:ureq"]
 [[example]]
 name = "transcribe"
 required-features = ["service"]
+
+[lints]
+workspace = true

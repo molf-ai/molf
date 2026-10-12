@@ -33,6 +33,10 @@ pub fn seconds(pcm: &[u8]) -> f32 {
     pcm.len() as f32 / (SAMPLE_RATE as f32 * 2.0)
 }
 
+#[allow(
+    clippy::float_cmp,
+    reason = "each value compared is exact by construction (a table, a file, a literal, an exact division): equality is the claim"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;

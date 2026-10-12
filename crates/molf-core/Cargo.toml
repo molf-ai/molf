@@ -14,3 +14,6 @@ publish.workspace = true
 molf-proto = { path = "../molf-proto", default-features = false }
 molf-layout.workspace = true
 serde.workspace = true
+
+[lints]
+workspace = true

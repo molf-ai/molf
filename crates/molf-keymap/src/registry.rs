@@ -62,18 +62,7 @@ pub enum Label {
 }
 
 impl Label {
-    /// The key for a concrete invocation, e.g. a row of the keymap window.
-    /// `None` if the arguments do not pick a variant.
-    pub fn key_for(&self, args: Option<&Value>) -> Option<&'static str> {
-        match self {
-            Label::Key(key) => Some(key),
-            Label::ByVariant { field, keys } => {
-                let chosen = args?.get(field)?.as_str()?;
-                keys.iter().find(|(variant, _)| *variant == chosen).map(|(_, key)| *key)
-            }
-        }
-    }
-
+    /// Every message the label may show: the catalogue gate's question.
     pub fn keys(&self) -> Vec<&'static str> {
         match self {
             Label::Key(key) => vec![key],
@@ -501,9 +490,6 @@ mod tests {
             assert_eq!(&labelled, choices, "{}", spec.id);
         }
         let focus = command("workspace::FocusPane").unwrap();
-        assert_eq!(focus.label.key_for(Some(&json!({ "dir": "left" }))), Some("cmd-workspace-focus-pane-left"));
-        assert_eq!(focus.label.key_for(None), None);
-
         let ways = focus.invocations();
         assert_eq!(ways.len(), 4);
         assert_eq!(ways[2].args, Some(json!({ "dir": "left" })));

@@ -196,10 +196,25 @@ X11. Мышь в слое 3 поэтому прибавляет к ним пол
 сообщения и на переводе с другими переменными. Гейт — часть слоя 1 и зелёный с
 первого коммита.
 
+## Линтер
+
+**TS10. `cargo clippy --workspace --all-targets -- -D warnings` чистый**, с
+небольшим набором из pedantic поверх умолчаний — `[workspace.lints]` в
+корневом `Cargo.toml`, каждый крейт его берёт (`[lints] workspace =
+true`): `float_cmp` и `too_many_lines` с порогом 150 (`clippy.toml`;
+умолчание 100 сработало бы на каждом `render`, который — одно дерево
+элементов). Точное сравнение чисел с плавающей точкой — только в тестах,
+где значение точно по построению (таблица, файл, литерал), с
+`#[allow(…, reason)]` на модуле. `unreachable_pub` нет: модули
+`molf-server` закрыты, неиспользуемое ловит `dead_code`.
+`too_many_arguments` не заглушается нигде, кроме метода D-Bus в `live`
+(`Notify`): его аргументы — сигнатура протокола.
+
 ## Команды
 
 ```sh
 cargo test --workspace --exclude live   # слои 1 и 2, без дисплея; то же на macOS
+cargo clippy --workspace --all-targets -- -D warnings   # TS10
 cargo xtask live [фильтр]               # слой 3, внутри nix develop: Xvfb на Linux, настоящий стол на macOS (TS9)
 ```
 

@@ -21,17 +21,17 @@ const REACH: Duration = Duration::from_millis(200);
 fn hub(temp: &tempfile::TempDir) -> Arc<Hub> {
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     let file = crate::settings::open(&dirs);
-    Hub::new(
-        dirs.clone(),
-        file.config(),
-        Launcher::install(&dirs),
-        Tray::new(None),
-        mpsc::channel().0,
-        Box::new(crate::SystemAddresses),
-        file.file(),
-        Arc::new(Mutex::new(Vec::new())),
-        Default::default(),
-    )
+    Hub::new(super::Parts {
+        dirs: dirs.clone(),
+        config: file.config(),
+        launcher: Launcher::install(&dirs),
+        tray: Tray::new(None),
+        leaving: mpsc::channel().0,
+        addresses: Box::new(crate::SystemAddresses),
+        settings: file.file(),
+        agents: Arc::new(Mutex::new(Vec::new())),
+        timing: Default::default(),
+    })
 }
 
 /// A client of `hub`, and what is queued for it.

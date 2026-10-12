@@ -1,0 +1,2 @@
+# `too_many_lines` (workspace lints): a function longer than this is two.
+too-many-lines-threshold = 150

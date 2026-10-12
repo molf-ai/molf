@@ -1,6 +1,11 @@
 //! Tabs, groups, splits and windows: what windowing.md accepts for the
 //! layout, and the gestures of the layout spike.
 
+#![allow(
+    clippy::float_cmp,
+    reason = "each value compared is exact by construction (a table, a file, a literal, an exact division): equality is the claim"
+)]
+
 use super::*;
 
 /// Acceptance 1: a tab dragged onto the right edge of its group makes a

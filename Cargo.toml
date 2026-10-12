@@ -70,3 +70,13 @@ opt-level = 3
 [profile.release]
 # A stack in the daemon's log is worth the bytes (A10).
 debug = 1
+
+# A small pedantic set on top of the default (step 10 of the architecture
+# pass). `float_cmp`: a pixel or a scale compared with `==` is a bug the day
+# it is computed rather than written. `too_many_lines`, at 150 (clippy.toml)
+# — the default 100 fires on every `render` that is just one tree of
+# elements. Not `unreachable_pub`: `molf-server`'s modules are closed, and
+# `dead_code` already finds what nothing uses.
+[workspace.lints.clippy]
+float_cmp = "warn"
+too_many_lines = "warn"

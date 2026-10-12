@@ -254,14 +254,18 @@ impl SessionList {
     /// leaves the session as it was.
     fn stop(&mut self, session: Key, window: &mut Window, cx: &mut Context<Self>) {
         let shell = shell::shell(cx);
-        let (alive, name) = {
+        let (stop, name) = {
             let shell = shell.read(cx);
-            (shell.agent_alive(session), shell.session(session).map(|s| s.name.clone()).unwrap_or_default())
+            (shell.stop_of(session), shell.session(session).map(|s| s.name.clone()).unwrap_or_default())
         };
-        if !alive {
-            shell::later(cx, move |shell, cx| shell.stop(session, cx));
-            return;
-        }
+        let incarnation = match stop {
+            None => return,
+            Some(molf_core::sessions::Stop::Kill { incarnation }) => {
+                shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
+                return;
+            }
+            Some(molf_core::sessions::Stop::Ask { incarnation }) => incarnation,
+        };
         window.open_alert_dialog(cx, move |alert, _, _| {
             alert
                 .confirm()
@@ -274,7 +278,7 @@ impl SessionList {
                         .cancel_text(t!("dialog-cancel")),
                 )
                 .on_ok(move |_, _, cx| {
-                    shell::later(cx, move |shell, cx| shell.stop(session, cx));
+                    shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
                     true
                 })
         });
@@ -287,15 +291,7 @@ impl SessionList {
         let Dragged::Session(session) = *drag else { return };
         let Slot { index: to, pinned } = self.drop_index.take().unwrap_or(fallback);
         shell::shell(cx).update(cx, |shell, _| shell.take_drag());
-        shell::later(cx, move |shell, cx| {
-            // A session that ended while it was dragged has no place
-            // to move from, and nothing to ask the daemon.
-            let Some(from) = shell.position(session) else { return };
-            // `to` counts the row being moved; the order's index is after
-            // it is taken out.
-            let index = if to > from { to - 1 } else { to };
-            shell.reorder(session, index, pinned, cx);
-        });
+        shell::later(cx, move |shell, cx| shell.move_row(session, to, pinned, cx));
         cx.notify();
     }
 

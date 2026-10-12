@@ -18,6 +18,16 @@ use molf_proto::{SessionId, SessionInfo, Update};
 
 use crate::{list::SessionList, order::Order};
 
+/// What Stop does to a session (S2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// A living agent ends with it: the person is asked first. A yes ends
+    /// this process — not a shell that replaced it meanwhile.
+    Ask { incarnation: u32 },
+    /// Nothing the person would miss: it ends at once.
+    Kill { incarnation: u32 },
+}
+
 /// How a client names a session: a computer of its own naming, and that
 /// computer's daemon's id. Two daemons number their sessions alike.
 pub trait Key: Clone + Eq + Hash + std::fmt::Debug {
@@ -72,6 +82,9 @@ pub enum Event<K: Key> {
     /// — into the section `pinned` names. Among every row shown, or among
     /// one computer's when the client shows one at a time.
     Place { key: K, index: usize, pinned: bool, among: Option<K::Computer> },
+    /// The row dragged to `to` and let go: `to` counts the rows as they
+    /// were shown, the dragged one still among them; otherwise as `Place`.
+    Move { key: K, to: usize, pinned: bool, among: Option<K::Computer> },
     /// The order the client kept from its last run.
     Restore(Order<K>),
 }
@@ -150,6 +163,16 @@ impl<K: Key> Sessions<K> {
         self.get(key).map(|s| s.incarnation)
     }
 
+    /// What Stop does to this session, or `None` when it is gone: Stop
+    /// names the process the row showed, and a row already gone has none
+    /// left to name. A question, not an event — nothing here changes until
+    /// the daemon says the session ended.
+    pub fn stop(&self, key: &K) -> Option<Stop> {
+        let session = self.get(key)?;
+        let incarnation = session.incarnation;
+        Some(if session.agent.is_some() { Stop::Ask { incarnation } } else { Stop::Kill { incarnation } })
+    }
+
     /// How many rows are pinned: they are the list's first.
     pub fn pinned_count(&self) -> usize {
         self.lists.values().map(SessionList::pinned_count).sum()
@@ -217,6 +240,18 @@ impl<K: Key> Sessions<K> {
             }
             Event::Pin(key, pinned) => self.pin(key, pinned, &mut out),
             Event::Place { key, index, pinned, among } => self.place(key, index, pinned, among, &mut out),
+            Event::Move { key, to, pinned, among } => {
+                // A session that ended while it was dragged has no place to
+                // move from, and nothing to ask the daemon.
+                let shown = match &among {
+                    Some(among) => self.arranged_of(among),
+                    None => self.arranged.clone(),
+                };
+                let Some(from) = shown.iter().position(|k| *k == key) else { return out };
+                // The order's index is counted once the row is taken out.
+                let index = if to > from { to - 1 } else { to };
+                self.place(key, index, pinned, among, &mut out);
+            }
             Event::Restore(order) => {
                 self.order = order;
                 self.arrange(&mut out);
@@ -449,6 +484,48 @@ mod tests {
         s.apply(Event::Place { key: (a.clone(), 2), index: 0, pinned: false, among: Some(a.clone()) });
         assert_eq!(s.arranged_of(&a), vec![(a.clone(), 2), (a.clone(), 1)]);
         assert_eq!(s.arranged().last(), Some(&(b, 1)));
+    }
+
+    /// S2, D210: a row dragged down is put where it was let go — the
+    /// gap it leaves is not counted twice; dragged up, at the gap; dragged
+    /// onto itself, nowhere new. Among one computer's rows the same.
+    #[test]
+    fn a_dragged_row_lands_where_it_was_let_go() {
+        let mut s = sessions(&[1, 2, 3, 4]);
+        let drag = |key, to| Event::Move { key, to, pinned: false, among: None };
+        s.apply(drag(k(1), 3));
+        assert_eq!(shown(&s), vec![k(2), k(3), k(1), k(4)], "down: before the fourth row");
+        s.apply(drag(k(4), 0));
+        assert_eq!(shown(&s), vec![k(4), k(2), k(3), k(1)], "up: before the first");
+        s.apply(drag(k(3), 2));
+        assert_eq!(shown(&s), vec![k(4), k(2), k(3), k(1)], "onto itself");
+        s.apply(drag(k(2), 4));
+        assert_eq!(shown(&s), vec![k(4), k(3), k(1), k(2)], "past the end");
+        assert_eq!(s.apply(drag(k(9), 0)), [], "ended while dragged");
+
+        let mut s: Sessions<(String, u64)> = Sessions::default();
+        let (a, b) = (String::from("a"), String::from("b"));
+        s.apply(Event::Listed(b.clone(), vec![info(1)]));
+        s.apply(Event::Listed(a.clone(), vec![info(1), info(2), info(3)]));
+        s.apply(Event::Move { key: (a.clone(), 1), to: 2, pinned: false, among: Some(a.clone()) });
+        assert_eq!(s.arranged_of(&a), vec![(a.clone(), 2), (a.clone(), 1), (a, 3)], "counted among its own");
+    }
+
+    /// S2: Stop asks first when an agent ends with the session, and names
+    /// the process the row shows either way.
+    #[test]
+    fn stop_asks_about_a_living_agent() {
+        let mut s = sessions(&[1, 2]);
+        assert_eq!(s.stop(&k(1)), Some(Stop::Kill { incarnation: 1 }));
+        let agent = molf_proto::AgentInfo {
+            name: "claude".into(),
+            state: molf_proto::AgentState::Working,
+            what: None,
+            seen: true,
+        };
+        s.apply(changed(SessionInfo { agent: Some(agent), incarnation: 2, ..info(2) }));
+        assert_eq!(s.stop(&k(2)), Some(Stop::Ask { incarnation: 2 }));
+        assert_eq!(s.stop(&k(9)), None, "gone");
     }
 
     /// Two daemons number their sessions alike; the client tells them apart.

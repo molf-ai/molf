@@ -53,19 +53,15 @@ impl Shell {
         self.views.get(&session).map(|(view, _)| view)
     }
 
-    /// Where a row is in the list.
-    pub fn position(&self, session: Key) -> Option<usize> {
-        self.table.position(session)
-    }
-
     /// The list's pinned rows are its first this many (D115).
     pub fn pinned_count(&self) -> usize {
         self.table.pinned_count()
     }
 
-    /// Whether ending this session ends an agent too: then Stop asks first.
-    pub fn agent_alive(&self, session: Key) -> bool {
-        self.session(session).is_some_and(|s| s.agent.is_some())
+    /// What Stop does to this session: asks first when an agent ends with
+    /// it (S2); `None` when it is gone.
+    pub fn stop_of(&self, session: Key) -> Option<sessions::Stop> {
+        self.table.sessions().stop(&session)
     }
 
     /// A new session on `computer` in `cwd`, shown at `place` once its
@@ -227,6 +223,13 @@ impl Shell {
         self.carry_out_table(changes, cx);
     }
 
+    /// The row dragged to `to` of the list — counted with the row still
+    /// there — and let go, into the section `pinned` names (S3, D115).
+    pub fn move_row(&mut self, session: Key, to: usize, pinned: bool, cx: &mut Context<Self>) {
+        let changes = self.table.move_row(session, to, pinned);
+        self.carry_out_table(changes, cx);
+    }
+
     /// Pinned: to the end of the pinned rows; unpinned: to the head of the
     /// others (D115). Not without the line to it (D244).
     pub fn set_pinned(&mut self, session: Key, pinned: bool, cx: &mut Context<Self>) {
@@ -297,16 +300,7 @@ impl Shell {
         self.apply(cx, |ws| ws.tab_of(session).map(|tab| ws.close_tab(tab)));
     }
 
-    /// Stop: the process ends and the session leaves the list (S2, DM10).
-    /// The question about a living agent is the list's to ask, before this.
-    pub fn stop(&mut self, session: Key, cx: &mut Context<Self>) {
-        // A Stop names the process the row showed; a row already gone has
-        // none left to name.
-        let Some(incarnation) = self.session(session).map(|s| s.incarnation) else { return };
-        self.stop_incarnation(session, incarnation, cx);
-    }
-
-    /// Stop exactly this process: a question answered after the shell was
+    /// Stop exactly this process: the session leaves the list (S2, DM10): a question answered after the shell was
     /// replaced does not end the new one.
     pub fn stop_incarnation(&mut self, session: Key, incarnation: u32, cx: &mut Context<Self>) {
         self.call(session.computer, Call::Kill { session: wire(session), incarnation, if_idle: false }, cx);

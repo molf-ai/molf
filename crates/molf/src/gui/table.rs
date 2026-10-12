@@ -97,11 +97,6 @@ impl SessionTable {
         self.sessions.of(&computer)
     }
 
-    /// Where a session stands in the list. What the strips follow (D123).
-    pub fn position(&self, key: Key) -> Option<usize> {
-        self.sessions.position(&key)
-    }
-
     /// How many rows are pinned: they are the list's first.
     pub fn pinned_count(&self) -> usize {
         self.sessions.pinned_count()
@@ -179,6 +174,13 @@ impl SessionTable {
     #[must_use]
     pub fn place(&mut self, key: Key, index: usize, pinned: bool) -> Vec<Change> {
         changes(self.sessions.apply(sessions::Event::Place { key, index, pinned, among: None }), Vec::new())
+    }
+
+    /// The row dragged to `to` of the list — counted with it still there —
+    /// and let go, into the section `pinned` names.
+    #[must_use]
+    pub fn move_row(&mut self, key: Key, to: usize, pinned: bool) -> Vec<Change> {
+        changes(self.sessions.apply(sessions::Event::Move { key, to, pinned, among: None }), Vec::new())
     }
 
     /// Pinned or not (D115).

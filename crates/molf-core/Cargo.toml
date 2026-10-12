@@ -10,6 +10,7 @@ publish.workspace = true
 # UniFFI, no threads, no sockets, no clock: the window and the phone carry
 # out what comes back. `cargo tree -p molf-core` is the check.
 [dependencies]
-molf-proto.workspace = true
+# The types only: no WebSocket, no socket.
+molf-proto = { path = "../molf-proto", default-features = false }
 molf-layout.workspace = true
 serde.workspace = true

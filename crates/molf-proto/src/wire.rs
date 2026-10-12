@@ -9,10 +9,12 @@
 //! Encoding is negotiated once, in that handshake, and is fixed for the
 //! connection. Both encodings carry the same `serde` types.
 
+#[cfg(feature = "framing")]
 use std::{io, os::fd::RawFd, time::Duration};
 
 use serde::{Serialize, de::DeserializeOwned};
 
+#[cfg(feature = "framing")]
 /// What a connection runs over: a unix socket for the window, TCP under TLS
 /// for the phone (MB5). The loop on either side needs three things of it
 /// besides bytes — a descriptor to `poll` on, a switch to non-blocking for
@@ -24,6 +26,7 @@ pub trait Transport: io::Read + io::Write + Send + 'static {
     fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
 }
 
+#[cfg(feature = "framing")]
 impl Transport for std::os::unix::net::UnixStream {
     fn raw_fd(&self) -> RawFd {
         std::os::fd::AsRawFd::as_raw_fd(self)
@@ -36,6 +39,7 @@ impl Transport for std::os::unix::net::UnixStream {
     }
 }
 
+#[cfg(feature = "framing")]
 impl Transport for std::net::TcpStream {
     fn raw_fd(&self) -> RawFd {
         std::os::fd::AsRawFd::as_raw_fd(self)
@@ -120,6 +124,7 @@ pub enum ProtocolError {
     Io(std::io::Error),
     /// The WebSocket broke its own rules: a malformed frame, a message over
     /// the limit.
+    #[cfg(feature = "framing")]
     WebSocket(tungstenite::Error),
 }
 
@@ -132,6 +137,7 @@ impl std::fmt::Display for ProtocolError {
             ProtocolError::NotLetIn(m) => write!(f, "not let in: {m}"),
             ProtocolError::Closed => write!(f, "connection closed"),
             ProtocolError::Io(error) => write!(f, "io: {error}"),
+            #[cfg(feature = "framing")]
             ProtocolError::WebSocket(error) => write!(f, "websocket: {error}"),
         }
     }
@@ -145,6 +151,7 @@ impl From<std::io::Error> for ProtocolError {
     }
 }
 
+#[cfg(feature = "framing")]
 /// What a read found.
 #[derive(Debug)]
 pub enum Recv<T> {
@@ -156,6 +163,7 @@ pub enum Recv<T> {
     Idle,
 }
 
+#[cfg(feature = "framing")]
 /// A WebSocket carrying one of the two encodings.
 ///
 /// Blocking, one thread per connection. A daemon holds a handful of clients,
@@ -166,6 +174,7 @@ pub struct Framed<S: std::io::Read + std::io::Write> {
     encoding: Encoding,
 }
 
+#[cfg(feature = "framing")]
 impl<S: std::io::Read + std::io::Write> Framed<S> {
     pub fn new(socket: tungstenite::WebSocket<S>, encoding: Encoding) -> Self {
         Self { socket, encoding }
@@ -231,6 +240,7 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
     }
 }
 
+#[cfg(feature = "framing")]
 impl<S: Transport> Framed<S> {
     /// The next message the socket already holds, or `Idle` at once.
     ///
@@ -256,6 +266,7 @@ impl<S: Transport> Framed<S> {
     }
 }
 
+#[cfg(feature = "framing")]
 fn map_ws_error(error: tungstenite::Error) -> ProtocolError {
     match error {
         tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed => ProtocolError::Closed,

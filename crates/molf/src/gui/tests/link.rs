@@ -311,7 +311,7 @@ fn with_one_host_the_daemon_is_not_named(cx: &mut TestAppContext) {
     );
 }
 
-/// D258: with two, every link about a daemon says whose — this machine's
+/// D258: with two, every line about a daemon says whose — this machine's
 /// too, by the name it gives itself.
 #[gpui_kit::test]
 fn with_two_hosts_the_daemon_is_named(cx: &mut TestAppContext) {

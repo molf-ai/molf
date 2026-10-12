@@ -90,7 +90,7 @@ pub struct Status {
     pub head: String,
     /// The reason, as a sentence that names the host: the popover's
     /// title, the window's bar for this machine, a disconnected terminal,
-    /// the link under the page's heading. Connected has no reason: the
+    /// the line under the page's heading. Connected has no reason: the
     /// word itself.
     pub title: String,
     /// One sentence of molf's own more, where there is one: why the try

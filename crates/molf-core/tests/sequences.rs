@@ -8,8 +8,9 @@
 //!   comes and goes, and lands where it was put;
 //! - `computers`: the window's own writes are expected only until a reading
 //!   shows them, or a write fails — after that the file is followed exactly;
-//!   and changes made before any is read back each build on the last one
-//!   written, so the last write holds them all;
+//!   and a change made before the earlier ones are read back is laid over
+//!   them and over the file as last read, so a write holds them all and
+//!   the person's own save too;
 //! - the list: a row changes place only with `Rows` of its computer, so a
 //!   client that redraws a computer on `Rows` (the phone) misses no move.
 //!
@@ -350,6 +351,12 @@ fn some_list(rng: &mut Rng) -> Vec<String> {
         .collect()
 }
 
+/// The hosts a write should name: the file as last read, with the window's
+/// changes not read back yet laid over it.
+fn meant(file: &[String], adopted: &BTreeSet<String>, removed: &BTreeSet<String>) -> BTreeSet<String> {
+    wanted(file).union(adopted).filter(|h| !removed.contains(*h)).cloned().collect()
+}
+
 fn computers_sequence(seed: u64, log: &mut Vec<String>) {
     let mut rng = Rng::seeded(seed);
     let mut window = Computers::new(1);
@@ -410,34 +417,55 @@ fn computers_sequence(seed: u64, log: &mut Vec<String>) {
     step(&mut window, &mut lines, &mut written, reading(&file), log);
     assert!(lines.follow(&wanted(&file)), "after a failed write the file is not followed: {lines:?}");
 
-    // Several changes before any is read back: the last write holds every
-    // one of them — the hosts the file had, those adopted, without those
-    // removed. Then every write read back, in the order written: nothing is
+    // Several changes before any is read back, and perhaps the person's own
+    // save among them: every write holds the file as last read with every
+    // change of the window's laid over it — those adopted in, those removed
+    // out. Then every write read back, in the order written: nothing is
     // expected any more, and a reading after them is followed exactly.
     let pending = written.len();
-    let mut meant = wanted(&file);
+    let mut file = file;
+    let mut adopted: BTreeSet<String> = BTreeSet::new();
+    let mut removed: BTreeSet<String> = BTreeSet::new();
     for _ in 0..rng.below(6) {
         let ours: Vec<Computer> = lines.0.keys().copied().collect();
-        let event = match (rng.below(3), rng.pick(&ours)) {
+        let event = match (rng.below(4), rng.pick(&ours)) {
             (0, Some(computer)) => {
-                if let Some((host, _)) = lines.0.get(&computer) {
-                    meant.remove(host);
+                // Out of the list only if it was in it: one being tried
+                // that the file does not name has nothing to remove.
+                if let Some((host, _)) = lines.0.get(&computer)
+                    && meant(&file, &adopted, &removed).contains(host)
+                {
+                    adopted.remove(host);
+                    removed.insert(host.clone());
                 }
                 computers::Event::Remove(computer)
             }
             (1, _) => computers::Event::Try(HOSTS[rng.below(HOSTS.len())].to_string()),
+            (2, _) => {
+                // A reading that shows a change of the window's ends it:
+                // the person may take back out what was adopted, or put
+                // back what was removed.
+                file = some_list(&mut rng);
+                let now = wanted(&file);
+                adopted.retain(|h| !now.contains(h));
+                removed.retain(|h| now.contains(h));
+                reading(&file)
+            }
             (_, Some(computer)) => {
                 if let Some((host, true)) = lines.0.get(&computer) {
-                    meant.insert(host.clone());
+                    removed.remove(host);
+                    adopted.insert(host.clone());
                 }
                 computers::Event::Adopt { computer, replacing: None, name: None }
             }
             (_, None) => continue,
         };
+        let before = written.len();
         step(&mut window, &mut lines, &mut written, event, log);
-    }
-    if let Some(last) = written[pending..].last() {
-        assert_eq!(wanted(last), meant, "the last write lost a change made before it");
+        if written.len() > before {
+            let last = wanted(&written[written.len() - 1]);
+            assert_eq!(last, meant(&file, &adopted, &removed), "a write lost a change made before it");
+        }
     }
     let since: Vec<Vec<String>> = written[pending..].to_vec();
     for list in since {

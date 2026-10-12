@@ -13,11 +13,13 @@
 //! (`ControllerExpectations` of the ReplicaSet controller); a write that
 //! fails gives the expectations up, and the file wins again.
 //!
-//! For the same reason a second change is made to the list the window last
-//! wrote, not to the one it last read: made to the reading, an adoption and a
-//! removal before either is read back would write the second over the first,
-//! and the file would lose the adopted computer while the window kept its
-//! line.
+//! For the same reason a change is made to the file as last read with the
+//! window's expected changes laid over it — the hosts it added in, those it
+//! removed out — not to the reading alone: made to the reading, an adoption
+//! and a removal before either is read back would write the second over the
+//! first, and the file would lose the adopted computer while the window kept
+//! its line. Nor to the list the window last wrote: a hand edit saved before
+//! that write was read back would then be written over by the next change.
 //!
 //! The window only: the phone's computers are the ones it paired, kept in
 //! its own store. This machine is not here — it is not in `computers`.
@@ -75,7 +77,7 @@ pub struct Computers {
     /// The file as last read.
     configured: Vec<String>,
     /// The list as the window last wrote it, while a reading has not shown
-    /// all its own changes yet: the next change is made to this one.
+    /// all its own changes yet: where the hosts it added stand.
     written: Option<Vec<String>>,
     voice_host: Option<String>,
     /// Hosts written into `computers` by the window, until a reading shows
@@ -199,9 +201,28 @@ impl Computers {
         }
     }
 
-    /// The list a change of the window's own is made to.
+    /// The list a change of the window's own is made to: the file as last
+    /// read, without the hosts the window expects gone and with those it
+    /// expects in. Neither the reading alone (it may not show an earlier
+    /// write yet) nor the last write alone (the person may have saved the
+    /// file since): the reading carries the person's edits, the
+    /// expectations carry the window's.
     fn base(&self) -> Vec<String> {
-        self.written.clone().unwrap_or_else(|| self.configured.clone())
+        let mut list: Vec<String> =
+            self.configured.iter().filter(|n| !self.removing.contains(n.trim())).cloned().collect();
+        let Some(written) = &self.written else { return list };
+        // An added host not in the reading goes where the window wrote it:
+        // after the nearest host before it there that the list still has.
+        for (at, host) in written.iter().enumerate() {
+            let host = host.trim();
+            if !self.adding.contains(host) || list.iter().any(|n| n.trim() == host) {
+                continue;
+            }
+            let after =
+                written[..at].iter().rev().find_map(|before| list.iter().rposition(|n| n.trim() == before.trim()));
+            list.insert(after.map_or(0, |i| i + 1), host.to_string());
+        }
+        list
     }
 
     fn write(&mut self, list: Vec<String>, out: &mut Vec<Effect>) {
@@ -360,5 +381,33 @@ mod tests {
         assert_eq!(c.apply(configured(&["b", "devbox"])), [Effect::Drop(1)]);
         // Everything read back: the next change is made to the file again.
         assert_eq!(c.apply(Event::Remove(2)), [Effect::WriteComputers(vec!["devbox".into()])]);
+    }
+
+    /// The person saves the file while the window's write is not read back
+    /// yet: the next change keeps the person's edit as well as the window's
+    /// own adoption.
+    #[test]
+    fn a_hand_edit_before_the_write_is_read_back_is_kept() {
+        let mut c = Computers::new(1);
+        c.apply(configured(&["a", "b"]));
+        c.apply(Event::Try("devbox".into()));
+        c.apply(Event::Adopt { computer: 3, replacing: None, name: None });
+        // Saved by hand over the file before the adoption: `c` in, the
+        // window's `devbox` not (yet) there.
+        assert_eq!(added(&c.apply(configured(&["a", "b", "c"]))), [(4, "c")]);
+        let effects = c.apply(Event::Remove(2));
+        assert_eq!(effects, [Effect::WriteComputers(vec!["a".into(), "devbox".into(), "c".into()])]);
+    }
+
+    /// A computer adopted in the place of another keeps that place in the
+    /// next write too, while the reading still names the old one.
+    #[test]
+    fn a_replacement_keeps_its_place_until_read_back() {
+        let mut c = Computers::new(1);
+        c.apply(configured(&["a", "b", "c"]));
+        c.apply(Event::Try("new".into()));
+        c.apply(Event::Adopt { computer: 4, replacing: Some(2), name: None });
+        let effects = c.apply(Event::Remove(1));
+        assert_eq!(effects, [Effect::WriteComputers(vec!["new".into(), "c".into()])]);
     }
 }

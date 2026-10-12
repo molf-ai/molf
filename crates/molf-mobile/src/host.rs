@@ -23,7 +23,7 @@ use std::{
 
 use molf_client::{Client, Event as ClientEvent, ScreenReplica, View, overscan, selection::Side};
 use molf_core::line::{
-    self as common, Attempt, Failure, LinkState, Policy, Timer,
+    self as common, Attempt, Failure, Policy, Timer,
     phone::{Effect, Event},
 };
 use molf_proto::{
@@ -35,7 +35,7 @@ use molf_tls::{Fingerprint, Identity};
 use crate::{
     api::Inner,
     showing::{SelectionRead, Showing, Swipe},
-    types::{HostState, Notice},
+    types::{ComputerStatus, Notice},
 };
 
 /// How long one address gets to answer: connect and both handshakes.
@@ -160,9 +160,11 @@ impl HostLink {
         }
     }
 
-    /// Where the line stands, as the phone shows it (D246, D250).
-    pub fn state(&self) -> HostState {
-        shown(&self.model.lock().unwrap().line)
+    /// How the computer stands, as the core decides it for every client
+    /// (D254, D260).
+    pub fn status(&self) -> ComputerStatus {
+        // Listed or not is the window's foot; the phone has none.
+        molf_core::status::of(&self.model.lock().unwrap().line, true).into()
     }
 
     /// Asks for the screen of `session` at this size: a new showing, or a
@@ -365,19 +367,6 @@ impl HostLink {
     }
 }
 
-/// Where a line stands, as the phone shows it (D246, D250).
-fn shown(line: &molf_core::line::Line) -> HostState {
-    match line.state() {
-        LinkState::Connected => HostState::Connected,
-        LinkState::Connecting => HostState::Connecting,
-        // The phone says every try as it makes it, the retries of a
-        // computer out of reach too (its words since MB7).
-        LinkState::Reconnecting if line.trying() => HostState::Connecting,
-        LinkState::SignInFailed(_) => HostState::NotPaired,
-        _ => HostState::Offline,
-    }
-}
-
 /// `Attach` for a showing, answered to the host's thread with the try it
 /// was asked in.
 fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, attempt: Attempt, session: SessionId) {
@@ -479,6 +468,7 @@ impl Worker {
     fn line(&mut self, event: Event) {
         let (before, effects, after) = {
             let mut model = self.model.lock().unwrap();
+            let shown = |line: &molf_core::line::Line| ComputerStatus::from(molf_core::status::of(line, true));
             let before = shown(&model.line);
             let effects = model.line.apply(event);
             (before, effects, shown(&model.line))

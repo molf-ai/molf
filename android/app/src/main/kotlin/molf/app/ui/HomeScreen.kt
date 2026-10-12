@@ -67,7 +67,10 @@ import androidx.compose.ui.unit.sp
 import molf.app.R
 import molf.core.Current
 import molf.core.HostInfo
-import molf.core.HostState
+import molf.core.ComputerAction
+import molf.core.ComputerKind
+import molf.core.ComputerReason
+import molf.core.ComputerStatus
 import molf.core.SessionRow
 
 /// Home (D149): the sessions of the current computer, straight away —
@@ -130,7 +133,7 @@ fun HomeScreen(
         return
     }
     var forgetting by remember { mutableStateOf(false) }
-    val connected = current.state == HostState.CONNECTED
+    val connected = current.status.kind == ComputerKind.CONNECTED
     val menu = menuFor(current.id)
     Column(Modifier.fillMaxSize().testTag("sessions")) {
         TopBar {
@@ -193,25 +196,43 @@ fun HomeScreen(
 }
 
 /// The line to the current computer when it does not serve, as Android's
-/// own "no connection" rows are: what is wrong in words, and the one thing
-/// to do — Try again for a computer out of reach (D250), Pair again for one
-/// that no longer lets this phone in.
+/// own "no connection" rows are: why, in one sentence, and the one thing to
+/// do the core names — Try again for a computer out of reach (D250), Pair
+/// again for one that no longer lets this phone in (D254, D260).
 @Composable
 private fun LineBanner(host: HostInfo, onRetry: () -> Unit, onPair: () -> Unit) {
-    val (text, action, onClick) = when (host.state) {
-        HostState.OFFLINE -> Triple(stringResource(R.string.host_cant_reach_title, host.name), stringResource(R.string.host_try_again), onRetry)
-        HostState.NOT_PAIRED -> Triple(stringResource(R.string.host_not_paired_body, host.name), stringResource(R.string.host_pair_again), onPair)
-        else -> return
+    val text = when (host.status.reason) {
+        ComputerReason.CONNECTED -> return
+        ComputerReason.CONNECTING -> stringResource(R.string.host_connecting_to, host.name)
+        ComputerReason.AWAY -> stringResource(R.string.host_cant_reach_title, host.name)
+        ComputerReason.NOT_PAIRED -> stringResource(R.string.host_not_paired_body, host.name)
+    }
+    val action = when (host.status.action) {
+        ComputerAction.TRY_AGAIN -> stringResource(R.string.host_try_again) to onRetry
+        ComputerAction.PAIR_AGAIN -> stringResource(R.string.host_pair_again) to onPair
+        null -> null
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).testTag("line-banner"),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 4.dp).testTag("line-banner"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, style = MaterialTheme.typography.bodyMedium, color = Ayu.muted, modifier = Modifier.weight(1f))
-        androidx.compose.material3.TextButton(onClick = onClick, modifier = Modifier.testTag("line-action")) {
-            Text(action, color = Ayu.accent)
+        action?.let { (label, onClick) ->
+            androidx.compose.material3.TextButton(onClick = onClick, modifier = Modifier.testTag("line-action")) {
+                Text(label, color = Ayu.accent)
+            }
         }
     }
+}
+
+/// The kind beside a computer when it is not simply there — Not connected
+/// or Action needed, the window's words (D260) — and its colour: the
+/// attention colour only for what the person has to settle.
+@Composable
+private fun kindWord(status: ComputerStatus): Pair<String, Color>? = when (status.kind) {
+    ComputerKind.CONNECTED -> null
+    ComputerKind.NOT_CONNECTED -> stringResource(R.string.host_not_connected) to Ayu.muted
+    ComputerKind.ACTION_NEEDED -> stringResource(R.string.host_action_needed) to Ayu.orange
 }
 
 /// The computer's name with ▾ and the line under it: the button that
@@ -219,10 +240,9 @@ private fun LineBanner(host: HostInfo, onRetry: () -> Unit, onPair: () -> Unit) 
 @Composable
 private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, onClick: () -> Unit, modifier: Modifier) {
     val others = hosts.filter { it.id != current.id && it.waiting > 0u }
+    val kind = kindWord(current.status)
     val (line, color) = when {
-        current.state == HostState.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.accent
-        current.state == HostState.OFFLINE -> stringResource(R.string.host_cant_reach) to Ayu.muted
-        current.state == HostState.NOT_PAIRED -> stringResource(R.string.host_not_paired) to Ayu.orange
+        kind != null -> kind
         others.size == 1 -> stringResource(R.string.waiting_elsewhere, others[0].name) to Ayu.orange
         others.size > 1 -> pluralStringResource(R.plurals.waiting_elsewhere_count, others.size, others.size) to Ayu.orange
         else -> address(current) to Ayu.cwd
@@ -417,10 +437,9 @@ private fun ComputerBadge(fill: Color, tint: Color) {
 @Composable
 private fun RowScope.ComputerLines(host: HostInfo, big: Boolean) {
     val count = host.sessions.toInt()
+    val kind = kindWord(host.status)
     val (line, color) = when {
-        host.state == HostState.OFFLINE -> stringResource(R.string.host_cant_reach) to Ayu.muted
-        host.state == HostState.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.accent
-        host.state == HostState.NOT_PAIRED -> stringResource(R.string.host_not_paired) to Ayu.orange
+        kind != null -> kind
         host.waiting > 0u -> pluralStringResource(R.plurals.waiting_sessions_count, count, count) to Ayu.orange
         else -> pluralStringResource(R.plurals.address_sessions_count, count, address(host), count) to Ayu.cwd
     }
@@ -428,7 +447,7 @@ private fun RowScope.ComputerLines(host: HostInfo, big: Boolean) {
         Text(
             host.name,
             style = if (big) MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp) else MaterialTheme.typography.bodyLarge,
-            color = if (host.state == HostState.OFFLINE) Ayu.muted else Ayu.text,
+            color = if (host.status.kind == ComputerKind.NOT_CONNECTED) Ayu.muted else Ayu.text,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -605,7 +624,7 @@ private fun AllSessions(
             val pinned = rows.filter { it.pinned }
             val rest = rows.filter { !it.pinned }
             val menu = menuFor(host.id)
-            val away = host.state != HostState.CONNECTED
+            val away = host.status.kind != ComputerKind.CONNECTED
             item(key = "host-${host.id}") { HostSection(host) }
             items(pinned, key = { "${host.id}-${it.id}" }) { row -> AllRow(row, away, onOpen = { onOpen(host.id, row) }, menu = menu) }
             if (pinned.isNotEmpty() && rest.isNotEmpty()) {
@@ -623,12 +642,7 @@ private fun AllSessions(
 /// it is not simply there.
 @Composable
 private fun HostSection(host: HostInfo) {
-    val state = when (host.state) {
-        HostState.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.accent
-        HostState.OFFLINE -> stringResource(R.string.host_cant_reach) to Ayu.muted
-        HostState.NOT_PAIRED -> stringResource(R.string.host_not_paired) to Ayu.orange
-        else -> null
-    }
+    val state = kindWord(host.status)
     Row(
         Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 20.dp).testTag("host-section"),
         verticalAlignment = Alignment.CenterVertically,

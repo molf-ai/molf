@@ -43,7 +43,10 @@ import molf.core.AgentRow
 import molf.core.Current
 import molf.core.defaultExtraKeys
 import molf.core.HostInfo
-import molf.core.HostState
+import molf.core.ComputerAction
+import molf.core.ComputerKind
+import molf.core.ComputerReason
+import molf.core.ComputerStatus
 import molf.core.SessionRow
 import org.junit.Rule
 import org.junit.Test
@@ -65,11 +68,18 @@ class ScreensTest {
         molf.app.ui.TerminalView.magnifying = false
     }
 
+    /// How a computer stands, as the core says it (D254, D260): the screens
+    /// only draw it.
+    private val connected = ComputerStatus(ComputerKind.CONNECTED, ComputerReason.CONNECTED, null)
+    private val away = ComputerStatus(ComputerKind.NOT_CONNECTED, ComputerReason.AWAY, ComputerAction.TRY_AGAIN)
+    private val connecting = ComputerStatus(ComputerKind.NOT_CONNECTED, ComputerReason.CONNECTING, null)
+    private val notPaired = ComputerStatus(ComputerKind.ACTION_NEEDED, ComputerReason.NOT_PAIRED, ComputerAction.PAIR_AGAIN)
+
     private val workstation = HostInfo(
         id = "ab".repeat(32),
         name = "workstation",
         addrs = listOf("192.168.1.20:7337", "100.64.3.7:7337"),
-        state = HostState.CONNECTED,
+        status = connected,
         sessions = 5u,
         waiting = 1u,
         voice = false,
@@ -79,7 +89,7 @@ class ScreensTest {
         id = "cd".repeat(32),
         name = "mac",
         addrs = listOf("100.88.14.2:7337"),
-        state = HostState.OFFLINE,
+        status = away,
         sessions = 0u,
         waiting = 0u,
         voice = false,
@@ -90,7 +100,7 @@ class ScreensTest {
         id = "ef".repeat(32),
         name = "laptop",
         addrs = listOf("100.88.14.2:7337"),
-        state = HostState.CONNECTED,
+        status = connected,
         sessions = 3u,
         waiting = 1u,
         voice = false,
@@ -153,27 +163,41 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/home.png")
     }
 
-    /// Out of reach: said in the bar and under it, with Try again — the
-    /// window's action, a try now (D250).
+    /// Out of reach: the bar says the kind, Not connected, not in the
+    /// attention colour; under it why, with Try again — the window's
+    /// action, a try now (D250, D260).
     @Test
     fun homeOffline() {
-        val offline = workstation.copy(state = HostState.OFFLINE)
+        val offline = workstation.copy(status = away)
         val retried = mutableListOf<String>()
         compose.setContent { Home(hosts = listOf(offline), onRetry = { retried += it }) }
-        compose.onNodeWithTag("host-line", useUnmergedTree = true).assertTextEquals("Can't reach")
+        compose.onNodeWithTag("host-line", useUnmergedTree = true).assertTextEquals("Not connected")
+        compose.onNodeWithText("molf can't reach workstation.").assertIsDisplayed()
         compose.onNodeWithTag("line-action").assertTextEquals("Try again")
         compose.onRoot().captureRoboImage("screenshots/home-offline.png")
         compose.onNodeWithTag("line-action").performClick()
         assertEquals(listOf(offline.id), retried)
     }
 
-    /// The computer no longer lets this phone in (D250): not "Can't reach"
-    /// but no longer paired, and Pair again.
+    /// A try under way: the same kind, Not connected, and under it what
+    /// is going on — nothing to do but wait (D260).
+    @Test
+    fun homeConnecting() {
+        compose.setContent { Home(hosts = listOf(workstation.copy(status = connecting))) }
+        compose.onNodeWithTag("host-line", useUnmergedTree = true).assertTextEquals("Not connected")
+        compose.onNodeWithText("Connecting to workstation…").assertIsDisplayed()
+        compose.onAllNodesWithTag("line-action").assertCountEquals(0)
+        compose.onRoot().captureRoboImage("screenshots/home-connecting.png")
+    }
+
+    /// The computer no longer lets this phone in (D250): Action needed, in
+    /// the attention colour; why, and Pair again (D260).
     @Test
     fun homeNotPaired() {
-        val refused = workstation.copy(state = HostState.NOT_PAIRED)
+        val refused = workstation.copy(status = notPaired)
         var paired = 0
         compose.setContent { Home(hosts = listOf(refused), onPair = { paired++ }) }
+        compose.onNodeWithTag("host-line", useUnmergedTree = true).assertTextEquals("Action needed")
         compose.onNodeWithText("workstation no longer lets this phone in.").assertIsDisplayed()
         compose.onNodeWithTag("line-action").assertTextEquals("Pair again")
         compose.onRoot().captureRoboImage("screenshots/home-not-paired.png")
@@ -199,7 +223,7 @@ class ScreensTest {
         compose.setContent { Home(hosts = listOf(workstation, laptop2, mac), onChoose = { chosen += it }, computers = true) }
         compose.onNodeWithTag("current-computer").assertIsDisplayed()
         compose.onNodeWithText("Waiting for you · 3 sessions").assertIsDisplayed()
-        compose.onNodeWithText("Can't reach").assertIsDisplayed()
+        compose.onNodeWithText("Not connected").assertIsDisplayed()
         captureScreenRoboImage("screenshots/home-computers.png")
         compose.onNodeWithText("Waiting for you · 3 sessions").performClick()
         compose.waitForIdle()
@@ -275,7 +299,7 @@ class ScreensTest {
         compose.setContent {
             MolfTheme {
                 molf.app.ui.SettingsScreen(
-                    hosts = listOf(workstation, laptop2.copy(state = HostState.OFFLINE, voiceHost = true)),
+                    hosts = listOf(workstation, laptop2.copy(status = away, voiceHost = true)),
                     onBack = {},
                     onVoiceHost = {},
                 )

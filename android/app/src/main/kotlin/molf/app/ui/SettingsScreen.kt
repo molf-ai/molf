@@ -35,7 +35,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import molf.app.R
 import molf.core.HostInfo
-import molf.core.HostState
+import molf.core.ComputerKind
 
 /// The phone's settings (D214): what the phone itself decides. For now one
 /// thing — which computer turns its dictation into text — kept out of the
@@ -74,7 +74,7 @@ fun SettingsScreen(hosts: List<HostInfo>, onBack: () -> Unit, onVoiceHost: (Stri
 }
 
 /// A computer that can turn speech into text now: on the line, voice on.
-private fun hears(host: HostInfo) = host.voice && host.state == HostState.CONNECTED
+private fun hears(host: HostInfo) = host.voice && host.status.kind == ComputerKind.CONNECTED
 
 /// What the choice means now, in words.
 @Composable
@@ -85,7 +85,7 @@ private fun runsOnNow(hosts: List<HostInfo>): String {
         hears(chosen) -> stringResource(R.string.runs_on_there, chosen.name)
         // The window's two sentences (D214): out of reach, or on the line
         // with dictation off there.
-        chosen.state != HostState.CONNECTED -> stringResource(R.string.runs_on_away, chosen.name)
+        chosen.status.kind != ComputerKind.CONNECTED -> stringResource(R.string.runs_on_away, chosen.name)
         else -> stringResource(R.string.runs_on_off, chosen.name)
     }
 }

@@ -106,15 +106,76 @@ pub struct ExtraKeyRow {
     pub keys: Vec<ExtraKeyInfo>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
-pub enum HostState {
-    #[default]
-    Offline,
-    Connecting,
+/// Whether to wait or to act (D254, D260): `molf_core::status::Kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ComputerKind {
     Connected,
+    NotConnected,
+    ActionNeeded,
+}
+
+/// Why, of the reasons the phone's line can have. The core's others are the
+/// window's (`ssh`, a server put there, a seat at this machine's daemon)
+/// and never come to the phone; they are said as out of reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ComputerReason {
+    Connected,
+    /// A try is under way.
+    Connecting,
+    /// Out of reach between tries, or let go in the background.
+    Away,
     /// The daemon answered and would not let this phone in: it is no
     /// longer paired there (D250). Not tried again until Pair again.
     NotPaired,
+}
+
+/// The one thing to do, of what the phone can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ComputerAction {
+    TryAgain,
+    PairAgain,
+}
+
+/// How a computer stands, as the core decides it (`molf_core::status`):
+/// the interface only words and draws it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ComputerStatus {
+    pub kind: ComputerKind,
+    pub reason: ComputerReason,
+    pub action: Option<ComputerAction>,
+}
+
+impl ComputerStatus {
+    /// A computer with no line yet: out of reach, and a tap tries now.
+    pub const NO_LINE: Self =
+        Self { kind: ComputerKind::NotConnected, reason: ComputerReason::Away, action: Some(ComputerAction::TryAgain) };
+}
+
+impl From<molf_core::status::Standing> for ComputerStatus {
+    fn from(standing: molf_core::status::Standing) -> Self {
+        use molf_core::status::{Action, Kind, Reason};
+        let kind = match standing.kind {
+            Kind::Connected => ComputerKind::Connected,
+            Kind::NotConnected => ComputerKind::NotConnected,
+            Kind::ActionNeeded => ComputerKind::ActionNeeded,
+        };
+        let reason = match standing.reason {
+            Reason::Connected => ComputerReason::Connected,
+            // The phone says every try as it makes it, the retries of a
+            // computer out of reach too (its words since MB7).
+            Reason::Connecting | Reason::Retrying => ComputerReason::Connecting,
+            Reason::NotLetIn => ComputerReason::NotPaired,
+            _ => ComputerReason::Away,
+        };
+        // Starting a daemon and replacing one are the window's: done over
+        // `ssh`, which the phone has not.
+        let action = standing.action.and_then(|action| match action {
+            Action::Retry => Some(ComputerAction::TryAgain),
+            Action::Pair => Some(ComputerAction::PairAgain),
+            Action::Start | Action::Restart => None,
+        });
+        Self { kind, reason, action }
+    }
 }
 
 /// One row of the Computers screen.
@@ -124,7 +185,7 @@ pub struct HostInfo {
     pub id: String,
     pub name: String,
     pub addrs: Vec<String>,
-    pub state: HostState,
+    pub status: ComputerStatus,
     pub sessions: u32,
     /// Sessions whose agent waits for an answer and has not been seen.
     pub waiting: u32,
@@ -514,5 +575,28 @@ mod tests {
         let one = ["a".to_string()];
         assert_eq!(Current::resolve(Some(Current::All), Some(Current::All), &one), Some(host("a")), "all of one");
         assert_eq!(Current::resolve(Some(host("a")), None, &[]), None, "nothing paired");
+    }
+
+    /// The phone takes the core's kind and action as they are; of the
+    /// reasons it words only its own, and of the actions only what it can
+    /// do.
+    #[test]
+    fn the_phone_draws_the_cores_status() {
+        use molf_core::status::{Action, Kind, Level, Reason, Standing};
+        let standing =
+            |kind, reason, action| Standing { kind, reason, level: Level::Info, action, bar: false, foot: false };
+        let status = ComputerStatus::from(standing(Kind::NotConnected, Reason::Retrying, Some(Action::Retry)));
+        assert_eq!(
+            status,
+            ComputerStatus {
+                kind: ComputerKind::NotConnected,
+                reason: ComputerReason::Connecting,
+                action: Some(ComputerAction::TryAgain)
+            }
+        );
+        let status = ComputerStatus::from(standing(Kind::ActionNeeded, Reason::NotLetIn, Some(Action::Pair)));
+        assert_eq!((status.reason, status.action), (ComputerReason::NotPaired, Some(ComputerAction::PairAgain)));
+        let status = ComputerStatus::from(standing(Kind::ActionNeeded, Reason::OtherBuild, Some(Action::Restart)));
+        assert_eq!((status.kind, status.action), (ComputerKind::ActionNeeded, None), "a restart is the window's");
     }
 }

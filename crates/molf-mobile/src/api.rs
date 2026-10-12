@@ -131,10 +131,10 @@ impl Core {
     pub fn hosts(&self) -> Vec<HostInfo> {
         // What the links know is read first and `links` let go before
         // `stored` is taken: the two are never held together (see `Inner`).
-        type Live = (Option<String>, HostState, bool);
+        type Live = (Option<String>, ComputerStatus, bool);
         let live: HashMap<Fingerprint, Live> = {
             let links = self.inner.links.lock().unwrap();
-            links.iter().map(|(fp, link)| (*fp, (link.name(), link.state(), link.voice()))).collect()
+            links.iter().map(|(fp, link)| (*fp, (link.name(), link.status(), link.voice()))).collect()
         };
         // How many sessions each has, and how many agents wait unseen.
         let counts: HashMap<String, (usize, usize)> = {
@@ -163,7 +163,7 @@ impl Core {
             .into_iter()
             .map(|host| {
                 let link = host.fingerprint().and_then(|fp| live.get(&fp));
-                let state = link.map_or(HostState::Offline, |(_, state, _)| *state);
+                let status = link.map_or(ComputerStatus::NO_LINE, |(_, status, _)| *status);
                 let (sessions, waiting) = counts.get(&host.fingerprint).copied().unwrap_or_default();
                 // The name a computer gives itself (D218), live or as last
                 // remembered.
@@ -174,7 +174,7 @@ impl Core {
                     id: host.fingerprint,
                     name,
                     addrs: host.addrs,
-                    state,
+                    status,
                     sessions: sessions as u32,
                     waiting: waiting as u32,
                 }
@@ -206,7 +206,8 @@ impl Core {
         let known = self.inner.stored.lock().unwrap().hosts.iter().any(|h| h.fingerprint == id);
         // A daemon that no longer lets this phone in (D250) wants the
         // secret again: Pair again is a pairing, not new addresses.
-        let not_paired = self.with_link_value(&id, HostLink::state) == Some(HostState::NotPaired);
+        let not_paired =
+            self.with_link_value(&id, HostLink::status).is_some_and(|s| s.reason == ComputerReason::NotPaired);
         if known && !not_paired {
             let write = {
                 let mut stored = self.inner.stored.lock().unwrap();

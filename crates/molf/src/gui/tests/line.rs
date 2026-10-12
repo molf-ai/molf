@@ -217,12 +217,7 @@ fn an_ended_session_is_said_once_by_name(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    // Fluent may wrap a slot in isolation marks; the words are what count.
-    let said: Vec<String> = cx
-        .update(|cx| shell::shell(cx).read(cx).said.clone())
-        .into_iter()
-        .map(|s| s.replace(['\u{2068}', '\u{2069}'], ""))
-        .collect();
+    let said: Vec<String> = cx.update(|cx| shell::shell(cx).read(cx).said.clone());
     let ended: Vec<&String> = said.iter().filter(|s| s.contains("ended")).collect();
     assert_eq!(ended, vec!["“session 1” has ended / What you typed did not reach it."], "said: {said:?}");
 }
@@ -296,16 +291,7 @@ fn daemon_lines(cx: &mut TestAppContext, daemon: &Daemon) -> Vec<String> {
             shell.daemon_away(crate::gui::table::HERE),
             shell.disconnected(crate::gui::table::HERE),
         ]
-        .into_iter()
-        .map(plain)
-        .collect()
     })
-}
-
-/// Another test's `select` may turn isolation marks on for a moment
-/// (`i18n::select`); the words are what count.
-fn plain(said: String) -> String {
-    said.replace(['\u{2068}', '\u{2069}'], "")
 }
 
 /// D258: with one computer a line about the daemon names none — "the
@@ -322,9 +308,6 @@ fn with_one_computer_the_daemon_is_not_named(cx: &mut TestAppContext) {
             crate::t!("settings-daemon-away"),
             crate::t!("palette-disconnected"),
         ]
-        .into_iter()
-        .map(plain)
-        .collect::<Vec<_>>()
     );
 }
 
@@ -344,13 +327,10 @@ fn with_two_computers_the_daemon_is_named(cx: &mut TestAppContext) {
             crate::t!("settings-daemon-away-on", computer = here),
             crate::t!("palette-disconnected-on", computer = here),
         ]
-        .into_iter()
-        .map(plain)
-        .collect::<Vec<_>>()
     );
     let (devbox, said) = cx.update(|cx| {
         let shell = shell::shell(cx).read(cx);
         (shell.computer_name(1), shell.disconnected(1))
     });
-    assert_eq!(plain(said), plain(crate::t!("palette-disconnected-on", computer = devbox.as_str())));
+    assert_eq!(said, crate::t!("palette-disconnected-on", computer = devbox.as_str()));
 }

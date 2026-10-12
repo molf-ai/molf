@@ -26,15 +26,30 @@ pub fn follow_system_language() {
 
 /// `appearance.language`: `"system"` or a BCP-47 tag (L2). What is not
 /// translated falls back to English phrase by phrase, never to a key.
+///
+/// Only a choice that changes the languages shown is made. Loading
+/// languages rebuilds the bundles with Fluent's bidi isolation on, and it
+/// is switched off again only after: anything formatted in between —
+/// another thread, another test — gets invisible U+2068/U+2069 around its
+/// slots, in the clipboard and in what a test compares. Every window start
+/// and every change to `appearance` asks; with the same answer as now,
+/// nothing is rebuilt and nobody can see the gap.
 pub fn select(language: &str) {
+    use fluent_langneg::{NegotiationStrategy, negotiate_languages};
     let requested = match language.parse::<unic_langid::LanguageIdentifier>() {
         Ok(tag) if language != "system" => vec![tag],
         _ => DesktopLanguageRequester::requested_languages(),
     };
-    let _ = i18n_embed::select(&*LOADER, &Catalogues, &requested);
-    // Selecting rebuilds the bundles and turns bidi isolation back on: it has
-    // to be switched off again after every `select`, or substitutions grow
-    // invisible U+2068/U+2069 that end up in the clipboard and in tests.
+    let Ok(available) = LOADER.available_languages(&Catalogues) else { return };
+    let chosen: Vec<_> =
+        negotiate_languages(&requested, &available, Some(LOADER.fallback_language()), NegotiationStrategy::Filtering)
+            .into_iter()
+            .cloned()
+            .collect();
+    if chosen.is_empty() || chosen == LOADER.current_languages() {
+        return;
+    }
+    let _ = LOADER.load_languages(&Catalogues, &chosen);
     LOADER.set_use_isolating(false);
 }
 

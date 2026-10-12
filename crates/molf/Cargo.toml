@@ -32,6 +32,9 @@ i18n-embed-fl = "0.10"
 rust-embed = "8"
 once_cell = "1"
 unic-langid = "0.9"
+# The negotiation `i18n_embed::select` does, done first: a selection that
+# changes nothing is not made (see `i18n::select`).
+fluent-langneg = "0.13"
 
 # The tray icon's PNG, decoded once into the pixmap the host wants (TR1).
 png = "0.18"

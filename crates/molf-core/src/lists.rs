@@ -146,12 +146,14 @@ mod tests {
         let pin = sessions::Event::Pin((host(), 2), true);
         assert_eq!(lists.apply(Event::Sessions(pin.clone())), [Effect::Sessions(sessions::Effect::Refused(host()))]);
         lists.apply(Event::Online(host(), true));
-        assert!(lists.apply(Event::Sessions(pin)).contains(&Effect::Sessions(sessions::Effect::SetPinned {
-            key: (host(), 2),
-            pinned: true
-        })));
+        assert!(
+            lists
+                .apply(Event::Sessions(pin))
+                .contains(&Effect::Sessions(sessions::Effect::SetPinned { key: (host(), 2), pinned: true }))
+        );
 
-        let effects = lists.apply(Event::Update(host(), Update::SessionChanged { session: info(2, Some(AgentState::Done)) }));
+        let effects =
+            lists.apply(Event::Update(host(), Update::SessionChanged { session: info(2, Some(AgentState::Done)) }));
         assert_eq!(notes(&effects), [attention::Effect::Note((host(), 2), Ask::Done)]);
         let last_rows = effects.iter().rposition(|e| matches!(e, Effect::Sessions(_)));
         let first_note = effects.iter().position(|e| matches!(e, Effect::Attention(_)));
@@ -167,7 +169,8 @@ mod tests {
         lists.apply(Event::Listed(host(), vec![info(1, Some(AgentState::Waiting)), info(2, Some(AgentState::Done))]));
         lists.apply(Event::Online(host(), true));
         lists.apply(Event::Online(host(), false));
-        let effects = lists.apply(Event::Listed(host(), vec![info(1, Some(AgentState::Working)), info(2, Some(AgentState::Done))]));
+        let effects = lists
+            .apply(Event::Listed(host(), vec![info(1, Some(AgentState::Working)), info(2, Some(AgentState::Done))]));
         assert_eq!(notes(&effects), [attention::Effect::Retract((host(), 1))]);
         let effects = lists.apply(Event::Dropped(host()));
         assert_eq!(notes(&effects), [attention::Effect::Retract((host(), 2))]);

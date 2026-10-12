@@ -233,10 +233,7 @@ pub enum Event {
 pub enum Effect {
     /// Start try `attempt`; with `replace`, a daemon of another build there
     /// is stopped for this one (D204).
-    Connect {
-        attempt: Attempt,
-        replace: bool,
-    },
+    Connect { attempt: Attempt, replace: bool },
     /// Fire `timer` back at the line after this long.
     Schedule(Timer, Duration),
     /// Let go of the connection now. Whatever it says after is stale.

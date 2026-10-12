@@ -128,7 +128,10 @@ mod tests {
     #[test]
     fn another_build_asks_for_a_restart() {
         let mut far = line(false);
-        far.apply(window::Event::Refused(1, Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) }));
+        far.apply(window::Event::Refused(
+            1,
+            Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) },
+        ));
         let standing = of(&far, true);
         assert!(standing.action.is_some_and(Action::replaces));
         assert!(standing.foot);

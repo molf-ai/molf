@@ -48,7 +48,9 @@ pub enum CloseRefused {
 pub fn close_tab(layout: &Layout, sessions: &Sessions<Key>, tab: TabId, confirm: bool) -> Close {
     let session = layout.model().tab(tab).and_then(|t| t.session()).filter(|s| sessions.online(&s.computer));
     match session.and_then(|s| Some((s, sessions.get(&s)?))) {
-        Some((session, info)) if !info.pinned => Close::Kill { session, incarnation: info.incarnation, if_idle: confirm },
+        Some((session, info)) if !info.pinned => {
+            Close::Kill { session, incarnation: info.incarnation, if_idle: confirm }
+        }
         _ => Close::Hide,
     }
 }

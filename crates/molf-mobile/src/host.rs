@@ -573,8 +573,9 @@ impl Worker {
             Ok(client) => client,
             Err(error) => {
                 tracing::warn!("connection thread did not start: {error}");
-                return self
-                    .line(common::Event::Failed(attempt, Failure::Daemon(error.to_string()), SystemTime::now()).into());
+                return self.line(
+                    common::Event::Failed(attempt, Failure::Daemon(error.to_string()), SystemTime::now()).into(),
+                );
             }
         };
         let name = Some(machine.name).filter(|name| !name.is_empty());

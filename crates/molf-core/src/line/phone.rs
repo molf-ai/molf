@@ -42,9 +42,7 @@ pub enum Effect {
     /// Every showing attached again for a full screen: all of them after a
     /// new connection (`whole`), the ones let go for the background after a
     /// return.
-    Resume {
-        whole: bool,
-    },
+    Resume { whole: bool },
     /// Every showing let go for the background (MB7): the daemon stops
     /// sending screens; the copies stay for the return.
     Detach,

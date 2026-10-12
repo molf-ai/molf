@@ -254,8 +254,9 @@ impl Shell {
     fn schedule(&self, computer: Computer, timer: Timer, wait: Duration, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
-            let _ = this
-                .update(cx, |shell, cx| shell.drive(computer, common::Event::Fired(timer, std::time::SystemTime::now()), cx));
+            let _ = this.update(cx, |shell, cx| {
+                shell.drive(computer, common::Event::Fired(timer, std::time::SystemTime::now()), cx)
+            });
         })
         .detach();
     }

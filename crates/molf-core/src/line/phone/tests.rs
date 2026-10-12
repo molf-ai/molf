@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::{
-    line::{Event as L, Effect as E, Failure, Timer},
+    line::{Effect as E, Event as L, Failure, Timer},
     retry::QUICK,
 };
 

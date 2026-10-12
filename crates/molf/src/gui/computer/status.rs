@@ -298,7 +298,10 @@ mod tests {
     #[test]
     fn another_build_asks_for_a_restart() {
         let mut here = line(Origin::Here);
-        here.apply(window::Event::Refused(1, Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) }));
+        here.apply(window::Event::Refused(
+            1,
+            Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) },
+        ));
         let status = of(&here, &facts());
         assert_eq!(status.word, t!("computer-version-mismatch"));
         assert!(status.action.is_some_and(Action::replaces));

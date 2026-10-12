@@ -414,8 +414,7 @@ fn select(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     // back whole — no break where the terminal wrapped it.
     emulator.type_text("echo -n ")?;
     let (bx, by) = screen.cell(width / 2, screen.rows - 2);
-    emulator.long_press(bx, by)?;
-    emulator.tap_text_in_any_window("Paste")?;
+    emulator.paste_at(bx, by)?;
     emulator.type_text(" \\| wc -c")?;
     emulator.key(66)?;
     emulator.wait_for_terminal_line(&total.to_string())?;
@@ -449,8 +448,7 @@ fn select(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     emulator.type_text("wc -l \\<\\<E")?;
     emulator.key(66)?;
     let (bx, by) = screen.cell(width / 2, screen.rows - 1);
-    emulator.long_press(bx, by)?;
-    emulator.tap_text_in_any_window("Paste")?;
+    emulator.paste_at(bx, by)?;
     emulator.key(66)?;
     emulator.type_text("E")?;
     emulator.key(66)?;
@@ -1056,6 +1054,23 @@ impl Emulator {
     }
 
     /// A finger held past the long-press timeout (400 ms by default).
+    /// Paste from the menu a long press at (`x`, `y`) raises. Copy reads
+    /// the text from the daemon off the main thread and only then fills
+    /// the clipboard; until it has, the menu has no Paste — pressed again
+    /// a moment later.
+    pub fn paste_at(&self, x: i32, y: i32) -> Result<(), String> {
+        let mut last = String::new();
+        for _ in 0..5 {
+            self.long_press(x, y)?;
+            match self.tap_text_in_any_window("Paste") {
+                Ok(()) => return Ok(()),
+                Err(error) => last = error,
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        Err(last)
+    }
+
     pub fn long_press(&self, x: i32, y: i32) -> Result<(), String> {
         self.motion("DOWN", x, y)?;
         std::thread::sleep(Duration::from_millis(1000));

@@ -9,7 +9,6 @@
 
 use std::time::{Duration, Instant};
 
-use futures::channel::oneshot;
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -31,7 +30,9 @@ use super::{
     widgets::{Colors, caption_text, card, chip, choice, letter, row, segmented, select_tall, stacked_row, switch},
     with_shell,
 };
+use crate::errors::describe_recording;
 use crate::gui::scale::rems_from_px;
+use crate::gui::voice::recorder;
 use crate::{gui::shell, t};
 
 /// The models there are, by the id `voice.gemini.model` takes. One so far.
@@ -44,6 +45,9 @@ pub struct State {
     language: Entity<InputState>,
     word: Entity<InputState>,
     trial: Trial,
+    /// Which trial an answer is for: one started after another was
+    /// abandoned must not take the first one's microphone or text.
+    trials: u64,
 }
 
 /// "Try it": a recording through this window's microphone, sent to the
@@ -76,11 +80,9 @@ impl State {
                 view.add_to_list("vocabulary", &view.dictation.word.clone(), window, cx);
             }
         }));
-        Self { key, show_key: false, language, word, trial: Trial::Idle }
+        Self { key, show_key: false, language, word, trial: Trial::Idle, trials: 0 }
     }
 }
-
-static TRIALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl SettingsView {
     /// The key as typed; empty gives the environment's back (V7).
@@ -544,31 +546,23 @@ impl SettingsView {
     }
 
     fn start_trial(&mut self, cx: &mut Context<Self>) {
-        let generation = TRIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        self.dictation.trials += 1;
+        let generation = self.dictation.trials;
         let device = shell::shell(cx).read(cx).settings().microphone.device.clone();
         self.dictation.trial = Trial::Recording { started: Instant::now(), recorder: None, generation };
         // Opened off this thread, as a dictation's is (V3).
-        let (sender, receiver) = oneshot::channel();
-        let spawned = std::thread::Builder::new().name("molf-voice-open".into()).spawn(move || {
-            let _ = sender.send(molf_voice::Recorder::open_named(device.as_deref(), || {}));
-        });
-        if spawned.is_err() {
-            self.dictation.trial = Trial::Failed(t!("error-failed"));
-            return;
-        }
+        let opening = recorder::open(recorder::open_named, device, Box::new(|| {}));
         cx.spawn(async move |view, cx| {
-            let opened = receiver.await;
+            let opened = opening.await;
             let _ = view.update(cx, |view, cx| {
                 match (&mut view.dictation.trial, opened) {
-                    (Trial::Recording { recorder, generation: current, .. }, Ok(Ok(opened)))
-                        if *current == generation =>
-                    {
+                    (Trial::Recording { recorder, generation: current, .. }, Ok(opened)) if *current == generation => {
                         *recorder = Some(opened)
                     }
-                    (Trial::Recording { generation: current, .. }, Ok(Err(error))) if *current == generation => {
-                        view.dictation.trial = Trial::Failed(crate::gui::voice::describe(&error))
+                    (Trial::Recording { generation: current, .. }, Err(error)) if *current == generation => {
+                        view.dictation.trial = Trial::Failed(describe_recording(&error))
                     }
-                    (_, Ok(Ok(opened))) => opened.abort(),
+                    (_, Ok(opened)) => recorder::drop_off_thread(opened),
                     _ => {}
                 }
                 cx.notify();
@@ -579,15 +573,12 @@ impl SettingsView {
 
     fn finish_trial(&mut self, recorder: molf_voice::Recorder, generation: u64, cx: &mut Context<Self>) {
         self.dictation.trial = Trial::Waiting { generation };
-        let (sender, receiver) = oneshot::channel();
-        let _ = std::thread::Builder::new().name("molf-voice".into()).spawn(move || {
-            let _ = sender.send(recorder.stop().map(|pcm| molf_voice::wav::wrap(&pcm)));
-        });
+        let stopping = recorder::stop(recorder, |pcm| molf_voice::wav::wrap(&pcm));
         cx.spawn(async move |view, cx| {
-            let recorded = receiver.await.unwrap_or_else(|_| Err(molf_voice::Error::Transport("stopped".into())));
+            let recorded = stopping.await;
             let _ = view.update(cx, |view, cx| match recorded {
                 Err(error) => {
-                    view.dictation.trial = Trial::Failed(crate::gui::voice::describe(&error));
+                    view.dictation.trial = Trial::Failed(describe_recording(&error));
                     cx.notify();
                 }
                 Ok(audio) => {

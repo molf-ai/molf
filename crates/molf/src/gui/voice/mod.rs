@@ -11,11 +11,12 @@
 //! WAV in a `Transcribe` call, and what comes back is text or a typed
 //! refusal — the provider, its key and the request are the daemon's.
 
+pub mod recorder;
+
 use std::{
     cell::Cell,
     f32::consts::TAU,
     rc::Rc,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -32,13 +33,15 @@ use molf_keymap::actions::voice as actions;
 use molf_proto::{Call, CallResult};
 
 use super::table::{Computer, Key};
-use molf_voice::{Error, Recorder, record::Level, wav};
+use molf_voice::{Recorder, record::Level, wav};
+use recorder::{Failure, Open};
 
 use super::{
     control::control,
     shell::{self, Shell},
     terminal::TerminalView,
 };
+use crate::errors::describe_recording;
 use crate::gui::scale::rems_from_px;
 use crate::t;
 
@@ -92,17 +95,9 @@ pub struct Voice {
     open: Open,
 }
 
-/// Opens a recording from the named microphone, the default for `None`; the
-/// callback is told if the microphone goes away.
-pub type Open = fn(Option<String>, Box<dyn FnOnce() + Send>) -> Result<Recorder, Error>;
-
-fn open_named(name: Option<String>, ended: Box<dyn FnOnce() + Send>) -> Result<Recorder, Error> {
-    Recorder::open_named(name.as_deref(), ended)
-}
-
 impl Default for Voice {
     fn default() -> Self {
-        Voice { active: None, generations: 0, open: open_named }
+        Voice { active: None, generations: 0, open: recorder::open_named }
     }
 }
 
@@ -193,26 +188,16 @@ impl Shell {
                 let _ = this.update(cx, |shell, cx| shell.recorder_ended(generation, cx));
             }
         });
-        // Opened off this thread: CoreAudio takes 0.3–1.7 s to open a
-        // stream (measured on the owner's Mac, 2026-09-26), PipeWire a few
-        // milliseconds. The pill is up at once either way.
-        let open = self.voice.open;
-        let device = self.settings().microphone.device.clone();
-        let (sender, receiver) = oneshot::channel();
-        let spawned = thread::Builder::new().name("molf-voice-open".into()).spawn(move || {
-            let _ = sender.send(open(
-                device,
-                Box::new(move || {
-                    let _ = ended.send(());
-                }),
-            ));
-        });
-        if let Err(error) = spawned {
-            return self.notice(describe(&Error::MicrophoneOpen(error.to_string())), cx);
-        }
+        // Opened off this thread (`recorder`); the pill is up at once.
+        let opening = recorder::open(
+            self.voice.open,
+            self.settings().microphone.device.clone(),
+            Box::new(move || {
+                let _ = ended.send(());
+            }),
+        );
         cx.spawn(async move |this, cx| {
-            let opened =
-                receiver.await.unwrap_or_else(|_| Err(Error::MicrophoneOpen("the opening thread ended".into())));
+            let opened = opening.await;
             let _ = this.update(cx, |shell, cx| shell.microphone_opened(generation, opened, cx));
         })
         .detach();
@@ -233,16 +218,14 @@ impl Shell {
 
     /// The microphone is open, or could not be. A dictation cancelled
     /// meanwhile closes it again; one stopped meanwhile stops now.
-    fn microphone_opened(&mut self, generation: u64, opened: Result<Recorder, Error>, cx: &mut Context<Self>) {
+    fn microphone_opened(&mut self, generation: u64, opened: Result<Recorder, Failure>, cx: &mut Context<Self>) {
         let dictation = self.voice.active.as_mut().filter(|dictation| dictation.generation == generation);
         match (dictation, opened) {
-            (None, Ok(recorder)) => {
-                let _ = thread::Builder::new().name("molf-voice-abort".into()).spawn(move || recorder.abort());
-            }
+            (None, Ok(recorder)) => recorder::drop_off_thread(recorder),
             (None, Err(_)) => {}
             (Some(_), Err(error)) => {
                 self.voice.active = None;
-                self.notice(describe(&error), cx);
+                self.notice(describe_recording(&error), cx);
             }
             (Some(dictation), Ok(recorder)) => {
                 dictation.level = recorder.level();
@@ -272,21 +255,14 @@ impl Shell {
         let (generation, computer) = (dictation.generation, dictation.computer);
         cx.notify();
 
-        let (sender, receiver) = oneshot::channel();
-        let spawned = thread::Builder::new().name("molf-voice".into()).spawn(move || {
-            let _ = sender.send(recorder.stop().map(|pcm| {
-                tracing::debug!(seconds = wav::seconds(&pcm), "recording stopped");
-                wav::wrap(&pcm)
-            }));
+        let stopping = recorder::stop(recorder, |pcm| {
+            tracing::debug!(seconds = wav::seconds(&pcm), "recording stopped");
+            wav::wrap(&pcm)
         });
-        if let Err(error) = spawned {
-            return self.dictated(generation, Err(describe(&Error::Transport(error.to_string()))), cx);
-        }
         cx.spawn(async move |this, cx| {
-            let recorded =
-                receiver.await.unwrap_or_else(|_| Err(Error::Transport("the recording thread ended".into())));
+            let recorded = stopping.await;
             let _ = this.update(cx, |shell, cx| match recorded {
-                Err(error) => shell.dictated(generation, Err(describe(&error)), cx),
+                Err(error) => shell.dictated(generation, Err(describe_recording(&error)), cx),
                 Ok(_) if !shell.connected_to(computer) => {
                     let said = shell.disconnected(computer);
                     shell.dictated(generation, Err(said), cx)
@@ -327,8 +303,7 @@ impl Shell {
         let Some(mut dictation) = self.voice.active.take() else { return };
         dictation.watch = None;
         if let Some(recorder) = dictation.recorder.take() {
-            // Closing a stream may wait on the audio thread: not on this one.
-            let _ = thread::Builder::new().name("molf-voice-abort".into()).spawn(move || recorder.abort());
+            recorder::drop_off_thread(recorder);
         }
         cx.notify();
     }
@@ -623,24 +598,5 @@ pub fn target_dot(dictation: &Dictation, cx: &App) -> AnyElement {
         Phase::Transcribing => {
             div().flex_none().size(rems_from_px(7.)).rounded_full().bg(cx.theme().muted_foreground).into_any_element()
         }
-    }
-}
-
-/// What to say for the window's half of it — the microphone and the WAV.
-/// The detail in the slot is the audio stack's: not ours to translate. The
-/// service's failures come back from the daemon as a `CallError` and are
-/// worded in `errors::describe`.
-pub(crate) fn describe(error: &Error) -> String {
-    match error {
-        Error::NoMicrophone => t!("voice-no-microphone"),
-        Error::MicrophoneOpen(detail) => t!("voice-microphone-failed", detail = detail.as_str()),
-        Error::MicrophoneLost(detail) => t!("voice-microphone-lost", detail = detail.as_str()),
-        // macOS asks per app, and a refusal sounds like a muted microphone.
-        Error::Silence if cfg!(target_os = "macos") => t!("voice-silence-macos"),
-        Error::Silence => t!("voice-silence"),
-        Error::TooLong => t!("voice-too-long"),
-        Error::Transport(detail) | Error::Convert(detail) => t!("voice-failed", detail = detail.as_str()),
-        // The daemon's half, which the window never produces.
-        Error::NoApiKey | Error::Service { .. } => t!("error-failed"),
     }
 }

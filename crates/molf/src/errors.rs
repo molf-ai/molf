@@ -2,10 +2,13 @@
 //!
 //! The daemon sends a code and typed details; the sentence comes from this
 //! catalogue, chosen here. `CallError::message` is a diagnostic for a log —
-//! it is never parsed and never the label.
+//! it is never parsed and never the label. The window's own half of a
+//! dictation — the microphone and the WAV — is worded here too
+//! ([`describe_recording`]).
 
 use molf_proto::{CallError, ErrorCode, RefusedReason, VoiceFailure};
 
+use crate::gui::voice::recorder::Failure;
 use crate::t;
 
 pub fn describe(error: &CallError) -> String {
@@ -69,5 +72,33 @@ pub fn describe_on(error: &CallError, computer: Option<&str>) -> String {
         // Whether it happened is not known. Said as such: not as a success,
         // and not as something to try again.
         ErrorCode::Unknown => t!("error-unknown"),
+    }
+}
+
+/// What to say for the window's half of a dictation — the microphone and
+/// the WAV. The detail in a slot is the audio stack's or the system's: not
+/// ours to translate. A thread of ours that died gets a sentence of its own
+/// rather than an English fragment in that slot. The service's failures
+/// come back from the daemon as a `CallError` and are worded in
+/// [`describe_on`].
+pub fn describe_recording(failure: &Failure) -> String {
+    use molf_voice::Error;
+    let error = match failure {
+        Failure::Audio(error) => error,
+        Failure::NoThread(detail) => return t!("voice-no-thread", detail = detail.as_str()),
+        Failure::OpenBroke => return t!("voice-open-broke"),
+        Failure::StopBroke => return t!("voice-stop-broke"),
+    };
+    match error {
+        Error::NoMicrophone => t!("voice-no-microphone"),
+        Error::MicrophoneOpen(detail) => t!("voice-microphone-failed", detail = detail.as_str()),
+        Error::MicrophoneLost(detail) => t!("voice-microphone-lost", detail = detail.as_str()),
+        // macOS asks per app, and a refusal sounds like a muted microphone.
+        Error::Silence if cfg!(target_os = "macos") => t!("voice-silence-macos"),
+        Error::Silence => t!("voice-silence"),
+        Error::TooLong => t!("voice-too-long"),
+        Error::Transport(detail) | Error::Convert(detail) => t!("voice-failed", detail = detail.as_str()),
+        // The daemon's half, which the window never produces.
+        Error::NoApiKey | Error::Service { .. } => t!("error-failed"),
     }
 }

@@ -62,8 +62,9 @@ once_cell = "1"
 # it. The end-to-end path — shim, generated hooks, this binary, the socket —
 # can only be driven from where the binary is.
 [dev-dependencies]
-# `tests/net.rs` plays the phone, over TLS.
-molf-client = { workspace = true, features = ["tls"] }
+# `tests/net.rs` plays the phone, over TLS; the tracker's tests build their
+# screens with the replica's helpers.
+molf-client = { workspace = true, features = ["tls", "testing"] }
 serde_json.workspace = true
 tempfile = "3"
 # What Codex itself parses `-c` values with; the tests read the generated

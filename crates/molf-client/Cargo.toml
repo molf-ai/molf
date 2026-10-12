@@ -31,3 +31,6 @@ tempfile = "3"
 # for the phone and for the tests that play one; the window reaches its
 # daemons by socket and `ssh` and links no TLS (D259).
 tls = ["dep:molf-tls", "dep:rustls"]
+# `screen::testing`: the screens the daemon's tests build too, its tracker
+# being the other end of the replica's wire.
+testing = []

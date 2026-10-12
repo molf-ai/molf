@@ -14,8 +14,11 @@ pub mod selection;
 pub use replica::{Changes, Gap, ScreenReplica};
 pub use scroller::{Scroller, View, overscan};
 
-#[cfg(test)]
-pub(crate) mod testing {
+/// Screens for tests, here and in the daemon's: the daemon's tracker and this
+/// replica are the two ends of one wire, and their tests must build the same
+/// pictures. Behind `testing`, so that no product links them.
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use std::sync::Arc;
 
     use molf_proto::{Cell, Cursor, Line, Screen, Span};

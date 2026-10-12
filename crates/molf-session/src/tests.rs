@@ -37,7 +37,7 @@ impl Probe {
         let listener: Listener = Arc::new(move |_, event| {
             let _ = tx.send(event);
         });
-        let session = Session::spawn(SessionId(1), launch, listener).expect("spawn");
+        let session = Session::spawn(PtyId(1), launch, listener).expect("spawn");
         Self { session, events, seen: Vec::new() }
     }
 
@@ -149,12 +149,12 @@ mod events {
         let silent: Listener = Arc::new(|_, _| panic!("a session that never started has no events"));
         let mut missing = launch("");
         missing.program = "/nonexistent/molf-test-program".to_string();
-        let error = Session::spawn(SessionId(1), missing, silent.clone()).err().expect("no program, no session");
+        let error = Session::spawn(PtyId(1), missing, silent.clone()).err().expect("no program, no session");
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
 
         let mut nowhere = launch("");
         nowhere.cwd = PathBuf::from("/nonexistent/molf-test-folder");
-        assert!(Session::spawn(SessionId(1), nowhere, silent).is_err(), "a folder that cannot be entered");
+        assert!(Session::spawn(PtyId(1), nowhere, silent).is_err(), "a folder that cannot be entered");
     }
 
     /// The daemon ignores SIGPIPE, as every Rust program does; a program

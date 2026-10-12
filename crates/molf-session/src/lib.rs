@@ -55,8 +55,11 @@ pub struct Snapshot {
     pub below: Vec<Vec<Span>>,
 }
 
+/// The number a session's pty is told under, as the daemon hands it in.
+/// Not the wire's `SessionId`: this crate knows no protocol, and a name of
+/// its own keeps a reader from taking it for one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct SessionId(pub u64);
+pub struct PtyId(pub u64);
 
 /// What a session tells the world. `Output` is a signal, not the data: the
 /// bytes are already in the engine by the time it fires.
@@ -91,7 +94,7 @@ pub enum Exit {
     Unknown,
 }
 
-pub type Listener = Arc<dyn Fn(SessionId, Event) + Send + Sync>;
+pub type Listener = Arc<dyn Fn(PtyId, Event) + Send + Sync>;
 
 /// How to start a session.
 #[derive(Debug, Clone)]
@@ -241,7 +244,7 @@ impl Size {
 }
 
 pub struct Session {
-    pub id: SessionId,
+    pub id: PtyId,
     /// Everything the reader and writer threads touch too.
     shared: Arc<Shared>,
     /// Consumes the engine's dirty flags on update, so there is exactly one
@@ -259,7 +262,7 @@ pub struct Session {
 
 /// The part of a session its threads share.
 struct Shared {
-    id: SessionId,
+    id: PtyId,
     listener: Listener,
     term: Mutex<Term>,
     /// Everything bound for the pty goes through here; see `input`.
@@ -531,7 +534,7 @@ impl Session {
     /// Start the program on a new pty. An error means there is no program:
     /// it could not be found or executed, or its folder could not be
     /// entered — the child's own failure comes back here, not as an exit.
-    pub fn spawn(id: SessionId, launch: Launch, listener: Listener) -> io::Result<Self> {
+    pub fn spawn(id: PtyId, launch: Launch, listener: Listener) -> io::Result<Self> {
         let size = Size::new(launch.cols, launch.rows);
         let mut term = Term::new(size.cols, size.rows, launch.scrollback);
         if let Some((fg, bg)) = launch.colors {
@@ -911,7 +914,7 @@ impl Drop for Session {
     }
 }
 
-fn default_env(id: SessionId) -> Vec<(String, String)> {
+fn default_env(id: PtyId) -> Vec<(String, String)> {
     vec![
         // No terminfo of our own ships, so the name every program knows.
         ("TERM".to_string(), "xterm-256color".to_string()),
@@ -933,7 +936,7 @@ fn default_env(id: SessionId) -> Vec<(String, String)> {
 /// quietly as it does in any other terminal; and a program that cannot be
 /// executed or a folder that cannot be entered comes back as an error
 /// instead of a child that exits 127.
-fn start(id: SessionId, launch: &Launch, slave: File) -> io::Result<libc::pid_t> {
+fn start(id: PtyId, launch: &Launch, slave: File) -> io::Result<libc::pid_t> {
     let mut command = Command::new(&launch.program);
     command
         .args(&launch.args)

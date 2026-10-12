@@ -121,7 +121,7 @@ impl Hub {
                 hub.on_session_event(&entry, incarnation, event);
             }
         });
-        match Session::spawn(molf_session::SessionId(entry.id.0), launch, listener) {
+        match Session::spawn(molf_session::PtyId(entry.id.0), launch, listener) {
             Ok(session) => {
                 entry.set_live(Arc::new(session), incarnation);
                 self.request_pump();

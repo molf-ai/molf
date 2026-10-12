@@ -252,6 +252,13 @@ impl Shell {
         }
     }
 
+    /// Whether closing `tab` only hides it — what its close button says,
+    /// asked of the same rule that closes it, so the dash and the cross
+    /// never disagree with what a click does.
+    pub fn closing_hides(&self, tab: molf_layout::TabId) -> bool {
+        molf_core::window::close_tab(&self.layout.core, self.table.sessions(), tab, false) == Close::Hide
+    }
+
     /// Closing a tab (D115). The list's tab and a pinned session's are
     /// hidden; any other session ends — at once when only a shell at its
     /// prompt goes with it, after a question otherwise. The daemon checks,

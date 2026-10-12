@@ -67,10 +67,11 @@ impl WindowView {
             .filter(|dictation| key.is_some_and(|k| k == dictation.target.session))
             .map(|dictation| voice::target_dot(dictation, cx));
         let bell = key.is_some_and(|k| shell.bell(k));
-        // A pinned session's tab only hides (D115), and says so: a dash, not
-        // a cross.
+        // A tab whose close only hides it — a pinned session's, the list's,
+        // one on a computer out of reach (D115) — says so: a dash, not a
+        // cross.
+        let hides = shell.closing_hides(tab_id);
         let pinned = key.zip(session).map(|(k, s)| (k, s.pinned));
-        let hides = pinned.is_some_and(|(_, pinned)| pinned);
         // A pin is the daemon's: without the line there is nobody to tell,
         // and the menu does not offer it (W28).
         let pinned = pinned.filter(|(k, _)| shell.connected_to(k.computer));

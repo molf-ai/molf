@@ -203,8 +203,12 @@ impl HostLink {
         self.model.lock().unwrap().extra_keys.clone()
     }
 
-    pub fn voice(&self) -> bool {
-        self.model.lock().unwrap().voice
+    /// This computer as the rule of who carries out a service sees it
+    /// (`molf_core::provider`), under `key`: on the line when there is a
+    /// client to ask, voice as its daemon last said.
+    pub fn candidate<K>(&self, key: K) -> molf_core::provider::Candidate<K> {
+        let voice = self.model.lock().unwrap().voice;
+        molf_core::provider::Candidate { key, connected: self.client().is_some(), voice }
     }
 
     /// The computer's own name, once its daemon has said it (D218).

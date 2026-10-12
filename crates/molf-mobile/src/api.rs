@@ -13,7 +13,9 @@ use std::{
 use molf_client::Client;
 use molf_core::{
     attention::{self, Ask},
-    line, lists, sessions,
+    line, lists,
+    provider::{Candidate, Capability},
+    sessions,
 };
 use molf_proto::{Call, CallResult, InputEvent, SessionId, SessionInfo, Update};
 use molf_tls::{Fingerprint, Identity, PairingLink};
@@ -131,10 +133,10 @@ impl Core {
     pub fn hosts(&self) -> Vec<HostInfo> {
         // What the links know is read first and `links` let go before
         // `stored` is taken: the two are never held together (see `Inner`).
-        type Live = (Option<String>, ComputerStatus, bool);
+        type Live = (Option<String>, ComputerStatus, Candidate<()>);
         let live: HashMap<Fingerprint, Live> = {
             let links = self.inner.links.lock().unwrap();
-            links.iter().map(|(fp, link)| (*fp, (link.name(), link.status(), link.voice()))).collect()
+            links.iter().map(|(fp, link)| (*fp, (link.name(), link.status(), link.candidate(())))).collect()
         };
         // How many sessions each has, and how many agents wait unseen.
         let counts: HashMap<String, (usize, usize)> = {
@@ -169,7 +171,8 @@ impl Core {
                 // remembered.
                 let name = link.and_then(|(name, _, _)| name.clone()).unwrap_or(host.name);
                 HostInfo {
-                    voice: link.is_some_and(|(_, _, voice)| *voice),
+                    voice: link.is_some_and(|(_, _, c)| c.offers(Capability::Voice)),
+                    hears: link.is_some_and(|(_, _, c)| c.serves(Capability::Voice)),
                     voice_host: voice_host.as_deref() == Some(host.fingerprint.as_str()),
                     id: host.fingerprint,
                     name,
@@ -314,6 +317,14 @@ impl Core {
             (stored.current.clone(), stored.hosts.iter().map(|h| h.fingerprint.clone()).collect::<Vec<_>>())
         };
         Current::resolve(wanted, kept, &hosts)
+    }
+
+    /// Whether "All computers" can be shown — the rule `current` keeps
+    /// it by: two computers or more.
+    pub fn all_stands(&self) -> bool {
+        let hosts: Vec<String> =
+            self.inner.stored.lock().unwrap().hosts.iter().map(|h| h.fingerprint.clone()).collect();
+        Current::All.stands(&hosts)
     }
 
     /// What home shows now, kept for the next launch.

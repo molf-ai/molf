@@ -164,6 +164,30 @@ fn runs_on_is_on_the_apps_microphone_page(cx: &mut TestAppContext) {
     assert_eq!(host, Some(1));
 }
 
+/// D255: Runs on is there only while there is something to choose — voice
+/// on in two computers or more — and the daemon's Dictation page points to
+/// it only then; with one, neither is drawn.
+#[gpui_kit::test]
+fn runs_on_only_with_two_computers_that_hear(cx: &mut TestAppContext) {
+    use molf_core::provider::Choice;
+    let here = Daemon::default();
+    here.0.voice_off.set(true);
+    launch_with_settings(cx, here, Some(r#"{ "computers": ["devbox"] }"#));
+    let choice = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).voice_choice());
+    assert_eq!(choice(cx), None, "devbox alone hears: nothing to choose");
+    cx.update(|cx| crate::gui::settings::open_on(Some(crate::gui::settings::Section::Dictation), None, cx));
+    cx.run_until_parked();
+    let settings = *cx.windows().last().unwrap();
+    let mut vcx = VisualTestContext::from_window(settings, cx);
+    assert!(vcx.debug_bounds("go-runs-on").is_none(), "no pointer to a row that is not there");
+
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(0, Update::Voice { enabled: true }, cx)));
+    assert_eq!(choice(cx), Some(Choice::Automatic));
+    let mut vcx = VisualTestContext::from_window(settings, cx);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("go-runs-on").is_some(), "two hear: the pointer is back");
+}
+
 /// D214: with "Runs on" naming a computer that cannot hear, the reason
 /// said is that computer's — out of reach, or dictation off there — and
 /// not "set voice.enabled in daemon.json", which would send the person

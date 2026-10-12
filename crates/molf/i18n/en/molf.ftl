@@ -282,7 +282,6 @@ runs-on-automatic = The computer of the session you dictate into, or the first o
 runs-on-there = Speech is recognised on { $host }.
 runs-on-away = Dictation runs on { $host }, and molf can't reach it now.
 runs-on-off = Dictation runs on { $host }, and it is off there.
-runs-on-nobody = No computer can hear now: turn dictation on below.
 computer-installing-title = Installing molf on { $host }
 computer-install-failed-title = molf could not be put on { $host }
 computer-sign-in-title = { $host } did not let molf in

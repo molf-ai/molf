@@ -11,6 +11,7 @@ import molf.core.AgentDot
 import molf.core.AgentRow
 import molf.core.CoreException
 import molf.core.CoreInterface
+import molf.core.RunsOn
 import molf.core.Current
 import molf.core.CursorSnapshot
 import molf.core.ExtraKeyInfo
@@ -225,6 +226,24 @@ class CoreBridgeTest {
         core.hosts = listOf(host("a"))
         listener.hostsChanged()
         assertEquals(setOf("a"), state.hearing)
+    }
+
+    /// Runs on and "All computers" are the core's answers, taken as they
+    /// move (D255, D149): Kotlin does not count computers itself.
+    @Test
+    fun runsOnAndAllComputersAreTheCores() {
+        core.hosts = listOf(host("a"), host("b"))
+        listener.hostsChanged()
+        assertTrue(state.allComputers)
+        assertNull(state.runsOn)
+        core.runsOn = RunsOn.Automatic
+        listener.settingsChanged("b")
+        assertEquals(RunsOn.Automatic, state.runsOn)
+        core.hosts = listOf(host("a"))
+        core.runsOn = null
+        listener.hostsChanged()
+        assertFalse(state.allComputers)
+        assertNull(state.runsOn)
     }
 
     @Test
@@ -677,12 +696,12 @@ class CoreBridgeTest {
 
     // ------------------------------------------------------------ fixtures
 
-    private val workstation = HostInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), ComputerStatus(ComputerKind.CONNECTED, ComputerReason.CONNECTED, null), 2u, 1u, false, false)
+    private val workstation = HostInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), ComputerStatus(ComputerKind.CONNECTED, ComputerReason.CONNECTED, null), 2u, 1u, false, false, false)
     private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", pinned = false, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
     private val shell = SessionRow(2u, 1u, "~", "/home/me", pinned = false, running = true, agent = null)
     private val picture = ScreenSnapshot(3u, 40u, emptyList(), 0u, ScrollPosition(0u, 0f), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
 
-    private fun host(id: String) = HostInfo(id, id, listOf("10.0.0.1:7337"), ComputerStatus(ComputerKind.CONNECTED, ComputerReason.CONNECTED, null), 0u, 0u, false, false)
+    private fun host(id: String) = HostInfo(id, id, listOf("10.0.0.1:7337"), ComputerStatus(ComputerKind.CONNECTED, ComputerReason.CONNECTED, null), 0u, 0u, false, false, false)
 
     private fun on(id: String) = Current.Host(id)
 
@@ -824,6 +843,9 @@ private class ScriptedCore : CoreInterface {
     override fun extraKeys(host: String): List<ExtraKeyRow> = extraKeys
     override fun dictationHost(host: String): String? = if (voice) host else null
     override fun setVoiceHost(host: String?) { calls += "setVoiceHost $host" }
+    var runsOn: RunsOn? = null
+    override fun runsOn(): RunsOn? = runsOn
+    override fun allStands(): Boolean = hosts.size > 1
     override fun current(wanted: Current?): Current? {
         this.wanted += wanted
         return answer(wanted)

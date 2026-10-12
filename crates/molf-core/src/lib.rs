@@ -23,7 +23,9 @@
 //!   its list together — closing a tab, where a new terminal opens, a row
 //!   dropped in a strip;
 //! - [`computers`] — the window's other computers against `computers` in
-//!   its settings, and its own changes to that list.
+//!   its settings, and its own changes to that list;
+//! - [`provider`] — not an automaton: which computer carries out a service
+//!   that may run anywhere (voice), and whether there is a choice to show.
 //!
 //! No GPUI, UniFFI, threads, sockets or clock here: time comes in as
 //! events, and a try's number makes news of an older one stale by type.
@@ -35,8 +37,8 @@ pub mod line;
 mod list;
 pub mod lists;
 pub mod order;
+pub mod provider;
 pub mod retry;
 pub mod sessions;
 pub mod status;
-pub mod voice;
 pub mod window;

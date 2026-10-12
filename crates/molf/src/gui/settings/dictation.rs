@@ -21,6 +21,7 @@ use gpui_kit::{
     AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
     Subscription, Window, div, prelude::*,
 };
+use molf_core::provider::{Capability, Choice};
 use molf_proto::{Call, CallResult};
 use molf_settings::daemon::VoiceMode;
 use serde_json::Value;
@@ -134,33 +135,33 @@ impl SettingsView {
     /// Which computer recognises (D214): a setting of this window's,
     /// `voice.host` in `settings.json` — so it lives with the app's own
     /// voice settings, on Microphone, and not among a daemon's pages — and
-    /// under it, in words, what that means now.
-    pub(super) fn runs_on(&self, colors: Colors, cx: &Context<Self>) -> AnyElement {
+    /// under it, in words, what that means now. `None` while there is
+    /// nothing to choose from (D255): the core says when, and which words.
+    pub(super) fn runs_on(&self, colors: Colors, cx: &Context<Self>) -> Option<AnyElement> {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
+        let now = match shell.voice_choice()? {
+            Choice::Automatic => t!("runs-on-automatic"),
+            Choice::There(key) => t!("runs-on-there", host = shell.computer_by_key(&key).1),
+            Choice::Away(key) => t!("runs-on-away", host = shell.computer_by_key(&key).1),
+            Choice::Off(key) => t!("runs-on-off", host = shell.computer_by_key(&key).1),
+        };
         let named = shell.settings().voice.host.clone();
         // Stored by what the window knows the computer by, shown by its name.
         let computers: Vec<(String, String, bool)> = shell
-            .computers()
+            .candidates()
             .into_iter()
-            .map(|c| (shell.computer_key(c), shell.computer_name(c), shell.hears(c)))
+            .map(|c| {
+                let serves = c.serves(Capability::Voice);
+                let name = shell.computer_by_key(&c.key).1;
+                (c.key, name, serves)
+            })
             .collect();
-        let shown_of = |key: &str| {
-            computers.iter().find(|(k, _, _)| k == key).map_or_else(|| key.to_string(), |(_, name, _)| name.clone())
-        };
-        let now = match &named {
-            Some(host) if computers.iter().any(|(key, _, hears)| key == host && *hears) => {
-                let host = shown_of(host);
-                t!("runs-on-there", host = host.as_str())
-            }
-            Some(_) => shell.voice_unavailable().map(|why| why.sentence(String::new)).unwrap_or_default(),
-            None => match computers.iter().find(|(_, _, hears)| *hears) {
-                Some(_) => t!("runs-on-automatic"),
-                None => t!("runs-on-nobody"),
-            },
-        };
-        let shown: SharedString =
-            named.as_deref().map(shown_of).unwrap_or_else(|| t!("runs-on-automatic-choice")).into();
+        let shown: SharedString = named
+            .as_deref()
+            .map(|key| shell.computer_by_key(key).1)
+            .unwrap_or_else(|| t!("runs-on-automatic-choice"))
+            .into();
         let picker = super::widgets::select(colors, "runs-on", 212., shown, move |mut menu, _, _| {
             menu = menu.item(choice(t!("runs-on-automatic-choice"), named.is_none(), |_, cx| {
                 shell::later(cx, |shell, cx| {
@@ -168,8 +169,8 @@ impl SettingsView {
                 })
             }));
             menu = menu.separator();
-            for (key, name, hears) in &computers {
-                let label = if *hears { name.clone() } else { t!("runs-on-choice-away", host = name.as_str()) };
+            for (key, name, serves) in &computers {
+                let label = if *serves { name.clone() } else { t!("runs-on-choice-away", host = name.as_str()) };
                 let picked = key.clone();
                 menu = menu.item(choice(label, named.as_deref() == Some(key.as_str()), move |_, cx| {
                     let picked = picked.clone();
@@ -181,32 +182,35 @@ impl SettingsView {
             menu
         });
         let picker = div().debug_selector(|| "runs-on".into()).child(picker);
-        row(colors, t!("runs-on"), Some(now.into()), picker)
+        Some(row(colors, t!("runs-on"), Some(now.into()), picker))
     }
 
     pub(super) fn dictation_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // The choice of computer is the app's: here only a line that says
-        // where it is made.
-        let runs_on = h_flex()
-            .gap_1()
-            .text_xs()
-            .text_color(colors.description)
-            .child(t!("runs-on-elsewhere"))
-            .child(
-                div()
-                    .id("go-runs-on")
-                    .debug_selector(|| "go-runs-on".into())
-                    .cursor_pointer()
-                    .text_color(colors.accent)
-                    .on_click(cx.listener(|view, _, _, cx| view.go(Section::Microphone, cx)))
-                    .child(t!("settings-change")),
-            )
-            .into_any_element();
+        // where it is made — and none while there is nothing to choose.
+        let choosing = shell::shell(cx).read(cx).voice_choice().is_some();
+        let runs_on = choosing.then(|| {
+            h_flex()
+                .gap_1()
+                .text_xs()
+                .text_color(colors.description)
+                .child(t!("runs-on-elsewhere"))
+                .child(
+                    div()
+                        .id("go-runs-on")
+                        .debug_selector(|| "go-runs-on".into())
+                        .cursor_pointer()
+                        .text_color(colors.accent)
+                        .on_click(cx.listener(|view, _, _, cx| view.go(Section::Microphone, cx)))
+                        .child(t!("settings-change")),
+                )
+                .into_any_element()
+        });
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else {
             return v_flex()
                 .gap_6()
-                .child(runs_on)
+                .children(runs_on)
                 .child(div().text_sm().text_color(colors.description).child(t!("settings-daemon-away")))
                 .into_any_element();
         };
@@ -361,7 +365,7 @@ impl SettingsView {
         let dimmed = !voice.enabled;
         v_flex()
             .gap_6()
-            .child(runs_on)
+            .children(runs_on)
             .child(enabled)
             .child(
                 v_flex()

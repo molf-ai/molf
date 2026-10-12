@@ -86,10 +86,12 @@ fun App(bridge: CoreBridge) {
                         onSettings = { bridge.show(Screen.Settings) },
                         onRetry = bridge::retry,
                         targets = state.targets,
+                        allComputers = state.allComputers,
                     )
                 }
                 Screen.Settings -> molf.app.ui.SettingsScreen(
                     hosts = state.hosts,
+                    runsOn = state.runsOn,
                     onBack = { bridge.back() },
                     onVoiceHost = bridge::setVoiceHost,
                 )

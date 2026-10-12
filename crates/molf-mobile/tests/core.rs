@@ -13,7 +13,7 @@ use std::{
 };
 
 use molf_client::{Client, Event};
-use molf_mobile::{ComputerKind, ComputerReason, Core, Current, Listener, MemoryStorage, Notice, Stop};
+use molf_mobile::{ComputerKind, ComputerReason, Core, Current, Listener, MemoryStorage, Notice, RunsOn, Stop};
 use molf_platform::Dirs;
 use molf_proto::*;
 
@@ -1031,19 +1031,24 @@ fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
     let two = core.pair(link_of(&desk2)).expect("paired");
     assert!(until(|| core.hosts().iter().all(|h| h.status.kind == ComputerKind::Connected)));
     assert_eq!(core.dictation_host(one.clone()), None, "nobody has voice on");
+    assert!(core.all_stands(), "two computers: All computers is offered");
 
     let port = second.hub.net_addrs()[0].port();
     daemon_json_with(&second.dirs.config, port, r#", "voice": { "enabled": true }"#);
     assert!(until(|| voice(&core, &two)));
     assert_eq!(core.dictation_host(one.clone()), Some(two.clone()), "the first that hears");
+    assert_eq!(core.runs_on(), None, "one computer hears: nothing to choose (D255)");
 
     let port = first.hub.net_addrs()[0].port();
     daemon_json_with(&first.dirs.config, port, r#", "voice": { "enabled": true }"#);
     assert!(until(|| voice(&core, &one)));
     assert_eq!(core.dictation_host(one.clone()), Some(one.clone()), "the session's own first");
+    assert_eq!(core.runs_on(), Some(RunsOn::Automatic), "two hear: Runs on is there");
 
     core.set_voice_host(Some(two.clone()));
     assert_eq!(core.dictation_host(one.clone()), Some(two.clone()), "the chosen one");
+    let name = core.hosts().into_iter().find(|h| h.id == two).unwrap().name;
+    assert_eq!(core.runs_on(), Some(RunsOn::There { name }));
     assert!(core.hosts().iter().any(|h| h.id == two && h.voice_host));
     drop(core);
     let (again, _) = phone(storage);
@@ -1054,6 +1059,8 @@ fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
     again.forget(two.clone());
     assert!(until(|| voice(&again, &one)));
     assert_eq!(again.dictation_host(one.clone()), Some(one.clone()), "Automatic again");
+    assert_eq!(again.runs_on(), None, "one computer left");
+    assert!(!again.all_stands(), "one computer: no All computers");
 }
 
 /// D218: the computer's own name replaces the one it was paired under, live,

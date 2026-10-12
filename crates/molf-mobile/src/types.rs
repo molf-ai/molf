@@ -193,6 +193,24 @@ pub struct HostInfo {
     pub voice: bool,
     /// Chosen under Runs on in the phone's settings (D214).
     pub voice_host: bool,
+    /// A dictation could be heard there now: voice on, and on the line
+    /// (`molf_core::provider::Candidate::serves`).
+    pub hears: bool,
+}
+
+/// The line under Runs on (D214, D255): what the choice means now, as the
+/// core decides it (`molf_core::provider::Choice`); the interface only
+/// words it. A computer by the name it shows.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum RunsOn {
+    /// Nothing chosen: the session's computer, or the first that hears.
+    Automatic,
+    /// Chosen, and it hears.
+    There { name: String },
+    /// Chosen, and molf cannot reach it now.
+    Away { name: String },
+    /// Chosen, on the line, with dictation off there.
+    Off { name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -239,14 +257,21 @@ impl Current {
     /// still paired, "all" while there are two or more to put together.
     /// `None` only while nothing is paired.
     pub fn resolve(wanted: Option<Current>, kept: Option<Current>, hosts: &[String]) -> Option<Current> {
-        let stands = |c: &Current| match c {
-            Current::All => hosts.len() > 1,
-            Current::Host { id } => hosts.contains(id),
-        };
+        let stands = |c: &Current| c.stands(hosts);
         wanted
             .filter(stands)
             .or_else(|| kept.filter(stands))
             .or_else(|| hosts.first().map(|id| Current::Host { id: id.clone() }))
+    }
+
+    /// Whether it can be shown among `hosts`: a computer still paired,
+    /// "all" while there are two or more to put together. The sheet offers
+    /// "All computers" by the same rule.
+    pub fn stands(&self, hosts: &[String]) -> bool {
+        match self {
+            Current::All => hosts.len() > 1,
+            Current::Host { id } => hosts.contains(id),
+        }
     }
 }
 

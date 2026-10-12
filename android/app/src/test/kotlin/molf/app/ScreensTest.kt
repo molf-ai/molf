@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import molf.app.ui.HomeScreen
@@ -43,6 +44,7 @@ import molf.core.AgentRow
 import molf.core.Current
 import molf.core.defaultExtraKeys
 import molf.core.HostInfo
+import molf.core.RunsOn
 import molf.core.ComputerAction
 import molf.core.ComputerKind
 import molf.core.ComputerReason
@@ -84,6 +86,7 @@ class ScreensTest {
         waiting = 1u,
         voice = false,
         voiceHost = false,
+        hears = false,
     )
     private val mac = HostInfo(
         id = "cd".repeat(32),
@@ -94,6 +97,7 @@ class ScreensTest {
         waiting = 0u,
         voice = false,
         voiceHost = false,
+        hears = false,
     )
 
     private val laptop2 = HostInfo(
@@ -105,6 +109,7 @@ class ScreensTest {
         waiting = 1u,
         voice = false,
         voiceHost = false,
+        hears = false,
     )
     private val homeRows = listOf(
         SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", pinned = true, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false)),
@@ -132,12 +137,14 @@ class ScreensTest {
         sessionsOf: (String) -> List<SessionRow> = { emptyList() },
         onRetry: (String) -> Unit = {},
         onPair: () -> Unit = {},
+        /// The core's rule (D149), which the screen is given, not asked.
+        allComputers: Boolean = hosts.size > 1,
     ) = MolfTheme {
         HomeScreen(
             hosts = hosts, current = current, sessions = sessions, onChoose = onChoose, onPair = onPair, onLink = {}, onForget = {},
             onNew = {}, onOpen = { _, row -> onOpen(row) }, menuFor = { menu },
             onReorder = { _, row, index, pinned -> onReorder(row, index, pinned) }, all = all, sessionsOf = sessionsOf,
-            computers = computers, onRetry = onRetry,
+            computers = computers, onRetry = onRetry, allComputers = allComputers,
         )
     }
 
@@ -267,22 +274,25 @@ class ScreensTest {
         captureScreenRoboImage("screenshots/home-computers-all.png")
     }
 
-    /// D214: which computer hears the phone is the phone's setting — ⋮ in
-    /// home's bar, Settings, Dictation, Runs on — said in words, chosen in a
-    /// dialog of Automatic and the computers.
+    /// D214, D255: which computer hears the phone is the phone's setting —
+    /// ⋮ in home's bar, Settings, Dictation, Runs on — while dictation is
+    /// on in two computers or more: said in words, chosen in a dialog of
+    /// Automatic and the computers.
     @Test
     fun settingsRunsOn() {
         var picked: String? = "unset"
+        val hearing = listOf(workstation.copy(voice = true, hears = true), laptop2.copy(voice = true, hears = true, voiceHost = true))
         compose.setContent {
             MolfTheme {
                 molf.app.ui.SettingsScreen(
-                    hosts = listOf(workstation, laptop2.copy(voiceHost = true)),
+                    hosts = hearing,
+                    runsOn = RunsOn.There("laptop"),
                     onBack = {},
                     onVoiceHost = { picked = it },
                 )
             }
         }
-        compose.onNodeWithText("Dictation runs on laptop, and it is off there.").assertIsDisplayed()
+        compose.onNodeWithText("laptop").assertIsDisplayed()
         compose.onRoot().captureRoboImage("screenshots/settings.png")
         compose.onNodeWithTag("runs-on").performClick()
         compose.waitForIdle()
@@ -292,20 +302,43 @@ class ScreensTest {
         org.junit.Assert.assertEquals(null, picked)
     }
 
-    /// D246: the window's two sentences under Runs on — the chosen
-    /// computer out of reach is not "dictation off there".
+    /// D255: dictation on in one computer — nothing to choose, no row; the
+    /// page says when there will be.
     @Test
-    fun settingsRunsOnAway() {
+    fun settingsWithOneComputerThatHears() {
         compose.setContent {
             MolfTheme {
                 molf.app.ui.SettingsScreen(
-                    hosts = listOf(workstation, laptop2.copy(status = away, voiceHost = true)),
+                    hosts = listOf(workstation.copy(voice = true, hears = true), laptop2),
+                    runsOn = null,
                     onBack = {},
                     onVoiceHost = {},
                 )
             }
         }
+        compose.onAllNodesWithTag("runs-on").assertCountEquals(0)
+        compose.onNodeWithTag("runs-on-none").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/settings-one.png")
+    }
+
+    /// D214, D246: the window's sentences under Runs on, as the core picks
+    /// them — the chosen computer out of reach is not "dictation off
+    /// there".
+    @Test
+    fun settingsRunsOnAwayOrOff() {
+        var runsOn by mutableStateOf<RunsOn>(RunsOn.Away("laptop"))
+        compose.setContent {
+            MolfTheme {
+                molf.app.ui.SettingsScreen(hosts = listOf(workstation, laptop2), runsOn = runsOn, onBack = {}, onVoiceHost = {})
+            }
+        }
         compose.onNodeWithText("Dictation runs on laptop, and molf can't reach it now.").assertIsDisplayed()
+        runsOn = RunsOn.Off("laptop")
+        compose.waitForIdle()
+        compose.onNodeWithText("Dictation runs on laptop, and it is off there.").assertIsDisplayed()
+        runsOn = RunsOn.Automatic
+        compose.waitForIdle()
+        compose.onNodeWithText("Automatic: the computer of the session, or the first one that can hear").assertIsDisplayed()
     }
 
     @Test

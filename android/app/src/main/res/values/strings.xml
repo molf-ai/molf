@@ -23,6 +23,7 @@
     <string name="runs_on_away">Dictation runs on %1$s, and molf can\'t reach it now.</string>
     <string name="runs_on_off">Dictation runs on %1$s, and it is off there.</string>
     <string name="runs_on_choice_away">%1$s (cannot hear now)</string>
+    <string name="runs_on_none">Which computer turns dictation into text is chosen here once dictation is on in two computers or more.</string>
     <string name="forget_on_phone">Forget on this phone</string>
     <string name="forget_confirm_title">Forget %1$s?</string>
     <string name="forget_confirm_body">The phone stops showing its sessions. To see them again, pair it anew from the computer.</string>

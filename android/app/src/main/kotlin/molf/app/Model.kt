@@ -19,6 +19,7 @@ import molf.core.ExtraKeyRow
 import molf.core.HostInfo
 import molf.core.Listener
 import molf.core.Notice
+import molf.core.RunsOn
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
 import molf.core.SelectionSnapshot
@@ -66,6 +67,12 @@ data class AppState(
     /// hear it (D203, V8). Asked of the core when hosts or their settings
     /// move, not while drawing.
     val hearing: Set<String> = emptySet(),
+    /// The line under Runs on in Settings, as the core decides it (D255);
+    /// none while there is nothing to choose from, and then no row.
+    val runsOn: RunsOn? = null,
+    /// "All computers" is offered: the rule the core keeps what home
+    /// shows by (D149).
+    val allComputers: Boolean = false,
     val textLine: Boolean = false,
     /// What the core told, for the interface to put in words (D91);
     /// cleared once shown.
@@ -148,6 +155,8 @@ class CoreBridge(
             hosts = hosts,
             current = current,
             targets = core.spawnTargets(),
+            allComputers = core.allStands(),
+            runsOn = core.runsOn(),
             sessions = sessions,
             extraKeys = hosts.associate { it.id to (state.extraKeys[it.id] ?: core.extraKeys(it.id)) },
             hearing = state.hearing.filterTo(HashSet()) { it in paired },
@@ -199,13 +208,15 @@ class CoreBridge(
         override fun settingsChanged(host: String) {
             val rows = core.extraKeys(host)
             // Voice on or off here may change who hears a dictation
-            // everywhere (D203).
+            // everywhere (D203), and whether there is a choice (D255).
             val hosts = core.hosts()
             val hearing = hearing(hosts)
             _state.update {
                 it.copy(
+                    hosts = hosts,
                     extraKeys = it.extraKeys + (host to rows),
                     hearing = hearing,
+                    runsOn = core.runsOn(),
                 )
             }
         }

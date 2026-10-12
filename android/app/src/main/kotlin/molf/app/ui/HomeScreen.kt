@@ -103,6 +103,8 @@ fun HomeScreen(
     onRetry: (String) -> Unit = {},
     /// The computers a new session can open on, as the core says (S5).
     targets: List<String> = emptyList(),
+    /// "All computers" is offered, as the core says (D149).
+    allComputers: Boolean = false,
 ) {
     if (current == null && !all) {
         ConnectScreen(onScan = onPair, onLink = onLink)
@@ -125,7 +127,7 @@ fun HomeScreen(
             AllSessions(hosts, sessionsOf, onOpen = onOpen, menuFor = menuFor, modifier = Modifier.weight(1f))
         }
         if (sheet) {
-            ComputersSheet(hosts, null, onPick = { sheet = false; onChoose(it) }, onPair = { sheet = false; onPair() }, onForget = {}, onDismiss = { sheet = false })
+            ComputersSheet(hosts, null, allComputers, onPick = { sheet = false; onChoose(it) }, onPair = { sheet = false; onPair() }, onForget = {}, onDismiss = { sheet = false })
         }
         if (asking) {
             NewSessionOn(hosts.filter { it.id in targets }, onPick = { asking = false; onNew(it) }, onDismiss = { asking = false })
@@ -172,6 +174,7 @@ fun HomeScreen(
         ComputersSheet(
             hosts,
             current,
+            allComputers,
             onPick = {
                 sheet = false
                 onChoose(it)
@@ -282,6 +285,7 @@ private fun ComputersSheet(
     hosts: List<HostInfo>,
     /// `null` while all computers are shown.
     current: HostInfo?,
+    allComputers: Boolean,
     onPick: (Current) -> Unit,
     onPair: () -> Unit,
     onForget: () -> Unit,
@@ -301,8 +305,9 @@ private fun ComputersSheet(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
     ) {
         Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 16.dp).testTag("computers")) {
-            // On top while there are two to put together (spec/remote.md RM16).
-            if (hosts.size > 1) AllComputersRow(selected = current == null, onClick = { onPick(Current.All) })
+            // On top while there are two to put together (spec/remote.md
+            // RM16): the core's rule, the one home's current is kept by.
+            if (allComputers) AllComputersRow(selected = current == null, onClick = { onPick(Current.All) })
             current?.let { CurrentComputer(it, onForget) }
             hosts.filter { it.id != current?.id }.forEach { host ->
                 Row(

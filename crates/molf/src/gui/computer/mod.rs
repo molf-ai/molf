@@ -21,6 +21,7 @@ use gpui_kit::Context;
 use molf_core::{
     computers,
     line::{Event, window},
+    provider::{self, Candidate, Capability},
 };
 use molf_proto::Machine;
 use molf_settings::Edit;
@@ -121,28 +122,41 @@ impl Shell {
         self.lines.get(&computer).is_some_and(|line| line.core.connected())
     }
 
-    /// Whether `computer` is on the line and recognises speech: a
-    /// dictation could go there (D203).
-    pub fn hears(&self, computer: Computer) -> bool {
-        self.lines.get(&computer).is_some_and(|l| l.voice && l.core.connected())
+    /// Every computer as the rule of who carries out a service sees it
+    /// (`molf_core::provider`), by the key `voice.host` names it with.
+    pub fn candidates(&self) -> Vec<Candidate<String>> {
+        self.computers()
+            .into_iter()
+            .map(|c| Candidate {
+                key: self.computer_key(c),
+                connected: self.connected_to(c),
+                voice: self.lines.get(&c).is_some_and(|l| l.voice),
+            })
+            .collect()
     }
 
-    /// Whose daemon recognises a dictation into a session of `near`
-    /// (D203): the one `voice.host` names, when it is on the line and has
-    /// voice on; without a name, `near` when it has, else the first
-    /// computer that has. `None`: nobody would. The rule is the phone's
-    /// too (`molf_core::voice::hearer`).
+    /// The computer the window knows by `key`, and the name it shows: a
+    /// key no computer has any more is shown as written.
+    pub fn computer_by_key(&self, key: &str) -> (Option<Computer>, String) {
+        let found = self.computers().into_iter().find(|c| self.computer_key(*c) == key);
+        (found, found.map_or_else(|| key.to_string(), |c| self.computer_name(c)))
+    }
+
+    /// Whose daemon recognises a dictation into a session of `near`: the
+    /// rule is the core's and the phone's (`molf_core::provider`), the
+    /// choice `voice.host` in `settings.json` (D214). `None`: nobody would.
     pub fn voice_host(&self, near: Option<Computer>) -> Option<Computer> {
-        // Chosen by name in `voice.host`: a name no computer has is a
-        // computer nobody hears on.
-        let chosen = self
-            .settings()
-            .voice
-            .host
-            .as_deref()
-            .map(|name| self.computers().into_iter().find(|c| self.computer_key(*c) == name));
-        let hears = |c: &Option<Computer>| c.is_some_and(|c| self.hears(c));
-        molf_core::voice::hearer(chosen, near.map(Some), self.computers().into_iter().map(Some), hears).flatten()
+        let near = near.map(|c| self.computer_key(c));
+        let chosen = self.settings().voice.host.clone();
+        let key = provider::provider(Capability::Voice, chosen.as_ref(), near.as_ref(), &self.candidates())?;
+        self.computer_by_key(&key).0
+    }
+
+    /// The Runs on row (D255): `None` while there is nothing to choose
+    /// from; else what the choice in `voice.host` means now.
+    pub fn voice_choice(&self) -> Option<provider::Choice<String>> {
+        let chosen = self.settings().voice.host.clone();
+        provider::choice(Capability::Voice, chosen.as_ref(), &self.candidates())
     }
 
     /// A line for every computer `computers` names and none for one it no

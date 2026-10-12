@@ -4,7 +4,12 @@
 
 use molf_proto::{Call, CallResult, InputEvent, SessionId};
 
-use crate::{api::Core, types::Notice};
+use molf_core::provider::{self, Candidate, Capability, Choice};
+
+use crate::{
+    api::Core,
+    types::{Notice, RunsOn},
+};
 
 /// A recording under way.
 pub(crate) struct Dictation {
@@ -30,18 +35,27 @@ impl Core {
         self.inner.listener.hosts_changed();
     }
 
-    /// Who turns a dictation into a session of `host` into text (D203): the
-    /// host chosen under Runs on, when it is connected and has voice
-    /// on; without a choice, `host` itself when it has, else the first that
-    /// has. `None`: nobody would, and the microphone is not offered.
+    /// Who turns a dictation into a session of `host` into text: the rule
+    /// is the core's and the window's (`molf_core::provider`, D255) —
+    /// the host chosen under Runs on, else `host` itself, else the first
+    /// that hears. `None`: nobody would, and the microphone is not offered.
     pub fn dictation_host(&self, host: String) -> Option<String> {
         let chosen = self.inner.stored.lock().unwrap().voice_host.clone();
-        let hears =
-            |id: &String| self.with_link_value(id, |link| link.voice() && link.client().is_some()).unwrap_or(false);
-        // The window's rule too (D238); the hosts are asked for only when
-        // neither the choice nor the session's own decides.
-        let all = [()].into_iter().flat_map(|()| self.hosts()).map(|host| host.id);
-        molf_core::voice::hearer(chosen, Some(host), all, hears)
+        provider::provider(Capability::Voice, chosen.as_ref(), Some(&host), &self.candidates())
+    }
+
+    /// The line under Runs on in the phone's settings (D214): `None` while
+    /// there is nothing to choose from — voice on in fewer than two
+    /// computers, and nothing chosen (D255) — and then there is no row.
+    pub fn runs_on(&self) -> Option<RunsOn> {
+        let chosen = self.inner.stored.lock().unwrap().voice_host.clone();
+        let name = |id: String| self.hosts().into_iter().find(|h| h.id == id).map_or(id, |h| h.name);
+        Some(match provider::choice(Capability::Voice, chosen.as_ref(), &self.candidates())? {
+            Choice::Automatic => RunsOn::Automatic,
+            Choice::There(id) => RunsOn::There { name: name(id) },
+            Choice::Away(id) => RunsOn::Away { name: name(id) },
+            Choice::Off(id) => RunsOn::Off { name: name(id) },
+        })
     }
 
     /// The microphone opened for `session`: the address is taken now (V2),
@@ -124,6 +138,24 @@ impl Core {
             }
             _ => done(String::new(), false, Some(Notice::VoiceFailed)),
         }
+    }
+}
+
+impl Core {
+    /// Every paired computer, in the order they were paired, as the rule
+    /// of who carries out a service sees it. `stored` and `links` are not
+    /// held together (see `Inner`).
+    fn candidates(&self) -> Vec<Candidate<String>> {
+        let ids: Vec<String> = self.inner.stored.lock().unwrap().hosts.iter().map(|h| h.fingerprint.clone()).collect();
+        ids.into_iter()
+            .map(|id| {
+                self.with_link_value(&id, |link| link.candidate(id.clone())).unwrap_or(Candidate {
+                    key: id,
+                    connected: false,
+                    voice: false,
+                })
+            })
+            .collect()
     }
 }
 

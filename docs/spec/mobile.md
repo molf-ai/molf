@@ -659,6 +659,10 @@ KVM; `rust-toolchain.toml` держит цели `aarch64-linux-android`
     её — `wc -c` считает все символы; капля у верхнего края ведёт
     выделение по истории, которой телефон не держал (D151).
 
+Проверено ещё раз 2026-10-12, на ядре клиента (D251): `cargo xtask
+mobile-live` — hosts, sessions, terminal, manage, background, voice и
+select зелёные на эмуляторе.
+
 Проверено (2026-09-26). 1, 8–12 — на этой машине: `mobile-live`
 зелёный (эмулятор Android 16 x86_64 под KVM; снимки — в
 `target/mobile-live/`; `voice` — с ключом владельца, настоящий Gemini

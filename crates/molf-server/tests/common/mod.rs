@@ -152,7 +152,13 @@ impl Peer {
 
     /// Whether the daemon ended the connection, within the wait.
     pub fn closed(&self) -> bool {
-        let deadline = Instant::now() + WAIT;
+        self.closed_within(WAIT)
+    }
+
+    /// Closed within `wait`: for a close the daemon makes on a clock of its
+    /// own, which `WAIT` must not race.
+    pub fn closed_within(&self, wait: Duration) -> bool {
+        let deadline = Instant::now() + wait;
         while Instant::now() < deadline {
             match self.events.recv_timeout(Duration::from_millis(50)) {
                 Ok(Event::Closed { .. }) => return true,

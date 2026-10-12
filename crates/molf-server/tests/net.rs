@@ -301,7 +301,9 @@ fn a_silent_guest_is_gone_after_ten_seconds() {
     let link = open_pairing(&desk);
     let guest = connect_phone(link.addrs[0], &phone(), link.fingerprint).unwrap();
     let started = Instant::now();
-    assert!(guest.closed());
+    // The daemon's ten seconds against a wait of ten raced: the wait is
+    // the bound below, not the daemon's own.
+    assert!(guest.closed_within(Duration::from_secs(15)));
     assert!(started.elapsed() >= Duration::from_secs(9), "closed too early: {:?}", started.elapsed());
     assert!(started.elapsed() < Duration::from_secs(15));
 }

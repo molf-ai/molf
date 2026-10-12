@@ -219,6 +219,14 @@ mod tests {
         let me = std::process::id() as libc::pid_t;
         assert_eq!(daemon(&dirs), Daemon::Running { pid: me, build: "abc".into() });
         drop(lock);
+        // A test beside this one forks with `pre_exec`, and until its child
+        // execs, the child holds a copy of every descriptor — this lock's
+        // too, and a `flock` lives as long as any copy does. Gone a moment
+        // later.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while daemon(&dirs) != Daemon::None && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert_eq!(daemon(&dirs), Daemon::None);
     }
 

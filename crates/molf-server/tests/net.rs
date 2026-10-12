@@ -642,7 +642,7 @@ fn a_phone_may_not_stop_the_daemon_take_the_seat_or_paint_the_palette() {
 
 #[test]
 fn transcribe_from_the_phone_reaches_the_daemons_service() {
-    if std::env::var_os(molf_voice::gemini::API_KEY_VARIABLE).is_some() {
+    if std::env::var_os(molf_voice::API_KEY_VARIABLE).is_some() {
         eprintln!("skipped: GEMINI_API_KEY is set");
         return;
     }

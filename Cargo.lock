@@ -4852,9 +4852,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "cpal",
- "molf-settings",
  "rubato",
- "serde",
  "serde_json",
  "tracing",
  "ureq",

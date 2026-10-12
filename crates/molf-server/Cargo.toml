@@ -33,7 +33,7 @@ molf-settings.workspace = true
 molf-agents.workspace = true
 # The speech request behind `Transcribe` (D101): the provider and its key are
 # the daemon's, so any client dictates through one configuration.
-molf-voice.workspace = true
+molf-voice = { workspace = true, features = ["service"] }
 # The phone's channel (MB5): TLS on the named interfaces, and the addresses
 # of those interfaces from the kernel.
 molf-tls.workspace = true
@@ -62,6 +62,8 @@ once_cell = "1"
 # it. The end-to-end path — shim, generated hooks, this binary, the socket —
 # can only be driven from where the binary is.
 [dev-dependencies]
+# `tests/net.rs` plays the phone, over TLS.
+molf-client = { workspace = true, features = ["tls"] }
 serde_json.workspace = true
 tempfile = "3"
 # What Codex itself parses `-c` values with; the tests read the generated

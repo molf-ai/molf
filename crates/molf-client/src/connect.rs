@@ -2,17 +2,18 @@
 //! socket, a stream through `ssh`, TLS over TCP. Finding the daemon and
 //! starting one is `daemon.rs`.
 
+#[cfg(feature = "tls")]
 use std::{
     net::{SocketAddr, TcpStream},
-    os::unix::net::UnixStream,
-    path::Path,
     sync::Arc,
     time::Duration,
 };
+use std::{os::unix::net::UnixStream, path::Path};
 
-use molf_proto::{
-    ClientHello, ClientMessage, Encoding, Framed, ProtocolError, Role, ServerHello, ServerMessage, Transport,
-};
+#[cfg(feature = "tls")]
+use molf_proto::Role;
+use molf_proto::{ClientHello, ClientMessage, Encoding, Framed, ProtocolError, ServerHello, ServerMessage, Transport};
+#[cfg(feature = "tls")]
 use molf_tls::ClientStream;
 
 /// Connects to the socket without starting anything, saying `hello`: the
@@ -34,6 +35,7 @@ pub fn connect(
 /// handshake, before a byte of the protocol is exchanged. `timeout` bounds
 /// the connect and the handshakes together: a phone must not hang on an
 /// address that is silently gone.
+#[cfg(feature = "tls")]
 pub fn connect_tls(
     addr: SocketAddr,
     config: Arc<rustls::ClientConfig>,
@@ -123,9 +125,17 @@ fn handshake<S: Transport>(stream: S, encoding: Encoding) -> Result<Framed<S>, P
 /// broke or a daemon this client does not trust: an alert the daemon sent
 /// (D250). A daemon that is not the pinned one is refused by this side's
 /// verifier, which is no alert received.
+#[cfg(feature = "tls")]
 fn refused(error: &std::io::Error) -> Option<ProtocolError> {
     match error.get_ref()?.downcast_ref::<rustls::Error>()? {
         rustls::Error::AlertReceived(alert) => Some(ProtocolError::NotLetIn(format!("{alert:?}"))),
         _ => None,
     }
+}
+
+/// Without TLS no alert can arrive: every failure of the handshake is the
+/// line's.
+#[cfg(not(feature = "tls"))]
+fn refused(_: &std::io::Error) -> Option<ProtocolError> {
+    None
 }

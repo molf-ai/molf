@@ -36,7 +36,9 @@ use molf_proto::{
     ServerHello, ServerMessage, SessionId, Transport, Update,
 };
 
-pub use connect::{connect, connect_tls, over};
+#[cfg(feature = "tls")]
+pub use connect::connect_tls;
+pub use connect::{connect, over};
 pub use screen::{Changes, Gap, ScreenReplica, Scroller, View, grid, links, overscan, search, selection};
 
 /// What reaches the owner of the connection without having been asked for.

@@ -574,3 +574,32 @@ live`), тесты Android (`testDebugUnitTest`, `verifyRoborazziDebug`,
 --exclude molf-mobile` подряд зелёные; `cargo test -p molf-mobile`,
 `testDebugUnitTest`, `verifyRoborazziDebug` зелёные; каталожный гейт
 зелёный. Эмулятор (`mobile-live`) не гонялся.
+
+Шаг 2 сделан — рёбра крейтов. Оболочки из `/etc/shells`
+(`distinct_shells` с тестами) переехали в `molf-platform::host`,
+`machine::local` только собирает из этих фактов `Machine`. `molf-voice`
+больше не знает `molf-settings`: у запроса свой `Mode`, ключ с запасным
+`GEMINI_API_KEY` — `gemini::api_key`, а перевод `voice` из `daemon.json`
+делает `molf-server`. Запрос к Gemini (`ureq`, base64, serde_json) — за
+фичей `service`, её включает только демон; `API_KEY_VARIABLE` вынесен в
+корень крейта, чтобы тесты телефона не тянули запрос. `connect_tls`,
+`refused()` и прямые зависимости `rustls` и `molf-tls` у `molf-client` —
+за фичей `tls`: её включают `molf-mobile` и dev-зависимость
+`molf-server` (тест `net.rs`). `hub/sessions.rs` берёт `~` из
+`host::home()`; без дома ответ прежний — «~ is not a folder». На Darwin
+флейк собирает окно и сервер двумя вызовами `cargo` в один лог сборки
+(D259). Таблица крейтов в спеке — по коду.
+
+Проверка: `cargo test --workspace --exclude live` и `cargo test -p
+molf-mobile` зелёные; `cargo clippy --workspace --all-targets` и
+отдельно `molf-client`, `molf-voice` с фичами и без — без
+предупреждений. Окно, собранное отдельно (`cargo build -p molf`): в
+`target/debug/molf` нет символов `rustls`, `ring`, `ureq`, `molf_tls`,
+`molf_voice::gemini`; `cargo tree -p molf -e normal -i` по `rustls`,
+`ring`, `ureq` пуст (для Linux и `aarch64-apple-darwin`; с `--target all`
+rustls виден только через `gpui-pre-reqwest` из `gpui-kit-assets` для
+чужих платформ). У телефона `cargo tree -p molf-mobile -e normal -i
+ureq` пуст. **Не проверено:** сборка флейка — ни на Linux, ни на Darwin
+(`nix build` не запускался); изменение на Darwin прочитано по исходнику
+crane (`buildPhaseCargoCommand`, `installFromCargoBuildLog`), бинарь окна
+на Mac не смотрели.

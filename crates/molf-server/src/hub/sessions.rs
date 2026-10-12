@@ -275,15 +275,15 @@ pub(super) fn canonical(path: &Path) -> Option<PathBuf> {
 /// `~` is the daemon's home: a phone cannot know it and asks for it by
 /// name (spec/mobile.md, MB-4). Anything else is taken as written (DM11).
 fn existing_dir(path: &Path) -> Result<PathBuf, CallError> {
-    let home;
-    let path = if path == Path::new("~") {
-        home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("~"));
-        home.as_path()
-    } else {
-        path
-    };
+    let not_a_folder =
+        |path: &Path| CallError::new(ErrorCode::Missing).with_message(format!("{} is not a folder", path.display()));
+    if path == Path::new("~") {
+        // Canonical already, and `None` without `HOME` or with one that is
+        // gone: then `~` itself is what is not a folder.
+        return molf_platform::host::home().filter(|home| home.is_dir()).ok_or_else(|| not_a_folder(path));
+    }
     match canonical(path) {
         Some(dir) if dir.is_dir() => Ok(dir),
-        _ => Err(CallError::new(ErrorCode::Missing).with_message(format!("{} is not a folder", path.display()))),
+        _ => Err(not_a_folder(path)),
     }
 }

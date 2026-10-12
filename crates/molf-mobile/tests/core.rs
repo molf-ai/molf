@@ -711,7 +711,7 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
 
 #[test]
 fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
-    if std::env::var_os(molf_voice::gemini::API_KEY_VARIABLE).is_some() {
+    if std::env::var_os(molf_voice::API_KEY_VARIABLE).is_some() {
         eprintln!("skipped: GEMINI_API_KEY is set");
         return;
     }

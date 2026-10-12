@@ -449,6 +449,9 @@ fn select(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     emulator.key(66)?;
     let (bx, by) = screen.cell(width / 2, screen.rows - 1);
     emulator.paste_at(bx, by)?;
+    // The paste reaches the shell through the core after the clipboard is
+    // read; Enter typed before it ends the heredoc's line too early.
+    emulator.wait_for_last_line("::::::n300")?;
     emulator.key(66)?;
     emulator.type_text("E")?;
     emulator.key(66)?;
@@ -1151,6 +1154,29 @@ impl Emulator {
             std::thread::sleep(Duration::from_millis(500));
         }
         Err(format!("no row {text:?} in the terminal: {last:?}"))
+    }
+
+    /// Waits until the last row with anything on it ends with `text`: what
+    /// was just typed or pasted is at the cursor.
+    pub fn wait_for_last_line(&self, text: &str) -> Result<(), String> {
+        let deadline = Instant::now() + SCREEN_WAIT;
+        let mut last = Vec::new();
+        while Instant::now() < deadline {
+            if let Ok(screen) = self.terminal() {
+                if screen
+                    .lines
+                    .iter()
+                    .rev()
+                    .find(|line| !line.trim().is_empty())
+                    .is_some_and(|l| l.trim_end().ends_with(text))
+                {
+                    return Ok(());
+                }
+                last = screen.lines;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Err(format!("the last row does not end with {text:?}: {last:?}"))
     }
 
     /// The number on the first row after the row that is `marker`.

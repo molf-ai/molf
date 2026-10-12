@@ -32,10 +32,6 @@ fn the_pairing_dialog_shows_the_code_and_hears_the_daemon(cx: &mut TestAppContex
     assert!(dialog_open(cx, settings));
     assert!(has(cx, settings, "pair-qr"), "no code");
     assert!(!has(cx, settings, "pair-addr"), "the addresses wait behind the question");
-    // The dialog slides in on the clock of the real world; clicked before
-    // it has settled, the click lands where it was a frame ago.
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    VisualTestContext::from_window(settings, cx).update(|window, _| window.refresh());
     press(cx, settings, "pair-help");
     assert!(has(cx, settings, "pair-addr"), "no address");
     assert!(daemon.0.calls.borrow().iter().any(|c| matches!(c, Call::OpenPairing)));

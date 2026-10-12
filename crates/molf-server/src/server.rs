@@ -194,27 +194,34 @@ pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
                 continue;
             }
         };
-        let hub = hub.clone();
-        std::thread::Builder::new()
-            .name("connection".into())
-            .spawn(move || {
-                let ended = match stream.set_read_timeout(Some(HANDSHAKE_WAIT)) {
-                    Ok(()) => serve_opened(stream, hub, opened, None, || {}).ended,
-                    Err(error) => {
-                        // Counted in `open`: a client left counted keeps an
-                        // idle daemon from leaving (DM3).
-                        hub.remove_client(opened.client);
-                        Err(error.into())
-                    }
-                };
-                if let Err(error) = ended
-                    && !matches!(error, ProtocolError::Closed)
-                {
-                    // The kind of failure, never what was in the frames (DM3).
-                    tracing::warn!("connection ended: {error}");
+        let client = opened.client;
+        let serving = hub.clone();
+        let spawned = std::thread::Builder::new().name("connection".into()).spawn(move || {
+            let hub = serving;
+            let ended = match stream.set_read_timeout(Some(HANDSHAKE_WAIT)) {
+                Ok(()) => serve_opened(stream, hub, opened, None, || {}).ended,
+                Err(error) => {
+                    // Counted in `open`: a client left counted keeps an
+                    // idle daemon from leaving (DM3).
+                    hub.remove_client(opened.client);
+                    Err(error.into())
                 }
-            })
-            .expect("connection thread");
+            };
+            if let Err(error) = ended
+                && !matches!(error, ProtocolError::Closed)
+            {
+                // The kind of failure, never what was in the frames (DM3).
+                tracing::warn!("connection ended: {error}");
+            }
+        });
+        // Out of threads is this connection's failure, not the daemon's: a
+        // panic here is an abort (`abort_on_panic`) and takes every terminal
+        // with it. The stream is dropped with the closure, which the client
+        // reads as a refusal; the count goes with it (DM3).
+        if let Err(error) = spawned {
+            tracing::error!("no thread for the connection: {error}");
+            hub.remove_client(client);
+        }
     }
 }
 

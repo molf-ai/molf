@@ -199,7 +199,17 @@ mod tests {
         drop(UnixListener::bind(&gone).unwrap());
         let other = dir.path().join("daemon.sock");
         drop(UnixListener::bind(&other).unwrap());
+        // A test beside this one spawns children, and until a child execs it
+        // holds a copy of every descriptor — the dropped listener included,
+        // so a connect is queued instead of refused. A crashed window, the
+        // case this is for, leaves no such copy; here it is waited out
+        // (as in `molf_platform::running`).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         remove_stale(dir.path());
+        while gone.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            remove_stale(dir.path());
+        }
         assert!(alive.exists());
         assert!(!gone.exists());
         assert!(other.exists(), "not ours to touch");

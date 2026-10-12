@@ -340,8 +340,6 @@ fn a_computer_is_renamed_and_removed_from_its_page(cx: &mut TestAppContext) {
     assert_eq!(json["name"], serde_json::json!("studio"));
 
     press(cx, settings, "computer-remove");
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    VisualTestContext::from_window(settings, cx).update(|window, _| window.refresh());
     press(cx, settings, "computer-remove-confirm");
     cx.run_until_parked();
     let computers = cx.update(|cx| shell::shell(cx).read(cx).settings().computers.clone());

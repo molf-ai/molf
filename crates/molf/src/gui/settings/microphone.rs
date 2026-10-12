@@ -399,9 +399,17 @@ impl SettingsView {
         let generation = self.microphone.generation;
         let device = shell::shell(cx).read(cx).settings().microphone.device.clone();
         let (sender, receiver) = oneshot::channel();
-        let _ = std::thread::Builder::new().name("molf-voice-open".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("molf-voice-open".into()).spawn(move || {
             let _ = sender.send(Recorder::open_named(device.as_deref(), || {}));
         });
+        if let Err(error) = spawned {
+            // Waiting on a thread that never started is a check that records
+            // for ever: no recorder ever arrives for Stop to stop.
+            self.microphone.check =
+                Check::Failed(crate::gui::voice::describe(&molf_voice::Error::MicrophoneOpen(error.to_string())));
+            cx.notify();
+            return;
+        }
         cx.spawn(async move |view, cx| {
             let opened = receiver.await;
             let _ = view.update(cx, |view, cx| {
@@ -410,6 +418,12 @@ impl SettingsView {
                     (Check::Recording { recorder, .. }, Ok(Ok(opened))) if current => *recorder = Some(opened),
                     (Check::Recording { .. }, Ok(Err(error))) if current => {
                         view.microphone.check = Check::Failed(crate::gui::voice::describe(&error))
+                    }
+                    // The opening thread ended without a word — it panicked.
+                    // Left in `Recording`, the check would never end: there is
+                    // no recorder for the timer's stop to stop.
+                    (Check::Recording { .. }, Err(_)) if current => {
+                        view.microphone.check = Check::Failed(t!("settings-microphone-check-broke"))
                     }
                     (_, Ok(Ok(opened))) => drop_off_thread(opened),
                     _ => {}

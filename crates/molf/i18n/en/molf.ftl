@@ -597,6 +597,7 @@ settings-microphone-none-about = Nothing to record from.
 settings-microphone-follow = System default
 settings-microphone-default = System default · { $name }
 settings-microphone-default-none = System default
+settings-microphone-check-broke = The check stopped before the microphone opened.
 settings-no-microphone = No microphone
 settings-input-level = Input level
 settings-input-level-about = Say something: the bar should reach the middle.

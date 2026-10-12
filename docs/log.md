@@ -809,3 +809,40 @@ name, extra_keys }`, собранным под замком реестра; `Pro
 `testDebugUnitTest --rerun verifyRoborazziDebug lintDebug` зелёный,
 эталоны не тронуты. `cargo xtask live` — 17 зелёных. `mobile-live` — в
 конце прохода.
+
+Шаг 10, остальное — всё, кроме окна. `molf-session` разложен: `lib.rs`
+(1180 → 722 строки) держит `Session` и то, что делят его потоки,
+`pty.rs` — пару, запуск и потоки, `pwd.rs` — OSC 7, `process.rs` —
+процесс переднего плана двух систем; `at_prompt` и `idle_for` ни у кого
+не было — ушли вместе с часами, которые они читали. `server.rs` демона
+(942) стал папкой `server/`: соединение и цикл (301), приём на
+unix-сокете и рукопожатие (`socket.rs`), кто что может (`gate.rs`),
+ввод, вызовы о показе сессии (`screen.rs`), речь; `match` в
+`Connection::call` теперь только называет вызов. Тестовые `line` и
+`screen` — один раз, в `molf-client` за фичей `testing`. `Client::close`
+ждёт прощания потока на канале со сроком, а не крутит `sleep(1 мс)`.
+Замки `molf-client` и `molf-mobile` — `parking_lot` (D259, допущение 5),
+демон остался на `std`. Сроки демона — одна `Timing`: тест задаёт её
+демону в процессе сам, программе — `MOLF_TEST_TIMING`; `list`, `login`,
+`net`, `proxy` шли 9, 10, 13, 10 с, теперь 1,5, 2, 4, 1 с, весь
+`cargo test --workspace --exclude live --exclude molf` — 72 с в тестах
+(1:18 на часах) против 41 с (0:46). Случайные последовательности ядра
+(`molf-core/tests/sequences.rs`, генератор раскладки): устаревшая попытка
+у обеих линий, свой порядок, ожидания `computers`. Они нашли место для
+владельца, не исправленное: `Remove` и `Adopt` в `computers` пишут список
+от последнего *прочитанного* файла, так что вторая правка, сделанная до
+того, как первая вернулась чтением, стирает первую из `settings.json`, а
+линия к стёртому компьютеру остаётся, пока ожидание не снимет неудачная
+запись. На телефоне: три экрана дома — три файла (`HomeScreen.kt`,
+`AllComputersScreen.kt`, `ConnectScreen.kt`, общее — `Computers.kt`),
+`Log.i` кадра, размера и перетаскивания — только в отладочной сборке (их
+читает живой слой), `App.kt` — на импортах, `startCore`/`stopCore` без
+вызовов ушли. Сценарии `xtask mobile-live` — по файлу в
+`mobile/scenarios/`, эмулятор — `mobile/emulator.rs`.
+
+Проверка: `cargo test --workspace --exclude live --exclude molf` — 627
+зелёных, `cargo test -p molf` — зелёный; `cargo clippy --all-targets
+--all-features -D warnings` по затронутым крейтам и `cargo fmt --check`
+чистые. Android `testDebugUnitTest --rerun verifyRoborazziDebug
+lintDebug` зелёный, эталоны не тронуты. `mobile-live` и `cargo xtask live`
+не гонялись.

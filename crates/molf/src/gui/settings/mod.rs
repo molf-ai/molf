@@ -17,10 +17,10 @@
 mod app;
 mod computer;
 mod daemon;
+mod devices;
 mod dictation;
 mod keyboard;
 mod microphone;
-mod remote;
 mod widgets;
 
 use gpui_kit::component::{
@@ -151,7 +151,7 @@ pub fn open(section: Option<Section>, cx: &mut App) {
 }
 
 /// [`open`], its Daemon pages about `computer`: the one of the tab the
-/// window was opened from (plan/remote.md).
+/// window was opened from (spec/remote.md RM13).
 pub fn open_on(section: Option<Section>, computer: Option<u16>, cx: &mut App) {
     let shell = shell::shell(cx);
     if let Some(computer) = computer {
@@ -238,7 +238,7 @@ pub struct SettingsView {
     computer: computer::State,
     daemon: daemon::State,
     dictation: dictation::State,
-    remote: remote::State,
+    devices: devices::State,
     keyboard: keyboard::State,
     microphone: microphone::State,
     _subscriptions: Vec<Subscription>,
@@ -263,7 +263,7 @@ impl SettingsView {
             computer: computer::State::new(window, cx, &mut subscriptions),
             daemon: daemon::State::new(window, cx, &mut subscriptions),
             dictation: dictation::State::new(window, cx, &mut subscriptions),
-            remote: remote::State::new(window, cx, &mut subscriptions),
+            devices: devices::State::new(window, cx, &mut subscriptions),
             keyboard: keyboard::State::new(window, cx, &mut subscriptions),
             microphone: microphone::State::default(),
             _subscriptions: Vec::new(),
@@ -290,7 +290,7 @@ impl SettingsView {
     fn entered(&mut self, cx: &mut Context<Self>) {
         match self.section {
             Section::Agents | Section::Agent(_) => self.daemon.ask_agents(false, cx),
-            Section::Devices => self.remote.ask(cx),
+            Section::Devices => self.devices.ask(cx),
             Section::Microphone => self.microphone.enter(cx),
             _ => {}
         }
@@ -421,7 +421,7 @@ impl SettingsView {
                 }
             }
             out.push(self.sub_item(Section::Dictation, t!("settings-dictation").into(), colors, cx));
-            out.push(self.sub_item(Section::Devices, t!("settings-remote").into(), colors, cx));
+            out.push(self.sub_item(Section::Devices, t!("settings-devices").into(), colors, cx));
             out.push(self.sub_item(Section::Background, t!("settings-background").into(), colors, cx));
         }
         out
@@ -469,7 +469,7 @@ impl SettingsView {
             Section::Agents => (t!("settings-agents"), t!("settings-agents-about")),
             Section::Agent(agent) => (agent.name().to_string(), t!("settings-agent-about")),
             Section::Dictation => (t!("settings-dictation"), t!("settings-dictation-about")),
-            Section::Devices => (t!("settings-remote"), t!("settings-remote-about")),
+            Section::Devices => (t!("settings-devices"), t!("settings-devices-about")),
             Section::Background => (t!("settings-background"), t!("settings-background-about")),
         };
         let font = mono(cx);
@@ -542,7 +542,7 @@ impl SettingsView {
             Section::Agents => self.agents_page(colors, cx),
             Section::Agent(agent) => self.agent_page(agent, colors, cx),
             Section::Dictation => self.dictation_page(colors, window, cx),
-            Section::Devices => self.remote_page(colors, window, cx),
+            Section::Devices => self.devices_page(colors, window, cx),
             Section::Background => self.background_page(colors, window, cx),
         }
     }

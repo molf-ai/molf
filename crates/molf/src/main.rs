@@ -204,7 +204,9 @@ fn hand_over(command: &str, dirs: &Dirs, revoke: Option<&str>) -> ! {
     let error = match gui::computer::link::server_binary() {
         Ok(server) => {
             let mut run = std::process::Command::new(server);
-            run.arg(command).args(dirs.as_args());
+            // What the server says then names `molf --stop`, the command
+            // the person knows, not its own.
+            run.arg(command).arg("--via-molf").args(dirs.as_args());
             if let Some(fingerprint) = revoke {
                 run.args(["--revoke", fingerprint]);
             }

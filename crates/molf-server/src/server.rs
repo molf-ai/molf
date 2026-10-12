@@ -224,7 +224,7 @@ pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
 /// hello, and its one request is `Pair`.
 enum Gate {
     Pass,
-    /// The request is refused with `remote`; the connection goes on.
+    /// The request is refused with `local_only`; the connection goes on.
     Refuse,
     /// The request is the guest's pairing attempt, whatever it is.
     Pair(molf_tls::Fingerprint),
@@ -816,7 +816,7 @@ impl Connection {
                 hub.rescan_agents(move |agents| outbox.reply(id, CallResult::Agents { agents }));
                 return None;
             }
-            Call::RemoteStatus => CallResult::RemoteStatus(hub.net_status()),
+            Call::NetStatus => CallResult::NetStatus(hub.net_status()),
             Call::Shutdown => {
                 tracing::info!("shutting down on request");
                 // The answer means "heard"; the end itself is announced to

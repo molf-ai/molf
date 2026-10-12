@@ -53,9 +53,8 @@ fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
                 .update(cx, |shell, cx| shell.on_update(crate::gui::table::HERE, Update::Problems { problems }, cx))
         });
     };
-    let not_written =
-        molf_proto::DaemonProblem::RemoteListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
-    let set_aside = molf_proto::DaemonProblem::RemoteIdentity {
+    let not_written = molf_proto::DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
+    let set_aside = molf_proto::DaemonProblem::NetIdentity {
         path: molf_proto::WirePath::new("/state/remote/key.pem"),
         detail: "EOF".into(),
     };
@@ -72,8 +71,8 @@ fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
 fn reconnect_answered(cx: &mut TestAppContext, daemon: &Daemon, register: CallResult) {
     *daemon.0.register.borrow_mut() = Some(register);
     let events = daemon.0.events.borrow().clone().expect("connected");
-    let _ = events.unbounded_send(LinkEvent::Closed { intended: false });
-    let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(daemon.machine())));
+    events.send(LinkEvent::Closed { intended: false });
+    events.send(LinkEvent::Connected(None, Box::new(daemon.machine())));
     cx.run_until_parked();
 }
 
@@ -91,7 +90,7 @@ fn a_line_lost_while_registering_is_reconnected(cx: &mut TestAppContext) {
     assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::Reconnecting);
 
     *daemon.0.register.borrow_mut() = None;
-    cx.executor().advance_clock(crate::gui::computer::reconnect::RECONNECT_AFTER);
+    cx.executor().advance_clock(crate::gui::computer::origin::RECONNECT_AFTER);
     cx.run_until_parked();
     assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::Connected);
 }
@@ -185,8 +184,8 @@ fn a_new_daemon_with_none_of_the_sessions_gives_the_window_a_shell(cx: &mut Test
     assert_eq!(old.len(), 2);
     daemon.0.sessions.borrow_mut().clear();
     let events = daemon.0.events.borrow().clone().expect("connected");
-    let _ = events.unbounded_send(LinkEvent::Closed { intended: false });
-    let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(daemon.machine())));
+    events.send(LinkEvent::Closed { intended: false });
+    events.send(LinkEvent::Connected(None, Box::new(daemon.machine())));
     cx.run_until_parked();
 
     let now = model(cx).sessions();

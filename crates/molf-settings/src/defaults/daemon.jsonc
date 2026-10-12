@@ -59,7 +59,7 @@
       "model": "gemini-3.5-transcribe"
     }
   },
-  "remote": {
+  "net": {
     // Let a paired phone reach this daemon over the network. Off: no TCP
     // port at all. On: the daemon also outlives its last window, so the
     // phone can come at any time. Takes effect without a restart.

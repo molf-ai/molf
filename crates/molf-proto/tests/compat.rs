@@ -150,8 +150,8 @@ fn every_error_code_round_trips_and_a_code_nobody_knows_is_an_error() {
 fn daemon_problems_round_trip_and_a_kind_nobody_knows_is_an_error() {
     let update = ServerMessage::Update(Update::Problems {
         problems: vec![
-            DaemonProblem::RemoteListen { listen: "*:7600".into(), detail: "a wildcard".into() },
-            DaemonProblem::RemoteListen { listen: "wlan0:7600".into(), detail: "port taken".into() },
+            DaemonProblem::NetListen { listen: "*:7600".into(), detail: "a wildcard".into() },
+            DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() },
         ],
     });
     for back in round_trip(&update) {
@@ -283,8 +283,11 @@ fn a_span_has_a_sixth_element_only_for_geometry() {
     assert!(serde_json::from_value::<Span>(seventh).is_err());
 }
 
+/// A span's link survives both encodings; that a row whose link alone
+/// changed is sent at all is the tracker's
+/// (`a_row_where_only_the_link_changed_travels_in_the_delta`).
 #[test]
-fn links_travel_in_the_delta() {
+fn a_link_survives_both_encodings() {
     let row = std::sync::Arc::from(vec![Span {
         text: "x".into(),
         link: Some("https://example.com".into()),

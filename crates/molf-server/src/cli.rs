@@ -11,13 +11,12 @@
 //! `devices` say so and leave it running — its sessions are the person's.
 //!
 //! They live here and not in `molf` so that a server without a window has
-//! them too: a phone pairs with a server the same way (plan/remote.md).
+//! them too: a phone pairs with a server the same way (spec/remote.md RM1).
 //! `molf --status` and the rest hand over to these.
 
 use std::{
     sync::{
         Arc,
-        atomic::AtomicBool,
         mpsc::{Receiver, channel},
     },
     time::{Duration, Instant},
@@ -45,15 +44,45 @@ const GOODBYE: Duration = Duration::from_millis(500);
 /// shells (DM4) plus the time to write what it holds.
 const GONE: Duration = Duration::from_secs(10);
 
-/// 0 — running, 1 — not running, 2 — running and not answering.
-pub fn status(dirs: &Dirs) -> i32 {
+/// Which command the person typed: `molf --status` hands over to
+/// `molf-server status`, and a hint names the stop they would type.
+#[derive(Clone, Copy)]
+pub enum Typed {
+    Molf,
+    Server,
+}
+
+/// That a daemon of another build runs here, with how to stop it in the
+/// person's own words: a whole sentence per command (rule 3).
+fn other_build(build: String, sessions: Option<usize>, typed: Typed) -> String {
+    match (sessions, typed) {
+        (Some(count), Typed::Server) => t!("cli-daemon-other-build-running", build = build, count = count),
+        (Some(count), Typed::Molf) => t!("cli-daemon-other-build-running-molf", build = build, count = count),
+        (None, Typed::Server) => t!("cli-daemon-other-build", build = build),
+        (None, Typed::Molf) => t!("cli-daemon-other-build-molf", build = build),
+    }
+}
+
+/// Why there is no daemon to talk to, as a whole sentence per case: only
+/// the system's own words for an error go into a slot (rule 3).
+fn no_daemon(error: NoDaemon, typed: Typed) -> String {
+    match error {
+        NoDaemon::OtherBuild { build, sessions } => other_build(build, sessions, typed),
+        NoDaemon::NotRunning(_) => t!("cli-daemon-not-running"),
+        NoDaemon::NotStopped(error) => t!("cli-daemon-other-not-stopped", error = error.to_string()),
+        NoDaemon::NotStarted(error) => t!("cli-daemon-not-started", error = error.to_string()),
+        NoDaemon::Cancelled => t!("cli-daemon-cancelled"),
+        NoDaemon::GaveUp(after) => t!("cli-daemon-gave-up", seconds = after.as_secs()),
+    }
+}
+
+/// 0 — running, 1 — not running, 2 — running and not answering, or a
+/// daemon of another build, which is not spoken to (D229).
+pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
     let (client, _) = match connect(dirs) {
         Ok(connected) => connected,
         Err(NoDaemon::OtherBuild { build, sessions }) => {
-            match sessions {
-                Some(count) => println!("{}", t!("cli-daemon-other-build-running", build = build, count = count)),
-                None => println!("{}", t!("cli-daemon-other-build", build = build)),
-            }
+            println!("{}", other_build(build, sessions, typed));
             return 2;
         }
         Err(_) => {
@@ -120,7 +149,7 @@ pub fn stop(dirs: &Dirs) -> i32 {
 /// The pairing code in the terminal (MB4): starts the daemon when none
 /// answers, shows the QR and the link, and waits until the window closes —
 /// paired, failed, or expired. 0 — paired; 1 — not paired; 2 — no daemon.
-pub fn pair(dirs: &Dirs) -> i32 {
+pub fn pair(dirs: &Dirs, typed: Typed) -> i32 {
     let (events, updates) = channel::<Option<(u64, PairingClosedReason)>>();
     let sink: Sink = Box::new(move |event| match event {
         Event::Update(update) => {
@@ -135,11 +164,11 @@ pub fn pair(dirs: &Dirs) -> i32 {
     let client = match reach(dirs, true, false, sink) {
         Ok(client) => client,
         Err(Reach::Daemon(NoDaemon::OtherBuild { build, .. })) => {
-            eprintln!("{}", t!("cli-daemon-other-build", build = build));
+            eprintln!("{}", other_build(build, None, typed));
             return 2;
         }
         Err(Reach::Daemon(error)) => {
-            eprintln!("{}", t!("cli-daemon-not-started", error = error.to_string()));
+            eprintln!("{}", no_daemon(error, typed));
             return 2;
         }
         Err(Reach::Silent) => {
@@ -172,8 +201,8 @@ pub fn pair(dirs: &Dirs) -> i32 {
         }
         CallResult::Error(error) => {
             let text = match error.reason() {
-                Some(RefusedReason::RemoteDisabled) => {
-                    t!("cli-pair-remote-disabled", path = dirs.daemon_file().display().to_string())
+                Some(RefusedReason::NetDisabled) => {
+                    t!("cli-pair-net-disabled", path = dirs.daemon_file().display().to_string())
                 }
                 Some(RefusedReason::NoAddress) => t!("cli-pair-no-address"),
                 _ => t!("cli-pair-error", error = error.to_string()),
@@ -219,11 +248,11 @@ fn wait_for_pairing(updates: &Receiver<Option<(u64, PairingClosedReason)>>, id: 
 /// The paired phones, or with `revoke` one of them forgotten. Lists by
 /// the first eight digits of the fingerprint; `--revoke` takes the whole
 /// one or a prefix that names exactly one device.
-pub fn devices(dirs: &Dirs, revoke: Option<&str>) -> i32 {
+pub fn devices(dirs: &Dirs, revoke: Option<&str>, typed: Typed) -> i32 {
     let (client, _) = match connect(dirs) {
         Ok(connected) => connected,
         Err(NoDaemon::OtherBuild { build, .. }) => {
-            eprintln!("{}", t!("cli-daemon-other-build", build = build));
+            eprintln!("{}", other_build(build, None, typed));
             return 2;
         }
         Err(_) => {
@@ -300,8 +329,7 @@ enum Reach {
 fn reach(dirs: &Dirs, start: bool, watcher: bool, sink: Sink) -> Result<Arc<Client>, Reach> {
     let mut spawn = || daemon::spawn(&std::env::current_exe()?, dirs);
     let start: Option<&mut dyn FnMut() -> std::io::Result<()>> = if start { Some(&mut spawn) } else { None };
-    let never = AtomicBool::new(false);
-    let stream = daemon::ensure(dirs, BUILD, start, false, &never).map_err(Reach::Daemon)?;
+    let stream = daemon::ensure(dirs, BUILD, start, false, &daemon::Wait::default()).map_err(Reach::Daemon)?;
     let name = format!("molf-cli/{}", env!("CARGO_PKG_VERSION"));
     let hello = if watcher { ClientHello::new(&name, Role::Watcher) } else { ClientHello::window(&name) };
     let (framed, hello) = molf_client::over(stream, Encoding::MessagePack, hello).map_err(|error| {
@@ -329,5 +357,32 @@ fn dates(device: &DeviceInfo) -> String {
     match device.last_seen {
         Some(at) => t!("device-dates-seen", paired = paired, seen = local(at)),
         None => t!("device-dates-never-seen", paired = paired),
+    }
+}
+
+#[cfg(test)]
+mod no_daemon_tests {
+    use super::*;
+
+    /// TR8: every reason is a sentence of the catalogue; what goes into a
+    /// slot is the system's own words for the error, never an English
+    /// sentence of molf's.
+    #[test]
+    fn each_reason_is_a_whole_sentence() {
+        let io = || std::io::Error::other("Permission denied");
+        let said = no_daemon(NoDaemon::NotStarted(io()), Typed::Molf);
+        assert!(said.ends_with("Permission denied"), "{said}");
+        assert!(!said.contains("cannot start the daemon"), "molf's English in a slot: {said}");
+        for error in [
+            NoDaemon::NotRunning(io()),
+            NoDaemon::NotStopped(io()),
+            NoDaemon::Cancelled,
+            NoDaemon::GaveUp(Duration::from_secs(10)),
+            NoDaemon::OtherBuild { build: "a1b2c3d".into(), sessions: Some(2) },
+        ] {
+            let shown = format!("{error}");
+            let said = no_daemon(error, Typed::Server);
+            assert!(!said.is_empty() && !said.contains(&shown), "{said}");
+        }
     }
 }

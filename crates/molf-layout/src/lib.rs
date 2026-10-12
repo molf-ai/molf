@@ -40,7 +40,7 @@ macro_rules! id {
 }
 
 /// A session: which computer's daemon holds it, and that daemon's name for
-/// it (plan/remote.md, step 5). The model never makes one up, and knows
+/// it (spec/remote.md RM9). The model never makes one up, and knows
 /// nothing of computers beyond telling two of them apart: which number is
 /// which machine is the window's to say.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]

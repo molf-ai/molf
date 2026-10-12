@@ -91,11 +91,17 @@ pub fn run(args: &[String]) -> ExitCode {
         if let Ok(log) = emulator.adb_output(&[
             "logcat",
             "-d",
+            // The crash buffer and the native tags too: an app that dies of
+            // a signal or an abort says so only there.
+            "-b",
+            "main,system,crash",
             "-v",
             "time",
             "molf:*",
             "AndroidRuntime:E",
             "ActivityManager:I",
+            "libc:*",
+            "DEBUG:*",
             "*:S",
         ]) {
             let _ = std::fs::write(out.join("failure-logcat.txt"), log);
@@ -164,23 +170,28 @@ fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     emulator.wait_for_text("tmp")?;
     let _ = alpha;
 
-    // The daemon restarted: the list is back on its own.
+    // The daemon restarted: the phone is back on its own, with the new
+    // run's list — sessions do not outlive their daemon (D216), so the
+    // rows it showed while the line was down go.
     daemon.stop()?;
     let daemon = Daemon::start_again(daemon)?;
     let desk = daemon.connect()?;
     desk.subscribe()?;
+    emulator.wait_for_no_text("beta")?;
+    desk.spawn(&folder, Some("alpha"))?;
     emulator.wait_for_text("alpha")?;
-    emulator.wait_for_text("beta")?;
     emulator.screenshot(&out.join("sessions-restored.png"))?;
 
     // A second computer (D149): pairing it makes it current; the bar's
     // name drops the list of computers, a pick there switches back, and
     // the app started anew opens on the one picked last.
-    let second = Daemon::start(workspace, out)?;
+    // Called "second" in its own daemon.json: the name a computer gives
+    // itself is the one shown (D218), and two on one machine would
+    // otherwise both be its host's.
+    let second = Daemon::start_named(workspace, out, "second")?;
     let other = second.connect()?;
     other.subscribe()?;
     let link = other.open_pairing()?.replace("127.0.0.1", "10.0.2.2");
-    let link = format!("{}&name=second", link.split("&name=").next().unwrap_or(&link));
     emulator.open_link(&link)?;
     other.wait_for_pairing(PairingClosedReason::Paired)?;
     other.spawn(&second.folder(), Some("gamma"))?;
@@ -326,6 +337,9 @@ fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Str
     emulator.tap_tag("TerminalView")?;
     emulator.tap_text("CTRL")?;
     emulator.type_text("c")?;
+    // The desk types over its own connection: before `^C` is through, the
+    // terminal would throw its line away with the rest of the waiting input.
+    emulator.wait_for_text("^C")?;
     desk.type_line(&term, "printf '\\033[?1000l'; echo after-cat-v")?;
     emulator.wait_for_text("after-cat-v")?;
 
@@ -400,8 +414,7 @@ fn select(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     // back whole — no break where the terminal wrapped it.
     emulator.type_text("echo -n ")?;
     let (bx, by) = screen.cell(width / 2, screen.rows - 2);
-    emulator.long_press(bx, by)?;
-    emulator.tap_text_in_any_window("Paste")?;
+    emulator.paste_at(bx, by)?;
     emulator.type_text(" \\| wc -c")?;
     emulator.key(66)?;
     emulator.wait_for_terminal_line(&total.to_string())?;
@@ -435,8 +448,10 @@ fn select(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     emulator.type_text("wc -l \\<\\<E")?;
     emulator.key(66)?;
     let (bx, by) = screen.cell(width / 2, screen.rows - 1);
-    emulator.long_press(bx, by)?;
-    emulator.tap_text_in_any_window("Paste")?;
+    emulator.paste_at(bx, by)?;
+    // The paste reaches the shell through the core after the clipboard is
+    // read; Enter typed before it ends the heredoc's line too early.
+    emulator.wait_for_last_line("::::::n300")?;
     emulator.key(66)?;
     emulator.type_text("E")?;
     emulator.key(66)?;
@@ -579,10 +594,18 @@ fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), Strin
     desk.wait_for_sessions("alpha pinned", |list| list[0].id == first.id && list[0].pinned)?;
     emulator.wait_for_text("Pinned")?;
     emulator.drag_row("alpha", "beta", &out.join("session-held.png"))?;
-    desk.wait_for_sessions("the first dragged last and loose", |list| {
-        list.len() == 2 && list[0].id == second.id && list[1].id == first.id && !list[1].pinned
+    // The daemon keeps the flag, in creation order (D233); where the row
+    // stands is the phone's, read off its screen.
+    desk.wait_for_sessions("the first loose", |list| {
+        list.len() == 2 && list.iter().any(|s| s.id == first.id && !s.pinned)
     })?;
     emulator.wait_for_no_text("Pinned")?;
+    let (_, above) = emulator.find("beta", false)?;
+    let (_, below) = emulator.find("alpha", false)?;
+    if below <= above {
+        return Err(format!("the first is not below the second on the phone: {below} vs {above}"));
+    }
+    let _ = &second;
     emulator.screenshot(&out.join("sessions-reordered.png"))?;
     // The row let go opened nothing.
     if emulator.has_tag("TerminalView")? {
@@ -1020,8 +1043,10 @@ impl Emulator {
             self.adb(&["shell", "input", "motionevent", "MOVE", &x, &y.to_string()])?;
             std::thread::sleep(Duration::from_millis(150));
         }
-        // Past the row's middle, so that the slot beyond it is taken.
-        let past = y2 + (y2 - y1).signum() * 40;
+        // Past the row's middle by most of a row, so that the slot beyond
+        // it is taken: while the row is carried the section it left opens
+        // as a dashed slot, and the rows below stand lower than they did.
+        let past = y2 + (y2 - y1) * 3 / 4;
         self.adb(&["shell", "input", "motionevent", "MOVE", &x, &past.to_string()])?;
         std::thread::sleep(Duration::from_millis(400));
         self.adb(&["shell", "input", "motionevent", "UP", &x, &past.to_string()])
@@ -1032,6 +1057,23 @@ impl Emulator {
     }
 
     /// A finger held past the long-press timeout (400 ms by default).
+    /// Paste from the menu a long press at (`x`, `y`) raises. Copy reads
+    /// the text from the daemon off the main thread and only then fills
+    /// the clipboard; until it has, the menu has no Paste — pressed again
+    /// a moment later.
+    pub fn paste_at(&self, x: i32, y: i32) -> Result<(), String> {
+        let mut last = String::new();
+        for _ in 0..5 {
+            self.long_press(x, y)?;
+            match self.tap_text_in_any_window("Paste") {
+                Ok(()) => return Ok(()),
+                Err(error) => last = error,
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        Err(last)
+    }
+
     pub fn long_press(&self, x: i32, y: i32) -> Result<(), String> {
         self.motion("DOWN", x, y)?;
         std::thread::sleep(Duration::from_millis(1000));
@@ -1112,6 +1154,29 @@ impl Emulator {
             std::thread::sleep(Duration::from_millis(500));
         }
         Err(format!("no row {text:?} in the terminal: {last:?}"))
+    }
+
+    /// Waits until the last row with anything on it ends with `text`: what
+    /// was just typed or pasted is at the cursor.
+    pub fn wait_for_last_line(&self, text: &str) -> Result<(), String> {
+        let deadline = Instant::now() + SCREEN_WAIT;
+        let mut last = Vec::new();
+        while Instant::now() < deadline {
+            if let Ok(screen) = self.terminal() {
+                if screen
+                    .lines
+                    .iter()
+                    .rev()
+                    .find(|line| !line.trim().is_empty())
+                    .is_some_and(|l| l.trim_end().ends_with(text))
+                {
+                    return Ok(());
+                }
+                last = screen.lines;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Err(format!("the last row does not end with {text:?}: {last:?}"))
     }
 
     /// The number on the first row after the row that is `marker`.

@@ -29,7 +29,7 @@ use std::{
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Global, Subscription,
 };
-use molf_layout::{Place, WindowId, Workspace};
+use molf_layout::{Place, WindowId};
 use molf_platform::Dirs;
 use molf_proto::{Call, CallResult, Encoding, PairingClosedReason, RefusedReason, Update};
 use molf_settings::{GuiSettings, Store, gui::Bell};
@@ -37,9 +37,9 @@ use molf_settings::{GuiSettings, Store, gui::Bell};
 use crate::{
     gui::{
         computer::{
-            line::{Line, LinkState},
-            link::{self, Backend, LinkEvent},
-            origin::{Origin, Seat},
+            line::Line,
+            link::{self, Backend},
+            origin::Origin,
         },
         folders::home_or_root,
         notify::Desktop,
@@ -87,7 +87,6 @@ pub type RemoteBackend = Box<dyn Fn(&str, &Dirs, Encoding) -> Box<dyn Backend>>;
 
 /// How this window process came to be (W12, A1).
 pub(super) struct Launch {
-    pub(super) restored: bool,
     /// `molf DIR`: a window with a terminal there once the daemon answers.
     pub(super) cwd: Option<PathBuf>,
     /// Where `molf` was started: the first terminal opens here (W12).
@@ -130,18 +129,13 @@ pub struct Shell {
     /// The settings window, while it is open (C13): one at a time.
     pub(super) settings_window: Option<(AnyWindowHandle, Entity<SettingsView>)>,
     pub(super) quitting: bool,
-    /// Computers this run put a server on (D212): once, so a copy that
-    /// does not serve does not loop.
-    pub(super) installed: HashSet<Computer>,
-    /// What `uname -sm` says here, asked once.
+    /// What `uname -sm` says here, asked once: a server of this machine is
+    /// put on a computer that says the same (D212).
     pub(super) platform: Option<String>,
     /// `ssh`'s questions waiting for the person, the first one shown
     /// (D213), each with the computer whose try asked it. They live as
-    /// long as that try: its end closes them (`end_try`).
+    /// long as that try: its line closes them (`close_questions`).
     pub(super) asks: std::collections::VecDeque<(Computer, crate::gui::computer::ask::Pending)>,
-    /// Computers whose question the person answered no in the try now
-    /// running: the failure that follows is theirs, not the network's.
-    pub(super) said_no: HashSet<Computer>,
     /// Held for its socket: it goes with the process.
     pub(super) _askpass: Option<crate::gui::computer::ask::Listening>,
 }
@@ -184,7 +178,7 @@ impl Shell {
             .ok()
             .and_then(|d| std::fs::canonicalize(d).ok())
             .unwrap_or_else(|| home_or_root(&dirs));
-        let launch = Launch { restored: false, cwd: launch_cwd, start_dir };
+        let launch = Launch { cwd: launch_cwd, start_dir };
         let remote: RemoteBackend =
             Box::new(|name, dirs, encoding| Box::new(link::Remote::new(name.to_string(), dirs, encoding)));
         let shell = Self::new(dirs, settings, keymap, (backend, remote), launch, BATCH, encoding, cx);
@@ -212,8 +206,8 @@ impl Shell {
         cx: &mut App,
     ) -> Entity<Shell> {
         let shell = cx.new(|cx| {
-            let line =
-                Line::new(Origin::Here(Seat::default()), backend, molf_client::machine::local(&dirs), batch, HERE, cx);
+            let machine = molf_client::machine::local(&dirs);
+            let line = Line::new(Origin::Here, false, None, backend, machine, batch, HERE, cx);
             Shell {
                 dirs,
                 config: Config {
@@ -232,7 +226,7 @@ impl Shell {
                 next_computer: HERE + 1,
                 remote_backend,
                 layout: Layout {
-                    model: Workspace::new(),
+                    core: molf_core::layout::Layout::default(),
                     writer: None,
                     write_failed: false,
                     windows: HashMap::new(),
@@ -249,10 +243,8 @@ impl Shell {
                 desktop: None,
                 settings_window: None,
                 quitting: false,
-                installed: HashSet::new(),
                 platform: link::platform_here(),
                 asks: std::collections::VecDeque::new(),
-                said_no: HashSet::new(),
                 _askpass: None,
             }
         });
@@ -272,7 +264,7 @@ impl Shell {
         });
         shell.update(cx, |shell, cx| {
             shell.apply_config(true, cx);
-            shell.line(HERE).link.connect(true);
+            shell.drive(HERE, molf_core::line::Event::Start, cx);
         });
         shell
     }
@@ -289,7 +281,7 @@ impl Shell {
     ) -> Entity<Shell> {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
-        let launch = Launch { restored: false, cwd, start_dir };
+        let launch = Launch { cwd, start_dir };
         Self::new(dirs, settings, keymap, (backend, remote), launch, Duration::ZERO, Encoding::MessagePack, cx)
     }
 
@@ -308,7 +300,7 @@ impl Shell {
         if self.quitting {
             return;
         }
-        self.quitting = true;
+        self.leave(cx);
         self.save(cx);
         self.flush();
         cx.quit();
@@ -317,7 +309,7 @@ impl Shell {
     /// `workspace::QuitAndStopSessions` (DM4): the daemon stops with every
     /// session, the window with it; and it is not started again by itself.
     pub fn quit_and_stop(&mut self, cx: &mut Context<Self>) {
-        self.quitting = true;
+        self.leave(cx);
         self.save(cx);
         self.flush();
         // Whatever the answer — even none, when the line is already down.
@@ -325,42 +317,11 @@ impl Shell {
         self.request(HERE, Call::Shutdown, |_, _, cx| cx.quit());
     }
 
-    pub(super) fn on_link_events(&mut self, computer: Computer, batch: Vec<LinkEvent>, cx: &mut Context<Self>) {
-        for event in batch {
-            // A computer taken out of the window while its news was on the
-            // way: nothing of it is wanted any more.
-            if !self.lines.contains_key(&computer) {
-                return;
-            }
-            // Whatever ends a try ends what its `ssh` asked, and the no
-            // said to it is read once, here.
-            let said_no = match &event {
-                LinkEvent::Connected(..) | LinkEvent::Failed(_) | LinkEvent::Refused(_) | LinkEvent::Installed(_) => {
-                    let said_no = self.said_no.contains(&computer);
-                    if self.end_try(computer) {
-                        cx.notify();
-                    }
-                    said_no
-                }
-                _ => false,
-            };
-            match event {
-                LinkEvent::Connected(client, machine) => {
-                    self.line_mut(computer).machine = *machine;
-                    self.on_connected(computer, client)
-                }
-                LinkEvent::Failed(reason) => self.on_failed(computer, reason, said_no, cx),
-                LinkEvent::Refused(refusal) => self.on_refused(computer, refusal, cx),
-                LinkEvent::Installing { sent, size } => self.on_installing(computer, sent, size, cx),
-                LinkEvent::Installed(outcome) => self.on_installed(computer, outcome, cx),
-                LinkEvent::Closed { intended } => self.on_closed(computer, intended, cx),
-                LinkEvent::Update(update) => self.on_update(computer, update, cx),
-                LinkEvent::Reply { token, result } => {
-                    if let Some(handler) = self.line_mut(computer).replies.remove(&token) {
-                        handler(self, result, cx);
-                    }
-                }
-            }
+    /// The window process is going: no line tries anything any more.
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.quitting = true;
+        for computer in self.lines.keys().copied().collect::<Vec<_>>() {
+            self.drive(computer, molf_core::line::Event::Leaving, cx);
         }
     }
 
@@ -374,8 +335,9 @@ impl Shell {
             }
             Update::Meta(meta) => {
                 let session = at(meta.session);
-                if let Some(title) = &meta.title {
-                    self.table.set_title(session, title);
+                if meta.title.is_some() {
+                    let changes = self.table.update(computer, &Update::Meta(meta.clone()));
+                    self.carry_out_table(changes, cx);
                 }
                 // A dot on a tab nobody is looking at, until it is (T10).
                 if meta.bell && self.settings().terminal.bell == Bell::Visual && !self.in_front(session) {
@@ -397,16 +359,8 @@ impl Shell {
                     write_clipboard(primary, text, cx);
                 }
             }
-            Update::SessionAdded { session } | Update::SessionChanged { session } => self.upsert(computer, session, cx),
-            Update::SessionRemoved { session } => {
-                let session = at(session);
-                self.table.remove(session);
-                self.retract_stale_note(session);
-                self.views.remove(&session);
-                // The tab goes with it, in any window (DM10); the list loses
-                // its row whether or not there was a tab.
-                self.apply(cx, |ws| ws.remove_session(session));
-                cx.notify();
+            update @ (Update::SessionAdded { .. } | Update::SessionChanged { .. } | Update::SessionRemoved { .. }) => {
+                self.take_list_update(computer, update, cx)
             }
             Update::InputRejected { session, incarnation, error, .. } => {
                 // What was typed did not reach the program. Said, never
@@ -427,34 +381,18 @@ impl Shell {
                 }
             }
             // Only the seat's holder is asked, and that is this machine's
-            // window (A4).
-            Update::OpenWindow { request_id, cwd } if self.line(computer).origin.takes_seat() => {
-                let cwd = cwd.map(PathBuf::from);
-                // The seat is taken before the list of sessions is asked
-                // for, so another `molf` can hand its request over in
-                // between. Honoured now it would open a window into a
-                // layout not yet restored, or be dropped for want of a
-                // connection — and the other process waits for the answer
-                // for ever.
-                let line = self.line_mut(HERE);
-                if matches!(line.reconnect.state(), LinkState::Connecting | LinkState::Reconnecting)
-                    && let Some(seat) = line.origin.seat_mut()
-                {
-                    seat.opens_waiting.push((request_id, cwd));
-                } else {
-                    self.on_open_window(request_id, cwd, cx);
-                }
+            // window (A4); the line keeps what comes before its list.
+            Update::OpenWindow { request_id, cwd } => {
+                let request = molf_core::line::OpenRequest { request_id, cwd: cwd.map(PathBuf::from) };
+                self.drive(computer, molf_core::line::Event::OpenAsked(request), cx);
             }
-            Update::OpenWindow { .. } => {}
             // Stopped on purpose — from a window, the tray or `molf --stop` —
             // is molf switched off: every window closes with the daemon, the
             // layout written down for the next start (D105). Left open, a
             // window would only show terminals that are gone. Another
             // computer's daemon stopping closes nothing here: its section
-            // says so (plan/remote.md).
-            Update::ShuttingDown if self.line(computer).reconnect.restarting() => {}
-            Update::ShuttingDown if self.line(computer).origin.shutdown_quits() => self.quit(cx),
-            Update::ShuttingDown => {}
+            // says so (spec/remote.md RM11).
+            Update::ShuttingDown => self.drive(computer, molf_core::line::Event::ShuttingDown, cx),
             // Beside the configuration's problems, with the same badge.
             Update::Problems { problems } => {
                 self.line_mut(computer).problems = problems;
@@ -488,11 +426,11 @@ impl Shell {
 
     /// A second `molf` handed its request over (A4): a new window with a
     /// terminal in its folder, or, without a folder, the last window raised.
-    fn on_open_window(&mut self, request_id: String, cwd: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub(in crate::gui) fn on_open_window(&mut self, request_id: String, cwd: Option<PathBuf>, cx: &mut Context<Self>) {
         match cwd {
             Some(dir) => self.spawn_at(HERE, dir, Place::NewWindow { bounds: None }, cx),
             None => {
-                if let Some(handle) = self.handle(self.layout.model.active_window()) {
+                if let Some(handle) = self.handle(self.layout.model().active_window()) {
                     let _ = handle.update(cx, |_, window, _| window.activate_window());
                 }
             }
@@ -505,13 +443,6 @@ impl Shell {
                 shell.fail(HERE, &error, cx);
             }
         });
-    }
-
-    pub(super) fn open_waiting(&mut self, cx: &mut Context<Self>) {
-        let waiting = self.line_mut(HERE).origin.seat_mut().map(|seat| std::mem::take(&mut seat.opens_waiting));
-        for (request_id, cwd) in waiting.unwrap_or_default() {
-            self.on_open_window(request_id, cwd, cx);
-        }
     }
 }
 

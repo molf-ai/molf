@@ -47,7 +47,10 @@ use molf_keymap::actions::{terminal::*, voice as voice_actions};
 
 use crate::{
     gui::{
-        computer::{link::ClientSlot, status::Action},
+        computer::{
+            link::ClientSlot,
+            status::{Action, Status},
+        },
         control::control,
         look::TerminalLook,
         scale::rems_from_px,
@@ -88,7 +91,8 @@ pub enum TerminalEvent {
     /// The person typed into this terminal, which is looking at it (S10).
     Typed,
     /// Do what the session's computer's status offers now — try again,
-    /// start, restart — not wait for the next retry (D211).
+    /// start — not wait for the next retry (D211). Never a restart: that
+    /// closes every session there, and is asked on the computer's page.
     Reconnect,
     /// Something the daemon refused, as words for the status bar.
     Problem(String),
@@ -675,7 +679,7 @@ impl TerminalView {
     /// address is a file of the session's machine: opened here only when
     /// that machine is this one, since a daemon elsewhere writes paths of
     /// its own disk, and whatever lies at the same path here is something
-    /// else (T8, plan/remote.md step 4). The session's own computer, never
+    /// else (T8, spec/remote.md RM7). The session's own computer, never
     /// the one the settings window happens to be about.
     pub fn opens_here(&self, url: &str, cx: &App) -> bool {
         let file = url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"));
@@ -1215,27 +1219,22 @@ impl Render for TerminalView {
         });
 
         // Codes to sentences here, where the words are chosen (L5 in the
-        // archive); the daemon sends states, not text.
-        // Another computer away: the session is not gone, it runs there,
-        // and the person may not want to wait for the next try (D211).
-        // Stopped there on purpose, its sessions went with it: Start, not
-        // "still running".
+        // archive); the daemon sends states, not text. Another computer
+        // without a line says what its state says everywhere (D236) —
+        // "molf can't reach …", "molf was stopped on …" — with its action:
+        // the person may not want to wait for the next try (D211).
         let (far, status) = {
             let shell = super::super::shell::shell(cx);
             let shell = shell.read(cx);
             (shell.far_name(self.computer), shell.status(self.computer))
         };
         // What the computer's page would offer: start, try again, restart.
+        // A restart closes every session there, this one too: one small
+        // click under a terminal is not where that is decided. The overlay
+        // says so, with the count, and leads to the computer's page.
         let action = status.action.filter(|_| far.is_some());
-        let overlay = match (&self.info.lifecycle, self.connected) {
-            (_, false) => Some(match &far {
-                Some(_) if action == Some(Action::Start) => status.title,
-                Some(host) => t!("session-offline-there", host = host.as_str()),
-                None => t!("session-not-connected"),
-            }),
-            (Lifecycle::Failed { .. }, _) => Some(t!("session-failed")),
-            _ => None,
-        };
+        let failed = matches!(self.info.lifecycle, Lifecycle::Failed { .. });
+        let overlay = overlay(far.is_some(), self.connected, failed, status);
 
         div()
             .size_full()
@@ -1358,7 +1357,7 @@ impl Render for TerminalView {
                         )
                     }),
             )
-            .when_some(overlay, |el, text| {
+            .when_some(overlay, |el, sentences| {
                 let connected = self.connected;
                 el.child(
                     h_flex()
@@ -1371,23 +1370,74 @@ impl Render for TerminalView {
                         .items_center()
                         .text_sm()
                         .text_color(muted)
-                        .child(SharedString::from(text))
+                        .children(sentences.into_iter().map(SharedString::from))
                         .when_some(action.filter(|_| !connected), |el, action| {
-                            el.child(div().flex_1()).child(
+                            let computer = self.computer;
+                            let button = if action.replaces() {
+                                Button::new("computer-settings")
+                                    .debug_selector(|| "terminal-computer-settings".into())
+                                    .label(t!("computer-settings"))
+                                    .on_click(move |_, _, cx| {
+                                        crate::gui::settings::open_on(
+                                            Some(crate::gui::settings::Section::Computer),
+                                            Some(computer),
+                                            cx,
+                                        )
+                                    })
+                            } else {
                                 Button::new("reconnect")
-                                    .label(action.label())
-                                    .small()
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Reconnect))),
-                            )
+                                    .debug_selector(|| "terminal-reconnect".into())
+                                    .label(crate::gui::computer::status::label(action))
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Reconnect)))
+                            };
+                            el.child(div().flex_1()).child(button.small())
                         }),
                 )
             })
     }
 }
 
+/// What the line under a terminal says, as sentences shown side by side,
+/// each whole — never glued into one. Another computer without a line
+/// says its state's title (D236), and a restart there what it costs.
+fn overlay(far: bool, connected: bool, failed: bool, status: Status) -> Option<Vec<String>> {
+    match (connected, far) {
+        (false, true) => {
+            let destructive = status.action.is_some_and(Action::replaces);
+            Some(
+                std::iter::once(status.title)
+                    .chain(destructive.then_some(status.detail).into_iter().flatten())
+                    .collect(),
+            )
+        }
+        (false, false) => Some(vec![t!("session-not-connected")]),
+        _ if failed => Some(vec![t!("session-failed")]),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D236: a terminal of another computer out of reach says what the
+    /// computer's state says — "molf can't reach …" — not words of its own.
+    #[test]
+    fn a_far_terminal_without_its_line_says_the_computers_state() {
+        use molf_core::line::{Event, Line};
+
+        use crate::gui::computer::{origin::Origin, status};
+        let mut line = Line::new(Origin::Ssh { host: "devbox".into() }.policy(None), false);
+        line.apply(Event::Start);
+        line.apply(Event::Reached(1));
+        line.apply(Event::Closed { attempt: 1, intended: false, at: std::time::SystemTime::now() });
+        let facts = status::Context { host: "devbox", sessions: &[], daemon_log: std::path::Path::new("/l") };
+        let state = status::of(&line, &facts);
+        assert_eq!(state.action, Some(Action::Retry));
+        let said = overlay(true, false, false, state).unwrap();
+        assert_eq!(said, vec![t!("computer-cant-reach-title", host = "devbox")]);
+        assert_eq!(overlay(false, true, false, status::of(&line, &facts)), None);
+    }
 
     #[test]
     fn a_row_becomes_a_text_run_measured_in_characters() {

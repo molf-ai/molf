@@ -7,7 +7,7 @@ use super::*;
 /// then its answer, through the one channel.
 #[derive(Default)]
 pub(super) struct StandIn {
-    pub(super) events: RefCell<Option<UnboundedSender<LinkEvent>>>,
+    pub(super) events: RefCell<Option<Events>>,
     pub(super) sessions: RefCell<Vec<SessionInfo>>,
     pub(super) next: RefCell<u64>,
     /// Spawned programs exit before the daemon lists them.
@@ -50,6 +50,9 @@ pub(super) struct StandIn {
     /// A try says nothing until the test does, through `events`: `ssh`
     /// waiting on a question.
     pub(super) hang: std::cell::Cell<bool>,
+    /// Copies of the server asked for (D212); each one fails, the disk
+    /// over there full.
+    pub(super) installs: std::cell::Cell<u32>,
     /// What the window last said of its questions (`Backend::asking`).
     pub(super) asking: std::cell::Cell<bool>,
 }
@@ -164,8 +167,8 @@ impl StandIn {
                 (CallResult::Ok, vec![Update::DaemonSettings(self.daemon_settings())])
             }
             Call::Agents { .. } => (CallResult::Agents { agents: Vec::new() }, Vec::new()),
-            Call::RemoteStatus => (
-                CallResult::RemoteStatus(molf_proto::RemoteStatus {
+            Call::NetStatus => (
+                CallResult::NetStatus(molf_proto::NetStatus {
                     listening: Vec::new(),
                     connected: 0,
                     interfaces: vec![
@@ -205,7 +208,7 @@ impl Backend for Daemon {
         self.0.asking.set(open);
     }
 
-    fn connect(&self, _: bool, events: UnboundedSender<LinkEvent>) {
+    fn connect(&self, events: Events) {
         if self.0.hang.get() {
             *self.0.events.borrow_mut() = Some(events);
             return;
@@ -218,7 +221,7 @@ impl Backend for Daemon {
                     this: "test".into(),
                     sessions,
                 };
-                let _ = events.unbounded_send(LinkEvent::Refused(refusal));
+                events.send(LinkEvent::Refused(refusal));
                 return;
             }
             self.0.replaced.set(self.0.replaced.get() + 1);
@@ -227,26 +230,32 @@ impl Backend for Daemon {
             *self.0.other_build.borrow_mut() = None;
         }
         if let Some(said) = self.0.unreachable.borrow().clone() {
-            let _ = events.unbounded_send(LinkEvent::Failed(said));
+            events.send(LinkEvent::Failed(said));
             return;
         }
         if self.0.bare.get() {
-            let _ = events.unbounded_send(LinkEvent::Refused(crate::gui::computer::link::Refusal::ServerMissing {
+            events.send(LinkEvent::Refused(crate::gui::computer::link::Refusal::ServerMissing {
                 build: "test".into(),
                 platform: "Plan9 mips".into(),
                 path: "/home/u/.molf/server/test/molf-server".into(),
             }));
             return;
         }
-        let _ = events.unbounded_send(LinkEvent::Connected(None, Box::new(self.machine())));
+        events.send(LinkEvent::Connected(None, Box::new(self.machine())));
         *self.0.events.borrow_mut() = Some(events);
+    }
+
+    fn install(&self, _: String, events: Events) {
+        self.0.installs.set(self.0.installs.get() + 1);
+        let failure = crate::gui::computer::link::Failure::Copy("No space left on device".into());
+        events.send(LinkEvent::Installed(Err(failure)));
     }
 
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
         let (result, updates) = self.0.answer(call);
         if let Some(events) = self.0.events.borrow().as_ref() {
             for update in updates {
-                let _ = events.unbounded_send(LinkEvent::Update(update));
+                events.send(LinkEvent::Update(update));
             }
         }
         reply(result);

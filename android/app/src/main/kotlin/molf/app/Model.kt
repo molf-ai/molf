@@ -5,6 +5,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import molf.app.ui.TerminalActions
@@ -32,24 +34,10 @@ sealed interface Screen {
     data class Terminal(val host: String, val session: ULong) : Screen
 }
 
-/// The computer last looked at, kept between launches: the app opens on
-/// it rather than asking which one every time (D149).
-interface LastHost {
-    fun load(): String?
-    fun save(host: String)
-
-    class InMemory(private var host: String? = null) : LastHost {
-        override fun load() = host
-        override fun save(host: String) {
-            this.host = host
-        }
-    }
-}
-
 enum class PairError { NotALink, Unreachable, Refused, Failed }
 
 /// What home shows instead of one computer: every computer's sessions,
-/// a section each (plan/remote.md, step 8). Kept as the current one is.
+/// a section each (spec/remote.md RM16). Kept as the current one is.
 const val ALL_COMPUTERS = "*all*"
 
 /// A session on its computer: what a dialog about a row is about, now that
@@ -109,10 +97,13 @@ class CoreBridge(
     /// moment apart ran on two threads, and under load the second reached
     /// the daemon first ("ehco" for "echo", seen on the emulator).
     private val pty: CoroutineScope = PtyScope,
-    private val lastHost: LastHost = LastHost.InMemory(),
+    /// The current computer as an earlier build kept it, in the app's
+    /// preferences: taken over once by the core, which keeps it since
+    /// (D239).
+    private val formerCurrent: String? = null,
     makeCore: (Storage, Listener) -> CoreInterface = { s, l -> Core(s, l, deviceName) },
 ) {
-    private val _state = MutableStateFlow(AppState(current = lastHost.load()))
+    private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state
 
     /// The state with `hosts` in it and a current computer that is one of
@@ -122,7 +113,6 @@ class CoreBridge(
     private fun withHosts(state: AppState, hosts: List<HostInfo>, wanted: String? = state.current): AppState {
         val all = wanted == ALL_COMPUTERS && hosts.size > 1
         val current = if (all) ALL_COMPUTERS else wanted?.takeIf { w -> hosts.any { it.id == w } } ?: hosts.firstOrNull()?.id
-        if (current != null && current != state.current) lastHost.save(current)
         val shown = if (all) hosts.map { it.id } else listOfNotNull(current)
         val sessions = state.sessions + shown.filter { it !in state.sessions }.associateWith { core.sessions(it) }
         return state.copy(hosts = hosts, current = current, sessions = sessions)
@@ -409,7 +399,18 @@ class CoreBridge(
     // the first frame would be the first-launch screen, flashing by.
     init {
         val hosts = core.hosts()
-        _state.update { withHosts(it, hosts) }
+        val kept = core.currentHost() ?: formerCurrent
+        _state.update { withHosts(it, hosts, kept) }
+        // Kept by the core between launches: the app opens on it (D149).
+        // Written from the state, by one collector: not from inside
+        // `update`, whose function runs again when another update wins the
+        // race, nor as a launch per change, whose order the IO pool does not
+        // keep — after a quick A → B → A the core could keep B.
+        scope.launch {
+            state.map { it.current }.distinctUntilChanged().collect { current ->
+                if (current != null) core.setCurrentHost(current)
+            }
+        }
     }
 
     fun start() = core.start()
@@ -417,6 +418,9 @@ class CoreBridge(
     fun foreground() = core.foreground()
     fun background() = core.background()
     fun networkChanged() = core.networkChanged()
+
+    /// The tap on "Can't reach" (D250): a try now, as the window's Try again.
+    fun retry(host: String) = core.retryHost(host)
 
     fun show(screen: Screen) = _state.update { it.copy(screen = screen, pairError = null) }
 

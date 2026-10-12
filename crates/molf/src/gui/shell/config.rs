@@ -298,7 +298,7 @@ impl Shell {
             // What a terminal there opens a file in when nobody said.
             None => "${VISUAL:-${EDITOR:-vi}}".to_string(),
         };
-        if self.layout.model.window(window).is_none() {
+        if self.layout.model().window(window).is_none() {
             return;
         }
         let folder = path.parent().map(PathBuf::from).unwrap_or_else(|| self.home_or_root(computer));

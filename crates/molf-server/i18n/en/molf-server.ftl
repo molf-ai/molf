@@ -18,12 +18,23 @@ cli-daemon-stopped = The daemon has stopped.
 cli-daemon-no-answer = The daemon is running but did not answer.
 cli-daemon-not-stopped = The daemon did not stop in time.
 cli-daemon-not-started = The daemon could not be started: { $error }
+cli-daemon-other-not-stopped = The daemon of another build did not stop: { $error }
+cli-daemon-cancelled = Gave up waiting for the daemon.
+cli-daemon-gave-up = { $seconds ->
+    [one] No daemon stayed up for { $seconds } second.
+   *[other] No daemon stayed up for { $seconds } seconds.
+}
 cli-daemon-gone = The connection to the daemon was lost.
 cli-daemon-other-build-running = { $count ->
     [one] A daemon of another build ({ $build }) is running here with { $count } session, and this molf-server cannot talk to it. "molf-server stop" stops it, and the session with it.
    *[other] A daemon of another build ({ $build }) is running here with { $count } sessions, and this molf-server cannot talk to it. "molf-server stop" stops it, and every session in it.
 }
 cli-daemon-other-build = A daemon of another build ({ $build }) is running here, and this molf-server cannot talk to it. "molf-server stop" stops it, and every session in it.
+cli-daemon-other-build-running-molf = { $count ->
+    [one] A daemon of another build ({ $build }) is running here with { $count } session, and this molf cannot talk to it. "molf --stop" stops it, and the session with it.
+   *[other] A daemon of another build ({ $build }) is running here with { $count } sessions, and this molf cannot talk to it. "molf --stop" stops it, and every session in it.
+}
+cli-daemon-other-build-molf = A daemon of another build ({ $build }) is running here, and this molf cannot talk to it. "molf --stop" stops it, and every session in it.
 
 ## Pairing a phone from the terminal (MB4)
 
@@ -33,8 +44,8 @@ cli-pair-waiting = Waiting for the phone. The code works once and expires in { $
 cli-pair-paired = Paired.
 cli-pair-failed = Pairing failed: the phone sent a wrong secret. Pair again for a new code.
 cli-pair-expired = The code expired before a phone used it.
-cli-pair-remote-disabled = The network is off. Set "remote": {"{"} "enabled": true {"}"} in { $path } and name the interfaces to listen on.
-cli-pair-no-address = None of the interfaces named in remote.listen has an address right now, so there is nothing to put into the code.
+cli-pair-net-disabled = The network is off. Set "net": {"{"} "enabled": true {"}"} in { $path } and name the interfaces to listen on.
+cli-pair-no-address = None of the interfaces named in net.listen has an address right now, so there is nothing to put into the code.
 cli-pair-error = Pairing could not be opened: { $error }
 cli-devices-none = No paired phones.
 cli-device-line = { $name } — { $fingerprint }

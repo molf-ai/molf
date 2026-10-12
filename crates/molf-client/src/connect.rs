@@ -50,7 +50,15 @@ pub fn connect_tls(
     let connection =
         rustls::ClientConnection::new(config, name).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let mut stream = ClientStream::new(connection, socket);
+    // An alert here is no refusal of the phone: the daemon has not seen
+    // its certificate yet, and whatever answers at a stale address — some
+    // other TLS service — may send one. Taken for "not paired", it would
+    // stop the tries for good.
     stream.complete_handshake().map_err(|e| ProtocolError::Handshake(format!("tls: {e}")))?;
+    // With TLS 1.3 the daemon judges the phone's certificate after the
+    // phone's side of the handshake is done — and after this side's
+    // verifier took the daemon for the pinned one: its refusal arrives as
+    // an alert on the first read, the WebSocket's.
     let framed = handshake(stream, encoding)?;
     let (mut framed, hello) = hello(framed, ClientHello::new(client, Role::Phone))?;
     framed.set_read_timeout(None)?;
@@ -93,8 +101,13 @@ fn handshake<S: Transport>(stream: S, encoding: Encoding) -> Result<Framed<S>, P
         .header("Sec-WebSocket-Protocol", molf_proto::subprotocol(encoding))
         .body(())
         .map_err(|e| ProtocolError::Handshake(e.to_string()))?;
-    let (socket, response) =
-        tungstenite::client(request, stream).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
+    let (socket, response) = tungstenite::client(request, stream).map_err(|e| {
+        let io = match &e {
+            tungstenite::HandshakeError::Failure(tungstenite::Error::Io(io)) => refused(io),
+            _ => None,
+        };
+        io.unwrap_or_else(|| ProtocolError::Handshake(e.to_string()))
+    })?;
     let agreed = response
         .headers()
         .get("sec-websocket-protocol")
@@ -104,4 +117,15 @@ fn handshake<S: Transport>(stream: S, encoding: Encoding) -> Result<Framed<S>, P
         return Err(ProtocolError::Handshake("the daemon did not agree a protocol version we can speak".into()));
     };
     Ok(Framed::new(socket, agreed))
+}
+
+/// The daemon's own refusal of this client, as opposed to a line that
+/// broke or a daemon this client does not trust: an alert the daemon sent
+/// (D250). A daemon that is not the pinned one is refused by this side's
+/// verifier, which is no alert received.
+fn refused(error: &std::io::Error) -> Option<ProtocolError> {
+    match error.get_ref()?.downcast_ref::<rustls::Error>()? {
+        rustls::Error::AlertReceived(alert) => Some(ProtocolError::NotLetIn(format!("{alert:?}"))),
+        _ => None,
+    }
 }

@@ -10,13 +10,14 @@
 //! ```text
 //! {"status":"ready"}
 //! {"status":"build_mismatch","daemon":"a1b2c3d","proxy":"e4f5g6h","sessions":2}
-//! {"status":"failed"}
+//! {"status":"failed","log":"/home/u/.local/state/molf/daemon.log"}
 //! ```
 //!
 //! Codes, not sentences: the window words them from its own catalogue.
 //! `sessions` is counted by the daemon's processes (`null` when they could
 //! not be read), so the window replaces an empty one without asking
-//! (D223). On
+//! (D223). `failed` names the daemon's log there, where it says why; a
+//! window that does not know the field reads `failed` alone. On
 //! `build_mismatch` the proxy leaves; `--replace` stops the daemon of the
 //! other build first — every session on it stops with it — and starts this
 //! one.
@@ -32,18 +33,31 @@ use std::{
     io::{self, Read, Write},
     os::unix::net::UnixStream,
     path::Path,
-    sync::atomic::AtomicBool,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
-use molf_client::daemon::{self, NoDaemon};
+use molf_client::daemon::{self, NoDaemon, Wait};
 use molf_platform::Dirs;
 
+/// How long, all told, the daemon's lock may stay free without a socket
+/// before the proxy says `failed`: a daemon that dies at start is not
+/// started again for ever. A daemon on its way holds the lock and is
+/// waited for, however long its login shell takes (D208).
+const START: Duration = Duration::from_secs(10);
+
 pub fn run(dirs: &Dirs, replace: bool, build: &str) -> i32 {
-    // The window gives up on its own after a minute and ends `ssh`, and
-    // this process with it; nothing here gives up sooner (D66).
-    let never = AtomicBool::new(false);
+    // Nothing tells this process that `ssh` is gone while it waits: it has
+    // no terminal, so no SIGHUP comes. Its standard input closing is that
+    // word, and the wait ends with it.
+    let gone = Arc::new(AtomicBool::new(false));
+    watch_input(gone.clone());
+    let wait = Wait { cancel: Some(gone), give_up: Some(START) };
     let mut start = || daemon::spawn(&std::env::current_exe()?, dirs);
-    let socket = match daemon::ensure(dirs, build, Some(&mut start), replace, &never) {
+    let socket = match daemon::ensure(dirs, build, Some(&mut start), replace, &wait) {
         Ok(socket) => socket,
         Err(NoDaemon::OtherBuild { build: daemon, sessions }) => {
             // Counted here, where its processes are, so that the window
@@ -56,9 +70,13 @@ pub fn run(dirs: &Dirs, replace: bool, build: &str) -> i32 {
             ));
             return 0;
         }
+        Err(NoDaemon::Cancelled) => {
+            tracing::info!("proxy: the window left before a daemon answered");
+            return 1;
+        }
         Err(error) => {
             tracing::error!("proxy: no daemon to join: {error}");
-            say(r#"{"status":"failed"}"#);
+            say(&format!(r#"{{"status":"failed","log":{}}}"#, json(&dirs.daemon_log().display().to_string())));
             return 1;
         }
     };
@@ -66,6 +84,28 @@ pub fn run(dirs: &Dirs, replace: bool, build: &str) -> i32 {
     say(r#"{"status":"ready"}"#);
     pipe(socket);
     0
+}
+
+/// Sets `gone` once standard input hangs up. Polled for the hang-up alone,
+/// never read: the window sends nothing before the status line, and
+/// whatever it sends after belongs to the daemon.
+fn watch_input(gone: Arc<AtomicBool>) {
+    let _ = std::thread::Builder::new().name("proxy-input".into()).spawn(move || {
+        loop {
+            // No events asked for: `poll` reports a hang-up and an error
+            // whatever is asked, and data waiting is not one of them.
+            let mut fd = libc::pollfd { fd: libc::STDIN_FILENO, events: 0, revents: 0 };
+            // SAFETY: one pollfd that lives across the call.
+            let ready = unsafe { libc::poll(&mut fd, 1, -1) };
+            if ready > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+                gone.store(true, Ordering::Release);
+                return;
+            }
+            if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return;
+            }
+        }
+    });
 }
 
 /// Sessions take `SSH_AUTH_SOCK` from a link that follows the newest

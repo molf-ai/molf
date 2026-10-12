@@ -41,6 +41,10 @@ pub const BUILD: &str = env!("MOLF_BUILD");
 /// The flags that take a directory; `Dirs` reads them.
 const DIR_FLAGS: &[&str] = &["--config-dir", "--state-dir", "--runtime-dir"];
 
+/// Given by `molf` when it hands `--status` and its kin over: what this
+/// process says names the command the person typed (`cli::Typed`).
+const VIA_MOLF: &str = "--via-molf";
+
 fn main() {
     let mut args = std::env::args();
     let program = args.next().unwrap_or_default();
@@ -83,13 +87,16 @@ fn main() {
         }
         "print-env" => std::process::exit(login::print_env(&args.next().unwrap_or_default())),
         "status" | "stop" | "pair" | "devices" => {
-            let (dirs, revoke) = options(args.collect(), command == "devices");
+            let mut rest: Vec<String> = args.collect();
+            let typed = if rest.iter().any(|arg| arg == VIA_MOLF) { cli::Typed::Molf } else { cli::Typed::Server };
+            rest.retain(|arg| arg != VIA_MOLF);
+            let (dirs, revoke) = options(rest, command == "devices");
             logging::init(logging::Role::Window);
             std::process::exit(match command.as_str() {
-                "status" => cli::status(&dirs),
+                "status" => cli::status(&dirs, typed),
                 "stop" => cli::stop(&dirs),
-                "pair" => cli::pair(&dirs),
-                _ => cli::devices(&dirs, revoke.as_deref()),
+                "pair" => cli::pair(&dirs, typed),
+                _ => cli::devices(&dirs, revoke.as_deref(), typed),
             });
         }
         _ => {

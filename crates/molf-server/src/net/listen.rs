@@ -1,4 +1,4 @@
-//! Where the daemon listens for phones (MB5, D126): `remote.listen` names
+//! Where the daemon listens for phones (MB5, D126): `net.listen` names
 //! interfaces or addresses, never everything; the addresses of a named
 //! interface are read from the kernel and followed as they come and go.
 
@@ -16,7 +16,7 @@ use molf_platform::wake::{self, Ready, Waker};
 
 use crate::hub::Hub;
 
-/// One entry of `remote.listen`, read.
+/// One entry of `net.listen`, read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListenSpec {
     Interface { name: String, port: u16 },

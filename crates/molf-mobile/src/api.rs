@@ -11,17 +11,32 @@ use std::{
 };
 
 use molf_client::Client;
-use molf_proto::{Call, CallResult, InputEvent, SessionId};
+use molf_core::{
+    attention::{self, Ask, Attention},
+    line,
+    sessions::{self, Sessions},
+};
+use molf_proto::{Call, CallResult, InputEvent, SessionId, SessionInfo, Update};
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
 use crate::{
-    host::{HostLink, Msg, connect_first},
+    host::{HostLink, connect_first},
     store::{Storage, Stored, StoredHost},
     types::*,
 };
 
-/// How long connections outlive the app's trip to the background (D126).
-pub const BACKGROUND_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+/// A session as the phone names it: its host's fingerprint and the host's
+/// id — the key of the phone's order (D210).
+pub(crate) type Key = (String, u64);
+
+/// Every host's sessions as one list, and what their agents ask (D249):
+/// the core automata the window holds too, under one lock. Their effects
+/// are carried out after it is let go.
+#[derive(Default)]
+pub(crate) struct Lists {
+    pub(crate) sessions: Sessions<Key>,
+    pub(crate) attention: Attention<Key>,
+}
 
 /// Told on the core's threads; the interface hops to its own.
 #[uniffi::export(with_foreign)]
@@ -54,18 +69,20 @@ pub trait Listener: Send + Sync {
 pub(crate) struct Inner {
     pub(crate) storage: Arc<dyn Storage>,
     pub(crate) listener: Arc<dyn Listener>,
-    device_name: String,
+    pub(crate) device_name: String,
     pub(crate) stored: Mutex<Stored>,
-    /// Never held while `stored` is taken, nor while waiting for anything:
-    /// a host's thread tells the interface, and the interface asks back.
+    /// No two of `stored`, `lists` and `links` are ever held together,
+    /// nor any of them while waiting for anything or telling the
+    /// interface: two hosts' threads tell it at once, and it asks
+    /// `hosts()` and `sessions()` back on them. A link's own model lock is
+    /// taken under `links`, never the other way.
+    pub(crate) lists: Mutex<Lists>,
     links: Mutex<HashMap<Fingerprint, HostLink>>,
-    /// Whether the app is in front: hosts are connected only then (MB7).
-    active: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the app is in front: a line is started only then (MB7). One
+    /// already running keeps its connection for the grace on its own.
+    active: std::sync::atomic::AtomicBool,
     /// The recording under way: its target, and the PCM so far (MB12).
     pub(crate) dictation: Mutex<Option<crate::dictation::Dictation>>,
-    /// Counts the trips to the background, so a return cancels the
-    /// closing that the last trip scheduled.
-    background_trips: Mutex<u64>,
 }
 
 /// The core. One per process, made by the interface with its storage and
@@ -80,16 +97,18 @@ impl Core {
     #[uniffi::constructor]
     pub fn new(storage: Arc<dyn Storage>, listener: Arc<dyn Listener>, device_name: String) -> Arc<Self> {
         let stored = Stored::load(storage.as_ref());
+        let mut lists = Lists::default();
+        lists.sessions.apply(sessions::Event::Restore(stored.order.clone()));
         Arc::new(Self {
             inner: Arc::new(Inner {
                 storage,
                 listener,
                 device_name,
                 stored: Mutex::new(stored),
+                lists: Mutex::new(lists),
                 links: Mutex::new(HashMap::new()),
-                active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                active: std::sync::atomic::AtomicBool::new(false),
                 dictation: Mutex::new(None),
-                background_trips: Mutex::new(0),
             }),
         })
     }
@@ -105,34 +124,50 @@ impl Core {
     }
 
     pub fn hosts(&self) -> Vec<HostInfo> {
-        let links = self.inner.links.lock().unwrap();
+        // What the links know is read first and `links` let go before
+        // `stored` is taken: the two are never held together (see `Inner`).
+        type Live = (Option<String>, HostState, bool);
+        let live: HashMap<Fingerprint, Live> = {
+            let links = self.inner.links.lock().unwrap();
+            links.iter().map(|(fp, link)| (*fp, (link.name(), link.state(), link.voice()))).collect()
+        };
+        // How many sessions each has, and how many agents wait unseen.
+        let counts: HashMap<String, (usize, usize)> = {
+            let lists = self.inner.lists.lock().unwrap();
+            live.keys()
+                .map(|fp| {
+                    let host = fp.to_string();
+                    let all = lists.sessions.of(&host);
+                    let waiting = all
+                        .iter()
+                        .filter(|s| lists.attention.ask(&(host.clone(), s.id.0)) == Some(Ask::Waiting))
+                        .count();
+                    (fp.to_string(), (all.len(), waiting))
+                })
+                .collect()
+        };
+        // A read only: the interface asks this from inside its callbacks,
+        // and a write of the blob from here would call it back once more —
+        // a callback inside a callback on the core's thread, which the JVM
+        // aborts on. The name is remembered where it arrives (`Inner::named`).
         let (stored, voice_host) = {
-            let mut stored = self.inner.stored.lock().unwrap();
-            // The name a computer gives itself replaces the one it was
-            // paired under, and is remembered for when it is away (D218).
-            let mut renamed = false;
-            for host in &mut stored.hosts {
-                let named = host.fingerprint().and_then(|fp| links.get(&fp)).and_then(HostLink::name);
-                if let Some(name) = named.filter(|name| *name != host.name) {
-                    host.name = name;
-                    renamed = true;
-                }
-            }
-            if renamed {
-                stored.save(self.inner.storage.as_ref());
-            }
+            let stored = self.inner.stored.lock().unwrap();
             (stored.hosts.clone(), stored.voice_host.clone())
         };
         stored
             .into_iter()
             .map(|host| {
-                let link = host.fingerprint().and_then(|fp| links.get(&fp));
-                let (state, sessions, waiting) = link.map_or((HostState::Offline, 0, 0), HostLink::summary);
+                let link = host.fingerprint().and_then(|fp| live.get(&fp));
+                let state = link.map_or(HostState::Offline, |(_, state, _)| *state);
+                let (sessions, waiting) = counts.get(&host.fingerprint).copied().unwrap_or_default();
+                // The name a computer gives itself (D218), live or as last
+                // remembered.
+                let name = link.and_then(|(name, _, _)| name.clone()).unwrap_or(host.name);
                 HostInfo {
-                    voice: link.is_some_and(HostLink::voice),
+                    voice: link.is_some_and(|(_, _, voice)| *voice),
                     voice_host: voice_host.as_deref() == Some(host.fingerprint.as_str()),
                     id: host.fingerprint,
-                    name: host.name,
+                    name,
                     addrs: host.addrs,
                     state,
                     sessions: sessions as u32,
@@ -142,37 +177,18 @@ impl Core {
             .collect()
     }
 
-    /// A host's sessions in the person's order (D210): pinned first. A row
-    /// whose side the daemon changed since the last look goes to the line
-    /// first (D115, D233).
+    /// A host's sessions in the person's order (D210): pinned first; a row
+    /// pinned elsewhere is at the line (D115, D233).
     pub fn sessions(&self, host: String) -> Vec<SessionRow> {
-        let order = {
-            let mut stored = self.inner.stored.lock().unwrap();
-            let news = self.with_link_value(&host, |link| {
-                let flipped = link.take_flipped();
-                let sides = link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>());
-                (flipped, sides)
-            });
-            if let Some((flipped, sides)) = news.filter(|(flipped, _)| !flipped.is_empty()) {
-                for session in flipped {
-                    let rows = sides.iter().map(|(id, pinned)| ((host.clone(), *id), *pinned));
-                    stored.order.pin(rows, (host.clone(), session.0));
-                }
-                stored.save(self.inner.storage.as_ref());
-            }
-            stored.order.clone()
-        };
-        self.with_link_value(&host, |link| {
-            link.sessions(|all, home| {
-                let arranged = order.arrange(all.iter().map(|s| ((host.clone(), s.id.0), s.pinned)));
-                arranged
-                    .iter()
-                    .filter_map(|(_, id)| all.iter().find(|s| s.id.0 == *id))
-                    .map(|s| SessionRow::new(s, home))
-                    .collect()
-            })
-        })
-        .unwrap_or_default()
+        let home = self.with_link_value(&host, HostLink::home).flatten();
+        let lists = self.inner.lists.lock().unwrap();
+        lists
+            .sessions
+            .arranged_of(&host)
+            .iter()
+            .filter_map(|key| lists.sessions.get(key))
+            .map(|s| SessionRow::new(s, home.as_deref()))
+            .collect()
     }
 
     /// A pairing link, scanned or pasted (MB4). A known daemon's link only
@@ -181,21 +197,22 @@ impl Core {
     pub fn pair(&self, link: String) -> Result<String, CoreError> {
         let link = PairingLink::parse(&link).map_err(|_| CoreError::NotAPairingLink)?;
         let id = link.fingerprint.to_string();
-        let known = {
-            let mut stored = self.inner.stored.lock().unwrap();
-            match stored.hosts.iter_mut().find(|h| h.fingerprint == id) {
-                Some(host) => {
-                    host.addrs = link.addrs.iter().map(ToString::to_string).collect();
+        let addrs: Vec<String> = link.addrs.iter().map(ToString::to_string).collect();
+        let known = self.inner.stored.lock().unwrap().hosts.iter().any(|h| h.fingerprint == id);
+        // A daemon that no longer lets this phone in (D250) wants the
+        // secret again: Pair again is a pairing, not new addresses.
+        let not_paired = self.with_link_value(&id, HostLink::state) == Some(HostState::NotPaired);
+        if known && !not_paired {
+            {
+                let mut stored = self.inner.stored.lock().unwrap();
+                if let Some(host) = stored.hosts.iter_mut().find(|h| h.fingerprint == id) {
+                    host.addrs = addrs;
                     if !link.name.is_empty() {
                         host.name = link.name.clone();
                     }
-                    stored.save(self.inner.storage.as_ref());
-                    true
                 }
-                None => false,
+                stored.save(self.inner.storage.as_ref());
             }
-        };
-        if known {
             // New addresses: the connection starts over with them.
             self.disconnect_host(link.fingerprint);
             self.connect_host(link.fingerprint);
@@ -205,7 +222,10 @@ impl Core {
         let identity = self.identity();
         let config = molf_tls::client_config(&identity, link.fingerprint).map_err(|_| CoreError::Failed)?;
         let name = format!("molf-android/{} {}", env!("CARGO_PKG_VERSION"), self.inner.device_name);
-        let (framed, hello) = connect_first(&link.addrs, config, &name).map_err(|_| CoreError::Unreachable)?;
+        let (framed, hello) = connect_first(&link.addrs, config, &name).map_err(|failure| {
+            tracing::info!("pairing: {failure}");
+            CoreError::Unreachable
+        })?;
         let client = Client::start(framed, hello, Box::new(|_| {})).map_err(|_| CoreError::Failed)?;
         let paired = client.call_blocking(
             Call::Pair { secret: link.secret.clone(), name: self.inner.device_name.clone() },
@@ -220,15 +240,22 @@ impl Core {
             _ => return Err(CoreError::Failed),
         }
         drop(client);
+        let fallback = if link.name.is_empty() { id[..8].to_string() } else { link.name.clone() };
         {
             let mut stored = self.inner.stored.lock().unwrap();
-            stored.hosts.push(StoredHost {
-                fingerprint: id.clone(),
-                name: if link.name.is_empty() { id[..8].to_string() } else { link.name.clone() },
-                addrs: link.addrs.iter().map(ToString::to_string).collect(),
-            });
+            match stored.hosts.iter_mut().find(|h| h.fingerprint == id) {
+                Some(host) => {
+                    host.addrs = addrs;
+                    if !link.name.is_empty() {
+                        host.name = link.name.clone();
+                    }
+                }
+                None => stored.hosts.push(StoredHost { fingerprint: id.clone(), name: fallback, addrs }),
+            }
             stored.save(self.inner.storage.as_ref());
         }
+        // A line that gave up on the refusal starts over, let in now.
+        self.disconnect_host(link.fingerprint);
         self.connect_host(link.fingerprint);
         self.inner.listener.hosts_changed();
         Ok(id)
@@ -238,13 +265,45 @@ impl Core {
     /// revoked there (MB4).
     pub fn forget(&self, host: String) {
         let Some(fingerprint) = Fingerprint::parse(&host) else { return };
-        self.disconnect_host(fingerprint);
+        // Out of the store first: a return to the front meanwhile starts a
+        // line for every stored host, and would start this one again.
         {
             let mut stored = self.inner.stored.lock().unwrap();
             stored.hosts.retain(|h| h.fingerprint != host);
+            // Runs on named it: a choice of a computer the phone no longer
+            // has would leave dictation with nobody, everywhere, for good.
+            // Back to Automatic.
+            if stored.voice_host.as_deref() == Some(host.as_str()) {
+                stored.voice_host = None;
+            }
             stored.save(self.inner.storage.as_ref());
         }
+        self.disconnect_host(fingerprint);
+        let (s, a) = {
+            let mut lists = self.inner.lists.lock().unwrap();
+            (
+                lists.sessions.apply(sessions::Event::Dropped(host.clone())),
+                lists.attention.apply(attention::Event::Dropped(host.clone())),
+            )
+        };
+        // Its notes go with it.
+        self.inner.lists_did(s, a);
         self.inner.listener.hosts_changed();
+    }
+
+    /// The computer home shows, as the interface last said (D149): kept
+    /// with the hosts, and opaque here — the interface checks it is still
+    /// one of them.
+    pub fn current_host(&self) -> Option<String> {
+        self.inner.stored.lock().unwrap().current.clone()
+    }
+
+    pub fn set_current_host(&self, host: String) {
+        let mut stored = self.inner.stored.lock().unwrap();
+        if stored.current.as_deref() != Some(host.as_str()) {
+            stored.current = Some(host);
+            stored.save(self.inner.storage.as_ref());
+        }
     }
 
     /// The app is in front: every host is connected and kept so.
@@ -258,7 +317,9 @@ impl Core {
         self.inner.listener.hosts_changed();
     }
 
-    /// The app went to the background: every connection is closed.
+    /// Every line ends and its thread with it, until the next `start`. The
+    /// background is not this — its lines keep their connections for the
+    /// grace (`background`).
     pub fn stop(&self) {
         self.inner.active.store(false, std::sync::atomic::Ordering::Release);
         let links: Vec<HostLink> = self.inner.links.lock().unwrap().drain().map(|(_, l)| l).collect();
@@ -269,43 +330,15 @@ impl Core {
     }
 
     /// The app went to the background (MB7, D126): every showing is
-    /// detached now, and the connections are kept for `BACKGROUND_GRACE`
-    /// — a quick return needs no handshake — then closed, before Android
+    /// detached now, and each line keeps its connection for the grace — a
+    /// quick return needs no handshake — then lets it go, before Android
     /// kills the sockets underneath.
     pub fn background(&self) {
         self.inner.active.store(false, std::sync::atomic::Ordering::Release);
-        let trip = {
-            let mut trips = self.inner.background_trips.lock().unwrap();
-            *trips += 1;
-            *trips
-        };
-        {
-            let links = self.inner.links.lock().unwrap();
-            for link in links.values() {
-                link.detach_all();
-            }
+        let links = self.inner.links.lock().unwrap();
+        for link in links.values() {
+            link.tell(line::Event::Backgrounded);
         }
-        let inner = self.inner.clone();
-        std::thread::Builder::new()
-            .name("background grace".into())
-            .spawn(move || {
-                std::thread::sleep(BACKGROUND_GRACE);
-                // Back meanwhile: this trip is over and nothing is closed.
-                if *inner.background_trips.lock().unwrap() != trip
-                    || inner.active.load(std::sync::atomic::Ordering::Acquire)
-                {
-                    return;
-                }
-                // The connections go; the links and their showings stay
-                // for the return, which attaches every screen again.
-                let links = inner.links.lock().unwrap();
-                for link in links.values() {
-                    if link.connected() {
-                        link.order(Msg::Reconnect);
-                    }
-                }
-            })
-            .expect("grace thread");
     }
 
     /// The app is in front again: connections still held are proved alive
@@ -318,7 +351,7 @@ impl Core {
         {
             let links = self.inner.links.lock().unwrap();
             for link in links.values() {
-                link.order(Msg::Return);
+                link.tell(line::Event::Foreground);
             }
         }
         // Hosts without a link yet.
@@ -326,12 +359,19 @@ impl Core {
     }
 
     /// The network changed (MB7): every connection is made anew at once
-    /// rather than trusted to a socket that may only look open.
+    /// rather than trusted to a socket that may only look open, and a host
+    /// out of reach is tried now.
     pub fn network_changed(&self) {
         let links = self.inner.links.lock().unwrap();
         for link in links.values() {
-            link.order(Msg::Reconnect);
+            link.tell(line::Event::NetworkChanged);
         }
+    }
+
+    /// The tap on "Can't reach" (D250): the window's Try again — a try now,
+    /// and the quick tries again. Pair again is [`pair`](Self::pair).
+    pub fn retry_host(&self, host: String) {
+        self.with_link(&host, |link| link.tell(line::Event::TryNow { replace: false }));
     }
 
     // ---------------------------------------------------------------- managing (MB-4)
@@ -374,71 +414,40 @@ impl Core {
 
     /// Into the pinned section or out of it (D115): the row goes to the line
     /// between them — the end of the pinned, the start of the others — in
-    /// the phone's order (`Order::pin`, D233), and its daemon is told the
-    /// flag.
+    /// the phone's order, and its daemon is told the flag. Not while the
+    /// host is not connected (D244).
     pub fn set_pinned(&self, host: String, session: u64, pinned: bool) {
-        let Some(rows) = self.with_link_value(&host, |link| {
-            link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>())
-        }) else {
-            return;
-        };
-        if rows.iter().any(|(id, was)| *id == session && *was != pinned) {
-            self.with_link(&host, |link| link.set_pinned(SessionId(session), pinned));
-            let mut stored = self.inner.stored.lock().unwrap();
-            stored.order.retain(|(h, id)| *h != host || rows.iter().any(|(r, _)| r == id));
-            let sides = rows.iter().map(|(id, was)| ((host.clone(), *id), if *id == session { pinned } else { *was }));
-            stored.order.pin(sides, (host.clone(), session));
-            stored.save(self.inner.storage.as_ref());
-        }
-        self.call(&host, Call::SetPinned { session: SessionId(session), pinned });
-        self.inner.listener.sessions_changed(host);
+        let effects = self.inner.lists.lock().unwrap().sessions.apply(sessions::Event::Pin((host, session), pinned));
+        self.inner.lists_did(effects, Vec::new());
     }
 
     /// The row dragged to `index` of its host's list — counted once it is
     /// taken out — into the section `pinned` names (S3, D115). The place is
-    /// the phone's (D210), kept with the hosts; a pin is the session's, and
-    /// its daemon is told.
+    /// the phone's (D210); a pin is the session's, and its daemon is told.
+    /// Across the line only while the host is connected (D244): otherwise
+    /// the row goes back to where it was.
     pub fn reorder(&self, host: String, session: u64, index: u32, pinned: bool) {
-        let Some(rows) = self.with_link_value(&host, |link| {
-            link.sessions(|all, _| all.iter().map(|s| (s.id.0, s.pinned)).collect::<Vec<_>>())
-        }) else {
-            return;
-        };
-        let was = rows.iter().find(|(id, _)| *id == session).map(|(_, pinned)| *pinned);
-        if was.is_none() {
-            return;
-        }
-        {
-            let mut stored = self.inner.stored.lock().unwrap();
-            // Forgotten here: what this host no longer has.
-            stored.order.retain(|(h, id)| *h != host || rows.iter().any(|(r, _)| r == id));
-            let shown = stored.order.arrange(rows.iter().map(|(id, pinned)| ((host.clone(), *id), *pinned)));
-            stored.order.place(&shown, (host.clone(), session), index as usize);
-            stored.save(self.inner.storage.as_ref());
-        }
-        // The flag alone: the place is the one dragged to, not the line
-        // `set_pinned` would put it at; on the list at once, so that the
-        // daemon's echo is no change of side.
-        if was != Some(pinned) {
-            self.with_link(&host, |link| link.set_pinned(SessionId(session), pinned));
-            self.call(&host, Call::SetPinned { session: SessionId(session), pinned });
-        }
-        self.inner.listener.sessions_changed(host);
+        let place =
+            sessions::Event::Place { key: (host.clone(), session), index: index as usize, pinned, among: Some(host) };
+        let effects = self.inner.lists.lock().unwrap().sessions.apply(place);
+        self.inner.lists_did(effects, Vec::new());
     }
 
     /// Ends the process and the session (DM10). The question about a
     /// living agent is the interface's to ask first.
     pub fn stop_session(&self, host: String, session: u64) {
-        self.with_link(&host, |link| {
-            if let Some(incarnation) = link.incarnation(SessionId(session)) {
-                link.send(Call::Kill { session: SessionId(session), incarnation, if_idle: false });
-            }
-        });
+        if let Some(incarnation) = self.incarnation(&host, session) {
+            self.with_link(&host, |link| {
+                link.send(Call::Kill { session: SessionId(session), incarnation, if_idle: false })
+            });
+        }
     }
 
-    /// The person looked at this session (P36).
+    /// The person looked at this session (P36): told once until its daemon
+    /// answers.
     pub fn mark_seen(&self, host: String, session: u64) {
-        self.with_link(&host, |link| link.send(Call::MarkSeen { session: SessionId(session) }));
+        let effects = self.inner.lists.lock().unwrap().attention.apply(attention::Event::Looked((host, session)));
+        self.inner.lists_did(Vec::new(), effects);
     }
 }
 
@@ -452,16 +461,7 @@ impl Core {
 
     /// A call whose refusal is a notice; its success needs no answer.
     fn call(&self, host: &str, call: Call) {
-        let listener = self.inner.listener.clone();
-        let host_id = host.to_string();
-        self.with_link(host, |link| {
-            link.request(call, move |result| {
-                if let CallResult::Error(error) = result {
-                    tracing::warn!("refused: {error}");
-                    listener.notice(host_id, code_name(&error));
-                }
-            });
-        });
+        self.inner.call(host, call);
     }
 
     pub(crate) fn with_link(&self, host: &str, f: impl FnOnce(&HostLink)) {
@@ -480,10 +480,16 @@ impl Core {
     /// What the person typed or pasted: it goes to the pty and ends a
     /// selection, as on the desk (T5).
     pub(crate) fn input(&self, host: &str, session: u64, event: InputEvent) {
+        let incarnation = self.incarnation(host, session);
         self.with_link(host, |link| {
             link.select(SessionId(session), |showing| showing.selection = None);
-            link.input(SessionId(session), event);
+            link.input(SessionId(session), incarnation, event);
         });
+    }
+
+    /// The incarnation input to this session is stamped with (PR12).
+    pub(crate) fn incarnation(&self, host: &str, session: u64) -> Option<u32> {
+        self.inner.lists.lock().unwrap().sessions.incarnation(&(host.to_string(), session))
     }
 
     /// The phone's identity, made at the first pairing (D126).
@@ -498,9 +504,9 @@ impl Core {
         identity
     }
 
-    /// Lock order: `stored` before `links`, and neither is held while
-    /// the other is taken the wrong way round — a host's thread tells the
-    /// interface, and the interface asks `hosts()` back on that thread.
+    /// `stored` and `links` are taken one after the other, never one under
+    /// the other (see `Inner::links`); a link made meanwhile by another
+    /// caller is checked for again under `links`.
     fn connect_host(&self, fingerprint: Fingerprint) {
         if !self.inner.active.load(std::sync::atomic::Ordering::Acquire) {
             return;
@@ -519,23 +525,131 @@ impl Core {
         if links.contains_key(&fingerprint) {
             return;
         }
-        links.insert(
-            fingerprint,
-            HostLink::start(
-                fingerprint,
-                addrs,
-                identity,
-                self.inner.listener.clone(),
-                self.inner.device_name.clone(),
-                self.inner.active.clone(),
-            ),
-        );
+        links.insert(fingerprint, HostLink::start(fingerprint, addrs, identity, self.inner.clone()));
     }
 
     fn disconnect_host(&self, fingerprint: Fingerprint) {
         let link = self.inner.links.lock().unwrap().remove(&fingerprint);
         if let Some(link) = link {
             link.stop();
+        }
+    }
+}
+
+impl Inner {
+    /// The name a computer gives itself replaces the one it was paired
+    /// under, and is remembered for when it is away (D218). Told by the
+    /// host's thread, never from inside a callback of the interface.
+    pub(crate) fn named(&self, host: &str, name: &str) {
+        let mut stored = self.stored.lock().unwrap();
+        let Some(kept) = stored.hosts.iter_mut().find(|h| h.fingerprint == host) else { return };
+        if kept.name != name {
+            kept.name = name.to_string();
+            stored.save(self.storage.as_ref());
+        }
+    }
+
+    /// The line to `host` serves, or no longer does: pins and "seen" wait
+    /// for it (D244).
+    pub(crate) fn online(&self, host: &str, online: bool) {
+        let (s, a) = {
+            let mut lists = self.lists.lock().unwrap();
+            (
+                lists.sessions.apply(sessions::Event::Online(host.to_string(), online)),
+                lists.attention.apply(attention::Event::Online(host.to_string(), online)),
+            )
+        };
+        self.lists_did(s, a);
+    }
+
+    /// `host`'s whole list.
+    pub(crate) fn listed(&self, host: &str, list: Vec<SessionInfo>) {
+        let (s, a) = {
+            let mut lists = self.lists.lock().unwrap();
+            let a = lists.attention.apply(attention::Event::Listed(host.to_string(), list.clone()));
+            (lists.sessions.apply(sessions::Event::Listed(host.to_string(), list)), a)
+        };
+        self.lists_did(s, a);
+    }
+
+    /// An update of `host`'s list.
+    pub(crate) fn updated(&self, host: &str, update: Update) {
+        let (s, a) = {
+            let mut lists = self.lists.lock().unwrap();
+            // What the agent wants is read before the list is rewritten.
+            let a = lists.attention.apply(attention::Event::Update(host.to_string(), update.clone()));
+            (lists.sessions.apply(sessions::Event::Update(host.to_string(), update)), a)
+        };
+        self.lists_did(s, a);
+    }
+
+    /// What the list and the attention said, carried out with no lock of
+    /// the core held.
+    pub(crate) fn lists_did(&self, s: Vec<sessions::Effect<Key>>, a: Vec<attention::Effect<Key>>) {
+        let mut changed: Vec<String> = Vec::new();
+        let mut order = false;
+        for effect in s {
+            match effect {
+                sessions::Effect::SetPinned { key: (host, session), pinned } => {
+                    self.call(&host, Call::SetPinned { session: SessionId(session), pinned })
+                }
+                sessions::Effect::Rows(host) | sessions::Effect::Refused(host) => {
+                    if !changed.contains(&host) {
+                        changed.push(host);
+                    }
+                }
+                sessions::Effect::OrderChanged => order = true,
+                sessions::Effect::Arranged => {}
+            }
+        }
+        if order {
+            let order = self.lists.lock().unwrap().sessions.order().clone();
+            let mut stored = self.stored.lock().unwrap();
+            stored.order = order;
+            stored.save(self.storage.as_ref());
+        }
+        for host in changed {
+            self.listener.sessions_changed(host);
+        }
+        for effect in a {
+            match effect {
+                attention::Effect::Note((host, session), ask) => {
+                    let name =
+                        self.lists.lock().unwrap().sessions.get(&(host.clone(), session)).map(|s| s.name.clone());
+                    let dot = match ask {
+                        Ask::Waiting => AgentDot::Waiting,
+                        Ask::Done => AgentDot::Done,
+                    };
+                    self.listener.attention(host, session, name.unwrap_or_default(), dot);
+                }
+                attention::Effect::Retract((host, session)) => self.listener.attention_gone(host, session),
+                attention::Effect::MarkSeen((host, session)) => {
+                    self.send(&host, Call::MarkSeen { session: SessionId(session) })
+                }
+            }
+        }
+    }
+
+    fn send(&self, host: &str, call: Call) {
+        let Some(fingerprint) = Fingerprint::parse(host) else { return };
+        let client = self.links.lock().unwrap().get(&fingerprint).and_then(HostLink::client);
+        if let Some(client) = client {
+            client.send(call);
+        }
+    }
+
+    /// A call whose refusal is a notice; its success needs no answer.
+    fn call(&self, host: &str, call: Call) {
+        let Some(fingerprint) = Fingerprint::parse(host) else { return };
+        let client = self.links.lock().unwrap().get(&fingerprint).and_then(HostLink::client);
+        let (listener, host) = (self.listener.clone(), host.to_string());
+        if let Some(client) = client {
+            client.request_with(call, move |result| {
+                if let CallResult::Error(error) = result {
+                    tracing::warn!("refused: {error}");
+                    listener.notice(host, code_name(&error));
+                }
+            });
         }
     }
 }

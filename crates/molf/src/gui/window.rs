@@ -434,7 +434,7 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &appearance::SelectModeDark, _, cx| {
             this.act(cx, |shell, _, cx| shell.select_mode(Mode::Dark, cx))
         }))
-        // On the computer of the tab in front (plan/remote.md).
+        // On the computer of the tab in front (spec/remote.md RM12).
         .on_action(cx.listener(|this, _: &settings_actions::Open, _, cx| {
             let computer = shell::shell(cx).read(cx).computer_for(this.id);
             super::settings::open_on(None, Some(computer), cx)
@@ -742,6 +742,9 @@ impl WindowView {
         // a cross.
         let pinned = key.zip(session).map(|(k, s)| (k, s.pinned));
         let hides = pinned.is_some_and(|(_, pinned)| pinned);
+        // A pin is the daemon's: without the line there is nobody to tell,
+        // and the menu does not offer it (W28).
+        let pinned = pinned.filter(|(k, _)| shell.connected_to(k.computer));
         let (close_icon, close_label) =
             if hides { (IconName::Minus, t!("tab-hide")) } else { (IconName::Close, t!("tab-close")) };
         let ghost = label.clone();
@@ -1204,7 +1207,7 @@ impl WindowView {
                             h_flex().child(
                                 Button::new("other-build-restart")
                                     .debug_selector(|| "other-build-restart".into())
-                                    .label(Action::Restart.label())
+                                    .label(crate::gui::computer::status::label(Action::Restart))
                                     .danger()
                                     .small()
                                     .on_click(|_, _, cx| {

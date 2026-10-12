@@ -34,7 +34,7 @@ fn daemon_json_with(config: &Path, port: u16, extra: &str) {
     std::fs::create_dir_all(config).unwrap();
     std::fs::write(
         config.join("daemon.json"),
-        format!(r#"{{ "remote": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{extra} }}"#),
+        format!(r#"{{ "net": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{extra} }}"#),
     )
     .unwrap();
 }
@@ -268,6 +268,7 @@ fn the_stored_state_brings_identity_and_hosts_back() {
     let (core, _) = phone(storage.clone());
     let host = core.pair(link_of(&desk)).expect("paired");
     let fingerprint = core.fingerprint().unwrap();
+    core.set_current_host(host.clone());
     core.stop();
     drop(core);
 
@@ -275,6 +276,7 @@ fn the_stored_state_brings_identity_and_hosts_back() {
     assert_eq!(again.fingerprint(), Some(fingerprint), "a new identity: a second device");
     assert_eq!(again.hosts().len(), 1);
     assert_eq!(again.hosts()[0].id, host);
+    assert_eq!(again.current_host(), Some(host.clone()), "the app opens on it (D149)");
     // And it logs in with the certificate alone: no pairing, one device.
     assert!(until(|| again.hosts()[0].state == HostState::Connected), "{:?}", again.hosts());
     assert_eq!(devices(&desk), 1);
@@ -477,6 +479,20 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
         screen_text(&core, &host, session.id.0)
     );
     core.key(host.clone(), session.id.0, "c".into(), 2, Some("c".into()));
+    // Ended, the mouse off and a line from the desk: the phone sees it.
+    // Typed only once `^C` is through — over another connection, and the
+    // terminal throws away whatever input was waiting when it took it.
+    assert!(until(|| screen_text(&core, &host, session.id.0).contains("^C")));
+    desk.input(
+        session.id,
+        session.incarnation,
+        InputEvent::Text { text: "printf '\\033[?1000l'; echo after-cat-v\n".into() },
+    );
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("after-cat-v")),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
     core.mark_seen(host.clone(), session.id.0);
 
     // Detached: no more screens; a wrong session is a notice, not a crash.
@@ -558,6 +574,37 @@ fn the_phone_starts_names_pins_and_stops_sessions() {
     core.stop_session(host.clone(), id);
     core.rename(host.clone(), id, Some("gone".into()));
     assert!(until(|| noted.notices.lock().unwrap().contains(&"no_such_session".to_string())));
+}
+
+/// D244: a pin needs the daemon. While the host is not connected, neither
+/// the menu's Pin nor a drag across the line moves the row: the flag could
+/// not be told, and the next list would put it back with the row moved.
+#[test]
+fn a_pin_waits_for_the_host() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let (one, two) = (spawn(&desk, &folder, "one"), spawn(&desk, &folder, "two"));
+    assert!(until(|| core.sessions(host.clone()).len() == 2));
+    desk.send(Call::Shutdown);
+    assert!(until(|| core.hosts()[0].state != HostState::Connected));
+    let before = core.sessions(host.clone());
+    assert_eq!(before.len(), 2, "the rows stay while the host is away");
+
+    core.set_pinned(host.clone(), two.id.0, true);
+    core.reorder(host.clone(), two.id.0, 0, true);
+    let after = core.sessions(host.clone());
+    assert_eq!(
+        after.iter().map(|s| (s.id, s.pinned)).collect::<Vec<_>>(),
+        before.iter().map(|s| (s.id, s.pinned)).collect::<Vec<_>>()
+    );
+    // Within its own side the order is the phone's alone, and moves.
+    core.reorder(host.clone(), two.id.0, 0, false);
+    assert_eq!(core.sessions(host.clone())[0].id, two.id.0);
+    let _ = one;
 }
 
 #[test]
@@ -764,6 +811,35 @@ fn a_callback_that_asks_the_core_back_never_locks_it_up() {
     assert!(finished.recv_timeout(Duration::from_secs(120)).is_ok(), "the core locked up");
 }
 
+/// The interface asks `hosts()` and `sessions()` from two hosts' threads at
+/// once: the two take the core's locks one after the other, never one under
+/// the other, or the two threads wait for each other for good.
+#[test]
+fn hosts_and_sessions_asked_at_once_never_wait_for_each_other() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let (done, finished) = channel();
+    for side in 0..2 {
+        let (core, host, done) = (core.clone(), host.clone(), done.clone());
+        std::thread::spawn(move || {
+            for _ in 0..5000 {
+                if side == 0 {
+                    core.hosts();
+                } else {
+                    core.sessions(host.clone());
+                }
+            }
+            let _ = done.send(());
+        });
+    }
+    for _ in 0..2 {
+        assert!(finished.recv_timeout(Duration::from_secs(60)).is_ok(), "hosts() and sessions() locked up");
+    }
+}
+
 /// The absolute row the phone holds with this text in it, and the column
 /// the text starts at.
 fn find_row(core: &Core, host: &str, session: u64, needle: &str) -> Option<(u64, u16)> {
@@ -957,6 +1033,12 @@ fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
     drop(core);
     let (again, _) = phone(storage);
     assert!(again.hosts().iter().any(|h| h.id == two && h.voice_host), "the choice is kept");
+
+    // The chosen computer forgotten: back to Automatic, and the session's
+    // own computer hears again — not nobody, for ever.
+    again.forget(two.clone());
+    assert!(until(|| again.voice_enabled(one.clone())));
+    assert_eq!(again.dictation_host(one.clone()), Some(one.clone()), "Automatic again");
 }
 
 /// D218: the computer's own name replaces the one it was paired under, live,
@@ -974,4 +1056,40 @@ fn a_renamed_computer_is_renamed_on_the_phone() {
     assert!(until(|| core.hosts()[0].name == "studio"), "{:?}", core.hosts());
     let (again, _) = phone(storage);
     assert_eq!(again.hosts()[0].name, "studio", "remembered");
+}
+
+/// D250: a phone the daemon revoked is told it is no longer paired there,
+/// rather than "Can't reach", and is not knocked on again; Try again asks
+/// once more and gets the same answer.
+#[test]
+fn a_revoked_phone_knows_it_is_no_longer_paired() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let fingerprint = core.fingerprint().unwrap();
+    assert!(matches!(desk.call_blocking(Call::RevokeDevice { fingerprint }, WAIT), CallResult::Ok));
+    assert!(until(|| core.hosts()[0].state == HostState::NotPaired), "{:?}", core.hosts());
+    core.retry_host(host);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(until(|| core.hosts()[0].state == HostState::NotPaired), "{:?}", core.hosts());
+}
+
+/// D250: Pair again after a revocation is a pairing — the new link's
+/// secret lets the phone in again, and the line is back.
+#[test]
+fn pair_again_lets_a_revoked_phone_back_in() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let fingerprint = core.fingerprint().unwrap();
+    assert!(matches!(desk.call_blocking(Call::RevokeDevice { fingerprint }, WAIT), CallResult::Ok));
+    assert!(until(|| core.hosts()[0].state == HostState::NotPaired), "{:?}", core.hosts());
+    assert_eq!(core.pair(link_of(&desk)).expect("paired again"), host);
+    assert_eq!(devices(&desk), 1);
+    assert!(until(|| core.hosts()[0].state == HostState::Connected), "{:?}", core.hosts());
+    assert_eq!(core.hosts().len(), 1, "one host, not two");
 }

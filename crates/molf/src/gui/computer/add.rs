@@ -20,7 +20,7 @@ use gpui_kit::{
 
 use super::{
     line::LinkState,
-    link::{Failure, Refusal},
+    link::{Describe as _, Failure, Refusal},
 };
 use crate::gui::{
     scale::{rems_from_px, scaled_px},
@@ -164,24 +164,16 @@ impl AddComputer {
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Phase::Trying(computer) = self.phase else { return };
         let shell = shell::shell(cx);
-        let Some(state) = shell.read(cx).trial_state(computer).cloned() else { return };
+        let Some(outcome) = shell.read(cx).trial_outcome(computer) else { return };
         let host = shell.read(cx).computer_key(computer);
-        // In once the daemon there has answered — or once ssh has let molf
-        // in and only molf itself is missing or of another build, which the
-        // session list's foot then says how to settle.
-        let reached = matches!(state, LinkState::Connected | LinkState::Refused(_));
-        let failed = match &state {
-            LinkState::Failed(failure) | LinkState::SignInFailed(failure) => Some(failure.clone()),
-            _ => None,
-        };
-        if reached {
+        if outcome.is_ok() {
             let name = self.name.read(cx).value().trim().to_string();
             let name = (self.change.is_none() && !name.is_empty()).then_some(name);
             let change = self.change;
             self.phase = Phase::Idle;
             shell.update(cx, |shell, cx| shell.adopt_trial(computer, name, change, cx));
             window.close_dialog(cx);
-        } else if let Some(failure) = failed {
+        } else if let Err(failure) = outcome {
             self.phase = Phase::Failed { host, failure };
             shell.update(cx, |shell, cx| shell.drop_trial(computer, cx));
         }

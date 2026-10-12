@@ -4,7 +4,7 @@
 //!
 //! `MOLF_TEST_SSH=host cargo test -p molf-server --test proxy -- --ignored`
 //! runs the same against a real machine through `ssh`, with this build
-//! copied to where a window expects it (plan/remote.md, step 5).
+//! copied to where a window expects it (spec/remote.md RM4, D212).
 
 use std::{
     io::Read,
@@ -45,6 +45,18 @@ impl Drop for Dirs {
     fn drop(&mut self) {
         let _ = Command::new(SERVER).arg("stop").args(&self.flags).stdout(Stdio::null()).status();
     }
+}
+
+/// The record in the daemon's lock: its pid and its build (D242).
+fn record(dirs: &Dirs) -> (u32, String) {
+    let text = std::fs::read_to_string(dirs.runtime.join("daemon.lock")).unwrap();
+    let (pid, build) = text.trim().split_once(' ').expect("a whole record");
+    (pid.parse().unwrap(), build.to_string())
+}
+
+/// The daemon `pid` written down as of `build`, as an update leaves it.
+fn pretend(dirs: &Dirs, pid: u32, build: &str) {
+    std::fs::write(dirs.runtime.join("daemon.lock"), format!("{pid} {build}\n")).unwrap();
 }
 
 /// The proxy's status line, read a byte at a time: whatever follows it is
@@ -91,14 +103,14 @@ fn the_proxy_starts_the_daemon_and_then_is_a_pipe() {
     let dirs = dirs();
     let (mut stream, mut child) = local(&dirs, &[]);
     assert_eq!(status(&mut stream)["status"], "ready");
-    let build = std::fs::read_to_string(dirs.runtime.join("daemon.build")).unwrap();
+    let daemon = record(&dirs);
     talk(stream);
     let _ = child.wait();
 
     // The daemon outlives its proxy (DM1), and a second one joins it.
     let (mut stream, mut child) = local(&dirs, &[]);
     assert_eq!(status(&mut stream)["status"], "ready");
-    assert_eq!(std::fs::read_to_string(dirs.runtime.join("daemon.build")).unwrap(), build);
+    assert_eq!(record(&dirs), daemon);
     talk(stream);
     let _ = child.wait();
 }
@@ -112,8 +124,8 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     assert_eq!(status(&mut stream)["status"], "ready");
     drop(stream);
     let _ = child.wait();
-    let ours = std::fs::read_to_string(dirs.runtime.join("daemon.build")).unwrap().trim().to_string();
-    std::fs::write(dirs.runtime.join("daemon.build"), "a1b2c3d\n").unwrap();
+    let (pid, ours) = record(&dirs);
+    pretend(&dirs, pid, "a1b2c3d");
 
     let (mut stream, mut child) = local(&dirs, &[]);
     let answer = status(&mut stream);
@@ -124,13 +136,94 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     assert_eq!(answer["sessions"], 0);
     let _ = child.wait();
 
-    let pid = std::fs::read_to_string(dirs.runtime.join("daemon.lock")).unwrap();
     let (mut stream, mut child) = local(&dirs, &["--replace"]);
     assert_eq!(status(&mut stream)["status"], "ready");
-    assert_ne!(std::fs::read_to_string(dirs.runtime.join("daemon.lock")).unwrap(), pid, "a new daemon");
-    assert_eq!(std::fs::read_to_string(dirs.runtime.join("daemon.build")).unwrap().trim(), ours);
+    let (new, build) = record(&dirs);
+    assert_ne!(new, pid, "a new daemon");
+    assert_eq!(build, ours);
     talk(stream);
     let _ = child.wait();
+}
+
+/// DM4, PR16: SIGTERM — how a client of another build stops the daemon —
+/// is an orderly stop: every client hears `ShuttingDown`, and its line
+/// closes as intended, so a window does not start the daemon again.
+#[test]
+fn sigterm_is_an_orderly_stop() {
+    let dirs = dirs();
+    let (mut stream, mut child) = local(&dirs, &[]);
+    assert_eq!(status(&mut stream)["status"], "ready");
+    let (pid, _) = record(&dirs);
+    let hello = molf_proto::ClientHello::new("test-proxy", molf_proto::Role::WindowAfar);
+    let (framed, hello) = molf_client::over(stream, Encoding::MessagePack, hello).unwrap();
+    let (heard, events) = std::sync::mpsc::channel();
+    let client = molf_client::Client::start(
+        framed,
+        hello,
+        Box::new(move |event| {
+            let _ = heard.send(match event {
+                molf_client::Event::Update(update) => format!("{:?}", *update),
+                molf_client::Event::Closed { intended } => format!("closed intended={intended}"),
+            });
+        }),
+    )
+    .unwrap();
+    assert!(matches!(client.call_blocking(Call::ListSessions, WAIT), CallResult::Sessions { .. }));
+    // SAFETY: a plain syscall.
+    assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) }, 0);
+    let mut seen = Vec::new();
+    while let Ok(event) = events.recv_timeout(WAIT) {
+        let closed = event.starts_with("closed");
+        seen.push(event);
+        if closed {
+            break;
+        }
+    }
+    assert!(seen.iter().any(|e| e == "ShuttingDown"), "{seen:?}");
+    assert_eq!(seen.last().map(String::as_str), Some("closed intended=true"), "{seen:?}");
+    let _ = child.wait();
+}
+
+/// RM5: a daemon that dies at start is not started again for ever — the
+/// lock stays free, and after ten seconds of it the proxy says `failed`
+/// with where the daemon's log is, and leaves.
+#[test]
+fn a_daemon_that_cannot_start_is_given_up() {
+    let dirs = dirs();
+    // The state directory is a file: the daemon cannot open its log and
+    // leaves before it takes the lock.
+    let state = PathBuf::from(&dirs.flags[3]);
+    std::fs::write(&state, "not a directory").unwrap();
+    let started = std::time::Instant::now();
+    let (mut stream, mut child) = local(&dirs, &[]);
+    let answer = status(&mut stream);
+    assert_eq!(answer["status"], "failed", "{answer}");
+    assert!(answer["log"].as_str().unwrap().contains("daemon.log"), "{answer}");
+    assert!(started.elapsed() < WAIT, "given up, not waited for ever");
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+/// RM5: the proxy has no terminal, so `ssh` going away sends it no signal;
+/// its standard input closing while it waits for a daemon ends it.
+#[test]
+fn the_proxy_leaves_when_its_window_does() {
+    let dirs = dirs();
+    let state = PathBuf::from(&dirs.flags[3]);
+    std::fs::write(&state, "not a directory").unwrap();
+    let (stream, mut child) = local(&dirs, &[]);
+    std::thread::sleep(Duration::from_millis(500));
+    let left = std::time::Instant::now();
+    drop(stream);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let code = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status.code();
+        }
+        assert!(std::time::Instant::now() < deadline, "the proxy outlived its window");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(code, Some(1));
+    assert!(left.elapsed() < Duration::from_secs(5));
 }
 
 /// D229: the commands find the daemon as the proxy does, so one of another
@@ -143,13 +236,24 @@ fn the_commands_do_not_talk_to_a_daemon_of_another_build() {
     assert_eq!(status(&mut stream)["status"], "ready");
     drop(stream);
     let _ = child.wait();
-    std::fs::write(dirs.runtime.join("daemon.build"), "a1b2c3d\n").unwrap();
+    let (pid, _) = record(&dirs);
+    pretend(&dirs, pid, "a1b2c3d");
 
     let run = |command: &str| Command::new(SERVER).arg(command).args(&dirs.flags).output().unwrap();
     let status = run("status");
     assert_eq!(status.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&status.stdout).contains("a1b2c3d"), "{status:?}");
+    assert!(String::from_utf8_lossy(&status.stdout).contains("\"molf-server stop\""), "{status:?}");
+    // Handed over by `molf --status`: the stop it names is the one the
+    // person would type.
+    let via = Command::new(SERVER).args(["status", "--via-molf"]).args(&dirs.flags).output().unwrap();
+    assert_eq!(via.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&via.stdout).contains("\"molf --stop\""), "{via:?}");
     assert_eq!(run("devices").status.code(), Some(2));
+    // `pair` would start a daemon, and does not replace this one for it.
+    let pair = run("pair");
+    assert_eq!(pair.status.code(), Some(2), "{pair:?}");
+    assert!(String::from_utf8_lossy(&pair.stderr).contains("a1b2c3d"), "{pair:?}");
     let stopped = run("stop");
     assert_eq!(stopped.status.code(), Some(0), "{stopped:?}");
     assert_eq!(run("status").status.code(), Some(1), "gone");

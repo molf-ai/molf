@@ -1,5 +1,5 @@
 //! What this machine is, as a client is told of it in the daemon's hello
-//! (plan/remote.md, step 4): read in one place, by the daemon for its hello
+//! (spec/remote.md RM7, D231): read in one place, by the daemon for its hello
 //! and by the window for the moment before any daemon has answered (D231).
 //! A window used to read these from its own machine, which was right only
 //! while the daemon was always beside it.
@@ -24,6 +24,26 @@ pub fn local(dirs: &Dirs) -> Machine {
             std::fs::canonicalize(path).ok()
         }),
         login_shell: host::login_shell(),
+    }
+}
+
+/// What people call a system, for a sentence such as "Needs molf for
+/// macOS". Proper names, the same in every language: written here, once,
+/// and not in a catalogue.
+pub fn os_name(os: Os) -> &'static str {
+    match os {
+        Os::Linux => "Linux",
+        Os::Macos => "macOS",
+    }
+}
+
+/// The system in what `uname -sm` says, as people call it: a system the
+/// wire knows by its name, any other as it calls itself ("FreeBSD").
+pub fn system_name(uname: &str) -> String {
+    match uname.split_whitespace().next().unwrap_or_default() {
+        "Darwin" => os_name(Os::Macos).to_string(),
+        "Linux" => os_name(Os::Linux).to_string(),
+        other => other.to_string(),
     }
 }
 
@@ -61,6 +81,14 @@ fn distinct_shells(text: &str, resolve: impl Fn(&str) -> Option<PathBuf>) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_system_is_named_as_people_call_it() {
+        assert_eq!(system_name("Darwin arm64"), "macOS");
+        assert_eq!(system_name("Linux x86_64"), "Linux");
+        assert_eq!(system_name("FreeBSD amd64"), "FreeBSD");
+        assert_eq!(os_name(Os::Macos), "macOS");
+    }
 
     fn resolve(path: &str) -> Option<PathBuf> {
         match path {

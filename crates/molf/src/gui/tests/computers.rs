@@ -4,7 +4,7 @@
 use super::*;
 
 /// What the window knows of the daemon's machine comes from the daemon's
-/// hello, not from its own machine (plan/remote.md, step 4): a folder that
+/// hello, not from its own machine (spec/remote.md RM7): a folder that
 /// does not exist here is still where a new terminal opens, `~` is the
 /// daemon's home, and `daemon.json` is the daemon's path.
 #[gpui_kit::test]
@@ -46,7 +46,7 @@ fn the_daemons_machine_is_what_its_hello_says(cx: &mut TestAppContext) {
     });
 }
 
-/// Two computers in one window (plan/remote.md, step 5): each daemon numbers
+/// Two computers in one window (spec/remote.md RM9): each daemon numbers
 /// its sessions from one, and the window keeps them apart by computer — in
 /// the list, in the layout, in the views. A new terminal goes to the
 /// computer of the tab in front; a computer taken out of `computers` takes
@@ -98,8 +98,8 @@ fn another_computers_daemon_stopping_closes_no_window(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
     let devbox = Others::get(cx, "devbox");
     let events = devbox.0.events.borrow().clone().expect("connected");
-    let _ = events.unbounded_send(LinkEvent::Update(Update::ShuttingDown));
-    let _ = events.unbounded_send(LinkEvent::Closed { intended: true });
+    events.send(LinkEvent::Update(Update::ShuttingDown));
+    events.send(LinkEvent::Closed { intended: true });
     cx.run_until_parked();
     cx.update(|cx| {
         let shell = shell::shell(cx).read(cx);
@@ -163,7 +163,7 @@ fn a_computer_in_trouble_is_a_line_at_the_foot(cx: &mut TestAppContext) {
     let window = cx.windows()[0];
     let devbox = Others::get(cx, "devbox");
     let events = devbox.0.events.borrow().clone().expect("connected");
-    let _ = events.unbounded_send(LinkEvent::Closed { intended: true });
+    events.send(LinkEvent::Closed { intended: true });
     cx.run_until_parked();
     let mut vcx = VisualTestContext::from_window(window, cx);
     let line = center(&mut vcx, "computer-line-1");
@@ -200,7 +200,7 @@ fn ask(cx: &mut TestAppContext, id: u64, computer: &str) -> std::os::unix::net::
 /// The try at `name` ends as `event` says.
 fn end_try(cx: &mut TestAppContext, name: &str, event: LinkEvent) {
     let events = Others::get(cx, name).0.events.borrow().clone().expect("a try");
-    let _ = events.unbounded_send(event);
+    events.send(event);
     cx.run_until_parked();
 }
 
@@ -442,7 +442,7 @@ fn a_computer_is_reached_another_way(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_unreachable_computer_is_tried_less_often(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["bad-u-prod"] }"#));
-    let tries = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).line(1).reconnect.tries());
+    let tries = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).line(1).core.tries());
     let wait = |cx: &mut TestAppContext, secs| {
         cx.executor().advance_clock(std::time::Duration::from_secs(secs));
         cx.run_until_parked();
@@ -495,6 +495,44 @@ fn another_computers_daemon_of_another_build_is_treated_as_this_ones(cx: &mut Te
     assert!(matches!(state(cx, 1), crate::gui::computer::line::LinkState::Refused(_)));
 }
 
+/// A terminal of a computer that runs another build offers no restart: one
+/// small click there would close every session on it. It says what a
+/// restart would close and leads to the computer's page; a start or a try
+/// again stays one click.
+#[gpui_kit::test]
+fn a_terminal_does_not_restart_its_computer_in_one_click(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+    let devbox = Others::get(cx, "devbox");
+    let window = cx.windows()[0];
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let id = shell.model().windows()[0].id;
+            shell.spawn_at(1, PathBuf::from("/srv"), Place::Window(id), cx);
+        })
+    });
+    cx.run_until_parked();
+    let events = devbox.0.events.borrow().clone().expect("connected");
+    events.send(LinkEvent::Closed { intended: true });
+    cx.run_until_parked();
+    assert!(has(cx, window, "terminal-reconnect"), "stopped there: Start, one click");
+    assert!(!has(cx, window, "terminal-computer-settings"));
+
+    *devbox.0.other_build.borrow_mut() = Some(Some(1));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
+    cx.run_until_parked();
+    assert!(matches!(
+        cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
+        crate::gui::computer::line::LinkState::Refused(_)
+    ));
+    assert!(!has(cx, window, "terminal-reconnect"), "a restart offered under the terminal");
+    press(cx, window, "terminal-computer-settings");
+    cx.run_until_parked();
+    let settings = settings_window(cx);
+    assert!(has(cx, settings, "computer-standing"), "the computer's page");
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).settings_computer()), 1);
+    assert_eq!(devbox.0.replaced.get(), 0, "nothing was replaced");
+}
+
 /// The top bar's problems are every computer's daemon's, not only the one
 /// the settings window is about; another computer's are named by it.
 #[gpui_kit::test]
@@ -502,7 +540,7 @@ fn the_top_bar_says_every_computers_problems(cx: &mut TestAppContext) {
     let (devbox, window) = with_devbox(cx);
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_computer(devbox, cx)));
     assert!(!has(cx, window, "config-problems"));
-    let problem = molf_proto::DaemonProblem::RemoteListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
+    let problem = molf_proto::DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
     let say = |cx: &mut TestAppContext, computer, problems: Vec<molf_proto::DaemonProblem>| {
         cx.update(|cx| {
             shell::shell(cx).update(cx, |shell, cx| shell.on_update(computer, Update::Problems { problems }, cx))
@@ -540,11 +578,136 @@ fn ssh_words_and_molfs_own_reasons_are_told_apart(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "add-computer-said"), "molf's reason is not ssh's");
 }
 
-/// Only `ssh`'s own words can say it refused the sign-in.
+/// Only `ssh`'s own words are shown as `ssh` said them; molf's reasons
+/// are sentences of the catalogue (D222).
 #[test]
-fn only_ssh_can_refuse_a_sign_in() {
-    use crate::gui::computer::link::Failure;
+fn only_ssh_words_are_shown_as_said() {
+    use crate::gui::computer::link::{Describe as _, Failure};
     assert_eq!(Failure::Said("Permission denied (publickey).".into()).said(), Some("Permission denied (publickey)."));
     assert_eq!(Failure::NoSsh("Permission denied".into()).said(), None);
     assert!(!Failure::NoAnswer.describe().is_empty());
+}
+
+/// A try given up on for a newer one still reports its end — its killed
+/// `ssh` failing — and that end is not the newer try's: the newer one's
+/// question stays open, the line stays connecting, nothing is planned on
+/// top of it, and what was said last is not the old try's.
+#[gpui_kit::test]
+fn the_end_of_an_earlier_try_is_not_the_current_ones(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["slow-devbox"] }"#));
+    let window = cx.windows()[0];
+    let first = Others::get(cx, "slow-devbox").0.events.borrow().clone().expect("a try");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
+    cx.run_until_parked();
+    let _askpass = ask(cx, 1, "slow-devbox");
+    first.send(LinkEvent::Failed(crate::gui::computer::link::Failure::Said("Killed by signal 15.".into())));
+    cx.run_until_parked();
+    assert!(has(cx, window, "ask-sheet"), "the new try's question is still open");
+    assert!(Others::get(cx, "slow-devbox").0.asking.get());
+    cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        assert_eq!(shell.link_state_of(1), &crate::gui::computer::line::LinkState::Connecting);
+        assert_eq!(shell.line(1).core.last_said(), None);
+    });
+}
+
+/// RM9: another computer's list that came before this machine's — before
+/// the saved layout was read — still takes away the saved tabs of sessions
+/// it no longer has: they are not kept as phantoms for the rest of the run.
+#[gpui_kit::test]
+fn a_far_list_that_came_first_still_reconciles_the_saved_tabs(cx: &mut TestAppContext) {
+    let mut layout = molf_layout::Workspace::new();
+    let window = layout.windows()[0].id;
+    layout.open(SessionId::new(0, 41), Place::Window(window)).unwrap();
+    layout.open(SessionId::new(7, 5), Place::Window(window)).unwrap();
+    let windows = serde_json::json!({ "version": 1, "computers": { "7": "devbox" }, "layout": layout }).to_string();
+    // This machine's daemon answers only when the test says so: devbox's
+    // list, with none of the saved sessions, is in first.
+    let here = Daemon::default();
+    here.0.hang.set(true);
+    launch_with_files(cx, here.clone(), Some(r#"{ "computers": ["devbox"] }"#), Some(&windows));
+    assert_eq!(
+        cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
+        crate::gui::computer::line::LinkState::Connected
+    );
+    let events = here.0.events.borrow().clone().expect("a try");
+    events.send(LinkEvent::Connected(None, Box::new(here.machine())));
+    cx.run_until_parked();
+    let tabs = model(cx).sessions();
+    assert!(tabs.iter().all(|s| s.computer == 0), "devbox has no such session: {tabs:?}");
+}
+
+/// D244: a pin needs the daemon. While a computer has no line, its rows do
+/// not change side — not by Pin, not by a drop across the line — and the
+/// tab's menu does not offer Pin; within a side the order is the window's
+/// and still moves.
+#[gpui_kit::test]
+fn a_pin_waits_for_the_computer(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let id = shell.model().windows()[0].id;
+            shell.spawn_at(1, PathBuf::from("/srv"), Place::Window(id), cx);
+        })
+    });
+    cx.run_until_parked();
+    let devbox = Others::get(cx, "devbox");
+    let events = devbox.0.events.borrow().clone().expect("connected");
+    events.send(LinkEvent::Closed { intended: true });
+    cx.run_until_parked();
+    let far = SessionId::new(1, 1);
+    let order = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell::shell(cx).read(cx).sessions().iter().map(|(k, i)| (*k, i.pinned)).collect::<Vec<_>>())
+    };
+    let before = order(cx);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_pinned(far, true, cx)));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.reorder(far, 0, true, cx)));
+    cx.run_until_parked();
+    assert_eq!(order(cx), before, "no side changed");
+    assert!(devbox.0.calls.borrow().iter().all(|call| !matches!(call, Call::SetPinned { .. })));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.reorder(far, 0, false, cx)));
+    assert_eq!(order(cx)[0].0, far, "within its side it moves");
+}
+
+/// A computer taken out of `settings.json` while "Disconnect a computer…"
+/// still names it: choosing it then does nothing, and nothing panics.
+#[gpui_kit::test]
+fn removing_a_computer_already_gone_does_nothing(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.remove_computer(1, cx)));
+    cx.run_until_parked();
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.remove_computer(1, cx)));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).computers()), vec![0]);
+}
+
+/// D212: a copy of the server that fails says why where the computer's
+/// state is — "Couldn't install molf", the reason — and Try again copies
+/// it again, rather than "Needs molf" with no way on until the next run.
+#[gpui_kit::test]
+fn a_failed_install_says_why_and_tries_again(cx: &mut TestAppContext) {
+    use crate::gui::computer::{line::LinkState, status::Action};
+    launch(cx, Daemon::default());
+    // This machine runs what the stand-in says it lacks: the copy goes.
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.platform = Some("Plan9 mips".into());
+            shell.edit_settings(vec![molf_settings::Edit::set(&["computers"], vec!["bare-devbox"])], cx);
+        })
+    });
+    cx.run_until_parked();
+    let bare = Others::get(cx, "bare-devbox");
+    assert_eq!(bare.0.installs.get(), 1);
+    let status = cx.update(|cx| shell::shell(cx).read(cx).status(1));
+    assert!(matches!(
+        cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
+        LinkState::InstallFailed { .. }
+    ));
+    assert_eq!(status.word, crate::t!("computer-install-failed"));
+    assert!(status.detail.iter().any(|d| d.contains("No space left on device")), "{status:?}");
+    assert_eq!(status.action, Some(Action::Retry));
+
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
+    cx.run_until_parked();
+    assert_eq!(bare.0.installs.get(), 2, "Try again copies it again");
 }

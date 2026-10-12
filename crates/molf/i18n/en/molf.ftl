@@ -31,8 +31,8 @@ daemon-connecting = Connecting to the daemon…
 daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
 daemon-failed = The daemon could not be started. See { $log }
 daemon-seat-taken = Another molf window is connected to the daemon now. This one no longer follows it; close it and use the other.
-daemon-remote-listen = This entry of remote.listen in daemon.json is not listened on. { $detail }
-daemon-remote-identity = The daemon cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
+daemon-net-listen = This entry of net.listen in daemon.json is not listened on. { $detail }
+daemon-net-identity = The daemon cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
 device-paired = { $name } paired.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
 # A problem of another computer's daemon: where, on which computer.
@@ -50,10 +50,10 @@ error-refused = That is not possible right now.
 error-refused-busy = Another operation is still running here.
 error-refused-observer = This client can only watch that session.
 error-refused-local-only = Only a window of that computer may do that.
-error-refused-remote-disabled = The network is off in daemon.json.
+error-refused-net-disabled = The network is off in daemon.json.
 error-refused-pairing-closed = The pairing window is closed.
 error-refused-no-such-device = No such device.
-error-refused-no-address = No interface named in remote.listen has an address.
+error-refused-no-address = No interface named in net.listen has an address.
 error-refused-queue-full = The program is not reading its input. Nothing was sent.
 error-refused-session-running = The session still has a running process.
 error-refused-program-running = A program is running in the session.
@@ -70,7 +70,6 @@ search-placeholder = Find in terminal
 
 session-failed = The process could not be started.
 session-not-connected = Not connected
-session-offline-there = Offline. The session is still running on { $host }.
 
 state-unusable = The saved layout could not be read ({ $reason }); it was kept as { $path }.
 state-not-saved = The layout could not be saved ({ $reason }). It is tried again with the next change.
@@ -177,7 +176,7 @@ pair-paired = The phone is paired
 pair-paired-name = { $name } is paired
 pair-paired-about = It sees this computer’s sessions now and reconnects on its own.
 pair-failed = That phone brought a code that did not match. Here is a new one: scan it again.
-pair-remote-disabled = The network is off. Turn on Listen on the network on this page first.
+pair-net-disabled = The network is off. Turn on Listen on the network on this page first.
 pair-no-address = None of the interfaces on this page has an address right now.
 devices-none = No phone is paired with this computer.
 device-dates-seen = paired { $paired }, last seen { $seen }
@@ -250,7 +249,7 @@ sessions-section-pinned = Pinned
 sessions-section-others = Sessions
 sessions-pinned-empty = Drag a session here to pin it
 
-## Other computers in the list (plan/remote.md)
+## Other computers in the list (spec/remote.md RM11)
 
 computer-line = { $host }: { $state }
 computer-connecting = Connecting…
@@ -274,15 +273,18 @@ computer-retry = Try again
 computer-version-mismatch = Version mismatch
 computer-sign-in-failed = Couldn't sign in
 computer-installing = Installing molf…
+computer-install-failed = Couldn't install molf
 # Why a computer could not be reached, in molf's own words; what ssh
 # itself said is shown as it came, never through these.
 link-failed-no-ssh = ssh could not be run: { $detail }
 link-failed-no-answer = The computer did not answer within a minute.
 link-failed-closed = The connection closed before molf there answered.
 link-failed-server = molf is there but could not start.
+link-failed-server-log = molf is there but could not start. Its log there: { $log }
 link-failed-unexpected = molf there answered in a way this version does not understand.
 link-failed-old-stayed = The other build of molf did not stop: { $detail }
 link-failed-daemon = molf there did not answer as expected: { $detail }
+link-failed-here = molf on this computer did not answer as expected: { $detail }
 link-failed-copy = molf could not be copied there: { $detail }
 runs-on = Runs on
 runs-on-elsewhere = Which computer recognises this app's dictation is chosen in Microphone.
@@ -290,9 +292,11 @@ runs-on-automatic-choice = Automatic
 runs-on-choice-away = { $host } (cannot hear now)
 runs-on-automatic = The computer of the session you dictate into, or the first one that can hear.
 runs-on-there = Speech is recognised on { $host }.
-runs-on-away = { $host } cannot hear now: it is offline or has dictation off.
+runs-on-away = Dictation runs on { $host }, and molf can't reach it now.
+runs-on-off = Dictation runs on { $host }, and it is off there.
 runs-on-nobody = No computer can hear now: turn dictation on below.
 computer-installing-title = Installing molf on { $host }
+computer-install-failed-title = molf could not be put on { $host }
 computer-sign-in-title = { $host } did not let molf in
 computer-restart-title = Restart molf on { $host }?
 computer-restart-body = { $count ->
@@ -388,6 +392,7 @@ config-syntax = This is not valid JSON: { $detail }
 config-not-an-object = The whole file must be one JSON object.
 config-unknown-key = Nothing reads “{ $key }”; it is kept and ignored.
 config-unknown-key-near = Nothing reads “{ $key }”. Did you mean “{ $near }”?
+config-renamed = “{ $key }” is now called “{ $now }”: rename it in the file. Until then nothing reads it.
 config-bad-value = “{ $key }” keeps its last valid value: { $detail }
 config-unrepairable = The file could not be applied key by key; the built-in defaults are in use.
 keymap-unknown-field = A keymap has only “$schema” and “bindings”, not “{ $field }”.
@@ -737,8 +742,8 @@ settings-try-again = Again
 settings-try-microphone = Through this computer’s microphone: { $microphone }.
 settings-try-took = { $model } · { $seconds } s
 
-settings-remote = Devices
-settings-remote-about = Who reaches this computer directly, without SSH.
+settings-devices = Devices
+settings-devices-about = Who reaches this computer directly, without SSH.
 settings-listen-bound = Listening
 settings-listen-not-bound = Not listening
 settings-listen-off = Off
@@ -763,4 +768,4 @@ settings-tray = Tray icon
 settings-tray-about = Open a window, stop the daemon, see which agents wait. On Linux it needs a tray host: KDE, waybar, quickshell; GNOME with AppIndicator.
 settings-idle = Stop when idle
 settings-idle-about = Seconds after the last window closes with no terminal left.
-settings-idle-remote = Not used while Remote access listens: the daemon stays up for your devices.
+settings-idle-net = Not used while devices are let in: the daemon stays up for them.

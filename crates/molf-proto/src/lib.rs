@@ -41,8 +41,8 @@
 pub mod error;
 pub mod input;
 pub mod messages;
+pub mod net;
 pub mod path;
-pub mod remote;
 pub mod screen;
 pub mod session;
 pub mod settings;
@@ -51,12 +51,14 @@ pub mod wire;
 pub use error::*;
 pub use input::*;
 pub use messages::*;
+pub use net::*;
 pub use path::WirePath;
-pub use remote::*;
 pub use screen::*;
 pub use session::*;
 pub use settings::*;
-pub use wire::{Encoding, Framed, ProtocolError, Recv, Transport};
+pub use wire::{Encoding, ProtocolError};
+#[cfg(feature = "framing")]
+pub use wire::{Framed, Recv, Transport};
 
 /// The first version has no protocol versioning: the window and the daemon
 /// are one build of one binary, and nothing is kept so that a peer of another

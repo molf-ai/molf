@@ -17,7 +17,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable as _, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
     Subscription, Window, div, prelude::*,
 };
-use molf_proto::{Os, SettingEdit};
+use molf_proto::SettingEdit;
 
 use super::{
     SettingsView, mono,
@@ -95,9 +95,11 @@ impl SettingsView {
         }
 
         let action = status.action.map(|action| {
-            Button::new("computer-page-action").label(action.label()).small().on_click(move |_, _, cx| {
-                shell::later(cx, move |shell, cx| shell.retry_computer(computer, action.replaces(), cx))
-            })
+            Button::new("computer-page-action").label(crate::gui::computer::status::label(action)).small().on_click(
+                move |_, _, cx| {
+                    shell::later(cx, move |shell, cx| shell.retry_computer(computer, action.replaces(), cx))
+                },
+            )
         });
         let standing_card = card(
             colors,
@@ -160,10 +162,7 @@ impl SettingsView {
         }
 
         let there = connected.then(|| {
-            let system = match os {
-                Os::Linux => "Linux",
-                Os::Macos => "macOS",
-            };
+            let system = molf_client::machine::os_name(os);
             row(colors, t!("computer-molf-there"), Some(t!("computer-same-build", os = system).into()), div())
         });
         let connection = v_flex()

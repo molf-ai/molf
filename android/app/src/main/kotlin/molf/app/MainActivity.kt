@@ -67,14 +67,11 @@ class MainActivity : ComponentActivity() {
     private fun watchNetwork() {
         val manager = getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
-            private var last: Network? = null
+            private val watch = NetworkWatch<Network>()
             override fun onAvailable(network: Network) {
-                if (last != null && last != network) bridge.networkChanged()
-                last = network
+                if (watch.available(network)) bridge.networkChanged()
             }
-            override fun onLost(network: Network) {
-                if (last == network) last = null
-            }
+            override fun onLost(network: Network) = watch.lost(network)
         }
         network = callback
         manager.registerDefaultNetworkCallback(callback)
@@ -111,3 +108,30 @@ class MainActivity : ComponentActivity() {
         const val TAG = "molf"
     }
 }
+
+/// Which default networks count as a change (MB7). The first one heard
+/// after watching starts is where the phone already is; a different one
+/// after it is a change, and so is any one after the default was lost
+/// with nothing in its place — the quick tries that gave up meanwhile
+/// start over (D238).
+internal class NetworkWatch<N> {
+    private var last: N? = null
+    private var lostAll = false
+
+    /// `network` is the default now: whether that is a change.
+    fun available(network: N): Boolean {
+        val changed = lostAll || (last != null && last != network)
+        last = network
+        lostAll = false
+        return changed
+    }
+
+    /// `network` is gone; the default with it, when it was the default.
+    fun lost(network: N) {
+        if (last == network) {
+            last = null
+            lostAll = true
+        }
+    }
+}
+

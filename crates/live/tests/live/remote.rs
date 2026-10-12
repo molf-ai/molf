@@ -1,4 +1,4 @@
-//! Another computer in the window (plan/remote.md, step 5), against an
+//! Another computer in the window (spec/remote.md RM4), against an
 //! `sshd` of the test's own on this machine: the window reaches it through
 //! the system's `ssh`, `molf-server proxy` there starts a daemon of its own,
 //! a session of that daemon shows up in the window's list beside this
@@ -181,7 +181,11 @@ fn an_installed_server_is_found() {
     // installed directory goes first on its PATH, as a package's would.
     let remote = far_root.join("ssh/remote");
     let script = std::fs::read_to_string(&remote).unwrap();
-    let script = script.replacen("\nexport HOME=", &format!("\nexport PATH='{}':\"$PATH\"\nexport HOME=", installed.display()), 1);
+    let script = script.replacen(
+        "\nexport HOME=",
+        &format!("\nexport PATH='{}':\"$PATH\"\nexport HOME=", installed.display()),
+        1,
+    );
     std::fs::write(&remote, script).unwrap();
     let app = App::launch_with(Options {
         settings: Some(format!(r#"{{ "computers": ["{HOST}"] }}"#)),

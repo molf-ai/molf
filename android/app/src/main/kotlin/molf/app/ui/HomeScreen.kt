@@ -89,12 +89,14 @@ fun HomeScreen(
     onOpen: (String, SessionRow) -> Unit,
     menuFor: (String) -> SessionMenu,
     onReorder: (String, SessionRow, Int, Boolean) -> Unit,
-    /// Every computer's sessions, a section each (plan/remote.md).
+    /// Every computer's sessions, a section each (spec/remote.md RM16).
     all: Boolean = false,
     sessionsOf: (String) -> List<SessionRow> = { emptyList() },
     onSettings: () -> Unit = {},
     /// The list of computers is up from the start: for the screenshots.
     computers: Boolean = false,
+    /// Try again on a computer out of reach (D250).
+    onRetry: (String) -> Unit = {},
 ) {
     if (current == null && !all) {
         ConnectScreen(onScan = onPair, onLink = onLink)
@@ -137,6 +139,7 @@ fun HomeScreen(
             }
             Overflow(onSettings)
         }
+        LineBanner(current, onRetry = { onRetry(current.id) }, onPair = onPair)
         Spacer(Modifier.height(10.dp))
         // No link: the list stays, as last seen, but dimmed. It takes the
         // rest of the screen, not its rows' height: a held row carried
@@ -186,6 +189,28 @@ fun HomeScreen(
     }
 }
 
+/// The line to the current computer when it does not serve, as Android's
+/// own "no connection" rows are: what is wrong in words, and the one thing
+/// to do — Try again for a computer out of reach (D250), Pair again for one
+/// that no longer lets this phone in.
+@Composable
+private fun LineBanner(host: HostInfo, onRetry: () -> Unit, onPair: () -> Unit) {
+    val (text, action, onClick) = when (host.state) {
+        HostState.OFFLINE -> Triple(stringResource(R.string.host_cant_reach_title, host.name), stringResource(R.string.host_try_again), onRetry)
+        HostState.NOT_PAIRED -> Triple(stringResource(R.string.host_not_paired_body, host.name), stringResource(R.string.host_pair_again), onPair)
+        else -> return
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).testTag("line-banner"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = Ayu.muted, modifier = Modifier.weight(1f))
+        androidx.compose.material3.TextButton(onClick = onClick, modifier = Modifier.testTag("line-action")) {
+            Text(action, color = Ayu.accent)
+        }
+    }
+}
+
 /// The computer's name with ▾ and the line under it: the button that
 /// raises the list of computers, one computer or many.
 @Composable
@@ -193,7 +218,8 @@ private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, onClick: () -> U
     val others = hosts.filter { it.id != current.id && it.waiting > 0u }
     val (line, color) = when {
         current.state == HostState.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.accent
-        current.state == HostState.OFFLINE -> stringResource(R.string.host_unreachable) to Ayu.muted
+        current.state == HostState.OFFLINE -> stringResource(R.string.host_cant_reach) to Ayu.muted
+        current.state == HostState.NOT_PAIRED -> stringResource(R.string.host_not_paired) to Ayu.orange
         others.size == 1 -> stringResource(R.string.waiting_elsewhere, others[0].name) to Ayu.orange
         others.size > 1 -> pluralStringResource(R.plurals.waiting_elsewhere_count, others.size, others.size) to Ayu.orange
         else -> address(current) to Ayu.cwd
@@ -252,7 +278,7 @@ private fun ComputersSheet(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
     ) {
         Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 16.dp).testTag("computers")) {
-            // On top while there are two to put together (plan/remote.md).
+            // On top while there are two to put together (spec/remote.md RM16).
             if (hosts.size > 1) AllComputersRow(selected = current == null, onClick = { onPick(molf.app.ALL_COMPUTERS) })
             current?.let { CurrentComputer(it, onForget) }
             hosts.filter { it.id != current?.id }.forEach { host ->
@@ -389,8 +415,9 @@ private fun ComputerBadge(fill: Color, tint: Color) {
 private fun RowScope.ComputerLines(host: HostInfo, big: Boolean) {
     val count = host.sessions.toInt()
     val (line, color) = when {
-        host.state == HostState.OFFLINE -> stringResource(R.string.host_unreachable) to Ayu.muted
+        host.state == HostState.OFFLINE -> stringResource(R.string.host_cant_reach) to Ayu.muted
         host.state == HostState.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.accent
+        host.state == HostState.NOT_PAIRED -> stringResource(R.string.host_not_paired) to Ayu.orange
         host.waiting > 0u -> pluralStringResource(R.plurals.waiting_sessions_count, count, count) to Ayu.orange
         else -> pluralStringResource(R.plurals.address_sessions_count, count, address(host), count) to Ayu.cwd
     }
@@ -595,7 +622,8 @@ private fun AllSessions(
 private fun HostSection(host: HostInfo) {
     val state = when (host.state) {
         HostState.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.accent
-        HostState.OFFLINE -> stringResource(R.string.host_unreachable) to Ayu.muted
+        HostState.OFFLINE -> stringResource(R.string.host_cant_reach) to Ayu.muted
+        HostState.NOT_PAIRED -> stringResource(R.string.host_not_paired) to Ayu.orange
         else -> null
     }
     Row(

@@ -108,7 +108,7 @@ impl PairingView {
                     view.state = match result {
                         CallResult::PairingOpened { id, link, addrs, .. } => State::Open { id, link, addrs },
                         CallResult::Error(error) => State::Refused(match error.reason() {
-                            Some(molf_proto::RefusedReason::RemoteDisabled) => t!("pair-remote-disabled"),
+                            Some(molf_proto::RefusedReason::NetDisabled) => t!("pair-net-disabled"),
                             Some(molf_proto::RefusedReason::NoAddress) => t!("pair-no-address"),
                             _ => crate::errors::describe(&error),
                         }),

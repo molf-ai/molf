@@ -4656,6 +4656,7 @@ dependencies = [
  "ksni",
  "libc",
  "molf-client",
+ "molf-core",
  "molf-keymap",
  "molf-layout",
  "molf-platform",
@@ -4697,9 +4698,17 @@ dependencies = [
  "molf-proto",
  "molf-tls",
  "rustls",
- "serde",
  "tracing",
  "tungstenite",
+]
+
+[[package]]
+name = "molf-core"
+version = "0.1.0"
+dependencies = [
+ "molf-layout",
+ "molf-proto",
+ "serde",
 ]
 
 [[package]]
@@ -4730,6 +4739,7 @@ version = "0.1.0"
 dependencies = [
  "molf-agents",
  "molf-client",
+ "molf-core",
  "molf-platform",
  "molf-proto",
  "molf-server",

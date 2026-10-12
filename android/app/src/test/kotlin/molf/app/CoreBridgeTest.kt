@@ -48,8 +48,7 @@ class CoreBridgeTest {
     private lateinit var listener: Listener
     private val failures = mutableListOf<Throwable>()
     private val inline = inlineScope(CoroutineExceptionHandler { _, e -> failures += e })
-    private val kept = LastHost.InMemory()
-    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, lastHost = kept) { _, l ->
+    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline) { _, l ->
         listener = l
         core
     }
@@ -187,7 +186,7 @@ class CoreBridgeTest {
         assertNull(state.pairError)
         assertEquals(Screen.Home, state.screen)
         assertEquals("h", state.current)
-        assertEquals("h", kept.load())
+        assertEquals("h", core.current)
         assertEquals(listOf(shell), state.sessions["h"])
     }
 
@@ -196,7 +195,8 @@ class CoreBridgeTest {
     @Test
     fun theKeptComputerIsCurrentFromTheStart() {
         core.hosts = listOf(host("a"), host("b"))
-        val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, lastHost = LastHost.InMemory("b")) { _, _ -> core }
+        core.current = "b"
+        val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline) { _, _ -> core }
         assertEquals("b", bridge.state.value.current)
         assertEquals(Screen.Home, bridge.state.value.screen)
     }
@@ -204,8 +204,23 @@ class CoreBridgeTest {
     @Test
     fun anUnknownKeptComputerGivesWayToTheFirst() {
         core.hosts = listOf(host("a"), host("b"))
-        val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, lastHost = LastHost.InMemory("gone")) { _, _ -> core }
+        core.current = "gone"
+        val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline) { _, _ -> core }
         assertEquals("a", bridge.state.value.current)
+        assertEquals("a", core.current)
+    }
+
+    /// D239: what an earlier build kept in its preferences is the current
+    /// computer until the core keeps one, and from then on the core's.
+    @Test
+    fun theFormerlyKeptComputerIsTakenOverOnce() {
+        core.hosts = listOf(host("a"), host("b"))
+        val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, formerCurrent = "b") { _, _ -> core }
+        assertEquals("b", bridge.state.value.current)
+        assertEquals("b", core.current)
+        core.current = "a"
+        val later = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, formerCurrent = "b") { _, _ -> core }
+        assertEquals("the core's wins", "a", later.state.value.current)
     }
 
     @Test
@@ -223,11 +238,37 @@ class CoreBridgeTest {
         assertEquals("a", state.current)
         bridge.choose("b")
         assertEquals("b", state.current)
-        assertEquals("b", kept.load())
+        assertEquals("b", core.current)
         assertEquals(listOf(shell), state.sessions["b"])
         // One not paired is not chosen.
         bridge.choose("x")
         assertEquals("a", state.current)
+    }
+
+    /// The IO pool runs what was launched in any order: whatever order the
+    /// writes of a quick A → B → A run in, the core keeps A.
+    @Test
+    fun aQuickBackAndForthKeepsTheLastChoice() {
+        val queued = mutableListOf<Runnable>()
+        val pool = CoroutineScope(Executor { queued += it }.asCoroutineDispatcher())
+        fun drainBackwards() {
+            while (queued.isNotEmpty()) {
+                val batch = queued.reversed()
+                queued.clear()
+                batch.forEach { it.run() }
+            }
+        }
+        core.hosts = listOf(host("a"), host("b"))
+        val bridge = CoreBridge(NoStorage, "jvm", scope = pool, pty = inline) { _, _ -> core }
+        drainBackwards()
+        assertEquals("a", core.current)
+        bridge.choose("b")
+        bridge.choose("a")
+        bridge.choose("b")
+        bridge.choose("a")
+        drainBackwards()
+        assertEquals("a", bridge.state.value.current)
+        assertEquals("a", core.current)
     }
 
     @Test
@@ -534,6 +575,7 @@ internal fun inlineScope(handler: CoroutineExceptionHandler? = null): CoroutineS
 private class ScriptedCore : CoreInterface {
     val calls = mutableListOf<String>()
     var hosts: List<HostInfo> = emptyList()
+    var current: String? = null
     val sessions = mutableMapOf<String, List<SessionRow>>()
     var screen: ScreenSnapshot? = null
     var extraKeys: List<ExtraKeyRow>? = null
@@ -557,6 +599,7 @@ private class ScriptedCore : CoreInterface {
     override fun background() { calls += "background" }
     override fun foreground() { calls += "foreground" }
     override fun networkChanged() { calls += "networkChanged" }
+    override fun retryHost(host: String) { calls += "retryHost $host" }
     override fun spawn(host: String, cols: UShort, rows: UShort): ULong {
         calls += "spawn $host ${cols}x$rows"
         return spawn.invoke()
@@ -618,6 +661,8 @@ private class ScriptedCore : CoreInterface {
     override fun voiceEnabled(host: String): Boolean = voice
     override fun dictationHost(host: String): String? = if (voice) host else null
     override fun setVoiceHost(host: String?) { calls += "setVoiceHost $host" }
+    override fun currentHost(): String? = current
+    override fun setCurrentHost(host: String) { current = host }
 }
 
 /// Storage the scripted core never reads.

@@ -31,6 +31,7 @@ pub fn message(kind: &ProblemKind) -> String {
         ProblemKind::UnknownKey { key, near: Some(near) } => {
             t!("config-unknown-key-near", key = key.as_str(), near = near.as_str())
         }
+        ProblemKind::Renamed { key, now } => t!("config-renamed", key = key.as_str(), now = now.as_str()),
         ProblemKind::BadValue { key, detail } => t!("config-bad-value", key = key.as_str(), detail = detail.as_str()),
         ProblemKind::Unrepairable => t!("config-unrepairable"),
         ProblemKind::UnknownKeymapField { field } => t!("keymap-unknown-field", field = field.as_str()),
@@ -113,8 +114,8 @@ fn argument(command: &str, error: &ArgumentError) -> String {
 /// it.
 pub fn daemon_place(problem: &DaemonProblem) -> String {
     match problem {
-        DaemonProblem::RemoteIdentity { path, .. } => path.display(),
-        DaemonProblem::RemoteListen { listen, .. } => listen.clone(),
+        DaemonProblem::NetIdentity { path, .. } => path.display(),
+        DaemonProblem::NetListen { listen, .. } => listen.clone(),
     }
 }
 
@@ -122,8 +123,8 @@ pub fn daemon_place(problem: &DaemonProblem) -> String {
 /// is the system's own words, verbatim.
 pub fn daemon_message(problem: &DaemonProblem) -> String {
     match problem {
-        DaemonProblem::RemoteListen { detail, .. } => t!("daemon-remote-listen", detail = detail.as_str()),
-        DaemonProblem::RemoteIdentity { detail, .. } => t!("daemon-remote-identity", detail = detail.as_str()),
+        DaemonProblem::NetListen { detail, .. } => t!("daemon-net-listen", detail = detail.as_str()),
+        DaemonProblem::NetIdentity { detail, .. } => t!("daemon-net-identity", detail = detail.as_str()),
     }
 }
 
@@ -135,5 +136,18 @@ pub fn not_saved(error: &ApplyError) -> String {
         ApplyError::Broken(_) => t!("settings-not-saved-broken"),
         ApplyError::NotAnObject { key } => t!("settings-not-saved-not-an-object", key = key.as_str()),
         ApplyError::Io(error) => t!("settings-not-saved-io", detail = error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// D250: an old section names its new name, whole, in the window's
+    /// words.
+    #[test]
+    fn a_renamed_section_says_its_new_name() {
+        let said = message(&ProblemKind::Renamed { key: "remote".into(), now: "net".into() });
+        assert!(said.contains("remote") && said.contains("net"), "{said}");
     }
 }

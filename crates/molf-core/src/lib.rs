@@ -1,0 +1,31 @@
+//! What a client of molf decides, apart from how it carries it out (D248,
+//! D249). The window (GPUI) and the phone (its own threads behind UniFFI)
+//! are executors: they turn what happened to them into events of these
+//! automata and carry out the effects that come back, in their order. None
+//! of them decides anything of its own about computers and sessions.
+//!
+//! Each automaton is small and stands alone — its state, its events, its
+//! effects, one `apply`:
+//!
+//! - [`line`] — the line to one computer: tries and their numbers, the pace
+//!   of retries, the seat, a server put there, `ssh`'s questions, the
+//!   phone's background;
+//! - [`status`] — how a computer stands, as a function of its line;
+//! - [`sessions`] — every computer's sessions as one list, the person's
+//!   order and the pin;
+//! - [`attention`] — what agents ask of the person: notes and "seen";
+//! - [`layout`] — the window's windows and tabs against the sessions: the
+//!   saved layout restored, a computer's list reconciled.
+//!
+//! No GPUI, UniFFI, threads, sockets or clock here: time comes in as
+//! events, and a try's number makes news of an older one stale by type.
+
+pub mod attention;
+pub mod layout;
+pub mod line;
+mod list;
+pub mod order;
+pub mod retry;
+pub mod sessions;
+pub mod status;
+pub mod voice;

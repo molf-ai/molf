@@ -105,7 +105,7 @@ pub(crate) fn settle<T: Document>(
     let root = parsed.as_ref().and_then(|parsed| parsed.value.as_ref());
     let place = |key: &str| locate(root, user_text, key);
 
-    let mut problems = unknown_keys(T::FILE_NAME, &defaults.known, user, &place);
+    let mut problems = unknown_keys(T::FILE_NAME, T::RENAMED, &defaults.known, user, &place);
     let mut rejected: Vec<String> = Vec::new();
 
     // Each round rejects a key, and a key rejected twice goes to the built-in
@@ -185,12 +185,14 @@ fn known_prefix(defaults: &Value, path: &serde_path_to_error::Path) -> String {
 /// newer molf, and S5 promises to keep it without complaint.
 fn unknown_keys(
     file: &'static str,
+    renamed: &[(&str, &str)],
     known: &Value,
     user: &Value,
     place: &dyn Fn(&str) -> Option<Place>,
 ) -> Vec<Problem> {
     fn walk(
         file: &'static str,
+        renamed: &[(&str, &str)],
         known: &Value,
         user: &Value,
         path: &str,
@@ -203,10 +205,18 @@ fn unknown_keys(
         for (key, value) in user {
             let child_path = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
             if let Some(known_child) = known.get(key) {
-                walk(file, known_child, value, &child_path, place, out);
+                walk(file, renamed, known_child, value, &child_path, place, out);
                 continue;
             }
             if path.is_empty() && key == "$schema" {
+                continue;
+            }
+            if let Some((_, now)) = renamed.iter().find(|(old, _)| path.is_empty() && old == key) {
+                out.push(Problem {
+                    file,
+                    place: place(&child_path),
+                    kind: ProblemKind::Renamed { key: child_path, now: now.to_string() },
+                });
                 continue;
             }
             let near = nearest(key, known.keys().map(String::as_str));
@@ -222,7 +232,7 @@ fn unknown_keys(
     }
 
     let mut out = Vec::new();
-    walk(file, known, user, "", place, &mut out);
+    walk(file, renamed, known, user, "", place, &mut out);
     out
 }
 

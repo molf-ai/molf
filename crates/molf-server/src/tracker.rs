@@ -225,6 +225,23 @@ mod tests {
         assert_eq!(second.rows[0].0, 1);
     }
 
+    /// A row whose text stays and whose link changes — an OSC 8 link put
+    /// over printed text — is a changed row, and the client's replica ends
+    /// up with the link.
+    #[test]
+    fn a_row_where_only_the_link_changed_travels_in_the_delta() {
+        let mut tracker = ScreenTracker::default();
+        let mut replica = ScreenReplica::default();
+        let mut picture = screen(&["see docs", "below"]);
+        replica.apply(&tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).unwrap()).unwrap();
+        picture.rows[0] = Arc::from(vec![Span { link: Some("https://example.com".into()), ..Span::plain("see docs") }]);
+        let delta = tracker.delta(SessionId(1), 1, &Arc::new(picture)).expect("a link is news");
+        assert_eq!(delta.rows.len(), 1, "that row alone");
+        assert_eq!(delta.rows[0].0, 0);
+        replica.apply(&delta).unwrap();
+        assert_eq!(replica.screen.rows[0][0].link.as_deref(), Some("https://example.com"));
+    }
+
     #[test]
     fn an_idle_session_produces_nothing() {
         let mut tracker = ScreenTracker::default();

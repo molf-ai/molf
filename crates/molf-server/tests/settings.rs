@@ -82,7 +82,7 @@ fn the_agents_and_the_network_are_told() {
     assert_eq!(names, ["claude", "codex"]);
     assert!(agents.iter().all(|a| a.hooks != AgentHooks::Checking), "a rescan answers once it knows: {agents:?}");
 
-    let CallResult::RemoteStatus(status) = peer.call(Call::RemoteStatus) else { panic!() };
+    let CallResult::NetStatus(status) = peer.call(Call::NetStatus) else { panic!() };
     assert!(status.listening.is_empty(), "off by default: nothing listens");
     assert_eq!(status.connected, 0);
 }

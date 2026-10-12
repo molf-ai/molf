@@ -16,6 +16,7 @@ serde_json.workspace = true
 molf-layout.workspace = true
 molf-proto.workspace = true
 molf-client.workspace = true
+molf-core.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
 molf-keymap.workspace = true

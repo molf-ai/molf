@@ -1,5 +1,5 @@
 //! A window on another machine, its connection carried by `molf-server
-//! proxy` (plan/remote.md, step 3; D206): beside this machine's window it is
+//! proxy` (spec/remote.md RM6; D206): beside this machine's window it is
 //! neither the seat's holder nor its observer — it types and sizes like a
 //! phone, and a program's copy goes to the machine that typed.
 mod common;

@@ -1,8 +1,9 @@
 //! The running daemon as its files say, for those who cannot ask it: a
 //! client of another build cannot read its hello (D204). Whether one runs is
-//! its lock, held for its whole life (DM2); which build it is, the file
-//! beside the lock; the pid in the lock is how it is asked to leave, and
-//! its children how many sessions it has.
+//! its lock, held for its whole life (DM2); who it is, the record inside the
+//! lock — its pid, how it is asked to leave, and its build, written whole in
+//! one line as it takes the lock (D242); its children, how many sessions it
+//! has.
 
 use std::{
     io,
@@ -32,24 +33,73 @@ pub fn lock_held(dirs: &Dirs) -> io::Result<bool> {
     Ok(true)
 }
 
-/// The build of the daemon that runs now, when one does: `"unknown"` for a
-/// daemon from before builds were written down.
-pub fn build(dirs: &Dirs) -> Option<String> {
+/// The daemon of `dirs`, as its lock says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Daemon {
+    /// Nobody holds the lock.
+    None,
+    /// The lock is held, and its record is not that holder's yet: empty
+    /// or cut short — a daemon that has just taken the lock, or one that
+    /// cleared it on its way out — or the pid of a process that is gone,
+    /// left by a daemon that crashed, read before the next one wrote its
+    /// own. Who it is, is not known: it is waited for, never named.
+    Changing,
+    /// The lock's holder: its pid and its build — `"unknown"` for a daemon
+    /// that wrote its pid alone, as builds before D242 did.
+    Running { pid: libc::pid_t, build: String },
+}
+
+/// The line a daemon writes into its lock as it takes it: pid and build,
+/// whole, ended by a newline, so a reader tells a whole record from one
+/// being written.
+pub fn record(pid: u32, build: &str) -> String {
+    format!("{pid} {build}\n")
+}
+
+/// The daemon of `dirs` now.
+pub fn daemon(dirs: &Dirs) -> Daemon {
     if !lock_held(dirs).unwrap_or(false) {
-        return None;
+        return Daemon::None;
     }
-    let build = std::fs::read_to_string(dirs.build_file()).map(|s| s.trim().to_string()).unwrap_or_default();
-    Some(if build.is_empty() { "unknown".to_string() } else { build })
+    let text = std::fs::read_to_string(dirs.lock()).unwrap_or_default();
+    match parse(&text) {
+        Some((pid, build)) if alive(pid) => Daemon::Running { pid, build },
+        _ => Daemon::Changing,
+    }
+}
+
+/// The build of the daemon that runs now, when one does and its record is
+/// whole.
+pub fn build(dirs: &Dirs) -> Option<String> {
+    match daemon(dirs) {
+        Daemon::Running { build, .. } => Some(build),
+        Daemon::None | Daemon::Changing => None,
+    }
+}
+
+/// A whole record: a line with the pid and, after a space, the build.
+fn parse(text: &str) -> Option<(libc::pid_t, String)> {
+    let line = text.strip_suffix('\n')?;
+    let (pid, build) = line.split_once(' ').unwrap_or((line, ""));
+    let pid = pid.parse().ok().filter(|pid| *pid > 0)?;
+    let build = build.trim();
+    Some((pid, if build.is_empty() { "unknown".to_string() } else { build.to_string() }))
+}
+
+/// Whether a process `pid` exists, ours to signal or not.
+fn alive(pid: libc::pid_t) -> bool {
+    // SAFETY: signal 0 only asks; nothing is sent.
+    let asked = unsafe { libc::kill(pid, 0) };
+    asked == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// `SIGTERM` to the pid in the lock file, then a wait for the lock to come
 /// free. Its sessions end as in a crash; the next daemon starts with none
 /// (DM13).
 pub fn stop(dirs: &Dirs) -> io::Result<()> {
-    let pid: libc::pid_t = std::fs::read_to_string(dirs.lock())?
-        .trim()
-        .parse()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "no pid in the daemon's lock file"))?;
+    let Daemon::Running { pid, .. } = daemon(dirs) else {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "no whole record in the daemon's lock file"));
+    };
     // SAFETY: a plain syscall. The pid is read under the daemon's own lock,
     // which it holds for its whole life, so the number is its.
     if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
@@ -74,12 +124,14 @@ pub fn stop(dirs: &Dirs) -> io::Result<()> {
 /// for the environment — have no terminal. `None` when the processes could
 /// not be read: then the person is asked, never the daemon replaced.
 pub fn sessions(dirs: &Dirs) -> Option<usize> {
-    let pid: u32 = std::fs::read_to_string(dirs.lock()).ok()?.trim().parse().ok()?;
-    children_with_terminal(pid).map(|children| children.len())
+    let Daemon::Running { pid, .. } = daemon(dirs) else { return None };
+    children_with_terminal(pid as u32).map(|children| children.len())
 }
 
 /// The children of `parent` that have a controlling terminal, by pid.
-#[cfg(target_os = "linux")]
+/// Android has `/proc` as Linux has; the phone's core is built with this
+/// crate though it never counts sessions.
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
     // A pid whose process is gone would count nothing, and nothing would
     // read as "no sessions".
@@ -101,7 +153,7 @@ fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
 /// The parent of a `/proc/<pid>/stat` line's process when it has a
 /// controlling terminal. The name in parentheses may hold spaces and
 /// parentheses of its own: the fields are counted from its last `)`.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 fn stat_parent_with_terminal(stat: &str) -> Option<u32> {
     let (_, rest) = stat.rsplit_once(')')?;
     // state ppid pgrp session tty_nr
@@ -134,6 +186,49 @@ fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A record is whole only with its newline; one with a pid alone is a
+    /// daemon of a build before records — of an unknown build, not none.
+    #[test]
+    fn a_record_is_read_only_whole() {
+        assert_eq!(parse(&record(812, "a1b2c3d")), Some((812, "a1b2c3d".to_string())));
+        assert_eq!(parse("812 a1b2"), None, "cut short");
+        assert_eq!(parse(""), None, "not written yet");
+        assert_eq!(parse("812\n"), Some((812, "unknown".to_string())));
+        assert_eq!(parse("x y\n"), None);
+    }
+
+    /// The lock held and its record not whole, or another process's that
+    /// is gone, is a daemon changing — never a build to name.
+    #[test]
+    fn a_held_lock_without_a_whole_record_is_changing() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
+        std::fs::create_dir_all(&dirs.runtime).unwrap();
+        assert_eq!(daemon(&dirs), Daemon::None);
+        let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dirs.lock()).unwrap();
+        // SAFETY: a plain syscall on a descriptor we own.
+        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        assert_eq!(daemon(&dirs), Daemon::Changing, "empty");
+        std::fs::write(dirs.lock(), format!("{} ab", std::process::id())).unwrap();
+        assert_eq!(daemon(&dirs), Daemon::Changing, "cut short");
+        // A pid no process has: the record of a daemon that crashed.
+        std::fs::write(dirs.lock(), record(i32::MAX as u32, "old")).unwrap();
+        assert_eq!(daemon(&dirs), Daemon::Changing, "a dead pid's");
+        std::fs::write(dirs.lock(), record(std::process::id(), "abc")).unwrap();
+        let me = std::process::id() as libc::pid_t;
+        assert_eq!(daemon(&dirs), Daemon::Running { pid: me, build: "abc".into() });
+        drop(lock);
+        // A test beside this one forks with `pre_exec`, and until its child
+        // execs, the child holds a copy of every descriptor — this lock's
+        // too, and a `flock` lives as long as any copy does. Gone a moment
+        // later.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while daemon(&dirs) != Daemon::None && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(daemon(&dirs), Daemon::None);
+    }
 
     /// A session is a child with a terminal; a name with a parenthesis
     /// and spaces of its own does not shift the fields.

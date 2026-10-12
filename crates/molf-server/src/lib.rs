@@ -54,7 +54,7 @@ pub use crate::{
 /// Runs as the daemon: detach, take the lock, bind, serve, and leave when
 /// the hub says so. Returns only when another daemon already holds the lock.
 /// `tray` starts the tray's process (TR2); `None` runs without one. `build`
-/// is the build's identifier (D204), written beside the lock. `settle` runs
+/// is the build's identifier (D204), written into the lock with the pid. `settle` runs
 /// once this process is the daemon and before anyone is served, on its only
 /// thread: where the environment is made the login shell's (D208).
 pub fn run(dirs: Dirs, tray: Option<StartTray>, build: &str, settle: impl FnOnce()) -> std::io::Result<()> {
@@ -64,22 +64,75 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>, build: &str, settle: impl FnOnce
     // gets to be the daemon. Every loser must leave before touching the
     // socket file: unlinking a socket the winner just bound is how you end up
     // with two daemons serving two different sets of sessions (DM2).
-    let Some(lock) = lifecycle::try_lock(&dirs)? else {
+    let Some(lock) = lifecycle::try_lock(&dirs, build)? else {
         return Ok(());
     };
-    // Before the socket: whoever finds the socket answering may read it.
-    molf_platform::atomic::write(&dirs.build_file(), format!("{build}\n").as_bytes())?;
     settle();
     let listener = lifecycle::bind(&dirs, &lock)?;
     // After `bind`: the helper's first act is to connect.
     let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses));
+    stop_on_sigterm(daemon.hub.clone())?;
     let hub = daemon.hub.clone();
     tracing::info!(build, run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
     std::thread::Builder::new().name("accept".into()).spawn(move || server::listen(listener, hub))?;
     let _ = leaving.recv();
+    lock.clear();
     daemon.close();
     // The lock goes with the process; nothing after this needs it.
     std::process::exit(0)
+}
+
+/// Where the SIGTERM handler writes its byte: the write end of a pipe a
+/// thread of the daemon reads.
+static TERM_PIPE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+extern "C" fn on_sigterm(_: libc::c_int) {
+    // Only what is async-signal-safe: one `write`.
+    let fd = TERM_PIPE.load(Ordering::Relaxed);
+    // SAFETY: a plain syscall on a descriptor that lives as long as the
+    // process.
+    unsafe { libc::write(fd, [1u8].as_ptr().cast(), 1) };
+}
+
+/// SIGTERM is the same orderly stop as `Shutdown` (DM4): every client hears
+/// `ShuttingDown` first. It is how a client of another build stops this
+/// daemon — `molf --stop`, `proxy --replace`, Restart in a window, which
+/// cannot speak its protocol (D204) — and how a service manager does;
+/// killed outright, every window of this build would take the end for a
+/// crash and start the daemon again within a second (PR16). A handler,
+/// not a mask and `sigwait`: a blocked signal stays blocked across `exec`,
+/// in every session the daemon starts.
+fn stop_on_sigterm(hub: Arc<hub::Hub>) -> std::io::Result<()> {
+    use std::{io::Read as _, os::fd::FromRawFd as _};
+    let mut ends = [0; 2];
+    // SAFETY: plain syscalls; both ends are owned right after.
+    if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    for end in ends {
+        // SAFETY: as above, on descriptors just made.
+        unsafe { libc::fcntl(end, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+    let mut reader = unsafe { std::fs::File::from_raw_fd(ends[0]) };
+    TERM_PIPE.store(ends[1], Ordering::Relaxed);
+    let handler = on_sigterm as extern "C" fn(libc::c_int);
+    // SAFETY: the handler only writes to a pipe.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = handler as libc::sighandler_t;
+        action.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut action.sa_mask);
+        if libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    std::thread::Builder::new().name("sigterm".into()).spawn(move || {
+        if reader.read(&mut [0u8]).is_ok_and(|n| n > 0) {
+            tracing::info!("shutting down on SIGTERM");
+            hub.shutdown();
+        }
+    })?;
+    Ok(())
 }
 
 /// The same daemon inside the calling process, without detaching and without

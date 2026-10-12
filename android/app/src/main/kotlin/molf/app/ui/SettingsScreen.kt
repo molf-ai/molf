@@ -83,7 +83,10 @@ private fun runsOnNow(hosts: List<HostInfo>): String {
     return when {
         chosen == null -> stringResource(R.string.runs_on_automatic_now)
         hears(chosen) -> stringResource(R.string.runs_on_there, chosen.name)
-        else -> stringResource(R.string.runs_on_away, chosen.name)
+        // The window's two sentences (D214): out of reach, or on the line
+        // with dictation off there.
+        chosen.state != HostState.CONNECTED -> stringResource(R.string.runs_on_away, chosen.name)
+        else -> stringResource(R.string.runs_on_off, chosen.name)
     }
 }
 

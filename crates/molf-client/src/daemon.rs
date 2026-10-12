@@ -2,13 +2,10 @@
 //! this machine gets there: the window, the commands of `molf-server`, and
 //! the proxy a window on another machine runs through `ssh` (DM1, D204).
 //!
-//! It used to be written three times, and the three disagreed on what
-//! "running" means: the window knocked on the socket, the proxy asked the
-//! lock, and the command line did not ask which build answered at all. Now
-//! one rule holds. Whether a daemon runs and which build it is are read from
-//! its files — the lock it holds for its whole life and the build written
-//! beside it (`molf_platform::running`) — because a daemon of another build
-//! must never be spoken to (D99, D204). Only then is the socket connected,
+//! Whether a daemon runs and which build it is are read from its lock — held
+//! for its whole life, with its pid and build written in it (D242,
+//! `molf_platform::running`) — because a daemon of another build must never
+//! be spoken to (D99, D204). Only then is the socket connected,
 //! and the connection is kept and handed back: never one opened just to look,
 //! which is a broken handshake in the daemon's log.
 //!
@@ -23,11 +20,17 @@ use std::{
     io,
     os::unix::net::UnixStream,
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-use molf_platform::{Dirs, running};
+use molf_platform::{
+    Dirs,
+    running::{self, Daemon},
+};
 
 /// How long between looks at the socket while a daemon is starting. Measured
 /// in the spike: 21 ms from "no daemon" to "connected".
@@ -56,6 +59,9 @@ pub enum NoDaemon {
     NotStarted(io::Error),
     /// `cancel` was set while waiting for a daemon to answer.
     Cancelled,
+    /// The lock stayed free longer than `give_up` all told, and no socket
+    /// answered: every daemon started left before it served.
+    GaveUp(Duration),
 }
 
 impl std::fmt::Display for NoDaemon {
@@ -68,11 +74,27 @@ impl std::fmt::Display for NoDaemon {
             NoDaemon::NotStopped(error) => write!(f, "the daemon of another build did not stop: {error}"),
             NoDaemon::NotStarted(error) => write!(f, "cannot start the daemon: {error}"),
             NoDaemon::Cancelled => write!(f, "cancelled before a daemon answered"),
+            NoDaemon::GaveUp(after) => write!(f, "no daemon stayed up for {} s", after.as_secs()),
         }
     }
 }
 
 impl std::error::Error for NoDaemon {}
+
+/// How long [`ensure`] waits for a daemon to answer. By default for ever
+/// (D66): a machine under load takes what it takes.
+#[derive(Default)]
+pub struct Wait {
+    /// Set by someone else, it ends the wait: the person gave up, or
+    /// whoever asked is gone.
+    pub cancel: Option<Arc<AtomicBool>>,
+    /// How long, all told, the lock may be seen free without a socket
+    /// before the start is given up. A daemon on its way holds the lock
+    /// and is not counted against it, however slow its login shell (D208);
+    /// one that dies at start leaves the lock free, and without a bound is
+    /// started again every two seconds for ever.
+    pub give_up: Option<Duration>,
+}
 
 /// A socket to the daemon of `dirs`, of `build`.
 ///
@@ -81,42 +103,74 @@ impl std::error::Error for NoDaemon {}
 /// started. With `start` `None` nothing is started: a window must not bring
 /// back a daemon the person stopped (PR16), and a command that only looks
 /// must not leave one behind. `start` must return once the daemon is on its
-/// way, not once it serves; it is called again when the lock stays free.
+/// way, not once it serves; it is called again when the lock stays free,
+/// and not at all while a daemon of this build holds the lock and has not
+/// bound its socket yet.
 ///
-/// Blocks, so a window calls it from a background thread; `cancel` ends the
-/// wait. There is no deadline of its own (D66): a machine under load takes
-/// what it takes, and the person can give up.
+/// Blocks, so a window calls it from a background thread; how long is
+/// `wait`'s.
 pub fn ensure(
     dirs: &Dirs,
     build: &str,
     mut start: Option<&mut dyn FnMut() -> io::Result<()>>,
-    replace: bool,
-    cancel: &AtomicBool,
+    mut replace: bool,
+    wait: &Wait,
 ) -> Result<UnixStream, NoDaemon> {
-    if let Some(running) = running::build(dirs).filter(|running| running != build) {
-        if !replace {
-            return Err(NoDaemon::OtherBuild { build: running, sessions: running::sessions(dirs) });
-        }
-        running::stop(dirs).map_err(NoDaemon::NotStopped)?;
-    }
-    let first = match UnixStream::connect(dirs.socket()) {
-        Ok(socket) => return Ok(socket),
-        Err(error) => error,
-    };
-    let Some(start) = start.as_mut() else { return Err(NoDaemon::NotRunning(first)) };
-    start().map_err(NoDaemon::NotStarted)?;
-    let mut started_at = Instant::now();
+    let mut started_at: Option<Instant> = None;
+    let mut free = Duration::ZERO;
+    let mut looked = Instant::now();
     loop {
-        if let Ok(socket) = UnixStream::connect(dirs.socket()) {
-            return Ok(socket);
+        let daemon = running::daemon(dirs);
+        if let Daemon::Running { build: other, .. } = &daemon
+            && other != build
+        {
+            if !replace {
+                return Err(NoDaemon::OtherBuild { build: other.clone(), sessions: running::sessions(dirs) });
+            }
+            running::stop(dirs).map_err(NoDaemon::NotStopped)?;
+            replace = false;
+            continue;
         }
-        if cancel.load(Ordering::Acquire) {
+        // A lock whose record is not whole is a daemon coming or going
+        // (D242): who would answer is not known, so nobody is asked yet.
+        let answered = match daemon {
+            Daemon::Changing => Err(io::Error::other("a daemon is starting or leaving")),
+            _ => UnixStream::connect(dirs.socket()),
+        };
+        match answered {
+            // Read again now that a socket answered: between the first
+            // read and the connection the daemon may have left and another
+            // build's taken its place. A daemon in a test holds no lock
+            // and is taken as it answers.
+            Ok(socket) => match running::daemon(dirs) {
+                Daemon::Running { build: other, .. } if other != build => continue,
+                Daemon::Changing => {}
+                _ => return Ok(socket),
+            },
+            Err(error) if start.is_none() => return Err(NoDaemon::NotRunning(error)),
+            Err(_) => {}
+        }
+        if wait.cancel.as_ref().is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
             return Err(NoDaemon::Cancelled);
         }
-        if started_at.elapsed() > RESPAWN_AFTER && !running::lock_held(dirs).unwrap_or(false) {
-            start().map_err(NoDaemon::NotStarted)?;
-            started_at = Instant::now();
+        // The lock held and no socket yet: a daemon is on its way — bound
+        // only once its login shell has answered (D208). Another start
+        // would only lose the race for the lock; it is waited for, and
+        // started anew only if the lock stays free without a socket.
+        let held = running::lock_held(dirs).unwrap_or(false);
+        if !held {
+            free += looked.elapsed();
+            if let Some(limit) = wait.give_up.filter(|limit| free >= *limit) {
+                return Err(NoDaemon::GaveUp(limit));
+            }
+            if let Some(start) = start.as_mut()
+                && started_at.is_none_or(|at| at.elapsed() > RESPAWN_AFTER)
+            {
+                start().map_err(NoDaemon::NotStarted)?;
+                started_at = Some(Instant::now());
+            }
         }
+        looked = Instant::now();
         std::thread::sleep(POLL);
     }
 }

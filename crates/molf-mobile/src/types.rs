@@ -4,7 +4,7 @@
 use molf_client::View;
 use molf_proto::{AgentState, CursorShape, ExtraKey, SessionInfo};
 
-use crate::host::Showing;
+use crate::showing::Showing;
 
 /// One run of cells of a screen row (PR3). `cells`: 0 narrow, 1 wide, 2
 /// one cluster, 3 one wide cluster.
@@ -111,6 +111,9 @@ pub enum HostState {
     Offline,
     Connecting,
     Connected,
+    /// The daemon answered and would not let this phone in: it is no
+    /// longer paired there (D250). Not tried again until Pair again.
+    NotPaired,
 }
 
 /// One row of the Computers screen.

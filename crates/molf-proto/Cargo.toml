@@ -13,4 +13,10 @@ serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 rmp-serde.workspace = true
 serde_bytes.workspace = true
-tungstenite.workspace = true
+# The WebSocket that carries the messages: only for a client or server that
+# holds a socket. `molf-core`, which only reads the types, goes without.
+tungstenite = { workspace = true, optional = true }
+
+[features]
+default = ["framing"]
+framing = ["dep:tungstenite"]

@@ -266,13 +266,19 @@ impl Backend for Daemon {
                         sender.send(LinkEvent::Failed(Failure::OldStayed(error.to_string())));
                         return;
                     }
-                    // A daemon that cannot start says why in its log.
+                    // A daemon that cannot start says why in its log. The
+                    // window sets no `cancel`: `Cancelled` is a daemon that
+                    // never served, like `GaveUp`.
                     Err(error @ (NoDaemon::NotStarted(_) | NoDaemon::Cancelled | NoDaemon::GaveUp(_))) => {
-                        let detail = format!("{error}; see {}", dirs.daemon_log().display());
-                        sender.send(LinkEvent::Failed(Failure::Here(detail)));
+                        let detail = match error {
+                            NoDaemon::NotStarted(error) => Some(error.to_string()),
+                            _ => None,
+                        };
+                        let log = dirs.daemon_log().display().to_string();
+                        sender.send(LinkEvent::Failed(Failure::HereNotStarted { detail, log }));
                         return;
                     }
-                    Err(error @ NoDaemon::NotRunning(_)) => {
+                    Err(NoDaemon::NotRunning(error)) => {
                         sender.send(LinkEvent::Failed(Failure::Here(error.to_string())));
                         return;
                     }

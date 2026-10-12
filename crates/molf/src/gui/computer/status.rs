@@ -49,6 +49,10 @@ impl Describe for Failure {
                 t!("link-failed-daemon", detail = detail.as_str())
             }
             Failure::Here(detail) => t!("link-failed-here", detail = detail.as_str()),
+            Failure::HereNotStarted { detail: Some(detail), log } => {
+                t!("link-failed-here-not-started", detail = detail.as_str(), log = log.as_str())
+            }
+            Failure::HereNotStarted { detail: None, log } => t!("link-failed-here-left", log = log.as_str()),
             Failure::Copy(detail) => t!("link-failed-copy", detail = detail.as_str()),
         }
     }

@@ -92,9 +92,13 @@ pub enum Failure {
     OldStayed(String),
     /// The line to the daemon there broke during the handshake.
     Daemon(String),
-    /// This machine's daemon could not be reached or started, or its line
-    /// broke during the handshake.
+    /// This machine's daemon could not be reached, or its line broke during
+    /// the handshake: the system's words.
     Here(String),
+    /// This machine's daemon did not start — the system's words, when
+    /// starting it failed — or left before it served (`None`); its log is
+    /// `log`.
+    HereNotStarted { detail: Option<String>, log: String },
     /// This machine's file could not be read or the copy not written.
     Copy(String),
     /// No address of the computer answered (the phone).

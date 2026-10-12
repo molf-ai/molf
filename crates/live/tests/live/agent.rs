@@ -1,4 +1,4 @@
-//! An agent's turn as the person sees it (sessions.md, "Агенты"; S8–S11):
+//! An agent's turn as the person sees it (spec sessions.md, S8–S11):
 //! the first prompt names the session, the name the agent then gives the
 //! conversation in the terminal title replaces it, the state follows the hooks, a
 //! request made out of sight reaches the desktop as one notification, and

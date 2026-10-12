@@ -784,3 +784,28 @@ verifyRoborazziDebug lintDebug` зелёный; переименования н�
 записаны и просмотрены. `cargo xtask live` — 17 зелёных; `cargo xtask
 mobile-live` на эмуляторе зелёный, `voice` пропущен без
 `GEMINI_API_KEY`.
+
+Шаг 9 сделан — состояние демона одним снимком (D259). `SubscribeSessions`
+стал `Subscribe` и отвечает `DaemonState { sessions, problems, voice,
+name, extra_keys }`, собранным под замком реестра; `Problems`, `Voice`,
+`Named` и `MobileSettings` слились в одно `StateChanged`, где каждая
+часть — `Option`: нет поля — не изменилась. Ряды клавиш — только
+спаренному телефону, и в снимке, и в изменении; после `Hello` и `Pair`
+демон больше ничего не шлёт. `set_config` пишет настройки и рассылает
+изменение под тем же замком реестра (порядок замков: реестр, потом
+настройки), и обе гонки закрыты: подписка, ждущая замка, пока меняются
+голос или ряды, получает новые значения — модульные `hub/tests.rs`,
+оба теста падали при прежнем чтении настроек до замка. Значения
+`daemon.json` остались своей подпиской окна настроек: только оно их
+просит, и только по unix-сокету. Ядро берёт снимок входом
+`lists::Event::Synced`, событие линии `Listed` — тоже `Synced`; окно,
+телефон, трей и `xtask` читают снимок, ответ по-прежнему среди обновлений
+(D240).
+
+Проверка: `cargo test --workspace --exclude live` (с каталожным гейтом),
+`cargo clippy --workspace --all-targets`, `cargo fmt` — зелёные;
+`compat.rs` — снимок и частичное изменение в обеих кодировках, тесты
+демона `net.rs` и `settings.rs` — через снимок. Android
+`testDebugUnitTest --rerun verifyRoborazziDebug lintDebug` зелёный,
+эталоны не тронуты. `cargo xtask live` — 17 зелёных. `mobile-live` — в
+конце прохода.

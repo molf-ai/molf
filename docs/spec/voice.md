@@ -102,9 +102,10 @@ CoreAudio тратит на это 0,3–1,7 с, PipeWire — миллисеку
 **V8. Включаемая функция** (решено владельцем 2026-09-26, D142). Голос
 выключен, пока в `daemon.json` не стоит `voice.enabled: true`. Выключатель
 у демона, потому что распознаёт он и ключ у него; клиенты узнают состояние
-от него — `Update::Voice { enabled }` подписчику списка вслед за
-`Problems` и всем подписчикам при перечтении `daemon.json`, когда значение
-сменилось — и без слова демона считают голос выключенным. Выключен:
+от него — `voice` в снимке `DaemonState` подписчику и `StateChanged {
+voice }` всем подписчикам при перечтении `daemon.json`, когда значение
+сменилось ([daemon.md](daemon.md) PR2, D259) — и без слова демона считают
+голос выключенным. Выключен:
 `ctrl-q` в окне не делает ничего (в палитре `voice::Dictate` серый с
 причиной, как без демона; когда «Runs on» называет компьютер — с его
 причиной, [remote.md](remote.md) RM14), на телефоне нет кнопки микрофона, а
@@ -202,12 +203,12 @@ Terminal.app, `ctrl-q` — macOS спросила разрешение для Te
 него фраза распознана и вставлена.
 
 Проверено 2026-09-26 (V8): слой 1 — `molf-server/tests/net.rs`:
-`Update::Voice { enabled: false }` окну и телефону с подпиской на список,
-`{ enabled: true }` обоим после правки `daemon.json`, `Transcribe` при
+голос выключен в снимке окна и телефона, `StateChanged { voice: true }`
+обоим после правки `daemon.json`, `Transcribe` при
 выключенном — `Disabled`; `molf-mobile/tests/core.rs`: `voice_enabled`
 ложь, пока `daemon.json` не скажет, и правда после правки на лету; слой 2 —
 `#[gpui::test]`: `ctrl-q` без голоса записи не начинает, после
-`Update::Voice` — начинает; Roborazzi/`CoreBridgeTest`: без голоса нет
+`StateChanged` с голосом — начинает; Roborazzi/`CoreBridgeTest`: без голоса нет
 кнопки и `dictationStart` не идёт; слой 3 телефона (`mobile-live`) — `terminal`
 без микрофона, `voice` с `voice.enabled` в `daemon.json` демона сценария: кнопка
 появилась на лету, фраза распознана.

@@ -173,66 +173,7 @@ impl WindowView {
             // `+` above the list is a new terminal, as `NewTerminal` from
             // here (S2): it goes beside the list, not into its group.
             .when(group.tabs().iter().any(|t| t.is_list()), |strip| {
-                use gpui_kit::component::button::{Button, ButtonVariants as _};
-                use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-                // More than one computer: an arrow beside "+" for the
-                // others (D211); "+" itself goes where the tab in front is.
-                let choose = (shell.computers().len() > 1).then(|| {
-                    let window = self.id;
-                    Button::new(("new-terminal-on", gid.0))
-                        .icon(IconName::ChevronDown)
-                        .ghost()
-                        .xsmall()
-                        .accessibility_label(t!("new-terminal-choose"))
-                        .dropdown_menu(move |menu, _, cx| {
-                            let (front, computers) = {
-                                let shell = shell::shell(cx);
-                                let shell = shell.read(cx);
-                                let front = shell.computer_for(window);
-                                let computers: Vec<(crate::gui::table::Computer, String)> = shell
-                                    .computers()
-                                    .into_iter()
-                                    .filter(|c| shell.connected_to(*c))
-                                    .map(|c| (c, shell.computer_name(c)))
-                                    .collect();
-                                (front, computers)
-                            };
-                            let mut menu = menu.label(t!("new-terminal-on"));
-                            for (computer, name) in computers {
-                                menu = menu.item(PopupMenuItem::new(name).checked(computer == front).on_click(
-                                    move |_, _, cx| {
-                                        shell::later(cx, move |shell, cx| {
-                                            let (computer, cwd) = shell.new_terminal_at(window, Some(computer));
-                                            shell.spawn_at(computer, cwd, Place::Window(window), cx);
-                                        })
-                                    },
-                                ));
-                            }
-                            menu.separator().item(
-                                PopupMenuItem::new(t!("cmd-workspace-connect-computer"))
-                                    .action(Box::new(ws_actions::ConnectComputer)),
-                            )
-                        })
-                });
-                strip.child(div().flex_1()).child(
-                    div()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .px_1()
-                        .child(
-                            Button::new(("new-terminal", gid.0))
-                                .icon(IconName::Plus)
-                                .ghost()
-                                .xsmall()
-                                .accessibility_label(t!("sessions-new-terminal"))
-                                .tooltip_with_action(t!("sessions-new-terminal"), &ws_actions::NewTerminal, None)
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(Box::new(ws_actions::NewTerminal), cx)
-                                }),
-                        )
-                        .children(choose),
-                )
+                strip.child(div().flex_1()).child(self.new_terminal_buttons(gid, shell))
             });
 
         let content = match group.selected().map(|tab| tab.content) {
@@ -278,6 +219,66 @@ impl WindowView {
             .child(strip)
             .child(body)
             .into_any_element()
+    }
+
+    /// `+` and, with more than one computer, the arrow beside it for the
+    /// others (D211); `+` itself goes where the tab in front is.
+    fn new_terminal_buttons(&self, gid: GroupId, shell: &Shell) -> impl IntoElement + use<> {
+        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+        // More than one computer: an arrow beside "+" for the
+        // others (D211); "+" itself goes where the tab in front is.
+        let choose = (shell.computers().len() > 1).then(|| {
+            let window = self.id;
+            Button::new(("new-terminal-on", gid.0))
+                .icon(IconName::ChevronDown)
+                .ghost()
+                .xsmall()
+                .accessibility_label(t!("new-terminal-choose"))
+                .dropdown_menu(move |menu, _, cx| {
+                    let (front, computers) = {
+                        let shell = shell::shell(cx);
+                        let shell = shell.read(cx);
+                        let front = shell.computer_for(window);
+                        let computers: Vec<(crate::gui::table::Computer, String)> = shell
+                            .computers()
+                            .into_iter()
+                            .filter(|c| shell.connected_to(*c))
+                            .map(|c| (c, shell.computer_name(c)))
+                            .collect();
+                        (front, computers)
+                    };
+                    let mut menu = menu.label(t!("new-terminal-on"));
+                    for (computer, name) in computers {
+                        menu =
+                            menu.item(PopupMenuItem::new(name).checked(computer == front).on_click(move |_, _, cx| {
+                                shell::later(cx, move |shell, cx| {
+                                    let (computer, cwd) = shell.new_terminal_at(window, Some(computer));
+                                    shell.spawn_at(computer, cwd, Place::Window(window), cx);
+                                })
+                            }));
+                    }
+                    menu.separator().item(
+                        PopupMenuItem::new(t!("cmd-workspace-connect-computer"))
+                            .action(Box::new(ws_actions::ConnectComputer)),
+                    )
+                })
+        });
+        div()
+            .h_full()
+            .flex()
+            .items_center()
+            .px_1()
+            .child(
+                Button::new(("new-terminal", gid.0))
+                    .icon(IconName::Plus)
+                    .ghost()
+                    .xsmall()
+                    .accessibility_label(t!("sessions-new-terminal"))
+                    .tooltip_with_action(t!("sessions-new-terminal"), &ws_actions::NewTerminal, None)
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::NewTerminal), cx)),
+            )
+            .children(choose)
     }
 }
 

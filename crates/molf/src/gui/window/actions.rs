@@ -25,6 +25,9 @@ fn side(dir: molf_keymap::Direction) -> Side {
     }
 }
 
+/// The root a window's commands are registered on.
+type Root = gpui_kit::Stateful<gpui_kit::Div>;
+
 impl WindowView {
     pub(super) fn new_terminal(
         &mut self,
@@ -74,11 +77,15 @@ impl WindowView {
         );
     }
 
-    pub(super) fn register_actions(
-        &self,
-        root: gpui_kit::Stateful<gpui_kit::Div>,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    /// Every command of the window, on its root.
+    pub(super) fn register_actions(&self, root: Root, cx: &mut Context<Self>) -> Root {
+        let root = self.layout_actions(root, cx);
+        let root = self.tab_actions(root, cx);
+        self.app_actions(root, cx)
+    }
+
+    /// New terminals, sessions, computers, windows; closing, pinning and moving a tab.
+    fn layout_actions(&self, root: Root, cx: &mut Context<Self>) -> Root {
         root.on_action(
             cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| this.new_terminal(|w| Place::Window(w.id), cx)),
         )
@@ -137,7 +144,11 @@ impl WindowView {
                 }
             })
         }))
-        .on_action(
+    }
+
+    /// Moving between tabs and panes, the list, the palette and the switcher.
+    fn tab_actions(&self, root: Root, cx: &mut Context<Self>) -> Root {
+        root.on_action(
             cx.listener(|this, _: &ws_actions::NextTab, _, cx| this.with_model(cx, |ws, id| drop(ws.cycle(id, 1)))),
         )
         .on_action(
@@ -201,7 +212,11 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &ws_actions::SwitchSession, window, cx| {
             crate::gui::switcher::open(this.id, window, cx)
         }))
-        .on_action(cx.listener(|this, action: &appearance::SelectTheme, _, cx| {
+    }
+
+    /// Appearance, settings and files, phones, quitting, and a drag's Escape.
+    fn app_actions(&self, root: Root, cx: &mut Context<Self>) -> Root {
+        root.on_action(cx.listener(|this, action: &appearance::SelectTheme, _, cx| {
             let name = action.name.clone();
             this.act(cx, move |shell, _, cx| shell.select_theme(&name, cx))
         }))

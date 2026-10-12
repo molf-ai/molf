@@ -700,6 +700,8 @@ impl Inner {
                     }
                 }
                 sessions::Effect::OrderChanged => order = true,
+                // Every move of a row comes with `Rows` of its computer,
+                // which redraws it in the order of now (`Arranged`'s doc).
                 sessions::Effect::Arranged => {}
             }
         }

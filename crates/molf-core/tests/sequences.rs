@@ -9,7 +9,9 @@
 //! - `computers`: the window's own writes are expected only until a reading
 //!   shows them, or a write fails — after that the file is followed exactly;
 //!   and changes made before any is read back each build on the last one
-//!   written, so the last write holds them all.
+//!   written, so the last write holds them all;
+//! - the list: a row changes place only with `Rows` of its computer, so a
+//!   client that redraws a computer on `Rows` (the phone) misses no move.
 //!
 //! A failing seed prints its whole sequence; the generator is the layout's,
 //! so a seed reproduces without a crate.
@@ -23,7 +25,9 @@ use molf_core::{
     computers::{self, Computer, Computers},
     line::{self, Attempt, Failure, Policy, Refusal, Timer},
     order::Order,
+    sessions::{self, Sessions},
 };
+use molf_proto::{Lifecycle, SessionId, SessionInfo, Update, WirePath};
 
 /// A small seeded generator: a failing seed reproduces without a crate.
 struct Rng(u64);
@@ -447,4 +451,77 @@ fn computers_sequence(seed: u64, log: &mut Vec<String>) {
 #[test]
 fn the_windows_own_writes_are_expected_only_until_read_back() {
     for_seeds(400, computers_sequence);
+}
+
+// ── The list: no move without its computer's rows ───────────────────────
+
+fn row(id: u64, pinned: bool) -> SessionInfo {
+    SessionInfo {
+        id: SessionId(id),
+        incarnation: 1,
+        name: format!("s{id}"),
+        user_name: None,
+        cwd: WirePath::new("/"),
+        title: String::new(),
+        cols: 80,
+        rows: 24,
+        lifecycle: Lifecycle::Running,
+        agent: None,
+        pinned,
+    }
+}
+
+fn list_sequence(seed: u64, log: &mut Vec<String>) {
+    type K = molf_layout::SessionId;
+    let mut rng = Rng::seeded(seed);
+    let computers: [u16; 2] = [0, 4];
+    let mut list: Sessions<K> = Sessions::default();
+    for _ in 0..200 {
+        let computer = rng.pick(&computers).expect("two");
+        let id = 1 + rng.below(5) as u64;
+        let shown = list.arranged().to_vec();
+        let among = rng.chance(2).then_some(computer);
+        let event = match rng.below(9) {
+            0 => {
+                sessions::Event::Listed(computer, (1..=rng.below(5) as u64).map(|id| row(id, rng.chance(3))).collect())
+            }
+            1 => sessions::Event::Update(computer, Update::SessionAdded { session: row(id, rng.chance(3)) }),
+            2 => sessions::Event::Update(computer, Update::SessionChanged { session: row(id, rng.chance(3)) }),
+            3 => sessions::Event::Update(computer, Update::SessionRemoved { session: SessionId(id) }),
+            4 => sessions::Event::Online(computer, !rng.chance(4)),
+            5 => sessions::Event::Dropped(computer),
+            6 => sessions::Event::Pin(K::new(computer, id), rng.chance(2)),
+            7 => sessions::Event::Place {
+                key: K::new(computer, id),
+                index: rng.below(shown.len() + 1),
+                pinned: rng.chance(2),
+                among,
+            },
+            _ => sessions::Event::Move {
+                key: K::new(computer, id),
+                to: rng.below(shown.len() + 1),
+                pinned: rng.chance(2),
+                among,
+            },
+        };
+        log.push(format!("{event:?}"));
+        let effects = list.apply(event);
+        log.last_mut().expect("just pushed").push_str(&format!(" → {effects:?}"));
+        let after = list.arranged().to_vec();
+        // Every computer one of whose rows changed place among its own.
+        for computer in &computers {
+            let of = |keys: &[K]| keys.iter().filter(|k| k.computer == *computer).copied().collect::<Vec<K>>();
+            if of(&shown) != of(&after) {
+                assert!(
+                    effects.contains(&sessions::Effect::Rows(*computer)),
+                    "{computer}'s rows moved without its Rows: {effects:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_row_moves_only_with_its_computers_rows() {
+    for_seeds(300, list_sequence);
 }

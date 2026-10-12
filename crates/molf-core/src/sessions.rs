@@ -96,14 +96,21 @@ pub enum Event<K: Key> {
 pub enum Effect<K: Key> {
     /// Tell the computer's daemon the pin.
     SetPinned { key: K, pinned: bool },
-    /// A computer's rows changed — added, gone, renamed, moved.
+    /// A computer's rows changed — added, gone, renamed, moved. A client
+    /// that draws the list from this state on every frame (the window)
+    /// needs nothing from it.
     Rows(K::Computer),
-    /// Where rows stand in the list changed.
+    /// Where rows stand in the list changed. Only `Restore` says it alone;
+    /// any other change of place comes with the `Rows` of the computer
+    /// whose row moved, so a client that redraws a computer's rows on
+    /// `Rows` (the phone) needs nothing from this — one that keeps its own
+    /// arrangement of them (the window's strips) does.
     Arranged,
     /// The person's order changed: worth keeping.
     OrderChanged,
     /// A gesture was refused (D244): the row stays where it was, and a
-    /// client that already moved it on its screen draws it back.
+    /// client that already moved it on its screen draws it back (the
+    /// phone's drag does; the window's moves nothing before this answers).
     Refused(K::Computer),
 }
 

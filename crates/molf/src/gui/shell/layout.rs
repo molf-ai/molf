@@ -2,7 +2,7 @@
 //! decides — the restore at the start, the reconcile after a list, where a
 //! drop lands in the list — is `molf_core::layout`; here are
 //! `windows.json` that keeps it, the views of the terminals, and
-//! `reconcile`, which brings the GPUI windows in link with the model.
+//! `reconcile`, which brings the GPUI windows in line with the model.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -127,7 +127,7 @@ impl Shell {
     }
 
     /// Run one model operation, then — if it changed anything — bring the
-    /// windows in link with it and write the layout down. An operation that
+    /// windows in line with it and write the layout down. An operation that
     /// changed nothing (a session with no tab gone, a tab selected again) is
     /// not news for the windows.
     pub fn apply<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Workspace) -> R) -> R {
@@ -170,10 +170,10 @@ impl Shell {
     }
 
     /// Something let go in a gap of a strip: before its `index`-th tab, past
-    /// the end after the last one, or with `on_link` on the link between the
+    /// the end after the last one, or with `on_line` on the line between the
     /// sections (D123). A strip is the list laid on its side, so the gap is
     /// a place in the list — that of the tab it was dropped before, in that
-    /// tab's section; after the last tab, in its section; on the link, last
+    /// tab's section; after the last tab, in its section; on the line, last
     /// among the pinned — and the drop is the row's move there. The session
     /// joins the group at the same time.
     pub fn drop_in_strip(
@@ -181,14 +181,14 @@ impl Shell {
         dragged: Dragged,
         group: GroupId,
         index: usize,
-        on_link: bool,
+        on_line: bool,
         cx: &mut Context<Self>,
     ) {
         let moving = match dragged {
             Dragged::Tab(tab) => self.model().tab(tab).and_then(|t| t.session()),
             Dragged::Session(session) => Some(session),
         };
-        let drop = window::drop_in_strip(&self.layout.core, self.table.sessions(), moving, group, index, on_link);
+        let drop = window::drop_in_strip(&self.layout.core, self.table.sessions(), moving, group, index, on_line);
         self.drop_at(dragged, drop.place, cx);
         if let Some(row) = drop.row {
             let changes = self.table.arrange(row);

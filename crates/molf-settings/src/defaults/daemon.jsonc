@@ -2,7 +2,7 @@
 // read from disk. `daemon.json` overrides them key by key.
 {
   // What this host is called in every window and on every phone; null is
-  // its host name. Not how ssh reaches it: that is the window's hosts.
+  // its hostname. Not how ssh reaches it: that is the window's hosts.
   "name": null,
   // How long the daemon stays up with no living terminal and no window.
   "idle_exit_seconds": 1,

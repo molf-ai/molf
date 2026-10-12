@@ -263,7 +263,7 @@ fn a_daemon_of_another_build_with_sessions_asks_in_the_window(cx: &mut TestAppCo
     assert!(spawned_in(&daemon).is_empty(), "nothing started there");
     let window = cx.windows()[0];
     assert!(has(cx, window, "other-build"), "the question is in the window");
-    assert!(has(cx, window, "list-foot"), "and the link at the foot of the list stays");
+    assert!(has(cx, window, "list-foot"), "and the line at the foot of the list stays");
 
     press(cx, window, "other-build-restart");
     assert_eq!(daemon.0.replaced.get(), 1);

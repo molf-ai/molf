@@ -587,7 +587,7 @@ pub struct DaemonState {
     /// and the phone's microphone are not there.
     pub voice: bool,
     /// What this host is called (D218): `name` in daemon.json, else the
-    /// host name. The hello says it too, for a client that never subscribes.
+    /// hostname. The hello says it too, for a client that never subscribes.
     pub name: String,
     /// The phone's extra key rows (MB6): to a paired phone only, `None` to
     /// anybody else.

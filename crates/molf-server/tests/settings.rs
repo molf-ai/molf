@@ -89,7 +89,7 @@ fn the_agents_and_the_network_are_told() {
 
 /// D218: a host's name is its daemon.json's, in every hello and in the
 /// state, and told to every subscriber when it changes; without it, the
-/// host name.
+/// hostname.
 #[test]
 fn the_name_is_in_the_hello_and_told_when_it_changes() {
     let daemon = start();

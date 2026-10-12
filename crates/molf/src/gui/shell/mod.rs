@@ -6,7 +6,7 @@
 //! the settings window asks of it (`settings`).
 //!
 //! Every change of the layout goes through [`Shell::apply`], which runs one
-//! model operation and then brings the GPUI windows in link with the model —
+//! model operation and then brings the GPUI windows in line with the model —
 //! opening the ones it gained, closing the ones it lost (`reconcile`). Nothing
 //! else opens or closes a window, so "the tab is in two windows" has no place
 //! to happen (F6 in the archive, D79).

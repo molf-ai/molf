@@ -105,7 +105,7 @@ pub struct Status {
     /// This machine's link leaves the window nothing to show: its bar
     /// says why.
     pub bar: bool,
-    /// The list's foot has a link for it (D211). A host merely away
+    /// The list's foot has a line for it (D211). A host merely away
     /// whose rows are in the list has none: its rows say "offline".
     pub foot: bool,
 }
@@ -281,7 +281,7 @@ mod tests {
 
     /// A host away says its kind wherever it is shown — a wait, not in
     /// the attention colour — and only another host with no rows has a
-    /// link at the foot.
+    /// line at the foot.
     #[test]
     fn a_state_has_one_word() {
         let status = of(&lost(Reach::Ssh { destination: "devbox".into() }), &facts());

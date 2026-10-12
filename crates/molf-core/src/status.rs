@@ -244,7 +244,7 @@ mod tests {
     }
 
     /// A host away: Try again; only another host with no rows has
-    /// a link at the foot, and this machine's bar says it. Away is still a
+    /// a line at the foot, and this machine's bar says it. Away is still a
     /// wait, though another host's is a matter of attention (D157).
     #[test]
     fn a_host_away() {

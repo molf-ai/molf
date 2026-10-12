@@ -69,7 +69,7 @@ pub struct Policy {
     pub list_wait: Option<Duration>,
 }
 
-/// Why a link could not be made. `Said` is `ssh`'s own last link — data,
+/// Why a link could not be made. `Said` is `ssh`'s own last line — data,
 /// shown as it came; everything else is molf's own reason, worded by the
 /// client (D222).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -43,7 +43,7 @@ impl gpui_kit::Global for Others {}
 
 impl Others {
     fn get(cx: &mut TestAppContext, name: &str) -> Daemon {
-        cx.update(|cx| cx.global::<Others>().0.borrow().get(name).cloned().expect("a line to that host"))
+        cx.update(|cx| cx.global::<Others>().0.borrow().get(name).cloned().expect("a link to that host"))
     }
 }
 

@@ -5,7 +5,7 @@
 //!
 //! One list for every host (D211): Pinned, then Sessions, as with one.
 //! A session of another host carries its name under its own; this
-//! machine's carry none. What keeps a host from being served is one link
+//! machine's carry none. What keeps a host from being served is one line
 //! at the foot of the list, only while it does: a word, and a click for what
 //! to do about it — infrastructure stays out of sight while all is well.
 
@@ -606,7 +606,7 @@ fn trouble_details(
                 let close = close.clone();
                 move |_, _, cx| {
                     close(cx);
-                    crate::gui::settings::open_on(Some(crate::gui::settings::Section::HostId), Some(host), cx);
+                    crate::gui::settings::open_on(Some(crate::gui::settings::Section::Host), Some(host), cx);
                 }
             }))
         }

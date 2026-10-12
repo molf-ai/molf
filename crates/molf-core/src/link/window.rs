@@ -82,7 +82,7 @@ pub enum Effect {
     /// Another window process has the seat: hand the start over and leave.
     HandOver,
     /// The link went down before the seat was answered, the first time
-    /// since the last seat taken: worth a link in the log.
+    /// since the last seat taken: worth a line in the log.
     SeatLost,
     OpenWindow(OpenRequest),
     /// molf is switched off: the window ends.

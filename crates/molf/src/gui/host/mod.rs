@@ -2,9 +2,9 @@
 //! `hosts` names, each with a link to its daemon. Here the shell carries
 //! out what `molf_core::hosts` decides of the list — follows
 //! `hosts`, tries a new one, takes one out — and names them; the files
-//! beside say how one is reached (`link`), how
+//! beside say how one is reached (`driver`), how
 //! the window carries out its link (`link`; what the link decides is
-//! `molf_core::link`), which policy it has (`origin`), how it stands in
+//! `molf_core::link`), which way it goes (`reach`), how it stands in
 //! words (`status`), what its `ssh` asks (`ask`), and the dialog that adds
 //! one (`add`).
 

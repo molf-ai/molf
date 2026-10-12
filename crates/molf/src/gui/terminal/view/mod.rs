@@ -788,7 +788,7 @@ impl TerminalView {
                     .debug_selector(|| "terminal-host-settings".into())
                     .label(t!("host-settings"))
                     .on_click(move |_, _, cx| {
-                        crate::gui::settings::open_on(Some(crate::gui::settings::Section::HostId), Some(host), cx)
+                        crate::gui::settings::open_on(Some(crate::gui::settings::Section::Host), Some(host), cx)
                     })
             } else {
                 Button::new("reconnect")

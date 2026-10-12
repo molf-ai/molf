@@ -158,7 +158,7 @@ fn phone_sequence(seed: u64, log: &mut Vec<String>) {
         log.last_mut().expect("just pushed").push_str(&format!(" → {effects:?}"));
         if stale_news {
             assert!(effects.is_empty(), "news of a try that is over asked for {effects:?}");
-            assert_eq!(format!("{link:?}"), before, "news of a try that is over changed the line");
+            assert_eq!(format!("{link:?}"), before, "news of a try that is over changed the link");
         }
     }
 }
@@ -194,7 +194,7 @@ fn window_sequence(seed: u64, log: &mut Vec<String>) {
         log.last_mut().expect("just pushed").push_str(&format!(" → {effects:?}"));
         if stale_news {
             assert!(effects.is_empty(), "news of a try that is over asked for {effects:?}");
-            assert_eq!(format!("{link:?}"), before, "news of a try that is over changed the line");
+            assert_eq!(format!("{link:?}"), before, "news of a try that is over changed the link");
         }
     }
 }
@@ -272,7 +272,7 @@ fn order_sequence(seed: u64, log: &mut Vec<String>) {
                 log.push(format!("{} {key}", if pinned { "pin" } else { "unpin" }));
                 order.pin(listed(&came, &here), key);
                 let after = order.arrange(listed(&came, &here));
-                // It stands on the link between the sections; the rest keep
+                // It stands on the line between the sections; the rest keep
                 // their order.
                 let link = after.iter().filter(|k| came.iter().any(|(c, p)| c == *k && *p)).count();
                 let at = after.iter().position(|k| *k == key).expect("still listed");
@@ -312,10 +312,10 @@ impl Links {
                     assert!(old.is_none(), "host {host} added twice");
                 }
                 hosts::Effect::Drop(host) => {
-                    assert!(self.0.remove(host).is_some(), "host {host} dropped without a line");
+                    assert!(self.0.remove(host).is_some(), "host {host} dropped without a link");
                 }
                 hosts::Effect::Adopted { host, .. } => {
-                    self.0.get_mut(host).expect("adopted a line").1 = false;
+                    self.0.get_mut(host).expect("adopted a link").1 = false;
                 }
                 hosts::Effect::WriteHosts(_) | hosts::Effect::WriteVoiceHost(_) => {}
             }

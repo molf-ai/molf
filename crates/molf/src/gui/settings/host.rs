@@ -62,7 +62,7 @@ fn color(kind: Kind, colors: Colors) -> Hsla {
 
 impl SettingsView {
     /// The name as typed, into the host's `daemon.json`; empty, or the
-    /// host name itself, takes the key out and the host name stands.
+    /// hostname itself, takes the key out and the hostname stands.
     fn commit_name(&mut self, cx: &mut Context<Self>) {
         let typed = self.host.name.read(cx).value().trim().to_string();
         let shell = shell::shell(cx).read(cx);
@@ -240,7 +240,7 @@ fn confirm_remove(
                                 window.close_dialog(cx);
                                 // The page it was on is gone with it.
                                 let view = view.clone();
-                                view.update(cx, |view, cx| view.go(super::Section::HostId, cx));
+                                view.update(cx, |view, cx| view.go(super::Section::Host, cx));
                                 shell::later(cx, move |shell, cx| shell.remove_host(host, cx));
                             },
                         ),

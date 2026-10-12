@@ -22,7 +22,7 @@ fn remote() {
     std::fs::create_dir_all(&far_root).unwrap();
     let sshd = Sshd::start(&far_root, &server_binary());
     // The far side calls itself by its daemon.json (D218): without it, it
-    // would be this machine's host name, the test running on one machine.
+    // would be this machine's hostname, the test running on one machine.
     std::fs::create_dir_all(sshd.dirs.daemon_file().parent().unwrap()).unwrap();
     std::fs::write(sshd.dirs.daemon_file(), format!(r#"{{ "name": "{HOST}" }}"#)).unwrap();
     let app = App::launch_with(Options {

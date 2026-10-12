@@ -155,7 +155,7 @@ fn the_list_is_one_for_every_host(cx: &mut TestAppContext) {
     assert!(devbox.0.calls.borrow().iter().any(|call| matches!(call, Call::SetPinned { pinned: true, .. })));
 }
 
-/// D211: what keeps a host from being served is a link at the foot of
+/// D211: what keeps a host from being served is a line at the foot of
 /// the list, and only while it does; a click says what and offers what to do.
 #[gpui_kit::test]
 fn a_host_in_trouble_is_a_line_at_the_foot(cx: &mut TestAppContext) {
@@ -177,7 +177,7 @@ fn a_host_in_trouble_is_a_line_at_the_foot(cx: &mut TestAppContext) {
         crate::gui::host::link::LinkState::Connected
     );
     let mut vcx = VisualTestContext::from_window(window, cx);
-    assert!(vcx.debug_bounds("list-foot").is_none(), "back: the link is gone");
+    assert!(vcx.debug_bounds("list-foot").is_none(), "back: the line is gone");
 }
 
 /// D254, D260: beside a host — the foot of the list, the sidebar,
@@ -215,8 +215,8 @@ fn a_host_says_one_of_three_kinds(cx: &mut TestAppContext) {
 
     // Both at the foot, each with its one action in the popover.
     let mut vcx = VisualTestContext::from_window(window, cx);
-    for (link, action) in [("host-line-1", "host-start-1"), ("host-line-2", "host-restart-2")] {
-        let at = center(&mut vcx, link);
+    for (line, action) in [("host-line-1", "host-start-1"), ("host-line-2", "host-restart-2")] {
+        let at = center(&mut vcx, line);
         vcx.simulate_click(at, Modifiers::default());
         vcx.run_until_parked();
         center(&mut vcx, action);
@@ -228,9 +228,9 @@ fn a_host_says_one_of_three_kinds(cx: &mut TestAppContext) {
 /// What a question's askpass end reads back: the answer, `None` for no.
 fn read_answer(askpass: &std::os::unix::net::UnixStream) -> Option<String> {
     use std::io::BufRead as _;
-    let mut link = String::new();
-    std::io::BufReader::new(askpass).read_line(&mut link).unwrap();
-    serde_json::from_str::<crate::askpass::Reply>(link.trim()).expect("an answer").answer
+    let mut line = String::new();
+    std::io::BufReader::new(askpass).read_line(&mut line).unwrap();
+    serde_json::from_str::<crate::askpass::Reply>(line.trim()).expect("an answer").answer
 }
 
 /// A question from `host`'s `ssh`, as the askpass socket brings it.

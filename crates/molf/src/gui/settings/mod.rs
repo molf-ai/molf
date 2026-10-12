@@ -53,7 +53,7 @@ pub enum Section {
     Keyboard,
     Microphone,
     /// A host's own page: how it stands, its name, how it is reached.
-    HostId,
+    Host,
     Sessions,
     Agents,
     Agent(Agent),
@@ -111,7 +111,7 @@ impl Section {
             Section::Appearance | Section::Terminal | Section::Notifications => Some(File::Settings),
             Section::Microphone => Some(File::Settings),
             Section::Keyboard => Some(File::Keymap),
-            Section::HostId
+            Section::Host
             | Section::Sessions
             | Section::Agents
             | Section::Agent(_)
@@ -128,7 +128,7 @@ impl Section {
             Section::Notifications => "notifications",
             Section::Keyboard => "keyboard",
             Section::Microphone => "microphone",
-            Section::HostId => "host",
+            Section::Host => "host",
             Section::Sessions => "sessions",
             Section::Agents => "agents",
             Section::Agent(Agent::Claude) => "agent-claude",
@@ -384,7 +384,7 @@ impl SettingsView {
         let view = cx.entity();
         let mut out = Vec::new();
         for (host, name, word) in hosts {
-            let on = host == current && self.section == Section::HostId;
+            let on = host == current && self.section == Section::Host;
             let view = view.clone();
             let icon = if host == LOCAL { Glyph::Monitor } else { Glyph::Server };
             out.push(
@@ -405,7 +405,7 @@ impl SettingsView {
                     .when(!on, |this| this.text_color(colors.text).hover(|this| this.bg(colors.selected.opacity(0.5))))
                     .on_click(move |_, _, cx| {
                         shell::later(cx, move |shell, cx| shell.set_settings_host(host, cx));
-                        view.update(cx, |view, cx| view.go(Section::HostId, cx));
+                        view.update(cx, |view, cx| view.go(Section::Host, cx));
                     })
                     .child(Icon::new(icon).size(rems_from_px(15.)))
                     .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(name))
@@ -467,7 +467,7 @@ impl SettingsView {
             Section::Notifications => (t!("settings-notifications"), t!("settings-notifications-about")),
             Section::Keyboard => (t!("settings-keyboard"), t!("settings-keyboard-about")),
             Section::Microphone => (t!("settings-microphone"), t!("settings-microphone-about")),
-            Section::HostId => {
+            Section::Host => {
                 let shell = shell::shell(cx).read(cx);
                 let host = shell.settings_host();
                 let about = if host == LOCAL { t!("settings-host-here-about") } else { t!("settings-host-about") };
@@ -545,7 +545,7 @@ impl SettingsView {
             Section::Notifications => self.notifications_page(colors, cx),
             Section::Keyboard => self.keyboard_page(colors, window, cx),
             Section::Microphone => self.microphone_page(colors, window, cx),
-            Section::HostId => self.host_page(colors, window, cx),
+            Section::Host => self.host_page(colors, window, cx),
             Section::Sessions => self.sessions_page(colors, window, cx),
             Section::Agents => self.agents_page(colors, cx),
             Section::Agent(agent) => self.agent_page(agent, colors, cx),

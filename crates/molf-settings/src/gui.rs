@@ -127,7 +127,7 @@ pub enum Sound {
 /// Whose daemon turns dictation into text (D203).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Voice {
-    /// A host by its name in the window — this one's host name, or a
+    /// A host by its name in the window — this one's hostname, or a
     /// name from `hosts`; `null` chooses: the host of the session
     /// dictated into when its daemon has voice on, else the first that has.
     pub host: Option<String>,

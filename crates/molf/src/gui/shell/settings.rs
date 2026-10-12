@@ -47,7 +47,7 @@ impl Shell {
         self.settings_window = window;
     }
 
-    /// A settings page of a daemon that is not on the link, in words that
+    /// A settings page of a daemon that is not connected, in words that
     /// name its host when there are several (D258).
     pub fn daemon_away(&self, host: HostId) -> String {
         match self.daemon_named(host) {

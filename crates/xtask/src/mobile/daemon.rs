@@ -33,7 +33,7 @@ pub struct Daemon {
     /// agent's directory on `PATH`, its gate.
     env: Vec<(String, String)>,
     /// What the host calls itself in its `daemon.json` (D218); the
-    /// host's name without one.
+    /// hostname without one.
     name: Option<String>,
 }
 

@@ -21,7 +21,7 @@ use super::{
 };
 
 /// The name of the first host as the list of hosts shows it —
-/// the machine's host name, whatever this one is called.
+/// the machine's hostname, whatever this one is called.
 fn desk_name(emulator: &Emulator) -> Result<String, String> {
     let name = molf_platform::system::hostname().to_string();
     emulator.wait_for_text(&name)?;

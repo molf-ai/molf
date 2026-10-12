@@ -329,7 +329,7 @@ impl HostLink {
     }
 
     /// Copy, second half: the text, read by the daemon — soft-wrapped rows
-    /// come back as the one link they are, and rows the phone never held
+    /// come back as the one line they are, and rows the phone never held
     /// are there (T6). Blocks for the answer. Without a connection, the rows
     /// the phone held are the text; a history renumbered since is `Err`
     /// with the notice — nothing is copied rather than other text.

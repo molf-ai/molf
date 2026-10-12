@@ -42,8 +42,7 @@ impl Hub {
         registry.tell_changed(&change);
     }
 
-    /// What this host is called: `name` in daemon.json, else its host
-    /// name (D218).
+    /// What this host is called: `name` in daemon.json, else its hostname (D218).
     pub fn name(&self) -> String {
         name_of(&self.config.read().unwrap()).unwrap_or_else(|| self.machine.hostname.clone())
     }
@@ -69,7 +68,7 @@ impl Hub {
     }
 }
 
-/// `name` in daemon.json, if it says anything: blank is the host name.
+/// `name` in daemon.json, if it says anything: blank is the hostname.
 fn name_of(settings: &DaemonSettings) -> Option<String> {
     settings.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_string)
 }

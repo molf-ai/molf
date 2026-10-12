@@ -151,6 +151,9 @@ impl Shell {
         // answers it no.
         self.asked = Some(pending);
         self.drive(computer, Event::Question, cx);
+        // Neither: a line that is leaving takes no event and says nothing,
+        // and a question kept here would leave `askpass` waiting for good.
+        self.decline_question();
         cx.notify();
     }
 

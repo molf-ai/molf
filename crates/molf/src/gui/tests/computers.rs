@@ -343,6 +343,24 @@ fn a_question_goes_with_its_try(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "ask-sheet"), "taken out: gone");
 }
 
+/// D213: a question that comes while the window is going — its line no
+/// longer takes any event, so neither shows nor declines it — is still
+/// answered no, not left with `askpass` waiting.
+#[gpui_kit::test]
+fn a_question_while_the_window_goes_is_answered_no(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["slow-devbox"] }"#));
+    let window = cx.windows()[0];
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.drive(1, molf_core::line::Event::Leaving, cx)));
+    let (pending, askpass) =
+        crate::gui::computer::ask::Pending::for_tests(1, "slow-devbox", "Enter passphrase for key '/k/id_ed25519': ");
+    // Unanswered, the read would wait forever: a failure, not a hang.
+    askpass.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_ask(pending, cx)));
+    cx.run_until_parked();
+    assert_eq!(read_answer(&askpass), None);
+    assert!(!has(cx, window, "ask-sheet"));
+}
+
 /// D218: a computer is shown by the name its daemon gives itself, which
 /// follows a rename; what the window's files know it by does not change.
 #[gpui_kit::test]

@@ -11,6 +11,12 @@ use std::time::Duration;
 
 /// The variable a test sets for a daemon or a proxy it runs as a program:
 /// `login_shell=2000,start=1000`, milliseconds, any of the names below.
+///
+/// Read by the shipped program too, on purpose (D262): the tests run the
+/// program a person runs, and no gate keeps a test build apart from it
+/// (`cfg(test)` is off in an integration test's binary, a feature unifies
+/// into it). Harmless: whoever can set it owns the daemon, and it moves
+/// only how long that daemon waits on others.
 pub const ENV: &str = "MOLF_TEST_TIMING";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -186,11 +186,11 @@ impl Line {
                 let intended = line.closing(intended);
                 line.closed(attempt, intended, at, out);
             }),
-            E::Listed(attempt, listed, at) if self.line.current(attempt) && self.line.reached => {
-                self.listed(listed, at, out)
+            E::Synced(attempt, synced, at) if self.line.current(attempt) && self.line.reached => {
+                self.synced(synced, at, out)
             }
             // News of a try that is over says nothing about the one now.
-            E::Reached(_) | E::Failed(..) | E::Closed { .. } | E::Listed(..) => {}
+            E::Reached(_) | E::Failed(..) | E::Closed { .. } | E::Synced(..) => {}
             E::Fired(timer, at) => self.common(out, |line, out| line.fired(timer, at, out)),
             E::TryNow { replace } => self.common(out, |line, out| line.try_now(replace, out)),
             E::Restart => self.line.restart(),
@@ -198,9 +198,9 @@ impl Line {
         }
     }
 
-    fn listed(&mut self, listed: Result<(), Option<CallError>>, at: SystemTime, out: &mut Vec<Effect>) {
-        let ok = listed.is_ok();
-        self.common(out, |line, out| line.listed(listed, at, out));
+    fn synced(&mut self, synced: Result<(), Option<CallError>>, at: SystemTime, out: &mut Vec<Effect>) {
+        let ok = synced.is_ok();
+        self.common(out, |line, out| line.synced(synced, at, out));
         if ok {
             // Out of sight no screen is wanted: the return's ping attaches
             // them.

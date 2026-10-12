@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use molf_proto::{CallError, CallResult, RefusedReason, SessionInfo, Update, WirePath};
+use molf_proto::{CallError, CallResult, DaemonState, RefusedReason, SessionInfo, Update, WirePath};
 
 use super::Hub;
 use crate::{
@@ -11,6 +11,7 @@ use crate::{
     net::Peer,
     registry::Outbox,
     seat::{Open, Pending},
+    settings::extra_keys,
 };
 
 impl Hub {
@@ -42,11 +43,23 @@ impl Hub {
         self.consider_idle_exit();
     }
 
-    /// Answers `reply_id` with the list, and from then on tells `client`
-    /// what happens to it.
+    /// Answers `reply_id` with the daemon's state, and from then on tells
+    /// `client` what happens to it (D259). The configuration is read only
+    /// once the registry is held: `set_config` changes it under the same
+    /// lock, so a change is either in the answer or told after it. Read
+    /// before, a change in between reached every subscriber but this one,
+    /// which then held the old value until the next change.
     pub fn subscribe(&self, client: u64, reply_id: u32) {
-        let voice = self.config().voice.enabled;
-        self.registry.lock().unwrap().subscribe(client, reply_id, voice);
+        let mut registry = self.registry.lock().unwrap();
+        let config = self.config();
+        let state = DaemonState {
+            sessions: registry.snapshot(),
+            problems: registry.problems(),
+            voice: config.voice.enabled,
+            name: self.name(),
+            extra_keys: Some(extra_keys(&config)),
+        };
+        registry.subscribe(client, reply_id, state);
     }
 
     pub fn snapshot(&self) -> Vec<SessionInfo> {

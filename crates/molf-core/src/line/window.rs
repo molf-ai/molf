@@ -298,9 +298,9 @@ impl Line {
                 }
                 self.common(out, |line, out| line.closed(attempt, intended, at, out));
             }
-            E::Listed(attempt, listed, at) if line.current(attempt) && line.reached => self.listed(listed, at, out),
+            E::Synced(attempt, synced, at) if line.current(attempt) && line.reached => self.synced(synced, at, out),
             // News of a try that is over says nothing about the one now.
-            E::Reached(_) | E::Failed(..) | E::Closed { .. } | E::Listed(..) => {}
+            E::Reached(_) | E::Failed(..) | E::Closed { .. } | E::Synced(..) => {}
             E::Fired(timer, at) => self.common(out, |line, out| line.fired(timer, at, out)),
             E::TryNow { replace } => {
                 // A copy that failed is made again: the try that follows
@@ -350,11 +350,11 @@ impl Line {
         }
     }
 
-    fn listed(&mut self, listed: Result<(), Option<CallError>>, at: SystemTime, out: &mut Vec<Effect>) {
-        if listed.is_ok() {
+    fn synced(&mut self, synced: Result<(), Option<CallError>>, at: SystemTime, out: &mut Vec<Effect>) {
+        if synced.is_ok() {
             self.copy.quiet_replace = false;
         }
-        self.common(out, |line, out| line.listed(listed, at, out));
+        self.common(out, |line, out| line.synced(synced, at, out));
         if self.seat.is_some() && matches!(self.line.state, LinkState::NoSessionList(_)) {
             out.push(Effect::ShowWindow { list: false });
         }

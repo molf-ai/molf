@@ -87,8 +87,9 @@ fn the_agents_and_the_network_are_told() {
     assert_eq!(status.connected, 0);
 }
 
-/// D218: a computer's name is its daemon.json's, in every hello and told
-/// to everyone connected when it changes; without it, the host name.
+/// D218: a computer's name is its daemon.json's, in every hello and in the
+/// state, and told to every subscriber when it changes; without it, the
+/// host name.
 #[test]
 fn the_name_is_in_the_hello_and_told_when_it_changes() {
     let daemon = start();
@@ -101,9 +102,11 @@ fn the_name_is_in_the_hello_and_told_when_it_changes() {
     assert_eq!(first.name, first.host, "no name: the host's");
 
     let peer = connect(&daemon);
+    let CallResult::State(state) = peer.call(Call::Subscribe) else { panic!("no state") };
+    assert_eq!(state.name, first.host);
     peer.ok(Call::EditDaemonSettings { edits: vec![edit(&["name"], Some(json!("studio")))] });
     let told = peer.wait_for(|u| match u {
-        Update::Named { name } => Some(name.clone()),
+        Update::StateChanged(StateChange { name: Some(name), .. }) => Some(name.clone()),
         _ => None,
     });
     assert_eq!(told.as_deref(), Some("studio"));

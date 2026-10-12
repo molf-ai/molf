@@ -212,8 +212,8 @@ pub enum Event {
         intended: bool,
         at: SystemTime,
     },
-    /// The list of sessions came, or why not.
-    Listed(Attempt, Result<(), Option<CallError>>, SystemTime),
+    /// The daemon answered `Subscribe` with its state, or why not.
+    Synced(Attempt, Result<(), Option<CallError>>, SystemTime),
     /// A wait the line asked for is over, at `.1`.
     Fired(Timer, SystemTime),
     /// The person asked for a try now — Try again, Start, Restart with
@@ -398,10 +398,10 @@ impl Line {
         }
     }
 
-    /// The list came, or why not. A refusal the holder says itself is left
+    /// The daemon's state came, or why not. A refusal the holder says itself is left
     /// in `NoSessionList`.
-    fn listed(&mut self, listed: Result<(), Option<CallError>>, at: SystemTime, out: &mut Vec<Effect>) {
-        match listed {
+    fn synced(&mut self, synced: Result<(), Option<CallError>>, at: SystemTime, out: &mut Vec<Effect>) {
+        match synced {
             Ok(()) => self.state = LinkState::Connected,
             // A client that waits as long as the connection lives says the
             // refusal: the daemon beside the window that will not list

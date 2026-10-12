@@ -17,7 +17,7 @@ use molf_core::{
     provider::{Candidate, Capability},
     sessions,
 };
-use molf_proto::{Call, CallResult, InputEvent, SessionId, SessionInfo, Update};
+use molf_proto::{Call, CallResult, DaemonState, InputEvent, SessionId, Update};
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
 use crate::{
@@ -659,9 +659,9 @@ impl Inner {
         self.lists_take(lists::Event::Online(computer.to_string(), online));
     }
 
-    /// `computer`'s whole list.
-    pub(crate) fn listed(&self, computer: &str, list: Vec<SessionInfo>) {
-        self.lists_take(lists::Event::Listed(computer.to_string(), list));
+    /// `computer`'s daemon as `Subscribe` answered (D259).
+    pub(crate) fn synced(&self, computer: &str, state: DaemonState) {
+        self.lists_take(lists::Event::Synced(computer.to_string(), state));
     }
 
     /// An update of `computer`'s list.

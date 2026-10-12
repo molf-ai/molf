@@ -17,7 +17,7 @@ use molf_core::{
         window::{Effect, Event, Seat},
     },
 };
-use molf_proto::{Call, CallResult, DaemonProblem, Machine, RefusedReason, SessionInfo, SettingEdit, WirePath};
+use molf_proto::{Call, CallResult, DaemonProblem, DaemonState, Machine, RefusedReason, SettingEdit, WirePath};
 
 pub use molf_core::line::LinkState;
 
@@ -39,7 +39,7 @@ pub(in crate::gui) struct Line {
     /// What it decides: where it stands, when it is tried, and why not.
     pub(in crate::gui) core: molf_core::line::window::Line,
     pub(in crate::gui) link: Link,
-    /// Its daemon has voice input on (V8, `Update::Voice`).
+    /// Its daemon has voice input on (V8, `DaemonState::voice`).
     pub(in crate::gui) voice: bool,
     /// The daemon's machine, as its hello said (spec/remote.md RM7).
     pub(in crate::gui) machine: Machine,
@@ -289,20 +289,21 @@ impl Shell {
         self.request(HERE, request, |_, _, cx| cx.quit());
     }
 
-    /// The list and what follows it. Answered in order with the updates:
-    /// nothing that follows the snapshot is taken in before it.
+    /// The daemon's state and what follows it. Answered in order with the
+    /// updates (D240): nothing that follows the snapshot is taken in before
+    /// it.
     fn subscribe(&mut self, computer: Computer, attempt: molf_core::line::Attempt) {
-        self.request(computer, Call::SubscribeSessions, move |shell, result, cx| {
-            let (sessions, listed) = match result {
-                CallResult::Sessions { sessions } => (Some(sessions), Ok(())),
+        self.request(computer, Call::Subscribe, move |shell, result, cx| {
+            let (state, synced) = match result {
+                CallResult::State(state) => (Some(state), Ok(())),
                 CallResult::Error(error) => (None, Err(Some(error))),
                 _ => (None, Err(None)),
             };
             let Some(line) = shell.lines.get_mut(&computer) else { return };
             let current = line.core.current(attempt);
-            let effects = line.core.apply(common::Event::Listed(attempt, listed, std::time::SystemTime::now()));
-            if current && let Some(sessions) = sessions {
-                shell.on_snapshot(computer, sessions, cx);
+            let effects = line.core.apply(common::Event::Synced(attempt, synced, std::time::SystemTime::now()));
+            if current && let Some(state) = state {
+                shell.on_snapshot(computer, state, cx);
             }
             shell.carry_out(computer, effects, cx);
         });
@@ -320,11 +321,16 @@ impl Shell {
 
     /// A consistent picture of one daemon, and from here on only what
     /// follows it.
-    fn on_snapshot(&mut self, computer: Computer, sessions: Vec<SessionInfo>, cx: &mut Context<Self>) {
+    fn on_snapshot(&mut self, computer: Computer, state: DaemonState, cx: &mut Context<Self>) {
+        // The extra keys are a phone's; a window is never given them.
+        let line = self.line_mut(computer);
+        line.problems = state.problems.clone();
+        line.voice = state.voice;
+        line.machine.name = state.name.clone();
         // Online before the list goes in: what the list says to tell its
         // daemon ("seen") waits for the line (D244).
         let mut changes = self.table.set_online(computer, true);
-        changes.extend(self.table.replace(computer, sessions));
+        changes.extend(self.table.replace(computer, state));
         if self.settings_window.is_some() && computer == self.settings_computer {
             self.ask_daemon_settings();
         }

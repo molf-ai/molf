@@ -142,13 +142,13 @@ pub enum Call {
     /// Numeric counters for this connection only; no terminal content.
     ConnectionStats,
     // ---- sessions
-    /// A one-off snapshot. No events follow because of this call.
+    /// A one-off snapshot of the list. No events follow because of this call.
     ListSessions,
-    /// Snapshot plus everything after it (PR11): the reply carries the map and
-    /// the sessions as of one instant, and lifecycle/map updates reach this
-    /// connection strictly after that instant. Nothing of that kind is sent to
-    /// a connection that never subscribed.
-    SubscribeSessions,
+    /// The daemon's state and everything after it (PR11, D259): the reply is
+    /// `DaemonState` as of one instant, and the sessions' changes and
+    /// `StateChanged` reach this connection strictly after that instant.
+    /// Nothing of that kind is sent to a connection that never subscribed.
+    Subscribe,
     Spawn(Spawn),
     /// Subscribe to a session's screen. The reply is the full screen; deltas
     /// follow until `Detach`.
@@ -400,7 +400,7 @@ pub struct Machine {
     /// of that machine (T8).
     pub host: String,
     /// What the computer is called (D218): `name` in its daemon.json, else
-    /// `host`. `Update::Named` when it changes.
+    /// `host`. `StateChange::name` when it changes.
     pub name: String,
     pub os: Os,
     /// The daemon's home, canonical as session folders are: what a client
@@ -443,6 +443,8 @@ pub enum CallResult {
     Sessions {
         sessions: Vec<SessionInfo>,
     },
+    /// The answer to `Subscribe`.
+    State(DaemonState),
     /// The process started. It may have ended already: a program that exits
     /// before the daemon lists it is never announced, and one that exits
     /// after is removed by an update sent before this answer. The list is
@@ -543,13 +545,9 @@ pub enum Update {
     /// The daemon is stopping because it was told to. A client that sees this
     /// does not start a new one (PR16).
     ShuttingDown,
-    /// What is wrong with the daemon now that no call caused and the person
-    /// should know about, whole: it replaces every earlier set, and an empty
-    /// one means nothing is wrong. Sent to a subscriber right after the
-    /// answer to `SubscribeSessions`, and again whenever the set changes.
-    Problems {
-        problems: Vec<DaemonProblem>,
-    },
+    /// To every subscriber: a part of `DaemonState` other than the list is
+    /// different now (D259).
+    StateChanged(StateChange),
     /// To every subscriber: a phone was just paired, for the window's
     /// notification (MB4). A phone gets it too and has no use for it.
     DevicePaired {
@@ -563,26 +561,60 @@ pub enum Update {
         id: u64,
         reason: PairingClosedReason,
     },
-    /// To remote clients only, right after `Hello` and whenever
-    /// daemon.json is reread: the phone's extra key rows (MB6).
-    MobileSettings {
-        extra_keys: Vec<Vec<ExtraKey>>,
-    },
-    /// To a subscriber right after `Problems`, and to every subscriber
-    /// whenever `voice.enabled` in daemon.json changes (V8): with it off
-    /// the window's key and the phone's microphone are not there. A client
-    /// that never heard this takes voice as off.
-    Voice {
-        enabled: bool,
-    },
-    /// To everyone, whenever `name` in daemon.json changes (D218): what this
-    /// computer is called now.
-    Named {
-        name: String,
-    },
     /// To a connection that asked with `SubscribeDaemonSettings`, whenever
     /// the values of `daemon.json` change: an editor's save or an edit.
     DaemonSettings(DaemonSettingsState),
+}
+
+/// What a subscriber holds of its daemon (D259): the answer to `Subscribe`,
+/// built under the lock every change is sent under, so nothing a client
+/// hears after it is older than it. The sessions change by `SessionAdded`,
+/// `SessionChanged` and `SessionRemoved`; every other part is replaced whole
+/// by `StateChanged`. No revision: a connection's stream is already in
+/// order, and a client that reconnects always starts from a new snapshot.
+///
+/// `daemon.json`'s values are not here: only the settings window asks for
+/// them (`SubscribeDaemonSettings`, local clients only), and every window
+/// and phone would otherwise carry the whole file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DaemonState {
+    /// In the order of the list (S3).
+    pub sessions: Vec<SessionInfo>,
+    /// What is wrong with the daemon that no call caused and the person
+    /// should know about; empty when nothing is.
+    pub problems: Vec<DaemonProblem>,
+    /// `voice.enabled` in daemon.json (V8): with it off the window's key
+    /// and the phone's microphone are not there.
+    pub voice: bool,
+    /// What this computer is called (D218): `name` in daemon.json, else the
+    /// host name. The hello says it too, for a client that never subscribes.
+    pub name: String,
+    /// The phone's extra key rows (MB6): to a paired phone only, `None` to
+    /// anybody else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+}
+
+/// The parts of `DaemonState` that are different now, each whole; `None` is
+/// a part that is not. One message, not one per part: daemon.json reread
+/// may change several at once, and each client takes in what it shows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StateChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problems: Option<Vec<DaemonProblem>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// To a paired phone only, as in `DaemonState`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+}
+
+impl StateChange {
+    pub fn is_empty(&self) -> bool {
+        *self == StateChange::default()
+    }
 }
 
 /// A code and its data; the words are the window's (L5). `detail` is what

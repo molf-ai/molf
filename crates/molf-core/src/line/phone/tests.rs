@@ -49,7 +49,7 @@ fn serving() -> Line {
     let mut line = phone();
     line.apply(L::Start);
     line.apply(L::Reached(1));
-    line.apply(L::Listed(1, Ok(()), T0));
+    line.apply(L::Synced(1, Ok(()), T0));
     assert!(line.connected());
     line
 }
@@ -166,7 +166,7 @@ fn a_line_made_in_the_background_waits_for_the_return_to_show() {
     line.apply(L::Start);
     line.apply(Event::Backgrounded);
     line.apply(L::Reached(1));
-    let effects = line.apply(L::Listed(1, Ok(()), T0));
+    let effects = line.apply(L::Synced(1, Ok(()), T0));
     assert!(!effects.iter().any(|e| matches!(e, Effect::Resume { .. })), "{effects:?}");
     assert_eq!(line.apply(Event::Foreground), [Effect::Ping(1)]);
     assert_eq!(line.apply(Event::Pinged(1, true)), [Effect::Resume { whole: true }]);
@@ -178,12 +178,12 @@ fn a_line_made_in_the_background_waits_for_the_return_to_show() {
     line.apply(L::Start);
     line.apply(Event::Backgrounded);
     line.apply(L::Reached(1));
-    line.apply(L::Listed(1, Ok(()), T0));
+    line.apply(L::Synced(1, Ok(()), T0));
     line.apply(Event::NetworkChanged);
     line.apply(Event::Foreground);
     let a = line.attempt();
     line.apply(L::Reached(a));
-    assert!(line.apply(L::Listed(a, Ok(()), T0)).contains(&Effect::Resume { whole: true }), "a new connection");
+    assert!(line.apply(L::Synced(a, Ok(()), T0)).contains(&Effect::Resume { whole: true }), "a new connection");
 }
 
 /// The review of 2026-10-12, on the phone: a list that fails, or never
@@ -211,7 +211,7 @@ fn a_line_without_its_list_is_made_again() {
     let mut line = phone();
     line.apply(L::Start);
     line.apply(L::Reached(1));
-    let effects = line.apply(L::Listed(1, Err(None), T0));
+    let effects = line.apply(L::Synced(1, Err(None), T0));
     assert_eq!(effects[0], Effect::Line(E::Disconnect));
     assert_eq!(waits(&effects), [QUICK]);
 }

@@ -257,7 +257,7 @@ fn allowed_to_phones(call: &Call) -> bool {
         call,
         Call::ConnectionStats
             | Call::ListSessions
-            | Call::SubscribeSessions
+            | Call::Subscribe
             | Call::Spawn(_)
             | Call::Attach { .. }
             | Call::Detach { .. }
@@ -461,7 +461,6 @@ impl Connection {
             ClientMessage::Hello(hello) => match (self.peer, hello.role) {
                 // Over the network the listener has decided already: a phone
                 // or a guest, whatever the hello says (D206, D234).
-                (Some(Peer::Device(_)), _) => self.tell_mobile_settings(),
                 (Some(_), _) => {}
                 (None, Role::Watcher) => self.hub.client_watches(self.client),
                 (None, Role::WindowAfar | Role::Phone) => self.hub.client_is_window_afar(self.client),
@@ -490,13 +489,6 @@ impl Connection {
         Ok(())
     }
 
-    /// The rows of extra keys are this host's to decide (MB6), and a paired
-    /// phone's to know.
-    fn tell_mobile_settings(&self) {
-        let extra_keys = crate::settings::extra_keys(&self.hub.config());
-        self.outbox.update(Update::MobileSettings { extra_keys });
-    }
-
     /// A guest's one call. Right, it is a device from here on and the
     /// connection goes on as a paired one; wrong, or anything else, and the
     /// connection ends.
@@ -514,7 +506,6 @@ impl Connection {
                 self.guest_deadline = None;
                 self.hub.set_peer(self.client, Peer::Device(fingerprint));
                 self.outbox.reply(id, CallResult::Ok);
-                self.tell_mobile_settings();
                 Ok(())
             }
             Err(error) => {
@@ -648,7 +639,7 @@ impl Connection {
                 CallResult::ConnectionStats { pending_messages, high_water_messages }
             }
             Call::ListSessions => CallResult::Sessions { sessions: hub.snapshot() },
-            Call::SubscribeSessions => {
+            Call::Subscribe => {
                 hub.subscribe(self.client, id);
                 return None;
             }

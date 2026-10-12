@@ -357,7 +357,13 @@ fn a_computer_is_shown_by_its_own_name(cx: &mut TestAppContext) {
     // The stand-in's hello names the machine the test runs on.
     assert_eq!(names(cx), (molf_platform::host::name().to_string(), "devbox".to_string()));
     cx.update(|cx| {
-        shell::shell(cx).update(cx, |shell, cx| shell.on_update(1, Update::Named { name: "studio".into() }, cx))
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.on_update(
+                1,
+                Update::StateChanged(molf_proto::StateChange { name: Some("studio".into()), ..Default::default() }),
+                cx,
+            )
+        })
     });
     assert_eq!(names(cx), ("studio".to_string(), "devbox".to_string()));
 }
@@ -586,7 +592,13 @@ fn the_top_bar_says_every_computers_problems(cx: &mut TestAppContext) {
     let problem = molf_proto::DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
     let say = |cx: &mut TestAppContext, computer, problems: Vec<molf_proto::DaemonProblem>| {
         cx.update(|cx| {
-            shell::shell(cx).update(cx, |shell, cx| shell.on_update(computer, Update::Problems { problems }, cx))
+            shell::shell(cx).update(cx, |shell, cx| {
+                shell.on_update(
+                    computer,
+                    Update::StateChanged(molf_proto::StateChange { problems: Some(problems), ..Default::default() }),
+                    cx,
+                )
+            })
         });
     };
     say(cx, crate::gui::table::HERE, vec![problem.clone()]);

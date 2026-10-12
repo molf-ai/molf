@@ -81,7 +81,7 @@ pub enum VoiceFailure {
     /// environment names a key.
     NoApiKey,
     /// `voice.enabled` in daemon.json is off (V8): a client that heard
-    /// `Update::Voice` never asks, so this is for one that did not.
+    /// that voice is off never asks, so this is for one that did not.
     Disabled,
     /// More audio than one request carries.
     TooLong,

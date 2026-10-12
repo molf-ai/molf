@@ -69,7 +69,7 @@ impl Key for (String, u64) {
 
 #[derive(Debug, Clone)]
 pub enum Event<K: Key> {
-    /// The whole list of a computer, as `SubscribeSessions` answers it.
+    /// The whole list of a computer, as `Subscribe` answers it.
     Listed(K::Computer, Vec<SessionInfo>),
     /// An update of a computer's daemon; what is not about the list is
     /// nothing here.

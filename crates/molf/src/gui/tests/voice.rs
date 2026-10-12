@@ -64,8 +64,13 @@ fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppConte
     assert!(!recording(cx), "no recording while voice is off");
 
     cx.update(|cx| {
-        shell::shell(cx)
-            .update(cx, |shell, cx| shell.on_update(crate::gui::table::HERE, Update::Voice { enabled: true }, cx))
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.on_update(
+                crate::gui::table::HERE,
+                Update::StateChanged(molf_proto::StateChange { voice: Some(true), ..Default::default() }),
+                cx,
+            )
+        })
     });
     cx.simulate_keystrokes(window, "ctrl-q");
     cx.run_until_parked();
@@ -134,7 +139,15 @@ fn dictation_goes_to_the_computer_that_can_hear_it(cx: &mut TestAppContext) {
     assert_eq!(hearer(cx, Some(0)), Some(1), "this machine has voice off: devbox hears it");
     assert_eq!(hearer(cx, None), Some(1));
 
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(0, Update::Voice { enabled: true }, cx)));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.on_update(
+                0,
+                Update::StateChanged(molf_proto::StateChange { voice: Some(true), ..Default::default() }),
+                cx,
+            )
+        })
+    });
     assert_eq!(hearer(cx, Some(0)), Some(0), "the session's own computer first");
     assert_eq!(hearer(cx, Some(1)), Some(1));
 
@@ -181,7 +194,15 @@ fn runs_on_only_with_two_computers_that_hear(cx: &mut TestAppContext) {
     let mut vcx = VisualTestContext::from_window(settings, cx);
     assert!(vcx.debug_bounds("go-runs-on").is_none(), "no pointer to a row that is not there");
 
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(0, Update::Voice { enabled: true }, cx)));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.on_update(
+                0,
+                Update::StateChanged(molf_proto::StateChange { voice: Some(true), ..Default::default() }),
+                cx,
+            )
+        })
+    });
     assert_eq!(choice(cx), Some(Choice::Automatic));
     let mut vcx = VisualTestContext::from_window(settings, cx);
     vcx.run_until_parked();
@@ -208,7 +229,15 @@ fn the_reason_dictation_cannot_start_names_the_chosen_computer(cx: &mut TestAppC
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.edit_settings(vec![edit], cx)));
     cx.run_until_parked();
     assert_eq!(why(cx), None);
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(1, Update::Voice { enabled: false }, cx)));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.on_update(
+                1,
+                Update::StateChanged(molf_proto::StateChange { voice: Some(false), ..Default::default() }),
+                cx,
+            )
+        })
+    });
     let name = cx.update(|cx| shell::shell(cx).read(cx).computer_name(1));
     assert_eq!(why(cx), Some(NoHearer::OffThere(name)));
 
@@ -218,6 +247,14 @@ fn the_reason_dictation_cannot_start_names_the_chosen_computer(cx: &mut TestAppC
     });
     cx.run_until_parked();
     assert_eq!(why(cx), None, "automatic: this machine hears");
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(0, Update::Voice { enabled: false }, cx)));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.on_update(
+                0,
+                Update::StateChanged(molf_proto::StateChange { voice: Some(false), ..Default::default() }),
+                cx,
+            )
+        })
+    });
     assert_eq!(why(cx), Some(NoHearer::Nowhere));
 }

@@ -14,7 +14,7 @@ pub(super) struct StandIn {
     pub(super) exit_at_once: std::cell::Cell<bool>,
     /// What `RegisterGui` is answered with, when not the seat.
     pub(super) register: RefCell<Option<CallResult>>,
-    /// News sent ahead of the answer to `SubscribeSessions`: what reaches the
+    /// News sent ahead of the answer to `Subscribe`: what reaches the
     /// window between taking the seat and having the list.
     pub(super) before_list: RefCell<Vec<Update>>,
     /// Every call, in the order it was made.
@@ -58,6 +58,13 @@ pub(super) struct StandIn {
 }
 
 impl StandIn {
+    pub(super) fn machine(&self) -> molf_proto::Machine {
+        self.machine
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| molf_client::machine::local(&molf_platform::Dirs::new("/c", "/s", "/r")))
+    }
+
     pub(super) fn daemon_settings(&self) -> molf_proto::DaemonSettingsState {
         let mut json = self.daemon_json.borrow_mut();
         let values = json
@@ -90,13 +97,14 @@ impl StandIn {
         self.calls.borrow_mut().push(call.clone());
         match call {
             Call::RegisterGui => (self.register.borrow().clone().unwrap_or(CallResult::Ok), Vec::new()),
-            Call::SubscribeSessions => {
-                // The daemon says whether voice is on right after Hello (V8);
-                // the stand-in says it with the list, which is the first
-                // thing the window asks for.
-                let mut updates = vec![Update::Voice { enabled: !self.voice_off.get() }];
-                updates.append(&mut self.before_list.borrow_mut());
-                (CallResult::Sessions { sessions: sessions.clone() }, updates)
+            Call::Subscribe => {
+                let state = molf_proto::DaemonState {
+                    sessions: sessions.clone(),
+                    voice: !self.voice_off.get(),
+                    name: self.machine().name,
+                    ..Default::default()
+                };
+                (CallResult::State(state), std::mem::take(&mut *self.before_list.borrow_mut()))
             }
             Call::Spawn(spawn) => {
                 let mut next = self.next.borrow_mut();
@@ -191,11 +199,7 @@ pub(super) struct Daemon(pub(super) Rc<StandIn>);
 
 impl Daemon {
     pub(super) fn machine(&self) -> molf_proto::Machine {
-        self.0
-            .machine
-            .borrow()
-            .clone()
-            .unwrap_or_else(|| molf_client::machine::local(&molf_platform::Dirs::new("/c", "/s", "/r")))
+        self.0.machine()
     }
 }
 

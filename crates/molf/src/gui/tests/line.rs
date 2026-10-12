@@ -49,8 +49,13 @@ fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
     };
     let say = |cx: &mut TestAppContext, problems: Vec<molf_proto::DaemonProblem>| {
         cx.update(|cx| {
-            shell::shell(cx)
-                .update(cx, |shell, cx| shell.on_update(crate::gui::table::HERE, Update::Problems { problems }, cx))
+            shell::shell(cx).update(cx, |shell, cx| {
+                shell.on_update(
+                    crate::gui::table::HERE,
+                    Update::StateChanged(molf_proto::StateChange { problems: Some(problems), ..Default::default() }),
+                    cx,
+                )
+            })
         });
     };
     let not_written = molf_proto::DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() };

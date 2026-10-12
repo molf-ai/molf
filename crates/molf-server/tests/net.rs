@@ -119,16 +119,36 @@ fn devices(desk: &Peer) -> Vec<DeviceInfo> {
     }
 }
 
-fn subscribe(peer: &Peer) {
-    assert!(matches!(peer.call(Call::SubscribeSessions), CallResult::Sessions { .. }));
+fn subscribe(peer: &Peer) -> DaemonState {
+    match peer.call(Call::Subscribe) {
+        CallResult::State(state) => state,
+        other => panic!("Subscribe: {other:?}"),
+    }
 }
 
-fn problems(peer: &Peer) -> Vec<DaemonProblem> {
+/// Whether the daemon's problems come to satisfy `accept`: those of the
+/// snapshot, then each set told after it.
+fn problems_reach(peer: &Peer, state: &DaemonState, accept: impl Fn(&[DaemonProblem]) -> bool) -> bool {
+    if accept(&state.problems) {
+        return true;
+    }
+    while let Some(problems) = peer.wait_for(|u| match u {
+        Update::StateChanged(StateChange { problems: Some(problems), .. }) => Some(problems.clone()),
+        _ => None,
+    }) {
+        if accept(&problems) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The next value of one part of the state told after the snapshot.
+fn changed<T>(peer: &Peer, part: impl Fn(&StateChange) -> Option<T>) -> Option<T> {
     peer.wait_for(|u| match u {
-        Update::Problems { problems } => Some(problems.clone()),
+        Update::StateChanged(change) => part(change),
         _ => None,
     })
-    .expect("a Problems update")
 }
 
 // ------------------------------------------------------------------ pairing
@@ -315,20 +335,19 @@ fn a_guest_learns_nothing_of_the_host_until_it_has_paired() {
     let desk = connect(&daemon);
     let link = open_pairing(&desk);
     let guest = connect_phone(link.addrs[0], &phone(), link.fingerprint).expect("a guest");
-    let settings = |peer: &Peer| {
+    let told = |peer: &Peer| {
         let mut count = 0;
         while let Ok(event) = peer.events.recv_timeout(Duration::from_secs(1)) {
-            if let molf_client::Event::Update(update) = event
-                && matches!(*update, Update::MobileSettings { .. })
-            {
+            if matches!(event, molf_client::Event::Update(_)) {
                 count += 1;
             }
         }
         count
     };
-    assert_eq!(settings(&guest), 0, "the extra keys went to a certificate nobody paired");
+    assert_eq!(told(&guest), 0, "a certificate nobody paired was told something");
     assert!(matches!(guest.call(Call::Pair { secret: link.secret.clone(), name: "Pixel 8".into() }), CallResult::Ok));
-    assert_eq!(settings(&guest), 1, "the paired phone was not told its extra keys");
+    let rows = subscribe(&guest).extra_keys.expect("the paired phone was not given its extra keys");
+    assert_eq!(rows.len(), 2);
 }
 
 /// A TLS record header that promises more than will ever come.
@@ -457,7 +476,6 @@ fn a_named_interface_is_listened_on_as_its_addresses_come_and_go() {
         start_remote_with(r#"{ "net": { "enabled": true, "listen": ["fake0:0"] } }"#, Box::new(addresses.clone()));
     let desk = connect(&daemon);
     subscribe(&desk);
-    let _ = problems(&desk);
     std::thread::sleep(Duration::from_millis(300));
     assert!(daemon.hub.net_addrs().is_empty(), "listened with no address");
     let error = desk.error(Call::OpenPairing);
@@ -483,9 +501,8 @@ fn a_wildcard_is_a_problem_and_not_a_port() {
         Box::new(molf_server::SystemAddresses),
     );
     let desk = connect(&daemon);
-    subscribe(&desk);
-    let found = until(|| {
-        let problems = problems(&desk);
+    let state = subscribe(&desk);
+    let found = problems_reach(&desk, &state, |problems| {
         problems.iter().any(|p| matches!(p, DaemonProblem::NetListen { listen, .. } if listen == "0.0.0.0:0"))
     });
     assert!(found, "no problem about the wildcard");
@@ -506,8 +523,10 @@ fn an_unreadable_key_is_a_problem_and_never_a_new_key() {
     let hub = molf_server::run_in_process_with(dirs.clone(), Box::new(FakeAddresses::default())).expect("daemon");
     let daemon = Daemon { hub, dirs, _temp: temp };
     let desk = connect(&daemon);
-    subscribe(&desk);
-    let found = until(|| problems(&desk).iter().any(|p| matches!(p, DaemonProblem::NetIdentity { .. })));
+    let state = subscribe(&desk);
+    let found = problems_reach(&desk, &state, |problems| {
+        problems.iter().any(|p| matches!(p, DaemonProblem::NetIdentity { .. }))
+    });
     assert!(found, "no problem about the key");
     std::thread::sleep(Duration::from_millis(300));
     assert!(daemon.hub.net_addrs().is_empty(), "listened without an identity");
@@ -560,31 +579,23 @@ fn with_the_network_on_the_daemon_outlives_its_last_window() {
 // ------------------------------------------------------------------ what a phone may do
 
 #[test]
-fn the_phone_gets_the_extra_keys_after_hello_and_on_every_reread_and_the_window_never() {
+fn the_phone_gets_the_extra_keys_with_its_state_and_on_every_reread_and_the_window_never() {
     let daemon = start_remote();
     listening(&daemon);
     let desk = connect(&daemon);
     let identity = phone();
     let (live, result) = pair(&open_pairing(&desk), &identity, "Pixel");
     assert!(matches!(result, CallResult::Ok));
-    let rows = live.wait_for(|u| match u {
-        Update::MobileSettings { extra_keys } => Some(extra_keys.clone()),
-        _ => None,
-    });
-    let rows = rows.expect("MobileSettings after Hello");
+    // Voice is off until daemon.json says (V8), and every subscriber is
+    // told with the list, then on every change.
+    let phone_state = subscribe(&live);
+    let desk_state = subscribe(&desk);
+    let rows = phone_state.extra_keys.expect("the extra keys with the phone's state");
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0][0].key, "ESC");
     assert_eq!(rows[0][2], ExtraKey { key: "-".into(), popup: Some("|".into()) });
-    // Voice is off until daemon.json says (V8), and every subscriber is
-    // told with the list, then on every change.
-    let voice = |u: &Update| match u {
-        Update::Voice { enabled } => Some(*enabled),
-        _ => None,
-    };
-    subscribe(&live);
-    subscribe(&desk);
-    assert_eq!(live.wait_for(voice), Some(false), "Voice with the phone's list");
-    assert_eq!(desk.wait_for(voice), Some(false), "Voice with the window's list");
+    assert_eq!(desk_state.extra_keys, None, "the window got the extra keys");
+    assert!(!phone_state.voice && !desk_state.voice, "voice on before daemon.json said so");
 
     daemon_json(
         daemon.dirs.config.parent().unwrap(),
@@ -592,23 +603,15 @@ fn the_phone_gets_the_extra_keys_after_hello_and_on_every_reread_and_the_window_
             r#", "voice": { "enabled": true }, "mobile": { "extra_keys": [["F1", { "key": "a", "popup": "b" }]] }"#,
         ),
     );
-    let rows = live.wait_for(|u| match u {
-        Update::MobileSettings { extra_keys } if extra_keys.len() == 1 => Some(extra_keys.clone()),
-        _ => None,
-    });
+    // One change, both parts in it.
+    let change = changed(&live, |c| c.extra_keys.is_some().then(|| c.clone())).expect("a change after the reread");
     assert_eq!(
-        rows.expect("MobileSettings after the reread"),
+        change.extra_keys.unwrap(),
         vec![vec![ExtraKey { key: "F1".into(), popup: None }, ExtraKey { key: "a".into(), popup: Some("b".into()) }]]
     );
-    assert_eq!(live.wait_for(voice), Some(true), "Voice on, to the phone");
-    assert_eq!(desk.wait_for(voice), Some(true), "Voice on, to the window");
-
-    subscribe(&desk);
-    let _ = problems(&desk);
-    assert!(
-        desk.wait_for(|u| matches!(u, Update::MobileSettings { .. }).then_some(())).is_none(),
-        "the window got MobileSettings"
-    );
+    assert_eq!(change.voice, Some(true), "voice on, to the phone");
+    let change = changed(&desk, |c| c.voice.map(|_| c.clone())).expect("voice on, to the window");
+    assert_eq!((change.voice, change.extra_keys), (Some(true), None), "the window got the extra keys");
 }
 
 #[test]
@@ -659,7 +662,7 @@ fn transcribe_from_the_phone_reaches_the_daemons_service() {
         daemon.dirs.config.parent().unwrap(),
         r#"{ "net": { "enabled": true, "listen": ["lo:0"] }, "voice": { "enabled": true } }"#,
     );
-    assert_eq!(live.wait_for(|u| matches!(u, Update::Voice { enabled: true }).then_some(())), Some(()));
+    assert_eq!(changed(&live, |c| c.voice), Some(true));
     let error = live.error(Call::Transcribe { audio: molf_voice::wav::wrap(&[0; 3200]) });
     assert_eq!(error.voice_failure(), Some(&VoiceFailure::NoApiKey), "the call did not reach the service");
     let error = live.error(Call::Transcribe { audio: vec![0; molf_voice::MAX_AUDIO_BYTES + 1] });

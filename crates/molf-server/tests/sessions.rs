@@ -34,7 +34,7 @@ fn a_snapshot_and_the_events_after_it_never_lose_a_session() {
     let before = first.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
 
     let watcher = connect(&daemon);
-    let CallResult::Sessions { sessions, .. } = watcher.call(Call::SubscribeSessions) else { panic!() };
+    let CallResult::State(DaemonState { sessions, .. }) = watcher.call(Call::Subscribe) else { panic!() };
     assert_eq!(sessions.iter().map(|s| s.id).collect::<Vec<_>>(), vec![before.id]);
 
     let after = first.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
@@ -94,7 +94,7 @@ fn letting_go_of_a_key_after_the_end_is_not_refused() {
 fn a_program_that_exits_at_once_leaves_no_session() {
     let daemon = start();
     let peer = connect(&daemon);
-    peer.call(Call::SubscribeSessions);
+    peer.call(Call::Subscribe);
     for _ in 0..20 {
         let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "exit 3"]);
         assert!(until(|| !daemon.hub.has_session(session.id)), "remaining sessions: {:?}", daemon.hub.sessions());
@@ -107,7 +107,7 @@ fn a_program_that_exits_at_once_leaves_no_session() {
 fn natural_exit_removes_the_session() {
     let daemon = start();
     let peer = connect(&daemon);
-    peer.call(Call::SubscribeSessions);
+    peer.call(Call::Subscribe);
     let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
     let mut replica = peer.attach(session.id);
     peer.type_line(&session, "echo before-exit");
@@ -156,7 +156,7 @@ fn a_missing_folder_is_an_error_and_never_a_shell_somewhere_else() {
 fn kill_removes_the_session_and_says_so() {
     let daemon = start();
     let peer = connect(&daemon);
-    peer.call(Call::SubscribeSessions);
+    peer.call(Call::Subscribe);
     let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
     assert_eq!(
         peer.error(Call::Kill { session: session.id, incarnation: 5, if_idle: false }).code,
@@ -180,7 +180,7 @@ fn kill_removes_the_session_and_says_so() {
 fn kill_if_idle_spares_a_running_program_and_names_it() {
     let daemon = start();
     let peer = connect(&daemon);
-    peer.call(Call::SubscribeSessions);
+    peer.call(Call::Subscribe);
     let busy = |error: CallError| {
         assert_eq!(error.code, ErrorCode::Refused, "{error:?}");
         let details = error.details.unwrap_or_default();
@@ -304,7 +304,7 @@ fn a_clipboard_write_goes_to_the_gui_only() {
     let gui = connect(&daemon);
     gui.ok(Call::RegisterGui);
     let other = connect(&daemon);
-    other.call(Call::SubscribeSessions);
+    other.call(Call::Subscribe);
     // "copied" and "picked" in base64, then a title as a marker that both
     // writes are behind us.
     let script = "printf '\\033]52;c;Y29waWVk\\007\\033]52;p;cGlja2Vk\\007\\033]0;done\\007'; exec sleep 30";
@@ -581,7 +581,7 @@ fn a_watcher_does_not_keep_the_daemon() {
     let daemon = start();
     let window = connect(&daemon);
     let watcher = connect_watcher(&daemon);
-    let CallResult::Sessions { sessions } = watcher.call(Call::SubscribeSessions) else { panic!() };
+    let CallResult::State(DaemonState { sessions, .. }) = watcher.call(Call::Subscribe) else { panic!() };
     assert!(sessions.is_empty());
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(!daemon.hub.has_left(), "a window keeps it");

@@ -399,29 +399,28 @@ impl Shell {
             // computer's daemon stopping closes nothing here: its section
             // says so (spec/remote.md RM11).
             Update::ShuttingDown => self.drive(computer, molf_core::line::window::Event::ShuttingDown, cx),
-            // Beside the configuration's problems, with the same badge.
-            Update::Problems { problems } => {
-                self.line_mut(computer).problems = problems;
+            // What `Subscribe` answered, a part at a time (D259). The
+            // problems sit beside the configuration's, with the same badge;
+            // each daemon says whether it recognises, and which one does is
+            // chosen per dictation (D203). The extra keys are a phone's.
+            Update::StateChanged(change) => {
+                let line = self.line_mut(computer);
+                if let Some(problems) = change.problems {
+                    line.problems = problems;
+                }
+                if let Some(voice) = change.voice {
+                    line.voice = voice;
+                }
+                if let Some(name) = change.name {
+                    line.machine.name = name;
+                }
                 cx.notify();
             }
             // A phone came in through the pairing dialog or `molf --pair`
             // (MB4): said where the person is, whichever of the two it was.
             Update::DevicePaired { device } => self.notice(t!("device-paired", name = device.name), cx),
             Update::PairingClosed { id, reason } => self.pairing_closed(id, reason, cx),
-            // Only phones are sent this; a window that gets it has nothing
-            // to show it on.
-            Update::MobileSettings { .. } => {}
-            // Each daemon says whether it recognises; which one does is
-            // chosen per dictation (D203).
-            Update::Voice { enabled } => {
-                self.line_mut(computer).voice = enabled;
-                cx.notify();
-            }
             Update::DaemonSettings(state) => self.take_daemon_settings(computer, state, cx),
-            Update::Named { name } => {
-                self.line_mut(computer).machine.name = name;
-                cx.notify();
-            }
         }
     }
 

@@ -279,7 +279,7 @@ impl Desk {
     }
 
     pub fn subscribe(&self) -> Result<(), String> {
-        self.call(Call::SubscribeSessions).map(drop)
+        self.call(Call::Subscribe).map(drop)
     }
 
     pub fn open_pairing(&self) -> Result<String, String> {

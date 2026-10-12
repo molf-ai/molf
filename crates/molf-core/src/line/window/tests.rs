@@ -75,7 +75,7 @@ fn serving(mut line: Line) -> Line {
             line.apply(Event::Seat(a, Seat::Taken));
         }
     }
-    line.apply(L::Listed(a, Ok(()), T0));
+    line.apply(L::Synced(a, Ok(()), T0));
     assert!(line.connected());
     line
 }
@@ -294,7 +294,7 @@ fn another_computer_holds_no_seat() {
     assert_eq!(line.apply(L::Reached(1)), [Effect::Line(E::Subscribe(1))]);
     let ask = OpenRequest { request_id: "r".into(), cwd: None };
     assert_eq!(line.apply(Event::OpenAsked(ask)), []);
-    line.apply(L::Listed(1, Ok(()), T0));
+    line.apply(L::Synced(1, Ok(()), T0));
     assert_eq!(line.apply(Event::ShuttingDown), []);
 }
 
@@ -307,7 +307,7 @@ fn a_window_asked_for_before_the_list_is_opened_after_it() {
     let ask = OpenRequest { request_id: "r".into(), cwd: None };
     assert_eq!(line.apply(Event::OpenAsked(ask.clone())), []);
     line.apply(Event::Seat(1, Seat::Taken));
-    let effects = line.apply(L::Listed(1, Ok(()), T0));
+    let effects = line.apply(L::Synced(1, Ok(()), T0));
     assert!(effects.contains(&Effect::OpenWindow(ask.clone())));
     assert_eq!(line.apply(Event::OpenAsked(ask.clone())), [Effect::OpenWindow(ask)]);
 }
@@ -319,12 +319,12 @@ fn no_list_is_said() {
     line.apply(L::Start);
     line.apply(L::Reached(1));
     line.apply(Event::Seat(1, Seat::Taken));
-    let effects = line.apply(L::Listed(1, Err(None), T0));
+    let effects = line.apply(L::Synced(1, Err(None), T0));
     assert!(effects.contains(&Effect::ShowWindow { list: false }));
     assert_eq!(line.state(), &LinkState::NoSessionList(None));
     // An answer of a connection that is over is no news.
     line.apply(L::Closed { attempt: 1, intended: false, at: T0 });
-    assert_eq!(line.apply(L::Listed(1, Err(None), T0)), []);
+    assert_eq!(line.apply(L::Synced(1, Err(None), T0)), []);
     assert_eq!(line.state(), &LinkState::Reconnecting);
 
     // Another computer's waits as long as the connection lives, and says a
@@ -332,7 +332,7 @@ fn no_list_is_said() {
     let mut line = far();
     line.apply(L::Start);
     line.apply(L::Reached(1));
-    assert_eq!(line.apply(L::Listed(1, Err(None), T0)), [changed()]);
+    assert_eq!(line.apply(L::Synced(1, Err(None), T0)), [changed()]);
     assert_eq!(line.state(), &LinkState::NoSessionList(None));
 }
 

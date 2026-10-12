@@ -54,7 +54,7 @@ impl SessionList {
         self.index = self.sessions.iter().enumerate().map(|(at, s)| (s.id, at)).collect();
     }
 
-    /// The whole list, as `SubscribeSessions` answers it.
+    /// The whole list, as `Subscribe` answers it.
     pub fn replace(&mut self, sessions: Vec<SessionInfo>) {
         self.sessions = sessions;
         self.pending.clear();

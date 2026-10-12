@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use molf_proto::{DaemonSettingsState, Update};
+use molf_proto::{DaemonSettingsState, StateChange};
 
 use super::Hub;
 use molf_settings::DaemonSettings;
@@ -18,32 +18,28 @@ impl Hub {
     pub fn set_config(&self, config: DaemonSettings) {
         self.tray.want(config.tray);
         self.net.configure(&config.net);
-        let (extra_keys_changed, voice_changed, name_changed) = {
+        // Written and told under the registry lock, which `subscribe` reads
+        // the configuration under: a subscriber gets the new values either
+        // in its answer or in the change, never the old ones last.
+        let registry = self.registry.lock().unwrap();
+        let change = {
             let mut current = self.config.write().unwrap();
-            let changed = (
-                current.mobile.extra_keys != config.mobile.extra_keys,
-                current.voice.enabled != config.voice.enabled,
-                name_of(&current) != name_of(&config),
-            );
+            let host = &self.machine.host;
+            let name = |settings: &DaemonSettings| name_of(settings).unwrap_or_else(|| host.clone());
+            let (was, now) = (name(&current), name(&config));
+            // One name in every window and on every phone (D218); the rows
+            // are this host's, and the phone hears of them the moment
+            // daemon.json is reread (MB6); so does everyone of voice (V8).
+            let change = StateChange {
+                problems: None,
+                voice: (current.voice.enabled != config.voice.enabled).then_some(config.voice.enabled),
+                name: (was != now).then_some(now),
+                extra_keys: (current.mobile.extra_keys != config.mobile.extra_keys).then(|| extra_keys(&config)),
+            };
             *current = config;
-            changed
+            change
         };
-        // One name in every window and on every phone (D218).
-        if name_changed {
-            let name = self.name();
-            self.registry.lock().unwrap().tell_everyone(Update::Named { name });
-        }
-        // The rows are a property of this host, and the phone hears of a
-        // change the moment daemon.json is reread (MB6); so does everyone
-        // of the voice switch (V8).
-        if extra_keys_changed {
-            let extra_keys = extra_keys(&self.config());
-            self.registry.lock().unwrap().tell_devices(Update::MobileSettings { extra_keys });
-        }
-        if voice_changed {
-            let enabled = self.config().voice.enabled;
-            self.registry.lock().unwrap().broadcast(Update::Voice { enabled });
-        }
+        registry.tell_changed(&change);
     }
 
     /// What this computer is called: `name` in daemon.json, else its host

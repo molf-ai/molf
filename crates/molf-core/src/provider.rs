@@ -28,7 +28,7 @@ pub struct Candidate<K> {
     pub key: K,
     /// On the line now: the service could be asked this moment.
     pub connected: bool,
-    /// Voice is on in its `daemon.json`, as last heard (`Update::Voice`):
+    /// Voice is on in its `daemon.json`, as last heard (`DaemonState::voice`):
     /// kept while the line is down, so a computer out of reach still
     /// counts among those to choose from.
     pub voice: bool,

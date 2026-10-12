@@ -18,7 +18,8 @@ use std::{
 
 use molf_platform::wake::Waker;
 use molf_proto::{
-    CallError, CallResult, DaemonProblem, DaemonSettingsState, Reply, ServerMessage, SessionId, SessionInfo, Update,
+    CallError, CallResult, DaemonProblem, DaemonSettingsState, DaemonState, Reply, ServerMessage, SessionId,
+    SessionInfo, StateChange, Update,
 };
 use molf_tls::Fingerprint;
 
@@ -96,7 +97,7 @@ impl Outbox {
 
 struct Client {
     outbox: Outbox,
-    /// Asked for the list and what happens to it (`SubscribeSessions`).
+    /// Asked for the daemon's state and what happens to it (`Subscribe`).
     subscribed: bool,
     /// Said so in its hello: it looks, and does not keep the daemon (TR3).
     watcher: bool,
@@ -111,6 +112,13 @@ struct Client {
     /// `molf-server proxy` (D206). Neither the seat's holder nor its
     /// observer.
     window_afar: bool,
+}
+
+impl Client {
+    /// A paired phone, over the network; a guest is not one.
+    fn is_device(&self) -> bool {
+        matches!(self.peer, Some(Peer::Device(_)))
+    }
 }
 
 /// What became of a session taken out of the registry.
@@ -188,13 +196,6 @@ impl Registry {
         }
     }
 
-    /// To every paired phone (MB6); a guest learns nothing of the host.
-    pub fn tell_devices(&self, update: Update) {
-        for client in self.clients.values().filter(|c| matches!(c.peer, Some(Peer::Device(_)))) {
-            client.outbox.update(update.clone());
-        }
-    }
-
     pub fn remove_client(&mut self, client: u64) {
         self.clients.remove(&client);
         for (pending, result) in self.seat.left(client) {
@@ -224,17 +225,29 @@ impl Registry {
         }
     }
 
-    /// The snapshot and the switch to "send me what follows", as one step:
-    /// the answer, then the daemon's problems, then whether voice is on
-    /// (V8), then whatever happens next.
-    pub fn subscribe(&mut self, client: u64, reply_id: u32, voice: bool) {
-        let sessions = self.snapshot();
-        let problems = self.problems();
+    /// The snapshot and the switch to "send me what follows", as one step
+    /// (D259). `state` is everybody's: the extra keys stay with phones.
+    pub fn subscribe(&mut self, client: u64, reply_id: u32, mut state: DaemonState) {
         let Some(slot) = self.clients.get_mut(&client) else { return };
+        if !slot.is_device() {
+            state.extra_keys = None;
+        }
         slot.subscribed = true;
-        slot.outbox.reply(reply_id, CallResult::Sessions { sessions });
-        slot.outbox.update(Update::Problems { problems });
-        slot.outbox.update(Update::Voice { enabled: voice });
+        slot.outbox.reply(reply_id, CallResult::State(state));
+    }
+
+    /// To every subscriber, what of it is theirs: the extra keys to paired
+    /// phones only (MB6), and nothing to one for whom nothing is left.
+    pub fn tell_changed(&self, change: &StateChange) {
+        for client in self.clients.values().filter(|c| c.subscribed) {
+            let mut change = change.clone();
+            if !client.is_device() {
+                change.extra_keys = None;
+            }
+            if !change.is_empty() {
+                client.outbox.update(Update::StateChanged(change));
+            }
+        }
     }
 
     /// The values now, then every change (C13).
@@ -252,7 +265,7 @@ impl Registry {
 
     /// Paired phones connected now.
     pub fn devices_connected(&self) -> u32 {
-        self.clients.values().filter(|c| matches!(c.peer, Some(Peer::Device(_)))).count() as u32
+        self.clients.values().filter(|c| c.is_device()).count() as u32
     }
 
     /// Whether a paired phone with this fingerprint is connected now.

@@ -9,7 +9,7 @@
 //! a session looked at — goes through here too, so one `apply` is the way
 //! in and one `Effect` the way out.
 
-use molf_proto::{SessionInfo, Update};
+use molf_proto::{DaemonState, Update};
 
 use crate::{
     attention::{self, Attention},
@@ -18,8 +18,9 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub enum Event<K: Key> {
-    /// The whole list of a computer, as `SubscribeSessions` answers it.
-    Listed(K::Computer, Vec<SessionInfo>),
+    /// A computer's daemon as `Subscribe` answers it (D259): its whole
+    /// list, and what else it holds, which neither automaton keeps.
+    Synced(K::Computer, DaemonState),
     /// An update of a computer's daemon.
     Update(K::Computer, Update),
     /// The line to a computer serves, or no longer does: pins and "seen"
@@ -70,7 +71,7 @@ impl<K: Key> Lists<K> {
     pub fn apply(&mut self, event: Event<K>) -> Vec<Effect<K>> {
         let (s, a) = match event {
             // What the agent wanted is read before the list is rewritten.
-            Event::Listed(computer, list) => {
+            Event::Synced(computer, DaemonState { sessions: list, .. }) => {
                 let a = self.attention.apply(attention::Event::Listed(computer.clone(), list.clone()));
                 (self.sessions.apply(sessions::Event::Listed(computer, list)), a)
             }
@@ -95,7 +96,7 @@ impl<K: Key> Lists<K> {
 
 #[cfg(test)]
 mod tests {
-    use molf_proto::{AgentInfo, AgentState, Lifecycle, SessionId, WirePath};
+    use molf_proto::{AgentInfo, AgentState, Lifecycle, SessionId, SessionInfo, WirePath};
 
     use super::*;
     use crate::attention::Ask;
@@ -118,6 +119,11 @@ mod tests {
         }
     }
 
+    /// A daemon's answer with this list and nothing else to say.
+    fn synced(computer: String, sessions: Vec<SessionInfo>) -> Event<K> {
+        Event::Synced(computer, DaemonState { sessions, ..Default::default() })
+    }
+
     fn computer() -> String {
         String::from("a")
     }
@@ -138,7 +144,7 @@ mod tests {
     #[test]
     fn a_daemons_news_reaches_the_list_and_the_attention() {
         let mut lists: Lists<K> = Lists::default();
-        let effects = lists.apply(Event::Listed(computer(), vec![info(1, Some(AgentState::Waiting)), info(2, None)]));
+        let effects = lists.apply(synced(computer(), vec![info(1, Some(AgentState::Waiting)), info(2, None)]));
         assert!(notes(&effects).is_empty(), "nothing in a list is news");
         assert_eq!(lists.sessions().arranged().len(), 2);
         assert_eq!(lists.attention().ask(&(computer(), 1)), Some(Ask::Waiting));
@@ -169,16 +175,11 @@ mod tests {
     #[test]
     fn a_new_list_and_a_computer_gone_take_their_notes_back() {
         let mut lists: Lists<K> = Lists::default();
-        lists.apply(Event::Listed(
-            computer(),
-            vec![info(1, Some(AgentState::Waiting)), info(2, Some(AgentState::Done))],
-        ));
+        lists.apply(synced(computer(), vec![info(1, Some(AgentState::Waiting)), info(2, Some(AgentState::Done))]));
         lists.apply(Event::Online(computer(), true));
         lists.apply(Event::Online(computer(), false));
-        let effects = lists.apply(Event::Listed(
-            computer(),
-            vec![info(1, Some(AgentState::Working)), info(2, Some(AgentState::Done))],
-        ));
+        let effects =
+            lists.apply(synced(computer(), vec![info(1, Some(AgentState::Working)), info(2, Some(AgentState::Done))]));
         assert_eq!(notes(&effects), [attention::Effect::Retract((computer(), 1))]);
         let effects = lists.apply(Event::Dropped(computer()));
         assert_eq!(notes(&effects), [attention::Effect::Retract((computer(), 2))]);

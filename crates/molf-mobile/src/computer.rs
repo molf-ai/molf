@@ -28,7 +28,7 @@ use molf_core::line::{
 };
 use molf_proto::{
     Call, CallResult, Encoding, ExtraKey, InputEvent, MouseButton, MouseInput, MouseKind, Pos, ProtocolError,
-    SessionId, Update,
+    SessionId, StateChange, Update,
 };
 use molf_tls::{Fingerprint, Identity};
 
@@ -75,7 +75,7 @@ pub(crate) struct ComputerModel {
     voice: bool,
     /// The daemon's home, what session folders are shown from.
     pub(crate) home: Option<std::path::PathBuf>,
-    /// What the computer calls itself, as its last hello or `Named` said
+    /// What the computer calls itself, as its hello or its state last said
     /// (D218).
     name: Option<String>,
     showings: HashMap<SessionId, Showing>,
@@ -95,7 +95,8 @@ pub(crate) enum Msg {
     Reached(Attempt, Box<(molf_proto::Framed<molf_tls::ClientStream>, molf_proto::ServerHello)>),
     /// From the connection of try `.0`.
     Client(Attempt, ClientEvent),
-    Listed(Attempt, CallResult),
+    /// The answer to `Subscribe` on the connection of try `.0`.
+    Synced(Attempt, CallResult),
     Attached(Attempt, SessionId, CallResult),
     Stop,
 }
@@ -467,10 +468,10 @@ impl Worker {
                 self.model.lock().unwrap().client = None;
                 self.line(common::Event::Closed { attempt, intended, at: SystemTime::now() }.into());
             }
-            Msg::Listed(attempt, result) if current(&self.model, attempt) => self.listed(attempt, result),
+            Msg::Synced(attempt, result) if current(&self.model, attempt) => self.synced(attempt, result),
             Msg::Attached(attempt, session, result) if current(&self.model, attempt) => self.attached(session, result),
             // News of a try that is over says nothing about the one now.
-            Msg::Reached(..) | Msg::Client(..) | Msg::Listed(..) | Msg::Attached(..) | Msg::Stop => {}
+            Msg::Reached(..) | Msg::Client(..) | Msg::Synced(..) | Msg::Attached(..) | Msg::Stop => {}
         }
     }
 
@@ -507,8 +508,8 @@ impl Worker {
                 // Answered through the connection's own order: nothing that
                 // follows the snapshot is taken in before it.
                 let to_self = self.to_self.clone();
-                client.request_with(Call::SubscribeSessions, move |result| {
-                    let _ = to_self.send(Msg::Listed(attempt, result));
+                client.request_with(Call::Subscribe, move |result| {
+                    let _ = to_self.send(Msg::Synced(attempt, result));
                 });
             }
             Effect::Ping(attempt) => {
@@ -589,20 +590,51 @@ impl Worker {
         self.line(common::Event::Reached(attempt).into());
     }
 
-    /// The list came: into the core, and the showings of sessions the
-    /// daemon no longer has are over.
-    fn listed(&mut self, attempt: Attempt, result: CallResult) {
-        let listed = match result {
-            CallResult::Sessions { sessions } => {
-                tracing::info!(computer = %self.fingerprint.short(), sessions = sessions.len(), "session list received");
+    /// The daemon's state came (D259): the list into the core, the showings
+    /// of sessions the daemon no longer has are over, and the rest is taken
+    /// as a change would be.
+    fn synced(&mut self, attempt: Attempt, result: CallResult) {
+        let synced = match result {
+            CallResult::State(state) => {
+                let sessions = &state.sessions;
+                tracing::info!(computer = %self.fingerprint.short(), sessions = sessions.len(), "state received");
                 self.model.lock().unwrap().showings.retain(|id, _| sessions.iter().any(|s| s.id == *id));
-                self.inner.listed(&self.computer, sessions);
+                self.take_state(StateChange {
+                    problems: None,
+                    voice: Some(state.voice),
+                    name: Some(state.name.clone()),
+                    extra_keys: state.extra_keys.clone(),
+                });
+                self.inner.synced(&self.computer, state);
                 Ok(())
             }
             CallResult::Error(error) => Err(Some(error)),
             _ => Err(None),
         };
-        self.line(common::Event::Listed(attempt, listed, SystemTime::now()).into());
+        self.line(common::Event::Synced(attempt, synced, SystemTime::now()).into());
+    }
+
+    /// What the phone shows of its daemon besides the list. The problems
+    /// are the window's to show.
+    fn take_state(&mut self, change: StateChange) {
+        if let Some(name) = change.name.filter(|name| !name.is_empty()) {
+            self.inner.named(&self.computer, &name);
+            self.model.lock().unwrap().name = Some(name);
+            self.inner.listener.computers_changed();
+        }
+        if change.voice.is_none() && change.extra_keys.is_none() {
+            return;
+        }
+        {
+            let mut model = self.model.lock().unwrap();
+            if let Some(voice) = change.voice {
+                model.voice = voice;
+            }
+            if let Some(rows) = change.extra_keys {
+                model.extra_keys = Some(rows);
+            }
+        }
+        self.inner.listener.settings_changed(self.computer.clone());
     }
 
     /// Every screen the phone was looking at, again and whole: all of them
@@ -677,19 +709,7 @@ impl Worker {
                     }
                 }
             }
-            Update::MobileSettings { extra_keys } => {
-                self.model.lock().unwrap().extra_keys = Some(extra_keys);
-                self.inner.listener.settings_changed(self.computer.clone());
-            }
-            Update::Named { name } => {
-                self.inner.named(&self.computer, &name);
-                self.model.lock().unwrap().name = Some(name);
-                self.inner.listener.computers_changed();
-            }
-            Update::Voice { enabled } => {
-                self.model.lock().unwrap().voice = enabled;
-                self.inner.listener.settings_changed(self.computer.clone());
-            }
+            Update::StateChanged(change) => self.take_state(change),
             Update::InputRejected { session, error, .. } => {
                 tracing::warn!(session = session.0, "input rejected: {error}");
                 self.inner.listener.notice(self.computer.clone(), Notice::refused(&error, Notice::InputRejected));
@@ -703,8 +723,7 @@ impl Worker {
                 }
                 self.inner.updated(&self.computer, update);
             }
-            Update::Problems { .. }
-            | Update::DevicePaired { .. }
+            Update::DevicePaired { .. }
             | Update::PairingClosed { .. }
             | Update::OpenWindow { .. }
             | Update::Clipboard { .. }

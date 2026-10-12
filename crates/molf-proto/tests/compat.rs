@@ -147,24 +147,34 @@ fn every_error_code_round_trips_and_a_code_nobody_knows_is_an_error() {
 }
 
 #[test]
-fn daemon_problems_round_trip_and_a_kind_nobody_knows_is_an_error() {
-    let update = ServerMessage::Update(Update::Problems {
-        problems: vec![
-            DaemonProblem::NetListen { listen: "*:7600".into(), detail: "a wildcard".into() },
-            DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() },
-        ],
-    });
-    for back in round_trip(&update) {
-        let (
-            ServerMessage::Update(Update::Problems { problems: back }),
-            ServerMessage::Update(Update::Problems { problems }),
-        ) = (back, &update)
-        else {
+fn the_daemon_state_and_its_changes_round_trip_and_a_problem_nobody_knows_is_an_error() {
+    let problems = vec![
+        DaemonProblem::NetListen { listen: "*:7600".into(), detail: "a wildcard".into() },
+        DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() },
+    ];
+    let state = DaemonState {
+        sessions: vec![session()],
+        problems: problems.clone(),
+        voice: true,
+        name: "studio".into(),
+        extra_keys: Some(vec![vec![ExtraKey { key: "ESC".into(), popup: None }]]),
+    };
+    let message = ServerMessage::Reply(Reply { id: 3, result: CallResult::State(state.clone()) });
+    for back in round_trip(&message) {
+        let ServerMessage::Reply(Reply { id: 3, result: CallResult::State(back) }) = back else {
             panic!("shape changed")
         };
-        assert_eq!(&back, problems);
+        assert_eq!(back, state);
     }
-    let future = json!({"t": "update", "body": {"update": "problems", "body": {"problems": [{"kind": "disk_on_fire", "how": "badly"}]}}});
+    // A part left out is a part unchanged, in both encodings: not a default.
+    let change = StateChange { problems: Some(problems), name: Some("studio".into()), ..Default::default() };
+    let update = ServerMessage::Update(Update::StateChanged(change.clone()));
+    for back in round_trip(&update) {
+        let ServerMessage::Update(Update::StateChanged(back)) = back else { panic!("shape changed") };
+        assert_eq!(back, change);
+        assert_eq!((back.voice, back.extra_keys), (None, None));
+    }
+    let future = json!({"t": "update", "body": {"update": "state_changed", "body": {"problems": [{"kind": "disk_on_fire", "how": "badly"}]}}});
     for encoding in BOTH {
         let bytes = encoding.encode(&future).unwrap();
         assert!(encoding.decode::<ServerMessage>(&bytes).is_err());

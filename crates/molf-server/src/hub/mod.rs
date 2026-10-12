@@ -24,7 +24,8 @@
 //! One type and not five: every one of these parts takes the `registry` lock
 //! and most also take an entry's `meta`, and one type is what keeps one lock
 //! order in one place. Lock order is `registry` then an entry's `meta`, never
-//! the other way round.
+//! the other way round; and `registry` then `config`, which is written under
+//! it so that a subscriber's snapshot and every change after it agree (D259).
 
 mod agents;
 mod clients;
@@ -32,6 +33,8 @@ mod events;
 mod net;
 mod sessions;
 mod settings;
+#[cfg(test)]
+mod tests;
 
 use std::{
     sync::{

@@ -20,7 +20,7 @@ use molf_core::{
     sessions::{self, Sessions},
 };
 pub use molf_layout::SessionId as Key;
-use molf_proto::{SessionId, SessionInfo, Update};
+use molf_proto::{DaemonState, SessionId, SessionInfo, Update};
 use molf_settings::gui::Notify;
 
 /// Which computer's daemon: the index the window gave it. 0 is this machine.
@@ -130,8 +130,8 @@ impl SessionTable {
 
     /// A new picture from a daemon (a snapshot after connecting).
     #[must_use]
-    pub fn replace(&mut self, computer: Computer, list: Vec<SessionInfo>) -> Vec<Change> {
-        let changes = self.lists.apply(lists::Event::Listed(computer, list));
+    pub fn replace(&mut self, computer: Computer, state: DaemonState) -> Vec<Change> {
+        let changes = self.lists.apply(lists::Event::Synced(computer, state));
         self.forget_gone();
         changes
     }
@@ -240,7 +240,8 @@ mod tests {
 
     fn table(ids: &[u64]) -> SessionTable {
         let mut table = SessionTable::default();
-        let _ = table.replace(HERE, ids.iter().map(|id| info(*id)).collect());
+        let sessions = ids.iter().map(|id| info(*id)).collect();
+        let _ = table.replace(HERE, DaemonState { sessions, ..Default::default() });
         table
     }
 
@@ -269,7 +270,7 @@ mod tests {
         assert!(table.silence(k(1)));
         assert!(!table.silence(k(1)));
         table.ring(k(2));
-        let _ = table.replace(HERE, vec![info(1)]);
+        let _ = table.replace(HERE, DaemonState { sessions: vec![info(1)], ..Default::default() });
         assert!(!table.bell(k(2)));
         table.ring(k(1));
         let _ = table.drop_computer(HERE);

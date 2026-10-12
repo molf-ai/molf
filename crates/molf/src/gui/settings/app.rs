@@ -40,7 +40,7 @@ impl SettingsView {
     pub(super) fn appearance_page(&mut self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
         let appearance = shell.read(cx).settings().appearance.clone();
-        let themes = crate::themes::available(cx);
+        let themes = crate::gui::themes::available(cx);
         let theme_select = |id: &'static str, dark: bool, current: String, cx: &App| {
             let names: Vec<SharedString> = themes
                 .iter()
@@ -447,8 +447,8 @@ fn font_picker(colors: Colors, current: String, font: SharedString, cx: &App) ->
     let mut families: Vec<String> = cx.text_system().all_font_names();
     families.sort_by_key(|name| name.to_lowercase());
     families.dedup();
-    families.retain(|name| name != crate::fonts::MONO_FAMILY);
-    families.insert(0, crate::fonts::MONO_FAMILY.to_string());
+    families.retain(|name| name != crate::gui::fonts::MONO_FAMILY);
+    families.insert(0, crate::gui::fonts::MONO_FAMILY.to_string());
     select(
         colors,
         "font-family",

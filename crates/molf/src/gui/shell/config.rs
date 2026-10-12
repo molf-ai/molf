@@ -139,7 +139,7 @@ impl Shell {
     /// every terminal (T11): the palette belongs to whoever is watching.
     pub fn apply_appearance(&mut self, cx: &mut Context<Self>) {
         let appearance = cx.window_appearance();
-        crate::themes::apply(&self.settings().appearance, appearance, cx);
+        crate::gui::themes::apply(&self.settings().appearance, appearance, cx);
         let look = self.look(cx);
         for (view, _) in self.views.values() {
             view.update(cx, |view, cx| {
@@ -154,7 +154,7 @@ impl Shell {
     /// written through the syntax tree, so the person's comments stay; the
     /// mode follows, so the chosen theme is the one shown.
     pub fn select_theme(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some((_, mode)) = crate::themes::available(cx).into_iter().find(|(n, _)| n.as_ref() == name) else {
+        let Some((_, mode)) = crate::gui::themes::available(cx).into_iter().find(|(n, _)| n.as_ref() == name) else {
             return;
         };
         let (key, mode) = if mode.is_dark() { ("dark", Mode::Dark) } else { ("light", Mode::Light) };

@@ -16,8 +16,9 @@ use molf_keymap::{COMMANDS, Need};
 use serde_json::Value;
 
 use super::shell::{self, Shell};
+use super::themes;
 use crate::gui::scale::{rems_from_px, scaled_px};
-use crate::{i18n, t, themes};
+use crate::{i18n, t};
 
 /// A command with an argument, as the palette offers it and remembers it.
 type Invocation = (&'static str, Option<Value>);

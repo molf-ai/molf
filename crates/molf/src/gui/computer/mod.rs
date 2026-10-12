@@ -291,3 +291,38 @@ impl Shell {
         cx.notify();
     }
 }
+
+/// "Disconnect a computer…": another computer out of the window (D211).
+pub(crate) fn disconnect_picker(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    let choices = {
+        let shell = crate::gui::shell::shell(cx);
+        let shell = shell.read(cx);
+        let sessions = shell.sessions();
+        shell
+            .computers()
+            .into_iter()
+            .filter(|c| *c != crate::gui::table::HERE)
+            .map(|c| crate::gui::picker::Choice {
+                label: shell.computer_name(c),
+                detail: Some(if shell.connected_to(c) {
+                    let count = sessions.iter().filter(|(k, _)| k.computer == c).count();
+                    crate::t!("computer-sessions-count", count = count)
+                } else {
+                    shell.status(c).word
+                }),
+                value: c.to_string(),
+            })
+            .collect()
+    };
+    crate::gui::picker::open(
+        choices,
+        crate::t!("computer-disconnect-placeholder"),
+        crate::t!("computer-disconnect-none"),
+        |value, cx| {
+            let Ok(computer) = value.parse() else { return };
+            crate::gui::shell::later(cx, move |shell, cx| shell.remove_computer(computer, cx))
+        },
+        window,
+        cx,
+    );
+}

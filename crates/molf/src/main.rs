@@ -21,13 +21,9 @@
 extern crate gpui_kit as gpui;
 
 mod askpass;
-mod assets;
-mod devices;
 mod errors;
-mod fonts;
 mod gui;
 mod i18n;
-mod themes;
 mod tray;
 
 use molf_platform::{Dirs, logging};

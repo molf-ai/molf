@@ -23,7 +23,8 @@ use super::{
     with_shell,
 };
 use crate::gui::scale::rems_from_px;
-use crate::{assets::Glyph, gui::shell, t};
+use crate::gui::{assets::Glyph, shell};
+use crate::t;
 
 pub struct State {
     scrollback: Entity<InputState>,

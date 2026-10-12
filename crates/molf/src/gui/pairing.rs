@@ -22,7 +22,7 @@ use molf_proto::{Call, CallResult, ErrorCode, PairingClosedReason};
 
 use super::shell::{self, ShellEvent};
 use crate::gui::scale::{rems_from_px, scaled_px};
-use crate::{assets::Glyph, t};
+use crate::{gui::assets::Glyph, t};
 
 /// The light card the code sits on and the modules' colour: a scanner wants
 /// dark on light whatever the theme, so these are not the theme's.

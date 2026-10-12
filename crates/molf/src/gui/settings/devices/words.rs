@@ -1,6 +1,7 @@
-//! What the command line and the window both say of a paired phone: its
-//! short fingerprint and its dates (MB4). The terminal prints the dates
-//! exactly; the window says how long ago, with the exact dates on hover.
+//! What the Devices page says of a paired phone: its short fingerprint and
+//! its dates (MB4) — how long ago, with the exact dates on hover. The
+//! command line's `molf --devices` is the daemon's binary's, with words of
+//! its own (`molf-server`'s `cli.rs`): two binaries, two catalogues.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

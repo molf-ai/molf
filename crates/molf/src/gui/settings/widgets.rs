@@ -22,7 +22,7 @@ use gpui_kit::{
     div, prelude::*,
 };
 
-use crate::assets::Glyph;
+use crate::gui::assets::Glyph;
 use crate::gui::scale::{rems_from_px, scaled_px};
 
 /// The shades a page is drawn with, taken from the theme once a frame.

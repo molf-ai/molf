@@ -40,7 +40,7 @@ use super::{
     table::HERE,
 };
 use crate::gui::scale::rems_from_px;
-use crate::{assets::Glyph, t};
+use crate::{gui::assets::Glyph, t};
 
 pub use widgets::Colors;
 

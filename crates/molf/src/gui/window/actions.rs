@@ -94,7 +94,7 @@ impl WindowView {
             crate::gui::computer::add::open_add(None, window, cx)
         }))
         .on_action(cx.listener(|_, _: &ws_actions::DisconnectComputer, window, cx| {
-            crate::gui::picker_remove_computer(window, cx)
+            crate::gui::computer::disconnect_picker(window, cx)
         }))
         .on_action(cx.listener(|this, _: &ws_actions::SplitRight, _, cx| {
             this.new_terminal(|w| Place::Edge { group: w.active_group(), side: Side::Right }, cx)

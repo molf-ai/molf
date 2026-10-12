@@ -7,6 +7,8 @@
 //! and after each change — the network side settles on its own thread, so
 //! a moment later.
 
+mod words;
+
 use std::time::Duration;
 
 use gpui_kit::component::{
@@ -32,7 +34,7 @@ use super::{
 };
 use crate::gui::scale::rems_from_px;
 use crate::{
-    assets::Glyph,
+    gui::assets::Glyph,
     gui::{pairing, shell},
     t,
 };
@@ -236,7 +238,7 @@ impl SettingsView {
         let font = mono(cx);
         let fingerprint = device.fingerprint.clone();
         let name = device.name.clone();
-        let exact = SharedString::from(crate::devices::dates(device));
+        let exact = SharedString::from(words::dates(device));
         let view = cx.entity();
         let menu = Button::new(SharedString::from(format!("device-more-{}", device.fingerprint)))
             .icon(Icon::new(Glyph::More).size_3p5())
@@ -276,7 +278,7 @@ impl SettingsView {
                                     .font_family(font)
                                     .text_xs()
                                     .text_color(colors.description)
-                                    .child(crate::devices::short(&device.fingerprint)),
+                                    .child(words::short(&device.fingerprint)),
                             ),
                     )
                     .child(
@@ -290,12 +292,12 @@ impl SettingsView {
                             .tooltip(move |window, cx| {
                                 gpui_kit::component::tooltip::Tooltip::new(exact.clone()).build(window, cx)
                             })
-                            .child(crate::devices::paired_ago(device))
+                            .child(words::paired_ago(device))
                             .child("·")
                             .child(
                                 div()
                                     .when(device.connected, |this| this.text_color(colors.success))
-                                    .child(crate::devices::seen_ago(device)),
+                                    .child(words::seen_ago(device)),
                             ),
                     ),
             )

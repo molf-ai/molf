@@ -31,7 +31,8 @@ use super::{
 use crate::errors::describe_recording;
 use crate::gui::scale::rems_from_px;
 use crate::gui::voice::recorder::{self, Failure};
-use crate::{assets::Glyph, gui::shell, t};
+use crate::gui::{assets::Glyph, shell};
+use crate::t;
 
 /// How long the check records.
 const CHECK: Duration = Duration::from_secs(5);

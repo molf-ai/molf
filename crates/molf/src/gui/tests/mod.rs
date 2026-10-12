@@ -112,7 +112,7 @@ fn launch_full(
         // (TS2): a dialog still sliding in takes a click where it was a frame
         // ago. Reduced motion lands them on their last frame at once.
         cx.set_reduce_motion(true);
-        crate::themes::init(cx);
+        crate::gui::themes::init(cx);
         molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
         let others = Others::default();
         cx.set_global(others.clone());

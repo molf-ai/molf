@@ -15,27 +15,27 @@ use crate::gui::scale;
 
 /// Every theme file from GPUI Kit, verbatim (see `themes/NOTICE`).
 const EMBEDDED: &[(&str, &str)] = &[
-    ("adventure", include_str!("../themes/adventure.json")),
-    ("alduin", include_str!("../themes/alduin.json")),
-    ("asciinema", include_str!("../themes/asciinema.json")),
-    ("aurora", include_str!("../themes/aurora.json")),
-    ("ayu", include_str!("../themes/ayu.json")),
-    ("catppuccin", include_str!("../themes/catppuccin.json")),
-    ("everforest", include_str!("../themes/everforest.json")),
-    ("fahrenheit", include_str!("../themes/fahrenheit.json")),
-    ("flexoki", include_str!("../themes/flexoki.json")),
-    ("gruvbox", include_str!("../themes/gruvbox.json")),
-    ("harper", include_str!("../themes/harper.json")),
-    ("hybrid", include_str!("../themes/hybrid.json")),
-    ("jellybeans", include_str!("../themes/jellybeans.json")),
-    ("kibble", include_str!("../themes/kibble.json")),
-    ("macos-classic", include_str!("../themes/macos-classic.json")),
-    ("mellifluous", include_str!("../themes/mellifluous.json")),
-    ("molokai", include_str!("../themes/molokai.json")),
-    ("solarized", include_str!("../themes/solarized.json")),
-    ("spaceduck", include_str!("../themes/spaceduck.json")),
-    ("tokyonight", include_str!("../themes/tokyonight.json")),
-    ("twilight", include_str!("../themes/twilight.json")),
+    ("adventure", include_str!("../../themes/adventure.json")),
+    ("alduin", include_str!("../../themes/alduin.json")),
+    ("asciinema", include_str!("../../themes/asciinema.json")),
+    ("aurora", include_str!("../../themes/aurora.json")),
+    ("ayu", include_str!("../../themes/ayu.json")),
+    ("catppuccin", include_str!("../../themes/catppuccin.json")),
+    ("everforest", include_str!("../../themes/everforest.json")),
+    ("fahrenheit", include_str!("../../themes/fahrenheit.json")),
+    ("flexoki", include_str!("../../themes/flexoki.json")),
+    ("gruvbox", include_str!("../../themes/gruvbox.json")),
+    ("harper", include_str!("../../themes/harper.json")),
+    ("hybrid", include_str!("../../themes/hybrid.json")),
+    ("jellybeans", include_str!("../../themes/jellybeans.json")),
+    ("kibble", include_str!("../../themes/kibble.json")),
+    ("macos-classic", include_str!("../../themes/macos-classic.json")),
+    ("mellifluous", include_str!("../../themes/mellifluous.json")),
+    ("molokai", include_str!("../../themes/molokai.json")),
+    ("solarized", include_str!("../../themes/solarized.json")),
+    ("spaceduck", include_str!("../../themes/spaceduck.json")),
+    ("tokyonight", include_str!("../../themes/tokyonight.json")),
+    ("twilight", include_str!("../../themes/twilight.json")),
 ];
 
 pub fn init(cx: &mut App) {
@@ -85,8 +85,8 @@ pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) 
     // every window; a bare `global_mut` edit would reach neither.
     let zoom = scale::clamp(settings.zoom.get());
     Theme::update(cx, |theme| {
-        theme.font_family = SharedString::from(crate::fonts::UI_FAMILY);
-        theme.mono_font_family = SharedString::from(crate::fonts::MONO_FAMILY);
+        theme.font_family = SharedString::from(crate::gui::fonts::UI_FAMILY);
+        theme.mono_font_family = SharedString::from(crate::gui::fonts::MONO_FAMILY);
         // The Kit's `Root` makes this the window's rem, so the zoom reaches
         // every size given in rems (D159). Set outright each time: no theme
         // file carries a font size, so nothing else would put it back.

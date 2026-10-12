@@ -1424,7 +1424,7 @@ mod tests {
     /// computer's state says — "molf can't reach …" — not words of its own.
     #[test]
     fn a_far_terminal_without_its_line_says_the_computers_state() {
-        use molf_core::line::{Event, Line};
+        use molf_core::line::{Event, window::Line};
 
         use crate::gui::computer::{origin::Origin, status};
         let mut line = Line::new(Origin::Ssh { host: "devbox".into() }.policy(None), false);

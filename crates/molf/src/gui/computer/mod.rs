@@ -18,7 +18,10 @@ pub(crate) mod status;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::Context;
-use molf_core::{computers, line::Event};
+use molf_core::{
+    computers,
+    line::{Event, window},
+};
 use molf_proto::Machine;
 use molf_settings::Edit;
 
@@ -164,7 +167,7 @@ impl Shell {
             match effect {
                 computers::Effect::Add { computer, host, trial } => self.add_line(computer, host, trial, cx),
                 computers::Effect::Drop(computer) => self.drop_computer(computer, cx),
-                computers::Effect::Adopted { computer, name } => self.drive(computer, Event::Adopted { name }, cx),
+                computers::Effect::Adopted { computer, name } => self.drive(computer, window::Event::Adopted { name }, cx),
                 computers::Effect::WriteComputers(list) => edits.push(Edit::set(&["computers"], list)),
                 computers::Effect::WriteVoiceHost(host) => edits.push(Edit::set(&["voice", "host"], host)),
             }

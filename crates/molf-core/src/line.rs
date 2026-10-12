@@ -1,25 +1,28 @@
 //! The line to one computer's daemon (PR7, PR16, D222, D240): where it
-//! stands, when it is tried and why not, the seat at this machine's daemon
-//! (A4), a server put on another computer (D212), the questions of `ssh`
-//! (D213), and the phone's trips to the background (MB7) — for the window
-//! and the phone alike.
+//! stands, when it is tried and why not — for the window and the phone
+//! alike — and, apart from it, what only one of them holds (D259).
 //!
-//! The line decides; it does nothing. [`Line::apply`] takes what happened
-//! and answers with what to do, in the order to do it: connect, wait so
-//! long, ask for the seat or the list, put a server there, open a window,
-//! quit. Time comes in as an event — a timer the client set on the line's
-//! word has fired — and every try carries its number: news of a try given
-//! up on is dropped here, by type, and not by the client's care (D240).
+//! The line decides; it does nothing. Its holder's `apply` takes what
+//! happened and answers with what to do, in the order to do it: connect,
+//! wait so long, ask for the list. Time comes in as an event — a timer the
+//! client set on the line's word has fired — and every try carries its
+//! number: news of a try given up on is dropped here, by type, and not by
+//! the client's care (D240).
 //!
-//! What differs between the clients is not asked by client. It is the
-//! [`Policy`] the client hands in, named by what it decides, and the events
-//! it sends: only the phone goes to the background, only the window answers
-//! `ssh`.
+//! What differs between the clients is not asked by client. The common
+//! line is [`Line`], with the [`Policy`] the client hands in, named by what
+//! it decides. Around it, each client holds the parts it has, and only
+//! those: the window's line ([`window::Line`]) has the seat at this
+//! machine's daemon (A4), `ssh`'s questions (D213), a server put there
+//! (D212) and the name given in "Add a computer" (D218); the phone's
+//! ([`phone::Line`]) has its trips to the background (MB7). An effect of a
+//! part a client does not hold has no variant in its `Effect`: the phone
+//! cannot be told to take a seat, and does not need to say it ignores it.
+//! The window's line is the window's and the phone's the phone's — not a
+//! generic over the kind of client, nor an `if` on it (D249): each holds
+//! the common line and its own parts, and its `apply` composes them.
 
-use std::{
-    path::PathBuf,
-    time::{Duration, SystemTime},
-};
+use std::time::{Duration, SystemTime};
 
 use molf_proto::CallError;
 
@@ -38,10 +41,10 @@ pub const RESTART_TRIES: u8 = 10;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
     /// The daemon beside the client, which the client starts: this
-    /// machine's, from the window. It holds a seat there (A4); its stopping
-    /// on purpose is molf switched off (D105); and failing to reach it
-    /// leaves the client nothing to show, so it is said in the window, not
-    /// tried again behind it.
+    /// machine's, from the window. Failing to reach it leaves the client
+    /// nothing to show, so it is said, not tried again behind it; the
+    /// window's line holds the seat there for it (A4), and its stopping on
+    /// purpose is molf switched off (D105).
     pub local: bool,
     /// A daemon stopped on purpose there can be started from here (the
     /// window's `ssh`), so it waits for the person's Start (PR16). A client
@@ -185,39 +188,16 @@ pub enum LinkState {
     Paused,
 }
 
-/// What the seat's daemon answered to the window asking for it (A4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Seat {
-    Taken,
-    /// Another window process holds it. `restored`: this one already shows
-    /// its windows, and keeps them, silent; otherwise it hands its request
-    /// over and leaves.
-    HeldElsewhere {
-        restored: bool,
-    },
-    /// The line went down before the answer; its close brings the retry.
-    LineDown,
-}
-
-/// A window another `molf` asked for (A4): in a folder, or the last one
-/// raised.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenRequest {
-    pub request_id: String,
-    pub cwd: Option<PathBuf>,
-}
-
 /// A wait the line asked the client for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Timer {
     /// The next try after try `.0` failed or was lost.
     Retry(Attempt),
-    /// The end of trip `.0` to the background's grace (D126).
-    Grace(u64),
     /// The list of try `.0` is late (`Policy::list_wait`).
     List(Attempt),
 }
 
+/// What happens to every line, whoever holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// The client has the line: the first try.
@@ -225,8 +205,6 @@ pub enum Event {
     /// The try reached a daemon: the connection is up.
     Reached(Attempt),
     Failed(Attempt, Failure, SystemTime),
-    /// The try's computer answered and cannot be served as it is.
-    Refused(Attempt, Refusal),
     /// The connection of try `.0` closed; `intended` when its daemon said
     /// it was stopping.
     Closed {
@@ -234,16 +212,8 @@ pub enum Event {
         intended: bool,
         at: SystemTime,
     },
-    /// The daemon said it is stopping on purpose.
-    ShuttingDown,
-    Seat(Attempt, Seat),
     /// The list of sessions came, or why not.
     Listed(Attempt, Result<(), Option<CallError>>, SystemTime),
-    Installing {
-        sent: u64,
-        size: u64,
-    },
-    Installed(Result<(), Failure>),
     /// A wait the line asked for is over, at `.1`.
     Fired(Timer, SystemTime),
     /// The person asked for a try now — Try again, Start, Restart with
@@ -254,32 +224,11 @@ pub enum Event {
     /// "Restart the daemon" from the settings: its end is not molf's, and
     /// the next one is tried for (C13).
     Restart,
-    /// The computer tried from "Add a computer" answered and is one of the
-    /// client's now, to be called `name` in its `daemon.json` (D218, D221).
-    Adopted {
-        name: Option<String>,
-    },
-    /// `ssh` asks a question of this computer's (D213).
-    Question,
-    /// A question was answered; `no` when the person said no.
-    Answered {
-        no: bool,
-    },
-    /// Another `molf` handed over a window (A4).
-    OpenAsked(OpenRequest),
-    /// The client went out of sight (MB7).
-    Backgrounded,
-    /// The client is back in front.
-    Foreground,
-    /// The network under the client changed (MB7): a socket may only look
-    /// open.
-    NetworkChanged,
-    /// The ping of try `.0` on the return was answered, or not.
-    Pinged(Attempt, bool),
     /// The client is going: nothing more is tried.
     Leaving,
 }
 
+/// What every line asks of its client.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     /// Start try `attempt`; with `replace`, a daemon of another build there
@@ -292,52 +241,15 @@ pub enum Effect {
     Schedule(Timer, Duration),
     /// Let go of the connection now. Whatever it says after is stale.
     Disconnect,
-    /// Ask for the seat (A4).
-    TakeSeat(Attempt),
     /// Ask for the list of sessions.
     Subscribe(Attempt),
-    /// Prove the connection alive (MB7).
-    Ping(Attempt),
-    /// Every showing attached again for a full screen: all of them after a
-    /// new connection (`whole`), the ones let go for the background after a
-    /// return.
-    Resume {
-        whole: bool,
-    },
-    /// Every showing let go for the background (MB7): the daemon stops
-    /// sending screens; the copies stay for the return.
-    Detach,
-    /// Put this build's server at the path over there (D212).
-    Install(String),
-    /// Tell the daemon there its name (D218).
-    GiveName(String),
-    /// Another window process has the seat: hand the start over and leave.
-    HandOver,
-    OpenWindow(OpenRequest),
-    /// molf is switched off: the client ends.
-    Quit,
-    /// Without a window yet, the first opens to say why; `list` shows its
-    /// session list, where what is asked is said (D211).
-    ShowWindow {
-        list: bool,
-    },
-    /// The try is over: its questions are answered no.
-    CloseQuestions,
-    /// Show the question just asked (D213).
-    Ask,
-    /// Answer it no at once: nobody tries the line it was asked for.
-    Decline,
-    /// Whether a question of this line is open: the try's wait for its
-    /// first word stands still while one is.
-    Asking(bool),
-    /// The line went down before the seat was answered, the first time
-    /// since the last seat taken: worth a line in the log.
-    SeatLost,
     /// Where the line stands changed.
     Changed,
 }
 
-/// The line to one computer.
+/// The line to one computer: what every client's line has. Read by
+/// anyone; changed only by its holder's `apply`, which composes it with the
+/// holder's own parts.
 #[derive(Debug)]
 pub struct Line {
     policy: Policy,
@@ -358,35 +270,15 @@ pub struct Line {
     /// The daemon is being restarted: its end is not the end of molf.
     restarting: bool,
     restart_tries: u8,
-    /// A daemon of another build with no sessions may be replaced without a
-    /// question until the line first reaches a daemon, once (D223).
-    quiet_replace: bool,
-    /// A server was put there in this run (D212): once, so a copy that does
-    /// not serve does not loop.
-    installed: bool,
-    /// The person answered no to a question of the try now running.
-    said_no: bool,
-    /// Questions of this line open in the window.
-    questions: u32,
-    /// The name given in "Add a computer", until a daemon there answers.
-    name_to_give: Option<String>,
-    /// Windows other `molf` asked for before the list came.
-    opens_waiting: Vec<OpenRequest>,
-    /// Said that the line went down before the seat was answered.
-    told_seat_lost: bool,
-    /// The client is out of sight.
-    background: bool,
-    /// Trips to the background, so the end of an old trip's grace is
-    /// nothing.
-    trips: u64,
-    /// A connection made while out of sight: nothing was attached on it,
-    /// so the return attaches every showing, not only the ones let go.
-    owed_whole: bool,
+    /// The client is out of sight: what is lost stays lost until the
+    /// return (MB7). A fact the phone's line sets; the window is never out
+    /// of sight.
+    away: bool,
     leaving: bool,
 }
 
 impl Line {
-    pub fn new(policy: Policy, trial: bool) -> Self {
+    fn new(policy: Policy, trial: bool) -> Self {
         Line {
             policy,
             trial,
@@ -398,16 +290,7 @@ impl Line {
             replace_next: false,
             restarting: false,
             restart_tries: 0,
-            quiet_replace: true,
-            installed: false,
-            said_no: false,
-            questions: 0,
-            name_to_give: None,
-            opens_waiting: Vec::new(),
-            told_seat_lost: false,
-            background: false,
-            trips: 0,
-            owed_whole: false,
+            away: false,
             leaving: false,
         }
     }
@@ -479,182 +362,8 @@ impl Line {
         matches!(self.state, LinkState::Connecting | LinkState::Reconnecting | LinkState::Installing { .. })
     }
 
-    pub fn apply(&mut self, event: Event) -> Vec<Effect> {
-        let mut out = Vec::new();
-        if self.leaving {
-            return out;
-        }
-        let before = self.state.clone();
-        self.take(event, &mut out);
-        if self.state != before {
-            out.push(Effect::Changed);
-        }
-        out
-    }
-
-    fn take(&mut self, event: Event, out: &mut Vec<Effect>) {
-        match event {
-            Event::Start => self.connect(out),
-            Event::Reached(attempt) if self.current(attempt) => self.reached(attempt, out),
-            Event::Failed(attempt, failure, at) if self.current(attempt) => self.failed(attempt, failure, at, out),
-            Event::Refused(attempt, refusal) if self.current(attempt) => self.refused(refusal, out),
-            Event::Closed { attempt, intended, at } if self.current(attempt) => self.closed(attempt, intended, at, out),
-            Event::Seat(attempt, seat) if self.current(attempt) && self.reached => self.seat(attempt, seat, out),
-            Event::Listed(attempt, listed, at) if self.current(attempt) && self.reached => self.listed(listed, at, out),
-            Event::Pinged(attempt, alive) if self.current(attempt) && self.reached => {
-                if alive {
-                    // Gone to the background again meanwhile: the screens
-                    // wait for the next return's ping.
-                    if !self.background {
-                        out.push(Effect::Resume { whole: std::mem::take(&mut self.owed_whole) });
-                    }
-                } else {
-                    self.drop_connection(out);
-                    self.ask_again(false, out);
-                }
-            }
-            // News of a try that is over says nothing about the one now.
-            Event::Reached(_)
-            | Event::Failed(..)
-            | Event::Refused(..)
-            | Event::Closed { .. }
-            | Event::Seat(..)
-            | Event::Listed(..)
-            | Event::Pinged(..) => {}
-            Event::ShuttingDown => {
-                if self.policy.local && !self.restarting {
-                    out.push(Effect::Quit);
-                }
-            }
-            Event::Installing { sent, size } => {
-                if let LinkState::Installing { done, .. } = &mut self.state {
-                    *done = (sent * 100 / size.max(1)).min(100) as u8;
-                }
-            }
-            Event::Installed(outcome) => self.installed(outcome, out),
-            Event::Fired(Timer::Retry(attempt), _) => {
-                if self.current(attempt) && !self.trying && self.state == LinkState::Reconnecting {
-                    if self.background {
-                        self.state = LinkState::Paused;
-                    } else {
-                        self.connect(out);
-                    }
-                }
-            }
-            Event::Fired(Timer::List(attempt), at) => {
-                if self.current(attempt) && self.reached && !self.connected() {
-                    self.list_failed(Failure::NoAnswer, at, out);
-                }
-            }
-            Event::Fired(Timer::Grace(trip), _) => {
-                if trip == self.trips && self.background && self.reached {
-                    self.drop_connection(out);
-                    self.state = LinkState::Paused;
-                }
-            }
-            Event::TryNow { replace } => {
-                // A copy that failed is made again: the try that follows
-                // finds the server missing and puts it there anew (D245).
-                if matches!(self.state, LinkState::InstallFailed { .. }) {
-                    self.installed = false;
-                }
-                if self.reached {
-                    self.drop_connection(out);
-                }
-                self.ask_again(replace, out);
-            }
-            Event::Restart => {
-                self.restarting = true;
-                self.restart_tries = RESTART_TRIES;
-            }
-            Event::Adopted { name } => {
-                self.trial = false;
-                if let Some(name) = name {
-                    if self.connected() {
-                        out.push(Effect::GiveName(name));
-                    } else {
-                        self.name_to_give = Some(name);
-                    }
-                }
-            }
-            Event::Question => {
-                // A question of a try that is over — an `ssh` killed by the
-                // next one, asking late — has nobody waiting for its answer.
-                if self.trying_now() {
-                    self.questions += 1;
-                    out.push(Effect::Ask);
-                    if self.questions == 1 {
-                        out.push(Effect::Asking(true));
-                    }
-                } else {
-                    out.push(Effect::Decline);
-                }
-            }
-            Event::Answered { no } => {
-                if self.questions > 0 {
-                    self.said_no |= no;
-                    self.questions -= 1;
-                    if self.questions == 0 {
-                        out.push(Effect::Asking(false));
-                    }
-                }
-            }
-            Event::OpenAsked(request) => {
-                if !self.policy.local {
-                    return;
-                }
-                // The seat is taken before the list is asked for, so another
-                // `molf` can hand its request over in between: honoured now
-                // it would open a window into a layout not yet restored.
-                if matches!(self.state, LinkState::Connecting | LinkState::Reconnecting) {
-                    self.opens_waiting.push(request);
-                } else {
-                    out.push(Effect::OpenWindow(request));
-                }
-            }
-            Event::Backgrounded => {
-                self.background = true;
-                self.trips += 1;
-                out.push(Effect::Detach);
-                if self.reached {
-                    out.push(Effect::Schedule(Timer::Grace(self.trips), self.policy.grace));
-                }
-            }
-            Event::Foreground => {
-                self.background = false;
-                // The trip is over: its grace is nothing.
-                self.trips += 1;
-                if self.reached {
-                    // A half-open socket on Android says it is open and is
-                    // not (MB7): the answer is what proves it.
-                    out.push(Effect::Ping(self.attempt));
-                } else if matches!(self.state, LinkState::Paused | LinkState::Reconnecting) && !self.trying {
-                    // A computer away all this while may be back.
-                    self.ask_again(false, out);
-                }
-            }
-            Event::NetworkChanged => {
-                let held = self.reached;
-                if held {
-                    self.drop_connection(out);
-                }
-                if self.background {
-                    if !self.trying {
-                        self.state = LinkState::Paused;
-                    }
-                } else if held
-                    || matches!(self.state, LinkState::Paused | LinkState::Reconnecting | LinkState::Connecting)
-                {
-                    self.ask_again(false, out);
-                }
-            }
-            Event::Leaving => self.leaving = true,
-        }
-    }
-
-    /// A new try, replacing whatever try was running: its questions close.
+    /// A new try, replacing whatever try was running.
     fn connect(&mut self, out: &mut Vec<Effect>) {
-        self.end_try(out);
         self.attempt += 1;
         self.trying = true;
         self.reached = false;
@@ -674,40 +383,15 @@ impl Line {
     fn drop_connection(&mut self, out: &mut Vec<Effect>) {
         out.push(Effect::Disconnect);
         self.reached = false;
-        self.owed_whole = false;
         self.attempt += 1;
     }
 
-    /// The try is over: what its `ssh` asked closes, and a no said to it is
-    /// read once — the answer.
-    fn end_try(&mut self, out: &mut Vec<Effect>) -> bool {
-        if self.questions > 0 {
-            self.questions = 0;
-            out.push(Effect::CloseQuestions);
-            out.push(Effect::Asking(false));
-        }
-        std::mem::take(&mut self.said_no)
-    }
-
-    fn reached(&mut self, attempt: Attempt, out: &mut Vec<Effect>) {
-        self.end_try(out);
+    /// The try reached a daemon.
+    fn reached(&mut self) {
         self.trying = false;
         self.reached = true;
         self.restart_tries = 0;
         self.retry.reached();
-        if self.background {
-            out.push(Effect::Schedule(Timer::Grace(self.trips), self.policy.grace));
-        }
-        if self.policy.local {
-            // The seat first (A4): of two window processes started at the
-            // same moment, one keeps the windows, the other hands over.
-            out.push(Effect::TakeSeat(attempt));
-            return;
-        }
-        if let Some(name) = self.name_to_give.take() {
-            out.push(Effect::GiveName(name));
-        }
-        self.subscribe(attempt, out);
     }
 
     fn subscribe(&mut self, attempt: Attempt, out: &mut Vec<Effect>) {
@@ -717,46 +401,15 @@ impl Line {
         }
     }
 
-    fn seat(&mut self, attempt: Attempt, seat: Seat, out: &mut Vec<Effect>) {
-        match seat {
-            Seat::Taken => {
-                self.told_seat_lost = false;
-                self.subscribe(attempt, out);
-            }
-            // Only the daemon's own refusal means another process holds the
-            // seat: reading the line going down as a lost seat would stop
-            // the reconnecting for good.
-            Seat::LineDown => {
-                if !std::mem::replace(&mut self.told_seat_lost, true) {
-                    out.push(Effect::SeatLost);
-                }
-            }
-            Seat::HeldElsewhere { restored: true } => self.state = LinkState::SeatTaken,
-            Seat::HeldElsewhere { restored: false } => out.push(Effect::HandOver),
-        }
-    }
-
+    /// The list came, or why not. A refusal the holder says itself is left
+    /// in `NoSessionList`.
     fn listed(&mut self, listed: Result<(), Option<CallError>>, at: SystemTime, out: &mut Vec<Effect>) {
         match listed {
-            Ok(()) => {
-                self.state = LinkState::Connected;
-                self.quiet_replace = false;
-                // Out of sight no screen is wanted: the return's ping
-                // attaches them.
-                if self.background {
-                    self.owed_whole = true;
-                } else {
-                    out.push(Effect::Resume { whole: true });
-                }
-            }
-            // The daemon beside the window that will not list is said: the
-            // window has nothing else to show.
-            Err(error) if self.policy.list_wait.is_none() => {
-                self.state = LinkState::NoSessionList(error);
-                if self.policy.local {
-                    out.push(Effect::ShowWindow { list: false });
-                }
-            }
+            Ok(()) => self.state = LinkState::Connected,
+            // A client that waits as long as the connection lives says the
+            // refusal: the daemon beside the window that will not list
+            // leaves it nothing else to show.
+            Err(error) if self.policy.list_wait.is_none() => self.state = LinkState::NoSessionList(error),
             // A client that bounds the wait: a line that serves nothing is a
             // line that broke, tried again at the pace of one out of reach.
             Err(error) => {
@@ -764,15 +417,13 @@ impl Line {
                 self.list_failed(Failure::Daemon(reason), at, out);
             }
         }
-        // Honoured now the list is in, or will never be.
-        out.extend(self.opens_waiting.drain(..).map(Effect::OpenWindow));
     }
 
     /// The connection is up and the list did not come: let go, and tried
     /// again like a computer out of reach.
     fn list_failed(&mut self, failure: Failure, at: SystemTime, out: &mut Vec<Effect>) {
         self.drop_connection(out);
-        if self.background {
+        if self.away {
             self.retry.lost(at);
             self.state = LinkState::Paused;
             return;
@@ -782,8 +433,9 @@ impl Line {
         out.push(Effect::Schedule(Timer::Retry(self.attempt), wait));
     }
 
-    fn failed(&mut self, attempt: Attempt, failure: Failure, at: SystemTime, out: &mut Vec<Effect>) {
-        let said_no = self.end_try(out);
+    /// The try failed. `said_no`: the person answered no to a question of
+    /// it — the client's own word that it was not let in.
+    fn failed(&mut self, attempt: Attempt, failure: Failure, at: SystemTime, said_no: bool, out: &mut Vec<Effect>) {
         self.trying = false;
         if self.restart_tries > 0 {
             self.restart_tries -= 1;
@@ -791,14 +443,13 @@ impl Line {
             out.push(Effect::Schedule(Timer::Retry(attempt), self.policy.after_loss));
         } else if self.policy.local {
             self.state = LinkState::Failed(failure);
-            out.push(Effect::ShowWindow { list: false });
         } else if said_no || failure.refused_sign_in() {
             self.state = LinkState::SignInFailed(failure);
         } else if self.trial {
             // Tried from "Add a computer": what it said is the answer, and
             // nothing is tried again behind it.
             self.state = LinkState::Failed(failure);
-        } else if self.background {
+        } else if self.away {
             self.retry.lost(at);
             self.state = LinkState::Paused;
         } else {
@@ -810,43 +461,16 @@ impl Line {
         }
     }
 
-    fn refused(&mut self, refusal: Refusal, out: &mut Vec<Effect>) {
-        self.end_try(out);
-        self.trying = false;
-        if let Refusal::ServerMissing { platform, path, .. } = &refusal
-            && self.policy.install_on.as_ref() == Some(platform)
-            && !self.installed
-        {
-            // Missing, and this machine's server runs there: put there,
-            // once a run, rather than asked for (D212).
-            self.installed = true;
-            out.push(Effect::Install(path.clone()));
-            self.state = LinkState::Installing { done: 0, missing: refusal };
-            return;
-        }
-        // A daemon of another build with no sessions before this line first
-        // reached a daemon: nothing of the person's goes with it, so it is
-        // replaced without a question (D223).
-        if matches!(refusal, Refusal::OtherBuild { sessions: Some(0), .. }) && self.quiet_replace {
-            self.quiet_replace = false;
-            return self.ask_again(true, out);
-        }
-        self.state = LinkState::Refused(refusal);
-        if self.policy.local {
-            out.push(Effect::ShowWindow { list: true });
-        }
-    }
-
-    fn closed(&mut self, attempt: Attempt, intended: bool, at: SystemTime, out: &mut Vec<Effect>) {
+    /// The connection closed: whether it was on purpose, a restart's end
+    /// aside.
+    fn closing(&mut self, intended: bool) -> bool {
         self.reached = false;
         self.trying = false;
-        let intended = intended && !std::mem::take(&mut self.restarting);
-        if intended && self.policy.local {
-            // Normally `ShuttingDown` has closed everything already; this is
-            // the same end for a daemon whose last words were lost.
-            out.push(Effect::Quit);
-            return;
-        }
+        intended && !std::mem::take(&mut self.restarting)
+    }
+
+    /// What follows a close, once `closing` said whether it was on purpose.
+    fn closed(&mut self, attempt: Attempt, intended: bool, at: SystemTime, out: &mut Vec<Effect>) {
         if intended && self.policy.can_start {
             // Stopped over there on purpose: not started again from here
             // behind the person's back (PR16).
@@ -854,7 +478,7 @@ impl Line {
             return;
         }
         self.retry.lost(at);
-        if self.background {
+        if self.away {
             // Out of sight, a lost line stays lost until the return:
             // Android aborts a cached app's sockets, and would again (MB7).
             self.state = LinkState::Paused;
@@ -867,19 +491,37 @@ impl Line {
         }
     }
 
-    fn installed(&mut self, outcome: Result<(), Failure>, out: &mut Vec<Effect>) {
-        let LinkState::Installing { missing, .. } = &self.state else { return };
-        let missing = missing.clone();
-        self.end_try(out);
-        match outcome {
-            Ok(()) => {
-                self.state = LinkState::Connecting;
-                self.connect(out);
+    fn fired(&mut self, timer: Timer, at: SystemTime, out: &mut Vec<Effect>) {
+        match timer {
+            Timer::Retry(attempt) => {
+                if self.current(attempt) && !self.trying && self.state == LinkState::Reconnecting {
+                    if self.away {
+                        self.state = LinkState::Paused;
+                    } else {
+                        self.connect(out);
+                    }
+                }
             }
-            Err(failure) => self.state = LinkState::InstallFailed { failure, missing },
+            Timer::List(attempt) => {
+                if self.current(attempt) && self.reached && !self.connected() {
+                    self.list_failed(Failure::NoAnswer, at, out);
+                }
+            }
         }
+    }
+
+    fn try_now(&mut self, replace: bool, out: &mut Vec<Effect>) {
+        if self.reached {
+            self.drop_connection(out);
+        }
+        self.ask_again(replace, out);
+    }
+
+    fn restart(&mut self) {
+        self.restarting = true;
+        self.restart_tries = RESTART_TRIES;
     }
 }
 
-#[cfg(test)]
-mod tests;
+pub mod phone;
+pub mod window;

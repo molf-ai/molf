@@ -89,9 +89,9 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::*;
-    use crate::line::{Event, Failure, Policy};
+    use crate::line::{Event, Failure, Policy, window};
 
-    fn line(local: bool) -> Line {
+    fn line(local: bool) -> window::Line {
         let policy = Policy {
             local,
             can_start: !local,
@@ -101,7 +101,7 @@ mod tests {
             grace: Duration::ZERO,
             list_wait: None,
         };
-        let mut line = Line::new(policy, false);
+        let mut line = window::Line::new(policy, false);
         line.apply(Event::Start);
         line
     }
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn another_build_asks_for_a_restart() {
         let mut far = line(false);
-        far.apply(Event::Refused(1, Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) }));
+        far.apply(window::Event::Refused(1, Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) }));
         let standing = of(&far, true);
         assert!(standing.action.is_some_and(Action::replaces));
         assert!(standing.foot);

@@ -137,6 +137,9 @@ pub struct Shell {
     /// (D213), each with the computer whose try asked it. They live as
     /// long as that try: its line closes them (`close_questions`).
     pub(super) asks: std::collections::VecDeque<(Computer, crate::gui::computer::ask::Pending)>,
+    /// The question being taken in, until its line says to show it or to
+    /// answer it no (`on_ask`).
+    pub(super) asked: Option<crate::gui::computer::ask::Pending>,
     /// Held for its socket: it goes with the process.
     pub(super) _askpass: Option<crate::gui::computer::ask::Listening>,
 }
@@ -246,6 +249,7 @@ impl Shell {
                 quitting: false,
                 platform: molf_client::reach::platform_here(),
                 asks: std::collections::VecDeque::new(),
+                asked: None,
                 _askpass: None,
             }
         });
@@ -384,8 +388,8 @@ impl Shell {
             // Only the seat's holder is asked, and that is this machine's
             // window (A4); the line keeps what comes before its list.
             Update::OpenWindow { request_id, cwd } => {
-                let request = molf_core::line::OpenRequest { request_id, cwd: cwd.map(PathBuf::from) };
-                self.drive(computer, molf_core::line::Event::OpenAsked(request), cx);
+                let request = molf_core::line::window::OpenRequest { request_id, cwd: cwd.map(PathBuf::from) };
+                self.drive(computer, molf_core::line::window::Event::OpenAsked(request), cx);
             }
             // Stopped on purpose — from a window, the tray or `molf --stop` —
             // is molf switched off: every window closes with the daemon, the
@@ -393,7 +397,7 @@ impl Shell {
             // window would only show terminals that are gone. Another
             // computer's daemon stopping closes nothing here: its section
             // says so (spec/remote.md RM11).
-            Update::ShuttingDown => self.drive(computer, molf_core::line::Event::ShuttingDown, cx),
+            Update::ShuttingDown => self.drive(computer, molf_core::line::window::Event::ShuttingDown, cx),
             // Beside the configuration's problems, with the same badge.
             Update::Problems { problems } => {
                 self.line_mut(computer).problems = problems;

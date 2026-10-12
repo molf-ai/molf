@@ -12,7 +12,10 @@ use futures::StreamExt as _;
 use gpui_kit::Context;
 use molf_core::{
     layout::OnList,
-    line::{Effect, Event, Seat, Timer},
+    line::{
+        self as common, Timer,
+        window::{Effect, Event, Seat},
+    },
 };
 use molf_proto::{Call, CallResult, DaemonProblem, Machine, RefusedReason, SessionInfo, SettingEdit, WirePath};
 
@@ -34,7 +37,7 @@ pub(in crate::gui) struct Line {
     /// Where it goes: this machine, or another by `ssh`.
     pub(in crate::gui) origin: Origin,
     /// What it decides: where it stands, when it is tried, and why not.
-    pub(in crate::gui) core: molf_core::line::Line,
+    pub(in crate::gui) core: molf_core::line::window::Line,
     pub(in crate::gui) link: Link,
     /// Its daemon has voice input on (V8, `Update::Voice`).
     pub(in crate::gui) voice: bool,
@@ -85,7 +88,7 @@ impl Line {
             }
         })
         .detach();
-        let core = molf_core::line::Line::new(origin.policy(platform), trial);
+        let core = molf_core::line::window::Line::new(origin.policy(platform), trial);
         Line {
             origin,
             core,
@@ -157,7 +160,7 @@ impl Shell {
                     let line = self.line_mut(computer);
                     line.machine = *machine;
                     line.link.set_client(client);
-                    self.drive(computer, Event::Reached(attempt), cx);
+                    self.drive(computer, common::Event::Reached(attempt), cx);
                 }
                 LinkEvent::Failed(reason) => {
                     // A restart's next daemon still stepping aside for the
@@ -165,7 +168,7 @@ impl Shell {
                     if !line.core.restart_pending() {
                         tracing::warn!(computer, "daemon: {reason}");
                     }
-                    self.drive(computer, Event::Failed(attempt, reason, now), cx);
+                    self.drive(computer, common::Event::Failed(attempt, reason, now), cx);
                 }
                 LinkEvent::Refused(refusal) => {
                     tracing::info!(computer, "refused: {refusal:?}");
@@ -190,7 +193,7 @@ impl Shell {
     }
 
     /// An event of `computer`'s line, and what its core says to do.
-    pub(in crate::gui) fn drive(&mut self, computer: Computer, event: Event, cx: &mut Context<Self>) {
+    pub(in crate::gui) fn drive(&mut self, computer: Computer, event: impl Into<Event>, cx: &mut Context<Self>) {
         let Some(line) = self.lines.get_mut(&computer) else { return };
         let effects = line.core.apply(event);
         self.carry_out(computer, effects, cx);
@@ -201,20 +204,21 @@ impl Shell {
         for effect in effects {
             let Some(line) = self.lines.get(&computer) else { return };
             match effect {
-                Effect::Connect { attempt, replace } => {
+                Effect::Line(common::Effect::Connect { attempt, replace }) => {
                     if replace {
                         line.link.replace_next();
                     }
                     line.link.connect(attempt);
                 }
-                Effect::Schedule(timer, wait) => self.schedule(computer, timer, wait, cx),
-                Effect::Disconnect => self.let_go(computer, cx),
+                Effect::Line(common::Effect::Schedule(timer, wait)) => self.schedule(computer, timer, wait, cx),
+                Effect::Line(common::Effect::Disconnect) => self.let_go(computer, cx),
+                Effect::Line(common::Effect::Subscribe(attempt)) => self.subscribe(computer, attempt),
+                Effect::Line(common::Effect::Changed) => {
+                    let online = line.core.connected();
+                    let changes = self.table.set_online(computer, online);
+                    self.carry_out_table(changes, cx);
+                }
                 Effect::TakeSeat(attempt) => self.take_seat(attempt),
-                Effect::Subscribe(attempt) => self.subscribe(computer, attempt),
-                // The window's views attach on their own as they draw (DM8),
-                // and a desktop neither goes to the background nor pings its
-                // socket.
-                Effect::Resume { .. } | Effect::Detach | Effect::Ping(_) => {}
                 Effect::Install(path) => {
                     tracing::info!(computer, "putting this build's molf-server at {path}");
                     line.link.install(path);
@@ -233,8 +237,8 @@ impl Shell {
                     self.show_first_window(cx);
                 }
                 Effect::CloseQuestions => self.close_questions(computer),
-                // Answered where the question is taken in (`on_ask`).
-                Effect::Ask | Effect::Decline => {}
+                Effect::Ask => self.show_question(computer),
+                Effect::Decline => self.decline_question(),
                 Effect::Asking(open) => line.link.asking(open),
                 // What ended the line is known to the daemon, not here: it
                 // dropped the connection, and its log says why.
@@ -242,11 +246,6 @@ impl Shell {
                     "daemon: the line went down before the seat was answered; reconnecting. See {}",
                     self.dirs().daemon_log().display()
                 ),
-                Effect::Changed => {
-                    let online = line.core.connected();
-                    let changes = self.table.set_online(computer, online);
-                    self.carry_out_table(changes, cx);
-                }
             }
         }
     }
@@ -256,7 +255,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this
-                .update(cx, |shell, cx| shell.drive(computer, Event::Fired(timer, std::time::SystemTime::now()), cx));
+                .update(cx, |shell, cx| shell.drive(computer, common::Event::Fired(timer, std::time::SystemTime::now()), cx));
         })
         .detach();
     }
@@ -300,7 +299,7 @@ impl Shell {
             };
             let Some(line) = shell.lines.get_mut(&computer) else { return };
             let current = line.core.current(attempt);
-            let effects = line.core.apply(Event::Listed(attempt, listed, std::time::SystemTime::now()));
+            let effects = line.core.apply(common::Event::Listed(attempt, listed, std::time::SystemTime::now()));
             if current && let Some(sessions) = sessions {
                 shell.on_snapshot(computer, sessions, cx);
             }
@@ -353,7 +352,7 @@ impl Shell {
     ) {
         self.let_go(computer, cx);
         let at = std::time::SystemTime::now();
-        self.drive(computer, Event::Closed { attempt, intended, at }, cx);
+        self.drive(computer, common::Event::Closed { attempt, intended, at }, cx);
     }
 
     /// The connection is gone, closed by itself or let go by the line: its

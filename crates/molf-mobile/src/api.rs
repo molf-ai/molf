@@ -355,7 +355,7 @@ impl Core {
         self.inner.active.store(false, std::sync::atomic::Ordering::Release);
         let links = self.inner.links.lock().unwrap();
         for link in links.values() {
-            link.tell(line::Event::Backgrounded);
+            link.tell(line::phone::Event::Backgrounded);
         }
     }
 
@@ -369,7 +369,7 @@ impl Core {
         {
             let links = self.inner.links.lock().unwrap();
             for link in links.values() {
-                link.tell(line::Event::Foreground);
+                link.tell(line::phone::Event::Foreground);
             }
         }
         // Hosts without a link yet.
@@ -382,14 +382,14 @@ impl Core {
     pub fn network_changed(&self) {
         let links = self.inner.links.lock().unwrap();
         for link in links.values() {
-            link.tell(line::Event::NetworkChanged);
+            link.tell(line::phone::Event::NetworkChanged);
         }
     }
 
     /// The tap on "Can't reach" (D250): the window's Try again — a try now,
     /// and the quick tries again. Pair again is [`pair`](Self::pair).
     pub fn retry_host(&self, host: String) {
-        self.with_link(&host, |link| link.tell(line::Event::TryNow { replace: false }));
+        self.with_link(&host, |link| link.tell(line::Event::TryNow { replace: false }.into()));
     }
 
     // ---------------------------------------------------------------- managing (MB-4)

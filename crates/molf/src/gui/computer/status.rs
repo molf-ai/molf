@@ -238,7 +238,7 @@ fn clock(at: SystemTime) -> Option<String> {
 mod tests {
     use std::time::Duration;
 
-    use molf_core::line::{Event, Policy};
+    use molf_core::line::{Event, Policy, window};
 
     use super::*;
     use crate::gui::computer::origin::Origin;
@@ -247,13 +247,13 @@ mod tests {
         Context { host: "devbox", sessions: &[], daemon_log: Path::new("/s/daemon.log") }
     }
 
-    fn line(origin: Origin) -> Line {
-        let mut line = Line::new(origin.policy(None), false);
+    fn line(origin: Origin) -> window::Line {
+        let mut line = window::Line::new(origin.policy(None), false);
         line.apply(Event::Start);
         line
     }
 
-    fn lost(origin: Origin) -> Line {
+    fn lost(origin: Origin) -> window::Line {
         let mut line = line(origin);
         line.apply(Event::Reached(1));
         line.apply(Event::Closed { attempt: 1, intended: false, at: SystemTime::now() });
@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(status.said.as_deref(), Some("devbox: Permission denied (publickey)."));
         assert!(status.detail.is_empty());
         let policy = Policy { quick: Duration::ZERO, ..Origin::Ssh { host: "x".into() }.policy(None) };
-        let mut far = Line::new(policy, true);
+        let mut far = window::Line::new(policy, true);
         far.apply(Event::Start);
         far.apply(Event::Failed(1, Failure::NoAnswer, SystemTime::now()));
         let status = of(&far, &facts());
@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn another_build_asks_for_a_restart() {
         let mut here = line(Origin::Here);
-        here.apply(Event::Refused(1, Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) }));
+        here.apply(window::Event::Refused(1, Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) }));
         let status = of(&here, &facts());
         assert_eq!(status.word, t!("computer-version-mismatch"));
         assert!(status.action.is_some_and(Action::replaces));

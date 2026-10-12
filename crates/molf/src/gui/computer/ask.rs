@@ -12,7 +12,7 @@ use std::{
 use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui_kit::Context;
 
-use molf_core::line::{Effect, Event};
+use molf_core::line::window::Event;
 
 use crate::{
     askpass::{Asked, Reply, Request},
@@ -143,18 +143,30 @@ impl Shell {
     /// its try already over, an `ssh` killed by the next one asking late),
     /// answered no at once: nobody waits for that answer.
     pub(in crate::gui) fn on_ask(&mut self, pending: Pending, cx: &mut Context<Self>) {
-        let effects = match self.computer_named(&pending.computer) {
-            Some(computer) => self.lines.get_mut(&computer).map(|line| (computer, line.core.apply(Event::Question))),
-            None => None,
-        };
-        let Some((computer, effects)) = effects.filter(|(_, effects)| effects.contains(&Effect::Ask)) else {
-            tracing::debug!(computer = %pending.computer, "ssh asks for a try that is over");
+        let Some(computer) = self.computer_named(&pending.computer).filter(|c| self.lines.contains_key(c)) else {
+            tracing::debug!(computer = %pending.computer, "ssh asks of a computer no longer here");
             return pending.answer(None);
         };
-        // Shown where `Ask` is carried out: here, since the question is ours.
-        self.asks.push_back((computer, pending));
-        self.carry_out(computer, effects, cx);
+        // The line says what becomes of it: `Ask` shows it, `Decline`
+        // answers it no.
+        self.asked = Some(pending);
+        self.drive(computer, Event::Question, cx);
         cx.notify();
+    }
+
+    /// The question just asked, shown after any before it.
+    pub(in crate::gui) fn show_question(&mut self, computer: Computer) {
+        if let Some(pending) = self.asked.take() {
+            self.asks.push_back((computer, pending));
+        }
+    }
+
+    /// The question just asked belongs to a try that is over.
+    pub(in crate::gui) fn decline_question(&mut self) {
+        if let Some(pending) = self.asked.take() {
+            tracing::debug!(computer = %pending.computer, "ssh asks for a try that is over");
+            pending.answer(None);
+        }
     }
 
     /// The question the window shows now.

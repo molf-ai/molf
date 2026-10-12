@@ -8,8 +8,9 @@
 //! effects, one `apply`:
 //!
 //! - [`line`] — the line to one computer: tries and their numbers, the pace
-//!   of retries, the seat, a server put there, `ssh`'s questions, the
-//!   phone's background;
+//!   of retries — and, held only by the client that has them, the window's
+//!   parts (the seat, `ssh`'s questions, a server put there, the name given)
+//!   in [`line::window`] and the phone's background in [`line::phone`];
 //! - [`status`] — how a computer stands, as a function of its line;
 //! - [`sessions`] — every computer's sessions as one list, the person's
 //!   order and the pin;

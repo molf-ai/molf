@@ -401,7 +401,7 @@ musl против glibc (`throughput.rs`); раскладка — перенум
 путь вопроса через сокет — модульные;
 выбор хоста голоса и причина, названная по выбранному компьютеру;
 таблица — порядок поверх двух компьютеров;
-`molf_client::Order`; Roborazzi — `home-all`,
+`molf_core::order::Order`; Roborazzi — `home-all`,
 `home-computers-all`, `settings`, `settings-runs-on`, `settings-one`
 (D255), переход из ⋮ в настройки, обновлённый `home-computers`; строка
 «Runs on» только при двух компьютерах с голосом — [voice.md](voice.md),

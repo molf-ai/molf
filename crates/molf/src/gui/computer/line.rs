@@ -217,7 +217,7 @@ impl Shell {
                 Effect::ShowWindow { list } => {
                     // What is asked is said at the foot of the list (D211),
                     // so the window opens with its list showing.
-                    if list && let Some(window) = self.layout.model.windows().first().map(|w| w.id) {
+                    if list && let Some(window) = self.layout.model().windows().first().map(|w| w.id) {
                         let edge = self.list_edge();
                         let _ = self.apply(cx, |ws| ws.show_list(window, edge));
                     }
@@ -264,7 +264,7 @@ impl Shell {
                     tracing::debug!("seat not answered: {error}");
                     Seat::LineDown
                 }
-                _ => Seat::HeldElsewhere { restored: shell.launch.restored },
+                _ => Seat::HeldElsewhere { restored: shell.layout.core.restored() },
             };
             shell.drive(HERE, Event::Seat(attempt, seat), cx);
         });
@@ -317,9 +317,9 @@ impl Shell {
         if self.settings_window.is_some() && computer == self.settings_computer {
             self.ask_daemon_settings();
         }
-        if seat && !self.launch.restored {
+        if seat && !self.layout.core.restored() {
             self.restore(cx);
-        } else if self.launch.restored {
+        } else if self.layout.core.restored() {
             // A computer heard from for the first time this run kept the
             // tabs the saved layout gave it until now; those of sessions it
             // no longer has go, as after any reconnect.

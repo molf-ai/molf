@@ -29,7 +29,7 @@ use std::{
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Global, Subscription,
 };
-use molf_layout::{Place, WindowId, Workspace};
+use molf_layout::{Place, WindowId};
 use molf_platform::Dirs;
 use molf_proto::{Call, CallResult, Encoding, PairingClosedReason, RefusedReason, Update};
 use molf_settings::{GuiSettings, Store, gui::Bell};
@@ -87,7 +87,6 @@ pub type RemoteBackend = Box<dyn Fn(&str, &Dirs, Encoding) -> Box<dyn Backend>>;
 
 /// How this window process came to be (W12, A1).
 pub(super) struct Launch {
-    pub(super) restored: bool,
     /// `molf DIR`: a window with a terminal there once the daemon answers.
     pub(super) cwd: Option<PathBuf>,
     /// Where `molf` was started: the first terminal opens here (W12).
@@ -179,7 +178,7 @@ impl Shell {
             .ok()
             .and_then(|d| std::fs::canonicalize(d).ok())
             .unwrap_or_else(|| home_or_root(&dirs));
-        let launch = Launch { restored: false, cwd: launch_cwd, start_dir };
+        let launch = Launch { cwd: launch_cwd, start_dir };
         let remote: RemoteBackend =
             Box::new(|name, dirs, encoding| Box::new(link::Remote::new(name.to_string(), dirs, encoding)));
         let shell = Self::new(dirs, settings, keymap, (backend, remote), launch, BATCH, encoding, cx);
@@ -227,7 +226,7 @@ impl Shell {
                 next_computer: HERE + 1,
                 remote_backend,
                 layout: Layout {
-                    model: Workspace::new(),
+                    core: molf_core::layout::Layout::default(),
                     writer: None,
                     write_failed: false,
                     windows: HashMap::new(),
@@ -282,7 +281,7 @@ impl Shell {
     ) -> Entity<Shell> {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
-        let launch = Launch { restored: false, cwd, start_dir };
+        let launch = Launch { cwd, start_dir };
         Self::new(dirs, settings, keymap, (backend, remote), launch, Duration::ZERO, Encoding::MessagePack, cx)
     }
 
@@ -430,7 +429,7 @@ impl Shell {
         match cwd {
             Some(dir) => self.spawn_at(HERE, dir, Place::NewWindow { bounds: None }, cx),
             None => {
-                if let Some(handle) = self.handle(self.layout.model.active_window()) {
+                if let Some(handle) = self.handle(self.layout.model().active_window()) {
                     let _ = handle.update(cx, |_, window, _| window.activate_window());
                 }
             }

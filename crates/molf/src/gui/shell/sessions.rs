@@ -119,7 +119,7 @@ impl Shell {
         // The place was chosen when the terminal was asked for; the group may
         // be gone by the time it arrives, and then it goes where the person
         // is now.
-        let place = self.layout.model.still_valid(place);
+        let place = self.layout.model().still_valid(place);
         self.show_at(id, place, cx);
     }
 
@@ -248,7 +248,7 @@ impl Shell {
     pub fn close_tab(&mut self, tab: molf_layout::TabId, cx: &mut Context<Self>) {
         let target = self
             .layout
-            .model
+            .model()
             .tab(tab)
             .and_then(|t| t.session())
             .filter(|s| self.connected_to(s.computer))
@@ -280,7 +280,7 @@ impl Shell {
     /// window that shows the session.
     fn ask_close(&mut self, session: Key, incarnation: u32, program: String, cx: &mut Context<Self>) {
         let Some(name) = self.session(session).map(|s| s.name.clone()) else { return };
-        let window = self.window_of_session(session).unwrap_or(self.layout.model.active_window());
+        let window = self.window_of_session(session).unwrap_or(self.layout.model().active_window());
         let Some(handle) = self.handle(window) else { return };
         // Outside the shell's update: the dialog reads the shell as it draws.
         cx.defer(move |cx| {
@@ -320,7 +320,7 @@ impl Shell {
     /// "Finished" and "waiting" hold until the person has seen the session
     /// (S10): it is on view in the focused window, or they typed into it.
     pub fn mark_seen_if_looked_at(&mut self, cx: &mut Context<Self>) {
-        let front = self.layout.model.front_session().filter(|s| self.in_front_focused(*s, cx));
+        let front = self.layout.model().front_session().filter(|s| self.in_front_focused(*s, cx));
         let changes = self.table.looking(front, self.settings().agent.notify);
         self.carry_out_table(changes, cx);
     }
@@ -348,7 +348,7 @@ impl Shell {
             desktop.show(session, note);
             return;
         }
-        let Some(handle) = self.handle(self.layout.model.active_window()) else { return };
+        let Some(handle) = self.handle(self.layout.model().active_window()) else { return };
         let _ = handle.update(cx, |_, window, cx| {
             use gpui_kit::component::WindowExt as _;
             let note = gpui_kit::component::notification::Notification::info(note.body())
@@ -363,7 +363,7 @@ impl Shell {
     /// opens nothing.
     fn open_from_note(&mut self, session: Key, cx: &mut Context<Self>) {
         if self.session(session).is_some() {
-            let window = self.window_of_session(session).unwrap_or(self.layout.model.active_window());
+            let window = self.window_of_session(session).unwrap_or(self.layout.model().active_window());
             self.reveal(session, window, cx);
         }
     }

@@ -27,7 +27,7 @@ use crate::gui::{
         origin::Origin,
     },
     shell::Shell,
-    table::{Computer, HERE, Key},
+    table::{Computer, HERE},
 };
 
 impl Shell {
@@ -189,20 +189,13 @@ impl Shell {
         self.close_questions(computer);
         // Its line goes first: nothing it still says is taken in.
         self.lines.remove(&computer);
-        self.table.drop_computer(computer);
+        let changes = self.table.drop_computer(computer);
+        self.carry_out_table(changes, cx);
         self.views.retain(|key, _| key.computer != computer);
         if self.settings_computer == computer {
             self.settings_computer = HERE;
         }
-        // Before the list has come, the layout is not this run's yet.
-        if self.launch.restored {
-            let mine: Vec<Key> = self.layout.model.sessions().into_iter().filter(|s| s.computer == computer).collect();
-            self.apply(cx, |ws| {
-                for session in mine {
-                    ws.remove_session(session);
-                }
-            });
-        }
+        self.drop_tabs_of(computer, cx);
     }
 
     /// "Add a computer" (D221): a line to `host` that is not in `computers`

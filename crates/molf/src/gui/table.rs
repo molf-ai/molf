@@ -69,6 +69,15 @@ pub fn wanted(notify: Notify) -> Wanted {
 }
 
 impl SessionTable {
+    /// The list as the core holds it, for the layout to follow.
+    pub fn sessions(&self) -> &Sessions<Key> {
+        &self.sessions
+    }
+
+    pub fn sessions_mut(&mut self) -> &mut Sessions<Key> {
+        &mut self.sessions
+    }
+
     pub fn get(&self, key: Key) -> Option<&SessionInfo> {
         self.sessions.get(&key)
     }
@@ -101,11 +110,6 @@ impl SessionTable {
     /// The person's order, for `windows.json`.
     pub fn order(&self) -> &Order<Key> {
         self.sessions.order()
-    }
-
-    /// The order `windows.json` kept, once its computers are numbered.
-    pub fn set_order(&mut self, order: Order<Key>) {
-        self.sessions.apply(sessions::Event::Restore(order));
     }
 
     /// Whether the line to `computer` serves: pins and "seen" wait for it

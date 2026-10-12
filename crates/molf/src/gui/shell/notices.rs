@@ -60,7 +60,7 @@ impl Shell {
 /// The notices waiting for a window, into the active one.
 pub(in crate::gui) fn show_notices(cx: &mut App) {
     let shell = shell(cx);
-    let Some(handle) = shell.read(cx).handle(shell.read(cx).layout.model.active_window()) else { return };
+    let Some(handle) = shell.read(cx).handle(shell.read(cx).layout.model().active_window()) else { return };
     let notices = shell.update(cx, |shell, _| std::mem::take(&mut shell.notices));
     if notices.is_empty() {
         return;

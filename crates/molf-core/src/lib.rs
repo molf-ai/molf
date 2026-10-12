@@ -21,6 +21,7 @@
 //! events, and a try's number makes news of an older one stale by type.
 
 pub mod attention;
+pub mod layout;
 pub mod line;
 pub mod list;
 pub mod order;

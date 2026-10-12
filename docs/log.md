@@ -692,3 +692,29 @@ verifyRoborazziDebug lintDebug` зелёный, эталоны не меняли
 mobile-live` — `hosts sessions terminal manage background` зелёные, `select` отдельным
 прогоном тоже,
 `voice` пропущен без `GEMINI_API_KEY`.
+
+Шаг 6 сделан — три вида состояния компьютера (D254, D260). Ядро решает
+вид: `molf_core::status::Kind` — Connected, Not connected, Action needed —
+с причиной (`Reason`, попытка после потери отдельно от ожидания между
+попытками) и одним действием; новое действие `Pair` — у отозванного
+телефона. Окно: строка внизу списка, сайдбар настроек и «Disconnect a
+computer…» говорят только вид, цвет внимания — только у «Action needed»;
+поповер, страница компьютера и место терминала — причину фразой D236,
+одно пояснение, слова `ssh` блоком и одно действие; «Tried N times» и
+«molf tries again…» ушли, на странице — «Not connected since 14:02».
+Телефон: `HostState` и `shown()` ушли, `HostInfo.status` —
+`ComputerStatus { kind, reason, action }` из ядра; шапка, лист и секции
+«All computers» — вид словом, под шапкой — причина и Try again или Pair
+again, пока идёт попытка — «Connecting to …» без кнопки. Чего D260 не
+называл — по правилу «ждать или действовать», примечание в D260.
+
+Проверка: `cargo test --workspace --exclude live` (с каталожным гейтом),
+`cargo clippy --workspace --all-targets`, `cargo fmt` — зелёные; новые
+тесты — вид каждого состояния линии в ядре, перевод в `ComputerStatus`
+телефона, слой 2 `a_computer_says_one_of_three_kinds`. Android
+`testDebugUnitTest --rerun verifyRoborazziDebug lintDebug` зелёный;
+эталоны перезаписаны и просмотрены: `home-offline`, `home-not-paired`,
+`home-computers`, `home-all`, новый `home-connecting`. `cargo xtask live`
+зелёный (слова у `remote`, `other_build` — новые), `cargo xtask
+mobile-live` на эмуляторе зелёный, `voice` пропущен без
+`GEMINI_API_KEY`. Глазами владельца — в «Ждут владельца».

@@ -199,16 +199,17 @@ GPUI Kit. Строка — имя команды и её клавиша; неч�
 Слева — список разделов двумя группами. **This app** — то, что у каждого
 окна своё, файлы окна: Appearance, Terminal, Notifications, Keyboard,
 Microphone. **Computers** (D219) — каждый компьютер отдельным пунктом,
-этот первым (значок монитора), остальные со словом состояния справа
-(«Can't reach», «Connecting…», «Stopped» — слова состояния, D236; цвет
-внимания — с «внимания» и выше); выбранный раскрывается страницами
+этот первым (значок монитора), остальные с видом справа, когда не на
+связи: «Not connected» или «Action needed» (D254, D260; цвет внимания —
+только у «Action needed»); выбранный раскрывается страницами
 своего `daemon.json`, общими для всех окон и телефонов этого компьютера:
 Sessions, Agents (под ним, пока он открыт, Claude Code и Codex),
 Dictation, Devices, Background. Последний пункт группы — «Add a
-computer…». Страница самого компьютера — состояние одной строкой
-(«Connected», «Running», «Can't reach since 14:02» с Try again, «Couldn't
-sign in» с ответом `ssh` дословно и Try again…), под ним те же пояснения,
-что в поповере внизу списка (D236), Name — `name` в его `daemon.json`
+computer…». Страница самого компьютера — вид одной строкой с точкой
+(«Connected», «Not connected since 14:02», «Action needed»), под ним
+причина той же фразой, что в поповере внизу списка («molf can't reach
+…», «… did not let molf in» с ответом `ssh` дословно), одно пояснение и
+одно действие (Try again, Start, Restart; D236, D260), Name — `name` в его `daemon.json`
 (D218), фиксируется по Enter и уходу из поля, пустое возвращает имя
 хоста; у другого компьютера — SSH-хост из `computers` и «molf there»,
 внизу «Remove from this app» с вопросом «Remove rednite?» (сессии там

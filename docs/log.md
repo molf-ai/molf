@@ -535,5 +535,7 @@ Kotlin на потоке ядра, D251) и четыре сценария, от�
 отозванный телефон; алерт во время рукопожатия считался отказом; отвязку
 экранов в фоне решал телефон, а не линия. Всё исправлено, на ошибки окна
 и Pair again — тесты, которые без исправлений падают. `cargo clippy` и
-`cargo test --workspace --exclude live` и живой слой окна (`cargo xtask
-live`) зелёные; тесты Android и живой слой телефона не перепрогнаны.
+`cargo test --workspace --exclude live`, живой слой окна (`cargo xtask
+live`), тесты Android (`testDebugUnitTest`, `verifyRoborazziDebug`,
+`lintDebug`) и живой слой телефона (`cargo xtask mobile-live`; `voice`
+без ключа пропущен) зелёные.

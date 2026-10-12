@@ -158,7 +158,7 @@ impl Listener for Noted {
 fn phone(storage: Arc<MemoryStorage>) -> (Arc<Core>, Arc<Noted>) {
     let noted = Arc::new(Noted::default());
     let core = Core::new(storage, noted.clone(), "Pixel 8".into());
-    core.start();
+    core.foreground();
     (core, noted)
 }
 
@@ -290,7 +290,6 @@ fn the_stored_state_brings_identity_and_computers_back() {
     let computer = core.pair(link_of(&desk)).expect("paired");
     let fingerprint = core.fingerprint().unwrap();
     core.set_current(Current::Computer { id: computer.clone() });
-    core.stop();
     drop(core);
 
     let (again, _) = phone(MemoryStorage::with(storage.bytes().unwrap()));
@@ -827,7 +826,7 @@ fn a_callback_that_asks_the_core_back_never_locks_it_up() {
     let echo = Arc::new(Echo::default());
     let core = Core::new(Arc::new(MemoryStorage::default()), echo.clone(), "Pixel 8".into());
     let _ = echo.core.set(Arc::downgrade(&core));
-    core.start();
+    core.foreground();
     core.pair(link_of(&desk_a)).expect("paired");
     let again = link_of(&desk_b);
     core.pair(again.clone()).expect("paired");

@@ -352,29 +352,6 @@ impl Core {
         self.inner.lists.lock().sessions().spawn_targets(computers)
     }
 
-    /// The app is in front: every computer is connected and kept so.
-    pub fn start(&self) {
-        self.inner.active.store(true, std::sync::atomic::Ordering::Release);
-        let computers: Vec<Fingerprint> =
-            self.inner.stored.lock().computers.iter().filter_map(StoredComputer::fingerprint).collect();
-        for computer in computers {
-            self.connect_computer(computer);
-        }
-        self.inner.listener.computers_changed();
-    }
-
-    /// Every line ends and its thread with it, until the next `start`. The
-    /// background is not this — its lines keep their connections for the
-    /// grace (`background`).
-    pub fn stop(&self) {
-        self.inner.active.store(false, std::sync::atomic::Ordering::Release);
-        let links: Vec<ComputerLink> = self.inner.links.lock().drain().map(|(_, l)| l).collect();
-        for link in links {
-            link.stop();
-        }
-        self.inner.listener.computers_changed();
-    }
-
     /// The app went to the background (MB7, D126): every showing is
     /// detached now, and each line keeps its connection for the grace — a
     /// quick return needs no handshake — then lets it go, before Android
@@ -401,7 +378,7 @@ impl Core {
             }
         }
         // Computers without a link yet.
-        self.start();
+        self.connect_all();
     }
 
     /// The network changed (MB7): every connection is made anew at once
@@ -517,6 +494,20 @@ impl Core {
 }
 
 impl Core {
+    /// Every stored computer without a link gets one, and is kept so. Not
+    /// exported: the app says only that it is in front (`foreground`), which
+    /// is this and more; the first `foreground` after `Core::new` is the
+    /// start.
+    pub(crate) fn connect_all(&self) {
+        self.inner.active.store(true, std::sync::atomic::Ordering::Release);
+        let computers: Vec<Fingerprint> =
+            self.inner.stored.lock().computers.iter().filter_map(StoredComputer::fingerprint).collect();
+        for computer in computers {
+            self.connect_computer(computer);
+        }
+        self.inner.listener.computers_changed();
+    }
+
     /// Runs `f` on the computer's link under `links`: `f` does not wait.
     pub(crate) fn with_link_value<T>(&self, computer: &str, f: impl FnOnce(&ComputerLink) -> T) -> Option<T> {
         let fingerprint = Fingerprint::parse(computer)?;
@@ -595,6 +586,21 @@ impl Core {
     fn disconnect_computer(&self, fingerprint: Fingerprint) {
         let link = self.inner.links.lock().remove(&fingerprint);
         if let Some(link) = link {
+            link.stop();
+        }
+    }
+}
+
+/// The lines end with the core. The app's core lives as long as its
+/// process, so this is for whoever makes a second one on the same store — a
+/// test — whose lines must not race the first's. There is no exported
+/// `stop`: nothing in the app would call it (the background is
+/// `background`, which keeps lines for the grace).
+impl Drop for Core {
+    fn drop(&mut self) {
+        self.inner.active.store(false, std::sync::atomic::Ordering::Release);
+        let links: Vec<ComputerLink> = self.inner.links.lock().drain().map(|(_, l)| l).collect();
+        for link in links {
             link.stop();
         }
     }

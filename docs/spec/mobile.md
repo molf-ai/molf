@@ -26,7 +26,9 @@ push-уведомления в фоне, поиск, ссылки. Каждое 
 
 **MB1. Только Android**, ядро на Rust (`molf-mobile`, UniFFI), интерфейс
 на Kotlin и Compose (D124). Ядро — объект `Core`: компьютеры, сессии,
-`pair(link)`, `forget`, `start`/`stop`; Kotlin отдаёт ему `Storage` (где
+`pair(link)`, `forget`, `foreground`/`background` (первый `foreground` и
+есть запуск; отдельных `start`/`stop` нет — их некому звать, линии
+кончаются вместе с `Core`); Kotlin отдаёт ему `Storage` (где
 лежит блоб) и `Listener` (что изменилось) и читает снимки — `ComputerInfo`,
 `SessionRow`. Разбора протокола в Kotlin нет.
 

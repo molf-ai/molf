@@ -12,6 +12,7 @@ import androidx.compose.ui.test.up
 import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
@@ -115,12 +116,14 @@ class ScreensTest {
         computers: Boolean = false,
         all: Boolean = false,
         sessionsOf: (String) -> List<SessionRow> = { emptyList() },
+        onRetry: (String) -> Unit = {},
+        onPair: () -> Unit = {},
     ) = MolfTheme {
         HomeScreen(
-            hosts = hosts, current = current, sessions = sessions, onChoose = onChoose, onPair = {}, onLink = {}, onForget = {},
+            hosts = hosts, current = current, sessions = sessions, onChoose = onChoose, onPair = onPair, onLink = {}, onForget = {},
             onNew = {}, onOpen = { _, row -> onOpen(row) }, menuFor = { menu },
             onReorder = { _, row, index, pinned -> onReorder(row, index, pinned) }, all = all, sessionsOf = sessionsOf,
-            computers = computers,
+            computers = computers, onRetry = onRetry,
         )
     }
 
@@ -146,12 +149,32 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/home.png")
     }
 
+    /// Out of reach: said in the bar and under it, with Try again — the
+    /// window's action, a try now (D250).
     @Test
     fun homeOffline() {
         val offline = workstation.copy(state = HostState.OFFLINE)
-        compose.setContent { Home(hosts = listOf(offline)) }
-        compose.onNodeWithText("Can't reach").assertIsDisplayed()
+        val retried = mutableListOf<String>()
+        compose.setContent { Home(hosts = listOf(offline), onRetry = { retried += it }) }
+        compose.onNodeWithTag("host-line", useUnmergedTree = true).assertTextEquals("Can't reach")
+        compose.onNodeWithTag("line-action").assertTextEquals("Try again")
         compose.onRoot().captureRoboImage("screenshots/home-offline.png")
+        compose.onNodeWithTag("line-action").performClick()
+        assertEquals(listOf(offline.id), retried)
+    }
+
+    /// The computer no longer lets this phone in (D250): not "Can't reach"
+    /// but no longer paired, and Pair again.
+    @Test
+    fun homeNotPaired() {
+        val refused = workstation.copy(state = HostState.NOT_PAIRED)
+        var paired = 0
+        compose.setContent { Home(hosts = listOf(refused), onPair = { paired++ }) }
+        compose.onNodeWithText("workstation no longer lets this phone in.").assertIsDisplayed()
+        compose.onNodeWithTag("line-action").assertTextEquals("Pair again")
+        compose.onRoot().captureRoboImage("screenshots/home-not-paired.png")
+        compose.onNodeWithTag("line-action").performClick()
+        assertEquals(1, paired)
     }
 
     /// Several: the name drops the list, and another computer's agent

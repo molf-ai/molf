@@ -75,6 +75,7 @@ fun App(bridge: CoreBridge) {
                         all = state.current == ALL_COMPUTERS,
                         sessionsOf = { state.sessions[it].orEmpty() },
                         onSettings = { bridge.show(Screen.Settings) },
+                        onRetry = bridge::retry,
                     )
                 }
                 Screen.Settings -> molf.app.ui.SettingsScreen(

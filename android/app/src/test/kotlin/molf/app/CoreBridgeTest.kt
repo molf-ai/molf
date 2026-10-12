@@ -599,6 +599,7 @@ private class ScriptedCore : CoreInterface {
     override fun background() { calls += "background" }
     override fun foreground() { calls += "foreground" }
     override fun networkChanged() { calls += "networkChanged" }
+    override fun retryHost(host: String) { calls += "retryHost $host" }
     override fun spawn(host: String, cols: UShort, rows: UShort): ULong {
         calls += "spawn $host ${cols}x$rows"
         return spawn.invoke()

@@ -419,6 +419,9 @@ class CoreBridge(
     fun background() = core.background()
     fun networkChanged() = core.networkChanged()
 
+    /// The tap on "Can't reach" (D250): a try now, as the window's Try again.
+    fun retry(host: String) = core.retryHost(host)
+
     fun show(screen: Screen) = _state.update { it.copy(screen = screen, pairError = null) }
 
     /// Home is the bottom of the stack: Back there leaves the app.

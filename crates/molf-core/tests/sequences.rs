@@ -7,7 +7,9 @@
 //! - the person's order: a row keeps its place among the others whatever
 //!   comes and goes, and lands where it was put;
 //! - `computers`: the window's own writes are expected only until a reading
-//!   shows them, or a write fails — after that the file is followed exactly.
+//!   shows them, or a write fails — after that the file is followed exactly;
+//!   and changes made before any is read back each build on the last one
+//!   written, so the last write holds them all.
 //!
 //! A failing seed prints its whole sequence; the generator is the layout's,
 //! so a seed reproduces without a crate.
@@ -404,18 +406,34 @@ fn computers_sequence(seed: u64, log: &mut Vec<String>) {
     step(&mut window, &mut lines, &mut written, reading(&file), log);
     assert!(lines.follow(&wanted(&file)), "after a failed write the file is not followed: {lines:?}");
 
-    // Every write read back, in the order written: nothing is expected any
-    // more, and a reading after them is followed exactly.
+    // Several changes before any is read back: the last write holds every
+    // one of them — the hosts the file had, those adopted, without those
+    // removed. Then every write read back, in the order written: nothing is
+    // expected any more, and a reading after them is followed exactly.
     let pending = written.len();
-    for _ in 0..rng.below(4) {
+    let mut meant = wanted(&file);
+    for _ in 0..rng.below(6) {
         let ours: Vec<Computer> = lines.0.keys().copied().collect();
         let event = match (rng.below(3), rng.pick(&ours)) {
-            (0, Some(computer)) => computers::Event::Remove(computer),
+            (0, Some(computer)) => {
+                if let Some((host, _)) = lines.0.get(&computer) {
+                    meant.remove(host);
+                }
+                computers::Event::Remove(computer)
+            }
             (1, _) => computers::Event::Try(HOSTS[rng.below(HOSTS.len())].to_string()),
-            (_, Some(computer)) => computers::Event::Adopt { computer, replacing: None, name: None },
+            (_, Some(computer)) => {
+                if let Some((host, true)) = lines.0.get(&computer) {
+                    meant.insert(host.clone());
+                }
+                computers::Event::Adopt { computer, replacing: None, name: None }
+            }
             (_, None) => continue,
         };
         step(&mut window, &mut lines, &mut written, event, log);
+    }
+    if let Some(last) = written[pending..].last() {
+        assert_eq!(wanted(last), meant, "the last write lost a change made before it");
     }
     let since: Vec<Vec<String>> = written[pending..].to_vec();
     for list in since {

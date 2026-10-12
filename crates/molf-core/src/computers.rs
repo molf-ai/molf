@@ -13,6 +13,12 @@
 //! (`ControllerExpectations` of the ReplicaSet controller); a write that
 //! fails gives the expectations up, and the file wins again.
 //!
+//! For the same reason a second change is made to the list the window last
+//! wrote, not to the one it last read: made to the reading, an adoption and a
+//! removal before either is read back would write the second over the first,
+//! and the file would lose the adopted computer while the window kept its
+//! line.
+//!
 //! The window only: the phone's computers are the ones it paired, kept in
 //! its own store. This machine is not here — it is not in `computers`.
 
@@ -68,6 +74,9 @@ pub struct Computers {
     next: Computer,
     /// The file as last read.
     configured: Vec<String>,
+    /// The list as the window last wrote it, while a reading has not shown
+    /// all its own changes yet: the next change is made to this one.
+    written: Option<Vec<String>>,
     voice_host: Option<String>,
     /// Hosts written into `computers` by the window, until a reading shows
     /// them: not dropped meanwhile.
@@ -84,6 +93,7 @@ impl Computers {
             lines: BTreeMap::new(),
             next: first,
             configured: Vec::new(),
+            written: None,
             voice_host: None,
             adding: BTreeSet::new(),
             removing: BTreeSet::new(),
@@ -128,13 +138,22 @@ impl Computers {
                 // Already gone — taken out of the file while a picker that
                 // named it was open: nothing to do.
                 let Some(host) = self.host(computer).map(str::to_string) else { return out };
-                let left: Vec<String> = self.configured.iter().filter(|n| n.trim() != host).cloned().collect();
-                // The line goes once the file says so, as for any edit of it.
-                out.push(Effect::WriteComputers(left));
+                let list = self.base();
+                let named = list.iter().any(|n| n.trim() == host);
+                let left: Vec<String> = list.into_iter().filter(|n| n.trim() != host).collect();
+                // The line goes once the file says so, as for any edit of it;
+                // until then the removal is expected, so that a later change
+                // is made without it.
+                if named {
+                    self.adding.remove(&host);
+                    self.removing.insert(host);
+                }
+                self.write(left, &mut out);
             }
             Event::WriteFailed => {
                 self.adding.clear();
                 self.removing.clear();
+                self.written = None;
                 self.follow(&mut out);
             }
         }
@@ -160,6 +179,9 @@ impl Computers {
         // Seen in the file as written: expected no more.
         self.adding.retain(|host| !wanted.contains(host));
         self.removing.retain(|host| wanted.contains(host));
+        if self.adding.is_empty() && self.removing.is_empty() {
+            self.written = None;
+        }
         let gone: Vec<Computer> = self
             .lines
             .iter()
@@ -177,6 +199,16 @@ impl Computers {
         }
     }
 
+    /// The list a change of the window's own is made to.
+    fn base(&self) -> Vec<String> {
+        self.written.clone().unwrap_or_else(|| self.configured.clone())
+    }
+
+    fn write(&mut self, list: Vec<String>, out: &mut Vec<Effect>) {
+        self.written = Some(list.clone());
+        out.push(Effect::WriteComputers(list));
+    }
+
     fn add(&mut self, host: String, trial: bool, out: &mut Vec<Effect>) {
         let computer = self.next;
         self.next += 1;
@@ -190,8 +222,9 @@ impl Computers {
         let host = entry.host.clone();
         let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
         out.push(Effect::Adopted { computer, name });
+        self.removing.remove(&host);
         self.adding.insert(host.clone());
-        let mut list = self.configured.clone();
+        let mut list = self.base();
         let old = replacing.and_then(|old| Some((old, self.host(old)?.to_string())));
         match old {
             Some((old, old_host)) => {
@@ -200,7 +233,7 @@ impl Computers {
                         *entry = host.clone();
                     }
                 }
-                out.push(Effect::WriteComputers(list));
+                self.write(list, out);
                 if self.voice_host.as_deref() == Some(old_host.as_str()) {
                     out.push(Effect::WriteVoiceHost(host));
                 }
@@ -210,7 +243,7 @@ impl Computers {
             }
             None => {
                 list.push(host);
-                out.push(Effect::WriteComputers(list));
+                self.write(list, out);
             }
         }
     }
@@ -308,5 +341,24 @@ mod tests {
         assert_eq!(c.apply(Event::Remove(1)), [Effect::WriteComputers(vec!["b".into()])]);
         assert_eq!(c.apply(configured(&["b"])), [Effect::Drop(1)]);
         assert_eq!(c.apply(Event::Remove(1)), []);
+    }
+
+    /// Two changes before either is read back: the second is made to the
+    /// first as written, not to the file as last read — the adopted
+    /// computer is not written out by the removal after it.
+    #[test]
+    fn a_second_change_builds_on_the_first_write() {
+        let mut c = Computers::new(1);
+        c.apply(configured(&["a", "b"]));
+        c.apply(Event::Try("devbox".into()));
+        c.apply(Event::Adopt { computer: 3, replacing: None, name: None });
+        let effects = c.apply(Event::Remove(1));
+        assert_eq!(effects, [Effect::WriteComputers(vec!["b".into(), "devbox".into()])]);
+        // The older reading, then each write read back in turn.
+        assert_eq!(c.apply(configured(&["a", "b"])), []);
+        assert_eq!(c.apply(configured(&["a", "b", "devbox"])), []);
+        assert_eq!(c.apply(configured(&["b", "devbox"])), [Effect::Drop(1)]);
+        // Everything read back: the next change is made to the file again.
+        assert_eq!(c.apply(Event::Remove(2)), [Effect::WriteComputers(vec!["devbox".into()])]);
     }
 }

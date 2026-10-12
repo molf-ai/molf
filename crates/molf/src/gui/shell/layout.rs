@@ -5,7 +5,7 @@
 //! `reconcile`, which brings the GPUI windows in line with the model.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
 };
 
@@ -14,9 +14,10 @@ use gpui_kit::{
 };
 use molf_core::{
     layout::{Effect, Saved},
+    order::Order,
     window,
 };
-use molf_layout::{GroupId, Place, WindowId, Workspace};
+use molf_layout::{GroupId, Place, SessionId, WindowId, Workspace};
 use molf_platform::persist::{self, Loaded, Versioned, Writer};
 use serde::{Deserialize, Serialize};
 
@@ -30,12 +31,30 @@ use crate::{
     t,
 };
 
-/// `windows.json` (W12): the saved layout, versioned.
+/// `windows.json` (W12): the saved layout, versioned. The fields of `Saved`
+/// are spelled out rather than `#[serde(flatten)]`ed: flatten buffers the
+/// document and loses the key types of maps, so `computers` with a key
+/// `"1"` no longer read as `u16`, and the file was set aside on every start
+/// once another computer was in it.
 #[derive(Serialize, Deserialize)]
 struct WindowsState {
     version: u32,
-    #[serde(flatten)]
-    saved: Saved,
+    #[serde(default)]
+    computers: BTreeMap<u16, String>,
+    #[serde(default)]
+    order: Order<SessionId>,
+    layout: Workspace,
+}
+
+impl WindowsState {
+    fn new(saved: Saved) -> Self {
+        let Saved { computers, order, layout } = saved;
+        Self { version: Self::VERSION, computers, order, layout }
+    }
+
+    fn saved(self) -> Saved {
+        Saved { computers: self.computers, order: self.order, layout: self.layout }
+    }
 }
 
 impl Versioned for WindowsState {
@@ -242,7 +261,7 @@ impl Shell {
             .filter_map(|(c, line)| Some((*c, line.origin.host()?.to_string())))
             .collect();
         let saved = self.layout.core.saved(computers, self.table.order().clone());
-        writer.save_owned(WindowsState { version: WindowsState::VERSION, saved });
+        writer.save_owned(WindowsState::new(saved));
         match failure {
             Some(reason) if !self.layout.write_failed => {
                 self.layout.write_failed = true;
@@ -342,7 +361,7 @@ impl Shell {
         let saved = match persist::load::<WindowsState>(&path) {
             Loaded::Ok(state, clearance) => {
                 self.layout.writer = Some(layout_writer(clearance));
-                Some(state.saved)
+                Some(state.saved())
             }
             Loaded::Absent(clearance) => {
                 self.layout.writer = Some(layout_writer(clearance));
@@ -473,4 +492,39 @@ pub fn reconcile(cx: &mut App) {
     }
     // A notice said before the first window opened is said now.
     show_notices(cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The file of a run with another computer in it: the key `"1"` reads
+    /// as a number, and what is read writes back the same.
+    #[test]
+    fn windows_json_with_another_computer_reads_back() {
+        let text = r#"{
+          "version": 1,
+          "computers": { "1": "rednite" },
+          "order": [],
+          "layout": {
+            "windows": [{
+              "id": 2, "number": 1,
+              "bounds": { "x": 0.0, "y": 0.0, "width": 800.0, "height": 600.0 },
+              "list_share": 0.22,
+              "root": { "kind": "group", "id": 7, "tabs": [
+                { "id": 6, "session": { "computer": 1, "id": 42 } }
+              ], "selected": 0 },
+              "active_group": 7
+            }],
+            "active_window": 2,
+            "next_id": 9
+          }
+        }"#;
+        let state: WindowsState = serde_json::from_str(text).expect("windows.json reads");
+        let saved = state.saved();
+        assert_eq!(saved.computers.get(&1).map(String::as_str), Some("rednite"));
+        let again: WindowsState =
+            serde_json::from_slice(&serde_json::to_vec(&WindowsState::new(saved.clone())).unwrap()).unwrap();
+        assert_eq!(again.computers, saved.computers);
+    }
 }

@@ -577,11 +577,15 @@ impl Worker {
                 return self.line(Event::Failed(attempt, Failure::Daemon(error.to_string()), SystemTime::now()));
             }
         };
+        let name = Some(machine.name).filter(|name| !name.is_empty());
         {
             let mut model = self.model.lock().unwrap();
             model.client = Some(client);
             model.home = machine.home.map(|home| home.0);
-            model.name = Some(machine.name).filter(|name| !name.is_empty());
+            model.name = name.clone();
+        }
+        if let Some(name) = name {
+            self.inner.named(&self.host, &name);
         }
         self.line(Event::Reached(attempt));
     }
@@ -622,8 +626,12 @@ impl Worker {
             Update::Screen { delta } => {
                 let outcome = {
                     let mut model = self.model.lock().unwrap();
-                    let Some(showing) = model.showings.get_mut(&delta.session) else { return };
+                    let Some(showing) = model.showings.get_mut(&delta.session) else {
+                        tracing::debug!(session = delta.session.0, "a screen of a session not shown");
+                        return;
+                    };
                     if showing.attaching {
+                        tracing::debug!(session = delta.session.0, "a screen while attaching, dropped");
                         return;
                     }
                     let revision = showing.replica.screen.history_revision;
@@ -639,6 +647,7 @@ impl Worker {
                     Ok(()) => self.inner.listener.screen_changed(self.host.clone(), delta.session.0),
                     // Out of step: a full screen is the way back (PR3).
                     Err(()) => {
+                        tracing::info!(session = delta.session.0, "screen out of step, attaching again");
                         let client = self.model.lock().unwrap().client.clone();
                         if let Some(client) = client {
                             attach(&self.model, &self.to_self, &client, attempt, delta.session);
@@ -651,6 +660,7 @@ impl Worker {
                 self.inner.listener.settings_changed(self.host.clone());
             }
             Update::Named { name } => {
+                self.inner.named(&self.host, &name);
                 self.model.lock().unwrap().name = Some(name);
                 self.inner.listener.hosts_changed();
             }

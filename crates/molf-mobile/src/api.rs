@@ -146,21 +146,12 @@ impl Core {
                 })
                 .collect()
         };
+        // A read only: the interface asks this from inside its callbacks,
+        // and a write of the blob from here would call it back once more —
+        // a callback inside a callback on the core's thread, which the JVM
+        // aborts on. The name is remembered where it arrives (`Inner::named`).
         let (stored, voice_host) = {
-            let mut stored = self.inner.stored.lock().unwrap();
-            // The name a computer gives itself replaces the one it was
-            // paired under, and is remembered for when it is away (D218).
-            let mut renamed = false;
-            for host in &mut stored.hosts {
-                let named = host.fingerprint().and_then(|fp| live.get(&fp)).and_then(|(name, _, _)| name.clone());
-                if let Some(name) = named.filter(|name| *name != host.name) {
-                    host.name = name;
-                    renamed = true;
-                }
-            }
-            if renamed {
-                stored.save(self.inner.storage.as_ref());
-            }
+            let stored = self.inner.stored.lock().unwrap();
             (stored.hosts.clone(), stored.voice_host.clone())
         };
         stored
@@ -169,11 +160,14 @@ impl Core {
                 let link = host.fingerprint().and_then(|fp| live.get(&fp));
                 let state = link.map_or(HostState::Offline, |(_, state, _)| *state);
                 let (sessions, waiting) = counts.get(&host.fingerprint).copied().unwrap_or_default();
+                // The name a computer gives itself (D218), live or as last
+                // remembered.
+                let name = link.and_then(|(name, _, _)| name.clone()).unwrap_or(host.name);
                 HostInfo {
                     voice: link.is_some_and(|(_, _, voice)| *voice),
                     voice_host: voice_host.as_deref() == Some(host.fingerprint.as_str()),
                     id: host.fingerprint,
-                    name: host.name,
+                    name,
                     addrs: host.addrs,
                     state,
                     sessions: sessions as u32,
@@ -526,6 +520,18 @@ impl Core {
 }
 
 impl Inner {
+    /// The name a computer gives itself replaces the one it was paired
+    /// under, and is remembered for when it is away (D218). Told by the
+    /// host's thread, never from inside a callback of the interface.
+    pub(crate) fn named(&self, host: &str, name: &str) {
+        let mut stored = self.stored.lock().unwrap();
+        let Some(kept) = stored.hosts.iter_mut().find(|h| h.fingerprint == host) else { return };
+        if kept.name != name {
+            kept.name = name.to_string();
+            stored.save(self.storage.as_ref());
+        }
+    }
+
     /// The line to `host` serves, or no longer does: pins and "seen" wait
     /// for it (D244).
     pub(crate) fn online(&self, host: &str, online: bool) {

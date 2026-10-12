@@ -13,8 +13,8 @@ pub fn describe(error: &CallError) -> String {
 }
 
 /// [`describe`], for a call to another computer: what says nothing of its
-/// own names `host`, so a toast tells where it happened (D217).
-pub fn describe_on(error: &CallError, host: Option<&str>) -> String {
+/// own names the computer, so a toast tells where it happened (D217).
+pub fn describe_on(error: &CallError, computer: Option<&str>) -> String {
     match error.code {
         ErrorCode::NoSuchSession => t!("error-no-such-session"),
         ErrorCode::StaleIncarnation => t!("error-stale-incarnation"),
@@ -33,8 +33,8 @@ pub fn describe_on(error: &CallError, host: Option<&str>) -> String {
                 // The status is a code, not a count: shown as it is.
                 t!("voice-refused", status = status.to_string(), detail = message.as_str())
             }
-            None => match host {
-                Some(host) => t!("error-failed-on", host = host),
+            None => match computer {
+                Some(computer) => t!("error-failed-on", computer = computer),
                 None => t!("error-failed"),
             },
         },

@@ -1431,11 +1431,11 @@ mod tests {
         line.apply(Event::Start);
         line.apply(Event::Reached(1));
         line.apply(Event::Closed { attempt: 1, intended: false, at: std::time::SystemTime::now() });
-        let facts = status::Context { host: "devbox", sessions: &[], daemon_log: std::path::Path::new("/l") };
+        let facts = status::Context { name: "devbox", sessions: &[], daemon_log: std::path::Path::new("/l") };
         let state = status::of(&line, &facts);
         assert_eq!(state.action, Some(Action::Retry));
         let said = overlay(true, false, false, state).unwrap();
-        assert_eq!(said, vec![t!("computer-cant-reach-title", host = "devbox")]);
+        assert_eq!(said, vec![t!("computer-cant-reach-title", computer = "devbox")]);
         assert_eq!(overlay(false, true, false, status::of(&line, &facts)), None);
     }
 

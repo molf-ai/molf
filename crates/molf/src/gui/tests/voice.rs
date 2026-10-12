@@ -130,19 +130,19 @@ fn dictation_goes_to_the_computer_that_can_hear_it(cx: &mut TestAppContext) {
     let here = Daemon::default();
     here.0.voice_off.set(true);
     launch_with_settings(cx, here, Some(r#"{ "computers": ["devbox"] }"#));
-    let host = |cx: &mut TestAppContext, near| cx.update(|cx| shell::shell(cx).read(cx).voice_host(near));
-    assert_eq!(host(cx, Some(0)), Some(1), "this machine has voice off: devbox hears it");
-    assert_eq!(host(cx, None), Some(1));
+    let hearer = |cx: &mut TestAppContext, near| cx.update(|cx| shell::shell(cx).read(cx).voice_computer(near));
+    assert_eq!(hearer(cx, Some(0)), Some(1), "this machine has voice off: devbox hears it");
+    assert_eq!(hearer(cx, None), Some(1));
 
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(0, Update::Voice { enabled: true }, cx)));
-    assert_eq!(host(cx, Some(0)), Some(0), "the session's own computer first");
-    assert_eq!(host(cx, Some(1)), Some(1));
+    assert_eq!(hearer(cx, Some(0)), Some(0), "the session's own computer first");
+    assert_eq!(hearer(cx, Some(1)), Some(1));
 
     // Named in the settings: that one, whatever session is dictated into.
     let edit = molf_settings::Edit::set(&["voice", "host"], "devbox");
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.edit_settings(vec![edit], cx)));
     cx.run_until_parked();
-    assert_eq!(host(cx, Some(0)), Some(1));
+    assert_eq!(hearer(cx, Some(0)), Some(1));
 }
 
 /// D214: which computer recognises is the app's setting, on Microphone,
@@ -160,8 +160,8 @@ fn runs_on_is_on_the_apps_microphone_page(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("runs-on").is_none(), "not among the daemon's");
     assert!(vcx.debug_bounds("go-runs-on").is_some(), "a pointer to it");
     // Named there, and devbox hears: the dictation goes to it.
-    let host = cx.update(|cx| shell::shell(cx).read(cx).voice_host(Some(0)));
-    assert_eq!(host, Some(1));
+    let hearer = cx.update(|cx| shell::shell(cx).read(cx).voice_computer(Some(0)));
+    assert_eq!(hearer, Some(1));
 }
 
 /// D255: Runs on is there only while there is something to choose — voice

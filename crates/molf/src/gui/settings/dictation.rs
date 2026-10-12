@@ -142,9 +142,9 @@ impl SettingsView {
         let shell = shell.read(cx);
         let now = match shell.voice_choice()? {
             Choice::Automatic => t!("runs-on-automatic"),
-            Choice::There(key) => t!("runs-on-there", host = shell.computer_by_key(&key).1),
-            Choice::Away(key) => t!("runs-on-away", host = shell.computer_by_key(&key).1),
-            Choice::Off(key) => t!("runs-on-off", host = shell.computer_by_key(&key).1),
+            Choice::There(key) => t!("runs-on-there", computer = shell.computer_by_key(&key).1),
+            Choice::Away(key) => t!("runs-on-away", computer = shell.computer_by_key(&key).1),
+            Choice::Off(key) => t!("runs-on-off", computer = shell.computer_by_key(&key).1),
         };
         let named = shell.settings().voice.host.clone();
         // Stored by what the window knows the computer by, shown by its name.
@@ -170,7 +170,7 @@ impl SettingsView {
             }));
             menu = menu.separator();
             for (key, name, serves) in &computers {
-                let label = if *serves { name.clone() } else { t!("runs-on-choice-away", host = name.as_str()) };
+                let label = if *serves { name.clone() } else { t!("runs-on-choice-away", computer = name.as_str()) };
                 let picked = key.clone();
                 menu = menu.item(choice(label, named.as_deref() == Some(key.as_str()), move |_, cx| {
                     let picked = picked.clone();

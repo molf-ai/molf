@@ -39,14 +39,14 @@ impl Shell {
     /// it is not this one, and logged with the daemon's own words — "That
     /// did not work." alone says neither what nor where (D217).
     pub fn fail(&mut self, computer: Computer, error: &CallError, cx: &mut Context<Self>) {
-        let host = self.far_name(computer);
-        tracing::warn!(computer, host = host.as_deref().unwrap_or("here"), "refused: {error}");
+        let name = self.far_name(computer);
+        tracing::warn!(computer, name = name.as_deref().unwrap_or("here"), "refused: {error}");
         // Another computer off the line has its own row at the foot of the
         // session list saying so; a notice on top would say it twice.
-        if host.is_some() && !self.connected_to(computer) {
+        if name.is_some() && !self.connected_to(computer) {
             return;
         }
-        self.notice(crate::errors::describe_on(error, host.as_deref()), cx);
+        self.notice(crate::errors::describe_on(error, name.as_deref()), cx);
     }
 
     /// News that needs no answer, said in the active window and gone by

@@ -378,7 +378,7 @@ impl Shell {
                     Some(name) if self.told_ended.insert((session, incarnation)) => {
                         let title = match self.far_name(computer) {
                             None => t!("input-ended", name = name.as_str()),
-                            Some(host) => t!("input-ended-on", name = name.as_str(), host = host.as_str()),
+                            Some(far) => t!("input-ended-on", name = name.as_str(), computer = far.as_str()),
                         };
                         self.notice_titled(title, t!("input-ended-body"), cx);
                     }

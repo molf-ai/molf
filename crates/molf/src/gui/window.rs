@@ -1024,11 +1024,11 @@ impl WindowView {
             // a broken file of any of them is this window's business.
             // Another computer's place names it.
             .chain(shell.computers().into_iter().flat_map(|computer| {
-                let host = shell.far_name(computer);
+                let name = shell.far_name(computer);
                 shell.daemon_problems_of(computer).iter().map(move |problem| {
                     let place = super::problems::daemon_place(problem);
-                    let place = match &host {
-                        Some(host) => t!("problem-place-on", host = host.as_str(), place = place),
+                    let place = match &name {
+                        Some(name) => t!("problem-place-on", computer = name.as_str(), place = place),
                         None => place,
                     };
                     (place.into(), super::problems::daemon_message(problem).into())

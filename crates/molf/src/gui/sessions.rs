@@ -433,7 +433,7 @@ impl SessionList {
         let word: SharedString = status.word.clone().into();
         let warn = status.warns();
         let selector = format!("computer-line-{computer}");
-        let spoken = t!("computer-line", host = name.as_str(), state = word.as_ref());
+        let spoken = t!("computer-line", computer = name.as_str(), state = word.as_ref());
         let line = Button::new(SharedString::from(selector.clone()))
             .accessibility_label(spoken)
             .debug_selector({
@@ -548,7 +548,7 @@ impl SessionList {
         };
         // Two lines: the name, and under it the folder (S1) — after the
         // computer's name, when it is another one (D211).
-        let host = shell.far_name(computer);
+        let place = shell.far_name(computer);
         let under: SharedString = if away { t!("session-offline").into() } else { cwd.clone().into() };
         let text = v_flex().flex_1().min_w_0().gap(px(1.)).child(name).child(
             gpui_kit::component::h_flex()
@@ -558,7 +558,7 @@ impl SessionList {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .children(
-                    host.map(|host| div().flex_none().text_color(theme.foreground).child(SharedString::from(host))),
+                    place.map(|place| div().flex_none().text_color(theme.foreground).child(SharedString::from(place))),
                 )
                 .child(div().min_w_0().overflow_hidden().text_ellipsis().child(under)),
         );

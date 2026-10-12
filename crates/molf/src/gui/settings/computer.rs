@@ -202,7 +202,7 @@ impl SettingsView {
             [row(
                 colors,
                 t!("computer-remove"),
-                Some(t!("computer-remove-about", host = name.as_str()).into()),
+                Some(t!("computer-remove-about", computer = name.as_str()).into()),
                 div().debug_selector(|| "computer-remove".into()).child(
                     danger_button(colors, "computer-remove", t!("computer-remove-button")).on_click(
                         move |_, window, cx| confirm_remove(view.clone(), computer, name.clone(), sessions, window, cx),
@@ -226,8 +226,8 @@ fn confirm_remove(
     window.open_alert_dialog(cx, move |alert, _, _| {
         let view = view.clone();
         alert
-            .title(SharedString::from(t!("computer-remove-title", host = name.as_str())))
-            .description(SharedString::from(t!("computer-remove-body", host = name.as_str(), count = sessions)))
+            .title(SharedString::from(t!("computer-remove-title", computer = name.as_str())))
+            .description(SharedString::from(t!("computer-remove-body", computer = name.as_str(), count = sessions)))
             .footer(
                 DialogFooter::new()
                     .child(

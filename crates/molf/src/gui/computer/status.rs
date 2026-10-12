@@ -117,13 +117,13 @@ impl Status {
 /// What is known around the line: what the computer is called, its
 /// sessions, where this machine's daemon logs.
 pub struct Context<'a> {
-    pub host: &'a str,
+    pub name: &'a str,
     pub sessions: &'a [SessionInfo],
     pub daemon_log: &'a Path,
 }
 
 pub fn of(line: &Line, facts: &Context) -> Status {
-    let (here, host) = (line.policy().local, facts.host);
+    let (here, name) = (line.policy().local, facts.name);
     let Standing { kind, action, bar, foot, .. } = molf_core::status::of(line, !facts.sessions.is_empty());
     let word = word(kind);
     let blank = |title: String| Status {
@@ -152,13 +152,13 @@ pub fn of(line: &Line, facts: &Context) -> Status {
             Status { detail, ..blank(word.clone()) }
         }
         LinkState::Connecting => {
-            blank(if here { t!("daemon-connecting") } else { t!("computer-connecting-to", host = host) })
+            blank(if here { t!("daemon-connecting") } else { t!("computer-connecting-to", computer = name) })
         }
         // Out of sight is the phone's; the window says it as away. How
         // many tries there were is not said (D254): Try again is the same
         // after one or after ten.
         LinkState::Reconnecting | LinkState::Paused => {
-            let title = if here { t!("daemon-reconnecting") } else { t!("computer-cant-reach-title", host = host) };
+            let title = if here { t!("daemon-reconnecting") } else { t!("computer-cant-reach-title", computer = name) };
             let (detail, said) = line.last_said().map(split).unwrap_or_default();
             let head = match line.away_since().and_then(clock) {
                 Some(time) => t!("computer-not-connected-since", time = time),
@@ -170,7 +170,7 @@ pub fn of(line: &Line, facts: &Context) -> Status {
             let title = if here {
                 t!("daemon-failed", log = facts.daemon_log.display().to_string())
             } else {
-                t!("computer-cant-reach-title", host = host)
+                t!("computer-cant-reach-title", computer = name)
             };
             let (detail, said) = split(failure);
             Status { detail, said, ..blank(title) }
@@ -183,9 +183,9 @@ pub fn of(line: &Line, facts: &Context) -> Status {
             };
             blank(t!("daemon-no-session-list", reason = reason.as_str()))
         }
-        LinkState::Stopped => blank(t!("computer-stopped-title", host = host)),
+        LinkState::Stopped => blank(t!("computer-stopped-title", computer = name)),
         LinkState::Refused(Refusal::OtherBuild { sessions, .. }) => {
-            Status { detail: Some(restart_body(*sessions)), ..blank(t!("computer-restart-title", host = host)) }
+            Status { detail: Some(restart_body(*sessions)), ..blank(t!("computer-restart-title", computer = name)) }
         }
         // Only where it goes, not a command: what this machine has does
         // not run there (one that would was put there already, D212), and
@@ -196,25 +196,25 @@ pub fn of(line: &Line, facts: &Context) -> Status {
             Status {
                 detail: Some(t!("computer-needs-molf-body", os = os.as_str())),
                 said: Some(path.clone()),
-                ..blank(t!("computer-needs-molf-title", host = host, os = os.as_str()))
+                ..blank(t!("computer-needs-molf-title", computer = name, os = os.as_str()))
             }
         }
         LinkState::SignInFailed(failure) => {
             let (detail, said) = split(failure);
-            Status { detail, said, ..blank(t!("computer-sign-in-title", host = host)) }
+            Status { detail, said, ..blank(t!("computer-sign-in-title", computer = name)) }
         }
         // Its own words: what keeps the server from getting there, and
         // Try again, which copies it again.
         LinkState::InstallFailed { failure, .. } => {
             let (detail, said) = split(failure);
-            Status { detail, said, ..blank(t!("computer-install-failed-title", host = host)) }
+            Status { detail, said, ..blank(t!("computer-install-failed-title", computer = name)) }
         }
         LinkState::Installing { done, missing } => {
             let path = match missing {
                 Refusal::ServerMissing { path, .. } => Some(path.clone()),
                 Refusal::OtherBuild { .. } => None,
             };
-            Status { said: path, progress: Some(*done), ..blank(t!("computer-installing-title", host = host)) }
+            Status { said: path, progress: Some(*done), ..blank(t!("computer-installing-title", computer = name)) }
         }
     }
 }
@@ -244,7 +244,7 @@ mod tests {
     use crate::gui::computer::origin::Origin;
 
     fn facts() -> Context<'static> {
-        Context { host: "devbox", sessions: &[], daemon_log: Path::new("/s/daemon.log") }
+        Context { name: "devbox", sessions: &[], daemon_log: Path::new("/s/daemon.log") }
     }
 
     fn line(origin: Origin) -> window::Line {
@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(status.word, t!("computer-not-connected"));
         assert_eq!(status.kind, Kind::NotConnected);
         assert!(!status.warns());
-        assert_eq!(status.title, t!("computer-cant-reach-title", host = "devbox"));
+        assert_eq!(status.title, t!("computer-cant-reach-title", computer = "devbox"));
         assert_eq!(status.action, Some(Action::Retry));
         assert!(status.foot && !status.bar);
         assert_ne!(status.head, status.word, "the page says since when");

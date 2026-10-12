@@ -37,13 +37,13 @@ daemon-net-identity = The daemon cannot read its own key for phones and does not
 device-paired = { $name } paired.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
 # A problem of another computer's daemon: where, on which computer.
-problem-place-on = { $host }: { $place }
+problem-place-on = { $computer }: { $place }
 
 error-failed = That did not work.
-error-failed-on = That did not work on { $host }.
+error-failed-on = That did not work on { $computer }.
 error-refused-ended = The program in that session has ended.
 input-ended = “{ $name }” has ended
-input-ended-on = “{ $name }” on { $host } has ended
+input-ended-on = “{ $name }” on { $computer } has ended
 input-ended-body = What you typed did not reach it.
 error-missing = Not found.
 error-no-such-session = That session no longer exists.
@@ -252,13 +252,13 @@ sessions-pinned-empty = Drag a session here to pin it
 
 ## Other computers in the list (spec/remote.md RM11)
 
-computer-line = { $host }: { $state }
-computer-connecting-to = Connecting to { $host }…
-computer-cant-reach-title = molf can't reach { $host }
+computer-line = { $computer }: { $state }
+computer-connecting-to = Connecting to { $computer }…
+computer-cant-reach-title = molf can't reach { $computer }
 computer-settings = Settings…
-computer-stopped-title = molf was stopped on { $host }
+computer-stopped-title = molf was stopped on { $computer }
 computer-start = Start
-computer-needs-molf-title = { $host } needs molf for { $os }
+computer-needs-molf-title = { $computer } needs molf for { $os }
 computer-needs-molf-body = molf can't install itself there. Put molf-server for { $os } of this version at this path by hand, then try again.
 computer-copy = Copy
 computer-retry = Try again
@@ -277,15 +277,15 @@ link-failed-copy = molf could not be copied there: { $detail }
 runs-on = Runs on
 runs-on-elsewhere = Which computer recognises this app's dictation is chosen in Microphone.
 runs-on-automatic-choice = Automatic
-runs-on-choice-away = { $host } (cannot hear now)
+runs-on-choice-away = { $computer } (cannot hear now)
 runs-on-automatic = The computer of the session you dictate into, or the first one that can hear.
-runs-on-there = Speech is recognised on { $host }.
-runs-on-away = Dictation runs on { $host }, and molf can't reach it now.
-runs-on-off = Dictation runs on { $host }, and it is off there.
-computer-installing-title = Installing molf on { $host }
-computer-install-failed-title = molf could not be put on { $host }
-computer-sign-in-title = { $host } did not let molf in
-computer-restart-title = Restart molf on { $host }?
+runs-on-there = Speech is recognised on { $computer }.
+runs-on-away = Dictation runs on { $computer }, and molf can't reach it now.
+runs-on-off = Dictation runs on { $computer }, and it is off there.
+computer-installing-title = Installing molf on { $computer }
+computer-install-failed-title = molf could not be put on { $computer }
+computer-sign-in-title = { $computer } did not let molf in
+computer-restart-title = Restart molf on { $computer }?
 computer-restart-body = { $count ->
     [0] It runs another build, with no session in it.
     [one] It runs another build. Its one session will close.
@@ -448,13 +448,13 @@ computer-molf-there = molf there
 computer-same-build = Same build as this app · { $os }
 computer-ssh-note = Your own ssh does the connecting: ~/.ssh/config, keys, agent, ProxyJump. Over Tailscale too — it is just another address.
 computer-remove = Remove from this app
-computer-remove-about = Its sessions keep running on { $host }. Add it again and they are back.
+computer-remove-about = Its sessions keep running on { $computer }. Add it again and they are back.
 computer-remove-button = Remove…
-computer-remove-title = Remove { $host }?
+computer-remove-title = Remove { $computer }?
 computer-remove-body = { $count ->
-    [0] Nothing of it is left in this app. Add { $host } again to see its sessions.
-    [one] Its session keeps running there; this app stops showing it. Add { $host } again and it is back.
-   *[other] Its { $count } sessions keep running there; this app stops showing them. Add { $host } again and they are back.
+    [0] Nothing of it is left in this app. Add { $computer } again to see its sessions.
+    [one] Its session keeps running there; this app stops showing it. Add { $computer } again and it is back.
+   *[other] Its { $count } sessions keep running there; this app stops showing them. Add { $computer } again and they are back.
 }
 computer-remove-confirm = Remove
 computer-change = Change…

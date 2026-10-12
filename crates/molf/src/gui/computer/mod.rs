@@ -84,8 +84,8 @@ impl Shell {
     /// How `computer` stands, in the words every place says it in.
     pub fn status(&self, computer: Computer) -> status::Status {
         let line = self.line(computer);
-        let (host, log) = (self.computer_name(computer), self.dirs.daemon_log());
-        let facts = status::Context { host: &host, sessions: self.sessions_of(computer), daemon_log: &log };
+        let (name, log) = (self.computer_name(computer), self.dirs.daemon_log());
+        let facts = status::Context { name: &name, sessions: self.sessions_of(computer), daemon_log: &log };
         status::of(&line.core, &facts)
     }
 
@@ -145,7 +145,7 @@ impl Shell {
     /// Whose daemon recognises a dictation into a session of `near`: the
     /// rule is the core's and the phone's (`molf_core::provider`), the
     /// choice `voice.host` in `settings.json` (D214). `None`: nobody would.
-    pub fn voice_host(&self, near: Option<Computer>) -> Option<Computer> {
+    pub fn voice_computer(&self, near: Option<Computer>) -> Option<Computer> {
         let near = near.map(|c| self.computer_key(c));
         let chosen = self.settings().voice.host.clone();
         let key = provider::provider(Capability::Voice, chosen.as_ref(), near.as_ref(), &self.candidates())?;

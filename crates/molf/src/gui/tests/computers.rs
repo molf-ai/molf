@@ -198,7 +198,7 @@ fn a_computer_says_one_of_three_kinds(cx: &mut TestAppContext) {
     let other = status(cx, 2);
     assert_eq!(other.kind, Kind::ActionNeeded);
     assert_eq!(other.word, crate::t!("computer-action-needed"));
-    assert_eq!(other.title, crate::t!("computer-restart-title", host = "old-box"));
+    assert_eq!(other.title, crate::t!("computer-restart-title", computer = "old-box"));
     assert_eq!(other.action, Some(Action::Restart));
     assert!(other.warns() && other.foot);
 
@@ -209,7 +209,7 @@ fn a_computer_says_one_of_three_kinds(cx: &mut TestAppContext) {
     assert_eq!(stopped.kind, Kind::NotConnected);
     assert_eq!(stopped.word, crate::t!("computer-not-connected"));
     let name = cx.update(|cx| shell::shell(cx).read(cx).computer_name(1));
-    assert_eq!(stopped.title, crate::t!("computer-stopped-title", host = name.as_str()));
+    assert_eq!(stopped.title, crate::t!("computer-stopped-title", computer = name.as_str()));
     assert_eq!(stopped.action, Some(Action::Start));
     assert!(!stopped.warns() && stopped.foot);
 
@@ -747,7 +747,7 @@ fn a_failed_install_says_why_and_tries_again(cx: &mut TestAppContext) {
         LinkState::InstallFailed { .. }
     ));
     assert_eq!(status.word, crate::t!("computer-action-needed"));
-    assert_eq!(status.title, crate::t!("computer-install-failed-title", host = "bare-devbox"));
+    assert_eq!(status.title, crate::t!("computer-install-failed-title", computer = "bare-devbox"));
     assert!(status.detail.as_ref().is_some_and(|d| d.contains("No space left on device")), "{status:?}");
     assert_eq!(status.action, Some(Action::Retry));
 

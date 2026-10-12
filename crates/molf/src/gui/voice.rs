@@ -61,7 +61,7 @@ pub struct Dictation {
     /// The terminal the text goes to (V2).
     pub target: Target,
     /// Whose daemon recognises it (D203), chosen when it started.
-    host: Computer,
+    computer: Computer,
     /// Held while recording; taken by the thread that stops it. `None`
     /// while the microphone is still opening, and after the stop.
     recorder: Option<Recorder>,
@@ -130,8 +130,8 @@ impl NoHearer {
     pub fn sentence(&self, nowhere: impl FnOnce() -> String) -> String {
         match self {
             NoHearer::Nowhere => nowhere(),
-            NoHearer::Away(host) => t!("runs-on-away", host = host.as_str()),
-            NoHearer::OffThere(host) => t!("runs-on-off", host = host.as_str()),
+            NoHearer::Away(name) => t!("runs-on-away", computer = name.as_str()),
+            NoHearer::OffThere(name) => t!("runs-on-off", computer = name.as_str()),
         }
     }
 }
@@ -144,7 +144,7 @@ impl Shell {
     /// Whether some daemon would recognise (V8, D203): the key and the
     /// palette entry do nothing without one.
     pub fn voice_enabled(&self) -> bool {
-        self.voice_host(None).is_some()
+        self.voice_computer(None).is_some()
     }
 
     /// Why nobody would recognise now: the computer chosen in "Runs on"
@@ -180,7 +180,7 @@ impl Shell {
         // nothing, and the palette has already said why. Chosen now, at the
         // start: a minute spoken into a recording nobody can send is a
         // minute lost.
-        let Some(host) = self.voice_host(Some(target.session.computer)) else {
+        let Some(computer) = self.voice_computer(Some(target.session.computer)) else {
             return;
         };
         let generation = self.voice.generations + 1;
@@ -219,7 +219,7 @@ impl Shell {
         self.voice.active = Some(Dictation {
             phase: Phase::Recording,
             target,
-            host,
+            computer,
             recorder: None,
             stop_when_open: false,
             started: Instant::now(),
@@ -269,7 +269,7 @@ impl Shell {
         };
         dictation.watch = None;
         dictation.phase = Phase::Transcribing;
-        let (generation, host) = (dictation.generation, dictation.host);
+        let (generation, computer) = (dictation.generation, dictation.computer);
         cx.notify();
 
         let (sender, receiver) = oneshot::channel();
@@ -287,8 +287,10 @@ impl Shell {
                 receiver.await.unwrap_or_else(|_| Err(Error::Transport("the recording thread ended".into())));
             let _ = this.update(cx, |shell, cx| match recorded {
                 Err(error) => shell.dictated(generation, Err(describe(&error)), cx),
-                Ok(_) if !shell.connected_to(host) => shell.dictated(generation, Err(t!("palette-disconnected")), cx),
-                Ok(audio) => shell.request(host, Call::Transcribe { audio }, move |shell, result, cx| {
+                Ok(_) if !shell.connected_to(computer) => {
+                    shell.dictated(generation, Err(t!("palette-disconnected")), cx)
+                }
+                Ok(audio) => shell.request(computer, Call::Transcribe { audio }, move |shell, result, cx| {
                     let outcome = match result {
                         CallResult::Text { text } => Ok(text),
                         CallResult::Error(error) => Err(crate::errors::describe(&error)),

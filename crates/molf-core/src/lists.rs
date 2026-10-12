@@ -118,7 +118,7 @@ mod tests {
         }
     }
 
-    fn host() -> String {
+    fn computer() -> String {
         String::from("a")
     }
 
@@ -138,23 +138,26 @@ mod tests {
     #[test]
     fn a_daemons_news_reaches_the_list_and_the_attention() {
         let mut lists: Lists<K> = Lists::default();
-        let effects = lists.apply(Event::Listed(host(), vec![info(1, Some(AgentState::Waiting)), info(2, None)]));
+        let effects = lists.apply(Event::Listed(computer(), vec![info(1, Some(AgentState::Waiting)), info(2, None)]));
         assert!(notes(&effects).is_empty(), "nothing in a list is news");
         assert_eq!(lists.sessions().arranged().len(), 2);
-        assert_eq!(lists.attention().ask(&(host(), 1)), Some(Ask::Waiting));
+        assert_eq!(lists.attention().ask(&(computer(), 1)), Some(Ask::Waiting));
 
-        let pin = sessions::Event::Pin((host(), 2), true);
-        assert_eq!(lists.apply(Event::Sessions(pin.clone())), [Effect::Sessions(sessions::Effect::Refused(host()))]);
-        lists.apply(Event::Online(host(), true));
+        let pin = sessions::Event::Pin((computer(), 2), true);
+        assert_eq!(
+            lists.apply(Event::Sessions(pin.clone())),
+            [Effect::Sessions(sessions::Effect::Refused(computer()))]
+        );
+        lists.apply(Event::Online(computer(), true));
         assert!(
             lists
                 .apply(Event::Sessions(pin))
-                .contains(&Effect::Sessions(sessions::Effect::SetPinned { key: (host(), 2), pinned: true }))
+                .contains(&Effect::Sessions(sessions::Effect::SetPinned { key: (computer(), 2), pinned: true }))
         );
 
         let effects =
-            lists.apply(Event::Update(host(), Update::SessionChanged { session: info(2, Some(AgentState::Done)) }));
-        assert_eq!(notes(&effects), [attention::Effect::Note((host(), 2), Ask::Done)]);
+            lists.apply(Event::Update(computer(), Update::SessionChanged { session: info(2, Some(AgentState::Done)) }));
+        assert_eq!(notes(&effects), [attention::Effect::Note((computer(), 2), Ask::Done)]);
         let last_rows = effects.iter().rposition(|e| matches!(e, Effect::Sessions(_)));
         let first_note = effects.iter().position(|e| matches!(e, Effect::Attention(_)));
         assert!(last_rows < first_note, "{effects:?}");
@@ -166,15 +169,20 @@ mod tests {
     #[test]
     fn a_new_list_and_a_computer_gone_take_their_notes_back() {
         let mut lists: Lists<K> = Lists::default();
-        lists.apply(Event::Listed(host(), vec![info(1, Some(AgentState::Waiting)), info(2, Some(AgentState::Done))]));
-        lists.apply(Event::Online(host(), true));
-        lists.apply(Event::Online(host(), false));
-        let effects = lists
-            .apply(Event::Listed(host(), vec![info(1, Some(AgentState::Working)), info(2, Some(AgentState::Done))]));
-        assert_eq!(notes(&effects), [attention::Effect::Retract((host(), 1))]);
-        let effects = lists.apply(Event::Dropped(host()));
-        assert_eq!(notes(&effects), [attention::Effect::Retract((host(), 2))]);
-        assert!(effects.contains(&Effect::Sessions(sessions::Effect::Rows(host()))));
+        lists.apply(Event::Listed(
+            computer(),
+            vec![info(1, Some(AgentState::Waiting)), info(2, Some(AgentState::Done))],
+        ));
+        lists.apply(Event::Online(computer(), true));
+        lists.apply(Event::Online(computer(), false));
+        let effects = lists.apply(Event::Listed(
+            computer(),
+            vec![info(1, Some(AgentState::Working)), info(2, Some(AgentState::Done))],
+        ));
+        assert_eq!(notes(&effects), [attention::Effect::Retract((computer(), 1))]);
+        let effects = lists.apply(Event::Dropped(computer()));
+        assert_eq!(notes(&effects), [attention::Effect::Retract((computer(), 2))]);
+        assert!(effects.contains(&Effect::Sessions(sessions::Effect::Rows(computer()))));
         assert!(lists.sessions().arranged().is_empty());
     }
 }

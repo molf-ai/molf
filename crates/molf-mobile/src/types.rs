@@ -180,7 +180,7 @@ impl From<molf_core::status::Standing> for ComputerStatus {
 
 /// One row of the Computers screen.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct HostInfo {
+pub struct ComputerInfo {
     /// The fingerprint, 64 hex digits: the id everywhere.
     pub id: String,
     pub name: String,
@@ -192,7 +192,7 @@ pub struct HostInfo {
     /// Its daemon has voice input on (V8).
     pub voice: bool,
     /// Chosen under Runs on in the phone's settings (D214).
-    pub voice_host: bool,
+    pub voice_computer: bool,
     /// A dictation could be heard there now: voice on, and on the line
     /// (`molf_core::provider::Candidate::serves`).
     pub hears: bool,
@@ -241,14 +241,60 @@ pub struct SessionRow {
     pub agent: Option<AgentRow>,
 }
 
+/// A session as the phone names it (D210): its computer's fingerprint and
+/// that computer's id — the key of the phone's order and lists. Its own
+/// type, not `molf_layout::SessionId`, whose computer is a number the
+/// window gives out; and not the wire's, which names no computer.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(from = "(String, u64)", into = "(String, u64)")]
+pub struct SessionId {
+    pub computer: String,
+    pub id: u64,
+}
+
+impl SessionId {
+    pub fn new(computer: impl Into<String>, id: u64) -> Self {
+        SessionId { computer: computer.into(), id }
+    }
+}
+
+// Kept in the blob as the pair it was before it had a name: an order that
+// does not read would take the identity down with it (`Stored::load`).
+impl From<(String, u64)> for SessionId {
+    fn from((computer, id): (String, u64)) -> Self {
+        SessionId { computer, id }
+    }
+}
+
+impl From<SessionId> for (String, u64) {
+    fn from(key: SessionId) -> Self {
+        (key.computer, key.id)
+    }
+}
+
+impl molf_core::sessions::Key for SessionId {
+    type Computer = String;
+    fn new(computer: String, id: molf_proto::SessionId) -> Self {
+        SessionId { computer, id: id.0 }
+    }
+    fn computer(&self) -> String {
+        self.computer.clone()
+    }
+    fn id(&self) -> molf_proto::SessionId {
+        molf_proto::SessionId(self.id)
+    }
+}
+
 /// What home shows (D149, spec/remote.md RM16): one computer's sessions,
 /// or every computer's, a section each.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum Current {
     /// Every computer: only while there are two or more.
     All,
-    /// One computer, by its fingerprint.
-    Host { id: String },
+    /// One computer, by its fingerprint. Kept in the blob under the name
+    /// it had before (`Stored::computers`).
+    #[serde(rename = "Host")]
+    Computer { id: String },
 }
 
 impl Current {
@@ -256,21 +302,21 @@ impl Current {
     /// kept, else the first — each only while it still stands: a computer
     /// still paired, "all" while there are two or more to put together.
     /// `None` only while nothing is paired.
-    pub fn resolve(wanted: Option<Current>, kept: Option<Current>, hosts: &[String]) -> Option<Current> {
-        let stands = |c: &Current| c.stands(hosts);
+    pub fn resolve(wanted: Option<Current>, kept: Option<Current>, computers: &[String]) -> Option<Current> {
+        let stands = |c: &Current| c.stands(computers);
         wanted
             .filter(stands)
             .or_else(|| kept.filter(stands))
-            .or_else(|| hosts.first().map(|id| Current::Host { id: id.clone() }))
+            .or_else(|| computers.first().map(|id| Current::Computer { id: id.clone() }))
     }
 
-    /// Whether it can be shown among `hosts`: a computer still paired,
+    /// Whether it can be shown among `computers`: a computer still paired,
     /// "all" while there are two or more to put together. The sheet offers
     /// "All computers" by the same rule.
-    pub fn stands(&self, hosts: &[String]) -> bool {
+    pub fn stands(&self, computers: &[String]) -> bool {
         match self {
-            Current::All => hosts.len() > 1,
-            Current::Host { id } => hosts.contains(id),
+            Current::All => computers.len() > 1,
+            Current::Computer { id } => computers.contains(id),
         }
     }
 }
@@ -563,6 +609,15 @@ impl ScreenSnapshot {
 mod tests {
     use super::*;
 
+    /// A session's name is kept as the pair it was kept as before it had
+    /// one: the order of an earlier blob reads back.
+    #[test]
+    fn a_session_id_is_kept_as_a_pair() {
+        let key = SessionId::new("ab", 3);
+        assert_eq!(serde_json::to_value(&key).unwrap(), serde_json::json!(["ab", 3]));
+        assert_eq!(serde_json::from_value::<SessionId>(serde_json::json!(["ab", 3])).unwrap(), key);
+    }
+
     #[test]
     fn a_name_of_the_rows_is_a_key_a_text_or_a_modifier() {
         assert_eq!(engine_key("ESC").as_deref(), Some("escape"));
@@ -591,15 +646,19 @@ mod tests {
     /// "all" only while there are two or more.
     #[test]
     fn the_current_computer_falls_back_to_one_that_stands() {
-        let host = |id: &str| Current::Host { id: id.into() };
+        let computer = |id: &str| Current::Computer { id: id.into() };
         let two = ["a".to_string(), "b".to_string()];
-        assert_eq!(Current::resolve(Some(host("b")), Some(host("a")), &two), Some(host("b")), "asked");
-        assert_eq!(Current::resolve(Some(host("x")), Some(host("b")), &two), Some(host("b")), "asked is gone: kept");
-        assert_eq!(Current::resolve(None, Some(host("x")), &two), Some(host("a")), "kept is gone: the first");
+        assert_eq!(Current::resolve(Some(computer("b")), Some(computer("a")), &two), Some(computer("b")), "asked");
+        assert_eq!(
+            Current::resolve(Some(computer("x")), Some(computer("b")), &two),
+            Some(computer("b")),
+            "asked is gone: kept"
+        );
+        assert_eq!(Current::resolve(None, Some(computer("x")), &two), Some(computer("a")), "kept is gone: the first");
         assert_eq!(Current::resolve(Some(Current::All), None, &two), Some(Current::All));
         let one = ["a".to_string()];
-        assert_eq!(Current::resolve(Some(Current::All), Some(Current::All), &one), Some(host("a")), "all of one");
-        assert_eq!(Current::resolve(Some(host("a")), None, &[]), None, "nothing paired");
+        assert_eq!(Current::resolve(Some(Current::All), Some(Current::All), &one), Some(computer("a")), "all of one");
+        assert_eq!(Current::resolve(Some(computer("a")), None, &[]), None, "nothing paired");
     }
 
     /// The phone takes the core's kind and action as they are; of the

@@ -43,7 +43,7 @@ import molf.core.AgentDot
 import molf.core.AgentRow
 import molf.core.Current
 import molf.core.defaultExtraKeys
-import molf.core.HostInfo
+import molf.core.ComputerInfo
 import molf.core.RunsOn
 import molf.core.ComputerAction
 import molf.core.ComputerKind
@@ -77,7 +77,7 @@ class ScreensTest {
     private val connecting = ComputerStatus(ComputerKind.NOT_CONNECTED, ComputerReason.CONNECTING, null)
     private val notPaired = ComputerStatus(ComputerKind.ACTION_NEEDED, ComputerReason.NOT_PAIRED, ComputerAction.PAIR_AGAIN)
 
-    private val workstation = HostInfo(
+    private val workstation = ComputerInfo(
         id = "ab".repeat(32),
         name = "workstation",
         addrs = listOf("192.168.1.20:7337", "100.64.3.7:7337"),
@@ -85,10 +85,10 @@ class ScreensTest {
         sessions = 5u,
         waiting = 1u,
         voice = false,
-        voiceHost = false,
+        voiceComputer = false,
         hears = false,
     )
-    private val mac = HostInfo(
+    private val mac = ComputerInfo(
         id = "cd".repeat(32),
         name = "mac",
         addrs = listOf("100.88.14.2:7337"),
@@ -96,11 +96,11 @@ class ScreensTest {
         sessions = 0u,
         waiting = 0u,
         voice = false,
-        voiceHost = false,
+        voiceComputer = false,
         hears = false,
     )
 
-    private val laptop2 = HostInfo(
+    private val laptop2 = ComputerInfo(
         id = "ef".repeat(32),
         name = "laptop",
         addrs = listOf("100.88.14.2:7337"),
@@ -108,7 +108,7 @@ class ScreensTest {
         sessions = 3u,
         waiting = 1u,
         voice = false,
-        voiceHost = false,
+        voiceComputer = false,
         hears = false,
     )
     private val homeRows = listOf(
@@ -125,26 +125,26 @@ class ScreensTest {
 
     @Composable
     private fun Home(
-        hosts: List<HostInfo> = listOf(workstation),
-        current: HostInfo? = hosts.firstOrNull(),
+        computers: List<ComputerInfo> = listOf(workstation),
+        current: ComputerInfo? = computers.firstOrNull(),
         sessions: List<SessionRow> = homeRows,
         onChoose: (Current) -> Unit = {},
         onOpen: (SessionRow) -> Unit = {},
         menu: SessionMenu = noMenu,
         onReorder: (SessionRow, Int, Boolean) -> Unit = { _, _, _ -> },
-        computers: Boolean = false,
+        sheetUp: Boolean = false,
         all: Boolean = false,
         sessionsOf: (String) -> List<SessionRow> = { emptyList() },
         onRetry: (String) -> Unit = {},
         onPair: () -> Unit = {},
         /// The core's rule (D149), which the screen is given, not asked.
-        allComputers: Boolean = hosts.size > 1,
+        allComputers: Boolean = computers.size > 1,
     ) = MolfTheme {
         HomeScreen(
-            hosts = hosts, current = current, sessions = sessions, onChoose = onChoose, onPair = onPair, onLink = {}, onForget = {},
+            computers = computers, current = current, sessions = sessions, onChoose = onChoose, onPair = onPair, onLink = {}, onForget = {},
             onNew = {}, onOpen = { _, row -> onOpen(row) }, menuFor = { menu },
             onReorder = { _, row, index, pinned -> onReorder(row, index, pinned) }, all = all, sessionsOf = sessionsOf,
-            computers = computers, onRetry = onRetry, allComputers = allComputers,
+            sheetUp = sheetUp, onRetry = onRetry, allComputers = allComputers,
         )
     }
 
@@ -152,7 +152,7 @@ class ScreensTest {
     /// only behind a button (D149).
     @Test
     fun connect() {
-        compose.setContent { Home(hosts = emptyList()) }
+        compose.setContent { Home(computers = emptyList()) }
         compose.onNodeWithText("Connect your computer").assertIsDisplayed()
         compose.onNodeWithTag("scan").assertIsDisplayed()
         compose.onRoot().captureRoboImage("screenshots/connect.png")
@@ -177,8 +177,8 @@ class ScreensTest {
     fun homeOffline() {
         val offline = workstation.copy(status = away)
         val retried = mutableListOf<String>()
-        compose.setContent { Home(hosts = listOf(offline), onRetry = { retried += it }) }
-        compose.onNodeWithTag("host-line", useUnmergedTree = true).assertTextEquals("Not connected")
+        compose.setContent { Home(computers = listOf(offline), onRetry = { retried += it }) }
+        compose.onNodeWithTag("computer-line", useUnmergedTree = true).assertTextEquals("Not connected")
         compose.onNodeWithText("molf can't reach workstation.").assertIsDisplayed()
         compose.onNodeWithTag("line-action").assertTextEquals("Try again")
         compose.onRoot().captureRoboImage("screenshots/home-offline.png")
@@ -190,8 +190,8 @@ class ScreensTest {
     /// is going on — nothing to do but wait (D260).
     @Test
     fun homeConnecting() {
-        compose.setContent { Home(hosts = listOf(workstation.copy(status = connecting))) }
-        compose.onNodeWithTag("host-line", useUnmergedTree = true).assertTextEquals("Not connected")
+        compose.setContent { Home(computers = listOf(workstation.copy(status = connecting))) }
+        compose.onNodeWithTag("computer-line", useUnmergedTree = true).assertTextEquals("Not connected")
         compose.onNodeWithText("Connecting to workstation…").assertIsDisplayed()
         compose.onAllNodesWithTag("line-action").assertCountEquals(0)
         compose.onRoot().captureRoboImage("screenshots/home-connecting.png")
@@ -203,8 +203,8 @@ class ScreensTest {
     fun homeNotPaired() {
         val refused = workstation.copy(status = notPaired)
         var paired = 0
-        compose.setContent { Home(hosts = listOf(refused), onPair = { paired++ }) }
-        compose.onNodeWithTag("host-line", useUnmergedTree = true).assertTextEquals("Action needed")
+        compose.setContent { Home(computers = listOf(refused), onPair = { paired++ }) }
+        compose.onNodeWithTag("computer-line", useUnmergedTree = true).assertTextEquals("Action needed")
         compose.onNodeWithText("workstation no longer lets this phone in.").assertIsDisplayed()
         compose.onNodeWithTag("line-action").assertTextEquals("Pair again")
         compose.onRoot().captureRoboImage("screenshots/home-not-paired.png")
@@ -216,7 +216,7 @@ class ScreensTest {
     /// waiting is the line under it, in words.
     @Test
     fun homeSeveral() {
-        compose.setContent { Home(hosts = listOf(workstation, laptop2, mac)) }
+        compose.setContent { Home(computers = listOf(workstation, laptop2, mac)) }
         compose.onNodeWithText("laptop is waiting for you").assertIsDisplayed()
         compose.onNodeWithTag("switch-computer").assertIsDisplayed()
         compose.onRoot().captureRoboImage("screenshots/home-several.png")
@@ -227,14 +227,14 @@ class ScreensTest {
     @Test
     fun homeComputers() {
         val chosen = mutableListOf<Current>()
-        compose.setContent { Home(hosts = listOf(workstation, laptop2, mac), onChoose = { chosen += it }, computers = true) }
+        compose.setContent { Home(computers = listOf(workstation, laptop2, mac), onChoose = { chosen += it }, sheetUp = true) }
         compose.onNodeWithTag("current-computer").assertIsDisplayed()
         compose.onNodeWithText("Waiting for you · 3 sessions").assertIsDisplayed()
         compose.onNodeWithText("Not connected").assertIsDisplayed()
         captureScreenRoboImage("screenshots/home-computers.png")
         compose.onNodeWithText("Waiting for you · 3 sessions").performClick()
         compose.waitForIdle()
-        assertEquals(listOf<Current>(Current.Host(laptop2.id)), chosen)
+        assertEquals(listOf<Current>(Current.Computer(laptop2.id)), chosen)
         compose.onAllNodesWithTag("computers").assertCountEquals(0)
     }
 
@@ -246,7 +246,7 @@ class ScreensTest {
     fun homeAll() {
         compose.setContent {
             Home(
-                hosts = listOf(workstation, laptop2, mac),
+                computers = listOf(workstation, laptop2, mac),
                 current = null,
                 all = true,
                 sessionsOf = { id ->
@@ -265,7 +265,7 @@ class ScreensTest {
     /// one's ⋮ holds Forget and nothing of the phone's own choices (D214).
     @Test
     fun homeComputersWithAll() {
-        compose.setContent { Home(hosts = listOf(workstation.copy(voiceHost = true), laptop2), computers = true) }
+        compose.setContent { Home(computers = listOf(workstation.copy(voiceComputer = true), laptop2), sheetUp = true) }
         compose.onNodeWithTag("all-computers").assertExists()
         compose.onNodeWithTag("computer-more").performClick()
         compose.waitForIdle()
@@ -281,14 +281,14 @@ class ScreensTest {
     @Test
     fun settingsRunsOn() {
         var picked: String? = "unset"
-        val hearing = listOf(workstation.copy(voice = true, hears = true), laptop2.copy(voice = true, hears = true, voiceHost = true))
+        val hearing = listOf(workstation.copy(voice = true, hears = true), laptop2.copy(voice = true, hears = true, voiceComputer = true))
         compose.setContent {
             MolfTheme {
                 molf.app.ui.SettingsScreen(
-                    hosts = hearing,
+                    computers = hearing,
                     runsOn = RunsOn.There("laptop"),
                     onBack = {},
-                    onVoiceHost = { picked = it },
+                    onVoiceComputer = { picked = it },
                 )
             }
         }
@@ -309,10 +309,10 @@ class ScreensTest {
         compose.setContent {
             MolfTheme {
                 molf.app.ui.SettingsScreen(
-                    hosts = listOf(workstation.copy(voice = true, hears = true), laptop2),
+                    computers = listOf(workstation.copy(voice = true, hears = true), laptop2),
                     runsOn = null,
                     onBack = {},
-                    onVoiceHost = {},
+                    onVoiceComputer = {},
                 )
             }
         }
@@ -329,7 +329,7 @@ class ScreensTest {
         var runsOn by mutableStateOf<RunsOn>(RunsOn.Away("laptop"))
         compose.setContent {
             MolfTheme {
-                molf.app.ui.SettingsScreen(hosts = listOf(workstation, laptop2), runsOn = runsOn, onBack = {}, onVoiceHost = {})
+                molf.app.ui.SettingsScreen(computers = listOf(workstation, laptop2), runsOn = runsOn, onBack = {}, onVoiceComputer = {})
             }
         }
         compose.onNodeWithText("Dictation runs on laptop, and molf can't reach it now.").assertIsDisplayed()
@@ -347,7 +347,7 @@ class ScreensTest {
         compose.setContent {
             MolfTheme {
                 HomeScreen(
-                    hosts = listOf(workstation), current = workstation, sessions = homeRows, onChoose = {}, onPair = {}, onLink = {},
+                    computers = listOf(workstation), current = workstation, sessions = homeRows, onChoose = {}, onPair = {}, onLink = {},
                     onForget = {}, onNew = {}, onOpen = { _, _ -> }, menuFor = { noMenu }, onReorder = { _, _, _, _ -> },
                     onSettings = { opened = true },
                 )
@@ -367,7 +367,7 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithTag("current-computer").assertIsDisplayed()
         compose.onNodeWithTag("sheet-pair").assertIsDisplayed()
-        compose.onAllNodesWithTag("host").assertCountEquals(0)
+        compose.onAllNodesWithTag("computer").assertCountEquals(0)
         captureScreenRoboImage("screenshots/home-computers-one.png")
     }
 
@@ -378,9 +378,9 @@ class ScreensTest {
         compose.setContent {
             MolfTheme {
                 HomeScreen(
-                    hosts = listOf(workstation, laptop2), current = workstation, sessions = homeRows, onChoose = {}, onPair = {}, onLink = {},
+                    computers = listOf(workstation, laptop2), current = workstation, sessions = homeRows, onChoose = {}, onPair = {}, onLink = {},
                     onForget = { forgotten += it }, onNew = {}, onOpen = { _, _ -> }, menuFor = { noMenu },
-                    onReorder = { _, _, _, _ -> }, computers = true,
+                    onReorder = { _, _, _, _ -> }, sheetUp = true,
                 )
             }
         }
@@ -703,7 +703,7 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/terminal.png")
     }
 
-    /// V8: a host with voice off has no microphone key; the text line stays.
+    /// V8: a computer with voice off has no microphone key; the text line stays.
     @Test
     fun terminalWithoutVoice() {
         compose.setContent {

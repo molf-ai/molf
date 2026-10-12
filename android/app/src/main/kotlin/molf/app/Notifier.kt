@@ -24,7 +24,7 @@ class Notifier(private val context: Context) {
         )
     }
 
-    fun show(host: String, session: ULong, name: String, state: AgentDot) {
+    fun show(computer: String, session: ULong, name: String, state: AgentDot) {
         val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         android.util.Log.i("molf", "notification for $name ($state), allowed=$allowed")
         if (!allowed) return
@@ -34,12 +34,12 @@ class Notifier(private val context: Context) {
         }
         val open = PendingIntent.getActivity(
             context,
-            id(host, session),
+            id(computer, session),
             // The session itself, on its computer (D149); the request code
             // keeps each notification's extras its own.
             Intent(context, MainActivity::class.java)
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(EXTRA_HOST, host)
+                .putExtra(EXTRA_COMPUTER, computer)
                 .putExtra(EXTRA_SESSION, session.toLong()),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -50,18 +50,18 @@ class Notifier(private val context: Context) {
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        manager?.notify(id(host, session), note)
+        manager?.notify(id(computer, session), note)
     }
 
-    fun retract(host: String, session: ULong) {
-        manager?.cancel(id(host, session))
+    fun retract(computer: String, session: ULong) {
+        manager?.cancel(id(computer, session))
     }
 
-    private fun id(host: String, session: ULong): Int = (host.hashCode() * 31 + session.toLong().hashCode()) and 0x7fffffff
+    private fun id(computer: String, session: ULong): Int = (computer.hashCode() * 31 + session.toLong().hashCode()) and 0x7fffffff
 
     companion object {
         private const val CHANNEL = "agents"
-        const val EXTRA_HOST = "molf.host"
+        const val EXTRA_COMPUTER = "molf.computer"
         const val EXTRA_SESSION = "molf.session"
     }
 }

@@ -39,7 +39,7 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let scenarios: Vec<&str> = if args.is_empty() {
-        vec!["hosts", "sessions", "terminal", "manage", "background", "voice"]
+        vec!["computers", "sessions", "terminal", "manage", "background", "voice"]
     } else {
         args.iter().map(String::as_str).collect()
     };
@@ -70,7 +70,7 @@ pub fn run(args: &[String]) -> ExitCode {
         for scenario in &scenarios {
             eprintln!("==> scenario {scenario}");
             match *scenario {
-                "hosts" => hosts(&emulator, &out)?,
+                "computers" => computers(&emulator, &out)?,
                 "sessions" => sessions(&emulator, &out, &workspace)?,
                 "terminal" => terminal(&emulator, &out, &workspace)?,
                 "manage" => manage(&emulator, &out, &workspace)?,
@@ -127,11 +127,11 @@ pub fn run(args: &[String]) -> ExitCode {
 }
 
 /// With nothing paired yet the app opens on its first-launch screen.
-fn hosts(emulator: &Emulator, out: &Path) -> Result<(), String> {
+fn computers(emulator: &Emulator, out: &Path) -> Result<(), String> {
     emulator.fresh_install()?;
     emulator.adb(&["shell", "am", "start", "-W", "-n", "molf.app/.MainActivity"])?;
     emulator.wait_for_text("Connect your computer")?;
-    emulator.screenshot(&out.join("hosts.png"))?;
+    emulator.screenshot(&out.join("computers.png"))?;
     Ok(())
 }
 

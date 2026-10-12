@@ -13,7 +13,7 @@ use crate::{
 
 /// A recording under way.
 pub(crate) struct Dictation {
-    host: String,
+    computer: String,
     session: u64,
     pcm: Vec<u8>,
 }
@@ -23,33 +23,33 @@ const TRANSCRIBE_WAIT: std::time::Duration = std::time::Duration::from_secs(120)
 
 #[uniffi::export]
 impl Core {
-    /// Runs on (D203, D214): `host` turns every dictation into text from
-    /// now on; `None` lets the core choose again. Kept with the hosts.
-    pub fn set_voice_host(&self, host: Option<String>) {
+    /// Runs on (D203, D214): `computer` turns every dictation into text from
+    /// now on; `None` lets the core choose again. Kept with the computers.
+    pub fn set_voice_computer(&self, computer: Option<String>) {
         let write = {
             let mut stored = self.inner.stored.lock().unwrap();
-            stored.voice_host = host;
+            stored.voice_computer = computer;
             self.inner.snapshot(&stored)
         };
         self.inner.write(write);
-        self.inner.listener.hosts_changed();
+        self.inner.listener.computers_changed();
     }
 
-    /// Who turns a dictation into a session of `host` into text: the rule
+    /// Who turns a dictation into a session of `computer` into text: the rule
     /// is the core's and the window's (`molf_core::provider`, D255) —
-    /// the host chosen under Runs on, else `host` itself, else the first
+    /// the computer chosen under Runs on, else `computer` itself, else the first
     /// that hears. `None`: nobody would, and the microphone is not offered.
-    pub fn dictation_host(&self, host: String) -> Option<String> {
-        let chosen = self.inner.stored.lock().unwrap().voice_host.clone();
-        provider::provider(Capability::Voice, chosen.as_ref(), Some(&host), &self.candidates())
+    pub fn dictation_computer(&self, computer: String) -> Option<String> {
+        let chosen = self.inner.stored.lock().unwrap().voice_computer.clone();
+        provider::provider(Capability::Voice, chosen.as_ref(), Some(&computer), &self.candidates())
     }
 
     /// The line under Runs on in the phone's settings (D214): `None` while
     /// there is nothing to choose from — voice on in fewer than two
     /// computers, and nothing chosen (D255) — and then there is no row.
     pub fn runs_on(&self) -> Option<RunsOn> {
-        let chosen = self.inner.stored.lock().unwrap().voice_host.clone();
-        let name = |id: String| self.hosts().into_iter().find(|h| h.id == id).map_or(id, |h| h.name);
+        let chosen = self.inner.stored.lock().unwrap().voice_computer.clone();
+        let name = |id: String| self.computers().into_iter().find(|h| h.id == id).map_or(id, |h| h.name);
         Some(match provider::choice(Capability::Voice, chosen.as_ref(), &self.candidates())? {
             Choice::Automatic => RunsOn::Automatic,
             Choice::There(id) => RunsOn::There { name: name(id) },
@@ -60,8 +60,8 @@ impl Core {
 
     /// The microphone opened for `session`: the address is taken now (V2),
     /// whatever is in front when it ends.
-    pub fn dictation_start(&self, host: String, session: u64) {
-        *self.inner.dictation.lock().unwrap() = Some(Dictation { host, session, pcm: Vec::new() });
+    pub fn dictation_start(&self, computer: String, session: u64) {
+        *self.inner.dictation.lock().unwrap() = Some(Dictation { computer, session, pcm: Vec::new() });
     }
 
     /// PCM s16le, mono, 16 kHz, as the daemon expects (V3). Returns the
@@ -86,21 +86,22 @@ impl Core {
         *self.inner.dictation.lock().unwrap() = None;
     }
 
-    /// Stop and send: the WAV goes to the daemon of the session's host,
+    /// Stop and send: the WAV goes to the daemon of the session's computer,
     /// and the text into the session as one paste (V4, V6). Blocks for
     /// the service — the interface calls from a background thread and
     /// shows its spinner meanwhile.
     pub fn dictation_stop(&self) {
-        let Some(Dictation { host, session, pcm }) = self.inner.dictation.lock().unwrap().take() else { return };
+        let Some(Dictation { computer, session, pcm }) = self.inner.dictation.lock().unwrap().take() else { return };
         let listener = self.inner.listener.clone();
         let done = |text: String, delivered: bool, notice: Option<Notice>| {
-            listener.dictation_done(host.clone(), session, text, delivered, notice);
+            listener.dictation_done(computer.clone(), session, text, delivered, notice);
         };
         let audio = molf_voice::wav::wrap(&pcm);
-        // Heard by the host chosen for it (D203); the text goes into the
-        // session, on its own host.
-        let hearer = self.dictation_host(host.clone());
-        let Some(listening) = hearer.and_then(|h| self.with_link_value(&h, crate::host::HostLink::client).flatten())
+        // Heard by the computer chosen for it (D203); the text goes into the
+        // session, on its own computer.
+        let hearer = self.dictation_computer(computer.clone());
+        let Some(listening) =
+            hearer.and_then(|h| self.with_link_value(&h, crate::computer::ComputerLink::client).flatten())
         else {
             return done(String::new(), false, Some(Notice::VoiceFailed));
         };
@@ -111,8 +112,8 @@ impl Core {
             CallResult::Text { text } => {
                 // Into the session the recording began in (V2); gone
                 // meanwhile, the text is the interface's to keep.
-                let incarnation = self.incarnation(&host, session);
-                let client = self.with_link_value(&host, crate::host::HostLink::client).flatten();
+                let incarnation = self.incarnation(&computer, session);
+                let client = self.with_link_value(&computer, crate::computer::ComputerLink::client).flatten();
                 match incarnation.zip(client) {
                     Some((incarnation, client)) => {
                         client.input(
@@ -146,7 +147,8 @@ impl Core {
     /// of who carries out a service sees it. `stored` and `links` are not
     /// held together (see `Inner`).
     fn candidates(&self) -> Vec<Candidate<String>> {
-        let ids: Vec<String> = self.inner.stored.lock().unwrap().hosts.iter().map(|h| h.fingerprint.clone()).collect();
+        let ids: Vec<String> =
+            self.inner.stored.lock().unwrap().computers.iter().map(|h| h.fingerprint.clone()).collect();
         ids.into_iter()
             .map(|id| {
                 self.with_link_value(&id, |link| link.candidate(id.clone())).unwrap_or(Candidate {

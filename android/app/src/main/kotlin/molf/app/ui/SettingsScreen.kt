@@ -34,7 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import molf.app.R
-import molf.core.HostInfo
+import molf.core.ComputerInfo
 import molf.core.RunsOn
 
 /// The phone's settings (D214): what the phone itself decides. For now one
@@ -43,7 +43,7 @@ import molf.core.RunsOn
 /// there only while there is something to choose (D255): `runsOn` is the
 /// core's answer, null without a choice.
 @Composable
-fun SettingsScreen(hosts: List<HostInfo>, runsOn: RunsOn?, onBack: () -> Unit, onVoiceHost: (String?) -> Unit) {
+fun SettingsScreen(computers: List<ComputerInfo>, runsOn: RunsOn?, onBack: () -> Unit, onVoiceComputer: (String?) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().testTag("settings")) {
         TopBar {
@@ -84,7 +84,7 @@ fun SettingsScreen(hosts: List<HostInfo>, runsOn: RunsOn?, onBack: () -> Unit, o
         }
     }
     if (choosing && runsOn != null) {
-        RunsOnDialog(hosts, onPick = { choosing = false; onVoiceHost(it) }, onDismiss = { choosing = false })
+        RunsOnDialog(computers, onPick = { choosing = false; onVoiceComputer(it) }, onDismiss = { choosing = false })
     }
 }
 
@@ -100,8 +100,8 @@ private fun runsOnNow(runsOn: RunsOn): String = when (runsOn) {
 /// Automatic or a computer, as Android's own single-choice dialogs are.
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun RunsOnDialog(hosts: List<HostInfo>, onPick: (String?) -> Unit, onDismiss: () -> Unit) {
-    val chosen = hosts.firstOrNull { it.voiceHost }?.id
+private fun RunsOnDialog(computers: List<ComputerInfo>, onPick: (String?) -> Unit, onDismiss: () -> Unit) {
+    val chosen = computers.firstOrNull { it.voiceComputer }?.id
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.semantics { testTagsAsResourceId = true },
@@ -110,9 +110,9 @@ private fun RunsOnDialog(hosts: List<HostInfo>, onPick: (String?) -> Unit, onDis
         text = {
             Column {
                 Choice(stringResource(R.string.runs_on_automatic), chosen == null, "runs-on-automatic") { onPick(null) }
-                hosts.forEach { host ->
-                    val label = if (host.hears) host.name else stringResource(R.string.runs_on_choice_away, host.name)
-                    Choice(label, chosen == host.id, "runs-on-host") { onPick(host.id) }
+                computers.forEach { computer ->
+                    val label = if (computer.hears) computer.name else stringResource(R.string.runs_on_choice_away, computer.name)
+                    Choice(label, chosen == computer.id, "runs-on-computer") { onPick(computer.id) }
                 }
             }
         },

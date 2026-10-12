@@ -11,8 +11,8 @@
 //! everything else returns at once and is fit for the main thread.
 
 mod api;
+mod computer;
 mod dictation;
-mod host;
 mod showing;
 mod store;
 mod terminal;

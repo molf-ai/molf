@@ -66,7 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import molf.app.R
 import molf.core.Current
-import molf.core.HostInfo
+import molf.core.ComputerInfo
 import molf.core.ComputerAction
 import molf.core.ComputerKind
 import molf.core.ComputerReason
@@ -82,8 +82,8 @@ import molf.core.SessionRow
 /// With none paired, the first-launch screen.
 @Composable
 fun HomeScreen(
-    hosts: List<HostInfo>,
-    current: HostInfo?,
+    computers: List<ComputerInfo>,
+    current: ComputerInfo?,
     sessions: List<SessionRow>,
     onChoose: (Current) -> Unit,
     onPair: () -> Unit,
@@ -98,7 +98,7 @@ fun HomeScreen(
     sessionsOf: (String) -> List<SessionRow> = { emptyList() },
     onSettings: () -> Unit = {},
     /// The list of computers is up from the start: for the screenshots.
-    computers: Boolean = false,
+    sheetUp: Boolean = false,
     /// Try again on a computer out of reach (D250).
     onRetry: (String) -> Unit = {},
     /// The computers a new session can open on, as the core says (S5).
@@ -110,13 +110,13 @@ fun HomeScreen(
         ConnectScreen(onScan = onPair, onLink = onLink)
         return
     }
-    var sheet by remember { mutableStateOf(computers) }
+    var sheet by remember { mutableStateOf(sheetUp) }
     var asking by remember { mutableStateOf(false) }
     if (all || current == null) {
         Column(Modifier.fillMaxSize().testTag("sessions")) {
             TopBar {
                 Spacer(Modifier.width(4.dp))
-                AllTitle(hosts, onClick = { sheet = true }, modifier = Modifier.weight(1f))
+                AllTitle(computers, onClick = { sheet = true }, modifier = Modifier.weight(1f))
                 // Which computer the new session goes to is asked first.
                 IconButton(onClick = { asking = true }, modifier = Modifier.testTag("new-session")) {
                     Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
@@ -124,13 +124,13 @@ fun HomeScreen(
                 Overflow(onSettings)
             }
             Spacer(Modifier.height(10.dp))
-            AllSessions(hosts, sessionsOf, onOpen = onOpen, menuFor = menuFor, modifier = Modifier.weight(1f))
+            AllSessions(computers, sessionsOf, onOpen = onOpen, menuFor = menuFor, modifier = Modifier.weight(1f))
         }
         if (sheet) {
-            ComputersSheet(hosts, null, allComputers, onPick = { sheet = false; onChoose(it) }, onPair = { sheet = false; onPair() }, onForget = {}, onDismiss = { sheet = false })
+            ComputersSheet(computers, null, allComputers, onPick = { sheet = false; onChoose(it) }, onPair = { sheet = false; onPair() }, onForget = {}, onDismiss = { sheet = false })
         }
         if (asking) {
-            NewSessionOn(hosts.filter { it.id in targets }, onPick = { asking = false; onNew(it) }, onDismiss = { asking = false })
+            NewSessionOn(computers.filter { it.id in targets }, onPick = { asking = false; onNew(it) }, onDismiss = { asking = false })
         }
         return
     }
@@ -140,7 +140,7 @@ fun HomeScreen(
     Column(Modifier.fillMaxSize().testTag("sessions")) {
         TopBar {
             Spacer(Modifier.width(4.dp))
-            HostTitle(current, hosts, onClick = { sheet = true }, modifier = Modifier.weight(1f))
+            ComputerTitle(current, computers, onClick = { sheet = true }, modifier = Modifier.weight(1f))
             // A shell in the computer's home, right away (MB-4).
             IconButton(onClick = { onNew(null) }, modifier = Modifier.testTag("new-session")) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
@@ -172,7 +172,7 @@ fun HomeScreen(
     }
     if (sheet) {
         ComputersSheet(
-            hosts,
+            computers,
             current,
             allComputers,
             onPick = {
@@ -203,16 +203,16 @@ fun HomeScreen(
 /// do the core names — Try again for a computer out of reach (D250), Pair
 /// again for one that no longer lets this phone in (D254, D260).
 @Composable
-private fun LineBanner(host: HostInfo, onRetry: () -> Unit, onPair: () -> Unit) {
-    val text = when (host.status.reason) {
+private fun LineBanner(computer: ComputerInfo, onRetry: () -> Unit, onPair: () -> Unit) {
+    val text = when (computer.status.reason) {
         ComputerReason.CONNECTED -> return
-        ComputerReason.CONNECTING -> stringResource(R.string.host_connecting_to, host.name)
-        ComputerReason.AWAY -> stringResource(R.string.host_cant_reach_title, host.name)
-        ComputerReason.NOT_PAIRED -> stringResource(R.string.host_not_paired_body, host.name)
+        ComputerReason.CONNECTING -> stringResource(R.string.computer_connecting_to, computer.name)
+        ComputerReason.AWAY -> stringResource(R.string.computer_cant_reach_title, computer.name)
+        ComputerReason.NOT_PAIRED -> stringResource(R.string.computer_not_paired_body, computer.name)
     }
-    val action = when (host.status.action) {
-        ComputerAction.TRY_AGAIN -> stringResource(R.string.host_try_again) to onRetry
-        ComputerAction.PAIR_AGAIN -> stringResource(R.string.host_pair_again) to onPair
+    val action = when (computer.status.action) {
+        ComputerAction.TRY_AGAIN -> stringResource(R.string.computer_try_again) to onRetry
+        ComputerAction.PAIR_AGAIN -> stringResource(R.string.computer_pair_again) to onPair
         null -> null
     }
     Row(
@@ -234,15 +234,15 @@ private fun LineBanner(host: HostInfo, onRetry: () -> Unit, onPair: () -> Unit) 
 @Composable
 private fun kindWord(status: ComputerStatus): Pair<String, Color>? = when (status.kind) {
     ComputerKind.CONNECTED -> null
-    ComputerKind.NOT_CONNECTED -> stringResource(R.string.host_not_connected) to Ayu.muted
-    ComputerKind.ACTION_NEEDED -> stringResource(R.string.host_action_needed) to Ayu.orange
+    ComputerKind.NOT_CONNECTED -> stringResource(R.string.computer_not_connected) to Ayu.muted
+    ComputerKind.ACTION_NEEDED -> stringResource(R.string.computer_action_needed) to Ayu.orange
 }
 
 /// The computer's name with ▾ and the line under it: the button that
 /// raises the list of computers, one computer or many.
 @Composable
-private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, onClick: () -> Unit, modifier: Modifier) {
-    val others = hosts.filter { it.id != current.id && it.waiting > 0u }
+private fun ComputerTitle(current: ComputerInfo, computers: List<ComputerInfo>, onClick: () -> Unit, modifier: Modifier) {
+    val others = computers.filter { it.id != current.id && it.waiting > 0u }
     val kind = kindWord(current.status)
     val (line, color) = when {
         kind != null -> kind
@@ -269,7 +269,7 @@ private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, onClick: () -> U
             )
             Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Ayu.muted, modifier = Modifier.size(18.dp))
         }
-        Text(line, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("host-line"))
+        Text(line, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("computer-line"))
     }
 }
 
@@ -282,9 +282,9 @@ private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, onClick: () -> U
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 private fun ComputersSheet(
-    hosts: List<HostInfo>,
+    computers: List<ComputerInfo>,
     /// `null` while all computers are shown.
-    current: HostInfo?,
+    current: ComputerInfo?,
     allComputers: Boolean,
     onPick: (Current) -> Unit,
     onPair: () -> Unit,
@@ -309,20 +309,20 @@ private fun ComputersSheet(
             // RM16): the core's rule, the one home's current is kept by.
             if (allComputers) AllComputersRow(selected = current == null, onClick = { onPick(Current.All) })
             current?.let { CurrentComputer(it, onForget) }
-            hosts.filter { it.id != current?.id }.forEach { host ->
+            computers.filter { it.id != current?.id }.forEach { computer ->
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = { onPick(Current.Host(host.id)) })
+                        .clickable(onClick = { onPick(Current.Computer(computer.id)) })
                         .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .testTag("host"),
+                        .testTag("computer"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ComputerBadge(Ayu.row, Ayu.muted)
-                    ComputerLines(host, big = false)
+                    ComputerLines(computer, big = false)
                 }
             }
             Row(
@@ -351,7 +351,7 @@ private fun ComputersSheet(
 /// The current computer, on a card of its own: which one the list below
 /// switches away from, and the only place its ⋮ lives.
 @Composable
-private fun CurrentComputer(host: HostInfo, onForget: () -> Unit) {
+private fun CurrentComputer(computer: ComputerInfo, onForget: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(
         Modifier
@@ -364,7 +364,7 @@ private fun CurrentComputer(host: HostInfo, onForget: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ComputerBadge(Ayu.badge, Ayu.accent)
-        ComputerLines(host, big = true)
+        ComputerLines(computer, big = true)
         Box {
             IconButton(onClick = { menu = true }, modifier = Modifier.testTag("computer-more")) {
                 Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.computer_actions), tint = Ayu.dim)
@@ -440,19 +440,19 @@ private fun ComputerBadge(fill: Color, tint: Color) {
 }
 
 @Composable
-private fun RowScope.ComputerLines(host: HostInfo, big: Boolean) {
-    val count = host.sessions.toInt()
-    val kind = kindWord(host.status)
+private fun RowScope.ComputerLines(computer: ComputerInfo, big: Boolean) {
+    val count = computer.sessions.toInt()
+    val kind = kindWord(computer.status)
     val (line, color) = when {
         kind != null -> kind
-        host.waiting > 0u -> pluralStringResource(R.plurals.waiting_sessions_count, count, count) to Ayu.orange
-        else -> pluralStringResource(R.plurals.address_sessions_count, count, address(host), count) to Ayu.cwd
+        computer.waiting > 0u -> pluralStringResource(R.plurals.waiting_sessions_count, count, count) to Ayu.orange
+        else -> pluralStringResource(R.plurals.address_sessions_count, count, address(computer), count) to Ayu.cwd
     }
     Column(Modifier.weight(1f)) {
         Text(
-            host.name,
+            computer.name,
             style = if (big) MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp) else MaterialTheme.typography.bodyLarge,
-            color = if (host.status.kind == ComputerKind.NOT_CONNECTED) Ayu.muted else Ayu.text,
+            color = if (computer.status.kind == ComputerKind.NOT_CONNECTED) Ayu.muted else Ayu.text,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -463,12 +463,12 @@ private fun RowScope.ComputerLines(host: HostInfo, big: Boolean) {
 /// Forgetting asks: the computer comes back only by pairing it again.
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun ForgetDialog(host: HostInfo, onDismiss: () -> Unit, onForget: () -> Unit) {
+private fun ForgetDialog(computer: ComputerInfo, onDismiss: () -> Unit, onForget: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         containerColor = Ayu.bar,
-        title = { Text(stringResource(R.string.forget_confirm_title, host.name), style = MaterialTheme.typography.titleMedium) },
+        title = { Text(stringResource(R.string.forget_confirm_title, computer.name), style = MaterialTheme.typography.titleMedium) },
         text = { Text(stringResource(R.string.forget_confirm_body), style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
             TextButton(onClick = onForget, modifier = Modifier.testTag("forget-ok")) { Text(stringResource(R.string.forget), color = Ayu.red) }
@@ -559,17 +559,17 @@ private fun marked(sentence: String, command: String, cli: String): AnnotatedStr
 }
 
 /// The first address without its port.
-private fun address(host: HostInfo): String = host.addrs.firstOrNull()?.substringBeforeLast(':')?.trim('[', ']') ?: ""
+private fun address(computer: ComputerInfo): String = computer.addrs.firstOrNull()?.substringBeforeLast(':')?.trim('[', ']') ?: ""
 
 /// The bar while all computers are shown: the words, ▾, and under them
 /// how many are reachable — or who is waiting.
 @Composable
-private fun AllTitle(hosts: List<HostInfo>, onClick: () -> Unit, modifier: Modifier) {
-    val waiting = hosts.filter { it.waiting > 0u }
+private fun AllTitle(computers: List<ComputerInfo>, onClick: () -> Unit, modifier: Modifier) {
+    val waiting = computers.filter { it.waiting > 0u }
     val (line, color) = when {
         waiting.size == 1 -> stringResource(R.string.waiting_elsewhere, waiting[0].name) to Ayu.orange
         waiting.size > 1 -> pluralStringResource(R.plurals.waiting_elsewhere_count, waiting.size, waiting.size) to Ayu.orange
-        else -> pluralStringResource(R.plurals.computers_count, hosts.size, hosts.size) to Ayu.cwd
+        else -> pluralStringResource(R.plurals.computers_count, computers.size, computers.size) to Ayu.cwd
     }
     Column(
         modifier
@@ -584,7 +584,7 @@ private fun AllTitle(hosts: List<HostInfo>, onClick: () -> Unit, modifier: Modif
             Text(stringResource(R.string.all_computers), style = MaterialTheme.typography.titleMedium, maxLines = 1)
             Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Ayu.muted, modifier = Modifier.size(18.dp))
         }
-        Text(line, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("host-line"))
+        Text(line, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("computer-line"))
     }
 }
 
@@ -617,28 +617,28 @@ private fun AllComputersRow(selected: Boolean, onClick: () -> Unit) {
 /// own list: a row held here does nothing.
 @Composable
 private fun AllSessions(
-    hosts: List<HostInfo>,
+    computers: List<ComputerInfo>,
     sessionsOf: (String) -> List<SessionRow>,
     onOpen: (String, SessionRow) -> Unit,
     menuFor: (String) -> SessionMenu,
     modifier: Modifier,
 ) {
     androidx.compose.foundation.lazy.LazyColumn(modifier.fillMaxWidth().testTag("all-sessions")) {
-        hosts.forEach { host ->
-            val rows = sessionsOf(host.id)
+        computers.forEach { computer ->
+            val rows = sessionsOf(computer.id)
             val pinned = rows.filter { it.pinned }
             val rest = rows.filter { !it.pinned }
-            val menu = menuFor(host.id)
-            val away = host.status.kind != ComputerKind.CONNECTED
-            item(key = "host-${host.id}") { HostSection(host) }
-            items(pinned, key = { "${host.id}-${it.id}" }) { row -> AllRow(row, away, onOpen = { onOpen(host.id, row) }, menu = menu) }
+            val menu = menuFor(computer.id)
+            val away = computer.status.kind != ComputerKind.CONNECTED
+            item(key = "computer-${computer.id}") { ComputerSection(computer) }
+            items(pinned, key = { "${computer.id}-${it.id}" }) { row -> AllRow(row, away, onOpen = { onOpen(computer.id, row) }, menu = menu) }
             if (pinned.isNotEmpty() && rest.isNotEmpty()) {
-                item(key = "line-${host.id}") {
+                item(key = "line-${computer.id}") {
                     Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).fillMaxWidth().height(1.dp).background(Ayu.border))
                 }
             }
-            items(rest, key = { "${host.id}-${it.id}" }) { row -> AllRow(row, away, onOpen = { onOpen(host.id, row) }, menu = menu) }
-            item(key = "gap-${host.id}") { Spacer(Modifier.height(10.dp)) }
+            items(rest, key = { "${computer.id}-${it.id}" }) { row -> AllRow(row, away, onOpen = { onOpen(computer.id, row) }, menu = menu) }
+            item(key = "gap-${computer.id}") { Spacer(Modifier.height(10.dp)) }
         }
     }
 }
@@ -646,14 +646,14 @@ private fun AllSessions(
 /// A computer's head in the list of all: its name, and how it stands when
 /// it is not simply there.
 @Composable
-private fun HostSection(host: HostInfo) {
-    val state = kindWord(host.status)
+private fun ComputerSection(computer: ComputerInfo) {
+    val state = kindWord(computer.status)
     Row(
-        Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 20.dp).testTag("host-section"),
+        Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 20.dp).testTag("computer-section"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(host.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(computer.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         state?.let { (words, color) -> Text(words, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1) }
     }
 }
@@ -684,7 +684,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.AllRow(session: Sessi
 /// as a sheet of the reachable ones.
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
-private fun NewSessionOn(hosts: List<HostInfo>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+private fun NewSessionOn(computers: List<ComputerInfo>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -699,20 +699,20 @@ private fun NewSessionOn(hosts: List<HostInfo>, onPick: (String) -> Unit, onDism
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
-            hosts.forEach { host ->
+            computers.forEach { computer ->
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = { onPick(host.id) })
+                        .clickable(onClick = { onPick(computer.id) })
                         .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .testTag("new-on-host"),
+                        .testTag("new-on-computer"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ComputerBadge(Ayu.row, Ayu.muted)
-                    ComputerLines(host, big = false)
+                    ComputerLines(computer, big = false)
                 }
             }
         }

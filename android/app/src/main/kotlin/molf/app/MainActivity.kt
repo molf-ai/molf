@@ -97,11 +97,11 @@ class MainActivity : ComponentActivity() {
     /// An agent's notification tapped: its session opens (D149). Taken
     /// once, like the link.
     private fun takeNotification(intent: Intent?) {
-        val host = intent?.getStringExtra(Notifier.EXTRA_HOST) ?: return
+        val computer = intent?.getStringExtra(Notifier.EXTRA_COMPUTER) ?: return
         val session = intent.getLongExtra(Notifier.EXTRA_SESSION, -1)
-        intent.removeExtra(Notifier.EXTRA_HOST)
+        intent.removeExtra(Notifier.EXTRA_COMPUTER)
         setIntent(intent)
-        if (session >= 0) bridge.openFromNotification(host, session.toULong())
+        if (session >= 0) bridge.openFromNotification(computer, session.toULong())
     }
 
     private companion object {

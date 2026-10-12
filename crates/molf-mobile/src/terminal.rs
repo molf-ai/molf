@@ -24,37 +24,37 @@ fn point(col: f32, row: u64) -> (Pos, Side) {
 impl Core {
     /// Starts showing a session at this many cells; the first screen and
     /// every change after it come as `screen_changed`.
-    pub fn attach(&self, host: String, session: u64, cols: u16, rows: u16) {
-        self.with_link(&host, |link| link.attach(SessionId(session), cols, rows));
+    pub fn attach(&self, computer: String, session: u64, cols: u16, rows: u16) {
+        self.with_link(&computer, |link| link.attach(SessionId(session), cols, rows));
     }
 
-    pub fn detach(&self, host: String, session: u64) {
-        self.with_link(&host, |link| link.detach(SessionId(session)));
+    pub fn detach(&self, computer: String, session: u64) {
+        self.with_link(&computer, |link| link.detach(SessionId(session)));
     }
 
     /// The showing changed size — rotation, the keyboard, a pinch (MB7):
     /// the pty takes the phone's size (MB3).
-    pub fn resize(&self, host: String, session: u64, cols: u16, rows: u16) {
-        self.with_link(&host, |link| link.resize(SessionId(session), cols, rows));
+    pub fn resize(&self, computer: String, session: u64, cols: u16, rows: u16) {
+        self.with_link(&computer, |link| link.resize(SessionId(session), cols, rows));
     }
 
     /// The copy of the screen, whole. `None` before the first screen came.
-    pub fn screen(&self, host: String, session: u64) -> Option<ScreenSnapshot> {
-        self.with_link_value(&host, |link| link.showing(SessionId(session), ScreenSnapshot::of))?
+    pub fn screen(&self, computer: String, session: u64) -> Option<ScreenSnapshot> {
+        self.with_link_value(&computer, |link| link.showing(SessionId(session), ScreenSnapshot::of))?
     }
 
     /// A key by the engine's name (`escape`, `up`, `f1`, or a character),
     /// with modifier bits: 1 shift, 2 ctrl, 4 alt. `text` is what the key
     /// would type, if anything.
-    pub fn key(&self, host: String, session: u64, key: String, mods: u8, text: Option<String>) {
-        self.input(&host, session, InputEvent::Key(KeyInput { key, mods, text, action: KeyAction::Press }));
+    pub fn key(&self, computer: String, session: u64, key: String, mods: u8, text: Option<String>) {
+        self.input(&computer, session, InputEvent::Key(KeyInput { key, mods, text, action: KeyAction::Press }));
     }
 
     /// A key of the rows that is not a modifier, tapped — or its popup,
     /// swiped — with the modifiers the rows hold (MB6). A key the engine
     /// knows goes by its name; anything else is typed, and with a modifier
     /// it goes as that character's key, so CTRL and `c` are ctrl-c.
-    pub fn extra_key(&self, host: String, session: u64, name: String, mods: u8) {
+    pub fn extra_key(&self, computer: String, session: u64, name: String, mods: u8) {
         let event = match engine_key(&name) {
             Some(key) => InputEvent::Key(KeyInput { key, mods, text: None, action: KeyAction::Press }),
             None if mods != 0 => {
@@ -62,54 +62,55 @@ impl Core {
             }
             None => InputEvent::Text { text: name },
         };
-        self.input(&host, session, event);
+        self.input(&computer, session, event);
     }
 
     /// Committed text from the keyboard, straight to the pty (MB6).
-    pub fn text(&self, host: String, session: u64, text: String) {
-        self.input(&host, session, InputEvent::Text { text });
+    pub fn text(&self, computer: String, session: u64, text: String) {
+        self.input(&computer, session, InputEvent::Text { text });
     }
 
     /// The text line, or the clipboard: one indivisible paste (PR5).
-    pub fn paste(&self, host: String, session: u64, text: String) {
-        self.input(&host, session, InputEvent::Paste { data: text.into_bytes() });
+    pub fn paste(&self, computer: String, session: u64, text: String) {
+        self.input(&computer, session, InputEvent::Paste { data: text.into_bytes() });
     }
 
     /// A swipe of `rows` rows — any fraction of one — negative for older,
     /// with the finger over the cell (`col`, `row`). The answer is where
     /// the picture is now; `None` when the program has the mouse and the
-    /// swipe went to it as the wheel (`HostLink::swipe`).
-    pub fn scroll(&self, host: String, session: u64, rows: f32, col: u16, row: u16) -> Option<ScrollPosition> {
-        let incarnation = self.incarnation(&host, session);
-        self.with_link_value(&host, |link| link.swipe(SessionId(session), incarnation, rows, col, row))?.map(Into::into)
+    /// swipe went to it as the wheel (`ComputerLink::swipe`).
+    pub fn scroll(&self, computer: String, session: u64, rows: f32, col: u16, row: u16) -> Option<ScrollPosition> {
+        let incarnation = self.incarnation(&computer, session);
+        self.with_link_value(&computer, |link| link.swipe(SessionId(session), incarnation, rows, col, row))?
+            .map(Into::into)
     }
 
     /// The finger is off and no fling carries the picture: it comes to rest
     /// on a whole row.
-    pub fn scroll_settle(&self, host: String, session: u64) -> Option<ScrollPosition> {
-        self.with_link_value(&host, |link| link.settle(SessionId(session)))?.map(Into::into)
+    pub fn scroll_settle(&self, computer: String, session: u64) -> Option<ScrollPosition> {
+        self.with_link_value(&computer, |link| link.settle(SessionId(session)))?.map(Into::into)
     }
 
     /// A long press at `col` cells from the left edge — fractional — on the
     /// absolute row `row`: the word there, or the one blank cell (T5). The
     /// answer is the selection now.
-    pub fn select_word(&self, host: String, session: u64, col: f32, row: u64) -> Option<SelectionSnapshot> {
+    pub fn select_word(&self, computer: String, session: u64, col: f32, row: u64) -> Option<SelectionSnapshot> {
         let (at, side) = point(col, row);
-        self.with_link_value(&host, |link| link.select_word(SessionId(session), at, side))?.map(Into::into)
+        self.with_link_value(&computer, |link| link.select_word(SessionId(session), at, side))?.map(Into::into)
     }
 
     /// The finger that made the selection, or holds a handle, moved: the
     /// moving end follows it — by words after a long press, by cells after
     /// `select_hold`.
-    pub fn select_extend(&self, host: String, session: u64, col: f32, row: u64) -> Option<SelectionSnapshot> {
+    pub fn select_extend(&self, computer: String, session: u64, col: f32, row: u64) -> Option<SelectionSnapshot> {
         let (to, side) = point(col, row);
-        self.with_link_value(&host, |link| link.select_extend(SessionId(session), to, side))?.map(Into::into)
+        self.with_link_value(&computer, |link| link.select_extend(SessionId(session), to, side))?.map(Into::into)
     }
 
     /// A handle is picked up: `end` is the later one in reading order. The
     /// other end stays; this one moves by cells from now on.
-    pub fn select_hold(&self, host: String, session: u64, end: bool) -> Option<SelectionSnapshot> {
-        self.with_link_value(&host, |link| {
+    pub fn select_hold(&self, computer: String, session: u64, end: bool) -> Option<SelectionSnapshot> {
+        self.with_link_value(&computer, |link| {
             link.select(SessionId(session), |showing| {
                 if let Some(selection) = showing.selection.as_mut() {
                     selection.hold(end);
@@ -122,12 +123,12 @@ impl Core {
     /// The selection now. Not part of `screen`: a copy of the screen is
     /// taken on the core's thread and may reach the view after a long press
     /// it knew nothing of; the view asks for this as it draws the copy.
-    pub fn selection(&self, host: String, session: u64) -> Option<SelectionSnapshot> {
-        self.with_link_value(&host, |link| link.select(SessionId(session), |_| {}))?.map(Into::into)
+    pub fn selection(&self, computer: String, session: u64) -> Option<SelectionSnapshot> {
+        self.with_link_value(&computer, |link| link.select(SessionId(session), |_| {}))?.map(Into::into)
     }
 
-    pub fn select_clear(&self, host: String, session: u64) {
-        self.with_link(&host, |link| {
+    pub fn select_clear(&self, computer: String, session: u64) {
+        self.with_link(&computer, |link| {
             link.select(SessionId(session), |showing| showing.selection = None);
         });
     }
@@ -135,9 +136,9 @@ impl Core {
     /// Copy: the selection ends now, and what the daemon needs to read it
     /// is handed back, to be read by `selection_text` off the interface's
     /// thread. `None` when nothing is selected.
-    pub fn selection_take(&self, host: String, session: u64) -> Option<Arc<SelectionRead>> {
-        let incarnation = self.incarnation(&host, session);
-        self.with_link_value(&host, |link| link.take_selection(SessionId(session), incarnation))?
+    pub fn selection_take(&self, computer: String, session: u64) -> Option<Arc<SelectionRead>> {
+        let incarnation = self.incarnation(&computer, session);
+        self.with_link_value(&computer, |link| link.take_selection(SessionId(session), incarnation))?
             .map(|read| Arc::new(SelectionRead(read)))
     }
 
@@ -146,23 +147,23 @@ impl Core {
     /// are there. Blocks for the answer. `None` when there is nothing to
     /// copy; the reason, if the person should hear it, comes as a
     /// `notice`.
-    pub fn selection_text(&self, host: String, session: u64, read: Arc<SelectionRead>) -> Option<String> {
-        let client = self.with_link_value(&host, crate::host::HostLink::client)?;
-        let result = crate::host::HostLink::read_selection(client, SessionId(session), read.0.clone());
+    pub fn selection_text(&self, computer: String, session: u64, read: Arc<SelectionRead>) -> Option<String> {
+        let client = self.with_link_value(&computer, crate::computer::ComputerLink::client)?;
+        let result = crate::computer::ComputerLink::read_selection(client, SessionId(session), read.0.clone());
         match result {
             Ok(text) => Some(text),
             Err(code) => {
-                self.notify(host, code);
+                self.notify(computer, code);
                 None
             }
         }
     }
 
-    /// The host's extra key rows (MB6): its daemon's, or daemon.jsonc's
+    /// The computer's extra key rows (MB6): its daemon's, or daemon.jsonc's
     /// defaults until it sent them — a computer out of reach shows what a
     /// daemon left at its defaults would.
-    pub fn extra_keys(&self, host: String) -> Vec<ExtraKeyRow> {
-        match self.with_link_value(&host, |link| link.extra_keys()).flatten() {
+    pub fn extra_keys(&self, computer: String) -> Vec<ExtraKeyRow> {
+        match self.with_link_value(&computer, |link| link.extra_keys()).flatten() {
             Some(rows) => ExtraKeyRow::rows(&rows),
             None => ExtraKeyRow::defaults(),
         }

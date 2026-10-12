@@ -1,6 +1,6 @@
 //! A session the phone shows (MB-3): the copy of its screen, the picture
 //! under the finger ahead of the daemon's viewport (T7), and the selection
-//! (T5). The phone's alone — the window draws its own — and pure: the host's
+//! (T5). The phone's alone — the window draws its own — and pure: the computer's
 //! thread feeds it the daemon's screens, the interface its gestures.
 
 use molf_client::{

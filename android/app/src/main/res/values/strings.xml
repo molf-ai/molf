@@ -30,15 +30,15 @@
     <string name="forget">Forget</string>
     <string name="switch_computer">Switch computer</string>
     <!-- The kind a computer is in, beside it: wait or act (D254, D260), the window's words -->
-    <string name="host_not_connected">Not connected</string>
-    <string name="host_action_needed">Action needed</string>
+    <string name="computer_not_connected">Not connected</string>
+    <string name="computer_action_needed">Action needed</string>
     <!-- Why, where the phone says more: one sentence, and one action -->
-    <string name="host_connecting_to">Connecting to %1$s…</string>
-    <string name="host_cant_reach_title">molf can\'t reach %1$s.</string>
-    <string name="host_try_again">Try again</string>
+    <string name="computer_connecting_to">Connecting to %1$s…</string>
+    <string name="computer_cant_reach_title">molf can\'t reach %1$s.</string>
+    <string name="computer_try_again">Try again</string>
     <!-- The daemon would not let this phone in: revoked there (D250) -->
-    <string name="host_not_paired_body">%1$s no longer lets this phone in.</string>
-    <string name="host_pair_again">Pair again</string>
+    <string name="computer_not_paired_body">%1$s no longer lets this phone in.</string>
+    <string name="computer_pair_again">Pair again</string>
     <string name="waiting_elsewhere">%1$s is waiting for you</string>
     <plurals name="waiting_elsewhere_count">
         <item quantity="one">%1$d computer is waiting for you</item>

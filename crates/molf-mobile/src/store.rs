@@ -1,4 +1,4 @@
-//! What the phone keeps: its identity, its hosts, and what the person chose
+//! What the phone keeps: its identity, its computers, and what the person chose
 //! among them (MB4, D126, D214, D239).
 //!
 //! One blob, handed to the foreign side as bytes: on Android it goes into a
@@ -48,13 +48,13 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for StorageError {
 /// A daemon the phone is paired with. Its identity is the fingerprint;
 /// the addresses are the last link's, refreshed by every rescan (MB4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoredHost {
+pub struct StoredComputer {
     pub fingerprint: String,
     pub name: String,
     pub addrs: Vec<String>,
 }
 
-impl StoredHost {
+impl StoredComputer {
     pub fn fingerprint(&self) -> Option<Fingerprint> {
         Fingerprint::parse(&self.fingerprint)
     }
@@ -67,16 +67,19 @@ pub struct Stored {
     /// `key_pem` and `cert_pem`; `None` before the first pairing.
     #[serde(default)]
     pub identity: Option<(String, String)>,
-    #[serde(default)]
-    pub hosts: Vec<StoredHost>,
-    /// The host that turns dictation into text, by fingerprint (D203):
+    /// Under the name the blob had before the code called them
+    /// computers: a renamed field would read as none, and every pairing
+    /// would be gone with it.
+    #[serde(default, rename = "hosts")]
+    pub computers: Vec<StoredComputer>,
+    /// The computer that turns dictation into text, by fingerprint (D203):
     /// Runs on in the phone's settings (D214). `None` lets the core choose.
+    #[serde(default, rename = "voice_host")]
+    pub voice_computer: Option<String>,
+    /// The person's order of the sessions, by computer fingerprint and the
+    /// computer's id (D210): the phone's own, not the window's.
     #[serde(default)]
-    pub voice_host: Option<String>,
-    /// The person's order of the sessions, by host fingerprint and the
-    /// host's id (D210): the phone's own, not the window's.
-    #[serde(default)]
-    pub order: molf_core::order::Order<(String, u64)>,
+    pub order: molf_core::order::Order<crate::types::SessionId>,
     /// What home shows (D149): the app opens on it. Which one it is is no
     /// secret, but one keeper of the phone's choices beats two (D239).
     /// Kept as an earlier build wrote it — a bare fingerprint, or its word
@@ -115,7 +118,7 @@ impl Stored {
             Ok(stored) => stored,
             Err(error) => {
                 // Unreadable is not a reason to start over silently: the
-                // key would be gone and every host with it. Nothing is
+                // key would be gone and every computer with it. Nothing is
                 // written until something is paired again.
                 tracing::error!("stored state unreadable: {error}");
                 Self::default()
@@ -171,18 +174,18 @@ mod tests {
     fn a_blob_without_the_newer_fields_is_read() {
         let kept = br#"{"version":1,"identity":null,"hosts":[{"fingerprint":"ab","name":"desk","addrs":[]}]}"#;
         let stored = Stored::load(MemoryStorage::with(kept.to_vec()).as_ref());
-        assert_eq!(stored.hosts.len(), 1);
-        assert_eq!((stored.voice_host, stored.current), (None, None));
+        assert_eq!(stored.computers.len(), 1);
+        assert_eq!((stored.voice_computer, stored.current), (None, None));
     }
 
     /// The current computer as an earlier build kept it — a bare string —
-    /// is no choice, and the hosts with it are still read; one kept now
+    /// is no choice, and the computers with it are still read; one kept now
     /// comes back as it was.
     #[test]
     fn a_current_of_an_earlier_build_is_no_choice() {
         let kept = br#"{"version":1,"hosts":[{"fingerprint":"ab","name":"desk","addrs":[]}],"current":"*all*"}"#;
         let stored = Stored::load(MemoryStorage::with(kept.to_vec()).as_ref());
-        assert_eq!((stored.hosts.len(), stored.current), (1, None));
+        assert_eq!((stored.computers.len(), stored.current), (1, None));
         let now = Stored { current: Some(crate::types::Current::All), ..stored };
         let again = Stored::load(MemoryStorage::with(now.bytes().unwrap()).as_ref());
         assert_eq!(again.current, Some(crate::types::Current::All));

@@ -7,7 +7,7 @@
 //! up, what to do on the return from the background is the core's, the
 //! same as the window's (D238, D249).
 //!
-//! Every address of the host is tried at once and the first handshake
+//! Every address of the computer is tried at once and the first handshake
 //! wins. A new connection voids every screen held: each showing is
 //! attached again for a full screen.
 
@@ -49,7 +49,7 @@ pub const BACKGROUND_GRACE: Duration = Duration::from_secs(30);
 
 /// The phone's line (D238, MB7): a lost connection is made again at once —
 /// on a phone it is mostly a change of network, or a socket Android cut —
-/// a host out of reach is tried at every client's pace, a daemon stopped
+/// a computer out of reach is tried at every client's pace, a daemon stopped
 /// on purpose cannot be started from here and is tried for, and the
 /// connection outlives a trip to the background by the grace.
 pub fn policy() -> Policy {
@@ -64,14 +64,14 @@ pub fn policy() -> Policy {
     }
 }
 
-/// What the interface reads of a host, under one lock: its line, the
+/// What the interface reads of a computer, under one lock: its line, the
 /// connection, what its daemon said of itself, and the screens shown.
-pub(crate) struct HostModel {
+pub(crate) struct ComputerModel {
     pub(crate) line: molf_core::line::phone::Line,
     /// The connection of the latest try that reached the daemon.
     client: Option<Arc<Client>>,
     extra_keys: Option<Vec<Vec<ExtraKey>>>,
-    /// Voice input on at the host (V8): off until the daemon says.
+    /// Voice input on at the computer (V8): off until the daemon says.
     voice: bool,
     /// The daemon's home, what session folders are shown from.
     pub(crate) home: Option<std::path::PathBuf>,
@@ -81,14 +81,14 @@ pub(crate) struct HostModel {
     showings: HashMap<SessionId, Showing>,
 }
 
-impl HostModel {
+impl ComputerModel {
     /// The connection, while the line serves: calls wait for the list.
     fn serving(&self) -> Option<Arc<Client>> {
         self.client.clone().filter(|_| self.line.connected())
     }
 }
 
-/// What reaches the host's thread.
+/// What reaches the computer's thread.
 pub(crate) enum Msg {
     Line(Event),
     /// Try `.0` made a connection.
@@ -100,14 +100,14 @@ pub(crate) enum Msg {
     Stop,
 }
 
-/// A host's thread and what it holds.
-pub struct HostLink {
-    model: Arc<Mutex<HostModel>>,
+/// A computer's thread and what it holds.
+pub struct ComputerLink {
+    model: Arc<Mutex<ComputerModel>>,
     to_worker: Sender<Msg>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
-impl HostLink {
+impl ComputerLink {
     /// The line starts trying at once.
     pub(crate) fn start(
         fingerprint: Fingerprint,
@@ -115,7 +115,7 @@ impl HostLink {
         identity: Identity,
         inner: Arc<Inner>,
     ) -> Self {
-        let model = Arc::new(Mutex::new(HostModel {
+        let model = Arc::new(Mutex::new(ComputerModel {
             line: molf_core::line::phone::Line::new(policy()),
             client: None,
             extra_keys: None,
@@ -128,7 +128,7 @@ impl HostLink {
         let _ = to_worker.send(Msg::Line(common::Event::Start.into()));
         let worker = Worker {
             fingerprint,
-            host: fingerprint.to_string(),
+            computer: fingerprint.to_string(),
             addrs,
             identity,
             inner,
@@ -138,9 +138,9 @@ impl HostLink {
             timers: Vec::new(),
         };
         let thread = std::thread::Builder::new()
-            .name(format!("host {}", fingerprint.short()))
+            .name(format!("computer {}", fingerprint.short()))
             .spawn(move || worker.run())
-            .expect("host thread");
+            .expect("computer thread");
         Self { model, to_worker, thread: Some(thread) }
     }
 
@@ -371,9 +371,15 @@ impl HostLink {
     }
 }
 
-/// `Attach` for a showing, answered to the host's thread with the try it
+/// `Attach` for a showing, answered to the computer's thread with the try it
 /// was asked in.
-fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, attempt: Attempt, session: SessionId) {
+fn attach(
+    model: &Mutex<ComputerModel>,
+    to_worker: &Sender<Msg>,
+    client: &Client,
+    attempt: Attempt,
+    session: SessionId,
+) {
     let (cols, rows) = {
         let mut model = model.lock().unwrap();
         let Some(showing) = model.showings.get_mut(&session) else { return };
@@ -408,11 +414,11 @@ enum Due {
 
 struct Worker {
     fingerprint: Fingerprint,
-    host: String,
+    computer: String,
     addrs: Vec<SocketAddr>,
     identity: Identity,
     inner: Arc<Inner>,
-    model: Arc<Mutex<HostModel>>,
+    model: Arc<Mutex<ComputerModel>>,
     inbox: Receiver<Msg>,
     to_self: Sender<Msg>,
     /// The waits the line asked for, by when they are due.
@@ -445,11 +451,11 @@ impl Worker {
             }
         }
         self.model.lock().unwrap().client = None;
-        self.inner.online(&self.host, false);
+        self.inner.online(&self.computer, false);
     }
 
     fn take(&mut self, msg: Msg) {
-        let current = |model: &Mutex<HostModel>, attempt| model.lock().unwrap().line.current(attempt);
+        let current = |model: &Mutex<ComputerModel>, attempt| model.lock().unwrap().line.current(attempt);
         match msg {
             Msg::Line(event) => self.line(event),
             Msg::Reached(attempt, connection) if current(&self.model, attempt) => self.reached(attempt, *connection),
@@ -457,7 +463,7 @@ impl Worker {
                 self.update(attempt, *update)
             }
             Msg::Client(attempt, ClientEvent::Closed { intended }) if current(&self.model, attempt) => {
-                tracing::info!(host = %self.fingerprint.short(), "connection lost");
+                tracing::info!(computer = %self.fingerprint.short(), "connection lost");
                 self.model.lock().unwrap().client = None;
                 self.line(common::Event::Closed { attempt, intended, at: SystemTime::now() }.into());
             }
@@ -480,10 +486,10 @@ impl Worker {
         for effect in effects {
             self.carry_out(effect);
         }
-        // What the phone shows of the host moved — a state, or a try begun
+        // What the phone shows of the computer moved — a state, or a try begun
         // or over.
         if before != after {
-            self.inner.listener.hosts_changed();
+            self.inner.listener.computers_changed();
         }
     }
 
@@ -517,7 +523,7 @@ impl Worker {
             }
             Effect::Line(common::Effect::Changed) => {
                 let online = self.model.lock().unwrap().line.connected();
-                self.inner.online(&self.host, online);
+                self.inner.online(&self.computer, online);
             }
             Effect::Resume { whole } => self.resume(whole),
             Effect::Detach => self.detach(),
@@ -538,7 +544,7 @@ impl Worker {
             let msg = match outcome {
                 Ok(connection) => Msg::Reached(attempt, Box::new(connection)),
                 Err(failure) => {
-                    tracing::info!(host = %fingerprint.short(), "not reached: {failure}");
+                    tracing::info!(computer = %fingerprint.short(), "not reached: {failure}");
                     Msg::Line(common::Event::Failed(attempt, failure, SystemTime::now()).into())
                 }
             };
@@ -578,7 +584,7 @@ impl Worker {
             model.name = name.clone();
         }
         if let Some(name) = name {
-            self.inner.named(&self.host, &name);
+            self.inner.named(&self.computer, &name);
         }
         self.line(common::Event::Reached(attempt).into());
     }
@@ -588,9 +594,9 @@ impl Worker {
     fn listed(&mut self, attempt: Attempt, result: CallResult) {
         let listed = match result {
             CallResult::Sessions { sessions } => {
-                tracing::info!(host = %self.fingerprint.short(), sessions = sessions.len(), "session list received");
+                tracing::info!(computer = %self.fingerprint.short(), sessions = sessions.len(), "session list received");
                 self.model.lock().unwrap().showings.retain(|id, _| sessions.iter().any(|s| s.id == *id));
-                self.inner.listed(&self.host, sessions);
+                self.inner.listed(&self.computer, sessions);
                 Ok(())
             }
             CallResult::Error(error) => Err(Some(error)),
@@ -660,7 +666,7 @@ impl Worker {
                     }
                 };
                 match outcome {
-                    Ok(()) => self.inner.listener.screen_changed(self.host.clone(), delta.session.0),
+                    Ok(()) => self.inner.listener.screen_changed(self.computer.clone(), delta.session.0),
                     // Out of step: a full screen is the way back (PR3).
                     Err(()) => {
                         tracing::info!(session = delta.session.0, "screen out of step, attaching again");
@@ -673,20 +679,20 @@ impl Worker {
             }
             Update::MobileSettings { extra_keys } => {
                 self.model.lock().unwrap().extra_keys = Some(extra_keys);
-                self.inner.listener.settings_changed(self.host.clone());
+                self.inner.listener.settings_changed(self.computer.clone());
             }
             Update::Named { name } => {
-                self.inner.named(&self.host, &name);
+                self.inner.named(&self.computer, &name);
                 self.model.lock().unwrap().name = Some(name);
-                self.inner.listener.hosts_changed();
+                self.inner.listener.computers_changed();
             }
             Update::Voice { enabled } => {
                 self.model.lock().unwrap().voice = enabled;
-                self.inner.listener.settings_changed(self.host.clone());
+                self.inner.listener.settings_changed(self.computer.clone());
             }
             Update::InputRejected { session, error, .. } => {
                 tracing::warn!(session = session.0, "input rejected: {error}");
-                self.inner.listener.notice(self.host.clone(), Notice::refused(&error, Notice::InputRejected));
+                self.inner.listener.notice(self.computer.clone(), Notice::refused(&error, Notice::InputRejected));
             }
             update @ (Update::SessionAdded { .. }
             | Update::SessionChanged { .. }
@@ -695,7 +701,7 @@ impl Worker {
                 if let Update::SessionRemoved { session } = &update {
                     self.model.lock().unwrap().showings.remove(session);
                 }
-                self.inner.updated(&self.host, update);
+                self.inner.updated(&self.computer, update);
             }
             Update::Problems { .. }
             | Update::DevicePaired { .. }
@@ -739,12 +745,12 @@ impl Worker {
                     tracing::warn!(session = session.0, ?other, "attach refused");
                     model.showings.remove(&session);
                     drop(model);
-                    self.inner.listener.notice(self.host.clone(), Notice::NoSuchSession);
+                    self.inner.listener.notice(self.computer.clone(), Notice::NoSuchSession);
                     return;
                 }
             }
         }
-        self.inner.listener.screen_changed(self.host.clone(), session.0);
+        self.inner.listener.screen_changed(self.computer.clone(), session.0);
     }
 }
 

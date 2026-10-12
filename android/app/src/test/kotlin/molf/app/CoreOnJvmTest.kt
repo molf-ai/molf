@@ -5,7 +5,7 @@ import java.net.ServerSocket
 import molf.core.AgentDot
 import molf.core.Core
 import molf.core.CoreException
-import molf.core.HostInfo
+import molf.core.ComputerInfo
 import molf.core.Listener
 import molf.core.Notice
 import molf.core.Over
@@ -24,7 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 /// Layer 2, the other half: the core itself on the JVM, through JNA and
-/// the host's `.so` — the way the screenshots load it, and the same
+/// the computer's `.so` — the way the screenshots load it, and the same
 /// boundary the phone crosses. No daemon: what is checked is that calls,
 /// exceptions, storage and callbacks make it across in both directions,
 /// and that the bridge's defaults wire the real core in.
@@ -32,10 +32,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class CoreOnJvmTest {
     @Test
-    fun aFreshCoreKnowsNoHostAndMakesItsIdentityOnFirstNeed() {
+    fun aFreshCoreKnowsNoComputerAndMakesItsIdentityOnFirstNeed() {
         val storage = SavedStorage()
         val core = Core(storage, RecordingListener(), "jvm")
-        assertEquals(emptyList<HostInfo>(), core.hosts())
+        assertEquals(emptyList<ComputerInfo>(), core.computers())
         assertNull(core.fingerprint())
         assertEquals(0, storage.saves)
 
@@ -60,7 +60,7 @@ class CoreOnJvmTest {
         // Forgetting is idempotent and always tells the interface: the
         // cheapest way to see the core call Kotlin.
         core.forget("ab".repeat(32))
-        assertEquals(listOf("hostsChanged"), listener.calls)
+        assertEquals(listOf("computersChanged"), listener.calls)
     }
 
     /// The core's answers about computers and rows, across the boundary:
@@ -116,13 +116,13 @@ class CoreOnJvmTest {
 
     private class RecordingListener : Listener {
         val calls = mutableListOf<String>()
-        override fun hostsChanged() { calls += "hostsChanged" }
-        override fun sessionsChanged(host: String) { calls += "sessionsChanged $host" }
-        override fun screenChanged(host: String, session: ULong) { calls += "screenChanged $host $session" }
-        override fun settingsChanged(host: String) { calls += "settingsChanged $host" }
-        override fun notice(host: String, notice: Notice) { calls += "notice $host $notice" }
-        override fun attention(host: String, session: ULong, name: String, state: AgentDot) { calls += "attention $host $session" }
-        override fun attentionGone(host: String, session: ULong) { calls += "attentionGone $host $session" }
-        override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, notice: Notice?) { calls += "dictationDone $host $session" }
+        override fun computersChanged() { calls += "computersChanged" }
+        override fun sessionsChanged(computer: String) { calls += "sessionsChanged $computer" }
+        override fun screenChanged(computer: String, session: ULong) { calls += "screenChanged $computer $session" }
+        override fun settingsChanged(computer: String) { calls += "settingsChanged $computer" }
+        override fun notice(computer: String, notice: Notice) { calls += "notice $computer $notice" }
+        override fun attention(computer: String, session: ULong, name: String, state: AgentDot) { calls += "attention $computer $session" }
+        override fun attentionGone(computer: String, session: ULong) { calls += "attentionGone $computer $session" }
+        override fun dictationDone(computer: String, session: ULong, text: String, delivered: Boolean, notice: Notice?) { calls += "dictationDone $computer $session" }
     }
 }

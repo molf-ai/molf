@@ -51,7 +51,9 @@ impl Key for molf_layout::SessionId {
     }
 }
 
-/// The phone's: computers by their fingerprints, as its store keeps them.
+/// A computer by a name of its own, as the phone's key has it
+/// (`molf_mobile::SessionId`): the tests here need no phone to name one.
+#[cfg(test)]
 impl Key for (String, u64) {
     type Computer = String;
     fn new(computer: String, id: SessionId) -> Self {

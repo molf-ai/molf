@@ -26,15 +26,15 @@ import molf.core.Notice
 fun App(bridge: CoreBridge) {
     val state by bridge.state.collectAsStateWithLifecycle()
     // The agents' notifications need a permission from Android 13 on;
-    // asked once there is a host to hear from (spec/mobile.md, MB9).
+    // asked once there is a computer to hear from (spec/mobile.md, MB9).
     val askNotifications = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) {}
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     androidx.compose.runtime.SideEffect { bridge.keep = { text -> clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)) } }
-    androidx.compose.runtime.LaunchedEffect(state.hosts.isNotEmpty()) {
-        if (state.hosts.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 33 &&
+    androidx.compose.runtime.LaunchedEffect(state.computers.isNotEmpty()) {
+        if (state.computers.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 33 &&
             androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
@@ -54,13 +54,13 @@ fun App(bridge: CoreBridge) {
             // every row would be drawn again.
             val menus = androidx.compose.runtime.remember(bridge) { HashMap<String, SessionMenu>() }
             val menuFor = androidx.compose.runtime.remember(bridge) {
-                { host: String ->
-                    menus.getOrPut(host) {
+                { computer: String ->
+                    menus.getOrPut(computer) {
                         SessionMenu(
-                            onRename = { bridge.showRename(host, it.id) },
-                            onPin = { row, pinned -> bridge.setPinned(host, row.id, pinned) },
-                            onResetName = { bridge.rename(host, it.id, null) },
-                            onStop = { bridge.askStop(host, it.id) },
+                            onRename = { bridge.showRename(computer, it.id) },
+                            onPin = { row, pinned -> bridge.setPinned(computer, row.id, pinned) },
+                            onResetName = { bridge.rename(computer, it.id, null) },
+                            onStop = { bridge.askStop(computer, it.id) },
                         )
                     }
                 }
@@ -68,9 +68,9 @@ fun App(bridge: CoreBridge) {
             when (val screen = state.screen) {
                 Screen.Home -> {
                     val shown = state.current
-                    val current = (shown as? Current.Host)?.let { c -> state.hosts.firstOrNull { it.id == c.id } }
+                    val current = (shown as? Current.Computer)?.let { c -> state.computers.firstOrNull { it.id == c.id } }
                     HomeScreen(
-                        hosts = state.hosts,
+                        computers = state.computers,
                         current = current,
                         sessions = current?.let { state.sessions[it.id] }.orEmpty(),
                         onChoose = bridge::choose,
@@ -78,9 +78,9 @@ fun App(bridge: CoreBridge) {
                         onLink = bridge::pair,
                         onForget = bridge::forget,
                         onNew = bridge::newSession,
-                        onOpen = { host, row -> bridge.openTerminal(host, row.id) },
+                        onOpen = { computer, row -> bridge.openTerminal(computer, row.id) },
                         menuFor = menuFor,
-                        onReorder = { host, session, index, pinned -> bridge.reorder(host, session.id, index, pinned) },
+                        onReorder = { computer, session, index, pinned -> bridge.reorder(computer, session.id, index, pinned) },
                         all = shown is Current.All,
                         sessionsOf = { state.sessions[it].orEmpty() },
                         onSettings = { bridge.show(Screen.Settings) },
@@ -90,10 +90,10 @@ fun App(bridge: CoreBridge) {
                     )
                 }
                 Screen.Settings -> molf.app.ui.SettingsScreen(
-                    hosts = state.hosts,
+                    computers = state.computers,
                     runsOn = state.runsOn,
                     onBack = { bridge.back() },
-                    onVoiceHost = bridge::setVoiceHost,
+                    onVoiceComputer = bridge::setVoiceComputer,
                 )
                 is Screen.Terminal -> {
                     val askMicrophone = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -103,13 +103,13 @@ fun App(bridge: CoreBridge) {
                     ShownTerminal(
                         bridge = bridge,
                         shown = screen,
-                        session = state.sessions[screen.host].orEmpty().firstOrNull { it.id == screen.session },
-                        extraKeys = state.extraKeys[screen.host].orEmpty(),
+                        session = state.sessions[screen.computer].orEmpty().firstOrNull { it.id == screen.session },
+                        extraKeys = state.extraKeys[screen.computer].orEmpty(),
                         textLine = state.textLine,
-                        menu = menuFor(screen.host),
+                        menu = menuFor(screen.computer),
                         dictation = dictation,
                         // Some computer hears it, not only this one (D203).
-                        voice = screen.host in state.hearing,
+                        voice = screen.computer in state.hearing,
                         onMic = {
                             when {
                                 dictation != null -> bridge.stopDictation()
@@ -129,12 +129,12 @@ fun App(bridge: CoreBridge) {
             }
             state.renaming?.let { ref ->
                 bridge.sessionRow(ref)?.let { row ->
-                    RenameDialog(session = row, onDismiss = bridge::dismissDialog, onRename = { bridge.rename(ref.host, row.id, it) })
+                    RenameDialog(session = row, onDismiss = bridge::dismissDialog, onRename = { bridge.rename(ref.computer, row.id, it) })
                 }
             }
             state.stopping?.let { stopping ->
                 bridge.sessionRow(stopping.session)?.let { row ->
-                    StopDialog(session = row, onDismiss = bridge::dismissDialog, onStop = { bridge.stop(stopping.session.host, row.id, stopping.incarnation) })
+                    StopDialog(session = row, onDismiss = bridge::dismissDialog, onStop = { bridge.stopSession(stopping.session.computer, row.id, stopping.incarnation) })
                 }
             }
         }
@@ -159,7 +159,7 @@ private fun ShownTerminal(
     TerminalScreen(
         session = session,
         // Only a picture of this very session.
-        screen = frame?.takeIf { it.host == shown.host && it.session == shown.session }?.screen,
+        screen = frame?.takeIf { it.computer == shown.computer && it.session == shown.session }?.screen,
         extraKeys = extraKeys,
         actions = bridge.terminal,
         onBack = { bridge.back() },

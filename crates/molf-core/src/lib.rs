@@ -15,6 +15,8 @@
 //! - [`sessions`] — every computer's sessions as one list, the person's
 //!   order and the pin;
 //! - [`attention`] — what agents ask of the person: notes and "seen";
+//! - [`lists`] — the two above held together: a daemon's news reaches
+//!   both through one `apply`;
 //! - [`layout`] — the window's windows and tabs against the sessions: the
 //!   saved layout restored, a computer's list reconciled;
 //! - [`window`] — not an automaton: the window's rules over its layout and
@@ -31,6 +33,7 @@ pub mod computers;
 pub mod layout;
 pub mod line;
 mod list;
+pub mod lists;
 pub mod order;
 pub mod retry;
 pub mod sessions;

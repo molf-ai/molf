@@ -62,6 +62,7 @@ impl Wanted {
     }
 }
 
+#[derive(Debug, Clone)]
 pub enum Event<K: Key> {
     /// A computer's whole list: nothing in it is news.
     Listed(K::Computer, Vec<SessionInfo>),

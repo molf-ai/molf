@@ -12,9 +12,8 @@ use std::{
 
 use molf_client::Client;
 use molf_core::{
-    attention::{self, Ask, Attention},
-    line,
-    sessions::{self, Sessions},
+    attention::{self, Ask},
+    line, lists, sessions,
 };
 use molf_proto::{Call, CallResult, InputEvent, SessionId, SessionInfo, Update};
 use molf_tls::{Fingerprint, Identity, PairingLink};
@@ -29,14 +28,10 @@ use crate::{
 /// id — the key of the phone's order (D210).
 pub(crate) type Key = (String, u64);
 
-/// Every host's sessions as one list, and what their agents ask (D249):
-/// the core automata the window holds too, under one lock. Their effects
-/// are carried out after it is let go.
-#[derive(Default)]
-pub(crate) struct Lists {
-    pub(crate) sessions: Sessions<Key>,
-    pub(crate) attention: Attention<Key>,
-}
+/// Every host's sessions as one list, and what their agents ask (D249,
+/// D259): the core's, as the window holds them too, under one lock. Their
+/// effects are carried out after it is let go.
+pub(crate) type Lists = lists::Lists<Key>;
 
 /// Told on the core's threads; the interface hops to its own.
 #[uniffi::export(with_foreign)]
@@ -107,7 +102,8 @@ impl Core {
     pub fn new(storage: Arc<dyn Storage>, listener: Arc<dyn Listener>, device_name: String) -> Arc<Self> {
         let stored = Stored::load(storage.as_ref());
         let mut lists = Lists::default();
-        lists.sessions.apply(sessions::Event::Restore(stored.order.clone()));
+        // Nothing is listed yet: restoring the order says nothing to do.
+        let _ = lists.apply(lists::Event::Sessions(sessions::Event::Restore(stored.order.clone())));
         Arc::new(Self {
             inner: Arc::new(Inner {
                 storage,
@@ -148,10 +144,10 @@ impl Core {
             live.keys()
                 .map(|fp| {
                     let host = fp.to_string();
-                    let all = lists.sessions.of(&host);
+                    let all = lists.sessions().of(&host);
                     let waiting = all
                         .iter()
-                        .filter(|s| lists.attention.ask(&(host.clone(), s.id.0)) == Some(Ask::Waiting))
+                        .filter(|s| lists.attention().ask(&(host.clone(), s.id.0)) == Some(Ask::Waiting))
                         .count();
                     (fp.to_string(), (all.len(), waiting))
                 })
@@ -194,10 +190,10 @@ impl Core {
         let home = self.with_link_value(&host, HostLink::home).flatten();
         let lists = self.inner.lists.lock().unwrap();
         lists
-            .sessions
+            .sessions()
             .arranged_of(&host)
             .iter()
-            .filter_map(|key| lists.sessions.get(key))
+            .filter_map(|key| lists.sessions().get(key))
             .map(|s| SessionRow::new(s, home.as_deref()))
             .collect()
     }
@@ -293,15 +289,9 @@ impl Core {
         };
         self.inner.write(write);
         self.disconnect_host(fingerprint);
-        let (s, a) = {
-            let mut lists = self.inner.lists.lock().unwrap();
-            (
-                lists.sessions.apply(sessions::Event::Dropped(host.clone())),
-                lists.attention.apply(attention::Event::Dropped(host.clone())),
-            )
-        };
+        let effects = self.inner.lists.lock().unwrap().apply(lists::Event::Dropped(host.clone()));
         // Its notes go with it.
-        self.inner.lists_did(s, a);
+        self.inner.lists_did(effects);
         self.inner.listener.hosts_changed();
     }
 
@@ -435,8 +425,9 @@ impl Core {
     /// the phone's order, and its daemon is told the flag. Not while the
     /// host is not connected (D244).
     pub fn set_pinned(&self, host: String, session: u64, pinned: bool) {
-        let effects = self.inner.lists.lock().unwrap().sessions.apply(sessions::Event::Pin((host, session), pinned));
-        self.inner.lists_did(effects, Vec::new());
+        let pin = sessions::Event::Pin((host, session), pinned);
+        let effects = self.inner.lists.lock().unwrap().apply(lists::Event::Sessions(pin));
+        self.inner.lists_did(effects);
     }
 
     /// The row dragged to `index` of its host's list — counted once it is
@@ -447,8 +438,8 @@ impl Core {
     pub fn reorder(&self, host: String, session: u64, index: u32, pinned: bool) {
         let place =
             sessions::Event::Place { key: (host.clone(), session), index: index as usize, pinned, among: Some(host) };
-        let effects = self.inner.lists.lock().unwrap().sessions.apply(place);
-        self.inner.lists_did(effects, Vec::new());
+        let effects = self.inner.lists.lock().unwrap().apply(lists::Event::Sessions(place));
+        self.inner.lists_did(effects);
     }
 
     /// Ends the process and the session (DM10). The question about a
@@ -464,8 +455,9 @@ impl Core {
     /// The person looked at this session (P36): told once until its daemon
     /// answers.
     pub fn mark_seen(&self, host: String, session: u64) {
-        let effects = self.inner.lists.lock().unwrap().attention.apply(attention::Event::Looked((host, session)));
-        self.inner.lists_did(Vec::new(), effects);
+        let looked = attention::Event::Looked((host, session));
+        let effects = self.inner.lists.lock().unwrap().apply(lists::Event::Attention(looked));
+        self.inner.lists_did(effects);
     }
 }
 
@@ -507,7 +499,7 @@ impl Core {
 
     /// The incarnation input to this session is stamped with (PR12).
     pub(crate) fn incarnation(&self, host: &str, session: u64) -> Option<u32> {
-        self.inner.lists.lock().unwrap().sessions.incarnation(&(host.to_string(), session))
+        self.inner.lists.lock().unwrap().sessions().incarnation(&(host.to_string(), session))
     }
 
     /// The phone's identity, made at the first pairing (D126).
@@ -609,43 +601,39 @@ impl Inner {
     /// The line to `host` serves, or no longer does: pins and "seen" wait
     /// for it (D244).
     pub(crate) fn online(&self, host: &str, online: bool) {
-        let (s, a) = {
-            let mut lists = self.lists.lock().unwrap();
-            (
-                lists.sessions.apply(sessions::Event::Online(host.to_string(), online)),
-                lists.attention.apply(attention::Event::Online(host.to_string(), online)),
-            )
-        };
-        self.lists_did(s, a);
+        self.lists_take(lists::Event::Online(host.to_string(), online));
     }
 
     /// `host`'s whole list.
     pub(crate) fn listed(&self, host: &str, list: Vec<SessionInfo>) {
-        let (s, a) = {
-            let mut lists = self.lists.lock().unwrap();
-            let a = lists.attention.apply(attention::Event::Listed(host.to_string(), list.clone()));
-            (lists.sessions.apply(sessions::Event::Listed(host.to_string(), list)), a)
-        };
-        self.lists_did(s, a);
+        self.lists_take(lists::Event::Listed(host.to_string(), list));
     }
 
     /// An update of `host`'s list.
     pub(crate) fn updated(&self, host: &str, update: Update) {
-        let (s, a) = {
-            let mut lists = self.lists.lock().unwrap();
-            // What the agent wants is read before the list is rewritten.
-            let a = lists.attention.apply(attention::Event::Update(host.to_string(), update.clone()));
-            (lists.sessions.apply(sessions::Event::Update(host.to_string(), update)), a)
-        };
-        self.lists_did(s, a);
+        self.lists_take(lists::Event::Update(host.to_string(), update));
+    }
+
+    /// One event of the lists, under their lock; its effects after it.
+    fn lists_take(&self, event: lists::Event<Key>) {
+        let effects = self.lists.lock().unwrap().apply(event);
+        self.lists_did(effects);
     }
 
     /// What the list and the attention said, carried out with no lock of
-    /// the core held.
-    pub(crate) fn lists_did(&self, s: Vec<sessions::Effect<Key>>, a: Vec<attention::Effect<Key>>) {
+    /// the core held: the list's first, then the attention's.
+    pub(crate) fn lists_did(&self, effects: Vec<lists::Effect<Key>>) {
         let mut changed: Vec<String> = Vec::new();
         let mut order = false;
-        for effect in s {
+        let mut notes = Vec::new();
+        for effect in effects {
+            let effect = match effect {
+                lists::Effect::Sessions(effect) => effect,
+                lists::Effect::Attention(effect) => {
+                    notes.push(effect);
+                    continue;
+                }
+            };
             match effect {
                 sessions::Effect::SetPinned { key: (host, session), pinned } => {
                     self.call(&host, Call::SetPinned { session: SessionId(session), pinned })
@@ -660,7 +648,7 @@ impl Inner {
             }
         }
         if order {
-            let order = self.lists.lock().unwrap().sessions.order().clone();
+            let order = self.lists.lock().unwrap().sessions().order().clone();
             let write = {
                 let mut stored = self.stored.lock().unwrap();
                 stored.order = order;
@@ -671,11 +659,11 @@ impl Inner {
         for host in changed {
             self.listener.sessions_changed(host);
         }
-        for effect in a {
+        for effect in notes {
             match effect {
                 attention::Effect::Note((host, session), ask) => {
                     let name =
-                        self.lists.lock().unwrap().sessions.get(&(host.clone(), session)).map(|s| s.name.clone());
+                        self.lists.lock().unwrap().sessions().get(&(host.clone(), session)).map(|s| s.name.clone());
                     let dot = match ask {
                         Ask::Waiting => AgentDot::Waiting,
                         Ask::Done => AgentDot::Done,

@@ -19,7 +19,7 @@ use crate::gui::scale::rems_from_px;
 use crate::gui::{
     control::control_with_id,
     shell::{self, Dragged, Shell},
-    table::{HERE, Key},
+    table::{Key, LOCAL},
 };
 use crate::t;
 
@@ -71,9 +71,9 @@ impl Away {
 }
 
 /// A selector a test can name: this machine's sessions by their id as ever,
-/// another computer's with its number before it.
+/// another host's with its number before it.
 fn tag(id: Key) -> String {
-    if id.computer == HERE { format!("{}", id.id) } else { format!("{}-{}", id.computer, id.id) }
+    if id.host == LOCAL { format!("{}", id.id) } else { format!("{}-{}", id.host, id.id) }
 }
 
 impl SessionList {
@@ -93,8 +93,8 @@ impl SessionList {
         let label: SharedString = info.name.clone().into();
         // Away: the rows stay where they were, faded, and say so; the
         // terminal says it once more with what to do (D211).
-        let away = !shell.connected_to(id.computer);
-        let cwd = info.cwd.display_from(shell.home_of(id.computer));
+        let away = !shell.connected_to(id.host);
+        let cwd = info.cwd.display_from(shell.home_of(id.host));
         // The folder is on the row itself; the tooltip adds the terminal's
         // title, and only when it says something else — a shell's title is
         // often its folder again.
@@ -199,7 +199,7 @@ impl SessionList {
     }
 
     /// Two lines: the name — or the field renaming it — and under it the
-    /// folder (S1), after the computer's name when it is another one (D211).
+    /// folder (S1), after the host's name when it is another one (D211).
     fn row_text(
         &self,
         id: Key,
@@ -219,7 +219,7 @@ impl SessionList {
                 .child(SharedString::from(info.name.clone()))
                 .into_any_element(),
         };
-        let place = shell.far_name(id.computer);
+        let place = shell.far_name(id.host);
         let under: SharedString = if away { t!("session-offline").into() } else { cwd.to_string().into() };
         v_flex().flex_1().min_w_0().gap(px(1.)).child(name).child(
             gpui_kit::component::h_flex()

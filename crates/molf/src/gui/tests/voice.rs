@@ -15,7 +15,7 @@ fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &
             // No microphone here: a recording nobody feeds stays open.
             shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
             let window = shell.model().windows()[0].id;
-            shell.spawn_at(crate::gui::table::HERE, PathBuf::from("/"), Place::Window(window), cx);
+            shell.spawn_at(crate::gui::table::LOCAL, PathBuf::from("/"), Place::Window(window), cx);
         })
     });
     cx.run_until_parked();
@@ -51,7 +51,7 @@ fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppConte
             // No microphone here: a recording nobody feeds stays open.
             shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
             let window = shell.model().windows()[0].id;
-            shell.spawn_at(crate::gui::table::HERE, PathBuf::from("/"), Place::Window(window), cx);
+            shell.spawn_at(crate::gui::table::LOCAL, PathBuf::from("/"), Place::Window(window), cx);
         })
     });
     cx.run_until_parked();
@@ -66,7 +66,7 @@ fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppConte
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             shell.on_update(
-                crate::gui::table::HERE,
+                crate::gui::table::LOCAL,
                 Update::StateChanged(molf_proto::StateChange { voice: Some(true), ..Default::default() }),
                 cx,
             )
@@ -95,7 +95,7 @@ fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppCo
             // No microphone here: a recording nobody feeds stays open.
             shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
             let window = shell.model().windows()[0].id;
-            shell.spawn_at(crate::gui::table::HERE, PathBuf::from("/"), Place::Window(window), cx);
+            shell.spawn_at(crate::gui::table::LOCAL, PathBuf::from("/"), Place::Window(window), cx);
         })
     });
     cx.run_until_parked();
@@ -128,14 +128,14 @@ fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppCo
 }
 
 /// D203: whose daemon recognises — the one `voice.host` names; without a
-/// name, the session's own computer when its daemon has voice on, else the
+/// name, the session's own host when its daemon has voice on, else the
 /// first that has.
 #[gpui_kit::test]
-fn dictation_goes_to_the_computer_that_can_hear_it(cx: &mut TestAppContext) {
+fn dictation_goes_to_the_host_that_can_hear_it(cx: &mut TestAppContext) {
     let here = Daemon::default();
     here.0.voice_off.set(true);
-    launch_with_settings(cx, here, Some(r#"{ "computers": ["devbox"] }"#));
-    let hearer = |cx: &mut TestAppContext, near| cx.update(|cx| shell::shell(cx).read(cx).voice_computer(near));
+    launch_with_settings(cx, here, Some(r#"{ "hosts": ["devbox"] }"#));
+    let hearer = |cx: &mut TestAppContext, near| cx.update(|cx| shell::shell(cx).read(cx).voice_host(near));
     assert_eq!(hearer(cx, Some(0)), Some(1), "this machine has voice off: devbox hears it");
     assert_eq!(hearer(cx, None), Some(1));
 
@@ -148,7 +148,7 @@ fn dictation_goes_to_the_computer_that_can_hear_it(cx: &mut TestAppContext) {
             )
         })
     });
-    assert_eq!(hearer(cx, Some(0)), Some(0), "the session's own computer first");
+    assert_eq!(hearer(cx, Some(0)), Some(0), "the session's own host first");
     assert_eq!(hearer(cx, Some(1)), Some(1));
 
     // Named in the settings: that one, whatever session is dictated into.
@@ -158,12 +158,12 @@ fn dictation_goes_to_the_computer_that_can_hear_it(cx: &mut TestAppContext) {
     assert_eq!(hearer(cx, Some(0)), Some(1));
 }
 
-/// D214: which computer recognises is the app's setting, on Microphone,
+/// D214: which host recognises is the app's setting, on Microphone,
 /// and says in words what that means now; a daemon's Dictation page only
 /// points there.
 #[gpui_kit::test]
 fn runs_on_is_on_the_apps_microphone_page(cx: &mut TestAppContext) {
-    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"], "voice": { "host": "devbox" } }"#));
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"], "voice": { "host": "devbox" } }"#));
     // Microphone itself lists the real devices on a thread of its own,
     // which layer 2 cannot have: its row is seen in layer 3.
     cx.update(|cx| crate::gui::settings::open_on(Some(crate::gui::settings::Section::Dictation), None, cx));
@@ -173,19 +173,19 @@ fn runs_on_is_on_the_apps_microphone_page(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("runs-on").is_none(), "not among the daemon's");
     assert!(vcx.debug_bounds("go-runs-on").is_some(), "a pointer to it");
     // Named there, and devbox hears: the dictation goes to it.
-    let hearer = cx.update(|cx| shell::shell(cx).read(cx).voice_computer(Some(0)));
+    let hearer = cx.update(|cx| shell::shell(cx).read(cx).voice_host(Some(0)));
     assert_eq!(hearer, Some(1));
 }
 
 /// D255: Runs on is there only while there is something to choose — voice
-/// on in two computers or more — and the daemon's Dictation page points to
+/// on in two hosts or more — and the daemon's Dictation page points to
 /// it only then; with one, neither is drawn.
 #[gpui_kit::test]
-fn runs_on_only_with_two_computers_that_hear(cx: &mut TestAppContext) {
+fn runs_on_only_with_two_hosts_that_hear(cx: &mut TestAppContext) {
     use molf_core::provider::Choice;
     let here = Daemon::default();
     here.0.voice_off.set(true);
-    launch_with_settings(cx, here, Some(r#"{ "computers": ["devbox"] }"#));
+    launch_with_settings(cx, here, Some(r#"{ "hosts": ["devbox"] }"#));
     let choice = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).voice_choice());
     assert_eq!(choice(cx), None, "devbox alone hears: nothing to choose");
     cx.update(|cx| crate::gui::settings::open_on(Some(crate::gui::settings::Section::Dictation), None, cx));
@@ -209,17 +209,17 @@ fn runs_on_only_with_two_computers_that_hear(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("go-runs-on").is_some(), "two hear: the pointer is back");
 }
 
-/// D214: with "Runs on" naming a computer that cannot hear, the reason
-/// said is that computer's — out of reach, or dictation off there — and
+/// D214: with "Runs on" naming a host that cannot hear, the reason
+/// said is that host's — out of reach, or dictation off there — and
 /// not "set voice.enabled in daemon.json", which would send the person
 /// to the wrong file.
 #[gpui_kit::test]
-fn the_reason_dictation_cannot_start_names_the_chosen_computer(cx: &mut TestAppContext) {
+fn the_reason_dictation_cannot_start_names_the_chosen_host(cx: &mut TestAppContext) {
     use crate::gui::voice::NoHearer;
     launch_with_settings(
         cx,
         Daemon::default(),
-        Some(r#"{ "computers": ["devbox", "mute-box"], "voice": { "host": "mute-box" } }"#),
+        Some(r#"{ "hosts": ["devbox", "mute-box"], "voice": { "host": "mute-box" } }"#),
     );
     let why = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).voice_unavailable());
     assert_eq!(why(cx), Some(NoHearer::Away("mute-box".into())), "this machine hears, but it is not chosen");
@@ -238,7 +238,7 @@ fn the_reason_dictation_cannot_start_names_the_chosen_computer(cx: &mut TestAppC
             )
         })
     });
-    let name = cx.update(|cx| shell::shell(cx).read(cx).computer_name(1));
+    let name = cx.update(|cx| shell::shell(cx).read(cx).host_name(1));
     assert_eq!(why(cx), Some(NoHearer::OffThere(name)));
 
     cx.update(|cx| {

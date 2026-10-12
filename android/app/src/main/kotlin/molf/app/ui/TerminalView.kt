@@ -39,7 +39,7 @@ import kotlin.math.floor
 /// text field: the input connection is `TYPE_NULL`, so the keyboard
 /// suggests nothing and holds no composing text, like Termux's.
 class TerminalView(context: Context) : View(context) {
-    interface Computer {
+    interface Host {
         /// The view fits this many cells now; the pty follows (MB3).
         fun onResize(cols: Int, rows: Int)
         fun onText(text: String)
@@ -72,7 +72,7 @@ class TerminalView(context: Context) : View(context) {
         fun onPaste(text: String)
     }
 
-    var computer: Computer? = null
+    var host: Host? = null
 
     /// The cursor of the terminal a dictation goes to is red (V5).
     var cursorRed: Boolean = false
@@ -141,7 +141,7 @@ class TerminalView(context: Context) : View(context) {
     private var menuAt: Rect? = null
     private val handleListener = object : SelectionHandle.Listener {
         override fun onHold(handle: SelectionHandle) {
-            computer?.onSelectHold(handle.end)?.let { selection = it }
+            host?.onSelectHold(handle.end)?.let { selection = it }
             menu?.hide(Long.MAX_VALUE)
         }
 
@@ -181,7 +181,7 @@ class TerminalView(context: Context) : View(context) {
     private fun moveBy(pixels: Float, x: Float, y: Float) {
         val col = (x / cellWidth).toInt().coerceIn(0, maxOf(0, cols - 1))
         val row = (y / cellHeight).toInt().coerceIn(0, maxOf(0, rows - 1))
-        val moved = computer?.onScroll(pixels / cellHeight, col, row) ?: return
+        val moved = host?.onScroll(pixels / cellHeight, col, row) ?: return
         if (moved != position) {
             position = moved
             invalidate()
@@ -189,7 +189,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private fun settle() {
-        val rest = computer?.onSettle() ?: return
+        val rest = host?.onSettle() ?: return
         if (rest != position) {
             position = rest
             invalidate()
@@ -220,7 +220,7 @@ class TerminalView(context: Context) : View(context) {
         override fun onLongPress(e: MotionEvent) {
             val snapshot = screen ?: return
             val (col, row) = textPoint(snapshot, e.x, e.y) ?: return
-            val made = computer?.onSelectWord(col, row) ?: return
+            val made = host?.onSelectWord(col, row) ?: return
             selection = made
             growing = true
             selecting = e.x to e.y
@@ -271,7 +271,7 @@ class TerminalView(context: Context) : View(context) {
         screen = snapshot
         // Rows the selection covered were rewritten or renumbered, or the
         // person typed: the core let it go.
-        val held = computer?.selection()
+        val held = host?.selection()
         if (held != selection && selecting == null) {
             selection = held
             if (held == null) endSelectionUi() else showMenu()
@@ -294,7 +294,7 @@ class TerminalView(context: Context) : View(context) {
             // The cell in pixels: what the live layer aims its fingers by,
             // and the live layer runs the debug build.
             if (BuildConfig.DEBUG) Log.i("molf", "terminal ${cols}x$rows cell ${cellWidth}x$cellHeight")
-            computer?.onResize(cols, rows)
+            host?.onResize(cols, rows)
         }
     }
 
@@ -459,7 +459,7 @@ class TerminalView(context: Context) : View(context) {
         val first = selecting == null
         selecting = x to y
         val (col, row) = textPoint(snapshot, x, y) ?: return
-        computer?.onSelectExtend(col, row)?.let { selection = it }
+        host?.onSelectExtend(col, row)?.let { selection = it }
         magnify(x, y)
         if (first || y < cellHeight * 1.5f || y > height - cellHeight * 1.5f) {
             removeCallbacks(edgeScroll)
@@ -473,7 +473,7 @@ class TerminalView(context: Context) : View(context) {
         selecting = null
         removeCallbacks(edgeScroll)
         magnifier?.dismiss()
-        selection = computer?.selection()
+        selection = host?.selection()
         if (selection == null) endSelectionUi() else showMenu()
         invalidate()
     }
@@ -490,7 +490,7 @@ class TerminalView(context: Context) : View(context) {
     /// Ends the selection here and in the core: a tap, Back, Copy, a key.
     fun endSelection() {
         if (selection == null && selecting == null) return
-        computer?.onSelectClear()
+        host?.onSelectClear()
         selection = null
         endSelectionUi()
     }
@@ -546,7 +546,7 @@ class TerminalView(context: Context) : View(context) {
                 android.R.id.paste -> {
                     val text = clipboard().primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
                     endSelection()
-                    if (!text.isNullOrEmpty()) computer?.onPaste(text)
+                    if (!text.isNullOrEmpty()) host?.onPaste(text)
                 }
                 else -> return false
             }
@@ -578,7 +578,7 @@ class TerminalView(context: Context) : View(context) {
     /// Copy: the daemon reads the text, a wrapped line comes back whole;
     /// the selection ends at once, and the keyboard stays as it was.
     private fun copy() {
-        val copying = computer ?: return
+        val copying = host ?: return
         endSelectionUi()
         selection = null
         copying.onCopy { text ->
@@ -653,18 +653,18 @@ class TerminalView(context: Context) : View(context) {
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 val committed = text?.toString()?.takeIf { it.isNotEmpty() } ?: return true
                 endSelection()
-                val sticky = computer?.takeStickyMods() ?: 0
+                val sticky = host?.takeStickyMods() ?: 0
                 if (sticky != 0 && committed.codePointCount(0, committed.length) == 1) {
-                    computer?.onKey(committed.lowercase(), sticky, committed)
+                    host?.onKey(committed.lowercase(), sticky, committed)
                 } else {
-                    computer?.onText(committed)
+                    host?.onText(committed)
                 }
                 return true
             }
 
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
                 endSelection()
-                repeat(beforeLength) { computer?.onKey("backspace", 0, null) }
+                repeat(beforeLength) { host?.onKey("backspace", 0, null) }
                 return true
             }
 
@@ -683,7 +683,7 @@ class TerminalView(context: Context) : View(context) {
     /// A key event — from a hardware keyboard, `adb shell input`, or the
     /// soft keyboard's own key events — as the engine names it.
     private fun dispatchKey(event: KeyEvent): Boolean {
-        val sticky = computer?.takeStickyMods() ?: 0
+        val sticky = host?.takeStickyMods() ?: 0
         val mods = (if (event.isShiftPressed) 1 else 0) or (if (event.isCtrlPressed) 2 else 0) or (if (event.isAltPressed) 4 else 0) or sticky
         val named = when (event.keyCode) {
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "enter"
@@ -704,14 +704,14 @@ class TerminalView(context: Context) : View(context) {
         }
         if (named != null) {
             endSelection()
-            computer?.onKey(named, mods, if (named == "space") " " else null)
+            host?.onKey(named, mods, if (named == "space") " " else null)
             return true
         }
         val unicode = event.unicodeChar
         if (unicode != 0 && !Character.isISOControl(unicode)) {
             val char = String(Character.toChars(unicode))
             endSelection()
-            if (mods and 6 != 0) computer?.onKey(char.lowercase(), mods, char) else computer?.onText(char)
+            if (mods and 6 != 0) host?.onKey(char.lowercase(), mods, char) else host?.onText(char)
             return true
         }
         return false

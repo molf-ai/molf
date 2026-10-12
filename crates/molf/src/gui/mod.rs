@@ -2,9 +2,9 @@
 //! no pty, no engine.
 
 pub(crate) mod assets;
-pub(crate) mod computer;
 mod control;
 mod fonts;
+pub(crate) mod host;
 mod look;
 mod notify;
 mod pairing;

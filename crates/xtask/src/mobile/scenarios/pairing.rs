@@ -6,11 +6,11 @@ use super::{desk_name, pair_fresh};
 use crate::mobile::{daemon::Daemon, emulator::Emulator};
 
 /// With nothing paired yet the app opens on its first-launch screen.
-pub(crate) fn computers(emulator: &Emulator, out: &Path) -> Result<(), String> {
+pub(crate) fn hosts(emulator: &Emulator, out: &Path) -> Result<(), String> {
     emulator.fresh_install()?;
     emulator.adb(&["shell", "am", "start", "-W", "-n", "molf.app/.MainActivity"])?;
-    emulator.wait_for_text("Connect your computer")?;
-    emulator.screenshot(&out.join("computers.png"))?;
+    emulator.wait_for_text("Connect your host")?;
+    emulator.screenshot(&out.join("hosts.png"))?;
     Ok(())
 }
 
@@ -61,10 +61,10 @@ pub(crate) fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     emulator.wait_for_text("alpha")?;
     emulator.screenshot(&out.join("sessions-restored.png"))?;
 
-    // A second computer (D149): pairing it makes it current; the bar's
-    // name drops the list of computers, a pick there switches back, and
+    // A second host (D149): pairing it makes it current; the bar's
+    // name drops the list of hosts, a pick there switches back, and
     // the app started anew opens on the one picked last.
-    // Called "second" in its own daemon.json: the name a computer gives
+    // Called "second" in its own daemon.json: the name a host gives
     // itself is the one shown (D218), and two on one machine would
     // otherwise both be its host's.
     let second = Daemon::start_named(workspace, out, "second")?;
@@ -76,9 +76,9 @@ pub(crate) fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     other.spawn(&second.folder(), Some("gamma"))?;
     emulator.wait_for_text("gamma")?;
     emulator.wait_for_no_text("alpha")?;
-    emulator.tap_tag("switch-computer")?;
-    emulator.wait_for_tag("computers")?;
-    emulator.screenshot(&out.join("computers.png"))?;
+    emulator.tap_tag("switch-host")?;
+    emulator.wait_for_tag("hosts")?;
+    emulator.screenshot(&out.join("hosts.png"))?;
     let first_name = desk_name(emulator)?;
     emulator.tap_text(&first_name)?;
     emulator.wait_for_text("alpha")?;

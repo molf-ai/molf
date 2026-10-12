@@ -1,4 +1,4 @@
-//! The line to this machine's daemon: seat, reconnect, the list in order with
+//! The link to this machine's daemon: seat, reconnect, the list in order with
 //! the answers, a daemon of another build (A4, PR7, DM13, D223).
 
 use super::*;
@@ -9,7 +9,7 @@ use super::*;
 fn a_daemon_stopped_on_purpose_closes_the_windows(cx: &mut TestAppContext) {
     let _window = start(cx, 1);
     cx.update(|cx| {
-        shell::shell(cx).update(cx, |shell, cx| shell.on_update(crate::gui::table::HERE, Update::ShuttingDown, cx))
+        shell::shell(cx).update(cx, |shell, cx| shell.on_update(crate::gui::table::LOCAL, Update::ShuttingDown, cx))
     });
     cx.run_until_parked();
     assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
@@ -23,12 +23,12 @@ fn a_session_stopped_before_its_spawn_is_answered_leaves_no_tab(cx: &mut TestApp
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             let window = shell.model().windows()[0].id;
-            shell.spawn_at(crate::gui::table::HERE, PathBuf::from("/"), Place::Window(window), cx);
+            shell.spawn_at(crate::gui::table::LOCAL, PathBuf::from("/"), Place::Window(window), cx);
             // Stopped before the window heard back: the daemon answers the
             // spawn, then says the session is gone, and the window takes
             // the two in that order.
             shell.request(
-                crate::gui::table::HERE,
+                crate::gui::table::LOCAL,
                 Call::Kill { session: molf_proto::SessionId(2), incarnation: 1, if_idle: false },
                 |_, _, _| {},
             );
@@ -45,13 +45,13 @@ fn a_session_stopped_before_its_spawn_is_answered_leaves_no_tab(cx: &mut TestApp
 fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
     let _window = start(cx, 1);
     let problems = |cx: &mut TestAppContext| {
-        cx.update(|cx| shell::shell(cx).read(cx).daemon_problems_of(crate::gui::table::HERE).to_vec())
+        cx.update(|cx| shell::shell(cx).read(cx).daemon_problems_of(crate::gui::table::LOCAL).to_vec())
     };
     let say = |cx: &mut TestAppContext, problems: Vec<molf_proto::DaemonProblem>| {
         cx.update(|cx| {
             shell::shell(cx).update(cx, |shell, cx| {
                 shell.on_update(
-                    crate::gui::table::HERE,
+                    crate::gui::table::LOCAL,
                     Update::StateChanged(molf_proto::StateChange { problems: Some(problems), ..Default::default() }),
                     cx,
                 )
@@ -71,33 +71,33 @@ fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
     assert!(problems(cx).is_empty());
 }
 
-/// Sends the stand-in's line a lost connection and a new one, the second
+/// Sends the stand-in's link a lost connection and a new one, the second
 /// answered at `RegisterGui` with `register`.
 fn reconnect_answered(cx: &mut TestAppContext, daemon: &Daemon, register: CallResult) {
     *daemon.0.register.borrow_mut() = Some(register);
     let events = daemon.0.events.borrow().clone().expect("connected");
-    events.send(LinkEvent::Closed { intended: false });
-    events.send(LinkEvent::Connected(None, Box::new(daemon.machine())));
+    events.send(DriverEvent::Closed { intended: false });
+    events.send(DriverEvent::Connected(None, Box::new(daemon.machine())));
     cx.run_until_parked();
 }
 
-fn link_state(cx: &mut TestAppContext) -> crate::gui::computer::line::LinkState {
+fn link_state(cx: &mut TestAppContext) -> crate::gui::host::link::LinkState {
     cx.update(|cx| shell::shell(cx).read(cx).link_state().clone())
 }
 
-/// A registration that failed because the line went down is not a lost seat:
+/// A registration that failed because the link went down is not a lost seat:
 /// the window keeps reconnecting, and the next connection takes the seat.
 #[gpui_kit::test]
 fn a_line_lost_while_registering_is_reconnected(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     start_with(cx, 1, daemon.clone());
     reconnect_answered(cx, &daemon, CallResult::Error(molf_proto::CallError::failed("connection closed")));
-    assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::Reconnecting);
+    assert_eq!(link_state(cx), crate::gui::host::link::LinkState::Reconnecting);
 
     *daemon.0.register.borrow_mut() = None;
-    cx.executor().advance_clock(crate::gui::computer::origin::RECONNECT_AFTER);
+    cx.executor().advance_clock(crate::gui::host::reach::RECONNECT_AFTER);
     cx.run_until_parked();
-    assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::Connected);
+    assert_eq!(link_state(cx), crate::gui::host::link::LinkState::Connected);
 }
 
 #[gpui_kit::test]
@@ -106,7 +106,7 @@ fn a_seat_held_by_another_window_process_is_said(cx: &mut TestAppContext) {
     start_with(cx, 1, daemon.clone());
     let refused = molf_proto::CallError::refused(molf_proto::RefusedReason::GuiAlreadyRegistered);
     reconnect_answered(cx, &daemon, CallResult::Error(refused));
-    assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::SeatTaken);
+    assert_eq!(link_state(cx), crate::gui::host::link::LinkState::SeatTaken);
 }
 
 /// Another `molf` hands its request over between this process taking the
@@ -150,7 +150,7 @@ fn a_program_that_ended_before_it_was_listed_gets_no_tab(cx: &mut TestAppContext
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             let window = shell.model().windows()[0].id;
-            shell.spawn_at(crate::gui::table::HERE, PathBuf::from("/"), Place::Window(window), cx);
+            shell.spawn_at(crate::gui::table::LOCAL, PathBuf::from("/"), Place::Window(window), cx);
         })
     });
     cx.run_until_parked();
@@ -189,8 +189,8 @@ fn a_new_daemon_with_none_of_the_sessions_gives_the_window_a_shell(cx: &mut Test
     assert_eq!(old.len(), 2);
     daemon.0.sessions.borrow_mut().clear();
     let events = daemon.0.events.borrow().clone().expect("connected");
-    events.send(LinkEvent::Closed { intended: false });
-    events.send(LinkEvent::Connected(None, Box::new(daemon.machine())));
+    events.send(DriverEvent::Closed { intended: false });
+    events.send(DriverEvent::Connected(None, Box::new(daemon.machine())));
     cx.run_until_parked();
 
     let now = model(cx).sessions();
@@ -199,8 +199,8 @@ fn a_new_daemon_with_none_of_the_sessions_gives_the_window_a_shell(cx: &mut Test
 }
 
 /// D217: input refused because the program ended is said once per run of
-/// the session, by its name and its computer's; anything else refused
-/// without words of its own names the computer.
+/// the session, by its name and its host's; anything else refused
+/// without words of its own names the host.
 #[gpui_kit::test]
 fn an_ended_session_is_said_once_by_name(cx: &mut TestAppContext) {
     start(cx, 1);
@@ -212,8 +212,8 @@ fn an_ended_session_is_said_once_by_name(cx: &mut TestAppContext) {
     };
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
-            shell.on_update(crate::gui::table::HERE, ended(1), cx);
-            shell.on_update(crate::gui::table::HERE, ended(2), cx);
+            shell.on_update(crate::gui::table::LOCAL, ended(1), cx);
+            shell.on_update(crate::gui::table::LOCAL, ended(2), cx);
         })
     });
     cx.run_until_parked();
@@ -244,7 +244,7 @@ fn an_empty_daemon_of_another_build_is_replaced_at_start(cx: &mut TestAppContext
     *daemon.0.other_build.borrow_mut() = Some(Some(0));
     launch_full(cx, daemon.clone(), None, None, Some(PathBuf::from("/work")));
     assert_eq!(daemon.0.replaced.get(), 1);
-    assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::Connected);
+    assert_eq!(link_state(cx), crate::gui::host::link::LinkState::Connected);
     assert!(spawned_in(&daemon).contains(&PathBuf::from("/work")), "{:?}", spawned_in(&daemon));
     let window = cx.windows()[0];
     assert!(!has(cx, window, "other-build"));
@@ -263,11 +263,11 @@ fn a_daemon_of_another_build_with_sessions_asks_in_the_window(cx: &mut TestAppCo
     assert!(spawned_in(&daemon).is_empty(), "nothing started there");
     let window = cx.windows()[0];
     assert!(has(cx, window, "other-build"), "the question is in the window");
-    assert!(has(cx, window, "list-foot"), "and the line at the foot of the list stays");
+    assert!(has(cx, window, "list-foot"), "and the link at the foot of the list stays");
 
     press(cx, window, "other-build-restart");
     assert_eq!(daemon.0.replaced.get(), 1);
-    assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::Connected);
+    assert_eq!(link_state(cx), crate::gui::host::link::LinkState::Connected);
     assert!(spawned_in(&daemon).contains(&PathBuf::from("/work")), "{:?}", spawned_in(&daemon));
     assert!(!has(cx, window, "other-build"));
 }
@@ -277,7 +277,7 @@ fn a_daemon_of_another_build_with_sessions_asks_in_the_window(cx: &mut TestAppCo
 fn daemon_lines(cx: &mut TestAppContext, daemon: &Daemon) -> Vec<String> {
     let refused = molf_proto::CallError::refused(molf_proto::RefusedReason::ShuttingDown);
     let shell = cx.update(|cx| shell::shell(cx));
-    shell.update(cx, |shell, cx| shell.fail(crate::gui::table::HERE, &refused, cx));
+    shell.update(cx, |shell, cx| shell.fail(crate::gui::table::LOCAL, &refused, cx));
     reconnect_answered(
         cx,
         daemon,
@@ -286,18 +286,18 @@ fn daemon_lines(cx: &mut TestAppContext, daemon: &Daemon) -> Vec<String> {
     cx.update(|cx| {
         let shell = shell.read(cx);
         vec![
-            shell.status(crate::gui::table::HERE).title,
+            shell.status(crate::gui::table::LOCAL).title,
             shell.said.last().cloned().unwrap_or_default(),
-            shell.daemon_away(crate::gui::table::HERE),
-            shell.disconnected(crate::gui::table::HERE),
+            shell.daemon_away(crate::gui::table::LOCAL),
+            shell.disconnected(crate::gui::table::LOCAL),
         ]
     })
 }
 
-/// D258: with one computer a line about the daemon names none — "the
+/// D258: with one host a link about the daemon names none — "the
 /// daemon" is the only one there is.
 #[gpui_kit::test]
-fn with_one_computer_the_daemon_is_not_named(cx: &mut TestAppContext) {
+fn with_one_host_the_daemon_is_not_named(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     launch(cx, daemon.clone());
     assert_eq!(
@@ -311,26 +311,26 @@ fn with_one_computer_the_daemon_is_not_named(cx: &mut TestAppContext) {
     );
 }
 
-/// D258: with two, every line about a daemon says whose — this machine's
+/// D258: with two, every link about a daemon says whose — this machine's
 /// too, by the name it gives itself.
 #[gpui_kit::test]
-fn with_two_computers_the_daemon_is_named(cx: &mut TestAppContext) {
+fn with_two_hosts_the_daemon_is_named(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
-    launch_with_settings(cx, daemon.clone(), Some(r#"{ "computers": ["devbox"] }"#));
-    let name = cx.update(|cx| shell::shell(cx).read(cx).computer_name(crate::gui::table::HERE));
+    launch_with_settings(cx, daemon.clone(), Some(r#"{ "hosts": ["devbox"] }"#));
+    let name = cx.update(|cx| shell::shell(cx).read(cx).host_name(crate::gui::table::LOCAL));
     let here = name.as_str();
     assert_eq!(
         daemon_lines(cx, &daemon),
         vec![
-            crate::t!("daemon-seat-taken-on", computer = here),
-            crate::t!("error-refused-shutting-down-on", computer = here),
-            crate::t!("settings-daemon-away-on", computer = here),
-            crate::t!("palette-disconnected-on", computer = here),
+            crate::t!("daemon-seat-taken-on", host = here),
+            crate::t!("error-refused-shutting-down-on", host = here),
+            crate::t!("settings-daemon-away-on", host = here),
+            crate::t!("palette-disconnected-on", host = here),
         ]
     );
     let (devbox, said) = cx.update(|cx| {
         let shell = shell::shell(cx).read(cx);
-        (shell.computer_name(1), shell.disconnected(1))
+        (shell.host_name(1), shell.disconnected(1))
     });
-    assert_eq!(said, crate::t!("palette-disconnected-on", computer = devbox.as_str()));
+    assert_eq!(said, crate::t!("palette-disconnected-on", host = devbox.as_str()));
 }

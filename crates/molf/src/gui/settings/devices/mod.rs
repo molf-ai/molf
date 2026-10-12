@@ -1,4 +1,4 @@
-//! A computer's Devices (C13, MB4, MB5, D220; was Remote access): whether
+//! A host's Devices (C13, MB4, MB5, D220; was Remote access): whether
 //! paired devices get in, the networks they reach it on, the paired ones
 //! and pairing another. The switch and the networks are `net` in its
 //! `daemon.json` — a network ticked is an `<interface>:<port>` entry of
@@ -66,7 +66,7 @@ impl State {
         let view = cx.weak_entity();
         shell::later(cx, move |shell, _| {
             let status = view.clone();
-            shell.request(shell.settings_computer(), Call::NetStatus, move |_, result, cx| {
+            shell.request(shell.settings_host(), Call::NetStatus, move |_, result, cx| {
                 if let CallResult::NetStatus(found) = result {
                     let _ = status.update(cx, |view, cx| {
                         view.devices.status = Some(found);
@@ -74,7 +74,7 @@ impl State {
                     });
                 }
             });
-            shell.request(shell.settings_computer(), Call::ListDevices, move |_, result, cx| {
+            shell.request(shell.settings_host(), Call::ListDevices, move |_, result, cx| {
                 if let CallResult::Devices { devices } = result {
                     let _ = view.update(cx, |view, cx| {
                         view.devices.devices = Some(devices);
@@ -132,7 +132,7 @@ fn split(entry: &str) -> (&str, Option<u16>) {
 }
 
 impl SettingsView {
-    /// A new port for every entry: one port per computer is what a person
+    /// A new port for every entry: one port per host is what a person
     /// thinks of.
     fn commit_port(&mut self, cx: &mut Context<Self>) {
         let Ok(port) = self.devices.port.read(cx).value().trim().parse::<u16>() else { return };
@@ -306,7 +306,7 @@ impl SettingsView {
     }
 }
 
-/// Revoke asks: the phone loses this computer until it scans a new code.
+/// Revoke asks: the phone loses this host until it scans a new code.
 fn confirm_revoke(
     view: Entity<SettingsView>,
     fingerprint: String,
@@ -332,7 +332,7 @@ fn confirm_revoke(
                             let (view, fingerprint) = (view.clone(), fingerprint.clone());
                             shell::later(cx, move |shell, _| {
                                 shell.request(
-                                    shell.settings_computer(),
+                                    shell.settings_host(),
                                     Call::RevokeDevice { fingerprint },
                                     move |shell, result, cx| {
                                         if let CallResult::Error(error) = result {
@@ -357,7 +357,7 @@ struct Network {
     entry: Option<String>,
 }
 
-/// Every network the computer has, best known first, and any entry
+/// Every network the host has, best known first, and any entry
 /// naming one it has not (an address, an interface gone).
 fn networks(status: Option<&NetStatus>, listen: &[String]) -> Vec<Network> {
     let mut interfaces: Vec<Interface> = status

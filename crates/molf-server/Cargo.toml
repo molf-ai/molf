@@ -49,7 +49,7 @@ tracing.workspace = true
 molf-client.workspace = true
 # The pairing code in a terminal, as half blocks (MB4).
 qrcode = { version = "0.14", default-features = false }
-# The paired phones' dates in the computer's own time zone.
+# The paired phones' dates in the host's own time zone.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # What it says on the command line, from a catalogue like the window's (D11).
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }

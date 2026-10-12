@@ -14,7 +14,7 @@ fn agent_changed(cx: &mut TestAppContext, daemon: &Daemon, id: u64, state: molf_
     };
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
-            shell.on_update(crate::gui::table::HERE, Update::SessionChanged { session: info }, cx)
+            shell.on_update(crate::gui::table::LOCAL, Update::SessionChanged { session: info }, cx)
         })
     });
     cx.run_until_parked();
@@ -92,7 +92,7 @@ fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
 }
 
 /// The list after a reconnect is taken in whole: a turn finished in the
-/// tab in front while the line was down is seen — said to the daemon once
+/// tab in front while the link was down is seen — said to the daemon once
 /// the list is in, as on any return to the tab.
 #[gpui_kit::test]
 fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
@@ -110,9 +110,9 @@ fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
         });
     }
     let events = daemon.0.events.borrow().clone().expect("connected");
-    events.send(LinkEvent::Closed { intended: false });
+    events.send(DriverEvent::Closed { intended: false });
     cx.run_until_parked();
-    cx.executor().advance_clock(crate::gui::computer::origin::RECONNECT_AFTER);
+    cx.executor().advance_clock(crate::gui::host::reach::RECONNECT_AFTER);
     cx.run_until_parked();
     assert_eq!(marked(&daemon), 1, "{:?}", daemon.0.calls.borrow());
 }

@@ -12,7 +12,7 @@ mod voice;
 use molf_proto::PairingClosedReason;
 
 pub(super) use self::{
-    background::background, manage::manage, pairing::computers, pairing::sessions, select::select, terminal::terminal,
+    background::background, manage::manage, pairing::hosts, pairing::sessions, select::select, terminal::terminal,
     voice::voice,
 };
 use super::{
@@ -20,10 +20,10 @@ use super::{
     emulator::Emulator,
 };
 
-/// The name of the first computer as the list of computers shows it —
+/// The name of the first host as the list of hosts shows it —
 /// the machine's host name, whatever this one is called.
 fn desk_name(emulator: &Emulator) -> Result<String, String> {
-    let name = molf_platform::host::name().to_string();
+    let name = molf_platform::system::hostname().to_string();
     emulator.wait_for_text(&name)?;
     Ok(name)
 }

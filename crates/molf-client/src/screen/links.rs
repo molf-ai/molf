@@ -33,13 +33,13 @@ fn is_url_char(ch: char) -> bool {
     !ch.is_whitespace() && !ch.is_control() && !matches!(ch, '<' | '>' | '"' | '`' | '\u{2502}')
 }
 
-/// Whether a click may hand `url` to the system. `local_host` is this
+/// Whether a click may hand `url` to the system. `local_hostname` is this
 /// machine's name: `ls --hyperlink` and shell integrations write it into
 /// `file://` addresses, and an address naming another host — a shell over
 /// ssh — points at a file that is not here, whatever lies at the same path
-/// on this machine. The rule is `molf_platform::host::names`, restated here
+/// on this machine. The rule is `molf_platform::system::names`, restated here
 /// because this crate stays free of the platform.
-pub fn may_open(url: &str, local_host: &str) -> bool {
+pub fn may_open(url: &str, local_hostname: &str) -> bool {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     let Some(scheme) = SCHEMES.iter().find(|s| lower.starts_with(**s)) else { return false };
     if *scheme != "file://" {
@@ -47,10 +47,10 @@ pub fn may_open(url: &str, local_host: &str) -> bool {
     }
     let rest = &url[scheme.len()..];
     let host = &rest[..rest.find('/').unwrap_or(rest.len())];
-    host.is_empty() || host.eq_ignore_ascii_case("localhost") || host.eq_ignore_ascii_case(local_host)
+    host.is_empty() || host.eq_ignore_ascii_case("localhost") || host.eq_ignore_ascii_case(local_hostname)
 }
 
-pub fn links(row: &[Span], local_host: &str) -> Vec<Link> {
+pub fn links(row: &[Span], local_hostname: &str) -> Vec<Link> {
     let text = RowText::new(row);
     let cells = &text.cells;
     let mut out: Vec<Link> = Vec::new();
@@ -66,7 +66,7 @@ pub fn links(row: &[Span], local_host: &str) -> Vec<Link> {
         while index + 1 < cells.len() && row[cells[index + 1].span].link.as_deref() == Some(url) {
             index += 1;
         }
-        if may_open(url, local_host) {
+        if may_open(url, local_hostname) {
             out.push(Link { from: cells[start].col, to: cells[index].last_col(), url: url.to_string() });
         }
         index += 1;
@@ -102,7 +102,7 @@ pub fn links(row: &[Span], local_host: &str) -> Vec<Link> {
             let url = &text.text[cells[at].at..text.range(end - 1).end];
             let link = Link { from: cells[at].col, to: cells[end - 1].last_col(), url: url.to_string() };
             let covered = out.iter().any(|known| known.from <= link.to && link.from <= known.to);
-            if !covered && may_open(url, local_host) {
+            if !covered && may_open(url, local_hostname) {
                 out.push(link);
             }
         }
@@ -112,8 +112,8 @@ pub fn links(row: &[Span], local_host: &str) -> Vec<Link> {
     out
 }
 
-pub fn link_at(row: &[Span], col: u16, local_host: &str) -> Option<Link> {
-    links(row, local_host).into_iter().find(|l| l.from <= col && col <= l.to)
+pub fn link_at(row: &[Span], col: u16, local_hostname: &str) -> Option<Link> {
+    links(row, local_hostname).into_iter().find(|l| l.from <= col && col <= l.to)
 }
 
 #[cfg(test)]

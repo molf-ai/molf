@@ -1,5 +1,5 @@
 //! How a client gets to a daemon's socket: this machine's ([`Local`]), or
-//! another computer's through the system's `ssh` ([`Ssh`], D201).
+//! another host's through the system's `ssh` ([`Ssh`], D201).
 //!
 //! Everything here blocks, so a window calls it from threads of its own.
 //! What ties it to one client is handed in, never reached for: the build the
@@ -57,16 +57,16 @@ pub enum Fault {
     NoSsh(String),
     /// Nothing came back within the wait, and `ssh` said nothing.
     NoAnswer,
-    /// The line closed before molf there said a word, or the computer was
+    /// The link closed before molf there said a word, or the host was
     /// let go of, and `ssh` said nothing.
     Closed,
-    /// This side could not set up the line: the socket pair.
+    /// This side could not set up the link: the socket pair.
     Socket(String),
     /// The file to copy could not be read.
     Copy(String),
 }
 
-/// Why a try at another computer ended without a socket.
+/// Why a try at another host ended without a socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unreached {
     /// No word from molf there.
@@ -85,32 +85,32 @@ pub struct Askpass {
     pub env: Vec<(OsString, OsString)>,
 }
 
-/// How long the first line may take: an `ssh` handshake, a jump host, a
+/// How long the first link may take: an `ssh` handshake, a jump host, a
 /// `molf-server` that starts its daemon in a login shell.
 const STATUS_WAIT: Duration = Duration::from_secs(60);
 /// How often the waits look whether a question is open, or a process ended.
 const STATUS_SLICE: Duration = Duration::from_millis(250);
 /// How long a copy of the server may go without a byte moving before it is
-/// given up: the line is dead, and the progress must not show for ever.
+/// given up: the link is dead, and the progress must not show for ever.
 const INSTALL_STALL: Duration = Duration::from_secs(60);
 
-/// Another computer's daemon (D201): the system's `ssh` to it, with its
+/// Another host's daemon (D201): the system's `ssh` to it, with its
 /// configuration, keys, `ProxyJump` and `known_hosts` as in a terminal, and
 /// `molf-server proxy` there joining the stream to the daemon's socket. The
 /// stream is one end of a socket pair whose other end is `ssh`'s stdin and
 /// stdout, so the connection is a unix socket like this machine's.
 ///
-/// Shared by whoever holds the computer and the threads that try it; only
+/// Shared by whoever holds the host and the threads that try it; only
 /// [`Ssh::let_go`] ends what it runs — a thread that finishes ends nothing
 /// but its own process.
 pub struct Ssh {
-    /// What `ssh` knows the computer by.
+    /// What `ssh` knows the host by.
     name: String,
-    /// Where `ssh` keeps the master connection all lines to one host share.
+    /// Where `ssh` keeps the master connection all links to one host share.
     control: PathBuf,
     askpass: Option<Askpass>,
     children: Mutex<Children>,
-    /// A question of this computer's is open: the waits below are paused.
+    /// A question of this host's is open: the waits below are paused.
     asking: AtomicBool,
     /// `ssh` itself; another program in the tests.
     program: PathBuf,
@@ -118,14 +118,14 @@ pub struct Ssh {
     stall: Duration,
 }
 
-/// The `ssh` processes of a computer: one trying or holding the line, one
+/// The `ssh` processes of a host: one trying or holding the link, one
 /// copying the server. Each is killed and waited for when it is done with
 /// or replaced, so none is left a zombie.
 #[derive(Default)]
 struct Children {
     connect: Option<Child>,
     install: Option<Child>,
-    /// The computer was let go of: a process started after that is ended
+    /// The host was let go of: a process started after that is ended
     /// at once.
     gone: bool,
 }
@@ -168,14 +168,14 @@ impl Ssh {
         }
     }
 
-    /// A question of this computer's `ssh` is open, or no longer: the wait
-    /// for the first line and a copy's stall do not count while a person
+    /// A question of this host's `ssh` is open, or no longer: the wait
+    /// for the first link and a copy's stall do not count while a person
     /// types (D213).
     pub fn asking(&self, open: bool) {
         self.asking.store(open, Ordering::Release);
     }
 
-    /// The computer is let go of: its line and its copy end here and now,
+    /// The host is let go of: its link and its copy end here and now,
     /// and whatever a thread starts after this is ended at once.
     pub fn let_go(&self) {
         let (connect, install) = {
@@ -186,7 +186,7 @@ impl Ssh {
         connect.into_iter().chain(install).for_each(end);
     }
 
-    /// `ssh` to this computer with its options: one master connection per
+    /// `ssh` to this host with its options: one master connection per
     /// host, questions asked through `askpass` (D201, D213).
     fn ssh(&self) -> Command {
         let mut ssh = Command::new(&self.program);
@@ -195,7 +195,7 @@ impl Ssh {
             .arg("-o")
             .arg(format!("ControlPath={}", self.control.display()))
             .args(["-o", "ControlPersist=60"])
-            // A line that died is found out within a minute, not at the
+            // A link that died is found out within a minute, not at the
             // next keystroke.
             .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]);
         if let Some(askpass) = &self.askpass {
@@ -206,7 +206,7 @@ impl Ssh {
         ssh
     }
 
-    /// `child` becomes the one in `slot`, ending the one before; a computer
+    /// `child` becomes the one in `slot`, ending the one before; a host
     /// already let go of ends it at once instead. Its pid, while kept.
     fn keep(&self, slot: Slot, child: Child) -> Option<u32> {
         let mut children = self.children.lock();
@@ -236,7 +236,7 @@ impl Ssh {
     }
 
     /// Whether `id` in `slot` has exited, reaping it if so; `None` when it
-    /// is no longer there — replaced, or ended by the computer let go of.
+    /// is no longer there — replaced, or ended by the host let go of.
     fn exited(&self, slot: Slot, id: u32) -> Option<Option<ExitStatus>> {
         let mut children = self.children.lock();
         let kept = children.slot(slot);
@@ -257,8 +257,8 @@ impl Ssh {
         }
     }
 
-    /// The `ssh` holding a line that came up is reaped when it ends — the
-    /// line closed, the network went — rather than staying a zombie until
+    /// The `ssh` holding a link that came up is reaped when it ends — the
+    /// link closed, the network went — rather than staying a zombie until
     /// the next attempt.
     fn reap_when_done(self: &Arc<Self>, id: u32) {
         let this = Arc::downgrade(self);
@@ -277,7 +277,7 @@ impl Ssh {
     /// made executable, then moved in place, so a copy cut short never
     /// passes for the server. `progress` hears the bytes sent of all, from
     /// a thread of the copy's. A copy that stalls (not counting a question
-    /// being answered) is given up, and one whose computer is let go of
+    /// being answered) is given up, and one whose host is let go of
     /// ends with it.
     pub fn put_file(
         &self,
@@ -326,7 +326,7 @@ impl Ssh {
         let status = loop {
             match self.exited(Slot::Install, id) {
                 Some(Some(status)) => break Some(status),
-                // Ended by the computer let go of.
+                // Ended by the host let go of.
                 None => break None,
                 Some(None) => {}
             }
@@ -338,7 +338,7 @@ impl Ssh {
                 idle += STATUS_SLICE;
             }
             if idle >= self.stall {
-                tracing::warn!(computer = %self.name, "the copy of molf-server stalled at {now} of {size} bytes");
+                tracing::warn!(host = %self.name, "the copy of molf-server stalled at {now} of {size} bytes");
                 self.release(Slot::Install, id);
                 let _ = writer.join();
                 return Err(Fault::NoAnswer);
@@ -353,7 +353,7 @@ impl Ssh {
             return Ok(());
         }
         if let Err(error) = written {
-            tracing::debug!(computer = %self.name, "the copy of molf-server broke off: {error}");
+            tracing::debug!(host = %self.name, "the copy of molf-server broke off: {error}");
         }
         let said = said.lock().clone();
         Err(if said.is_empty() { Fault::Closed } else { Fault::Said(said) })
@@ -368,7 +368,7 @@ impl Ssh {
             std::thread::spawn(move || {
                 use std::io::BufRead as _;
                 for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
-                    tracing::info!(computer = %name, "ssh: {line}");
+                    tracing::info!(host = %name, "ssh: {line}");
                     *said.lock() = line;
                 }
             })
@@ -391,10 +391,10 @@ impl Ssh {
         let mut child = ssh.spawn().map_err(|e| Unreached::Fault(Fault::NoSsh(e.to_string())))?;
         // The command holds its copies of the other end: kept, they hide
         // `ssh` going away, and a refused sign-in waits out the status
-        // line's minute instead of being heard at once.
+        // link's minute instead of being heard at once.
         drop(ssh);
         let (said, reader) = self.listen(&mut child);
-        // Kept before the wait, so that the computer let go of meanwhile
+        // Kept before the wait, so that the host let go of meanwhile
         // ends it — and with it the wait.
         let Some(id) = self.keep(Slot::Connect, child) else { return Err(Unreached::Fault(Fault::Closed)) };
         let mut stream = ours;
@@ -409,7 +409,7 @@ impl Ssh {
                     let _ = reader.join();
                 }
                 let said = said.lock().clone();
-                tracing::debug!(computer = %self.name, "no status line: {error}");
+                tracing::debug!(host = %self.name, "no status line: {error}");
                 return Err(Unreached::Fault(match () {
                     _ if !said.is_empty() => Fault::Said(said),
                     _ if timed_out => Fault::NoAnswer,
@@ -455,13 +455,8 @@ fn remote_command(build: &str, replace: bool) -> String {
 /// The proxy's first line, a byte at a time: whatever follows it is the
 /// protocol and must stay in the socket (D204). `wait` is counted only
 /// while nobody is answering a question of `ssh`'s (`asking`): a person
-/// typing a passphrase is not a computer out of reach.
-fn status_line(
-    computer: &str,
-    stream: &mut UnixStream,
-    wait: Duration,
-    asking: &AtomicBool,
-) -> io::Result<ProxyStatus> {
+/// typing a passphrase is not a host out of reach.
+fn status_line(host: &str, stream: &mut UnixStream, wait: Duration, asking: &AtomicBool) -> io::Result<ProxyStatus> {
     use std::io::Read as _;
     let slice = STATUS_SLICE.min(wait);
     stream.set_read_timeout(Some(slice))?;
@@ -496,12 +491,12 @@ fn status_line(
     if status == ProxyStatus::Unknown {
         // The line itself: `Unknown` keeps neither the status's name nor
         // what in it could not be read.
-        tracing::warn!(computer, "the proxy said what this build cannot read: {}", String::from_utf8_lossy(&line));
+        tracing::warn!(host, "the proxy said what this build cannot read: {}", String::from_utf8_lossy(&line));
     }
     Ok(status)
 }
 
-/// What `uname -sm` says here: a server of this machine runs on a computer
+/// What `uname -sm` says here: a server of this machine runs on a host
 /// that says the same (D212).
 pub fn platform_here() -> Option<String> {
     let out = Command::new("uname").arg("-sm").output().ok()?;
@@ -644,10 +639,10 @@ mod tests {
         assert!(nothing_kept(&ssh));
     }
 
-    /// A computer let go of ends its copy and its attempt at once, not when
+    /// A host let go of ends its copy and its attempt at once, not when
     /// they would have given up by themselves.
     #[test]
-    fn what_a_computer_runs_ends_with_it() {
+    fn what_a_host_runs_ends_with_it() {
         let dir = tempfile::tempdir().unwrap();
         let ssh = remote(dir.path(), "exec sleep 30", Duration::from_secs(60));
         let big = dir.path().join("molf-server");
@@ -707,7 +702,7 @@ mod tests {
 
     /// A status line of a known status with a field this build cannot
     /// read is still molf answering: `Unknown` (the window's "unexpected"),
-    /// not the line closing.
+    /// not the link closing.
     #[test]
     fn a_status_line_with_an_unreadable_field_is_an_answer() {
         let dir = tempfile::tempdir().unwrap();

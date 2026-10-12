@@ -2,7 +2,7 @@
 //! (D259): what closing a tab does, where a new terminal opens, and what a
 //! row dropped in a strip does to both. Neither automaton holds them alone
 //! — a tab is the layout's, the session and its pin are the list's, the
-//! line to the computer is the computer's — so they are here, read over
+//! link to the host is the host's — so they are here, read over
 //! both, and the window carries out what they answer from its own thread.
 //!
 //! Not an automaton: nothing is kept here. Each rule reads `&Layout` and
@@ -15,7 +15,7 @@ use molf_layout::{GroupId, Place, SessionId as Key, TabId, WindowId};
 use molf_proto::{CallError, RefusedReason};
 
 use crate::{
-    layout::{HERE, Layout},
+    layout::{LOCAL, Layout},
     sessions::{self, Sessions},
 };
 
@@ -23,7 +23,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Close {
     /// The tab goes; the session, if any, lives on out of sight: the list's
-    /// tab, a pinned session's, or one whose computer is out of reach —
+    /// tab, a pinned session's, or one whose host is out of reach —
     /// without its daemon nothing can end.
     Hide,
     /// The session ends with its tab: at once when only a shell at its
@@ -46,7 +46,7 @@ pub enum CloseRefused {
 /// ends with its tab (`terminal.confirm_close`); off, the tab closes
 /// whatever runs in it.
 pub fn close_tab(layout: &Layout, sessions: &Sessions<Key>, tab: TabId, confirm: bool) -> Close {
-    let session = layout.model().tab(tab).and_then(|t| t.session()).filter(|s| sessions.online(&s.computer));
+    let session = layout.model().tab(tab).and_then(|t| t.session()).filter(|s| sessions.online(&s.host));
     match session.and_then(|s| Some((s, sessions.get(&s)?))) {
         Some((session, info)) if !info.pinned => {
             Close::Kill { session, incarnation: info.incarnation, if_idle: confirm }
@@ -70,15 +70,15 @@ pub fn home_or_root(home: Option<&Path>) -> PathBuf {
     home.map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
 }
 
-/// The computer of `window`'s tab in front (D201); this machine from an
+/// The host of `window`'s tab in front (D201); this machine from an
 /// empty window.
-pub fn front_computer(layout: &Layout, window: WindowId) -> u16 {
-    layout.model().selected_session(window).map_or(HERE, |session| session.computer)
+pub fn front_host(layout: &Layout, window: WindowId) -> u16 {
+    layout.model().selected_session(window).map_or(LOCAL, |session| session.host)
 }
 
 /// Where a new terminal of `window` opens (S5, D201): on `on`, or on the
-/// computer of the tab in front; in that tab's live folder when it is on
-/// that computer, otherwise in the computer's home — `home` says each
+/// host of the tab in front; in that tab's live folder when it is on
+/// that host, otherwise in the host's home — `home` says each
 /// daemon's, as its hello did. The folder is not checked: it is on the
 /// daemon's machine, and the daemon refuses one that is gone (DM9).
 pub fn new_terminal(
@@ -88,15 +88,15 @@ pub fn new_terminal(
     on: Option<u16>,
     home: impl Fn(u16) -> Option<PathBuf>,
 ) -> (u16, PathBuf) {
-    let front = front_computer(layout, window);
-    let computer = on.unwrap_or(front);
-    let live = (computer == front)
+    let front = front_host(layout, window);
+    let host = on.unwrap_or(front);
+    let live = (host == front)
         .then(|| layout.model().selected_session(window))
         .flatten()
         .and_then(|session| sessions.get(&session))
         .map(|info| info.cwd.as_path().to_path_buf());
-    let cwd = live.unwrap_or_else(|| home_or_root(home(computer).as_deref()));
-    (computer, cwd)
+    let cwd = live.unwrap_or_else(|| home_or_root(home(host).as_deref()));
+    (host, cwd)
 }
 
 /// A row or a tab let go in a gap of a strip (D123).
@@ -150,18 +150,18 @@ mod tests {
         }
     }
 
-    /// One window, this machine's sessions 1 and 2 and computer 4's
+    /// One window, this machine's sessions 1 and 2 and host 4's
     /// session 1, each with a tab, the last opened in front.
     fn window() -> (Layout, Sessions<Key>, WindowId) {
         let mut sessions = Sessions::default();
-        sessions.apply(Event::Listed(HERE, vec![info(1, "/here/one"), info(2, "/here/two")]));
-        sessions.apply(Event::Online(HERE, true));
+        sessions.apply(Event::Listed(LOCAL, vec![info(1, "/here/one"), info(2, "/here/two")]));
+        sessions.apply(Event::Online(LOCAL, true));
         sessions.apply(Event::Listed(4, vec![info(1, "/far/one")]));
         sessions.apply(Event::Online(4, true));
         let mut layout = Layout::default();
         let window = layout.model().windows()[0].id;
         let _ = layout.op(&sessions, |ws| {
-            for key in [Key::new(HERE, 1), Key::new(HERE, 2), Key::new(4, 1)] {
+            for key in [Key::new(LOCAL, 1), Key::new(LOCAL, 2), Key::new(4, 1)] {
                 ws.open(key, Place::Window(window)).unwrap();
             }
         });
@@ -172,17 +172,17 @@ mod tests {
         layout.model().tab_of(key).unwrap()
     }
 
-    fn homes(computer: u16) -> Option<PathBuf> {
-        (computer == 4).then(|| PathBuf::from("/home/far"))
+    fn homes(host: u16) -> Option<PathBuf> {
+        (host == 4).then(|| PathBuf::from("/home/far"))
     }
 
     /// D115, D244: a tab ends its session — asking the daemon to, only if
     /// idle when the person wants a question — unless it is pinned, or its
-    /// computer is out of reach; the list's tab only closes.
+    /// host is out of reach; the list's tab only closes.
     #[test]
     fn a_closed_tab_ends_its_session_unless_it_lives_on() {
         let (layout, mut sessions, _) = window();
-        let one = Key::new(HERE, 1);
+        let one = Key::new(LOCAL, 1);
         assert_eq!(
             close_tab(&layout, &sessions, tab(&layout, one), true),
             Close::Kill { session: one, incarnation: 3, if_idle: true }
@@ -219,8 +219,8 @@ mod tests {
         assert_eq!(close_refused(&gone), CloseRefused::Say);
     }
 
-    /// S5, D201: a new terminal opens where the person is — the computer
-    /// and the live folder of the tab in front; on another computer, in its
+    /// S5, D201: a new terminal opens where the person is — the host
+    /// and the live folder of the tab in front; on another host, in its
     /// home; with no home known, at the root; from an empty window, this
     /// machine.
     #[test]
@@ -228,15 +228,15 @@ mod tests {
         let (mut layout, sessions, window) = window();
         assert_eq!(new_terminal(&layout, &sessions, window, None, homes), (4, PathBuf::from("/far/one")));
         assert_eq!(new_terminal(&layout, &sessions, window, Some(4), homes), (4, PathBuf::from("/far/one")));
-        assert_eq!(new_terminal(&layout, &sessions, window, Some(HERE), homes), (HERE, PathBuf::from("/")));
-        let _ = layout.op(&sessions, |ws| ws.select(ws.tab_of(Key::new(HERE, 2)).unwrap()));
-        assert_eq!(new_terminal(&layout, &sessions, window, None, homes), (HERE, PathBuf::from("/here/two")));
+        assert_eq!(new_terminal(&layout, &sessions, window, Some(LOCAL), homes), (LOCAL, PathBuf::from("/")));
+        let _ = layout.op(&sessions, |ws| ws.select(ws.tab_of(Key::new(LOCAL, 2)).unwrap()));
+        assert_eq!(new_terminal(&layout, &sessions, window, None, homes), (LOCAL, PathBuf::from("/here/two")));
         assert_eq!(new_terminal(&layout, &sessions, window, Some(4), homes), (4, PathBuf::from("/home/far")));
 
         let empty = Layout::default();
         let window = empty.model().windows()[0].id;
-        assert_eq!(front_computer(&empty, window), HERE);
-        assert_eq!(new_terminal(&empty, &sessions, window, None, homes), (HERE, PathBuf::from("/")));
+        assert_eq!(front_host(&empty, window), LOCAL);
+        assert_eq!(new_terminal(&empty, &sessions, window, None, homes), (LOCAL, PathBuf::from("/")));
     }
 
     /// D123: a tab let go in a gap goes into the group there, and its row
@@ -253,7 +253,7 @@ mod tests {
         assert!(matches!(drop.row, Some(Event::Place { key, index: 0, pinned: false, among: None }) if key == far));
         let drop = drop_in_strip(&layout, &sessions, Some(far), group, tabs - 1, false);
         assert!(drop.row.is_none(), "on itself");
-        let one = Key::new(HERE, 1);
+        let one = Key::new(LOCAL, 1);
         let drop = drop_in_strip(&layout, &sessions, Some(one), group, 0, true);
         assert!(matches!(drop.row, Some(Event::Place { key, index: 0, pinned: true, among: None }) if key == one));
         assert!(drop_in_strip(&layout, &sessions, None, group, 0, false).row.is_none(), "nothing of the list");

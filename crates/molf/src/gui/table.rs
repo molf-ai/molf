@@ -1,4 +1,4 @@
-//! The sessions as the window knows them: every computer's list with the
+//! The sessions as the window knows them: every host's list with the
 //! person's order over it and the pin, and what agents ask of the person —
 //! both held together by `molf_core::lists`, as the phone holds them — and
 //! what is the window's alone beside them: when a session was last looked
@@ -7,7 +7,7 @@
 //! No GPUI here: what the core automata answer comes back as [`Change`]s,
 //! which the shell carries out.
 //!
-//! A session is named by its [`Key`]: the computer and that computer's
+//! A session is named by its [`Key`]: the host and that host's
 //! daemon's id. Two daemons number their sessions independently, so the id
 //! alone names nothing in a window that shows several (spec/remote.md RM9).
 
@@ -23,15 +23,15 @@ pub use molf_layout::SessionId as Key;
 use molf_proto::{DaemonState, SessionId, SessionInfo, Update};
 use molf_settings::gui::Notify;
 
-/// Which computer's daemon: the index the window gave it. 0 is this machine.
-pub type Computer = u16;
+/// Which host's daemon: the index the window gave it. 0 is this machine.
+pub type HostId = u16;
 
 /// This machine: its daemon is the one the window starts.
-pub const HERE: Computer = 0;
+pub const LOCAL: HostId = 0;
 
-/// A session of `computer` as the window names it.
-pub fn key(computer: Computer, id: SessionId) -> Key {
-    Key::new(computer, id.0)
+/// A session of `host` as the window names it.
+pub fn key(host: HostId, id: SessionId) -> Key {
+    Key::new(host, id.0)
 }
 
 /// The daemon's id of a session the window names `key`.
@@ -84,9 +84,9 @@ impl SessionTable {
         self.sessions().arranged().iter().filter_map(|k| Some((*k, self.get(*k)?))).collect()
     }
 
-    /// One computer's sessions, as its daemon lists them.
-    pub fn of(&self, computer: Computer) -> &[SessionInfo] {
-        self.sessions().of(&computer)
+    /// One host's sessions, as its daemon lists them.
+    pub fn of(&self, host: HostId) -> &[SessionInfo] {
+        self.sessions().of(&host)
     }
 
     /// How many rows are pinned: they are the list's first.
@@ -99,11 +99,11 @@ impl SessionTable {
         self.sessions().order()
     }
 
-    /// Whether the line to `computer` serves: pins and "seen" wait for it
+    /// Whether the link to `host` serves: pins and "seen" wait for it
     /// (D244).
     #[must_use]
-    pub fn set_online(&mut self, computer: Computer, online: bool) -> Vec<Change> {
-        self.lists.apply(lists::Event::Online(computer, online))
+    pub fn set_online(&mut self, host: HostId, online: bool) -> Vec<Change> {
+        self.lists.apply(lists::Event::Online(host, online))
     }
 
     /// What the person looks at now, and which notes they want: facts the
@@ -130,16 +130,16 @@ impl SessionTable {
 
     /// A new picture from a daemon (a snapshot after connecting).
     #[must_use]
-    pub fn replace(&mut self, computer: Computer, state: DaemonState) -> Vec<Change> {
-        let changes = self.lists.apply(lists::Event::Synced(computer, state));
+    pub fn replace(&mut self, host: HostId, state: DaemonState) -> Vec<Change> {
+        let changes = self.lists.apply(lists::Event::Synced(host, state));
         self.forget_gone();
         changes
     }
 
-    /// A computer taken out of the window: its sessions with it.
+    /// A host taken out of the window: its sessions with it.
     #[must_use]
-    pub fn drop_computer(&mut self, computer: Computer) -> Vec<Change> {
-        let changes = self.lists.apply(lists::Event::Dropped(computer));
+    pub fn drop_host(&mut self, host: HostId) -> Vec<Change> {
+        let changes = self.lists.apply(lists::Event::Dropped(host));
         self.forget_gone();
         changes
     }
@@ -147,10 +147,10 @@ impl SessionTable {
     /// An update of a daemon's list: a session added, changed, gone, or
     /// its title.
     #[must_use]
-    pub fn update(&mut self, computer: Computer, update: &Update) -> Vec<Change> {
-        let changes = self.lists.apply(lists::Event::Update(computer, update.clone()));
+    pub fn update(&mut self, host: HostId, update: &Update) -> Vec<Change> {
+        let changes = self.lists.apply(lists::Event::Update(host, update.clone()));
         if let Update::SessionRemoved { session } = update {
-            let gone = key(computer, *session);
+            let gone = key(host, *session);
             self.recent.retain(|s| *s != gone);
             self.bells.remove(&gone);
         }
@@ -241,12 +241,12 @@ mod tests {
     fn table(ids: &[u64]) -> SessionTable {
         let mut table = SessionTable::default();
         let sessions = ids.iter().map(|id| info(*id)).collect();
-        let _ = table.replace(HERE, DaemonState { sessions, ..Default::default() });
+        let _ = table.replace(LOCAL, DaemonState { sessions, ..Default::default() });
         table
     }
 
     fn k(id: u64) -> Key {
-        Key::new(HERE, id)
+        Key::new(LOCAL, id)
     }
 
     #[test]
@@ -256,7 +256,7 @@ mod tests {
         table.touch(k(3));
         table.touch(k(2));
         assert_eq!(table.by_recency().iter().map(|(_, s)| s.id.0).collect::<Vec<_>>(), vec![2, 3, 1]);
-        let _ = table.update(HERE, &Update::SessionRemoved { session: SessionId(2) });
+        let _ = table.update(LOCAL, &Update::SessionRemoved { session: SessionId(2) });
         assert_eq!(table.recent(), &[k(3)]);
     }
 
@@ -270,10 +270,10 @@ mod tests {
         assert!(table.silence(k(1)));
         assert!(!table.silence(k(1)));
         table.ring(k(2));
-        let _ = table.replace(HERE, DaemonState { sessions: vec![info(1)], ..Default::default() });
+        let _ = table.replace(LOCAL, DaemonState { sessions: vec![info(1)], ..Default::default() });
         assert!(!table.bell(k(2)));
         table.ring(k(1));
-        let _ = table.drop_computer(HERE);
+        let _ = table.drop_host(LOCAL);
         assert!(!table.bell(k(1)));
     }
 }

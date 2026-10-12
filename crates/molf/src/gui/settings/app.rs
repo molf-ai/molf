@@ -237,12 +237,12 @@ impl SettingsView {
     /// Shown here all the same, where a person looks for it — when the
     /// daemon's machine is a Mac, whatever this one is.
     fn option_as_alt(&self, colors: Colors, cx: &App) -> Option<AnyElement> {
-        let computer = self.about(cx);
+        let host = self.about(cx);
         let shell = shell::shell(cx);
-        if shell.read(cx).machine_of(computer).os != molf_proto::Os::Macos {
+        if shell.read(cx).machine_of(host).os != molf_proto::Os::Macos {
             return None;
         }
-        let daemon = shell.read(cx).daemon_settings_of(computer)?;
+        let daemon = shell.read(cx).daemon_settings_of(host)?;
         let current = daemon.settings.terminal.option_as_alt;
         Some(row(
             colors,

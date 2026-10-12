@@ -100,7 +100,7 @@ impl Connection {
                 Ok(result) => result,
                 Err(error) => CallResult::Error(error),
             },
-            // A paired phone that has forgotten this computer pairs again
+            // A paired phone that has forgotten this host pairs again
             // through the window like anyone else: the code is the proof, and
             // the daemon remembering the phone is no reason to strand it
             // (D130). The window itself has nothing to pair.

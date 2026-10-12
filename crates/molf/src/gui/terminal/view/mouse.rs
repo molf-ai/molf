@@ -58,7 +58,7 @@ impl TerminalView {
 
     pub(super) fn link_at(&self, position: gpui_kit::Point<Pixels>, cx: &App) -> Option<(u64, Link)> {
         let at = self.position(position);
-        let here = molf_platform::host::name();
+        let here = molf_platform::system::hostname();
         let link = links::link_at(self.row_at(at)?, at.col, here)?;
         self.opens_here(&link.url, cx).then_some((at.row, link))
     }
@@ -67,11 +67,12 @@ impl TerminalView {
     /// address is a file of the session's machine: opened here only when
     /// that machine is this one, since a daemon elsewhere writes paths of
     /// its own disk, and whatever lies at the same path here is something
-    /// else (T8, spec/remote.md RM7). The session's own computer, never
+    /// else (T8, spec/remote.md RM7). The session's own host, never
     /// the one the settings window happens to be about.
     pub fn opens_here(&self, url: &str, cx: &App) -> bool {
         let file = url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"));
-        !file || crate::gui::shell::shell(cx).read(cx).machine_of(self.computer).host == molf_platform::host::name()
+        !file
+            || crate::gui::shell::shell(cx).read(cx).machine_of(self.host).hostname == molf_platform::system::hostname()
     }
 
     /// Whether this click belongs to the program: it asked for the mouse, and

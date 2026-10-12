@@ -12,18 +12,18 @@ use std::{
 use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui_kit::Context;
 
-use molf_core::line::window::Event;
+use molf_core::link::window::Event;
 
 use crate::{
     askpass::{Asked, Reply, Request},
-    gui::{shell::Shell, table::Computer},
+    gui::{shell::Shell, table::HostId},
 };
 
 /// A question waiting for the person.
 pub struct Pending {
     pub id: u64,
-    /// The computer as the window calls it.
-    pub computer: String,
+    /// The host as the window calls it.
+    pub host: String,
     pub asked: Asked,
     stream: UnixStream,
 }
@@ -31,9 +31,9 @@ pub struct Pending {
 impl Pending {
     /// A question as a test asks it, and the askpass end of its line.
     #[cfg(test)]
-    pub fn for_tests(id: u64, computer: &str, question: &str) -> (Self, UnixStream) {
+    pub fn for_tests(id: u64, host: &str, question: &str) -> (Self, UnixStream) {
         let (ours, theirs) = UnixStream::pair().unwrap();
-        (Pending { id, computer: computer.into(), asked: Asked::parse(question), stream: ours }, theirs)
+        (Pending { id, host: host.into(), asked: Asked::parse(question), stream: ours }, theirs)
     }
 
     /// The answer, or `None` for no; either way the question is done.
@@ -113,7 +113,7 @@ pub fn listen(dirs: &molf_platform::Dirs, cx: &mut Context<Shell>) -> Option<Lis
                         return;
                     }
                     let Ok(request) = serde_json::from_str::<Request>(line.trim()) else { return };
-                    tracing::debug!(computer = %request.computer, "ssh asks");
+                    tracing::debug!(host = %request.host, "ssh asks");
                     let _ = to_shell.unbounded_send((request, stream));
                 });
                 if sender.is_closed() {
@@ -125,8 +125,7 @@ pub fn listen(dirs: &molf_platform::Dirs, cx: &mut Context<Shell>) -> Option<Lis
     cx.spawn(async move |this, cx| {
         let mut next = 1;
         while let Some((request, stream)) = questions.next().await {
-            let pending =
-                Pending { id: next, computer: request.computer, asked: Asked::parse(&request.question), stream };
+            let pending = Pending { id: next, host: request.host, asked: Asked::parse(&request.question), stream };
             next += 1;
             if this.update(cx, |shell, cx| shell.on_ask(pending, cx)).is_err() {
                 break;
@@ -139,35 +138,35 @@ pub fn listen(dirs: &molf_platform::Dirs, cx: &mut Context<Shell>) -> Option<Lis
 
 impl Shell {
     /// `ssh` asks (D213): shown in the window in front, after any question
-    /// before it — or, when its computer's line is not trying (taken out,
+    /// before it — or, when its host's link is not trying (taken out,
     /// its try already over, an `ssh` killed by the next one asking late),
     /// answered no at once: nobody waits for that answer.
     pub(in crate::gui) fn on_ask(&mut self, pending: Pending, cx: &mut Context<Self>) {
-        let Some(computer) = self.computer_named(&pending.computer).filter(|c| self.lines.contains_key(c)) else {
-            tracing::debug!(computer = %pending.computer, "ssh asks of a computer no longer here");
+        let Some(host) = self.host_named(&pending.host).filter(|c| self.links.contains_key(c)) else {
+            tracing::debug!(host = %pending.host, "ssh asks of a host no longer here");
             return pending.answer(None);
         };
-        // The line says what becomes of it: `Ask` shows it, `Decline`
+        // The link says what becomes of it: `Ask` shows it, `Decline`
         // answers it no.
         self.asked = Some(pending);
-        self.drive(computer, Event::Question, cx);
-        // Neither: a line that is leaving takes no event and says nothing,
+        self.drive(host, Event::Question, cx);
+        // Neither: a link that is leaving takes no event and says nothing,
         // and a question kept here would leave `askpass` waiting for good.
         self.decline_question();
         cx.notify();
     }
 
     /// The question just asked, shown after any before it.
-    pub(in crate::gui) fn show_question(&mut self, computer: Computer) {
+    pub(in crate::gui) fn show_question(&mut self, host: HostId) {
         if let Some(pending) = self.asked.take() {
-            self.asks.push_back((computer, pending));
+            self.asks.push_back((host, pending));
         }
     }
 
     /// The question just asked belongs to a try that is over.
     pub(in crate::gui) fn decline_question(&mut self) {
         if let Some(pending) = self.asked.take() {
-            tracing::debug!(computer = %pending.computer, "ssh asks for a try that is over");
+            tracing::debug!(host = %pending.host, "ssh asks for a try that is over");
             pending.answer(None);
         }
     }
@@ -180,18 +179,18 @@ impl Shell {
     /// The person answered question `id`; `None` is no.
     pub fn answer_ask(&mut self, id: u64, answer: Option<String>, cx: &mut Context<Self>) {
         let Some(at) = self.asks.iter().position(|(_, p)| p.id == id) else { return };
-        let Some((computer, pending)) = self.asks.remove(at) else { return };
+        let Some((host, pending)) = self.asks.remove(at) else { return };
         let no = answer.is_none();
         pending.answer(answer);
-        self.drive(computer, Event::Answered { no }, cx);
+        self.drive(host, Event::Answered { no }, cx);
         cx.notify();
     }
 
-    /// The try at `computer` is over, or the computer is: its questions
+    /// The try at `host` is over, or the host is: its questions
     /// are answered no.
-    pub(in crate::gui) fn close_questions(&mut self, computer: Computer) {
+    pub(in crate::gui) fn close_questions(&mut self, host: HostId) {
         let (gone, kept): (std::collections::VecDeque<_>, std::collections::VecDeque<_>) =
-            std::mem::take(&mut self.asks).into_iter().partition(|(c, _)| *c == computer);
+            std::mem::take(&mut self.asks).into_iter().partition(|(c, _)| *c == host);
         self.asks = kept;
         for (_, pending) in gone {
             pending.answer(None);

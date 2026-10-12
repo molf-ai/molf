@@ -4,7 +4,7 @@
 //! A window used to read these from its own machine, which was right only
 //! while the daemon was always beside it.
 
-use molf_platform::{Dirs, Platform, host};
+use molf_platform::{Dirs, Platform, system};
 use molf_proto::{Machine, Os, WirePath};
 
 /// This machine. Read once by the daemon as it starts: neither the host
@@ -13,13 +13,13 @@ use molf_proto::{Machine, Os, WirePath};
 /// in each hello (D218).
 pub fn local(dirs: &Dirs) -> Machine {
     Machine {
-        host: host::name().to_string(),
-        name: host::name().to_string(),
+        hostname: system::hostname().to_string(),
+        name: system::hostname().to_string(),
         os: os(Platform::current()),
-        home: host::home().map(WirePath::new),
+        home: system::home().map(WirePath::new),
         daemon_file: WirePath::new(dirs.daemon_file()),
-        shells: host::shells(),
-        login_shell: host::login_shell(),
+        shells: system::shells(),
+        login_shell: system::login_shell(),
     }
 }
 

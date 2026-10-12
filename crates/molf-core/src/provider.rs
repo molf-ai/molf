@@ -3,18 +3,18 @@
 //! summaries of agents or sending notifications may follow, and each would
 //! be one more [`Capability`] here, not a rule of its own.
 //!
-//! The rule (D203, D255): the computer chosen for the service, if one is;
-//! else the computer of the session, if the service is on there; else the
+//! The rule (D203, D255): the host chosen for the service, if one is;
+//! else the host of the session, if the service is on there; else the
 //! first one on the line where it is on. "On the line" is part of the rule,
 //! not of the caller's question: both clients used to fold it into their
 //! own `hears`, and the phone's Kotlin said it a third time.
 //!
 //! The choice ("Runs on", D214) is offered only when there is something to
-//! choose from: the service on in two or more computers — or a choice
-//! already made, so that a choice left behind by a computer turned off is
+//! choose from: the service on in two or more hosts — or a choice
+//! already made, so that a choice left behind by a host turned off is
 //! never stuck out of sight.
 
-/// A service a daemon may offer that the client may send to any computer.
+/// A service a daemon may offer that the client may send to any host.
 /// One variant for now; a framework would wait for the second (D255).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Capability {
@@ -22,14 +22,14 @@ pub enum Capability {
     Voice,
 }
 
-/// One computer as the rule sees it.
+/// One host as the rule sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate<K> {
     pub key: K,
     /// On the line now: the service could be asked this moment.
     pub connected: bool,
     /// Voice is on in its `daemon.json`, as last heard (`DaemonState::voice`):
-    /// kept while the line is down, so a computer out of reach still
+    /// kept while the line is down, so a host out of reach still
     /// counts among those to choose from.
     pub voice: bool,
 }
@@ -49,10 +49,10 @@ impl<K> Candidate<K> {
 }
 
 /// Who carries out `capability` for a session on `near` (D203, D255): the
-/// computer `chosen` under Runs on, when it serves; without a choice,
-/// `near` when it serves, else the first of `computers` that does.
+/// host `chosen` under Runs on, when it serves; without a choice,
+/// `near` when it serves, else the first of `hosts` that does.
 ///
-/// A chosen computer that does not serve, or is not among `computers`, is
+/// A chosen host that does not serve, or is not among `hosts`, is
 /// nobody: the person picked it, and their speech is not sent somewhere
 /// else behind their back. `None`: the service is not offered — the
 /// microphone, for voice.
@@ -60,15 +60,15 @@ pub fn provider<K: PartialEq + Clone>(
     capability: Capability,
     chosen: Option<&K>,
     near: Option<&K>,
-    computers: &[Candidate<K>],
+    hosts: &[Candidate<K>],
 ) -> Option<K> {
-    let serving = |key: &K| computers.iter().any(|c| c.key == *key && c.serves(capability));
+    let serving = |key: &K| hosts.iter().any(|c| c.key == *key && c.serves(capability));
     if let Some(chosen) = chosen {
         return serving(chosen).then(|| chosen.clone());
     }
     near.filter(|near| serving(near))
         .cloned()
-        .or_else(|| computers.iter().find(|c| c.serves(capability)).map(|c| c.key.clone()))
+        .or_else(|| hosts.iter().find(|c| c.serves(capability)).map(|c| c.key.clone()))
 }
 
 /// What the choice means now, for the line under Runs on (assumption 4 of
@@ -77,31 +77,31 @@ pub fn provider<K: PartialEq + Clone>(
 /// choose, and no row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice<K> {
-    /// Nothing chosen: the session's computer, or the first that serves.
+    /// Nothing chosen: the session's host, or the first that serves.
     Automatic,
     /// Chosen, and it serves.
     There(K),
-    /// Chosen, and not on the line — or not among the computers at all.
+    /// Chosen, and not on the line — or not among the hosts at all.
     Away(K),
     /// Chosen, on the line, and the service is off there.
     Off(K),
 }
 
 /// The Runs on row: shown when `capability` is on in two or more of
-/// `computers`, or when a choice is made — see the module's doc — and what
+/// `hosts`, or when a choice is made — see the module's doc — and what
 /// the choice means now.
 pub fn choice<K: PartialEq + Clone>(
     capability: Capability,
     chosen: Option<&K>,
-    computers: &[Candidate<K>],
+    hosts: &[Candidate<K>],
 ) -> Option<Choice<K>> {
-    let offering = computers.iter().filter(|c| c.offers(capability)).count();
+    let offering = hosts.iter().filter(|c| c.offers(capability)).count();
     if offering < 2 && chosen.is_none() {
         return None;
     }
     let Some(chosen) = chosen else { return Some(Choice::Automatic) };
     let key = chosen.clone();
-    Some(match computers.iter().find(|c| c.key == *chosen) {
+    Some(match hosts.iter().find(|c| c.key == *chosen) {
         Some(c) if c.serves(capability) => Choice::There(key),
         Some(c) if c.connected => Choice::Off(key),
         _ => Choice::Away(key),
@@ -114,11 +114,11 @@ mod tests {
 
     const VOICE: Capability = Capability::Voice;
 
-    fn computer(key: &'static str, connected: bool, voice: bool) -> Candidate<&'static str> {
+    fn host(key: &'static str, connected: bool, voice: bool) -> Candidate<&'static str> {
         Candidate { key, connected, voice }
     }
 
-    /// What happens to the computers and to the choice, one at a time.
+    /// What happens to the hosts and to the choice, one at a time.
     enum Event {
         Connected(&'static str),
         Lost(&'static str),
@@ -128,17 +128,17 @@ mod tests {
     }
 
     struct World {
-        computers: Vec<Candidate<&'static str>>,
+        hosts: Vec<Candidate<&'static str>>,
         chosen: Option<&'static str>,
     }
 
     impl World {
         fn new(keys: &[&'static str]) -> Self {
-            World { computers: keys.iter().map(|k| computer(k, false, false)).collect(), chosen: None }
+            World { hosts: keys.iter().map(|k| host(k, false, false)).collect(), chosen: None }
         }
 
         fn at(&mut self, key: &str) -> &mut Candidate<&'static str> {
-            self.computers.iter_mut().find(|c| c.key == key).unwrap()
+            self.hosts.iter_mut().find(|c| c.key == key).unwrap()
         }
 
         fn apply(&mut self, event: Event) {
@@ -153,19 +153,19 @@ mod tests {
         }
 
         fn provider(&self, near: &'static str) -> Option<&'static str> {
-            provider(VOICE, self.chosen.as_ref(), Some(&near), &self.computers)
+            provider(VOICE, self.chosen.as_ref(), Some(&near), &self.hosts)
         }
 
         fn choice(&self) -> Option<Choice<&'static str>> {
-            choice(VOICE, self.chosen.as_ref(), &self.computers)
+            choice(VOICE, self.chosen.as_ref(), &self.hosts)
         }
     }
 
     /// D203: the choice wins or nobody; without one, the session's own
-    /// computer, then the first that serves.
+    /// host, then the first that serves.
     #[test]
     fn who_carries_it_out() {
-        let all = [computer("a", true, false), computer("b", true, true), computer("c", true, true)];
+        let all = [host("a", true, false), host("b", true, true), host("c", true, true)];
         assert_eq!(provider(VOICE, Some(&"c"), Some(&"b"), &all), Some("c"));
         assert_eq!(provider(VOICE, Some(&"a"), Some(&"b"), &all), None, "chosen, and off there");
         assert_eq!(provider(VOICE, Some(&"z"), Some(&"b"), &all), None, "chosen, and not among them");
@@ -175,7 +175,7 @@ mod tests {
         assert_eq!(provider(VOICE, None, None, &all[..1]), None);
     }
 
-    /// "On the line" is the rule's own: a computer with voice on that is out
+    /// "On the line" is the rule's own: a host with voice on that is out
     /// of reach is passed over, the session's own as much as the chosen one.
     #[test]
     fn out_of_reach_serves_nobody() {
@@ -207,7 +207,7 @@ mod tests {
         world.apply(Event::Connected("laptop"));
         assert_eq!(world.choice(), None, "voice nowhere");
         world.apply(Event::VoiceOn("home"));
-        assert_eq!(world.choice(), None, "one computer with voice: nothing to choose");
+        assert_eq!(world.choice(), None, "one host with voice: nothing to choose");
         world.apply(Event::VoiceOn("server"));
         assert_eq!(world.choice(), Some(Choice::Automatic), "two, though one is out of reach");
         world.apply(Event::Chosen(Some("server")));
@@ -221,6 +221,6 @@ mod tests {
         assert_eq!(world.choice(), None, "undone: one with voice again");
         assert_eq!(world.provider("laptop"), Some("home"));
         world.apply(Event::Chosen(Some("gone")));
-        assert_eq!(world.choice(), Some(Choice::Away("gone")), "a computer no longer there is out of reach");
+        assert_eq!(world.choice(), Some(Choice::Away("gone")), "a host no longer there is out of reach");
     }
 }

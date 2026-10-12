@@ -32,7 +32,7 @@ use molf_core::provider::Choice;
 use molf_keymap::actions::voice as actions;
 use molf_proto::{Call, CallResult};
 
-use super::table::{Computer, Key};
+use super::table::{HostId, Key};
 use molf_voice::{Recorder, record::Level, wav};
 use recorder::{Failure, Open};
 
@@ -64,7 +64,7 @@ pub struct Dictation {
     /// The terminal the text goes to (V2).
     pub target: Target,
     /// Whose daemon recognises it (D203), chosen when it started.
-    computer: Computer,
+    host: HostId,
     /// Held while recording; taken by the thread that stops it. `None`
     /// while the microphone is still opening, and after the stop.
     recorder: Option<Recorder>,
@@ -113,9 +113,9 @@ impl Voice {
 pub enum NoHearer {
     /// Chosen automatically, and dictation is off in every daemon.json.
     Nowhere,
-    /// The computer chosen in "Runs on" cannot be reached.
+    /// The host chosen in "Runs on" cannot be reached.
     Away(String),
-    /// The computer chosen is on the line, with dictation off there.
+    /// The host chosen is on the line, with dictation off there.
     OffThere(String),
 }
 
@@ -125,8 +125,8 @@ impl NoHearer {
     pub fn sentence(&self, nowhere: impl FnOnce() -> String) -> String {
         match self {
             NoHearer::Nowhere => nowhere(),
-            NoHearer::Away(name) => t!("runs-on-away", computer = name.as_str()),
-            NoHearer::OffThere(name) => t!("runs-on-off", computer = name.as_str()),
+            NoHearer::Away(name) => t!("runs-on-away", host = name.as_str()),
+            NoHearer::OffThere(name) => t!("runs-on-off", host = name.as_str()),
         }
     }
 }
@@ -139,10 +139,10 @@ impl Shell {
     /// Whether some daemon would recognise (V8, D203): the key and the
     /// palette entry do nothing without one.
     pub fn voice_enabled(&self) -> bool {
-        self.voice_computer(None).is_some()
+        self.voice_host(None).is_some()
     }
 
-    /// Why nobody would recognise now: the computer chosen in "Runs on"
+    /// Why nobody would recognise now: the host chosen in "Runs on"
     /// (D214) out of reach or with dictation off there, or — chosen
     /// automatically — dictation off everywhere. `None` while some daemon
     /// would. One answer for every place that says it: the palette,
@@ -153,8 +153,8 @@ impl Shell {
             return None;
         }
         Some(match self.voice_choice() {
-            Some(Choice::Away(key)) => NoHearer::Away(self.computer_by_key(&key).1),
-            Some(Choice::Off(key)) => NoHearer::OffThere(self.computer_by_key(&key).1),
+            Some(Choice::Away(key)) => NoHearer::Away(self.host_by_key(&key).1),
+            Some(Choice::Off(key)) => NoHearer::OffThere(self.host_by_key(&key).1),
             Some(Choice::There(_) | Choice::Automatic) | None => NoHearer::Nowhere,
         })
     }
@@ -175,7 +175,7 @@ impl Shell {
         // nothing, and the palette has already said why. Chosen now, at the
         // start: a minute spoken into a recording nobody can send is a
         // minute lost.
-        let Some(computer) = self.voice_computer(Some(target.session.computer)) else {
+        let Some(host) = self.voice_host(Some(target.session.host)) else {
             return;
         };
         let generation = self.voice.generations + 1;
@@ -204,7 +204,7 @@ impl Shell {
         self.voice.active = Some(Dictation {
             phase: Phase::Recording,
             target,
-            computer,
+            host,
             recorder: None,
             stop_when_open: false,
             started: Instant::now(),
@@ -252,7 +252,7 @@ impl Shell {
         };
         dictation.watch = None;
         dictation.phase = Phase::Transcribing;
-        let (generation, computer) = (dictation.generation, dictation.computer);
+        let (generation, host) = (dictation.generation, dictation.host);
         cx.notify();
 
         let stopping = recorder::stop(recorder, |pcm| {
@@ -263,15 +263,15 @@ impl Shell {
             let recorded = stopping.await;
             let _ = this.update(cx, |shell, cx| match recorded {
                 Err(error) => shell.dictated(generation, Err(describe_recording(&error)), cx),
-                Ok(_) if !shell.connected_to(computer) => {
-                    let said = shell.disconnected(computer);
+                Ok(_) if !shell.connected_to(host) => {
+                    let said = shell.disconnected(host);
                     shell.dictated(generation, Err(said), cx)
                 }
-                Ok(audio) => shell.request(computer, Call::Transcribe { audio }, move |shell, result, cx| {
+                Ok(audio) => shell.request(host, Call::Transcribe { audio }, move |shell, result, cx| {
                     let outcome = match result {
                         CallResult::Text { text } => Ok(text),
                         CallResult::Error(error) => {
-                            Err(crate::errors::describe_on(&error, shell.daemon_named(computer).as_deref()))
+                            Err(crate::errors::describe_on(&error, shell.daemon_named(host).as_deref()))
                         }
                         _ => Err(t!("error-unknown")),
                     };

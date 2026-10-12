@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 /// The name `gethostname(2)` gives, asked once: it does not change under a
 /// running process in any way molf could act on. Empty if the call fails —
 /// then only an empty host and `localhost` are this machine.
-pub fn name() -> &'static str {
+pub fn hostname() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(|| {
         let mut buffer = [0u8; 256];
@@ -90,7 +90,7 @@ pub fn home() -> Option<PathBuf> {
 
 /// Whether `host`, as written in an address, is this machine.
 pub fn is_this_machine(host: &str) -> bool {
-    names(host, name())
+    names(host, hostname())
 }
 
 /// The rule, apart from the name it is checked against: no host, `localhost`
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn the_own_name_is_this_machine() {
-        assert!(is_this_machine(name()));
+        assert!(is_this_machine(hostname()));
     }
 
     fn resolve(path: &str) -> Option<PathBuf> {

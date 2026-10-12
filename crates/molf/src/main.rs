@@ -128,7 +128,7 @@ fn positional(cli: &mut Cli, arg: String) -> Result<(), CliError> {
 }
 
 fn main() {
-    // `ssh`'s question for another computer (D201): the argument is the
+    // `ssh`'s question for another host (D201): the argument is the
     // question, not a folder, and nothing else of the window runs.
     if std::env::var_os(askpass::VARIABLE).is_some() {
         // Its stderr is `ssh`'s, whose last line the window shows as what

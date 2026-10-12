@@ -66,7 +66,7 @@ import molf.core.ShownRow
 import molf.core.carry
 import molf.core.stepRow
 
-/// The sessions of one computer: Pinned and Sessions as the desktop's
+/// The sessions of one host: Pinned and Sessions as the desktop's
 /// list has them (D115), each row with the agent's dot, the name, the
 /// folder and a ⋮ with the session's menu. A tap opens the session.
 ///

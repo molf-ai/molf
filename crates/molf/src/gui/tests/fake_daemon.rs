@@ -37,7 +37,7 @@ pub(super) struct StandIn {
     /// window's own machine, as a daemon it started would say.
     pub(super) machine: RefCell<Option<molf_proto::Machine>>,
     /// Why it cannot be reached: what `ssh` says, or molf's own reason.
-    pub(super) unreachable: RefCell<Option<crate::gui::computer::link::Failure>>,
+    pub(super) unreachable: RefCell<Option<crate::gui::host::driver::Failure>>,
     /// ssh lets molf in, and molf itself is not there.
     pub(super) bare: std::cell::Cell<bool>,
     /// A daemon of another build runs, with this many sessions, until a
@@ -220,12 +220,12 @@ impl Backend for Daemon {
         let replace = self.0.replace.replace(false);
         if let Some(sessions) = *self.0.other_build.borrow() {
             if !replace {
-                let refusal = crate::gui::computer::link::Refusal::OtherBuild {
+                let refusal = crate::gui::host::driver::Refusal::OtherBuild {
                     daemon: "a1b2c3d".into(),
                     this: "test".into(),
                     sessions,
                 };
-                events.send(LinkEvent::Refused(refusal));
+                events.send(DriverEvent::Refused(refusal));
                 return;
             }
             self.0.replaced.set(self.0.replaced.get() + 1);
@@ -234,32 +234,32 @@ impl Backend for Daemon {
             *self.0.other_build.borrow_mut() = None;
         }
         if let Some(said) = self.0.unreachable.borrow().clone() {
-            events.send(LinkEvent::Failed(said));
+            events.send(DriverEvent::Failed(said));
             return;
         }
         if self.0.bare.get() {
-            events.send(LinkEvent::Refused(crate::gui::computer::link::Refusal::ServerMissing {
+            events.send(DriverEvent::Refused(crate::gui::host::driver::Refusal::ServerMissing {
                 build: "test".into(),
                 platform: "Plan9 mips".into(),
                 path: "/home/u/.molf/server/test/molf-server".into(),
             }));
             return;
         }
-        events.send(LinkEvent::Connected(None, Box::new(self.machine())));
+        events.send(DriverEvent::Connected(None, Box::new(self.machine())));
         *self.0.events.borrow_mut() = Some(events);
     }
 
     fn install(&self, _: String, events: Events) {
         self.0.installs.set(self.0.installs.get() + 1);
-        let failure = crate::gui::computer::link::Failure::Copy("No space left on device".into());
-        events.send(LinkEvent::Installed(Err(failure)));
+        let failure = crate::gui::host::driver::Failure::Copy("No space left on device".into());
+        events.send(DriverEvent::Installed(Err(failure)));
     }
 
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
         let (result, updates) = self.0.answer(call);
         if let Some(events) = self.0.events.borrow().as_ref() {
             for update in updates {
-                events.send(LinkEvent::Update(update));
+                events.send(DriverEvent::Update(update));
             }
         }
         reply(result);

@@ -1,11 +1,11 @@
-//! Every computer's sessions as one list (S3, D210, D211): each daemon's
+//! Every host's sessions as one list (S3, D210, D211): each daemon's
 //! list as it says it, the person's order laid over all of them, and the
 //! pin — the one property of a session a client changes and its daemon
 //! keeps (D115, D233). The window and the phone hold the same one; the
-//! window shows every computer at once, the phone one at a time, and both
+//! window shows every host at once, the phone one at a time, and both
 //! move rows through it.
 //!
-//! A pin is not made without the line to its computer (D244): the daemon
+//! A pin is not made without the link to its host (D244): the daemon
 //! could not be told, and its next list would put the flag back with the
 //! row moved.
 
@@ -28,38 +28,38 @@ pub enum Stop {
     Kill { incarnation: u32 },
 }
 
-/// How a client names a session: a computer of its own naming, and that
-/// computer's daemon's id. Two daemons number their sessions alike.
+/// How a client names a session: a host of its own naming, and that
+/// host's daemon's id. Two daemons number their sessions alike.
 pub trait Key: Clone + Eq + Hash + std::fmt::Debug {
-    type Computer: Clone + Eq + Ord + Hash + std::fmt::Debug;
-    fn new(computer: Self::Computer, id: SessionId) -> Self;
-    fn computer(&self) -> Self::Computer;
+    type HostId: Clone + Eq + Ord + Hash + std::fmt::Debug;
+    fn new(host: Self::HostId, id: SessionId) -> Self;
+    fn host(&self) -> Self::HostId;
     fn id(&self) -> SessionId;
 }
 
-/// The window's: computers numbered by the window, as the layout keeps them.
+/// The window's: hosts numbered by the window, as the layout keeps them.
 impl Key for molf_layout::SessionId {
-    type Computer = u16;
-    fn new(computer: u16, id: SessionId) -> Self {
-        molf_layout::SessionId::new(computer, id.0)
+    type HostId = u16;
+    fn new(host: u16, id: SessionId) -> Self {
+        molf_layout::SessionId::new(host, id.0)
     }
-    fn computer(&self) -> u16 {
-        self.computer
+    fn host(&self) -> u16 {
+        self.host
     }
     fn id(&self) -> SessionId {
         SessionId(self.id)
     }
 }
 
-/// A computer by a name of its own, as the phone's key has it
+/// A host by a name of its own, as the phone's key has it
 /// (`molf_mobile::SessionId`): the tests here need no phone to name one.
 #[cfg(test)]
 impl Key for (String, u64) {
-    type Computer = String;
-    fn new(computer: String, id: SessionId) -> Self {
-        (computer, id.0)
+    type HostId = String;
+    fn new(host: String, id: SessionId) -> Self {
+        (host, id.0)
     }
-    fn computer(&self) -> String {
+    fn host(&self) -> String {
         self.0.clone()
     }
     fn id(&self) -> SessionId {
@@ -69,40 +69,40 @@ impl Key for (String, u64) {
 
 #[derive(Debug, Clone)]
 pub enum Event<K: Key> {
-    /// The whole list of a computer, as `Subscribe` answers it.
-    Listed(K::Computer, Vec<SessionInfo>),
-    /// An update of a computer's daemon; what is not about the list is
+    /// The whole list of a host, as `Subscribe` answers it.
+    Listed(K::HostId, Vec<SessionInfo>),
+    /// An update of a host's daemon; what is not about the list is
     /// nothing here.
-    Update(K::Computer, Update),
-    /// The line to a computer serves, or no longer does.
-    Online(K::Computer, bool),
-    /// A computer is out of the client: its sessions with it.
-    Dropped(K::Computer),
+    Update(K::HostId, Update),
+    /// The link to a host serves, or no longer does.
+    Online(K::HostId, bool),
+    /// A host is out of the client: its sessions with it.
+    Dropped(K::HostId),
     /// Pinned or not, by the person (D115): the row goes to the line
     /// between the sections.
     Pin(K, bool),
     /// The row put by the person at `index` — counted once it is taken out
     /// — into the section `pinned` names. Among every row shown, or among
-    /// one computer's when the client shows one at a time.
-    Place { key: K, index: usize, pinned: bool, among: Option<K::Computer> },
+    /// one host's when the client shows one at a time.
+    Place { key: K, index: usize, pinned: bool, among: Option<K::HostId> },
     /// The row dragged to `to` and let go: `to` counts the rows as they
     /// were shown, the dragged one still among them; otherwise as `Place`.
-    Move { key: K, to: usize, pinned: bool, among: Option<K::Computer> },
+    Move { key: K, to: usize, pinned: bool, among: Option<K::HostId> },
     /// The order the client kept from its last run.
     Restore(Order<K>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect<K: Key> {
-    /// Tell the computer's daemon the pin.
+    /// Tell the host's daemon the pin.
     SetPinned { key: K, pinned: bool },
-    /// A computer's rows changed — added, gone, renamed, moved. A client
+    /// A host's rows changed — added, gone, renamed, moved. A client
     /// that draws the list from this state on every frame (the window)
     /// needs nothing from it.
-    Rows(K::Computer),
+    Rows(K::HostId),
     /// Where rows stand in the list changed. Only `Restore` says it alone;
-    /// any other change of place comes with the `Rows` of the computer
-    /// whose row moved, so a client that redraws a computer's rows on
+    /// any other change of place comes with the `Rows` of the host
+    /// whose row moved, so a client that redraws a host's rows on
     /// `Rows` (the phone) needs nothing from this — one that keeps its own
     /// arrangement of them (the window's strips) does.
     Arranged,
@@ -111,7 +111,7 @@ pub enum Effect<K: Key> {
     /// A gesture was refused (D244): the row stays where it was, and a
     /// client that already moved it on its screen draws it back (the
     /// phone's drag does; the window's moves nothing before this answers).
-    Refused(K::Computer),
+    Refused(K::HostId),
 }
 
 /// What a row carried across the list is over, as the gesture reads it
@@ -179,10 +179,10 @@ pub fn step<K: PartialEq + Clone>(rows: &[(K, bool)], moving: &K, up: bool) -> O
 
 pub struct Sessions<K: Key> {
     /// Each daemon's list, as it says it.
-    lists: BTreeMap<K::Computer, SessionList>,
-    /// Computers whose line serves.
-    online: BTreeSet<K::Computer>,
-    /// Where the person put the rows, across computers (D210).
+    lists: BTreeMap<K::HostId, SessionList>,
+    /// Hosts whose link serves.
+    online: BTreeSet<K::HostId>,
+    /// Where the person put the rows, across hosts (D210).
     order: Order<K>,
     /// Every session as the list shows it, and where each stands: read on
     /// every frame, changed far less often.
@@ -204,11 +204,11 @@ impl<K: Key> Default for Sessions<K> {
 
 impl<K: Key> Sessions<K> {
     pub fn get(&self, key: &K) -> Option<&SessionInfo> {
-        self.lists.get(&key.computer())?.get(key.id())
+        self.lists.get(&key.host())?.get(key.id())
     }
 
     pub fn contains(&self, key: &K) -> bool {
-        self.lists.get(&key.computer()).is_some_and(|list| list.contains(key.id()))
+        self.lists.get(&key.host()).is_some_and(|list| list.contains(key.id()))
     }
 
     /// Every session as the list shows it: the pinned first, in the
@@ -217,14 +217,14 @@ impl<K: Key> Sessions<K> {
         &self.arranged
     }
 
-    /// One computer's sessions as the list shows them.
-    pub fn arranged_of(&self, computer: &K::Computer) -> Vec<K> {
-        self.arranged.iter().filter(|k| k.computer() == *computer).cloned().collect()
+    /// One host's sessions as the list shows them.
+    pub fn arranged_of(&self, host: &K::HostId) -> Vec<K> {
+        self.arranged.iter().filter(|k| k.host() == *host).cloned().collect()
     }
 
-    /// One computer's sessions, as its daemon lists them.
-    pub fn of(&self, computer: &K::Computer) -> &[SessionInfo] {
-        self.lists.get(computer).map(SessionList::all).unwrap_or_default()
+    /// One host's sessions, as its daemon lists them.
+    pub fn of(&self, host: &K::HostId) -> &[SessionInfo] {
+        self.lists.get(host).map(SessionList::all).unwrap_or_default()
     }
 
     pub fn position(&self, key: &K) -> Option<usize> {
@@ -255,16 +255,16 @@ impl<K: Key> Sessions<K> {
         &self.order
     }
 
-    pub fn online(&self, computer: &K::Computer) -> bool {
-        self.online.contains(computer)
+    pub fn online(&self, host: &K::HostId) -> bool {
+        self.online.contains(host)
     }
 
-    /// Where a new session can open (S5, D201): the computers of
-    /// `computers` whose line serves, in the client's order. Without its
+    /// Where a new session can open (S5, D201): the hosts of
+    /// `hosts` whose link serves, in the client's order. Without its
     /// daemon nothing can start there, and a choice that only fails after
     /// the tap is no choice.
-    pub fn spawn_targets(&self, computers: impl IntoIterator<Item = K::Computer>) -> Vec<K::Computer> {
-        computers.into_iter().filter(|c| self.online.contains(c)).collect()
+    pub fn spawn_targets(&self, hosts: impl IntoIterator<Item = K::HostId>) -> Vec<K::HostId> {
+        hosts.into_iter().filter(|c| self.online.contains(c)).collect()
     }
 
     /// Every session with its side, in the order the lists hold them.
@@ -284,11 +284,11 @@ impl<K: Key> Sessions<K> {
         }
     }
 
-    /// What the order kept of a computer's sessions that are gone, goes.
-    fn forget_gone(&mut self, computer: &K::Computer, out: &mut Vec<Effect<K>>) {
-        let list = self.lists.get(computer);
+    /// What the order kept of a host's sessions that are gone, goes.
+    fn forget_gone(&mut self, host: &K::HostId, out: &mut Vec<Effect<K>>) {
+        let list = self.lists.get(host);
         let before = self.order.keys().len();
-        self.order.retain(|k| k.computer() != *computer || list.is_some_and(|l| l.contains(k.id())));
+        self.order.retain(|k| k.host() != *host || list.is_some_and(|l| l.contains(k.id())));
         if self.order.keys().len() != before {
             out.push(Effect::OrderChanged);
         }
@@ -297,26 +297,26 @@ impl<K: Key> Sessions<K> {
     pub fn apply(&mut self, event: Event<K>) -> Vec<Effect<K>> {
         let mut out = Vec::new();
         match event {
-            Event::Listed(computer, sessions) => {
-                self.lists.entry(computer.clone()).or_default().replace(sessions);
-                self.forget_gone(&computer, &mut out);
-                out.push(Effect::Rows(computer));
+            Event::Listed(host, sessions) => {
+                self.lists.entry(host.clone()).or_default().replace(sessions);
+                self.forget_gone(&host, &mut out);
+                out.push(Effect::Rows(host));
                 self.arrange(&mut out);
             }
-            Event::Update(computer, update) => self.update(computer, update, &mut out),
-            Event::Online(computer, online) => {
+            Event::Update(host, update) => self.update(host, update, &mut out),
+            Event::Online(host, online) => {
                 if online {
-                    self.online.insert(computer);
+                    self.online.insert(host);
                 } else {
-                    self.online.remove(&computer);
+                    self.online.remove(&host);
                 }
             }
-            Event::Dropped(computer) => {
-                self.online.remove(&computer);
-                if self.lists.remove(&computer).is_some() {
-                    out.push(Effect::Rows(computer.clone()));
+            Event::Dropped(host) => {
+                self.online.remove(&host);
+                if self.lists.remove(&host).is_some() {
+                    out.push(Effect::Rows(host.clone()));
                 }
-                self.forget_gone(&computer, &mut out);
+                self.forget_gone(&host, &mut out);
                 self.arrange(&mut out);
             }
             Event::Pin(key, pinned) => self.pin(key, pinned, &mut out),
@@ -341,11 +341,11 @@ impl<K: Key> Sessions<K> {
         out
     }
 
-    fn update(&mut self, computer: K::Computer, update: Update, out: &mut Vec<Effect<K>>) {
+    fn update(&mut self, host: K::HostId, update: Update, out: &mut Vec<Effect<K>>) {
         match update {
             Update::SessionAdded { session } | Update::SessionChanged { session } => {
-                let key = K::new(computer.clone(), session.id);
-                let list = self.lists.entry(computer.clone()).or_default();
+                let key = K::new(host.clone(), session.id);
+                let list = self.lists.entry(host.clone()).or_default();
                 // Pinned or unpinned elsewhere — another window, the phone:
                 // to the line here too (D115). This client's own pins are on
                 // the list before the daemon's echo, and neither the echo
@@ -358,7 +358,7 @@ impl<K: Key> Sessions<K> {
                     self.order.pin(incoming, key);
                     out.push(Effect::OrderChanged);
                 }
-                out.push(Effect::Rows(computer));
+                out.push(Effect::Rows(host));
                 // A change in place moves no row: an agent's state comes
                 // far more often than a new session or a pin.
                 if added || flipped {
@@ -366,21 +366,21 @@ impl<K: Key> Sessions<K> {
                 }
             }
             Update::SessionRemoved { session } => {
-                let key = K::new(computer.clone(), session);
+                let key = K::new(host.clone(), session);
                 let before = self.order.keys().len();
                 self.order.retain(|k| *k != key);
                 if self.order.keys().len() != before {
                     out.push(Effect::OrderChanged);
                 }
-                if self.lists.get_mut(&computer).is_some_and(|list| list.remove(session)) {
-                    out.push(Effect::Rows(computer));
+                if self.lists.get_mut(&host).is_some_and(|list| list.remove(session)) {
+                    out.push(Effect::Rows(host));
                 }
                 self.arrange(out);
             }
             // The terminal's title, between two changes of the session;
             // never a name (S4).
             Update::Meta(meta) => {
-                if let (Some(title), Some(list)) = (&meta.title, self.lists.get_mut(&computer)) {
+                if let (Some(title), Some(list)) = (&meta.title, self.lists.get_mut(&host)) {
                     list.set_title(meta.session, title);
                 }
             }
@@ -389,31 +389,31 @@ impl<K: Key> Sessions<K> {
     }
 
     fn pin(&mut self, key: K, pinned: bool, out: &mut Vec<Effect<K>>) {
-        let computer = key.computer();
-        if !self.online.contains(&computer) {
-            out.push(Effect::Refused(computer));
+        let host = key.host();
+        if !self.online.contains(&host) {
+            out.push(Effect::Refused(host));
             return;
         }
         if self.get(&key).is_none_or(|s| s.pinned == pinned) {
             return;
         }
-        if let Some(list) = self.lists.get_mut(&computer) {
+        if let Some(list) = self.lists.get_mut(&host) {
             list.set_pinned(key.id(), pinned);
         }
         let incoming = self.incoming();
         self.order.pin(incoming, key.clone());
-        out.extend([Effect::SetPinned { key, pinned }, Effect::OrderChanged, Effect::Rows(computer)]);
+        out.extend([Effect::SetPinned { key, pinned }, Effect::OrderChanged, Effect::Rows(host)]);
         self.arrange(out);
     }
 
-    fn place(&mut self, key: K, index: usize, pinned: bool, among: Option<K::Computer>, out: &mut Vec<Effect<K>>) {
-        let computer = key.computer();
+    fn place(&mut self, key: K, index: usize, pinned: bool, among: Option<K::HostId>, out: &mut Vec<Effect<K>>) {
+        let host = key.host();
         let Some(was) = self.get(&key).map(|s| s.pinned) else { return };
-        if was != pinned && !self.online.contains(&computer) {
-            out.push(Effect::Refused(computer));
+        if was != pinned && !self.online.contains(&host) {
+            out.push(Effect::Refused(host));
             return;
         }
-        if let Some(list) = self.lists.get_mut(&computer) {
+        if let Some(list) = self.lists.get_mut(&host) {
             // On the list at once, so that the daemon's echo is no flip.
             list.set_pinned(key.id(), pinned);
         }
@@ -427,7 +427,7 @@ impl<K: Key> Sessions<K> {
         if was != pinned {
             out.push(Effect::SetPinned { key, pinned });
         }
-        out.extend([Effect::OrderChanged, Effect::Rows(computer)]);
+        out.extend([Effect::OrderChanged, Effect::Rows(host)]);
         self.arrange(out);
     }
 }
@@ -516,10 +516,10 @@ mod tests {
         assert_eq!(shown(&s), vec![k(1), k(3), k(2)]);
     }
 
-    /// D244: without the line to its computer a row is neither pinned nor
+    /// D244: without the link to its host a row is neither pinned nor
     /// moved across the line; inside its section it moves.
     #[test]
-    fn a_pin_waits_for_the_computer() {
+    fn a_pin_waits_for_the_host() {
         let mut s = sessions(&[1, 2, 3]);
         s.apply(Event::Online(0, false));
         assert_eq!(s.apply(Event::Pin(k(2), true)), [Effect::Refused(0)]);
@@ -530,10 +530,10 @@ mod tests {
         assert!(!s.get(&k(3)).unwrap().pinned);
     }
 
-    /// D210: a row of another computer goes between two of this one's and
-    /// stays there; a computer back with fewer sessions loses only those.
+    /// D210: a row of another host goes between two of this one's and
+    /// stays there; a host back with fewer sessions loses only those.
     #[test]
-    fn the_persons_order_mixes_computers() {
+    fn the_persons_order_mixes_hosts() {
         let mut s = sessions(&[1, 2]);
         s.apply(Event::Listed(3, vec![info(1)]));
         s.apply(Event::Online(3, true));
@@ -553,10 +553,10 @@ mod tests {
         assert!(shown(&s).is_empty());
     }
 
-    /// The phone moves a row among one computer's rows; the other
-    /// computer's keep their places.
+    /// The phone moves a row among one host's rows; the other
+    /// host's keep their places.
     #[test]
-    fn a_place_among_one_computer() {
+    fn a_place_among_one_host() {
         let mut s: Sessions<(String, u64)> = Sessions::default();
         let (a, b) = (String::from("a"), String::from("b"));
         s.apply(Event::Listed(a.clone(), vec![info(1), info(2)]));
@@ -569,7 +569,7 @@ mod tests {
 
     /// S2, D210: a row dragged down is put where it was let go — the
     /// gap it leaves is not counted twice; dragged up, at the gap; dragged
-    /// onto itself, nowhere new. Among one computer's rows the same.
+    /// onto itself, nowhere new. Among one host's rows the same.
     #[test]
     fn a_dragged_row_lands_where_it_was_let_go() {
         let mut s = sessions(&[1, 2, 3, 4]);
@@ -609,8 +609,8 @@ mod tests {
         assert_eq!(s.stop(&k(9)), None, "gone");
     }
 
-    /// S5, D201: a new session opens only where the line serves, in the
-    /// client's order of its computers.
+    /// S5, D201: a new session opens only where the link serves, in the
+    /// client's order of its hosts.
     #[test]
     fn a_new_session_opens_where_the_line_serves() {
         let mut s = sessions(&[1]);
@@ -675,7 +675,7 @@ mod tests {
 
     /// Two daemons number their sessions alike; the client tells them apart.
     #[test]
-    fn two_computers_with_the_same_ids_are_two_sessions() {
+    fn two_hosts_with_the_same_ids_are_two_sessions() {
         let mut s = sessions(&[1, 2]);
         s.apply(Event::Listed(3, vec![info(1)]));
         assert!(s.contains(&K::new(3, 1)) && s.contains(&k(1)));

@@ -252,7 +252,7 @@ mod events {
         let here = |raw: &str| decode_pwd(raw.as_bytes()).and_then(Location::here);
         assert_eq!(here("file:///tmp"), Some(PathBuf::from("/tmp")));
         assert_eq!(here("file://localhost/tmp"), Some(PathBuf::from("/tmp")));
-        assert_eq!(here(&format!("file://{}/tmp", molf_platform::host::name())), Some(PathBuf::from("/tmp")));
+        assert_eq!(here(&format!("file://{}/tmp", molf_platform::system::hostname())), Some(PathBuf::from("/tmp")));
         assert_eq!(here("/tmp"), Some(PathBuf::from("/tmp")), "a bare path names no machine");
         assert_eq!(here("file://surely-not-this-machine.example/tmp"), None);
         assert_eq!(here("kitty-shell-cwd://surely-not-this-machine.example/tmp"), None);

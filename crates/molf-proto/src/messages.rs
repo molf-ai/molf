@@ -396,11 +396,11 @@ pub struct ServerHello {
 /// Facts about the machine the daemon runs on.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Machine {
-    /// `gethostname(2)`: a `file://` link names this host when it is a file
+    /// `gethostname(2)`: a `file://` link names this hostname when it is a file
     /// of that machine (T8).
-    pub host: String,
-    /// What the computer is called (D218): `name` in its daemon.json, else
-    /// `host`. `StateChange::name` when it changes.
+    pub hostname: String,
+    /// What the host is called (D218): `name` in its daemon.json, else
+    /// `hostname`. `StateChange::name` when it changes.
     pub name: String,
     pub os: Os,
     /// The daemon's home, canonical as session folders are: what a client
@@ -586,7 +586,7 @@ pub struct DaemonState {
     /// `voice.enabled` in daemon.json (V8): with it off the window's key
     /// and the phone's microphone are not there.
     pub voice: bool,
-    /// What this computer is called (D218): `name` in daemon.json, else the
+    /// What this host is called (D218): `name` in daemon.json, else the
     /// host name. The hello says it too, for a client that never subscribes.
     pub name: String,
     /// The phone's extra key rows (MB6): to a paired phone only, `None` to

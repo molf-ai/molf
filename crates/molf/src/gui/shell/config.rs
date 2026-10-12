@@ -14,7 +14,7 @@ use crate::{
         look::{self, TerminalLook},
         scale,
         shell::Shell,
-        table::Computer,
+        table::HostId,
     },
     t,
 };
@@ -131,7 +131,7 @@ impl Shell {
             crate::i18n::select(&self.settings().appearance.language);
             self.apply_appearance(cx);
         }
-        self.follow_computers(cx);
+        self.follow_hosts(cx);
         cx.notify();
     }
 
@@ -217,10 +217,10 @@ impl Shell {
                     // outright, so they mean the same against it.
                     Err(ApplyError::Conflict(_)) if !retry => return shell.write_settings(true, cx),
                     // Not saved is never shown as saved: what the window
-                    // wrote of its computers is not expected any more.
+                    // wrote of its hosts is not expected any more.
                     Err(error) => {
                         shell.notice(crate::gui::problems::not_saved(&error), cx);
-                        shell.drive_computers(molf_core::computers::Event::WriteFailed, cx);
+                        shell.drive_hosts(molf_core::hosts::Event::WriteFailed, cx);
                     }
                     Ok(()) => {}
                 }
@@ -286,16 +286,16 @@ impl Shell {
 
     /// `settings::OpenFile` and the two others (C5): the file in a new tab,
     /// in the person's editor; without one, in the desktop's handler. The
-    /// file is `computer`'s: the window's own two are this machine's, the
+    /// file is `host`'s: the window's own two are this machine's, the
     /// daemon's is its machine's, and only an editor in a session there can
     /// open it — the desktop's handler cannot reach another machine.
-    pub fn open_config_file(&mut self, computer: Computer, path: PathBuf, window: WindowId, cx: &mut Context<Self>) {
+    pub fn open_config_file(&mut self, host: HostId, path: PathBuf, window: WindowId, cx: &mut Context<Self>) {
         // An empty variable is as good as none: `VISUAL=` must not hide `EDITOR`.
         let set = |name: &str| std::env::var(name).ok().filter(|e| !e.trim().is_empty());
         let editor = set("VISUAL").or_else(|| set("EDITOR"));
         // The file is on this machine: the desktop can open it, and its
         // folder can be made from here.
-        let local = self.line(computer).origin.is_here();
+        let local = self.link(host).reach.is_local();
         let editor = match editor {
             Some(editor) => editor,
             None if local => return cx.open_with_system(&path),
@@ -305,7 +305,7 @@ impl Shell {
         if self.layout.model().window(window).is_none() {
             return;
         }
-        let folder = path.parent().map(PathBuf::from).unwrap_or_else(|| self.home_or_root(computer));
+        let folder = path.parent().map(PathBuf::from).unwrap_or_else(|| self.home_or_root(host));
         if local {
             let _ = std::fs::create_dir_all(&folder);
         }
@@ -313,7 +313,7 @@ impl Shell {
         // takes it apart the way the person wrote it.
         let command = format!("{editor} {}", shell_quote(&path.display().to_string()));
         let program = (Some("/bin/sh".into()), vec!["-c".into(), command]);
-        self.spawn(computer, folder, program, Place::Window(window), cx);
+        self.spawn(host, folder, program, Place::Window(window), cx);
     }
 }
 

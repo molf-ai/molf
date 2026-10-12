@@ -9,7 +9,7 @@ publish.workspace = true
 # `molf-core`'s), and no knowledge of which executable is the daemon: the
 # caller hands that in. The window, the phone, the command line and the
 # tests all talk through this; the way to a daemon — its socket here, `ssh`
-# to another computer (`reach`) — too.
+# to another host (`reach`) — too.
 [dependencies]
 molf-proto.workspace = true
 # The phone's channel (MB5): the stream and the configuration of the TLS

@@ -55,7 +55,7 @@ pub fn run(dirs: &Dirs, replace: bool, build: &str, start: Duration) -> i32 {
         Ok(socket) => socket,
         Err(NoDaemon::OtherBuild { build: daemon, sessions }) => {
             // Counted here, where its processes are, so that the window
-            // treats a computer afar as it treats its own (D223).
+            // treats a host afar as it treats its own (D223).
             say(&ProxyStatus::BuildMismatch { daemon, proxy: build.to_string(), sessions });
             return 0;
         }

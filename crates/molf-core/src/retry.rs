@@ -1,27 +1,27 @@
-//! How often a computer out of reach is tried again (D222, D238), for every
-//! client: what the line ([`crate::line`]) keeps of a computer's time away.
+//! How often a host out of reach is tried again (D222, D238), for every
+//! client: what the link ([`crate::link`]) keeps of a host's time away.
 
 use std::time::{Duration, SystemTime};
 
-/// The pause between quick tries at a computer reached over the network —
+/// The pause between quick tries at a host reached over the network —
 /// by `ssh` from the window, by TLS from the phone. A try costs a
 /// handshake, and a machine out of reach is usually away for a while.
 pub const QUICK: Duration = Duration::from_secs(5);
-/// After `QUICK_TRIES` failed tries in a row, an unreachable computer is
+/// After `QUICK_TRIES` failed tries in a row, an unreachable host is
 /// tried once a minute (D222): a machine switched off for the day is not
 /// knocked on every few seconds, and one that only blinked is back at once.
 pub const QUICK_TRIES: u32 = 3;
 pub const SLOW: Duration = Duration::from_secs(60);
 
-/// The pace of tries at a computer out of reach, and what is kept about its
-/// time away. `F` is why the last try failed: the line's
-/// [`Failure`](crate::line::Failure).
+/// The pace of tries at a host out of reach, and what is kept about its
+/// time away. `F` is why the last try failed: the link's
+/// [`Failure`](crate::link::Failure).
 #[derive(Debug)]
 pub struct Retry<F> {
-    /// Failed tries in a row since the computer was last reached or the
+    /// Failed tries in a row since the host was last reached or the
     /// person asked for a try.
     tries: u32,
-    /// Since when the computer has been out of reach (D219).
+    /// Since when the host has been out of reach (D219).
     away_since: Option<SystemTime>,
     last_failure: Option<F>,
 }
@@ -57,7 +57,7 @@ impl<F> Retry<F> {
         *self = Self::default();
     }
 
-    /// The line was lost: the computer is away from now, though no try has
+    /// The link was lost: the host is away from now, though no try has
     /// failed yet.
     pub fn lost(&mut self, now: SystemTime) {
         self.away_since.get_or_insert(now);
@@ -100,7 +100,7 @@ mod tests {
         assert_eq!((retry.tries(), retry.away_since(), retry.last_failure()), (0, None, None));
     }
 
-    /// A lost line is away from the moment it was lost, before any try.
+    /// A lost link is away from the moment it was lost, before any try.
     #[test]
     fn a_lost_line_is_away_from_then() {
         let mut retry: Retry<()> = Retry::default();

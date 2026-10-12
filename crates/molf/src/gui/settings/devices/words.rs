@@ -63,7 +63,7 @@ fn ago(now: u64, then: u64) -> (&'static str, u64) {
     }
 }
 
-/// `YYYY-MM-DD HH:MM` in the computer's own time zone: a phone paired in
+/// `YYYY-MM-DD HH:MM` in the host's own time zone: a phone paired in
 /// the evening must not read as paired the next morning.
 fn local(secs: u64) -> String {
     match Local.timestamp_opt(secs as i64, 0).single() {

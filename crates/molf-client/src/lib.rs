@@ -9,9 +9,9 @@
 //!
 //! Beside the connection, the replica of a screen and what is read off it
 //! (D232): what every client does with the daemon's diffs. What a client
-//! decides — about its computers, its list, its windows — is not here but
+//! decides — about its hosts, its list, its windows — is not here but
 //! in `molf-core` (D249): this crate is the wire, and the way to it —
-//! this machine's daemon or another computer's through `ssh` (`reach`). The connection itself has
+//! this machine's daemon or another host's through `ssh` (`reach`). The connection itself has
 //! no tests here — every path through it is a path to a daemon, and
 //! `molf-server`'s tests drive it against a real one.
 
@@ -121,7 +121,7 @@ impl Client {
             let intended = thread.run(&mut framed, fd, &out_rx, &mut wake_reader, &sink);
             thread.alive.store(false, Ordering::Release);
             drop(said_goodbye);
-            // The close first: an answer cut off by it is the line's end,
+            // The close first: an answer cut off by it is the link's end,
             // not the daemon refusing the call — a list that never came is
             // no refused list.
             sink(Event::Closed { intended });

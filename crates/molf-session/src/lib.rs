@@ -136,9 +136,9 @@ impl Launch {
     }
 }
 
-/// The login shell — `molf_platform::host::login_shell`, where the window
+/// The login shell — `molf_platform::system::login_shell`, where the window
 /// reads it too (D231).
-pub use molf_platform::host::login_shell;
+pub use molf_platform::system::login_shell;
 
 /// What the engine has told us about the program so far. Kept outside the
 /// engine so the sidebar and the state snapshot can read it without a lock on

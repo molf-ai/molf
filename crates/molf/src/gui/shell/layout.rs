@@ -2,7 +2,7 @@
 //! decides — the restore at the start, the reconcile after a list, where a
 //! drop lands in the list — is `molf_core::layout`; here are
 //! `windows.json` that keeps it, the views of the terminals, and
-//! `reconcile`, which brings the GPUI windows in line with the model.
+//! `reconcile`, which brings the GPUI windows in link with the model.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     gui::{
         shell::{Dragged, Shell, ShellEvent, notices::show_notices, shell},
-        table::{Computer, Key},
+        table::{HostId, Key},
         terminal::TerminalView,
         window::WindowView,
     },
@@ -33,14 +33,14 @@ use crate::{
 
 /// `windows.json` (W12): the saved layout, versioned. The fields of `Saved`
 /// are spelled out rather than `#[serde(flatten)]`ed: flatten buffers the
-/// document and loses the key types of maps, so `computers` with a key
+/// document and loses the key types of maps, so `hosts` with a key
 /// `"1"` no longer read as `u16`, and the file was set aside on every start
-/// once another computer was in it.
+/// once another host was in it.
 #[derive(Serialize, Deserialize)]
 struct WindowsState {
     version: u32,
     #[serde(default)]
-    computers: BTreeMap<u16, String>,
+    hosts: BTreeMap<u16, String>,
     #[serde(default)]
     order: Order<SessionId>,
     layout: Workspace,
@@ -48,12 +48,12 @@ struct WindowsState {
 
 impl WindowsState {
     fn new(saved: Saved) -> Self {
-        let Saved { computers, order, layout } = saved;
-        Self { version: Self::VERSION, computers, order, layout }
+        let Saved { hosts, order, layout } = saved;
+        Self { version: Self::VERSION, hosts, order, layout }
     }
 
     fn saved(self) -> Saved {
-        Saved { computers: self.computers, order: self.order, layout: self.layout }
+        Saved { hosts: self.hosts, order: self.order, layout: self.layout }
     }
 }
 
@@ -127,7 +127,7 @@ impl Shell {
     }
 
     /// Run one model operation, then — if it changed anything — bring the
-    /// windows in line with it and write the layout down. An operation that
+    /// windows in link with it and write the layout down. An operation that
     /// changed nothing (a session with no tab gone, a tab selected again) is
     /// not news for the windows.
     pub fn apply<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Workspace) -> R) -> R {
@@ -144,7 +144,7 @@ impl Shell {
     fn carry_out_layout(&mut self, effects: Vec<Effect>, cx: &mut Context<Self>) {
         for effect in effects {
             match effect {
-                Effect::Spawn { computer, cwd, place } => self.spawn_at(computer, cwd, place, cx),
+                Effect::Spawn { host, cwd, place } => self.spawn_at(host, cwd, place, cx),
                 Effect::Changed { layout } => self.after_layout_change(layout, cx),
             }
         }
@@ -170,10 +170,10 @@ impl Shell {
     }
 
     /// Something let go in a gap of a strip: before its `index`-th tab, past
-    /// the end after the last one, or with `on_line` on the line between the
+    /// the end after the last one, or with `on_link` on the link between the
     /// sections (D123). A strip is the list laid on its side, so the gap is
     /// a place in the list — that of the tab it was dropped before, in that
-    /// tab's section; after the last tab, in its section; on the line, last
+    /// tab's section; after the last tab, in its section; on the link, last
     /// among the pinned — and the drop is the row's move there. The session
     /// joins the group at the same time.
     pub fn drop_in_strip(
@@ -181,14 +181,14 @@ impl Shell {
         dragged: Dragged,
         group: GroupId,
         index: usize,
-        on_line: bool,
+        on_link: bool,
         cx: &mut Context<Self>,
     ) {
         let moving = match dragged {
             Dragged::Tab(tab) => self.model().tab(tab).and_then(|t| t.session()),
             Dragged::Session(session) => Some(session),
         };
-        let drop = window::drop_in_strip(&self.layout.core, self.table.sessions(), moving, group, index, on_line);
+        let drop = window::drop_in_strip(&self.layout.core, self.table.sessions(), moving, group, index, on_link);
         self.drop_at(dragged, drop.place, cx);
         if let Some(row) = drop.row {
             let changes = self.table.arrange(row);
@@ -253,14 +253,14 @@ impl Shell {
     pub(in crate::gui) fn save(&mut self, cx: &mut Context<Self>) {
         let Some(writer) = &self.layout.writer else { return };
         let failure = writer.last_error();
-        // A computer still on trial is not the window's yet (D221).
-        let computers = self
-            .lines
+        // A host still on trial is not the window's yet (D221).
+        let hosts = self
+            .links
             .iter()
-            .filter(|(_, line)| !line.core.trial())
-            .filter_map(|(c, line)| Some((*c, line.origin.host()?.to_string())))
+            .filter(|(_, link)| !link.core.trial())
+            .filter_map(|(c, link)| Some((*c, link.reach.destination()?.to_string())))
             .collect();
-        let saved = self.layout.core.saved(computers, self.table.order().clone());
+        let saved = self.layout.core.saved(hosts, self.table.order().clone());
         writer.save_owned(WindowsState::new(saved));
         match failure {
             Some(reason) if !self.layout.write_failed => {
@@ -296,10 +296,10 @@ impl Shell {
         self.layout.model().window_of(session)
     }
 
-    /// The computer a new terminal of `window` goes to (D201): the one its
+    /// The host a new terminal of `window` goes to (D201): the one its
     /// active tab is on, this machine from an empty window.
-    pub fn computer_for(&self, window: WindowId) -> Computer {
-        window::front_computer(&self.layout.core, window)
+    pub fn host_for(&self, window: WindowId) -> HostId {
+        window::front_host(&self.layout.core, window)
     }
 
     /// The folder a new terminal opens in, from where the person is (S5).
@@ -309,12 +309,12 @@ impl Shell {
     }
 
     /// Where a new terminal of `window` opens (S5, D201): on `on`, or on
-    /// the computer of the tab in front, and in which folder
+    /// the host of the tab in front, and in which folder
     /// (`molf_core::window::new_terminal`).
-    pub fn new_terminal_at(&self, window: WindowId, on: Option<Computer>) -> (Computer, PathBuf) {
-        let home = |computer| {
-            let line = self.lines.get(&computer)?;
-            Some(line.machine.home.as_ref()?.as_path().to_path_buf())
+    pub fn new_terminal_at(&self, window: WindowId, on: Option<HostId>) -> (HostId, PathBuf) {
+        let home = |host| {
+            let link = self.links.get(&host)?;
+            Some(link.machine.home.as_ref()?.as_path().to_path_buf())
         };
         window::new_terminal(&self.layout.core, self.table.sessions(), window, on, home)
     }
@@ -352,8 +352,8 @@ impl Shell {
     }
 
     /// W12: the saved layout, minus the sessions this machine's daemon no
-    /// longer has, and those of another computer whose list came first;
-    /// the tabs of a computer not heard from yet wait for its list (it may
+    /// longer has, and those of another host whose list came first;
+    /// the tabs of a host not heard from yet wait for its list (it may
     /// be slow, or away). No file — one window with one terminal where `molf`
     /// was started.
     pub(in crate::gui) fn restore(&mut self, cx: &mut Context<Self>) {
@@ -381,13 +381,13 @@ impl Shell {
                 None
             }
         };
-        // The file names computers by the numbers of the run that wrote it;
+        // The file names hosts by the numbers of the run that wrote it;
         // this run's numbers are found by name.
-        let numbers: HashMap<String, Computer> = self
-            .lines
+        let numbers: HashMap<String, HostId> = self
+            .links
             .iter()
-            .filter(|(_, line)| !line.core.trial())
-            .filter_map(|(c, line)| Some((line.origin.host()?.to_string(), *c)))
+            .filter(|(_, link)| !link.core.trial())
+            .filter_map(|(c, link)| Some((link.reach.destination()?.to_string(), *c)))
             .collect();
         let launch = (self.launch.start_dir.clone(), self.launch.cwd.take());
         let edge = self.list_edge();
@@ -408,16 +408,16 @@ impl Shell {
     /// After a reconnect every subscription is made again. Sessions the daemon
     /// no longer has lose their tabs; a new run means new processes, which the
     /// views learn from the incarnations in the snapshot (PR7).
-    pub(in crate::gui) fn reconcile_after_reconnect(&mut self, computer: Computer, cx: &mut Context<Self>) {
-        let effects = self.layout.core.listed(computer, self.table.sessions(), self.launch.start_dir.clone());
+    pub(in crate::gui) fn reconcile_after_reconnect(&mut self, host: HostId, cx: &mut Context<Self>) {
+        let effects = self.layout.core.listed(host, self.table.sessions(), self.launch.start_dir.clone());
         let table = &self.table;
-        self.views.retain(|id, _| id.computer != computer || table.contains(*id));
+        self.views.retain(|id, _| id.host != host || table.contains(*id));
         self.carry_out_layout(effects, cx);
-        for tab in self.layout.model().sessions().into_iter().filter(|s| s.computer == computer) {
+        for tab in self.layout.model().sessions().into_iter().filter(|s| s.host == host) {
             self.ensure_view(tab, cx);
         }
         let look = self.look(cx);
-        for (id, (view, _)) in self.views.iter().filter(|(k, _)| k.computer == computer) {
+        for (id, (view, _)) in self.views.iter().filter(|(k, _)| k.host == host) {
             let info = self.table.get(*id).cloned();
             view.update(cx, |view, cx| {
                 if let Some(info) = info {
@@ -429,9 +429,9 @@ impl Shell {
         }
     }
 
-    /// A computer out of the window: its tabs with it.
-    pub(in crate::gui) fn drop_tabs_of(&mut self, computer: Computer, cx: &mut Context<Self>) {
-        let effects = self.layout.core.dropped(computer, self.table.sessions());
+    /// A host out of the window: its tabs with it.
+    pub(in crate::gui) fn drop_tabs_of(&mut self, host: HostId, cx: &mut Context<Self>) {
+        let effects = self.layout.core.dropped(host, self.table.sessions());
         self.carry_out_layout(effects, cx);
     }
 }
@@ -498,13 +498,13 @@ pub fn reconcile(cx: &mut App) {
 mod tests {
     use super::*;
 
-    /// The file of a run with another computer in it: the key `"1"` reads
+    /// The file of a run with another host in it: the key `"1"` reads
     /// as a number, and what is read writes back the same.
     #[test]
-    fn windows_json_with_another_computer_reads_back() {
+    fn windows_json_with_another_host_reads_back() {
         let text = r#"{
           "version": 1,
-          "computers": { "1": "rednite" },
+          "hosts": { "1": "rednite" },
           "order": [],
           "layout": {
             "windows": [{
@@ -512,7 +512,7 @@ mod tests {
               "bounds": { "x": 0.0, "y": 0.0, "width": 800.0, "height": 600.0 },
               "list_share": 0.22,
               "root": { "kind": "group", "id": 7, "tabs": [
-                { "id": 6, "session": { "computer": 1, "id": 42 } }
+                { "id": 6, "session": { "host": 1, "id": 42 } }
               ], "selected": 0 },
               "active_group": 7
             }],
@@ -522,9 +522,9 @@ mod tests {
         }"#;
         let state: WindowsState = serde_json::from_str(text).expect("windows.json reads");
         let saved = state.saved();
-        assert_eq!(saved.computers.get(&1).map(String::as_str), Some("rednite"));
+        assert_eq!(saved.hosts.get(&1).map(String::as_str), Some("rednite"));
         let again: WindowsState =
             serde_json::from_slice(&serde_json::to_vec(&WindowsState::new(saved.clone())).unwrap()).unwrap();
-        assert_eq!(again.computers, saved.computers);
+        assert_eq!(again.hosts, saved.hosts);
     }
 }

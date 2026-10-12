@@ -17,10 +17,10 @@ import molf.core.CursorSnapshot
 import molf.core.ExtraKeyInfo
 import molf.core.KeyRole
 import molf.core.ExtraKeyRow
-import molf.core.ComputerInfo
-import molf.core.ComputerKind
-import molf.core.ComputerReason
-import molf.core.ComputerStatus
+import molf.core.HostInfo
+import molf.core.HostKind
+import molf.core.HostReason
+import molf.core.HostStatus
 import molf.core.Listener
 import molf.core.Notice
 import molf.core.ScreenSnapshot
@@ -67,7 +67,7 @@ class CoreBridgeTest {
         get() {
             val f = bridge.frame.value ?: return null
             val shown = state.screen as? Screen.Terminal ?: return null
-            return f.screen.takeIf { f.computer == shown.computer && f.session == shown.session }
+            return f.screen.takeIf { f.host == shown.host && f.session == shown.session }
         }
 
     @After
@@ -78,15 +78,15 @@ class CoreBridgeTest {
     // ------------------------------------------------------------ callbacks
 
     @Test
-    fun computersChangedReplacesTheList() {
-        core.computers = listOf(workstation)
-        listener.computersChanged()
-        assertEquals(listOf(workstation), state.computers)
+    fun hostsChangedReplacesTheList() {
+        core.hosts = listOf(workstation)
+        listener.hostsChanged()
+        assertEquals(listOf(workstation), state.hosts)
     }
 
     @Test
-    fun sessionsChangedLoadsThatComputerAndKeepsTheOthers() {
-        core.computers = listOf(workstation, computer("a"), computer("b"))
+    fun sessionsChangedLoadsThatHostAndKeepsTheOthers() {
+        core.hosts = listOf(workstation, host("a"), host("b"))
         core.sessions["a"] = listOf(shell)
         listener.sessionsChanged("a")
         core.sessions["b"] = listOf(agent)
@@ -94,7 +94,7 @@ class CoreBridgeTest {
         // The workstation, current as the first paired, has its list too.
         assertEquals(mapOf(workstation.id to emptyList(), "a" to listOf(shell), "b" to listOf(agent)), state.sessions)
         assertEquals(on(workstation.id), state.current)
-        // A computer not paired keeps no list.
+        // A host not paired keeps no list.
         core.sessions["x"] = listOf(shell)
         listener.sessionsChanged("x")
         assertFalse("x" in state.sessions)
@@ -103,27 +103,27 @@ class CoreBridgeTest {
     /// Forgotten and paired again: its list is asked for anew, not the one
     /// it had before shown again (and kept from being asked for).
     @Test
-    fun aComputerPairedAgainShowsItsFreshList() {
-        core.computers = listOf(computer("a"), computer("b"))
+    fun aHostPairedAgainShowsItsFreshList() {
+        core.hosts = listOf(host("a"), host("b"))
         core.sessions["b"] = listOf(shell)
         val rows = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("F1", null, KeyRole.ENGINE))))
         core.extraKeys = rows
         listener.settingsChanged("b")
-        listener.computersChanged()
+        listener.hostsChanged()
         bridge.choose(on("b"))
         assertEquals(listOf(shell), state.sessions["b"])
         assertEquals(rows, state.extraKeys["b"])
 
-        core.computers = listOf(computer("a"))
+        core.hosts = listOf(host("a"))
         core.answer = { on("a") }
-        listener.computersChanged()
+        listener.hostsChanged()
         assertEquals(setOf("a"), state.sessions.keys)
         assertEquals(setOf("a"), state.extraKeys.keys)
         core.answer = { it }
 
         core.sessions["b"] = listOf(agent)
-        core.computers = listOf(computer("a"), computer("b"))
-        listener.computersChanged()
+        core.hosts = listOf(host("a"), host("b"))
+        listener.hostsChanged()
         bridge.choose(on("b"))
         assertEquals(listOf(agent), state.sessions["b"])
     }
@@ -142,7 +142,7 @@ class CoreBridgeTest {
         showTerminal("a", 1u)
         core.sessions["a"] = listOf(agent, shell)
         listener.sessionsChanged("a")
-        // Another computer losing a session of the same number is not ours.
+        // Another host losing a session of the same number is not ours.
         core.sessions["b"] = emptyList()
         listener.sessionsChanged("b")
         assertEquals(Screen.Terminal("a", 1u), state.screen)
@@ -194,10 +194,10 @@ class CoreBridgeTest {
         assertEquals(4uL, shownScreen?.generation)
     }
 
-    /// The rows are the core's for every computer: its daemon's, or the
-    /// defaults until they come (MB6); a new computer's are asked once.
+    /// The rows are the core's for every host: its daemon's, or the
+    /// defaults until they come (MB6); a new host's are asked once.
     @Test
-    fun settingsChangedKeepsRowsPerComputer() {
+    fun settingsChangedKeepsRowsPerHost() {
         val rows = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("F1", null, KeyRole.ENGINE))))
         val other = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("ESC", null, KeyRole.ENGINE))))
         core.extraKeys = rows
@@ -205,17 +205,17 @@ class CoreBridgeTest {
         core.extraKeys = other
         listener.settingsChanged("b")
         assertEquals(mapOf("a" to rows, "b" to other), state.extraKeys)
-        core.computers = listOf(computer("a"), computer("c"))
-        listener.computersChanged()
+        core.hosts = listOf(host("a"), host("c"))
+        listener.hostsChanged()
         assertEquals(mapOf("a" to rows, "c" to other), state.extraKeys)
     }
 
     /// Whether the microphone is offered is a field of the state, asked of
-    /// the core when settings or computers move (D203), not while drawing.
+    /// the core when settings or hosts move (D203), not while drawing.
     @Test
     fun whoHearsADictationFollowsTheSettings() {
-        core.computers = listOf(computer("a"), computer("b"))
-        listener.computersChanged()
+        core.hosts = listOf(host("a"), host("b"))
+        listener.hostsChanged()
         assertEquals(setOf("a", "b"), state.hearing)
         core.voice = false
         listener.settingsChanged("a")
@@ -223,31 +223,31 @@ class CoreBridgeTest {
         core.voice = true
         listener.settingsChanged("b")
         assertEquals(setOf("a", "b"), state.hearing)
-        core.computers = listOf(computer("a"))
-        listener.computersChanged()
+        core.hosts = listOf(host("a"))
+        listener.hostsChanged()
         assertEquals(setOf("a"), state.hearing)
     }
 
-    /// Runs on and "All computers" are the core's answers, taken as they
-    /// move (D255, D149): Kotlin does not count computers itself.
+    /// Runs on and "All hosts" are the core's answers, taken as they
+    /// move (D255, D149): Kotlin does not count hosts itself.
     @Test
-    fun runsOnAndAllComputersAreTheCores() {
-        core.computers = listOf(computer("a"), computer("b"))
-        listener.computersChanged()
-        assertTrue(state.allComputers)
+    fun runsOnAndAllHostsAreTheCores() {
+        core.hosts = listOf(host("a"), host("b"))
+        listener.hostsChanged()
+        assertTrue(state.allHosts)
         assertNull(state.runsOn)
         core.runsOn = RunsOn.Automatic
         listener.settingsChanged("b")
         assertEquals(RunsOn.Automatic, state.runsOn)
-        core.computers = listOf(computer("a"))
+        core.hosts = listOf(host("a"))
         core.runsOn = null
-        listener.computersChanged()
-        assertFalse(state.allComputers)
+        listener.hostsChanged()
+        assertFalse(state.allHosts)
         assertNull(state.runsOn)
     }
 
     @Test
-    fun dictationDoesNotStartOnAComputerWithVoiceOff() {
+    fun dictationDoesNotStartOnAHostWithVoiceOff() {
         val context = RuntimeEnvironment.getApplication() as Context
         core.voice = false
         listener.settingsChanged("a")
@@ -298,10 +298,10 @@ class CoreBridgeTest {
     // ------------------------------------------------------------ pairing
 
     @Test
-    fun pairingOpensTheSessionsOfTheNewComputer() {
-        onComputer("a")
+    fun pairingOpensTheSessionsOfTheNewHost() {
+        onHost("a")
         core.pair = { "h" }
-        core.computers = core.computers + computer("h")
+        core.hosts = core.hosts + host("h")
         core.sessions["h"] = listOf(shell)
         bridge.show(Screen.Pair)
         bridge.pair("molf://pair?…")
@@ -313,13 +313,13 @@ class CoreBridgeTest {
         assertEquals(listOf(shell), state.sessions["h"])
     }
 
-    // ------------------------------------------------------------ the current computer (D149)
+    // ------------------------------------------------------------ the current host (D149)
 
-    /// Which computer stands is the core's rule (`Current::resolve`, layer
+    /// Which host stands is the core's rule (`Current::resolve`, layer
     /// 1); here: the bridge shows what the core answers and keeps it.
     @Test
-    fun theKeptComputerIsCurrentFromTheStart() {
-        core.computers = listOf(computer("a"), computer("b"))
+    fun theKeptHostIsCurrentFromTheStart() {
+        core.hosts = listOf(host("a"), host("b"))
         core.kept = on("b")
         core.wanted.clear()
         val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline) { _, _ -> core }
@@ -330,7 +330,7 @@ class CoreBridgeTest {
 
     @Test
     fun whatTheCoreAnswersIsShownAndKept() {
-        core.computers = listOf(computer("a"), computer("b"))
+        core.hosts = listOf(host("a"), host("b"))
         core.answer = { on("a") }
         val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline) { _, _ -> core }
         assertEquals(on("a"), bridge.state.value.current)
@@ -340,8 +340,8 @@ class CoreBridgeTest {
     /// D239: what an earlier build kept in its preferences is asked for
     /// once — the app reads it once and removes it.
     @Test
-    fun theFormerlyKeptComputerIsAskedForOnce() {
-        core.computers = listOf(computer("a"), computer("b"))
+    fun theFormerlyKeptHostIsAskedForOnce() {
+        core.hosts = listOf(host("a"), host("b"))
         core.wanted.clear()
         val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline, formerCurrent = "b") { _, _ -> core }
         assertEquals(listOf<Current?>(on("b")), core.wanted)
@@ -357,10 +357,10 @@ class CoreBridgeTest {
     }
 
     @Test
-    fun choosingAComputerMakesItCurrentAndKeepsIt() {
-        core.computers = listOf(computer("a"), computer("b"))
+    fun choosingAHostMakesItCurrentAndKeepsIt() {
+        core.hosts = listOf(host("a"), host("b"))
         core.sessions["b"] = listOf(shell)
-        listener.computersChanged()
+        listener.hostsChanged()
         assertEquals(on("a"), state.current)
         bridge.choose(on("b"))
         assertEquals(on("b"), state.current)
@@ -386,7 +386,7 @@ class CoreBridgeTest {
                 batch.forEach { it.run() }
             }
         }
-        core.computers = listOf(computer("a"), computer("b"))
+        core.hosts = listOf(host("a"), host("b"))
         val bridge = CoreBridge(NoStorage, "jvm", scope = pool, pty = inline, control = inline) { _, _ -> core }
         drainBackwards()
         assertEquals(on("a"), core.kept)
@@ -399,38 +399,38 @@ class CoreBridgeTest {
         assertEquals(on("a"), core.kept)
     }
 
-    /// The computers moved: the core is asked again with what is shown.
+    /// The hosts moved: the core is asked again with what is shown.
     @Test
-    fun forgettingTheCurrentComputerAsksTheCoreAgain() {
-        core.computers = listOf(computer("a"), computer("b"))
-        listener.computersChanged()
+    fun forgettingTheCurrentHostAsksTheCoreAgain() {
+        core.hosts = listOf(host("a"), host("b"))
+        listener.hostsChanged()
         bridge.choose(on("b"))
-        core.computers = listOf(computer("a"))
+        core.hosts = listOf(host("a"))
         core.answer = { on("a") }
-        listener.computersChanged()
+        listener.hostsChanged()
         assertEquals(on("b"), core.wanted.last())
         assertEquals(on("a"), state.current)
         core.answer = { null }
-        core.computers = emptyList()
-        listener.computersChanged()
+        core.hosts = emptyList()
+        listener.hostsChanged()
         assertNull(state.current)
     }
 
     @Test
-    fun aNotificationOpensItsSessionOnItsComputer() {
-        core.computers = listOf(computer("a"), computer("b"))
-        listener.computersChanged()
+    fun aNotificationOpensItsSessionOnItsHost() {
+        core.hosts = listOf(host("a"), host("b"))
+        listener.hostsChanged()
         showTerminal("a", 1u)
         core.calls.clear()
         bridge.openFromNotification("b", 2u)
         assertEquals(on("b"), state.current)
         assertEquals(Screen.Terminal("b", 2u), state.screen)
         assertEquals(listOf("detach a 1", "sessions b", "markSeen b 2", "attach b 2 40x20"), core.calls)
-        // Back lands among that computer's sessions.
+        // Back lands among that host's sessions.
         bridge.back()
         assertEquals(Screen.Home, state.screen)
         assertEquals(on("b"), state.current)
-        // A computer no longer paired: nothing opens.
+        // A host no longer paired: nothing opens.
         bridge.openFromNotification("x", 1u)
         assertEquals(Screen.Home, state.screen)
     }
@@ -515,7 +515,7 @@ class CoreBridgeTest {
     @Test
     fun newSessionSpawnsAtTheLastKnownSizeAndOpensIt() {
         core.spawn = { 7u }
-        onComputer("a")
+        onHost("a")
         bridge.newSession()
         assertEquals(listOf("spawn a 40x20", "markSeen a 7", "attach a 7 40x20"), core.calls)
         assertEquals(Screen.Terminal("a", 7u), state.screen)
@@ -526,15 +526,15 @@ class CoreBridgeTest {
     @Test
     fun newSessionThatFailsStays() {
         core.spawn = { throw CoreException.Failed("") }
-        onComputer("a")
+        onHost("a")
         bridge.newSession()
         assertNull(state.notice)
         assertEquals(Screen.Home, state.screen)
     }
 
     @Test
-    fun renameAndPinGoToTheRowsComputerAndCloseTheirStep() {
-        onComputer("a")
+    fun renameAndPinGoToTheRowsHostAndCloseTheirStep() {
+        onHost("a")
         bridge.showRename("a", 1u)
         assertEquals(SessionId("a", 1u), state.renaming)
         bridge.dismissDialog()
@@ -544,7 +544,7 @@ class CoreBridgeTest {
         assertNull(state.renaming)
         bridge.setPinned("a", 1u, true)
         bridge.rename("a", 1u, null)
-        // A row of another computer, as the list of all shows it.
+        // A row of another host, as the list of all shows it.
         bridge.setPinned("b", 3u, false)
         assertEquals(listOf("rename a 1 x", "setPinned a 1 true", "rename a 1 null", "setPinned b 3 false"), core.calls)
     }
@@ -559,13 +559,13 @@ class CoreBridgeTest {
         val lane = mutableListOf<Runnable>()
         val control = CoroutineScope(Executor { lane += it }.asCoroutineDispatcher())
         core.sessions["a"] = listOf(shell)
-        core.computers = listOf(computer("a"))
+        core.hosts = listOf(host("a"))
         val bridge = CoreBridge(NoStorage, "jvm", scope = pool, pty = inline, control = control) { _, l ->
             listener = l
             core
         }
         core.stop = { _, _ -> Stop.Kill(4u) }
-        listener.computersChanged()
+        listener.hostsChanged()
         core.calls.clear()
         // Whatever the pool holds runs backwards, as it may.
         while (pooled.isNotEmpty()) pooled.reversed().also { pooled.clear() }.forEach { it.run() }
@@ -574,40 +574,40 @@ class CoreBridgeTest {
         bridge.rename("a", 2u, null)
         bridge.setPinned("a", 2u, true)
         bridge.reorder("a", 2u, 0, true)
-        bridge.setVoiceComputer("a")
+        bridge.setVoiceHost("a")
         bridge.askStop("a", 2u)
         bridge.forget("a")
         assertEquals(emptyList<Runnable>(), pooled)
         while (lane.isNotEmpty()) lane.toList().also { lane.clear() }.forEach { it.run() }
         assertEquals(
-            listOf("rename a 2 x", "rename a 2 null", "setPinned a 2 true", "reorder a 2 0 true", "setVoiceComputer a", "stopSession a 2 4", "forget a"),
+            listOf("rename a 2 x", "rename a 2 null", "setPinned a 2 true", "reorder a 2 0 true", "setVoiceHost a", "stopSession a 2 4", "forget a"),
             core.calls,
         )
     }
 
     @Test
-    fun reorderGoesToTheRowsComputer() {
+    fun reorderGoesToTheRowsHost() {
         bridge.reorder("a", 1u, 2, true)
         assertEquals(listOf("reorder a 1 2 true"), core.calls)
     }
 
-    /// Plan/remote.md, step 8: all computers at once while there are two,
-    /// each one's sessions loaded; a new session there names its computer.
+    /// Plan/remote.md, step 8: all hosts at once while there are two,
+    /// each one's sessions loaded; a new session there names its host.
     @Test
-    fun allComputersShowsEveryComputerAndAsksWhereANewSessionGoes() {
-        core.computers = listOf(computer("a"), computer("b"))
+    fun allHostsShowsEveryHostAndAsksWhereANewSessionGoes() {
+        core.hosts = listOf(host("a"), host("b"))
         core.sessions["a"] = listOf(shell)
         core.sessions["b"] = listOf(agent)
         // Where a new session can go is the core's word (S5).
         core.targets = listOf("b")
-        listener.computersChanged()
+        listener.hostsChanged()
         bridge.choose(Current.All)
         assertEquals(Current.All, state.current)
         assertEquals(listOf("b"), state.targets)
         assertEquals(setOf("a", "b"), state.sessions.keys)
         core.spawn = { 9u }
         bridge.newSession()
-        assertEquals("no computer named, none chosen", emptyList<String>(), core.calls.filter { it.startsWith("spawn") })
+        assertEquals("no host named, none chosen", emptyList<String>(), core.calls.filter { it.startsWith("spawn") })
         bridge.newSession("b")
         assertEquals(Screen.Terminal("b", 9u), state.screen)
     }
@@ -618,7 +618,7 @@ class CoreBridgeTest {
     fun stopAsksOnlyWhenTheCoreSaysSo() {
         core.sessions["a"] = listOf(agent, shell)
         core.stop = { _, id -> if (id == agent.id) Stop.Ask(3u) else Stop.Kill(1u) }
-        onComputer("a")
+        onHost("a")
 
         bridge.askStop("a", shell.id)
         assertEquals(listOf("stopSession a 2 1"), core.calls)
@@ -703,30 +703,30 @@ class CoreBridgeTest {
 
     // ------------------------------------------------------------ fixtures
 
-    private val workstation = ComputerInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), ComputerStatus(ComputerKind.CONNECTED, ComputerReason.CONNECTED, null), 2u, 1u, false, false, false)
+    private val workstation = HostInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), HostStatus(HostKind.CONNECTED, HostReason.CONNECTED, null), 2u, 1u, false, false, false)
     private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", pinned = false, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
     private val shell = SessionRow(2u, 1u, "~", "/home/me", pinned = false, running = true, agent = null)
     private val picture = ScreenSnapshot(3u, 40u, emptyList(), 0u, ScrollPosition(0u, 0f), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
 
-    private fun computer(id: String) = ComputerInfo(id, id, listOf("10.0.0.1:7337"), ComputerStatus(ComputerKind.CONNECTED, ComputerReason.CONNECTED, null), 0u, 0u, false, false, false)
+    private fun host(id: String) = HostInfo(id, id, listOf("10.0.0.1:7337"), HostStatus(HostKind.CONNECTED, HostReason.CONNECTED, null), 0u, 0u, false, false, false)
 
-    private fun on(id: String) = Current.Computer(id)
+    private fun on(id: String) = Current.Host(id)
 
     /// `id` paired and current, with nothing asked of the core yet.
-    private fun onComputer(id: String) {
-        core.computers = core.computers.filter { it.id != id } + computer(id)
-        listener.computersChanged()
+    private fun onHost(id: String) {
+        core.hosts = core.hosts.filter { it.id != id } + host(id)
+        listener.hostsChanged()
         bridge.choose(on(id))
         core.calls.clear()
     }
 
-    /// A terminal in front with its first screen already on it, on a computer
+    /// A terminal in front with its first screen already on it, on a host
     /// whose voice setting the bridge has heard.
-    private fun showTerminal(computer: String, session: ULong) {
-        listener.settingsChanged(computer)
-        bridge.openTerminal(computer, session)
+    private fun showTerminal(host: String, session: ULong) {
+        listener.settingsChanged(host)
+        bridge.openTerminal(host, session)
         core.screen = picture
-        listener.screenChanged(computer, session)
+        listener.screenChanged(host, session)
         assertEquals(picture, shownScreen)
     }
 
@@ -752,48 +752,48 @@ internal fun inlineScope(handler: CoroutineExceptionHandler? = null): CoroutineS
 /// one line each.
 private class ScriptedCore : CoreInterface {
     val calls = mutableListOf<String>()
-    var computers: List<ComputerInfo> = emptyList()
+    var hosts: List<HostInfo> = emptyList()
     /// What the core keeps as shown, and what it was asked for.
     var kept: Current? = null
     val wanted = mutableListOf<Current?>()
     /// What it answers when asked what home shows: by default what was
     /// asked for, else what it keeps, else the first.
-    var answer: (Current?) -> Current? = { w -> w ?: kept ?: computers.firstOrNull()?.let { Current.Computer(it.id) } }
+    var answer: (Current?) -> Current? = { w -> w ?: kept ?: hosts.firstOrNull()?.let { Current.Host(it.id) } }
     var targets: List<String> = emptyList()
     var stop: (String, ULong) -> Stop? = { _, _ -> null }
     val sessions = mutableMapOf<String, List<SessionRow>>()
     var screen: ScreenSnapshot? = null
     var extraKeys: List<ExtraKeyRow> = emptyList()
     var voice = true
-    var pair: () -> String = { "computer" }
+    var pair: () -> String = { "host" }
     var spawn: () -> ULong = { 1u }
     var level = 0f
     private var fed = 0
 
     override fun initLogging() {}
     override fun fingerprint(): String? = null
-    override fun computers(): List<ComputerInfo> = computers
-    override fun sessions(computer: String): List<SessionRow> {
-        calls += "sessions $computer"
-        return sessions[computer].orEmpty()
+    override fun hosts(): List<HostInfo> = hosts
+    override fun sessions(host: String): List<SessionRow> {
+        calls += "sessions $host"
+        return sessions[host].orEmpty()
     }
     override fun pair(link: String): String = pair.invoke()
-    override fun forget(computer: String) { calls += "forget $computer" }
+    override fun forget(host: String) { calls += "forget $host" }
     override fun background() { calls += "background" }
     override fun foreground() { calls += "foreground" }
     override fun networkChanged() { calls += "networkChanged" }
-    override fun retryComputer(computer: String) { calls += "retryComputer $computer" }
-    override fun spawn(computer: String, cols: UShort, rows: UShort): ULong {
-        calls += "spawn $computer ${cols}x$rows"
+    override fun retryHost(host: String) { calls += "retryHost $host" }
+    override fun spawn(host: String, cols: UShort, rows: UShort): ULong {
+        calls += "spawn $host ${cols}x$rows"
         return spawn.invoke()
     }
-    override fun rename(computer: String, session: ULong, name: String?) { calls += "rename $computer $session $name" }
-    override fun setPinned(computer: String, session: ULong, pinned: Boolean) { calls += "setPinned $computer $session $pinned" }
-    override fun reorder(computer: String, session: ULong, index: UInt, pinned: Boolean) { calls += "reorder $computer $session $index $pinned" }
-    override fun stopOf(computer: String, session: ULong): Stop? = stop(computer, session)
-    override fun stopSession(computer: String, session: ULong, incarnation: UInt) { calls += "stopSession $computer $session $incarnation" }
+    override fun rename(host: String, session: ULong, name: String?) { calls += "rename $host $session $name" }
+    override fun setPinned(host: String, session: ULong, pinned: Boolean) { calls += "setPinned $host $session $pinned" }
+    override fun reorder(host: String, session: ULong, index: UInt, pinned: Boolean) { calls += "reorder $host $session $index $pinned" }
+    override fun stopOf(host: String, session: ULong): Stop? = stop(host, session)
+    override fun stopSession(host: String, session: ULong, incarnation: UInt) { calls += "stopSession $host $session $incarnation" }
     override fun spawnTargets(): List<String> = targets
-    override fun dictationStart(computer: String, session: ULong) { calls += "dictationStart $computer $session" }
+    override fun dictationStart(host: String, session: ULong) { calls += "dictationStart $host $session" }
     override fun dictationFeed(pcm: ByteArray): Float {
         calls += "dictationFeed"
         fed += 1
@@ -802,55 +802,55 @@ private class ScriptedCore : CoreInterface {
     override fun dictationSeconds(): Float = fed * 0.1f
     override fun dictationDiscard() { calls += "dictationDiscard" }
     override fun dictationStop() { calls += "dictationStop" }
-    override fun attach(computer: String, session: ULong, cols: UShort, rows: UShort) { calls += "attach $computer $session ${cols}x$rows" }
-    override fun detach(computer: String, session: ULong) { calls += "detach $computer $session" }
-    override fun resize(computer: String, session: ULong, cols: UShort, rows: UShort) { calls += "resize $computer $session ${cols}x$rows" }
+    override fun attach(host: String, session: ULong, cols: UShort, rows: UShort) { calls += "attach $host $session ${cols}x$rows" }
+    override fun detach(host: String, session: ULong) { calls += "detach $host $session" }
+    override fun resize(host: String, session: ULong, cols: UShort, rows: UShort) { calls += "resize $host $session ${cols}x$rows" }
     /// Runs while the picture is being read: what else happens meanwhile.
     var onScreen: (() -> Unit)? = null
-    override fun screen(computer: String, session: ULong): ScreenSnapshot? {
-        calls += "screen $computer $session"
+    override fun screen(host: String, session: ULong): ScreenSnapshot? {
+        calls += "screen $host $session"
         onScreen?.also { onScreen = null }?.invoke()
         return screen
     }
-    override fun key(computer: String, session: ULong, key: String, mods: UByte, text: String?) { calls += "key $computer $session $key mods=$mods text=$text" }
-    override fun text(computer: String, session: ULong, text: String) { calls += "text $computer $session $text" }
-    override fun extraKey(computer: String, session: ULong, name: String, mods: UByte) { calls += "extraKey $computer $session $name mods=$mods" }
-    override fun paste(computer: String, session: ULong, text: String) { calls += "paste $computer $session $text" }
-    override fun scroll(computer: String, session: ULong, rows: Float, col: UShort, row: UShort): ScrollPosition? {
-        calls += "scroll $computer $session $rows at $col,$row"
+    override fun key(host: String, session: ULong, key: String, mods: UByte, text: String?) { calls += "key $host $session $key mods=$mods text=$text" }
+    override fun text(host: String, session: ULong, text: String) { calls += "text $host $session $text" }
+    override fun extraKey(host: String, session: ULong, name: String, mods: UByte) { calls += "extraKey $host $session $name mods=$mods" }
+    override fun paste(host: String, session: ULong, text: String) { calls += "paste $host $session $text" }
+    override fun scroll(host: String, session: ULong, rows: Float, col: UShort, row: UShort): ScrollPosition? {
+        calls += "scroll $host $session $rows at $col,$row"
         return null
     }
-    override fun scrollSettle(computer: String, session: ULong): ScrollPosition? {
-        calls += "scrollSettle $computer $session"
+    override fun scrollSettle(host: String, session: ULong): ScrollPosition? {
+        calls += "scrollSettle $host $session"
         return null
     }
-    override fun markSeen(computer: String, session: ULong) { calls += "markSeen $computer $session" }
+    override fun markSeen(host: String, session: ULong) { calls += "markSeen $host $session" }
     var selected: SelectionSnapshot? = null
-    override fun selectWord(computer: String, session: ULong, col: Float, row: ULong): SelectionSnapshot? {
-        calls += "selectWord $computer $session $col,$row"
+    override fun selectWord(host: String, session: ULong, col: Float, row: ULong): SelectionSnapshot? {
+        calls += "selectWord $host $session $col,$row"
         return selected
     }
-    override fun selectExtend(computer: String, session: ULong, col: Float, row: ULong): SelectionSnapshot? {
-        calls += "selectExtend $computer $session $col,$row"
+    override fun selectExtend(host: String, session: ULong, col: Float, row: ULong): SelectionSnapshot? {
+        calls += "selectExtend $host $session $col,$row"
         return selected
     }
-    override fun selectHold(computer: String, session: ULong, end: Boolean): SelectionSnapshot? {
-        calls += "selectHold $computer $session $end"
+    override fun selectHold(host: String, session: ULong, end: Boolean): SelectionSnapshot? {
+        calls += "selectHold $host $session $end"
         return selected
     }
-    override fun selectClear(computer: String, session: ULong) { calls += "selectClear $computer $session" }
-    override fun selection(computer: String, session: ULong): SelectionSnapshot? = selected
-    override fun selectionTake(computer: String, session: ULong): SelectionRead? {
-        calls += "selectionTake $computer $session"
+    override fun selectClear(host: String, session: ULong) { calls += "selectClear $host $session" }
+    override fun selection(host: String, session: ULong): SelectionSnapshot? = selected
+    override fun selectionTake(host: String, session: ULong): SelectionRead? {
+        calls += "selectionTake $host $session"
         return null
     }
-    override fun selectionText(computer: String, session: ULong, read: SelectionRead): String? = null
-    override fun extraKeys(computer: String): List<ExtraKeyRow> = extraKeys
-    override fun dictationComputer(computer: String): String? = if (voice) computer else null
-    override fun setVoiceComputer(computer: String?) { calls += "setVoiceComputer $computer" }
+    override fun selectionText(host: String, session: ULong, read: SelectionRead): String? = null
+    override fun extraKeys(host: String): List<ExtraKeyRow> = extraKeys
+    override fun dictationHost(host: String): String? = if (voice) host else null
+    override fun setVoiceHost(host: String?) { calls += "setVoiceHost $host" }
     var runsOn: RunsOn? = null
     override fun runsOn(): RunsOn? = runsOn
-    override fun allStands(): Boolean = computers.size > 1
+    override fun allStands(): Boolean = hosts.size > 1
     override fun current(wanted: Current?): Current? {
         this.wanted += wanted
         return answer(wanted)

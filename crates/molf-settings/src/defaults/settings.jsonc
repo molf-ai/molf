@@ -56,15 +56,15 @@
     "device": null
   },
   "voice": {
-    // Which computer turns dictation into text, by its name in the window:
-    // null takes the computer of the session dictated into when its daemon
+    // Which host turns dictation into text, by its name in the window:
+    // null takes the host of the session dictated into when its daemon
     // has voice on, else the first one that has.
     "host": null
   },
-  // Other computers whose sessions this window shows beside this one's, by
+  // Other hosts whose sessions this window shows beside this one's, by
   // the name ssh knows them under: "devbox", or an alias of ~/.ssh/config.
   // Nothing to install by hand on the same system: the window finds an
   // installed molf-server of its build there, or puts its own there over
   // ssh.
-  "computers": []
+  "hosts": []
 }

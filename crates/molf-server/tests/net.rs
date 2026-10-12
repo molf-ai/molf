@@ -179,7 +179,7 @@ fn the_right_secret_pairs_and_the_device_then_logs_in_on_its_own() {
     // too on most machines.
     assert_eq!(link.addrs, daemon.hub.net_addrs());
     assert!(link.addrs.contains(&addr));
-    assert_eq!(link.name, molf_platform::host::name());
+    assert_eq!(link.name, molf_platform::system::hostname());
 
     let (guest, result) = pair(&link, &identity, "Pixel 8");
     assert!(matches!(result, CallResult::Ok), "{result:?}");
@@ -212,7 +212,7 @@ fn the_right_secret_pairs_and_the_device_then_logs_in_on_its_own() {
     }
 }
 
-/// The phone forgot this computer and the computer still remembers the
+/// The phone forgot this host and the host still remembers the
 /// phone: its certificate is let in as paired, and `Pair` with the code on
 /// screen pairs it again — the code is the proof (D130). A wrong code closes
 /// the window, and the known phone's connection goes on.

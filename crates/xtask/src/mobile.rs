@@ -29,7 +29,7 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let scenarios: Vec<&str> = if args.is_empty() {
-        vec!["computers", "sessions", "terminal", "manage", "background", "voice"]
+        vec!["hosts", "sessions", "terminal", "manage", "background", "voice"]
     } else {
         args.iter().map(String::as_str).collect()
     };
@@ -60,7 +60,7 @@ pub fn run(args: &[String]) -> ExitCode {
         for scenario in &scenarios {
             eprintln!("==> scenario {scenario}");
             match *scenario {
-                "computers" => scenarios::computers(&emulator, &out)?,
+                "hosts" => scenarios::hosts(&emulator, &out)?,
                 "sessions" => scenarios::sessions(&emulator, &out, &workspace)?,
                 "terminal" => scenarios::terminal(&emulator, &out, &workspace)?,
                 "manage" => scenarios::manage(&emulator, &out, &workspace)?,

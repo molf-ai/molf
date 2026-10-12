@@ -50,7 +50,7 @@ fn allowed_to_phones(call: &Call) -> bool {
             | Call::Scroll { .. }
             | Call::ReadSelection { .. }
             | Call::Transcribe { .. }
-            // A known phone that forgot this computer pairs again (D130);
+            // A known phone that forgot this host pairs again (D130);
             // with no window open the daemon refuses it like any code.
             | Call::Pair { .. }
     )

@@ -54,15 +54,15 @@ use find::{Matches, Search};
 
 use crate::{
     gui::{
-        computer::{
-            link::ClientSlot,
+        control::control,
+        host::{
+            driver::ClientSlot,
             status::{Action, Status},
         },
-        control::control,
         look::TerminalLook,
         scale::rems_from_px,
         shell,
-        table::{Computer, Key, key},
+        table::{HostId, Key, key},
         voice,
     },
     t,
@@ -79,9 +79,9 @@ const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 pub enum TerminalEvent {
     /// The person typed into this terminal, which is looking at it (S10).
     Typed,
-    /// Do what the session's computer's status offers now — try again,
+    /// Do what the session's host's status offers now — try again,
     /// start — not wait for the next retry (D211). Never a restart: that
-    /// closes every session there, and is asked on the computer's page.
+    /// closes every session there, and is asked on the host's page.
     Reconnect,
     /// Something the daemon refused, as words for the status bar.
     Problem(String),
@@ -91,8 +91,8 @@ pub enum TerminalEvent {
 const RESIZE_SETTLES: std::time::Duration = std::time::Duration::from_millis(120);
 
 pub struct TerminalView {
-    /// Whose daemon the session is on: the line its calls go down.
-    computer: Computer,
+    /// Whose daemon the session is on: the link its calls go down.
+    host: HostId,
     /// That line's client, read at every send (`ClientSlot`).
     client: ClientSlot,
     session: SessionId,
@@ -173,14 +173,14 @@ fn text_run(text: &str, line_break: bool) -> gpui_kit::accesskit::Node {
 
 impl TerminalView {
     pub fn new(
-        computer: Computer,
+        host: HostId,
         client: ClientSlot,
         info: SessionInfo,
         look: TerminalLook,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
-            computer,
+            host,
             client,
             session: info.id,
             grid: (info.cols, info.rows),
@@ -221,7 +221,7 @@ impl TerminalView {
     /// The session and the process behind this view right now: what a
     /// result that took its time checks before landing (V2).
     pub fn address(&self) -> (Key, u32) {
-        (key(self.computer, self.session), self.info.incarnation)
+        (key(self.host, self.session), self.info.incarnation)
     }
 
     fn running(&self) -> bool {
@@ -344,11 +344,11 @@ impl TerminalView {
         // without them (DM13).
         self.send_colors(cx);
         let view = cx.entity().downgrade();
-        let computer = self.computer;
+        let host = self.host;
         crate::gui::shell::later(cx, move |shell, _| {
             let call =
                 Call::Attach { session, cols, rows, interval_ms: None, observer: false, overscan: overscan(rows) };
-            shell.request(computer, call, move |_, result, cx| {
+            shell.request(host, call, move |_, result, cx| {
                 let Some(view) = view.upgrade() else { return };
                 view.update(cx, |view, cx| view.attached_with(result, cx));
             });
@@ -580,7 +580,7 @@ impl TerminalView {
     /// pressed in; a start needs a process here to type into.
     fn on_dictate(&mut self, _: &voice_actions::Dictate, _: &mut Window, cx: &mut Context<Self>) {
         let target = self.running().then(|| voice::Target {
-            session: key(self.computer, self.session),
+            session: key(self.host, self.session),
             incarnation: self.info.incarnation,
             view: cx.weak_entity(),
         });
@@ -763,7 +763,7 @@ impl Render for TerminalView {
 impl TerminalView {
     /// The line under a terminal with nothing to show from its daemon:
     /// codes to sentences here, where the words are chosen (L5 in the
-    /// archive); the daemon sends states, not text. Another computer
+    /// archive); the daemon sends states, not text. Another host
     /// without a line says what its state says everywhere (D236) — "molf
     /// can't reach …", "molf was stopped on …" — with its action: the person
     /// may not want to wait for the next try (D211).
@@ -771,29 +771,29 @@ impl TerminalView {
         let (far, status) = {
             let shell = shell::shell(cx);
             let shell = shell.read(cx);
-            (shell.far_name(self.computer), shell.status(self.computer))
+            (shell.far_name(self.host), shell.status(self.host))
         };
-        // What the computer's page would offer: start, try again, restart.
+        // What the host's page would offer: start, try again, restart.
         // A restart closes every session there, this one too: one small
         // click under a terminal is not where that is decided. The overlay
-        // says so, with the count, and leads to the computer's page.
+        // says so, with the count, and leads to the host's page.
         let action = status.action.filter(|_| far.is_some() && !self.connected);
         let failed = matches!(self.info.lifecycle, Lifecycle::Failed { .. });
         let sentences = overlay(far.is_some(), self.connected, failed, status)?;
         let theme = cx.theme();
-        let computer = self.computer;
+        let host = self.host;
         let button = action.map(|action| {
             let button = if action.replaces() {
-                Button::new("computer-settings")
-                    .debug_selector(|| "terminal-computer-settings".into())
-                    .label(t!("computer-settings"))
+                Button::new("host-settings")
+                    .debug_selector(|| "terminal-host-settings".into())
+                    .label(t!("host-settings"))
                     .on_click(move |_, _, cx| {
-                        crate::gui::settings::open_on(Some(crate::gui::settings::Section::Computer), Some(computer), cx)
+                        crate::gui::settings::open_on(Some(crate::gui::settings::Section::HostId), Some(host), cx)
                     })
             } else {
                 Button::new("reconnect")
                     .debug_selector(|| "terminal-reconnect".into())
-                    .label(crate::gui::computer::status::label(action))
+                    .label(crate::gui::host::status::label(action))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Reconnect)))
             };
             button.small()
@@ -836,7 +836,7 @@ fn link_target(url: SharedString, bg: gpui_kit::Hsla, fg: gpui_kit::Hsla, border
 }
 
 /// What the line under a terminal says, as sentences shown side by side,
-/// each whole — never glued into one. Another computer without a line
+/// each whole — never glued into one. Another host without a link
 /// says its state's title (D236), and a restart there what it costs.
 fn overlay(far: bool, connected: bool, failed: bool, status: Status) -> Option<Vec<String>> {
     match (connected, far) {
@@ -859,24 +859,24 @@ mod tests {
     use super::mouse::{take_whole, wire_button};
     use super::*;
 
-    /// D236: a terminal of another computer out of reach says what the
-    /// computer's state says — "molf can't reach …" — not words of its own.
+    /// D236: a terminal of another host out of reach says what the
+    /// host's state says — "molf can't reach …" — not words of its own.
     #[test]
-    fn a_far_terminal_without_its_line_says_the_computers_state() {
-        use molf_core::line::{Event, window::Line};
+    fn a_far_terminal_without_its_link_says_the_hosts_state() {
+        use molf_core::link::{Event, window::Link};
 
-        use crate::gui::computer::{origin::Origin, status};
-        let mut line = Line::new(Origin::Ssh { host: "devbox".into() }.policy(None), false);
-        line.apply(Event::Start);
-        line.apply(Event::Reached(1));
-        line.apply(Event::Closed { attempt: 1, intended: false, at: std::time::SystemTime::now() });
+        use crate::gui::host::{reach::Reach, status};
+        let mut link = Link::new(Reach::Ssh { destination: "devbox".into() }.policy(None), false);
+        link.apply(Event::Start);
+        link.apply(Event::Reached(1));
+        link.apply(Event::Closed { attempt: 1, intended: false, at: std::time::SystemTime::now() });
         let facts =
             status::Context { name: "devbox", several: true, sessions: &[], daemon_log: std::path::Path::new("/l") };
-        let state = status::of(&line, &facts);
+        let state = status::of(&link, &facts);
         assert_eq!(state.action, Some(Action::Retry));
         let said = overlay(true, false, false, state).unwrap();
-        assert_eq!(said, vec![t!("computer-cant-reach-title", computer = "devbox")]);
-        assert_eq!(overlay(false, true, false, status::of(&line, &facts)), None);
+        assert_eq!(said, vec![t!("host-cant-reach-title", host = "devbox")]);
+        assert_eq!(overlay(false, true, false, status::of(&link, &facts)), None);
     }
 
     #[test]

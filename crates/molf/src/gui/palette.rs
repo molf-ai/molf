@@ -163,14 +163,14 @@ impl Palette {
             match need {
                 Need::Terminal if !has_tab => return Some(t!("palette-no-terminal")),
                 Need::Tab if !has_tab => return Some(t!("palette-no-tab")),
-                // The computer a new terminal of this window would go to.
-                Need::Daemon if !shell.connected_to(shell.computer_for(self.window)) => {
-                    return Some(shell.disconnected(shell.computer_for(self.window)));
+                // The host a new terminal of this window would go to.
+                Need::Daemon if !shell.connected_to(shell.host_for(self.window)) => {
+                    return Some(shell.disconnected(shell.host_for(self.window)));
                 }
                 Need::Voice => {
                     if let Some(why) = shell.voice_unavailable() {
                         // Off in every daemon: with several, none is named.
-                        let several = shell.computers().len() > 1;
+                        let several = shell.hosts().len() > 1;
                         return Some(why.sentence(|| {
                             if several { t!("palette-no-voice-anywhere") } else { t!("palette-no-voice") }
                         }));

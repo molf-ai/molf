@@ -1,4 +1,4 @@
-//! The window's line to the daemon (DM1, PR16, A7).
+//! The window's link to the daemon (DM1, PR16, A7).
 //!
 //! Everything that may wait — finding the daemon, starting one, the socket —
 //! happens off the GPUI thread. What comes back travels through one
@@ -30,10 +30,10 @@ use molf_proto::{
 };
 use parking_lot::Mutex;
 
-pub enum LinkEvent {
-    /// Connected. The client is what the line's calls go through and what
+pub enum DriverEvent {
+    /// Connected. The client is what the link's calls go through and what
     /// terminals talk to directly — input and screens; a stand-in daemon in
-    /// the tests has none. Handed to the line, which is its one keeper
+    /// the tests has none. Handed to the link, which is its one keeper
     /// (`ClientSlot`). The machine is what the daemon's hello said of the
     /// one it runs on.
     Connected(Option<Arc<Client>>, Box<Machine>),
@@ -49,7 +49,7 @@ pub enum LinkEvent {
     Closed {
         intended: bool,
     },
-    /// Another computer answered, and cannot be served as it is (D202,
+    /// Another host answered, and cannot be served as it is (D202,
     /// D204): what is needed is the person's.
     Refused(Refusal),
     /// This build's `molf-server` on its way over (D212): bytes sent of all.
@@ -61,14 +61,14 @@ pub enum LinkEvent {
     Installed(Result<(), Failure>),
 }
 
-/// What a line's channel carries: an event, and the try it belongs to.
+/// What a link's channel carries: an event, and the try it belongs to.
 /// `None` is news of no try — a call's answer, a copy of the server.
-pub type Tagged = (Option<Attempt>, LinkEvent);
+pub type Tagged = (Option<Attempt>, DriverEvent);
 
 /// Where one try sends its news: a try's events carry its number, so the
-/// line can tell those of a try it has since given up on. A killed `ssh`'s
+/// link can tell those of a try it has since given up on. A killed `ssh`'s
 /// thread still reports its end — and, unnumbered, that end would be taken
-/// for the try now running: its question answered no, its line marked
+/// for the try now running: its question answered no, its link marked
 /// lost and tried again on top of it.
 #[derive(Clone)]
 pub struct Events {
@@ -78,18 +78,18 @@ pub struct Events {
 
 impl Events {
     /// Sends `event` as this try's; false once nobody listens.
-    pub fn send(&self, event: LinkEvent) -> bool {
+    pub fn send(&self, event: DriverEvent) -> bool {
         self.sender.unbounded_send((self.attempt, event)).is_ok()
     }
 }
 
-pub use molf_core::line::{Attempt, Failure, Refusal};
+pub use molf_core::link::{Attempt, Failure, Refusal};
 
-/// Another computer before its daemon has answered: nothing known but the
+/// Another host before its daemon has answered: nothing known but the
 /// name it goes by. This machine before its daemon answers is
 /// `molf_client::machine::local`, read as the daemon reads it (D231).
 pub fn unknown(name: &str) -> Machine {
-    Machine { host: name.to_string(), name: name.to_string(), ..Machine::default() }
+    Machine { hostname: name.to_string(), name: name.to_string(), ..Machine::default() }
 }
 
 /// Where the window's calls go: the daemon behind its socket, or, in layer 2
@@ -98,7 +98,7 @@ pub trait Backend: 'static {
     /// Connect in the background, starting this machine's daemon when none
     /// runs. The outcome and every update after it arrive through `events`.
     fn connect(&self, events: Events);
-    /// A call while the line has no client — before the first connection,
+    /// A call while the link has no client — before the first connection,
     /// or with a stand-in daemon that answers in its place. A real daemon
     /// is spoken to only through the client.
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
@@ -107,8 +107,8 @@ pub trait Backend: 'static {
     }
     /// The next connection replaces a daemon of another build there (D204).
     fn replace_next(&self) {}
-    /// A question of this computer's `ssh` is open in the window, or no
-    /// longer: the wait for the first line does not run while a person
+    /// A question of this host's `ssh` is open in the window, or no
+    /// longer: the wait for the first link does not run while a person
     /// types (D213).
     fn asking(&self, open: bool) {
         let _ = open;
@@ -117,22 +117,22 @@ pub trait Backend: 'static {
     /// progress and the outcome arrive through `events`.
     fn install(&self, path: String, events: Events) {
         let _ = path;
-        events.send(LinkEvent::Installed(Err(Failure::Unexpected)));
+        events.send(DriverEvent::Installed(Err(Failure::Unexpected)));
     }
 }
 
-/// The client of a line's present connection, where everyone who needs
-/// it reads it: the line, which sets it as `Connected` comes in and clears
-/// it as the line closes, its calls, and the terminal views of its
+/// The client of a link's present connection, where everyone who needs
+/// it reads it: the link, which sets it as `Connected` comes in and clears
+/// it as the link closes, its calls, and the terminal views of its
 /// sessions, which are handed this slot when they are made. A view reads
 /// it whenever it sends, so the client replaced after a reconnect is the
-/// one it reaches. One slot per line: there is no second place a client of
-/// a computer is kept. On the GPUI thread only.
+/// one it reaches. One slot per link: there is no second place a client of
+/// a host is kept. On the GPUI thread only.
 #[derive(Clone, Default)]
 pub struct ClientSlot(Rc<RefCell<Option<Arc<Client>>>>);
 
 impl ClientSlot {
-    /// `None` while the line is not connected: callers do nothing then,
+    /// `None` while the link is not connected: callers do nothing then,
     /// and the interface shows that they cannot (W28).
     pub fn get(&self) -> Option<Arc<Client>> {
         self.0.borrow().clone().filter(|client| client.is_connected())
@@ -143,16 +143,16 @@ impl ClientSlot {
     }
 }
 
-pub struct Link {
-    /// Before the backend: dropped, the line says goodbye on its
-    /// connection before whatever carries it — another computer's `ssh` —
+pub struct Driver {
+    /// Before the backend: dropped, the link says goodbye on its
+    /// connection before whatever carries it — another host's `ssh` —
     /// is ended.
     client: ClientSlot,
     backend: Box<dyn Backend>,
     sender: UnboundedSender<Tagged>,
 }
 
-impl Link {
+impl Driver {
     pub fn new(backend: Box<dyn Backend>) -> (Self, UnboundedReceiver<Tagged>) {
         let (sender, receiver) = unbounded();
         (Self { client: ClientSlot::default(), backend, sender }, receiver)
@@ -175,7 +175,7 @@ impl Link {
     }
 
     /// Try `attempt`, in the background, starting a daemon that is not
-    /// running: only when the line's core says so (PR16).
+    /// running: only when the link's core says so (PR16).
     pub fn connect(&self, attempt: Attempt) {
         self.backend.connect(Events { attempt: Some(attempt), sender: self.sender.clone() });
     }
@@ -185,7 +185,7 @@ impl Link {
         self.backend.replace_next();
     }
 
-    /// Whether a question of this line's `ssh` is open in the window.
+    /// Whether a question of this link's `ssh` is open in the window.
     pub fn asking(&self, open: bool) {
         self.backend.asking(open);
     }
@@ -202,7 +202,7 @@ impl Link {
     pub fn request(&self, call: Call, token: u64) {
         let events = self.untied();
         let reply = move |result| {
-            events.send(LinkEvent::Reply { token, result });
+            events.send(DriverEvent::Reply { token, result });
         };
         match self.client.0.borrow().as_ref() {
             Some(client) => client.request_with(call, reply),
@@ -211,8 +211,8 @@ impl Link {
     }
 }
 
-impl Drop for Link {
-    /// The window let go of the line: a goodbye on the connection, so the
+impl Drop for Driver {
+    /// The window let go of the link: a goodbye on the connection, so the
     /// daemon does not log a reset (`Client::close`).
     fn drop(&mut self) {
         if let Some(client) = self.client.set(None) {
@@ -259,11 +259,11 @@ impl Backend for Daemon {
                     Ok(stream) => stream,
                     Err(NoDaemon::OtherBuild { build, sessions }) => {
                         let refusal = Refusal::OtherBuild { daemon: build, this: this.to_string(), sessions };
-                        sender.send(LinkEvent::Refused(refusal));
+                        sender.send(DriverEvent::Refused(refusal));
                         return;
                     }
                     Err(NoDaemon::NotStopped(error)) => {
-                        sender.send(LinkEvent::Failed(Failure::OldStayed(error.to_string())));
+                        sender.send(DriverEvent::Failed(Failure::OldStayed(error.to_string())));
                         return;
                     }
                     // A daemon that cannot start says why in its log. The
@@ -275,11 +275,11 @@ impl Backend for Daemon {
                             _ => None,
                         };
                         let log = dirs.daemon_log().display().to_string();
-                        sender.send(LinkEvent::Failed(Failure::HereNotStarted { detail, log }));
+                        sender.send(DriverEvent::Failed(Failure::HereNotStarted { detail, log }));
                         return;
                     }
                     Err(NoDaemon::NotRunning(error)) => {
-                        sender.send(LinkEvent::Failed(Failure::Here(error.to_string())));
+                        sender.send(DriverEvent::Failed(Failure::Here(error.to_string())));
                         return;
                     }
                 };
@@ -317,23 +317,23 @@ fn start_client<S: Transport>(
             Box::new(move |event| {
                 let _order = reader_gate.lock();
                 events.send(match event {
-                    Event::Update(update) => LinkEvent::Update(*update),
-                    Event::Closed { intended } => LinkEvent::Closed { intended },
+                    Event::Update(update) => DriverEvent::Update(*update),
+                    Event::Closed { intended } => DriverEvent::Closed { intended },
                 });
             }),
         )
         .map(|client| (client, machine))
     });
     sender.send(match started {
-        Ok((client, machine)) => LinkEvent::Connected(Some(client), Box::new(machine)),
-        Err(error) => LinkEvent::Failed(failure(error.to_string())),
+        Ok((client, machine)) => DriverEvent::Connected(Some(client), Box::new(machine)),
+        Err(error) => DriverEvent::Failed(failure(error.to_string())),
     });
     drop(held);
 }
 
-/// Another computer's daemon (D201), through `molf_client::reach::Ssh`.
+/// Another host's daemon (D201), through `molf_client::reach::Ssh`.
 ///
-/// This is the window's handle: when it goes, the computer is out of the
+/// This is the window's handle: when it goes, the host is out of the
 /// window, and its `ssh` ends here and now — whatever thread is still
 /// waiting on it. The threads hold only the `Ssh`, which ends nothing.
 pub struct Remote {
@@ -351,28 +351,28 @@ impl Remote {
             program: me,
             env: vec![
                 (crate::askpass::VARIABLE.into(), crate::askpass::socket(&dirs.runtime).into()),
-                (crate::askpass::COMPUTER.into(), name.clone().into()),
+                (crate::askpass::HOST.into(), name.clone().into()),
             ],
         });
         Self { ssh: Arc::new(Ssh::new(name, &dirs.runtime, askpass)), encoding, replace: Arc::default() }
     }
 }
 
-/// Why a try at another computer ended, as the line takes it. The build a
+/// Why a try at another host ended, as the link takes it. The build a
 /// missing server should be is this one: the window asked for it.
-fn unreached(unreached: Unreached) -> LinkEvent {
+fn unreached(unreached: Unreached) -> DriverEvent {
     match unreached {
-        Unreached::Fault(fault) => LinkEvent::Failed(failure(fault)),
+        Unreached::Fault(fault) => DriverEvent::Failed(failure(fault)),
         Unreached::Answered(ProxyStatus::BuildMismatch { daemon, proxy, sessions }) => {
-            LinkEvent::Refused(Refusal::OtherBuild { daemon, this: proxy, sessions })
+            DriverEvent::Refused(Refusal::OtherBuild { daemon, this: proxy, sessions })
         }
         Unreached::Answered(ProxyStatus::Missing { platform, path }) => {
-            LinkEvent::Refused(Refusal::ServerMissing { build: env!("MOLF_BUILD").to_string(), platform, path })
+            DriverEvent::Refused(Refusal::ServerMissing { build: env!("MOLF_BUILD").to_string(), platform, path })
         }
         Unreached::Answered(ProxyStatus::Failed { log }) => {
-            LinkEvent::Failed(Failure::ServerFailed(log.filter(|log| !log.is_empty())))
+            DriverEvent::Failed(Failure::ServerFailed(log.filter(|log| !log.is_empty())))
         }
-        Unreached::Answered(ProxyStatus::Ready | ProxyStatus::Unknown) => LinkEvent::Failed(Failure::Unexpected),
+        Unreached::Answered(ProxyStatus::Ready | ProxyStatus::Unknown) => DriverEvent::Failed(Failure::Unexpected),
     }
 }
 
@@ -424,19 +424,19 @@ impl Backend for Remote {
                 let outcome = match server_beside_exe() {
                     Ok(local) => ssh
                         .put_file(&local, &path, move |sent, size| {
-                            progress.send(LinkEvent::Installing { sent, size });
+                            progress.send(DriverEvent::Installing { sent, size });
                         })
                         .map_err(failure),
                     Err(error) => Err(Failure::Copy(error.to_string())),
                 };
-                events.send(LinkEvent::Installed(outcome));
+                events.send(DriverEvent::Installed(outcome));
             })
             .expect("install thread");
     }
 }
 
 impl Drop for Remote {
-    /// The window let go of the computer: its line and its copy end here
+    /// The window let go of the host: its link and its copy end here
     /// and now. The connection itself said goodbye already (`Link`'s drop).
     fn drop(&mut self) {
         self.ssh.let_go();
@@ -451,21 +451,22 @@ fn desktop() -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gui::computer::status::Describe as _;
+    use crate::gui::host::status::Describe as _;
 
     /// molf there could not start its daemon: the window says so with
     /// where its log is there — not "no answer" (RM5).
     #[test]
     fn a_daemon_that_could_not_start_there_names_its_log() {
         let log = "/home/u/.local/state/molf/daemon.log";
-        let LinkEvent::Failed(failure) = unreached(Unreached::Answered(ProxyStatus::Failed { log: Some(log.into()) }))
+        let DriverEvent::Failed(failure) =
+            unreached(Unreached::Answered(ProxyStatus::Failed { log: Some(log.into()) }))
         else {
             panic!("not a failure")
         };
         assert_eq!(failure, Failure::ServerFailed(Some(log.into())));
         assert!(failure.describe().contains(log));
         let empty = unreached(Unreached::Answered(ProxyStatus::Failed { log: Some(String::new()) }));
-        assert!(matches!(empty, LinkEvent::Failed(Failure::ServerFailed(None))));
+        assert!(matches!(empty, DriverEvent::Failed(Failure::ServerFailed(None))));
     }
 
     /// The server missing there is missing of this build, the one the
@@ -473,7 +474,7 @@ mod tests {
     #[test]
     fn a_missing_server_is_of_this_build() {
         let missing = ProxyStatus::Missing { platform: "Linux x86_64".into(), path: "/h/molf-server".into() };
-        let LinkEvent::Refused(Refusal::ServerMissing { build, .. }) = unreached(Unreached::Answered(missing)) else {
+        let DriverEvent::Refused(Refusal::ServerMissing { build, .. }) = unreached(Unreached::Answered(missing)) else {
             panic!("not refused")
         };
         assert_eq!(build, env!("MOLF_BUILD"));

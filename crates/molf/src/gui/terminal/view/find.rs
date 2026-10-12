@@ -71,9 +71,9 @@ impl TerminalView {
             direction,
         };
         let view = cx.entity().downgrade();
-        let computer = self.computer;
+        let host = self.host;
         crate::gui::shell::later(cx, move |shell, _| {
-            shell.request(computer, call, move |_, result, cx| {
+            shell.request(host, call, move |_, result, cx| {
                 let Some(view) = view.upgrade() else { return };
                 view.update(cx, |view, cx| view.found(result, cx));
             });

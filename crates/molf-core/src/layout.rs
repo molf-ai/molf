@@ -1,6 +1,6 @@
 //! The window's windows and tabs against the sessions (W12, D79, D123):
-//! the saved layout brought back at the start, the tabs of a computer
-//! whose list came reconciled with it, a computer's tabs gone with it, and
+//! the saved layout brought back at the start, the tabs of a host
+//! whose list came reconciled with it, a host's tabs gone with it, and
 //! where in the list a gap of a strip or a step of a tab stands. The model
 //! itself is `molf_layout::Workspace`; what this adds is what the layout
 //! decides about the sessions — and every strip follows the list's order.
@@ -19,18 +19,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::{order::Order, sessions::Sessions};
 
-/// This machine, in the window's numbering of computers.
-pub const HERE: u16 = 0;
+/// This machine, in the window's numbering of hosts.
+pub const LOCAL: u16 = 0;
 
 /// What `windows.json` keeps (W12): the layout, nothing of any screen.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Saved {
-    /// The other computers by the numbers the layout's sessions carry, as
+    /// The other hosts by the numbers the layout's sessions carry, as
     /// the run that wrote it numbered them: the next run numbers them anew
     /// and finds them by name.
     #[serde(default)]
-    pub computers: BTreeMap<u16, String>,
-    /// The person's order of the list, across computers (D210).
+    pub hosts: BTreeMap<u16, String>,
+    /// The person's order of the list, across hosts (D210).
     #[serde(default)]
     pub order: Order<Key>,
     pub layout: Workspace,
@@ -38,9 +38,9 @@ pub struct Saved {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
-    /// A new terminal on `computer` in `cwd`, shown at `place` once its
+    /// A new terminal on `host` in `cwd`, shown at `place` once its
     /// daemon has it.
-    Spawn { computer: u16, cwd: PathBuf, place: Place },
+    Spawn { host: u16, cwd: PathBuf, place: Place },
     /// The layout changed, or the window in front did.
     Changed { layout: bool },
 }
@@ -58,14 +58,14 @@ impl Outcome {
     }
 }
 
-/// What a computer's list, come in, asks of the layout.
+/// What a host's list, come in, asks of the layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnList {
     /// This machine's first: bring the saved layout back ([`Layout::restore`]).
     Restore,
     /// Its tabs follow what it has now ([`Layout::listed`]).
     Reconcile,
-    /// Another computer's before this machine's: the saved layout, when it
+    /// Another host's before this machine's: the saved layout, when it
     /// comes back, reconciles it.
     Wait,
 }
@@ -91,7 +91,7 @@ impl Layout {
         self.restored
     }
 
-    /// A list of `computer` came; `here` — this machine's, whose first list
+    /// A list of `host` came; `here` — this machine's, whose first list
     /// starts the run's layout (W12).
     pub fn on_list(&self, here: bool) -> OnList {
         match (self.restored, here) {
@@ -121,10 +121,10 @@ impl Layout {
     }
 
     /// The first list of this machine's daemon came (W12): the saved layout
-    /// back, renumbered by the computers' names — `numbers` says what this
+    /// back, renumbered by the hosts' names — `numbers` says what this
     /// run calls each — and the person's order with it; without the
     /// sessions this machine's daemon no longer has, and those of another
-    /// computer whose list came first. The tabs of a computer not heard
+    /// host whose list came first. The tabs of a host not heard
     /// from yet wait for its list (it may be slow, or away). No file — one
     /// window, its session list shown, with a terminal where `molf` was
     /// started; `cwd` — `molf DIR` — a window with a terminal there.
@@ -140,22 +140,22 @@ impl Layout {
         let fresh = match saved {
             Some(saved) => {
                 let numbers: HashMap<u16, u16> = saved
-                    .computers
+                    .hosts
                     .iter()
                     .filter_map(|(old, name)| Some((*old, *numbers.get(name)?)))
-                    .chain([(HERE, HERE)])
+                    .chain([(LOCAL, LOCAL)])
                     .collect();
-                let renumber = |s: &Key| numbers.get(&s.computer).map(|c| Key::new(*c, s.id));
+                let renumber = |s: &Key| numbers.get(&s.host).map(|c| Key::new(*c, s.id));
                 sessions.apply(crate::sessions::Event::Restore(Order::new(
                     saved.order.keys().iter().filter_map(renumber).collect(),
                 )));
                 let mut layout = saved.layout;
                 layout.renumber_sessions(|s| renumber(&s));
-                // A computer whose list is in keeps only the tabs of
+                // A host whose list is in keeps only the tabs of
                 // sessions it has; one not heard from yet keeps them until
                 // its list comes.
-                let heard = |c: u16| c == HERE || sessions.online(&c);
-                self.model = layout.restore(|s| !heard(s.computer) || sessions.contains(&s));
+                let heard = |c: u16| c == LOCAL || sessions.online(&c);
+                self.model = layout.restore(|s| !heard(s.host) || sessions.contains(&s));
                 // Written down in an order the list may have left since.
                 self.model.follow_order(|s| sessions.position(&s));
                 false
@@ -173,21 +173,21 @@ impl Layout {
         // down keep their places, and the one left gets a shell rather than
         // stand empty.
         if fresh || self.model.sessions().is_empty() {
-            out.push(Effect::Spawn { computer: HERE, cwd: start_dir, place: Place::Window(window) });
+            out.push(Effect::Spawn { host: LOCAL, cwd: start_dir, place: Place::Window(window) });
         }
         if let Some(dir) = cwd {
-            out.push(Effect::Spawn { computer: HERE, cwd: dir, place: Place::NewWindow { bounds: None } });
+            out.push(Effect::Spawn { host: LOCAL, cwd: dir, place: Place::NewWindow { bounds: None } });
         }
         out
     }
 
-    /// `computer`'s list came after the start: its sessions it no longer
+    /// `host`'s list came after the start: its sessions it no longer
     /// has lose their tabs. A new daemon here starts with no sessions
     /// (DM13): a window it left with no terminal gets a shell, as at a
     /// start; one the person had emptied themselves stays empty.
-    pub fn listed(&mut self, computer: u16, sessions: &Sessions<Key>, start_dir: PathBuf) -> Vec<Effect> {
+    pub fn listed(&mut self, host: u16, sessions: &Sessions<Key>, start_dir: PathBuf) -> Vec<Effect> {
         let gone: Vec<Key> =
-            self.model.sessions().into_iter().filter(|s| s.computer == computer && !sessions.contains(s)).collect();
+            self.model.sessions().into_iter().filter(|s| s.host == host && !sessions.contains(s)).collect();
         let emptied = !gone.is_empty();
         let (_, outcome) = self.op(sessions, |ws| {
             for session in gone {
@@ -195,20 +195,20 @@ impl Layout {
             }
         });
         let mut out = outcome.effects();
-        if computer == HERE && emptied && self.model.sessions().is_empty() {
+        if host == LOCAL && emptied && self.model.sessions().is_empty() {
             let window = self.model.active_window();
-            out.push(Effect::Spawn { computer: HERE, cwd: start_dir, place: Place::Window(window) });
+            out.push(Effect::Spawn { host: LOCAL, cwd: start_dir, place: Place::Window(window) });
         }
         out
     }
 
-    /// A computer out of the window: its tabs go — once the start is over;
+    /// A host out of the window: its tabs go — once the start is over;
     /// before it the layout is not this run's yet.
-    pub fn dropped(&mut self, computer: u16, sessions: &Sessions<Key>) -> Vec<Effect> {
+    pub fn dropped(&mut self, host: u16, sessions: &Sessions<Key>) -> Vec<Effect> {
         if !self.restored {
             return Vec::new();
         }
-        let mine: Vec<Key> = self.model.sessions().into_iter().filter(|s| s.computer == computer).collect();
+        let mine: Vec<Key> = self.model.sessions().into_iter().filter(|s| s.host == host).collect();
         let (_, outcome) = self.op(sessions, |ws| {
             for session in mine {
                 ws.remove_session(session);
@@ -279,10 +279,10 @@ impl Layout {
         moved && self.model.set_bounds(window, bounds).is_ok()
     }
 
-    /// The saved layout as `windows.json` keeps it, with the computers
+    /// The saved layout as `windows.json` keeps it, with the hosts
     /// named.
-    pub fn saved(&self, computers: BTreeMap<u16, String>, order: Order<Key>) -> Saved {
-        Saved { computers, order, layout: self.model.clone() }
+    pub fn saved(&self, hosts: BTreeMap<u16, String>, order: Order<Key>) -> Saved {
+        Saved { hosts, order, layout: self.model.clone() }
     }
 }
 
@@ -315,10 +315,10 @@ mod tests {
         }
     }
 
-    fn sessions(computer: u16, ids: &[u64]) -> Sessions<Key> {
+    fn sessions(host: u16, ids: &[u64]) -> Sessions<Key> {
         let mut sessions = Sessions::default();
-        sessions.apply(Event::Listed(computer, ids.iter().map(|id| info(*id)).collect()));
-        sessions.apply(Event::Online(computer, true));
+        sessions.apply(Event::Listed(host, ids.iter().map(|id| info(*id)).collect()));
+        sessions.apply(Event::Online(host, true));
         sessions
     }
 
@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn a_fresh_start_is_one_window_with_a_terminal() {
         let mut layout = Layout::default();
-        let mut s = sessions(HERE, &[]);
+        let mut s = sessions(LOCAL, &[]);
         assert_eq!(layout.on_list(false), OnList::Wait, "a far list before this machine's");
         assert_eq!(layout.on_list(true), OnList::Restore);
         let effects = layout.restore(None, &HashMap::new(), &mut s, launch(), ListEdge::Left);
@@ -344,16 +344,16 @@ mod tests {
         assert_eq!(layout.model().windows().len(), 1);
     }
 
-    /// The saved layout renumbered by name: a far computer heard from keeps
+    /// The saved layout renumbered by name: a far host heard from keeps
     /// only what it has; one not heard from keeps its tabs for its list.
     #[test]
     fn a_saved_layout_comes_back_renumbered() {
         let mut saved = Layout::default();
         let window = saved.model().windows()[0].id;
-        let mut both = sessions(HERE, &[1]);
+        let mut both = sessions(LOCAL, &[1]);
         both.apply(Event::Listed(5, vec![info(7), info(8)]));
         let _ = saved.op(&both, |ws| {
-            ws.open(Key::new(HERE, 1), Place::Window(window)).unwrap();
+            ws.open(Key::new(LOCAL, 1), Place::Window(window)).unwrap();
             ws.open(Key::new(5, 7), Place::Window(window)).unwrap();
             ws.open(Key::new(5, 8), Place::Window(window)).unwrap();
         });
@@ -361,7 +361,7 @@ mod tests {
 
         // This run calls devbox 2, and its list has not come.
         let mut layout = Layout::default();
-        let mut s = sessions(HERE, &[1]);
+        let mut s = sessions(LOCAL, &[1]);
         let numbers = HashMap::from([("devbox".to_string(), 2)]);
         let effects = layout.restore(Some(file), &numbers, &mut s, launch(), ListEdge::Left);
         assert_eq!(spawns(&effects), 0, "tabs came back");
@@ -381,12 +381,12 @@ mod tests {
     #[test]
     fn a_new_daemon_gives_an_emptied_window_a_shell() {
         let mut layout = Layout::default();
-        let mut s = sessions(HERE, &[1]);
+        let mut s = sessions(LOCAL, &[1]);
         layout.restore(None, &HashMap::new(), &mut s, launch(), ListEdge::Left);
         let window = layout.model().windows()[0].id;
-        let _ = layout.op(&s, |ws| ws.open(Key::new(HERE, 1), Place::Window(window)));
-        s.apply(Event::Listed(HERE, vec![]));
-        assert_eq!(spawns(&layout.listed(HERE, &s, PathBuf::from("/start"))), 1);
+        let _ = layout.op(&s, |ws| ws.open(Key::new(LOCAL, 1), Place::Window(window)));
+        s.apply(Event::Listed(LOCAL, vec![]));
+        assert_eq!(spawns(&layout.listed(LOCAL, &s, PathBuf::from("/start"))), 1);
     }
 
     /// A gap of a strip is a place in the list: before the tab dropped
@@ -394,17 +394,17 @@ mod tests {
     #[test]
     fn a_gap_of_a_strip_is_a_place_in_the_list() {
         let mut layout = Layout::default();
-        let mut s = sessions(HERE, &[1, 2, 3]);
+        let mut s = sessions(LOCAL, &[1, 2, 3]);
         layout.restore(None, &HashMap::new(), &mut s, launch(), ListEdge::Left);
         let window = layout.model().windows()[0].id;
         let _ = layout.op(&s, |ws| {
             for id in [1, 2, 3] {
-                ws.open(Key::new(HERE, id), Place::Window(window)).unwrap();
+                ws.open(Key::new(LOCAL, id), Place::Window(window)).unwrap();
             }
         });
         let group = layout.model().window(window).unwrap().active_group();
         let tabs = layout.model().window(window).unwrap().active().tabs().len();
-        let k = |id| Key::new(HERE, id);
+        let k = |id| Key::new(LOCAL, id);
         // The list's tab is first in the strip: the first session tab is at 1.
         let first = tabs - 3;
         assert_eq!(layout.slot(k(3), group, first, false, &s), Some((k(3), 0, false)));

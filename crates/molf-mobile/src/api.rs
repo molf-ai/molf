@@ -1,6 +1,6 @@
 //! What Kotlin sees of the core (MB1): one `Core`, and two callback
 //! interfaces — where the state is kept and who is told when something
-//! changed. Here: the computers, their lifetime with the app's, and managing
+//! changed. Here: the hosts, their lifetime with the app's, and managing
 //! sessions. A showing's screen and keys are `terminal.rs`, dictation is
 //! `dictation.rs`, the records they hand out `types.rs`.
 
@@ -9,7 +9,7 @@ use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 use molf_client::Client;
 use molf_core::{
     attention::{self, Ask},
-    line, lists,
+    link, lists,
     order::Order,
     provider::{Candidate, Capability},
     sessions,
@@ -19,12 +19,12 @@ use molf_tls::{Fingerprint, Identity, PairingLink};
 use parking_lot::Mutex;
 
 use crate::{
-    computer::{ComputerLink, connect_first},
-    store::{Storage, Stored, StoredComputer},
+    host::{HostLink, connect_first},
+    store::{Storage, Stored, StoredHost},
     types::*,
 };
 
-/// Every computer's sessions as one list, and what their agents ask (D249,
+/// Every host's sessions as one list, and what their agents ask (D249,
 /// D259): the core's, as the window holds them too, under one lock. Their
 /// effects are carried out after it is let go.
 pub(crate) type Lists = lists::Lists<Key>;
@@ -35,31 +35,31 @@ pub(crate) type Key = crate::types::SessionId;
 /// Told on the core's threads; the interface hops to its own.
 #[uniffi::export(with_foreign)]
 pub trait Listener: Send + Sync {
-    /// A computer appeared, went, or changed state or counts.
-    fn computers_changed(&self);
-    /// The list of this computer's sessions changed.
-    fn sessions_changed(&self, computer: String);
+    /// A host appeared, went, or changed state or counts.
+    fn hosts_changed(&self);
+    /// The list of this host's sessions changed.
+    fn sessions_changed(&self, host: String);
     /// The screen of a showing changed: `screen()` has a new picture.
-    fn screen_changed(&self, computer: String, session: u64);
-    /// The computer's extra key rows arrived or changed (MB6).
-    fn settings_changed(&self, computer: String);
+    fn screen_changed(&self, host: String, session: u64);
+    /// The host's extra key rows arrived or changed (MB6).
+    fn settings_changed(&self, host: String);
     /// Something did not happen (D91); the interface finds the words.
-    fn notice(&self, computer: String, notice: Notice);
+    fn notice(&self, host: String, notice: Notice);
     /// An agent waits for an answer or has finished, unseen (MB9): the
     /// interface posts a notification, one per session, replaced.
-    fn attention(&self, computer: String, session: u64, name: String, state: AgentDot);
+    fn attention(&self, host: String, session: u64, name: String, state: AgentDot);
     /// The person looked, or the agent moved on: the note is taken back.
-    fn attention_gone(&self, computer: String, session: u64);
+    fn attention_gone(&self, host: String, session: u64);
     /// A dictation ended (MB12): `text` recognised, or empty when nothing
     /// was; `delivered` is whether it went into its session — otherwise
     /// the text is the interface's to keep in the clipboard. `notice` is
     /// what to tell the person, one of the `Voice…` ones, or `None` when
-    /// there is nothing to. `daemon_on` names the computer whose daemon the
+    /// there is nothing to. `daemon_on` names the host whose daemon the
     /// notice is about, by its name, only while there are several (D258):
     /// with one, "the daemon" says it all.
     fn dictation_done(
         &self,
-        computer: String,
+        host: String,
         session: u64,
         text: String,
         delivered: bool,
@@ -75,8 +75,8 @@ pub(crate) struct Inner {
     pub(crate) stored: Mutex<Stored>,
     /// No two of `stored`, `lists` and `links` are ever held together,
     /// nor any of them while waiting for anything or telling the
-    /// interface: two computers' threads tell it at once, and it asks
-    /// `computers()` and `sessions()` back on them. A link's own model lock is
+    /// interface: two hosts' threads tell it at once, and it asks
+    /// `hosts()` and `sessions()` back on them. A link's own model lock is
     /// taken under `links`, never the other way. Writing the blob is
     /// waiting too — a Keystore cipher and a file — so it happens after
     /// `stored` is let go (`Inner::write`).
@@ -95,7 +95,7 @@ pub(crate) struct Inner {
     /// either order: the copy taken later wins, the earlier one is dropped.
     order_taken: std::sync::atomic::AtomicU64,
     order_kept: std::sync::atomic::AtomicU64,
-    links: Mutex<HashMap<Fingerprint, ComputerLink>>,
+    links: Mutex<HashMap<Fingerprint, HostLink>>,
     /// Whether the app is in front: a line is started only then (MB7). One
     /// already running keeps its connection for the grace on its own.
     active: std::sync::atomic::AtomicBool,
@@ -146,10 +146,10 @@ impl Core {
         self.inner.stored.lock().identity().map(|i| i.fingerprint.to_string())
     }
 
-    pub fn computers(&self) -> Vec<ComputerInfo> {
+    pub fn hosts(&self) -> Vec<HostInfo> {
         // What the links know is read first and `links` let go before
         // `stored` is taken: the two are never held together (see `Inner`).
-        type Live = (Option<String>, ComputerStatus, Candidate<()>);
+        type Live = (Option<String>, HostStatus, Candidate<()>);
         let live: HashMap<Fingerprint, Live> = {
             let links = self.inner.links.lock();
             links.iter().map(|(fp, link)| (*fp, (link.name(), link.status(), link.candidate(())))).collect()
@@ -159,11 +159,11 @@ impl Core {
             let lists = self.inner.lists.lock();
             live.keys()
                 .map(|fp| {
-                    let computer = fp.to_string();
-                    let all = lists.sessions().of(&computer);
+                    let host = fp.to_string();
+                    let all = lists.sessions().of(&host);
                     let waiting = all
                         .iter()
-                        .filter(|s| lists.attention().ask(&Key::new(computer.clone(), s.id.0)) == Some(Ask::Waiting))
+                        .filter(|s| lists.attention().ask(&Key::new(host.clone(), s.id.0)) == Some(Ask::Waiting))
                         .count();
                     (fp.to_string(), (all.len(), waiting))
                 })
@@ -173,26 +173,26 @@ impl Core {
         // and a write of the blob from here would call it back once more —
         // a callback inside a callback on the core's thread, which the JVM
         // aborts on. The name is remembered where it arrives (`Inner::named`).
-        let (stored, voice_computer) = {
+        let (stored, voice_host) = {
             let stored = self.inner.stored.lock();
-            (stored.computers.clone(), stored.voice_computer.clone())
+            (stored.hosts.clone(), stored.voice_host.clone())
         };
         stored
             .into_iter()
-            .map(|computer| {
-                let link = computer.fingerprint().and_then(|fp| live.get(&fp));
-                let status = link.map_or(ComputerStatus::NO_LINE, |(_, status, _)| *status);
-                let (sessions, waiting) = counts.get(&computer.fingerprint).copied().unwrap_or_default();
-                // The name a computer gives itself (D218), live or as last
+            .map(|host| {
+                let link = host.fingerprint().and_then(|fp| live.get(&fp));
+                let status = link.map_or(HostStatus::NO_LINK, |(_, status, _)| *status);
+                let (sessions, waiting) = counts.get(&host.fingerprint).copied().unwrap_or_default();
+                // The name a host gives itself (D218), live or as last
                 // remembered.
-                let name = link.and_then(|(name, _, _)| name.clone()).unwrap_or(computer.name);
-                ComputerInfo {
+                let name = link.and_then(|(name, _, _)| name.clone()).unwrap_or(host.name);
+                HostInfo {
                     voice: link.is_some_and(|(_, _, c)| c.offers(Capability::Voice)),
                     hears: link.is_some_and(|(_, _, c)| c.serves(Capability::Voice)),
-                    voice_computer: voice_computer.as_deref() == Some(computer.fingerprint.as_str()),
-                    id: computer.fingerprint,
+                    voice_host: voice_host.as_deref() == Some(host.fingerprint.as_str()),
+                    id: host.fingerprint,
                     name,
-                    addrs: computer.addrs,
+                    addrs: host.addrs,
                     status,
                     sessions: sessions as u32,
                     waiting: waiting as u32,
@@ -201,14 +201,14 @@ impl Core {
             .collect()
     }
 
-    /// A computer's sessions in the person's order (D210): pinned first; a row
+    /// A host's sessions in the person's order (D210): pinned first; a row
     /// pinned elsewhere is at the line (D115, D233).
-    pub fn sessions(&self, computer: String) -> Vec<SessionRow> {
-        let home = self.with_link_value(&computer, ComputerLink::home).flatten();
+    pub fn sessions(&self, host: String) -> Vec<SessionRow> {
+        let home = self.with_link_value(&host, HostLink::home).flatten();
         let lists = self.inner.lists.lock();
         lists
             .sessions()
-            .arranged_of(&computer)
+            .arranged_of(&host)
             .iter()
             .filter_map(|key| lists.sessions().get(key))
             .map(|s| SessionRow::new(s, home.as_deref()))
@@ -222,27 +222,26 @@ impl Core {
         let link = PairingLink::parse(&link).map_err(|_| CoreError::NotAPairingLink)?;
         let id = link.fingerprint.to_string();
         let addrs: Vec<String> = link.addrs.iter().map(ToString::to_string).collect();
-        let known = self.inner.stored.lock().computers.iter().any(|h| h.fingerprint == id);
+        let known = self.inner.stored.lock().hosts.iter().any(|h| h.fingerprint == id);
         // A daemon that no longer lets this phone in (D250) wants the
         // secret again: Pair again is a pairing, not new addresses.
-        let not_paired =
-            self.with_link_value(&id, ComputerLink::status).is_some_and(|s| s.reason == ComputerReason::NotPaired);
+        let not_paired = self.with_link_value(&id, HostLink::status).is_some_and(|s| s.reason == HostReason::NotPaired);
         if known && !not_paired {
             let write = {
                 let mut stored = self.inner.stored.lock();
-                if let Some(computer) = stored.computers.iter_mut().find(|h| h.fingerprint == id) {
-                    computer.addrs = addrs;
+                if let Some(host) = stored.hosts.iter_mut().find(|h| h.fingerprint == id) {
+                    host.addrs = addrs;
                     if !link.name.is_empty() {
-                        computer.name = link.name.clone();
+                        host.name = link.name.clone();
                     }
                 }
                 self.inner.snapshot(&stored)
             };
             self.inner.write(write);
             // New addresses: the connection starts over with them.
-            self.disconnect_computer(link.fingerprint);
-            self.connect_computer(link.fingerprint);
-            self.inner.listener.computers_changed();
+            self.disconnect_host(link.fingerprint);
+            self.connect_host(link.fingerprint);
+            self.inner.listener.hosts_changed();
             return Ok(id);
         }
         let identity = self.identity();
@@ -261,7 +260,7 @@ impl Core {
         })?;
         let paired = client.call_blocking(
             Call::Pair { secret: link.secret.clone(), name: self.inner.device_name.clone() },
-            crate::computer::CONNECT_TIMEOUT,
+            crate::host::CONNECT_TIMEOUT,
         );
         match paired {
             CallResult::Ok => {}
@@ -278,68 +277,68 @@ impl Core {
         let fallback = if link.name.is_empty() { id[..8].to_string() } else { link.name.clone() };
         let write = {
             let mut stored = self.inner.stored.lock();
-            match stored.computers.iter_mut().find(|h| h.fingerprint == id) {
-                Some(computer) => {
-                    computer.addrs = addrs;
+            match stored.hosts.iter_mut().find(|h| h.fingerprint == id) {
+                Some(host) => {
+                    host.addrs = addrs;
                     if !link.name.is_empty() {
-                        computer.name = link.name.clone();
+                        host.name = link.name.clone();
                     }
                 }
-                None => stored.computers.push(StoredComputer { fingerprint: id.clone(), name: fallback, addrs }),
+                None => stored.hosts.push(StoredHost { fingerprint: id.clone(), name: fallback, addrs }),
             }
             self.inner.snapshot(&stored)
         };
         self.inner.write(write);
         // A line that gave up on the refusal starts over, let in now.
-        self.disconnect_computer(link.fingerprint);
-        self.connect_computer(link.fingerprint);
-        self.inner.listener.computers_changed();
+        self.disconnect_host(link.fingerprint);
+        self.connect_host(link.fingerprint);
+        self.inner.listener.hosts_changed();
         Ok(id)
     }
 
-    /// The computer leaves the phone; the daemon keeps the device until it is
+    /// The host leaves the phone; the daemon keeps the device until it is
     /// revoked there (MB4).
-    pub fn forget(&self, computer: String) {
-        let Some(fingerprint) = Fingerprint::parse(&computer) else { return };
+    pub fn forget(&self, host: String) {
+        let Some(fingerprint) = Fingerprint::parse(&host) else { return };
         // Out of the store first: a return to the front meanwhile starts a
-        // line for every stored computer, and would start this one again.
+        // link for every stored host, and would start this one again.
         let write = {
             let mut stored = self.inner.stored.lock();
-            stored.computers.retain(|h| h.fingerprint != computer);
-            // Runs on named it: a choice of a computer the phone no longer
+            stored.hosts.retain(|h| h.fingerprint != host);
+            // Runs on named it: a choice of a host the phone no longer
             // has would leave dictation with nobody, everywhere, for good.
             // Back to Automatic.
-            if stored.voice_computer.as_deref() == Some(computer.as_str()) {
-                stored.voice_computer = None;
+            if stored.voice_host.as_deref() == Some(host.as_str()) {
+                stored.voice_host = None;
             }
             self.inner.snapshot(&stored)
         };
         self.inner.write(write);
-        self.disconnect_computer(fingerprint);
-        let effects = self.inner.lists.lock().apply(lists::Event::Dropped(computer.clone()));
+        self.disconnect_host(fingerprint);
+        let effects = self.inner.lists.lock().apply(lists::Event::Dropped(host.clone()));
         // Its notes go with it.
         self.inner.lists_did(effects);
-        self.inner.listener.computers_changed();
+        self.inner.listener.hosts_changed();
     }
 
     /// What home shows (D149): `wanted` while it stands, else the one
-    /// kept, else the first computer; "all" only while there are two or
+    /// kept, else the first host; "all" only while there are two or
     /// more. `None` only while nothing is paired. A read only — the
     /// interface asks it from inside its callbacks; it keeps what it shows
     /// with [`set_current`](Self::set_current).
     pub fn current(&self, wanted: Option<Current>) -> Option<Current> {
-        let (kept, computers) = {
+        let (kept, hosts) = {
             let stored = self.inner.stored.lock();
-            (stored.current.clone(), stored.computers.iter().map(|h| h.fingerprint.clone()).collect::<Vec<_>>())
+            (stored.current.clone(), stored.hosts.iter().map(|h| h.fingerprint.clone()).collect::<Vec<_>>())
         };
-        Current::resolve(wanted, kept, &computers)
+        Current::resolve(wanted, kept, &hosts)
     }
 
-    /// Whether "All computers" can be shown — the rule `current` keeps
-    /// it by: two computers or more.
+    /// Whether "All hosts" can be shown — the rule `current` keeps
+    /// it by: two hosts or more.
     pub fn all_stands(&self) -> bool {
-        let computers: Vec<String> = self.inner.stored.lock().computers.iter().map(|h| h.fingerprint.clone()).collect();
-        Current::All.stands(&computers)
+        let hosts: Vec<String> = self.inner.stored.lock().hosts.iter().map(|h| h.fingerprint.clone()).collect();
+        Current::All.stands(&hosts)
     }
 
     /// What home shows now, kept for the next launch.
@@ -355,56 +354,56 @@ impl Core {
         self.inner.write(write);
     }
 
-    /// Where a new session can open (S5): the paired computers whose line
+    /// Where a new session can open (S5): the paired hosts whose link
     /// serves, in the order they were paired.
     pub fn spawn_targets(&self) -> Vec<String> {
-        let computers: Vec<String> = self.inner.stored.lock().computers.iter().map(|h| h.fingerprint.clone()).collect();
-        self.inner.lists.lock().sessions().spawn_targets(computers)
+        let hosts: Vec<String> = self.inner.stored.lock().hosts.iter().map(|h| h.fingerprint.clone()).collect();
+        self.inner.lists.lock().sessions().spawn_targets(hosts)
     }
 
     /// The app went to the background (MB7, D126): every showing is
-    /// detached now, and each line keeps its connection for the grace — a
+    /// detached now, and each link keeps its connection for the grace — a
     /// quick return needs no handshake — then lets it go, before Android
     /// kills the sockets underneath.
     pub fn background(&self) {
         self.inner.active.store(false, std::sync::atomic::Ordering::Release);
         let links = self.inner.links.lock();
         for link in links.values() {
-            link.tell(line::phone::Event::Backgrounded);
+            link.tell(link::phone::Event::Backgrounded);
         }
     }
 
     /// The app is in front again: connections still held are proved alive
     /// by a ping and their showings attached again with a full screen;
     /// closed ones are made anew (MB7). Returns at once — the pings are
-    /// each computer's thread's to wait for, and the app calls this from its
+    /// each host's thread's to wait for, and the app calls this from its
     /// main thread.
     pub fn foreground(&self) {
         self.inner.active.store(true, std::sync::atomic::Ordering::Release);
         {
             let links = self.inner.links.lock();
             for link in links.values() {
-                link.tell(line::phone::Event::Foreground);
+                link.tell(link::phone::Event::Foreground);
             }
         }
-        // Computers without a link yet.
+        // Hosts without a link yet.
         self.connect_all();
     }
 
     /// The network changed (MB7): every connection is made anew at once
-    /// rather than trusted to a socket that may only look open, and a computer
+    /// rather than trusted to a socket that may only look open, and a host
     /// out of reach is tried now.
     pub fn network_changed(&self) {
         let links = self.inner.links.lock();
         for link in links.values() {
-            link.tell(line::phone::Event::NetworkChanged);
+            link.tell(link::phone::Event::NetworkChanged);
         }
     }
 
     /// The tap on "Can't reach" (D250): the window's Try again — a try now,
     /// and the quick tries again. Pair again is [`pair`](Self::pair).
-    pub fn retry_computer(&self, computer: String) {
-        self.with_link(&computer, |link| link.tell(line::Event::TryNow { replace: false }.into()));
+    pub fn retry_host(&self, host: String) {
+        self.with_link(&host, |link| link.tell(link::Event::TryNow { replace: false }.into()));
     }
 
     // ---------------------------------------------------------------- managing (MB-4)
@@ -412,7 +411,7 @@ impl Core {
     /// A new shell in the daemon's home, at this many cells (the phone's
     /// screen). Blocks for the answer; the session's id. A failure is told
     /// as a notice too: the interface has nothing to add to it.
-    pub fn spawn(&self, computer: String, cols: u16, rows: u16) -> Result<u64, CoreError> {
+    pub fn spawn(&self, host: String, cols: u16, rows: u16) -> Result<u64, CoreError> {
         let spawn = molf_proto::Spawn {
             cwd: molf_proto::WirePath::new(std::path::Path::new("~")),
             program: None,
@@ -425,13 +424,13 @@ impl Core {
         };
         // The connection is taken out first: the answer is waited for with
         // no lock of the core held.
-        let answer = self.with_link_value(&computer, ComputerLink::client).map(|client| {
-            client.map(|client| client.call_blocking(Call::Spawn(spawn), crate::computer::CONNECT_TIMEOUT))
-        });
+        let answer = self
+            .with_link_value(&host, HostLink::client)
+            .map(|client| client.map(|client| client.call_blocking(Call::Spawn(spawn), crate::host::CONNECT_TIMEOUT)));
         let failed = match answer {
             Some(Some(CallResult::Spawned { session })) => return Ok(session.id.0),
             None => {
-                tracing::warn!("spawn: no such computer");
+                tracing::warn!("spawn: no such host");
                 CoreError::Failed
             }
             Some(None) => CoreError::Unreachable,
@@ -444,36 +443,36 @@ impl Core {
                 CoreError::Failed
             }
         };
-        self.inner.listener.notice(computer, Notice::SpawnFailed);
+        self.inner.listener.notice(host, Notice::SpawnFailed);
         Err(failed)
     }
 
     /// A name of the person's; `None` puts the automatic one back (P10).
-    pub fn rename(&self, computer: String, session: u64, name: Option<String>) {
-        self.inner.call(&computer, Call::Rename { session: SessionId(session), name }, Notice::RenameRefused);
+    pub fn rename(&self, host: String, session: u64, name: Option<String>) {
+        self.inner.call(&host, Call::Rename { session: SessionId(session), name }, Notice::RenameRefused);
     }
 
     /// Into the pinned section or out of it (D115): the row goes to the line
     /// between them — the end of the pinned, the start of the others — in
     /// the phone's order, and its daemon is told the flag. Not while the
-    /// computer is not connected (D244).
-    pub fn set_pinned(&self, computer: String, session: u64, pinned: bool) {
-        let pin = sessions::Event::Pin(Key::new(computer, session), pinned);
+    /// host is not connected (D244).
+    pub fn set_pinned(&self, host: String, session: u64, pinned: bool) {
+        let pin = sessions::Event::Pin(Key::new(host, session), pinned);
         let effects = self.inner.lists.lock().apply(lists::Event::Sessions(pin));
         self.inner.lists_did(effects);
     }
 
-    /// The row dragged to `index` of its computer's list — counted once it is
+    /// The row dragged to `index` of its host's list — counted once it is
     /// taken out — into the section `pinned` names (S3, D115). The place is
     /// the phone's (D210); a pin is the session's, and its daemon is told.
-    /// Across the line only while the computer is connected (D244): otherwise
+    /// Across the line only while the host is connected (D244): otherwise
     /// the row goes back to where it was.
-    pub fn reorder(&self, computer: String, session: u64, index: u32, pinned: bool) {
+    pub fn reorder(&self, host: String, session: u64, index: u32, pinned: bool) {
         let place = sessions::Event::Place {
-            key: Key::new(computer.clone(), session),
+            key: Key::new(host.clone(), session),
             index: index as usize,
             pinned,
-            among: Some(computer),
+            among: Some(host),
         };
         let effects = self.inner.lists.lock().apply(lists::Event::Sessions(place));
         self.inner.lists_did(effects);
@@ -482,51 +481,51 @@ impl Core {
     /// What Stop does to this session (S2): ask first when an agent ends
     /// with it, else end it. `None` when it is gone. A question: nothing
     /// is sent.
-    pub fn stop_of(&self, computer: String, session: u64) -> Option<Stop> {
-        self.inner.lists.lock().sessions().stop(&Key::new(computer, session)).map(Stop::from)
+    pub fn stop_of(&self, host: String, session: u64) -> Option<Stop> {
+        self.inner.lists.lock().sessions().stop(&Key::new(host, session)).map(Stop::from)
     }
 
     /// Ends this incarnation of the session (DM10) — the one `stop_of`
     /// named: a shell that replaced it meanwhile lives on.
-    pub fn stop_session(&self, computer: String, session: u64, incarnation: u32) {
-        self.with_link(&computer, |link| {
+    pub fn stop_session(&self, host: String, session: u64, incarnation: u32) {
+        self.with_link(&host, |link| {
             link.send(Call::Kill { session: SessionId(session), incarnation, if_idle: false })
         });
     }
 
     /// The person looked at this session (P36): told once until its daemon
     /// answers.
-    pub fn mark_seen(&self, computer: String, session: u64) {
-        let looked = attention::Event::Looked(Key::new(computer, session));
+    pub fn mark_seen(&self, host: String, session: u64) {
+        let looked = attention::Event::Looked(Key::new(host, session));
         let effects = self.inner.lists.lock().apply(lists::Event::Attention(looked));
         self.inner.lists_did(effects);
     }
 }
 
 impl Core {
-    /// Every stored computer without a link gets one, and is kept so. Not
+    /// Every stored host without a link gets one, and is kept so. Not
     /// exported: the app says only that it is in front (`foreground`), which
     /// is this and more; the first `foreground` after `Core::new` is the
     /// start.
     pub(crate) fn connect_all(&self) {
         self.inner.active.store(true, std::sync::atomic::Ordering::Release);
-        let computers: Vec<Fingerprint> =
-            self.inner.stored.lock().computers.iter().filter_map(StoredComputer::fingerprint).collect();
-        for computer in computers {
-            self.connect_computer(computer);
+        let hosts: Vec<Fingerprint> =
+            self.inner.stored.lock().hosts.iter().filter_map(StoredHost::fingerprint).collect();
+        for host in hosts {
+            self.connect_host(host);
         }
-        self.inner.listener.computers_changed();
+        self.inner.listener.hosts_changed();
     }
 
-    /// Runs `f` on the computer's link under `links`: `f` does not wait.
-    pub(crate) fn with_link_value<T>(&self, computer: &str, f: impl FnOnce(&ComputerLink) -> T) -> Option<T> {
-        let fingerprint = Fingerprint::parse(computer)?;
+    /// Runs `f` on the host's link under `links`: `f` does not wait.
+    pub(crate) fn with_link_value<T>(&self, host: &str, f: impl FnOnce(&HostLink) -> T) -> Option<T> {
+        let fingerprint = Fingerprint::parse(host)?;
         let links = self.inner.links.lock();
         links.get(&fingerprint).map(f)
     }
 
-    pub(crate) fn with_link(&self, computer: &str, f: impl FnOnce(&ComputerLink)) {
-        let Some(fingerprint) = Fingerprint::parse(computer) else { return };
+    pub(crate) fn with_link(&self, host: &str, f: impl FnOnce(&HostLink)) {
+        let Some(fingerprint) = Fingerprint::parse(host) else { return };
         let links = self.inner.links.lock();
         if let Some(link) = links.get(&fingerprint) {
             f(link);
@@ -534,23 +533,23 @@ impl Core {
     }
 
     /// Something to tell the person (D91).
-    pub(crate) fn notify(&self, computer: String, notice: Notice) {
-        self.inner.listener.notice(computer, notice);
+    pub(crate) fn notify(&self, host: String, notice: Notice) {
+        self.inner.listener.notice(host, notice);
     }
 
     /// What the person typed or pasted: it goes to the pty and ends a
     /// selection, as on the desk (T5).
-    pub(crate) fn input(&self, computer: &str, session: u64, event: InputEvent) {
-        let incarnation = self.incarnation(computer, session);
-        self.with_link(computer, |link| {
+    pub(crate) fn input(&self, host: &str, session: u64, event: InputEvent) {
+        let incarnation = self.incarnation(host, session);
+        self.with_link(host, |link| {
             link.select(SessionId(session), |showing| showing.selection = None);
             link.input(SessionId(session), incarnation, event);
         });
     }
 
     /// The incarnation input to this session is stamped with (PR12).
-    pub(crate) fn incarnation(&self, computer: &str, session: u64) -> Option<u32> {
-        self.inner.lists.lock().sessions().incarnation(&Key::new(computer, session))
+    pub(crate) fn incarnation(&self, host: &str, session: u64) -> Option<u32> {
+        self.inner.lists.lock().sessions().incarnation(&Key::new(host, session))
     }
 
     /// The phone's identity, made at the first pairing (D126).
@@ -572,7 +571,7 @@ impl Core {
     /// `stored` and `links` are taken one after the other, never one under
     /// the other (see `Inner::links`); a link made meanwhile by another
     /// caller is checked for again under `links`.
-    fn connect_computer(&self, fingerprint: Fingerprint) {
+    fn connect_host(&self, fingerprint: Fingerprint) {
         if !self.inner.active.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
@@ -581,8 +580,8 @@ impl Core {
         }
         let addrs: Vec<SocketAddr> = {
             let stored = self.inner.stored.lock();
-            let Some(computer) = stored.computers.iter().find(|h| h.fingerprint() == Some(fingerprint)) else { return };
-            computer.addrs.iter().filter_map(|a| a.parse().ok()).collect()
+            let Some(host) = stored.hosts.iter().find(|h| h.fingerprint() == Some(fingerprint)) else { return };
+            host.addrs.iter().filter_map(|a| a.parse().ok()).collect()
         };
         let identity = self.identity();
         let mut links = self.inner.links.lock();
@@ -590,10 +589,10 @@ impl Core {
         if links.contains_key(&fingerprint) {
             return;
         }
-        links.insert(fingerprint, ComputerLink::start(fingerprint, addrs, identity, self.inner.clone()));
+        links.insert(fingerprint, HostLink::start(fingerprint, addrs, identity, self.inner.clone()));
     }
 
-    fn disconnect_computer(&self, fingerprint: Fingerprint) {
+    fn disconnect_host(&self, fingerprint: Fingerprint) {
         let link = self.inner.links.lock().remove(&fingerprint);
         if let Some(link) = link {
             link.stop();
@@ -601,7 +600,7 @@ impl Core {
     }
 }
 
-/// The lines end with the core. The app's core lives as long as its
+/// The links end with the core. The app's core lives as long as its
 /// process, so this is for whoever makes a second one on the same store — a
 /// test — whose lines must not race the first's. There is no exported
 /// `stop`: nothing in the app would call it (the background is
@@ -609,7 +608,7 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         self.inner.active.store(false, std::sync::atomic::Ordering::Release);
-        let links: Vec<ComputerLink> = self.inner.links.lock().drain().map(|(_, l)| l).collect();
+        let links: Vec<HostLink> = self.inner.links.lock().drain().map(|(_, l)| l).collect();
         for link in links {
             link.stop();
         }
@@ -634,7 +633,7 @@ impl Inner {
     }
 
     /// Hands the bytes to the interface's storage with `stored` let go:
-    /// a reader of the state — `dictation_computer` on the main thread — does
+    /// a reader of the state — `dictation_host` on the main thread — does
     /// not wait for a Keystore cipher. Bytes older than ones already
     /// written are dropped: the newer state has landed, and a late writer
     /// would put the older one back.
@@ -648,13 +647,13 @@ impl Inner {
         *written = number;
     }
 
-    /// The name a computer gives itself replaces the one it was paired
+    /// The name a host gives itself replaces the one it was paired
     /// under, and is remembered for when it is away (D218). Told by the
-    /// computer's thread, never from inside a callback of the interface.
-    pub(crate) fn named(&self, computer: &str, name: &str) {
+    /// host's thread, never from inside a callback of the interface.
+    pub(crate) fn named(&self, host: &str, name: &str) {
         let write = {
             let mut stored = self.stored.lock();
-            let Some(kept) = stored.computers.iter_mut().find(|h| h.fingerprint == computer) else { return };
+            let Some(kept) = stored.hosts.iter_mut().find(|h| h.fingerprint == host) else { return };
             if kept.name == name {
                 return;
             }
@@ -664,20 +663,20 @@ impl Inner {
         self.write(write);
     }
 
-    /// The line to `computer` serves, or no longer does: pins and "seen" wait
+    /// The link to `host` serves, or no longer does: pins and "seen" wait
     /// for it (D244).
-    pub(crate) fn online(&self, computer: &str, online: bool) {
-        self.lists_take(lists::Event::Online(computer.to_string(), online));
+    pub(crate) fn online(&self, host: &str, online: bool) {
+        self.lists_take(lists::Event::Online(host.to_string(), online));
     }
 
-    /// `computer`'s daemon as `Subscribe` answered (D259).
-    pub(crate) fn synced(&self, computer: &str, state: DaemonState) {
-        self.lists_take(lists::Event::Synced(computer.to_string(), state));
+    /// `host`'s daemon as `Subscribe` answered (D259).
+    pub(crate) fn synced(&self, host: &str, state: DaemonState) {
+        self.lists_take(lists::Event::Synced(host.to_string(), state));
     }
 
-    /// An update of `computer`'s list.
-    pub(crate) fn updated(&self, computer: &str, update: Update) {
-        self.lists_take(lists::Event::Update(computer.to_string(), update));
+    /// An update of `host`'s list.
+    pub(crate) fn updated(&self, host: &str, update: Update) {
+        self.lists_take(lists::Event::Update(host.to_string(), update));
     }
 
     /// One event of the lists, under their lock; its effects after it.
@@ -701,16 +700,16 @@ impl Inner {
                 }
             };
             match effect {
-                sessions::Effect::SetPinned { key: Key { computer, id }, pinned } => {
-                    self.call(&computer, Call::SetPinned { session: SessionId(id), pinned }, Notice::PinRefused)
+                sessions::Effect::SetPinned { key: Key { host, id }, pinned } => {
+                    self.call(&host, Call::SetPinned { session: SessionId(id), pinned }, Notice::PinRefused)
                 }
-                sessions::Effect::Rows(computer) | sessions::Effect::Refused(computer) => {
-                    if !changed.contains(&computer) {
-                        changed.push(computer);
+                sessions::Effect::Rows(host) | sessions::Effect::Refused(host) => {
+                    if !changed.contains(&host) {
+                        changed.push(host);
                     }
                 }
                 sessions::Effect::OrderChanged => order = true,
-                // Every move of a row comes with `Rows` of its computer,
+                // Every move of a row comes with `Rows` of its host,
                 // which redraws it in the order of now (`Arranged`'s doc).
                 sessions::Effect::Arranged => {}
             }
@@ -719,23 +718,23 @@ impl Inner {
             let order = self.take_order();
             self.keep_order(order);
         }
-        for computer in changed {
-            self.listener.sessions_changed(computer);
+        for host in changed {
+            self.listener.sessions_changed(host);
         }
         for effect in notes {
             match effect {
                 attention::Effect::Note(key, ask) => {
                     let name = self.lists.lock().sessions().get(&key).map(|s| s.name.clone());
-                    let Key { computer, id: session } = key;
+                    let Key { host, id: session } = key;
                     let dot = match ask {
                         Ask::Waiting => AgentDot::Waiting,
                         Ask::Done => AgentDot::Done,
                     };
-                    self.listener.attention(computer, session, name.unwrap_or_default(), dot);
+                    self.listener.attention(host, session, name.unwrap_or_default(), dot);
                 }
-                attention::Effect::Retract(Key { computer, id }) => self.listener.attention_gone(computer, id),
-                attention::Effect::MarkSeen(Key { computer, id }) => {
-                    self.send(&computer, Call::MarkSeen { session: SessionId(id) })
+                attention::Effect::Retract(Key { host, id }) => self.listener.attention_gone(host, id),
+                attention::Effect::MarkSeen(Key { host, id }) => {
+                    self.send(&host, Call::MarkSeen { session: SessionId(id) })
                 }
             }
         }
@@ -765,9 +764,9 @@ impl Inner {
         self.write(write);
     }
 
-    fn send(&self, computer: &str, call: Call) {
-        let Some(fingerprint) = Fingerprint::parse(computer) else { return };
-        let client = self.links.lock().get(&fingerprint).and_then(ComputerLink::client);
+    fn send(&self, host: &str, call: Call) {
+        let Some(fingerprint) = Fingerprint::parse(host) else { return };
+        let client = self.links.lock().get(&fingerprint).and_then(HostLink::client);
         if let Some(client) = client {
             client.send(call);
         }
@@ -775,15 +774,15 @@ impl Inner {
 
     /// A call whose refusal is `refused`, told; its success needs no
     /// answer.
-    fn call(&self, computer: &str, call: Call, refused: Notice) {
-        let Some(fingerprint) = Fingerprint::parse(computer) else { return };
-        let client = self.links.lock().get(&fingerprint).and_then(ComputerLink::client);
-        let (listener, computer) = (self.listener.clone(), computer.to_string());
+    fn call(&self, host: &str, call: Call, refused: Notice) {
+        let Some(fingerprint) = Fingerprint::parse(host) else { return };
+        let client = self.links.lock().get(&fingerprint).and_then(HostLink::client);
+        let (listener, host) = (self.listener.clone(), host.to_string());
         if let Some(client) = client {
             client.request_with(call, move |result| {
                 if let CallResult::Error(error) = result {
                     tracing::warn!("refused: {error}");
-                    listener.notice(computer, Notice::refused(&error, refused));
+                    listener.notice(host, Notice::refused(&error, refused));
                 }
             });
         }
@@ -812,7 +811,7 @@ pub fn step_row(rows: Vec<ShownRow>, moving: u64, up: bool) -> Option<Slot> {
     sessions::step(&rows, &moving, up).map(|(index, pinned)| Slot { index: index as u32, pinned })
 }
 
-/// The extra key rows of daemon.jsonc's defaults (MB6): what a computer
+/// The extra key rows of daemon.jsonc's defaults (MB6): what a host
 /// that has not sent its own shows.
 #[uniffi::export]
 pub fn default_extra_keys() -> Vec<ExtraKeyRow> {
@@ -843,7 +842,7 @@ mod tests {
 
     struct Deaf;
     impl Listener for Deaf {
-        fn computers_changed(&self) {}
+        fn hosts_changed(&self) {}
         fn sessions_changed(&self, _: String) {}
         fn screen_changed(&self, _: String, _: u64) {}
         fn settings_changed(&self, _: String) {}

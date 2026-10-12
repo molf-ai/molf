@@ -15,7 +15,7 @@ pub struct Location {
 impl Location {
     /// The path, if it is a path on this machine.
     pub fn here(self) -> Option<PathBuf> {
-        self.host.as_deref().is_none_or(molf_platform::host::is_this_machine).then_some(self.path)
+        self.host.as_deref().is_none_or(molf_platform::system::is_this_machine).then_some(self.path)
     }
 }
 

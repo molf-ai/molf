@@ -24,7 +24,7 @@ impl Hub {
         let registry = self.registry.lock().unwrap();
         let change = {
             let mut current = self.config.write().unwrap();
-            let host = &self.machine.host;
+            let host = &self.machine.hostname;
             let name = |settings: &DaemonSettings| name_of(settings).unwrap_or_else(|| host.clone());
             let (was, now) = (name(&current), name(&config));
             // One name in every window and on every phone (D218); the rows
@@ -42,10 +42,10 @@ impl Hub {
         registry.tell_changed(&change);
     }
 
-    /// What this computer is called: `name` in daemon.json, else its host
+    /// What this host is called: `name` in daemon.json, else its host
     /// name (D218).
     pub fn name(&self) -> String {
-        name_of(&self.config.read().unwrap()).unwrap_or_else(|| self.machine.host.clone())
+        name_of(&self.config.read().unwrap()).unwrap_or_else(|| self.machine.hostname.clone())
     }
 
     /// The machine as a hello tells it: with the name as it is now.

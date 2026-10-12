@@ -12,7 +12,7 @@ use molf_settings::gui::Mode;
 use super::WindowView;
 use crate::gui::{
     shell::{self},
-    table::HERE,
+    table::LOCAL,
 };
 use crate::t;
 
@@ -37,15 +37,15 @@ impl WindowView {
         self.act(cx, move |shell, id, cx| {
             let Some(window) = shell.model().window(id) else { return };
             let place = place(window);
-            // On the computer of the tab in front, where the person is.
-            let (computer, cwd) = shell.new_terminal_at(id, None);
-            shell.spawn_at(computer, cwd, place, cx);
+            // On the host of the tab in front, where the person is.
+            let (host, cwd) = shell.new_terminal_at(id, None);
+            shell.spawn_at(host, cwd, place, cx);
         });
     }
 
-    /// "New session on…": the connected computers to choose from, this
+    /// "New session on…": the connected hosts to choose from, this
     /// one first; the session opens in this window's active group, in that
-    /// computer's home.
+    /// host's home.
     pub(super) fn new_session_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.id;
         let choices: Vec<crate::gui::picker::Choice> = {
@@ -55,21 +55,21 @@ impl WindowView {
                 .spawn_targets()
                 .into_iter()
                 .map(|c| crate::gui::picker::Choice {
-                    label: shell.computer_name(c),
-                    detail: (c == HERE).then(|| t!("computer-this-machine")),
+                    label: shell.host_name(c),
+                    detail: (c == LOCAL).then(|| t!("host-this-machine")),
                     value: c.to_string(),
                 })
                 .collect()
         };
         crate::gui::picker::open(
             choices,
-            t!("computer-pick-placeholder"),
-            t!("computer-pick-none"),
+            t!("host-pick-placeholder"),
+            t!("host-pick-none"),
             move |value, cx| {
-                let Ok(computer) = value.parse() else { return };
+                let Ok(host) = value.parse() else { return };
                 shell::later(cx, move |shell, cx| {
-                    let home = shell.home_or_root(computer);
-                    shell.spawn_at(computer, home, Place::Window(id), cx);
+                    let home = shell.home_or_root(host);
+                    shell.spawn_at(host, home, Place::Window(id), cx);
                 });
             },
             window,
@@ -84,18 +84,20 @@ impl WindowView {
         self.app_actions(root, cx)
     }
 
-    /// New terminals, sessions, computers, windows; closing, pinning and moving a tab.
+    /// New terminals, sessions, hosts, windows; closing, pinning and moving a tab.
     fn layout_actions(&self, root: Root, cx: &mut Context<Self>) -> Root {
         root.on_action(
             cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| this.new_terminal(|w| Place::Window(w.id), cx)),
         )
         .on_action(cx.listener(|this, _: &ws_actions::NewSessionOn, window, cx| this.new_session_on(window, cx)))
-        .on_action(cx.listener(|_, _: &ws_actions::ConnectComputer, window, cx| {
-            crate::gui::computer::add::open_add(None, window, cx)
-        }))
-        .on_action(cx.listener(|_, _: &ws_actions::DisconnectComputer, window, cx| {
-            crate::gui::computer::disconnect_picker(window, cx)
-        }))
+        .on_action(
+            cx.listener(|_, _: &ws_actions::ConnectHost, window, cx| crate::gui::host::add::open_add(None, window, cx)),
+        )
+        .on_action(
+            cx.listener(|_, _: &ws_actions::DisconnectHost, window, cx| {
+                crate::gui::host::disconnect_picker(window, cx)
+            }),
+        )
         .on_action(cx.listener(|this, _: &ws_actions::SplitRight, _, cx| {
             this.new_terminal(|w| Place::Edge { group: w.active_group(), side: Side::Right }, cx)
         }))
@@ -229,23 +231,23 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &appearance::SelectModeDark, _, cx| {
             this.act(cx, |shell, _, cx| shell.select_mode(Mode::Dark, cx))
         }))
-        // On the computer of the tab in front (spec/remote.md RM12).
+        // On the host of the tab in front (spec/remote.md RM12).
         .on_action(cx.listener(|this, _: &settings_actions::Open, _, cx| {
-            let computer = shell::shell(cx).read(cx).computer_for(this.id);
-            crate::gui::settings::open_on(None, Some(computer), cx)
+            let host = shell::shell(cx).read(cx).host_for(this.id);
+            crate::gui::settings::open_on(None, Some(host), cx)
         }))
         .on_action(cx.listener(|this, _: &settings_actions::OpenFile, _, cx| {
-            this.act(cx, |shell, id, cx| shell.open_config_file(HERE, shell.dirs().settings_file(), id, cx))
+            this.act(cx, |shell, id, cx| shell.open_config_file(LOCAL, shell.dirs().settings_file(), id, cx))
         }))
         .on_action(cx.listener(|this, _: &keymap_actions::OpenFile, _, cx| {
-            this.act(cx, |shell, id, cx| shell.open_config_file(HERE, shell.dirs().keymap_file(), id, cx))
+            this.act(cx, |shell, id, cx| shell.open_config_file(LOCAL, shell.dirs().keymap_file(), id, cx))
         }))
         .on_action(cx.listener(|this, _: &daemon_actions::OpenFile, _, cx| {
             // The daemon of the tab in front: its machine's file.
             this.act(cx, |shell, id, cx| {
-                let computer = shell.computer_for(id);
-                let file = shell.machine_of(computer).daemon_file.as_path().to_path_buf();
-                shell.open_config_file(computer, file, id, cx)
+                let host = shell.host_for(id);
+                let file = shell.machine_of(host).daemon_file.as_path().to_path_buf();
+                shell.open_config_file(host, file, id, cx)
             })
         }))
         // The phones live on the settings window's Devices page (C13):

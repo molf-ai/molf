@@ -16,7 +16,7 @@
 //! places (our tab model and the dock's tree), and every defect the owner found
 //! in the window was born where the two disagreed.
 //!
-//! Sessions are not the model's: a tab refers to one by id, the computer's
+//! Sessions are not the model's: a tab refers to one by id, the host's
 //! and its daemon's. Which sessions
 //! exist is the daemon's knowledge; the model only guarantees that a session
 //! is shown by at most one tab across all windows, and that a window has at
@@ -39,19 +39,19 @@ macro_rules! id {
     };
 }
 
-/// A session: which computer's daemon holds it, and that daemon's name for
+/// A session: which host's daemon holds it, and that daemon's name for
 /// it (spec/remote.md RM9). The model never makes one up, and knows
-/// nothing of computers beyond telling two of them apart: which number is
+/// nothing of hosts beyond telling two of them apart: which number is
 /// which machine is the window's to say.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub struct SessionId {
-    pub computer: u16,
+    pub host: u16,
     pub id: u64,
 }
 
 impl SessionId {
-    pub const fn new(computer: u16, id: u64) -> Self {
-        Self { computer, id }
+    pub const fn new(host: u16, id: u64) -> Self {
+        Self { host, id }
     }
 }
 id!(
@@ -948,7 +948,7 @@ impl Workspace {
     }
 
     /// The sessions under new names: a layout written by a run that
-    /// numbered the computers otherwise (`windows.json`). A session `rename`
+    /// numbered the hosts otherwise (`windows.json`). A session `rename`
     /// has no name for loses its tab, as a dead one does in `restore`.
     pub fn renumber_sessions(&mut self, rename: impl Fn(SessionId) -> Option<SessionId>) {
         let lost: Vec<SessionId> = self.sessions().into_iter().filter(|s| rename(*s).is_none()).collect();

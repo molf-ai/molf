@@ -108,7 +108,7 @@ pub struct ExtraKeyRow {
 
 /// Whether to wait or to act (D254, D260): `molf_core::status::Kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum ComputerKind {
+pub enum HostKind {
     Connected,
     NotConnected,
     ActionNeeded,
@@ -118,7 +118,7 @@ pub enum ComputerKind {
 /// window's (`ssh`, a server put there, a seat at this machine's daemon)
 /// and never come to the phone; they are said as out of reach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum ComputerReason {
+pub enum HostReason {
     Connected,
     /// A try is under way.
     Connecting,
@@ -131,68 +131,68 @@ pub enum ComputerReason {
 
 /// The one thing to do, of what the phone can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum ComputerAction {
+pub enum HostAction {
     TryAgain,
     PairAgain,
 }
 
-/// How a computer stands, as the core decides it (`molf_core::status`):
+/// How a host stands, as the core decides it (`molf_core::status`):
 /// the interface only words and draws it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct ComputerStatus {
-    pub kind: ComputerKind,
-    pub reason: ComputerReason,
-    pub action: Option<ComputerAction>,
+pub struct HostStatus {
+    pub kind: HostKind,
+    pub reason: HostReason,
+    pub action: Option<HostAction>,
 }
 
-impl ComputerStatus {
-    /// A computer with no line yet: out of reach, and a tap tries now.
-    pub const NO_LINE: Self =
-        Self { kind: ComputerKind::NotConnected, reason: ComputerReason::Away, action: Some(ComputerAction::TryAgain) };
+impl HostStatus {
+    /// A host with no link yet: out of reach, and a tap tries now.
+    pub const NO_LINK: Self =
+        Self { kind: HostKind::NotConnected, reason: HostReason::Away, action: Some(HostAction::TryAgain) };
 }
 
-impl From<molf_core::status::Standing> for ComputerStatus {
+impl From<molf_core::status::Standing> for HostStatus {
     fn from(standing: molf_core::status::Standing) -> Self {
         use molf_core::status::{Action, Kind, Reason};
         let kind = match standing.kind {
-            Kind::Connected => ComputerKind::Connected,
-            Kind::NotConnected => ComputerKind::NotConnected,
-            Kind::ActionNeeded => ComputerKind::ActionNeeded,
+            Kind::Connected => HostKind::Connected,
+            Kind::NotConnected => HostKind::NotConnected,
+            Kind::ActionNeeded => HostKind::ActionNeeded,
         };
         let reason = match standing.reason {
-            Reason::Connected => ComputerReason::Connected,
+            Reason::Connected => HostReason::Connected,
             // The phone says every try as it makes it, the retries of a
-            // computer out of reach too (its words since MB7).
-            Reason::Connecting | Reason::Retrying => ComputerReason::Connecting,
-            Reason::NotLetIn => ComputerReason::NotPaired,
-            _ => ComputerReason::Away,
+            // host out of reach too (its words since MB7).
+            Reason::Connecting | Reason::Retrying => HostReason::Connecting,
+            Reason::NotLetIn => HostReason::NotPaired,
+            _ => HostReason::Away,
         };
         // Starting a daemon and replacing one are the window's: done over
         // `ssh`, which the phone has not.
         let action = standing.action.and_then(|action| match action {
-            Action::Retry => Some(ComputerAction::TryAgain),
-            Action::Pair => Some(ComputerAction::PairAgain),
+            Action::Retry => Some(HostAction::TryAgain),
+            Action::Pair => Some(HostAction::PairAgain),
             Action::Start | Action::Restart => None,
         });
         Self { kind, reason, action }
     }
 }
 
-/// One row of the Computers screen.
+/// One row of the Hosts screen.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct ComputerInfo {
+pub struct HostInfo {
     /// The fingerprint, 64 hex digits: the id everywhere.
     pub id: String,
     pub name: String,
     pub addrs: Vec<String>,
-    pub status: ComputerStatus,
+    pub status: HostStatus,
     pub sessions: u32,
     /// Sessions whose agent waits for an answer and has not been seen.
     pub waiting: u32,
     /// Its daemon has voice input on (V8).
     pub voice: bool,
     /// Chosen under Runs on in the phone's settings (D214).
-    pub voice_computer: bool,
+    pub voice_host: bool,
     /// A dictation could be heard there now: voice on, and on the line
     /// (`molf_core::provider::Candidate::serves`).
     pub hears: bool,
@@ -200,10 +200,10 @@ pub struct ComputerInfo {
 
 /// The line under Runs on (D214, D255): what the choice means now, as the
 /// core decides it (`molf_core::provider::Choice`); the interface only
-/// words it. A computer by the name it shows.
+/// words it. A host by the name it shows.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum RunsOn {
-    /// Nothing chosen: the session's computer, or the first that hears.
+    /// Nothing chosen: the session's host, or the first that hears.
     Automatic,
     /// Chosen, and it hears.
     There { name: String },
@@ -241,82 +241,80 @@ pub struct SessionRow {
     pub agent: Option<AgentRow>,
 }
 
-/// A session as the phone names it (D210): its computer's fingerprint and
-/// that computer's id — the key of the phone's order and lists. Its own
-/// type, not `molf_layout::SessionId`, whose computer is a number the
-/// window gives out; and not the wire's, which names no computer.
+/// A session as the phone names it (D210): its host's fingerprint and
+/// that host's id — the key of the phone's order and lists. Its own
+/// type, not `molf_layout::SessionId`, whose host is a number the
+/// window gives out; and not the wire's, which names no host.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(from = "(String, u64)", into = "(String, u64)")]
 pub struct SessionId {
-    pub computer: String,
+    pub host: String,
     pub id: u64,
 }
 
 impl SessionId {
-    pub fn new(computer: impl Into<String>, id: u64) -> Self {
-        SessionId { computer: computer.into(), id }
+    pub fn new(host: impl Into<String>, id: u64) -> Self {
+        SessionId { host: host.into(), id }
     }
 }
 
 // Kept in the blob as the pair it was before it had a name: an order that
 // does not read would take the identity down with it (`Stored::load`).
 impl From<(String, u64)> for SessionId {
-    fn from((computer, id): (String, u64)) -> Self {
-        SessionId { computer, id }
+    fn from((host, id): (String, u64)) -> Self {
+        SessionId { host, id }
     }
 }
 
 impl From<SessionId> for (String, u64) {
     fn from(key: SessionId) -> Self {
-        (key.computer, key.id)
+        (key.host, key.id)
     }
 }
 
 impl molf_core::sessions::Key for SessionId {
-    type Computer = String;
-    fn new(computer: String, id: molf_proto::SessionId) -> Self {
-        SessionId { computer, id: id.0 }
+    type HostId = String;
+    fn new(host: String, id: molf_proto::SessionId) -> Self {
+        SessionId { host, id: id.0 }
     }
-    fn computer(&self) -> String {
-        self.computer.clone()
+    fn host(&self) -> String {
+        self.host.clone()
     }
     fn id(&self) -> molf_proto::SessionId {
         molf_proto::SessionId(self.id)
     }
 }
 
-/// What home shows (D149, spec/remote.md RM16): one computer's sessions,
-/// or every computer's, a section each.
+/// What home shows (D149, spec/remote.md RM16): one host's sessions,
+/// or every host's, a section each.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum Current {
-    /// Every computer: only while there are two or more.
+    /// Every host: only while there are two or more.
     All,
-    /// One computer, by its fingerprint. Kept in the blob under the name
-    /// it had before (`Stored::computers`).
-    #[serde(rename = "Host")]
-    Computer { id: String },
+    /// One host, by its fingerprint.
+    Host { id: String },
 }
 
 impl Current {
-    /// The computer home shows (D149): the one asked for, else the one
-    /// kept, else the first — each only while it still stands: a computer
+    /// The host home shows (D149): the one asked for, else the one
+    /// kept, else the first — each only while it still stands: a host
     /// still paired, "all" while there are two or more to put together.
     /// `None` only while nothing is paired.
-    pub fn resolve(wanted: Option<Current>, kept: Option<Current>, computers: &[String]) -> Option<Current> {
-        let stands = |c: &Current| c.stands(computers);
+    pub fn resolve(wanted: Option<Current>, kept: Option<Current>, hosts: &[String]) -> Option<Current> {
+        let stands = |c: &Current| c.stands(hosts);
         wanted
             .filter(stands)
             .or_else(|| kept.filter(stands))
-            .or_else(|| computers.first().map(|id| Current::Computer { id: id.clone() }))
+            .or_else(|| hosts.first().map(|id| Current::Host { id: id.clone() }))
     }
 
-    /// Whether it can be shown among `computers`: a computer still paired,
+    /// Whether it can be shown among `hosts`: a host still paired,
     /// "all" while there are two or more to put together. The sheet offers
-    /// "All computers" by the same rule.
-    pub fn stands(&self, computers: &[String]) -> bool {
+    /// "All hosts" by the same rule.
+    pub fn stands(&self, hosts: &[String]) -> bool {
         match self {
-            Current::All => computers.len() > 1,
-            Current::Computer { id } => computers.contains(id),
+            Current::All => hosts.len() > 1,
+            Current::Host { id } => hosts.contains(id),
         }
     }
 }
@@ -393,9 +391,9 @@ pub enum Notice {
     /// A dictation: its terminal is gone; the text is the interface's to
     /// keep.
     VoiceTerminalGone,
-    /// A dictation: the computer has no key for the speech service.
+    /// A dictation: the host has no key for the speech service.
     VoiceNoApiKey,
-    /// A dictation: voice input is off on the computer.
+    /// A dictation: voice input is off on the host.
     VoiceDisabled,
     /// A dictation: longer than one request carries.
     VoiceTooLong,
@@ -495,7 +493,7 @@ impl ExtraKeyRow {
         rows.iter().map(|row| ExtraKeyRow { keys: row.iter().map(ExtraKeyInfo::from).collect() }).collect()
     }
 
-    /// The rows of daemon.jsonc's defaults (MB6): a computer that has not
+    /// The rows of daemon.jsonc's defaults (MB6): a host that has not
     /// sent its own shows these, as a daemon left at its defaults would.
     pub fn defaults() -> Vec<ExtraKeyRow> {
         molf_settings::daemon::Mobile::defaults()
@@ -642,23 +640,19 @@ mod tests {
         assert_eq!(rows[1].keys[1].role, KeyRole::Ctrl);
     }
 
-    /// D149: the computer home shows — asked, else kept, else the first;
+    /// D149: the host home shows — asked, else kept, else the first;
     /// "all" only while there are two or more.
     #[test]
-    fn the_current_computer_falls_back_to_one_that_stands() {
-        let computer = |id: &str| Current::Computer { id: id.into() };
+    fn the_current_host_falls_back_to_one_that_stands() {
+        let host = |id: &str| Current::Host { id: id.into() };
         let two = ["a".to_string(), "b".to_string()];
-        assert_eq!(Current::resolve(Some(computer("b")), Some(computer("a")), &two), Some(computer("b")), "asked");
-        assert_eq!(
-            Current::resolve(Some(computer("x")), Some(computer("b")), &two),
-            Some(computer("b")),
-            "asked is gone: kept"
-        );
-        assert_eq!(Current::resolve(None, Some(computer("x")), &two), Some(computer("a")), "kept is gone: the first");
+        assert_eq!(Current::resolve(Some(host("b")), Some(host("a")), &two), Some(host("b")), "asked");
+        assert_eq!(Current::resolve(Some(host("x")), Some(host("b")), &two), Some(host("b")), "asked is gone: kept");
+        assert_eq!(Current::resolve(None, Some(host("x")), &two), Some(host("a")), "kept is gone: the first");
         assert_eq!(Current::resolve(Some(Current::All), None, &two), Some(Current::All));
         let one = ["a".to_string()];
-        assert_eq!(Current::resolve(Some(Current::All), Some(Current::All), &one), Some(computer("a")), "all of one");
-        assert_eq!(Current::resolve(Some(computer("a")), None, &[]), None, "nothing paired");
+        assert_eq!(Current::resolve(Some(Current::All), Some(Current::All), &one), Some(host("a")), "all of one");
+        assert_eq!(Current::resolve(Some(host("a")), None, &[]), None, "nothing paired");
     }
 
     /// The phone takes the core's kind and action as they are; of the
@@ -669,18 +663,18 @@ mod tests {
         use molf_core::status::{Action, Kind, Level, Reason, Standing};
         let standing =
             |kind, reason, action| Standing { kind, reason, level: Level::Info, action, bar: false, foot: false };
-        let status = ComputerStatus::from(standing(Kind::NotConnected, Reason::Retrying, Some(Action::Retry)));
+        let status = HostStatus::from(standing(Kind::NotConnected, Reason::Retrying, Some(Action::Retry)));
         assert_eq!(
             status,
-            ComputerStatus {
-                kind: ComputerKind::NotConnected,
-                reason: ComputerReason::Connecting,
-                action: Some(ComputerAction::TryAgain)
+            HostStatus {
+                kind: HostKind::NotConnected,
+                reason: HostReason::Connecting,
+                action: Some(HostAction::TryAgain)
             }
         );
-        let status = ComputerStatus::from(standing(Kind::ActionNeeded, Reason::NotLetIn, Some(Action::Pair)));
-        assert_eq!((status.reason, status.action), (ComputerReason::NotPaired, Some(ComputerAction::PairAgain)));
-        let status = ComputerStatus::from(standing(Kind::ActionNeeded, Reason::OtherBuild, Some(Action::Restart)));
-        assert_eq!((status.kind, status.action), (ComputerKind::ActionNeeded, None), "a restart is the window's");
+        let status = HostStatus::from(standing(Kind::ActionNeeded, Reason::NotLetIn, Some(Action::Pair)));
+        assert_eq!((status.reason, status.action), (HostReason::NotPaired, Some(HostAction::PairAgain)));
+        let status = HostStatus::from(standing(Kind::ActionNeeded, Reason::OtherBuild, Some(Action::Restart)));
+        assert_eq!((status.kind, status.action), (HostKind::ActionNeeded, None), "a restart is the window's");
     }
 }

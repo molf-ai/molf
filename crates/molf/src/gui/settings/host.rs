@@ -1,9 +1,9 @@
-//! A computer's own page (D219): how it stands, what it is called, how this
+//! A host's own page (D219): how it stands, what it is called, how this
 //! app reaches it, and — last, being rare and destructive — taking it out.
 //!
-//! The name is the computer's, in its `daemon.json` (D218): a rename here
+//! The name is the host's, in its `daemon.json` (D218): a rename here
 //! reaches every window and phone. How it is reached is this app's, the
-//! entry in `computers` of `settings.json`.
+//! entry in `hosts` of `settings.json`.
 
 use gpui_kit::component::{
     Sizable as _, WindowExt as _,
@@ -25,10 +25,10 @@ use super::{
     with_shell,
 };
 use crate::gui::{
-    computer::status::Kind,
+    host::status::Kind,
     scale::rems_from_px,
     shell,
-    table::{Computer, HERE},
+    table::{HostId, LOCAL},
 };
 use crate::t;
 
@@ -50,7 +50,7 @@ impl State {
     }
 }
 
-/// The colour of a computer's dot on its page, by its kind: the attention
+/// The colour of a host's dot on its page, by its kind: the attention
 /// colour only for what the person has to settle (D260).
 fn color(kind: Kind, colors: Colors) -> Hsla {
     match kind {
@@ -61,44 +61,42 @@ fn color(kind: Kind, colors: Colors) -> Hsla {
 }
 
 impl SettingsView {
-    /// The name as typed, into the computer's `daemon.json`; empty, or the
+    /// The name as typed, into the host's `daemon.json`; empty, or the
     /// host name itself, takes the key out and the host name stands.
     fn commit_name(&mut self, cx: &mut Context<Self>) {
-        let typed = self.computer.name.read(cx).value().trim().to_string();
+        let typed = self.host.name.read(cx).value().trim().to_string();
         let shell = shell::shell(cx).read(cx);
-        let computer = shell.settings_computer();
-        if typed == shell.computer_name(computer) || !shell.connected_to(computer) {
+        let host = shell.settings_host();
+        if typed == shell.host_name(host) || !shell.connected_to(host) {
             return;
         }
-        let value = (!typed.is_empty() && typed != shell.machine_of(computer).host).then(|| serde_json::json!(typed));
+        let value = (!typed.is_empty() && typed != shell.machine_of(host).hostname).then(|| serde_json::json!(typed));
         with_shell(cx, move |shell, cx| shell.edit_daemon(vec![SettingEdit { path: vec!["name".into()], value }], cx));
     }
 
-    pub(super) fn computer_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn host_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
-        let computer = shell.settings_computer();
-        let here = computer == HERE;
-        let name = shell.computer_name(computer);
-        let key = shell.computer_key(computer);
-        let connected = shell.connected_to(computer);
-        let status = shell.status(computer);
-        let sessions = shell.sessions_of(computer).len();
-        let os = shell.machine_of(computer).os;
+        let host = shell.settings_host();
+        let here = host == LOCAL;
+        let name = shell.host_name(host);
+        let key = shell.host_key(host);
+        let connected = shell.connected_to(host);
+        let status = shell.status(host);
+        let sessions = shell.sessions_of(host).len();
+        let os = shell.machine_of(host).os;
         let font = mono(cx);
 
         // The field follows the name unless the person is typing in it.
-        let input = self.computer.name.clone();
+        let input = self.host.name.clone();
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
         if !focused && input.read(cx).value() != name.as_str() {
             input.update(cx, |input, cx| input.set_value(name.clone(), window, cx));
         }
 
         let action = status.action.map(|action| {
-            Button::new("computer-page-action").label(crate::gui::computer::status::label(action)).small().on_click(
-                move |_, _, cx| {
-                    shell::later(cx, move |shell, cx| shell.retry_computer(computer, action.replaces(), cx))
-                },
+            Button::new("host-page-action").label(crate::gui::host::status::label(action)).small().on_click(
+                move |_, _, cx| shell::later(cx, move |shell, cx| shell.retry_host(host, action.replaces(), cx)),
             )
         });
         let standing_card = card(
@@ -119,7 +117,7 @@ impl SettingsView {
                             div()
                                 .text_sm()
                                 .text_color(colors.strong)
-                                .debug_selector(|| "computer-standing".into())
+                                .debug_selector(|| "host-standing".into())
                                 .child(status.head),
                         )
                         // The reason, under the kind; connected has none.
@@ -140,7 +138,7 @@ impl SettingsView {
                                 .text_xs()
                                 .font_family(font.clone())
                                 .text_color(colors.description)
-                                .debug_selector(|| "computer-said".into())
+                                .debug_selector(|| "host-said".into())
                                 .child(said)
                         })),
                 )
@@ -149,29 +147,29 @@ impl SettingsView {
         );
 
         let name_about =
-            if here { t!("computer-name-about-here") } else { t!("computer-name-about", host = key.as_str()) };
+            if here { t!("host-name-about-here") } else { t!("host-name-about", destination = key.as_str()) };
         let name_card = card(
             colors,
             [row(
                 colors,
-                t!("computer-name"),
+                t!("host-name"),
                 Some(name_about.into()),
                 div()
                     .w(rems_from_px(240.))
-                    .debug_selector(|| "computer-name".into())
-                    .child(Input::new(&self.computer.name).disabled(!connected)),
+                    .debug_selector(|| "host-name".into())
+                    .child(Input::new(&self.host.name).disabled(!connected)),
             )],
         );
 
         let mut page = v_flex().gap_6().child(standing_card).child(name_card);
         if here {
-            page = page.child(note(colors, t!("computer-here-note")));
+            page = page.child(note(colors, t!("host-here-note")));
             return page.into_any_element();
         }
 
         let there = connected.then(|| {
             let system = molf_client::machine::os_name(os);
-            row(colors, t!("computer-molf-there"), Some(t!("computer-same-build", os = system).into()), div())
+            row(colors, t!("host-molf-there"), Some(t!("host-same-build", os = system).into()), div())
         });
         let connection = v_flex()
             .gap_2()
@@ -183,30 +181,31 @@ impl SettingsView {
                         .flex()
                         .gap_2()
                         .items_baseline()
-                        .child(t!("computer-ssh"))
+                        .child(t!("host-ssh"))
                         .child(div().font_family(font).text_sm().text_color(colors.description).child(key.clone())),
                     None,
-                    div().debug_selector(|| "computer-change".into()).child(
-                        Button::new("computer-change").label(t!("computer-change")).small().on_click(
-                            move |_, window, cx| crate::gui::computer::add::open_add(Some(computer), window, cx),
-                        ),
+                    div().debug_selector(|| "host-change".into()).child(
+                        Button::new("host-change")
+                            .label(t!("host-change"))
+                            .small()
+                            .on_click(move |_, window, cx| crate::gui::host::add::open_add(Some(host), window, cx)),
                     ),
                 ))
                 .chain(there),
             ))
-            .child(note(colors, t!("computer-ssh-note")));
+            .child(note(colors, t!("host-ssh-note")));
 
         let view = cx.entity();
         let remove = card(
             colors,
             [row(
                 colors,
-                t!("computer-remove"),
-                Some(t!("computer-remove-about", computer = name.as_str()).into()),
-                div().debug_selector(|| "computer-remove".into()).child(
-                    danger_button(colors, "computer-remove", t!("computer-remove-button")).on_click(
-                        move |_, window, cx| confirm_remove(view.clone(), computer, name.clone(), sessions, window, cx),
-                    ),
+                t!("host-remove"),
+                Some(t!("host-remove-about", host = name.as_str()).into()),
+                div().debug_selector(|| "host-remove".into()).child(
+                    danger_button(colors, "host-remove", t!("host-remove-button")).on_click(move |_, window, cx| {
+                        confirm_remove(view.clone(), host, name.clone(), sessions, window, cx)
+                    }),
                 ),
             )],
         );
@@ -217,7 +216,7 @@ impl SettingsView {
 /// Remove asks: the sessions there go on, only this app stops showing them.
 fn confirm_remove(
     view: Entity<SettingsView>,
-    computer: Computer,
+    host: HostId,
     name: String,
     sessions: usize,
     window: &mut Window,
@@ -226,23 +225,23 @@ fn confirm_remove(
     window.open_alert_dialog(cx, move |alert, _, _| {
         let view = view.clone();
         alert
-            .title(SharedString::from(t!("computer-remove-title", computer = name.as_str())))
-            .description(SharedString::from(t!("computer-remove-body", computer = name.as_str(), count = sessions)))
+            .title(SharedString::from(t!("host-remove-title", host = name.as_str())))
+            .description(SharedString::from(t!("host-remove-body", host = name.as_str(), count = sessions)))
             .footer(
                 DialogFooter::new()
                     .child(
-                        Button::new("computer-remove-cancel")
+                        Button::new("host-remove-cancel")
                             .label(t!("dialog-cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
-                    .child(div().debug_selector(|| "computer-remove-confirm".into()).child(
-                        Button::new("computer-remove-confirm").label(t!("computer-remove-confirm")).danger().on_click(
+                    .child(div().debug_selector(|| "host-remove-confirm".into()).child(
+                        Button::new("host-remove-confirm").label(t!("host-remove-confirm")).danger().on_click(
                             move |_, window, cx| {
                                 window.close_dialog(cx);
                                 // The page it was on is gone with it.
                                 let view = view.clone();
-                                view.update(cx, |view, cx| view.go(super::Section::Computer, cx));
-                                shell::later(cx, move |shell, cx| shell.remove_computer(computer, cx));
+                                view.update(cx, |view, cx| view.go(super::Section::HostId, cx));
+                                shell::later(cx, move |shell, cx| shell.remove_host(host, cx));
                             },
                         ),
                     )),

@@ -221,14 +221,14 @@ impl WindowView {
             .into_any_element()
     }
 
-    /// `+` and, with more than one computer, the arrow beside it for the
+    /// `+` and, with more than one host, the arrow beside it for the
     /// others (D211); `+` itself goes where the tab in front is.
     fn new_terminal_buttons(&self, gid: GroupId, shell: &Shell) -> impl IntoElement + use<> {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
         use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-        // More than one computer: an arrow beside "+" for the
+        // More than one host: an arrow beside "+" for the
         // others (D211); "+" itself goes where the tab in front is.
-        let choose = (shell.computers().len() > 1).then(|| {
+        let choose = (shell.hosts().len() > 1).then(|| {
             let window = self.id;
             Button::new(("new-terminal-on", gid.0))
                 .icon(IconName::ChevronDown)
@@ -236,31 +236,29 @@ impl WindowView {
                 .xsmall()
                 .accessibility_label(t!("new-terminal-choose"))
                 .dropdown_menu(move |menu, _, cx| {
-                    let (front, computers) = {
+                    let (front, hosts) = {
                         let shell = shell::shell(cx);
                         let shell = shell.read(cx);
-                        let front = shell.computer_for(window);
-                        let computers: Vec<(crate::gui::table::Computer, String)> = shell
-                            .computers()
+                        let front = shell.host_for(window);
+                        let hosts: Vec<(crate::gui::table::HostId, String)> = shell
+                            .hosts()
                             .into_iter()
                             .filter(|c| shell.connected_to(*c))
-                            .map(|c| (c, shell.computer_name(c)))
+                            .map(|c| (c, shell.host_name(c)))
                             .collect();
-                        (front, computers)
+                        (front, hosts)
                     };
                     let mut menu = menu.label(t!("new-terminal-on"));
-                    for (computer, name) in computers {
-                        menu =
-                            menu.item(PopupMenuItem::new(name).checked(computer == front).on_click(move |_, _, cx| {
-                                shell::later(cx, move |shell, cx| {
-                                    let (computer, cwd) = shell.new_terminal_at(window, Some(computer));
-                                    shell.spawn_at(computer, cwd, Place::Window(window), cx);
-                                })
-                            }));
+                    for (host, name) in hosts {
+                        menu = menu.item(PopupMenuItem::new(name).checked(host == front).on_click(move |_, _, cx| {
+                            shell::later(cx, move |shell, cx| {
+                                let (host, cwd) = shell.new_terminal_at(window, Some(host));
+                                shell.spawn_at(host, cwd, Place::Window(window), cx);
+                            })
+                        }));
                     }
                     menu.separator().item(
-                        PopupMenuItem::new(t!("cmd-workspace-connect-computer"))
-                            .action(Box::new(ws_actions::ConnectComputer)),
+                        PopupMenuItem::new(t!("cmd-workspace-connect-host")).action(Box::new(ws_actions::ConnectHost)),
                     )
                 })
         });

@@ -40,25 +40,25 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import molf.app.R
-import molf.core.ComputerAction
-import molf.core.ComputerInfo
-import molf.core.ComputerKind
-import molf.core.ComputerReason
+import molf.core.HostAction
+import molf.core.HostInfo
+import molf.core.HostKind
+import molf.core.HostReason
 import molf.core.Current
 import molf.core.SessionRow
 
-/// Home (D149): the sessions of the current computer, straight away —
-/// there is no screen of computers to pass through. The bar names the
-/// computer and, under it, one line: its link, else another computer's
+/// Home (D149): the sessions of the current host, straight away —
+/// there is no screen of hosts to pass through. The bar names the
+/// host and, under it, one line: its link, else another host's
 /// agent waiting, else its address. The name is always the switch: it
-/// raises the list of computers, which also holds Pair and Forget, so the
+/// raises the list of hosts, which also holds Pair and Forget, so the
 /// bar keeps "+" and ⋮, which leads to the phone's settings (D150, D214).
-/// With none paired, the first-launch screen; with all computers shown,
+/// With none paired, the first-launch screen; with all hosts shown,
 /// their sessions together.
 @Composable
 fun HomeScreen(
-    computers: List<ComputerInfo>,
-    current: ComputerInfo?,
+    hosts: List<HostInfo>,
+    current: HostInfo?,
     sessions: List<SessionRow>,
     onChoose: (Current) -> Unit,
     onPair: () -> Unit,
@@ -68,36 +68,36 @@ fun HomeScreen(
     onOpen: (String, SessionRow) -> Unit,
     menuFor: (String) -> SessionMenu,
     onReorder: (String, SessionRow, Int, Boolean) -> Unit,
-    /// Every computer's sessions, a section each (spec/remote.md RM16).
+    /// Every host's sessions, a section each (spec/remote.md RM16).
     all: Boolean = false,
     sessionsOf: (String) -> List<SessionRow> = { emptyList() },
     onSettings: () -> Unit = {},
-    /// The list of computers is up from the start: for the screenshots.
+    /// The list of hosts is up from the start: for the screenshots.
     sheetUp: Boolean = false,
-    /// Try again on a computer out of reach (D250).
+    /// Try again on a host out of reach (D250).
     onRetry: (String) -> Unit = {},
-    /// The computers a new session can open on, as the core says (S5).
+    /// The hosts a new session can open on, as the core says (S5).
     targets: List<String> = emptyList(),
-    /// "All computers" is offered, as the core says (D149).
-    allComputers: Boolean = false,
+    /// "All hosts" is offered, as the core says (D149).
+    allHosts: Boolean = false,
 ) {
     if (current == null && !all) {
         ConnectScreen(onScan = onPair, onLink = onLink)
         return
     }
     if (all || current == null) {
-        AllComputersScreen(computers, sessionsOf, onChoose, onPair, onNew, onOpen, menuFor, onSettings, sheetUp, targets, allComputers)
+        AllHostsScreen(hosts, sessionsOf, onChoose, onPair, onNew, onOpen, menuFor, onSettings, sheetUp, targets, allHosts)
         return
     }
     var sheet by remember { mutableStateOf(sheetUp) }
     var forgetting by remember { mutableStateOf(false) }
-    val connected = current.status.kind == ComputerKind.CONNECTED
+    val connected = current.status.kind == HostKind.CONNECTED
     val menu = menuFor(current.id)
     Column(Modifier.fillMaxSize().testTag("sessions")) {
         TopBar {
             Spacer(Modifier.width(4.dp))
-            ComputerTitle(current, computers, onClick = { sheet = true }, modifier = Modifier.weight(1f))
-            // A shell in the computer's home, right away (MB-4).
+            HostTitle(current, hosts, onClick = { sheet = true }, modifier = Modifier.weight(1f))
+            // A shell in the host's home, right away (MB-4).
             IconButton(onClick = { onNew(null) }, modifier = Modifier.testTag("new-session")) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
             }
@@ -127,10 +127,10 @@ fun HomeScreen(
         }
     }
     if (sheet) {
-        ComputersSheet(
-            computers,
+        HostsSheet(
+            hosts,
             current,
-            allComputers,
+            allHosts,
             onPick = {
                 sheet = false
                 onChoose(it)
@@ -154,21 +154,21 @@ fun HomeScreen(
     }
 }
 
-/// The line to the current computer when it does not serve, as Android's
+/// The link to the current host when it does not serve, as Android's
 /// own "no connection" rows are: why, in one sentence, and the one thing to
-/// do the core names — Try again for a computer out of reach (D250), Pair
+/// do the core names — Try again for a host out of reach (D250), Pair
 /// again for one that no longer lets this phone in (D254, D260).
 @Composable
-private fun LineBanner(computer: ComputerInfo, onRetry: () -> Unit, onPair: () -> Unit) {
-    val text = when (computer.status.reason) {
-        ComputerReason.CONNECTED -> return
-        ComputerReason.CONNECTING -> stringResource(R.string.computer_connecting_to, computer.name)
-        ComputerReason.AWAY -> stringResource(R.string.computer_cant_reach_title, computer.name)
-        ComputerReason.NOT_PAIRED -> stringResource(R.string.computer_not_paired_body, computer.name)
+private fun LineBanner(host: HostInfo, onRetry: () -> Unit, onPair: () -> Unit) {
+    val text = when (host.status.reason) {
+        HostReason.CONNECTED -> return
+        HostReason.CONNECTING -> stringResource(R.string.host_connecting_to, host.name)
+        HostReason.AWAY -> stringResource(R.string.host_cant_reach_title, host.name)
+        HostReason.NOT_PAIRED -> stringResource(R.string.host_not_paired_body, host.name)
     }
-    val action = when (computer.status.action) {
-        ComputerAction.TRY_AGAIN -> stringResource(R.string.computer_try_again) to onRetry
-        ComputerAction.PAIR_AGAIN -> stringResource(R.string.computer_pair_again) to onPair
+    val action = when (host.status.action) {
+        HostAction.TRY_AGAIN -> stringResource(R.string.host_try_again) to onRetry
+        HostAction.PAIR_AGAIN -> stringResource(R.string.host_pair_again) to onPair
         null -> null
     }
     Row(
@@ -184,11 +184,11 @@ private fun LineBanner(computer: ComputerInfo, onRetry: () -> Unit, onPair: () -
     }
 }
 
-/// The computer's name with ▾ and the line under it: the button that
-/// raises the list of computers, one computer or many.
+/// The host's name with ▾ and the line under it: the button that
+/// raises the list of hosts, one host or many.
 @Composable
-private fun ComputerTitle(current: ComputerInfo, computers: List<ComputerInfo>, onClick: () -> Unit, modifier: Modifier) {
-    val others = computers.filter { it.id != current.id && it.waiting > 0u }
+private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, onClick: () -> Unit, modifier: Modifier) {
+    val others = hosts.filter { it.id != current.id && it.waiting > 0u }
     val kind = kindWord(current.status)
     val (line, color) = when {
         kind != null -> kind
@@ -200,9 +200,9 @@ private fun ComputerTitle(current: ComputerInfo, computers: List<ComputerInfo>, 
         modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(6.dp))
-            .clickable(onClickLabel = stringResource(R.string.switch_computer), onClick = onClick)
+            .clickable(onClickLabel = stringResource(R.string.switch_host), onClick = onClick)
             .padding(horizontal = 8.dp)
-            .testTag("switch-computer"),
+            .testTag("switch-host"),
         verticalArrangement = Arrangement.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -215,19 +215,19 @@ private fun ComputerTitle(current: ComputerInfo, computers: List<ComputerInfo>, 
             )
             Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Ayu.muted, modifier = Modifier.size(18.dp))
         }
-        Text(line, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("computer-line"))
+        Text(line, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("host-line"))
     }
 }
 
-/// Forgetting asks: the computer comes back only by pairing it again.
+/// Forgetting asks: the host comes back only by pairing it again.
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun ForgetDialog(computer: ComputerInfo, onDismiss: () -> Unit, onForget: () -> Unit) {
+private fun ForgetDialog(host: HostInfo, onDismiss: () -> Unit, onForget: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         containerColor = Ayu.bar,
-        title = { Text(stringResource(R.string.forget_confirm_title, computer.name), style = MaterialTheme.typography.titleMedium) },
+        title = { Text(stringResource(R.string.forget_confirm_title, host.name), style = MaterialTheme.typography.titleMedium) },
         text = { Text(stringResource(R.string.forget_confirm_body), style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
             TextButton(onClick = onForget, modifier = Modifier.testTag("forget-ok")) { Text(stringResource(R.string.forget), color = Ayu.red) }

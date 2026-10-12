@@ -1,4 +1,4 @@
-//! A choice among a few named things, in the palette's dialog: the computer
+//! A choice among a few named things, in the palette's dialog: the host
 //! a new session goes to, the one to disconnect (spec/remote.md RM12). Fuzzy
 //! search over the names.
 

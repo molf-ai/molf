@@ -197,7 +197,7 @@ mod tests {
         for event in ["SubagentStop", "PreCompact", "TaskCompleted", "MessageDisplay", "", "stop"] {
             assert_eq!(translate(event, &Value::Null), vec![], "{event}");
         }
-        for kind in ["auth_success", "agent_needs_input", "agent_completed", "computer_use_exit"] {
+        for kind in ["auth_success", "agent_needs_input", "agent_completed", "host_use_exit"] {
             assert_eq!(translate("Notification", &json!({ "notification_type": kind })), vec![], "{kind}");
         }
         assert_eq!(translate("SessionStart", &json!({ "source": "compact" })), vec![]);

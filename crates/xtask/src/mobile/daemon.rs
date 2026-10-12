@@ -32,7 +32,7 @@ pub struct Daemon {
     /// What the daemon's environment gets on top of ours: the stand-in
     /// agent's directory on `PATH`, its gate.
     env: Vec<(String, String)>,
-    /// What the computer calls itself in its `daemon.json` (D218); the
+    /// What the host calls itself in its `daemon.json` (D218); the
     /// host's name without one.
     name: Option<String>,
 }
@@ -50,9 +50,9 @@ impl Daemon {
         Self::start_as(workspace, out, env, None)
     }
 
-    /// As `start`, a computer that calls itself `name` (D218): a second
+    /// As `start`, a host that calls itself `name` (D218): a second
     /// daemon on the same machine is told apart from the first by it, as
-    /// two computers are.
+    /// two hosts are.
     pub fn start_named(workspace: &Path, out: &Path, name: &str) -> Result<Self, String> {
         Self::start_as(workspace, out, Vec::new(), Some(name.to_string()))
     }
@@ -73,7 +73,7 @@ impl Daemon {
             return Err("molf-server did not build".into());
         }
         let binary = super::target_dir(workspace).join("debug").join("molf-server");
-        // A second daemon in the same run — a second computer for the
+        // A second daemon in the same run — a second host for the
         // phone — gets directories of its own.
         static STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let tag = match STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {

@@ -93,7 +93,7 @@ fun TerminalScreen(
     /// The session's ⋮ in the bar: the same menu as its row's.
     menu: SessionMenu? = null,
     dictation: molf.app.Dictation? = null,
-    /// The computer has voice input on (`voice.enabled` in its daemon.json,
+    /// The host has voice input on (`voice.enabled` in its daemon.json,
     /// V8): without it there is no microphone key at all.
     voice: Boolean = true,
     onMic: () -> Unit = {},
@@ -130,7 +130,7 @@ fun TerminalScreen(
                 factory = { context ->
                     TerminalView(context).also { view ->
                         terminal = view
-                        view.computer = object : TerminalView.Computer {
+                        view.host = object : TerminalView.Host {
                             override fun onResize(cols: Int, rows: Int) = actions.resize(cols, rows)
                             override fun onText(text: String) = actions.text(text)
                             override fun onKey(key: String, mods: Int, text: String?) = actions.key(key, mods, text)
@@ -287,8 +287,8 @@ private fun Level(level: Float, modifier: Modifier) {
     }
 }
 
-/// Two rows of eight: seven keys from the computer and, eighth, the
-/// microphone (MB12) — or nothing, on a computer with voice off (V8) — and
+/// Two rows of eight: seven keys from the host and, eighth, the
+/// microphone (MB12) — or nothing, on a host with voice off (V8) — and
 /// the text line.
 @Composable
 private fun ExtraKeys(

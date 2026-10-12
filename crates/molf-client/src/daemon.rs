@@ -228,7 +228,7 @@ impl From<NoServer> for io::Error {
 
 /// `molf-server` beside the running executable: one delivery, one build
 /// (D99). A helper, not a rule: which file starts a daemon or goes to
-/// another computer is still the caller's to say — the window and its
+/// another host is still the caller's to say — the window and its
 /// command line take this one, `molf-server` takes itself.
 pub fn server_beside_exe() -> Result<PathBuf, NoServer> {
     let server = std::env::current_exe().map_err(NoServer::NoExecutable)?.with_file_name("molf-server");

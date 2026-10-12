@@ -9,7 +9,7 @@ use crate::gui::scale::rems_from_px;
 use crate::gui::{
     control::control_with_id,
     shell::{self, Dragged, Shell},
-    table::HERE,
+    table::LOCAL,
     voice,
 };
 use crate::t;
@@ -68,13 +68,13 @@ impl WindowView {
             .map(|dictation| voice::target_dot(dictation, cx));
         let bell = key.is_some_and(|k| shell.bell(k));
         // A tab whose close only hides it — a pinned session's, the list's,
-        // one on a computer out of reach (D115) — says so: a dash, not a
+        // one on a host out of reach (D115) — says so: a dash, not a
         // cross.
         let hides = shell.closing_hides(tab_id);
         let pinned = key.zip(session).map(|(k, s)| (k, s.pinned));
-        // A pin is the daemon's: without the line there is nobody to tell,
+        // A pin is the daemon's: without the link there is nobody to tell,
         // and the menu does not offer it (W28).
-        let pinned = pinned.filter(|(k, _)| shell.connected_to(k.computer));
+        let pinned = pinned.filter(|(k, _)| shell.connected_to(k.host));
         let (close_icon, close_label) =
             if hides { (IconName::Minus, t!("tab-hide")) } else { (IconName::Close, t!("tab-close")) };
         let ghost = label.clone();
@@ -102,15 +102,15 @@ impl WindowView {
             })
             .when(bell, |d| d.child(div().size(rems_from_px(7.)).rounded_full().bg(theme.warning)))
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
-            // Another computer's session says whose it is, after its name:
+            // Another host's session says whose it is, after its name:
             // two sessions of one name on two machines are told apart
             // (D211). This machine's carry nothing.
-            .children(key.filter(|k| k.computer != HERE).map(|k| {
+            .children(key.filter(|k| k.host != LOCAL).map(|k| {
                 div()
                     .flex_none()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(SharedString::from(shell.computer_name(k.computer)))
+                    .child(SharedString::from(shell.host_name(k.host)))
             }))
             .child(
                 control_with_id(("close", tab_id.0), Role::Button, close_label.clone())

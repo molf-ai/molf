@@ -121,7 +121,7 @@ fn handshake<S: Transport>(stream: S, encoding: Encoding) -> Result<Framed<S>, P
     Ok(Framed::new(socket, agreed))
 }
 
-/// The daemon's own refusal of this client, as opposed to a line that
+/// The daemon's own refusal of this client, as opposed to a link that
 /// broke or a daemon this client does not trust: an alert the daemon sent
 /// (D250). A daemon that is not the pinned one is refused by this side's
 /// verifier, which is no alert received.
@@ -134,7 +134,7 @@ fn refused(error: &std::io::Error) -> Option<ProtocolError> {
 }
 
 /// Without TLS no alert can arrive: every failure of the handshake is the
-/// line's.
+/// link's.
 #[cfg(not(feature = "tls"))]
 fn refused(_: &std::io::Error) -> Option<ProtocolError> {
     None

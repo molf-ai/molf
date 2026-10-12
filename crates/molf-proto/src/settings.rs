@@ -3,7 +3,7 @@
 //!
 //! The daemon is the one reader and the one writer of `daemon.json`; a
 //! window asks it for the values and hands it edits. Local clients only: a
-//! phone changes no setting of the computer it reaches.
+//! phone changes no setting of the host it reaches.
 
 use serde::{Deserialize, Serialize};
 
@@ -61,7 +61,7 @@ pub enum AgentHooks {
 }
 
 /// The network side as it stands (MB5): what each `net.listen` entry is
-/// bound to, how many phones are connected, and the interfaces this computer
+/// bound to, how many phones are connected, and the interfaces this host
 /// has, for choosing a new entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetStatus {

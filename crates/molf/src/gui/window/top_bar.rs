@@ -11,9 +11,9 @@ use molf_settings::gui::Side as SidebarSide;
 use super::WindowView;
 use crate::gui::scale::{rems_from_px, scaled_px};
 use crate::gui::{
-    computer::status::Action,
+    host::status::Action,
     shell::{self, Shell},
-    table::HERE,
+    table::LOCAL,
     voice,
 };
 use crate::t;
@@ -31,16 +31,16 @@ impl WindowView {
             .map(|problem| {
                 (crate::gui::problems::place(problem).into(), crate::gui::problems::message(&problem.kind).into())
             })
-            // Every computer's, not only the one the settings window is
+            // Every host's, not only the one the settings window is
             // about: the list beside shows all their sessions (D211), and
             // a broken file of any of them is this window's business.
-            // With several computers the place names whose (D258).
-            .chain(shell.computers().into_iter().flat_map(|computer| {
-                let name = shell.daemon_named(computer);
-                shell.daemon_problems_of(computer).iter().map(move |problem| {
+            // With several hosts the place names whose (D258).
+            .chain(shell.hosts().into_iter().flat_map(|host| {
+                let name = shell.daemon_named(host);
+                shell.daemon_problems_of(host).iter().map(move |problem| {
                     let place = crate::gui::problems::daemon_place(problem);
                     let place = match &name {
-                        Some(name) => t!("problem-place-on", computer = name.as_str(), place = place),
+                        Some(name) => t!("problem-place-on", host = name.as_str(), place = place),
                         None => place,
                     };
                     (place.into(), crate::gui::problems::daemon_message(problem).into())
@@ -175,7 +175,7 @@ impl WindowView {
             button::{Button, ButtonVariants as _},
             v_flex,
         };
-        let status = shell.status(HERE);
+        let status = shell.status(LOCAL);
         if status.action != Some(Action::Restart) {
             return None;
         }
@@ -184,52 +184,51 @@ impl WindowView {
             return None;
         }
         let theme = cx.theme();
-        let panel =
-            div()
-                .debug_selector(|| "other-build".into())
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(theme.background)
-                .child(
-                    v_flex()
-                        .w(rems_from_px(360.))
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .child(SharedString::from(status.title)),
-                        )
-                        .children(status.detail.into_iter().map(|body| {
+        let panel = div()
+            .debug_selector(|| "other-build".into())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.background)
+            .child(
+                v_flex()
+                    .w(rems_from_px(360.))
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .child(SharedString::from(status.title)),
+                    )
+                    .children(
+                        status.detail.into_iter().map(|body| {
                             div().text_sm().text_color(theme.muted_foreground).child(SharedString::from(body))
-                        }))
-                        .child(
-                            h_flex().child(
-                                Button::new("other-build-restart")
-                                    .debug_selector(|| "other-build-restart".into())
-                                    .label(crate::gui::computer::status::label(Action::Restart))
-                                    .danger()
-                                    .small()
-                                    .on_click(|_, _, cx| {
-                                        shell::later(cx, |shell, cx| shell.retry_computer(HERE, true, cx))
-                                    }),
-                            ),
+                        }),
+                    )
+                    .child(
+                        h_flex().child(
+                            Button::new("other-build-restart")
+                                .debug_selector(|| "other-build-restart".into())
+                                .label(crate::gui::host::status::label(Action::Restart))
+                                .danger()
+                                .small()
+                                .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.retry_host(LOCAL, true, cx))),
                         ),
-                )
-                .into_any_element();
+                    ),
+            )
+            .into_any_element();
         Some((panel, shell.list_edge() == molf_layout::ListEdge::Right))
     }
 
     /// What the window says when it has nothing to show, or no daemon:
     /// only this machine's line is the window's to speak of, and of it
     /// only what leaves the window nothing to show; anything else is a line
-    /// at the foot of the list, as for any computer (D211).
+    /// at the foot of the list, as for any host (D211).
     pub(super) fn status(&self, shell: &Shell, cx: &App) -> Option<AnyElement> {
-        let status = shell.status(HERE);
+        let status = shell.status(LOCAL);
         if !status.bar {
             return None;
         }

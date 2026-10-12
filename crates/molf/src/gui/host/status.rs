@@ -1,8 +1,8 @@
-//! How a computer stands, in the window's words — once, for every place
+//! How a host stands, in the window's words — once, for every place
 //! that says it:
-//! the settings sidebar and the computer's page, the foot of the session
+//! the settings sidebar and the host's page, the foot of the session
 //! list and its popover, the window's own bar, a disconnected terminal, the
-//! "Disconnect a computer…" picker. A row says only the kind — Connected,
+//! "Disconnect a host…" picker. A row says only the kind — Connected,
 //! Not connected, Action needed (D254, D260); where the person looks closer
 //! — the popover, the page, the terminal — the reason is one sentence, with
 //! `ssh`'s words as they came, and one action. A place chooses which parts
@@ -16,12 +16,12 @@ use std::{path::Path, time::SystemTime};
 use chrono::{Local, TimeZone as _};
 pub use molf_core::status::{Action, Kind};
 use molf_core::{
-    line::{Line, LinkState, Refusal},
+    link::{Link, LinkState, Refusal},
     status::Standing,
 };
 use molf_proto::{AgentState, SessionInfo};
 
-use super::link::Failure;
+use super::driver::Failure;
 use crate::t;
 
 /// A failure in the window's words: molf's reason as a sentence of the
@@ -42,8 +42,8 @@ impl Describe for Failure {
             Failure::ServerFailed(Some(log)) => t!("link-failed-server-log", log = log.as_str()),
             Failure::Unexpected => t!("link-failed-unexpected"),
             Failure::OldStayed(detail) => t!("link-failed-old-stayed", detail = detail.as_str()),
-            // The window reaches no computer by address, and is never
-            // refused a handshake: the phone's reasons, worded as a line
+            // The window reaches no host by address, and is never
+            // refused a handshake: the phone's reasons, worded as a link
             // that broke.
             Failure::Daemon(detail) | Failure::Unreachable(detail) | Failure::NotLetIn(detail) => {
                 t!("link-failed-daemon", detail = detail.as_str())
@@ -61,36 +61,36 @@ impl Describe for Failure {
 /// The label of an action, the same on every button that offers it.
 pub fn label(action: Action) -> String {
     match action {
-        Action::Retry => t!("computer-retry"),
-        Action::Start => t!("computer-start"),
-        Action::Restart => t!("computer-restart"),
+        Action::Retry => t!("host-retry"),
+        Action::Start => t!("host-start"),
+        Action::Restart => t!("host-restart"),
         // Pairing anew is the phone's; the window is never refused a
         // handshake, and offers it nowhere.
-        Action::Pair => t!("computer-retry"),
+        Action::Pair => t!("host-retry"),
     }
 }
 
 /// The kind in a word.
 fn word(kind: Kind) -> String {
     match kind {
-        Kind::Connected => t!("computer-connected"),
-        Kind::NotConnected => t!("computer-not-connected"),
-        Kind::ActionNeeded => t!("computer-action-needed"),
+        Kind::Connected => t!("host-connected"),
+        Kind::NotConnected => t!("host-not-connected"),
+        Kind::ActionNeeded => t!("host-action-needed"),
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
     pub kind: Kind,
-    /// The kind in a word: beside the computer in the sidebar, at the foot
-    /// of the list, in "Disconnect a computer…".
+    /// The kind in a word: beside the host in the sidebar, at the foot
+    /// of the list, in "Disconnect a host…".
     pub word: String,
-    /// The word as the heading of the computer's page, with since when,
+    /// The word as the heading of the host's page, with since when,
     /// where that is known (D219).
     pub head: String,
-    /// The reason, as a sentence that names the computer: the popover's
+    /// The reason, as a sentence that names the host: the popover's
     /// title, the window's bar for this machine, a disconnected terminal,
-    /// the line under the page's heading. Connected has no reason: the
+    /// the link under the page's heading. Connected has no reason: the
     /// word itself.
     pub title: String,
     /// One sentence of molf's own more, where there is one: why the try
@@ -102,10 +102,10 @@ pub struct Status {
     pub action: Option<Action>,
     /// How far the copy of the server has come, in percent (D212).
     pub progress: Option<u8>,
-    /// This machine's line leaves the window nothing to show: its bar
+    /// This machine's link leaves the window nothing to show: its bar
     /// says why.
     pub bar: bool,
-    /// The list's foot has a line for it (D211). A computer merely away
+    /// The list's foot has a link for it (D211). A host merely away
     /// whose rows are in the list has none: its rows say "offline".
     pub foot: bool,
 }
@@ -118,20 +118,20 @@ impl Status {
     }
 }
 
-/// What is known around the line: what the computer is called, its
+/// What is known around the link: what the host is called, its
 /// sessions, where this machine's daemon logs.
 pub struct Context<'a> {
     pub name: &'a str,
-    /// Other computers are in the window too: a sentence about this one's
+    /// Other hosts are in the window too: a sentence about this one's
     /// daemon says which (D258). With one, "the daemon" says it all.
     pub several: bool,
     pub sessions: &'a [SessionInfo],
     pub daemon_log: &'a Path,
 }
 
-pub fn of(line: &Line, facts: &Context) -> Status {
-    let (here, name) = (line.policy().local, facts.name);
-    let Standing { kind, action, bar, foot, .. } = molf_core::status::of(line, !facts.sessions.is_empty());
+pub fn of(link: &Link, facts: &Context) -> Status {
+    let (here, name) = (link.policy().local, facts.name);
+    let Standing { kind, action, bar, foot, .. } = molf_core::status::of(link, !facts.sessions.is_empty());
     let word = word(kind);
     let blank = |title: String| Status {
         kind,
@@ -148,20 +148,20 @@ pub fn of(line: &Line, facts: &Context) -> Status {
     // `ssh`'s words in their block; molf's own reason is a sentence.
     let split =
         |failure: &Failure| (failure.said().is_none().then(|| failure.describe()), failure.said().map(str::to_string));
-    match line.state() {
+    match link.state() {
         LinkState::Connected => {
             let waiting = facts
                 .sessions
                 .iter()
                 .filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Waiting))
                 .count();
-            let detail = Some(t!("computer-sessions", count = facts.sessions.len(), waiting = waiting));
+            let detail = Some(t!("host-sessions", count = facts.sessions.len(), waiting = waiting));
             Status { detail, ..blank(word.clone()) }
         }
         LinkState::Connecting => blank(match (here, facts.several) {
             (true, false) => t!("daemon-connecting"),
-            (true, true) => t!("daemon-connecting-on", computer = name),
-            (false, _) => t!("computer-connecting-to", computer = name),
+            (true, true) => t!("daemon-connecting-on", host = name),
+            (false, _) => t!("host-connecting-to", host = name),
         }),
         // Out of sight is the phone's; the window says it as away. How
         // many tries there were is not said (D254): Try again is the same
@@ -169,12 +169,12 @@ pub fn of(line: &Line, facts: &Context) -> Status {
         LinkState::Reconnecting | LinkState::Paused => {
             let title = match (here, facts.several) {
                 (true, false) => t!("daemon-reconnecting"),
-                (true, true) => t!("daemon-reconnecting-on", computer = name),
-                (false, _) => t!("computer-cant-reach-title", computer = name),
+                (true, true) => t!("daemon-reconnecting-on", host = name),
+                (false, _) => t!("host-cant-reach-title", host = name),
             };
-            let (detail, said) = line.last_said().map(split).unwrap_or_default();
-            let head = match line.away_since().and_then(clock) {
-                Some(time) => t!("computer-not-connected-since", time = time),
+            let (detail, said) = link.last_said().map(split).unwrap_or_default();
+            let head = match link.away_since().and_then(clock) {
+                Some(time) => t!("host-not-connected-since", time = time),
                 None => word.clone(),
             };
             Status { head, detail, said, ..blank(title) }
@@ -183,13 +183,13 @@ pub fn of(line: &Line, facts: &Context) -> Status {
             let log = facts.daemon_log.display().to_string();
             let title = match (here, facts.several) {
                 (true, false) => t!("daemon-failed", log = log),
-                (true, true) => t!("daemon-failed-on", computer = name, log = log),
-                (false, _) => t!("computer-cant-reach-title", computer = name),
+                (true, true) => t!("daemon-failed-on", host = name, log = log),
+                (false, _) => t!("host-cant-reach-title", host = name),
             };
             let (detail, said) = split(failure);
             Status { detail, said, ..blank(title) }
         }
-        LinkState::SeatTaken if facts.several => blank(t!("daemon-seat-taken-on", computer = name)),
+        LinkState::SeatTaken if facts.several => blank(t!("daemon-seat-taken-on", host = name)),
         LinkState::SeatTaken => blank(t!("daemon-seat-taken")),
         LinkState::NoSessionList(error) => {
             let reason = match error {
@@ -197,14 +197,14 @@ pub fn of(line: &Line, facts: &Context) -> Status {
                 None => t!("error-unsupported"),
             };
             blank(if facts.several {
-                t!("daemon-no-session-list-on", computer = name, reason = reason.as_str())
+                t!("daemon-no-session-list-on", host = name, reason = reason.as_str())
             } else {
                 t!("daemon-no-session-list", reason = reason.as_str())
             })
         }
-        LinkState::Stopped => blank(t!("computer-stopped-title", computer = name)),
+        LinkState::Stopped => blank(t!("host-stopped-title", host = name)),
         LinkState::Refused(Refusal::OtherBuild { sessions, .. }) => {
-            Status { detail: Some(restart_body(*sessions)), ..blank(t!("computer-restart-title", computer = name)) }
+            Status { detail: Some(restart_body(*sessions)), ..blank(t!("host-restart-title", host = name)) }
         }
         // Only where it goes, not a command: what this machine has does
         // not run there (one that would was put there already, D212), and
@@ -213,27 +213,27 @@ pub fn of(line: &Line, facts: &Context) -> Status {
         LinkState::Refused(Refusal::ServerMissing { platform, path, .. }) => {
             let os = molf_client::machine::system_name(platform);
             Status {
-                detail: Some(t!("computer-needs-molf-body", os = os.as_str())),
+                detail: Some(t!("host-needs-molf-body", os = os.as_str())),
                 said: Some(path.clone()),
-                ..blank(t!("computer-needs-molf-title", computer = name, os = os.as_str()))
+                ..blank(t!("host-needs-molf-title", host = name, os = os.as_str()))
             }
         }
         LinkState::SignInFailed(failure) => {
             let (detail, said) = split(failure);
-            Status { detail, said, ..blank(t!("computer-sign-in-title", computer = name)) }
+            Status { detail, said, ..blank(t!("host-sign-in-title", host = name)) }
         }
         // Its own words: what keeps the server from getting there, and
         // Try again, which copies it again.
         LinkState::InstallFailed { failure, .. } => {
             let (detail, said) = split(failure);
-            Status { detail, said, ..blank(t!("computer-install-failed-title", computer = name)) }
+            Status { detail, said, ..blank(t!("host-install-failed-title", host = name)) }
         }
         LinkState::Installing { done, missing } => {
             let path = match missing {
                 Refusal::ServerMissing { path, .. } => Some(path.clone()),
                 Refusal::OtherBuild { .. } => None,
             };
-            Status { said: path, progress: Some(*done), ..blank(t!("computer-installing-title", computer = name)) }
+            Status { said: path, progress: Some(*done), ..blank(t!("host-installing-title", host = name)) }
         }
     }
 }
@@ -242,12 +242,12 @@ pub fn of(line: &Line, facts: &Context) -> Status {
 /// counted by its processes (D223).
 fn restart_body(sessions: Option<usize>) -> String {
     match sessions {
-        Some(count) => t!("computer-restart-body", count = count),
-        None => t!("computer-restart-body-unknown"),
+        Some(count) => t!("host-restart-body", count = count),
+        None => t!("host-restart-body-unknown"),
     }
 }
 
-/// "14:02", in this computer's time zone.
+/// "14:02", in this host's time zone.
 fn clock(at: SystemTime) -> Option<String> {
     let secs = at.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
     Local.timestamp_opt(secs as i64, 0).single().map(|at| at.format("%H:%M").to_string())
@@ -257,44 +257,44 @@ fn clock(at: SystemTime) -> Option<String> {
 mod tests {
     use std::time::Duration;
 
-    use molf_core::line::{Event, Policy, window};
+    use molf_core::link::{Event, Policy, window};
 
     use super::*;
-    use crate::gui::computer::origin::Origin;
+    use crate::gui::host::reach::Reach;
 
     fn facts() -> Context<'static> {
         Context { name: "devbox", several: true, sessions: &[], daemon_log: Path::new("/s/daemon.log") }
     }
 
-    fn line(origin: Origin) -> window::Line {
-        let mut line = window::Line::new(origin.policy(None), false);
-        line.apply(Event::Start);
-        line
+    fn link(reach: Reach) -> window::Link {
+        let mut link = window::Link::new(reach.policy(None), false);
+        link.apply(Event::Start);
+        link
     }
 
-    fn lost(origin: Origin) -> window::Line {
-        let mut line = line(origin);
-        line.apply(Event::Reached(1));
-        line.apply(Event::Closed { attempt: 1, intended: false, at: SystemTime::now() });
-        line
+    fn lost(reach: Reach) -> window::Link {
+        let mut link = link(reach);
+        link.apply(Event::Reached(1));
+        link.apply(Event::Closed { attempt: 1, intended: false, at: SystemTime::now() });
+        link
     }
 
-    /// A computer away says its kind wherever it is shown — a wait, not in
-    /// the attention colour — and only another computer with no rows has a
-    /// line at the foot.
+    /// A host away says its kind wherever it is shown — a wait, not in
+    /// the attention colour — and only another host with no rows has a
+    /// link at the foot.
     #[test]
     fn a_state_has_one_word() {
-        let status = of(&lost(Origin::Ssh { host: "devbox".into() }), &facts());
-        assert_eq!(status.word, t!("computer-not-connected"));
+        let status = of(&lost(Reach::Ssh { destination: "devbox".into() }), &facts());
+        assert_eq!(status.word, t!("host-not-connected"));
         assert_eq!(status.kind, Kind::NotConnected);
         assert!(!status.warns());
-        assert_eq!(status.title, t!("computer-cant-reach-title", computer = "devbox"));
+        assert_eq!(status.title, t!("host-cant-reach-title", host = "devbox"));
         assert_eq!(status.action, Some(Action::Retry));
         assert!(status.foot && !status.bar);
         assert_ne!(status.head, status.word, "the page says since when");
 
-        let status = of(&lost(Origin::Here), &facts());
-        assert_eq!(status.word, t!("computer-not-connected"));
+        let status = of(&lost(Reach::Local), &facts());
+        assert_eq!(status.word, t!("host-not-connected"));
         assert!(status.bar && !status.foot, "this machine's bar says it");
     }
 
@@ -302,14 +302,14 @@ mod tests {
     /// sentence of the catalogue.
     #[test]
     fn ssh_words_go_in_their_block() {
-        let mut far = line(Origin::Ssh { host: "devbox".into() });
+        let mut far = link(Reach::Ssh { destination: "devbox".into() });
         let said = Failure::Said("devbox: Permission denied (publickey).".into());
         far.apply(Event::Failed(1, said, SystemTime::now()));
         let status = of(&far, &facts());
         assert_eq!(status.said.as_deref(), Some("devbox: Permission denied (publickey)."));
         assert_eq!(status.detail, None);
-        let policy = Policy { quick: Duration::ZERO, ..Origin::Ssh { host: "x".into() }.policy(None) };
-        let mut far = window::Line::new(policy, true);
+        let policy = Policy { quick: Duration::ZERO, ..Reach::Ssh { destination: "x".into() }.policy(None) };
+        let mut far = window::Link::new(policy, true);
         far.apply(Event::Start);
         far.apply(Event::Failed(1, Failure::NoAnswer, SystemTime::now()));
         let status = of(&far, &facts());
@@ -319,15 +319,15 @@ mod tests {
     /// The restart of another build is the one action that replaces.
     #[test]
     fn another_build_asks_for_a_restart() {
-        let mut here = line(Origin::Here);
+        let mut here = link(Reach::Local);
         here.apply(window::Event::Refused(
             1,
             Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) },
         ));
         let status = of(&here, &facts());
-        assert_eq!(status.word, t!("computer-action-needed"));
+        assert_eq!(status.word, t!("host-action-needed"));
         assert!(status.warns());
-        assert_eq!(status.detail, Some(t!("computer-restart-body", count = 2)));
+        assert_eq!(status.detail, Some(t!("host-restart-body", count = 2)));
         assert!(status.action.is_some_and(Action::replaces));
         assert!(status.foot && !status.bar);
     }

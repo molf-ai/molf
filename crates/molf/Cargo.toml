@@ -38,7 +38,7 @@ fluent-langneg = "0.13"
 
 # The tray icon's PNG, decoded once into the pixmap the host wants (TR1).
 png = "0.18"
-# The paired phones' dates in the computer's own time zone; GPUI builds it
+# The paired phones' dates in the host's own time zone; GPUI builds it
 # with the clock already.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # The pairing code for the phone (MB4): the window draws its modules, the

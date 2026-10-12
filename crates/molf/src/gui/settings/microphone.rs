@@ -1,7 +1,7 @@
 //! This app · Microphone (C13, V3): which input the window records from,
 //! a meter to see it hears, and a check that records five seconds and
 //! plays them back. The microphone is the window's — `microphone.device`
-//! in settings.json — and nothing of the check leaves this computer.
+//! in settings.json — and nothing of the check leaves this host.
 //!
 //! The meter keeps the microphone open only while the page is on screen:
 //! it is opened when the page is entered and closed when it is left. The

@@ -241,15 +241,15 @@ commands! {
         /// A new terminal in the active group, in the active tab's folder
         /// (S5).
         NewTerminal () needs [Daemon] => "cmd-workspace-new-terminal";
-        /// A new terminal in the active group on a computer chosen from the
+        /// A new terminal in the active group on a host chosen from the
         /// window's (spec/remote.md RM12), in its home.
         NewSessionOn () => "cmd-workspace-new-session-on";
-        /// Another computer into the window, chosen from `~/.ssh/config` or
-        /// typed: its name joins `computers` in `settings.json`.
-        ConnectComputer () => "cmd-workspace-connect-computer";
-        /// Another computer out of the window: its name leaves `computers`,
+        /// Another host into the window, chosen from `~/.ssh/config` or
+        /// typed: its name joins `hosts` in `settings.json`.
+        ConnectHost () => "cmd-workspace-connect-host";
+        /// Another host out of the window: its name leaves `hosts`,
         /// its sessions run on there (D211).
-        DisconnectComputer () => "cmd-workspace-disconnect-computer";
+        DisconnectHost () => "cmd-workspace-disconnect-host";
         /// Close the active tab: a pinned session's is hidden and lives on in
         /// the list; any other session ends, with a question when a program
         /// is running in it (D115).

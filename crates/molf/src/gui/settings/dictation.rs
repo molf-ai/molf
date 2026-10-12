@@ -124,7 +124,7 @@ impl SettingsView {
 
     fn remove_from_list(key: &'static str, word: String, cx: &mut gpui_kit::App) {
         with_shell(cx, move |shell, cx| {
-            let Some(daemon) = shell.daemon_settings_of(shell.settings_computer()) else { return };
+            let Some(daemon) = shell.daemon_settings_of(shell.settings_host()) else { return };
             let mut list = match key {
                 "languages" => daemon.settings.voice.languages.clone(),
                 _ => daemon.settings.voice.vocabulary.clone(),
@@ -134,7 +134,7 @@ impl SettingsView {
         });
     }
 
-    /// Which computer recognises (D214): a setting of this window's,
+    /// Which host recognises (D214): a setting of this window's,
     /// `voice.host` in `settings.json` — so it lives with the app's own
     /// voice settings, on Microphone, and not among a daemon's pages — and
     /// under it, in words, what that means now. `None` while there is
@@ -144,24 +144,24 @@ impl SettingsView {
         let shell = shell.read(cx);
         let now = match shell.voice_choice()? {
             Choice::Automatic => t!("runs-on-automatic"),
-            Choice::There(key) => t!("runs-on-there", computer = shell.computer_by_key(&key).1),
-            Choice::Away(key) => t!("runs-on-away", computer = shell.computer_by_key(&key).1),
-            Choice::Off(key) => t!("runs-on-off", computer = shell.computer_by_key(&key).1),
+            Choice::There(key) => t!("runs-on-there", host = shell.host_by_key(&key).1),
+            Choice::Away(key) => t!("runs-on-away", host = shell.host_by_key(&key).1),
+            Choice::Off(key) => t!("runs-on-off", host = shell.host_by_key(&key).1),
         };
         let named = shell.settings().voice.host.clone();
-        // Stored by what the window knows the computer by, shown by its name.
-        let computers: Vec<(String, String, bool)> = shell
+        // Stored by what the window knows the host by, shown by its name.
+        let hosts: Vec<(String, String, bool)> = shell
             .candidates()
             .into_iter()
             .map(|c| {
                 let serves = c.serves(Capability::Voice);
-                let name = shell.computer_by_key(&c.key).1;
+                let name = shell.host_by_key(&c.key).1;
                 (c.key, name, serves)
             })
             .collect();
         let shown: SharedString = named
             .as_deref()
-            .map(|key| shell.computer_by_key(key).1)
+            .map(|key| shell.host_by_key(key).1)
             .unwrap_or_else(|| t!("runs-on-automatic-choice"))
             .into();
         let picker = super::widgets::select(colors, "runs-on", 212., shown, move |mut menu, _, _| {
@@ -171,8 +171,8 @@ impl SettingsView {
                 })
             }));
             menu = menu.separator();
-            for (key, name, serves) in &computers {
-                let label = if *serves { name.clone() } else { t!("runs-on-choice-away", computer = name.as_str()) };
+            for (key, name, serves) in &hosts {
+                let label = if *serves { name.clone() } else { t!("runs-on-choice-away", host = name.as_str()) };
                 let picked = key.clone();
                 menu = menu.item(choice(label, named.as_deref() == Some(key.as_str()), move |_, cx| {
                     let picked = picked.clone();
@@ -188,7 +188,7 @@ impl SettingsView {
     }
 
     pub(super) fn dictation_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // The choice of computer is the app's: here only a line that says
+        // The choice of host is the app's: here only a line that says
         // where it is made — and none while there is nothing to choose.
         let choosing = shell::shell(cx).read(cx).voice_choice().is_some();
         let runs_on = choosing.then(|| runs_on_elsewhere(colors, cx));
@@ -558,9 +558,9 @@ impl SettingsView {
                     let started = Instant::now();
                     let weak = cx.weak_entity();
                     shell::later(cx, move |shell, _| {
-                        let computer = shell.settings_computer();
-                        let named = shell.daemon_named(computer);
-                        shell.request(computer, Call::Transcribe { audio }, move |_, result, cx| {
+                        let host = shell.settings_host();
+                        let named = shell.daemon_named(host);
+                        shell.request(host, Call::Transcribe { audio }, move |_, result, cx| {
                             let _ = weak.update(cx, |view, cx| {
                                 if !matches!(view.dictation.trial, Trial::Waiting { generation: g } if g == generation)
                                 {
@@ -584,7 +584,7 @@ impl SettingsView {
     }
 }
 
-/// The choice of computer is the app's: here only a line that says where it
+/// The choice of host is the app's: here only a line that says where it
 /// is made.
 fn runs_on_elsewhere(colors: Colors, cx: &mut Context<SettingsView>) -> AnyElement {
     h_flex()

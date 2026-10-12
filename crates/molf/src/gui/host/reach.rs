@@ -1,43 +1,43 @@
-//! Where a line goes: this machine, whose daemon the window starts and
-//! whose seat it holds (A4), or another computer reached by `ssh` (D201).
-//! What that decides is the line's [`Policy`], named by what it decides;
+//! How a link reaches its host: this machine, whose daemon the window starts and
+//! whose seat it holds (A4), or another host reached by `ssh` (D201).
+//! What that decides is the link's [`Policy`], named by what it decides;
 //! here the window says which is which, and nothing more.
 
 use std::time::Duration;
 
-use molf_core::{line::Policy, retry::QUICK};
+use molf_core::{link::Policy, retry::QUICK};
 
-/// How long after this machine's line was lost the next attempt is made. A
+/// How long after this machine's link was lost the next attempt is made. A
 /// daemon that crashed is started again; one that was told to stop is not.
 pub const RECONNECT_AFTER: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Origin {
+pub enum Reach {
     /// This machine's daemon, behind its socket.
-    Here,
-    /// Another computer, by the name `ssh` knows it under — the name of it
-    /// in `computers`, `voice.host` and `windows.json`.
-    Ssh { host: String },
+    Local,
+    /// Another host, by the name `ssh` knows it under — the name of it
+    /// in `hosts`, `voice.host` and `windows.json`.
+    Ssh { destination: String },
 }
 
-impl Origin {
-    pub fn is_here(&self) -> bool {
-        matches!(self, Origin::Here)
+impl Reach {
+    pub fn is_local(&self) -> bool {
+        matches!(self, Reach::Local)
     }
 
-    /// The name `ssh` knows the computer by; `None` for this machine.
-    pub fn host(&self) -> Option<&str> {
+    /// The name `ssh` knows the host by; `None` for this machine.
+    pub fn destination(&self) -> Option<&str> {
         match self {
-            Origin::Here => None,
-            Origin::Ssh { host } => Some(host),
+            Reach::Local => None,
+            Reach::Ssh { destination } => Some(destination),
         }
     }
 
-    /// The line's policy. `platform` is what `uname -sm` says here: a
-    /// server of this machine runs on a computer that says the same (D212).
+    /// The link's policy. `platform` is what `uname -sm` says here: a
+    /// server of this machine runs on a host that says the same (D212).
     pub fn policy(&self, platform: Option<String>) -> Policy {
         match self {
-            Origin::Here => Policy {
+            Reach::Local => Policy {
                 local: true,
                 can_start: false,
                 install_on: None,
@@ -48,9 +48,9 @@ impl Origin {
             },
             // Over `ssh` a try costs a handshake, and a machine out of reach
             // is usually away for a while: every client's pace for a
-            // computer over the network (D222, D238). Its daemon stopped on
+            // host over the network (D222, D238). Its daemon stopped on
             // purpose is started again by the `ssh` that reaches it.
-            Origin::Ssh { .. } => Policy {
+            Reach::Ssh { .. } => Policy {
                 local: false,
                 can_start: true,
                 install_on: platform,

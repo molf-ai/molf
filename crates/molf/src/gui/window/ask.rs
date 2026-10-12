@@ -20,12 +20,12 @@ impl WindowView {
             input::{Input, InputEvent, InputState},
             v_flex,
         };
-        let (id, computer, asked) = {
+        let (id, host, asked) = {
             let shell = shell::shell(cx);
             let shell = shell.read(cx);
             let pending = shell.ask().filter(|_| shell.model().active_window() == self.id);
             match pending {
-                Some(p) => (p.id, p.computer.clone(), p.asked.clone()),
+                Some(p) => (p.id, p.host.clone(), p.asked.clone()),
                 None => {
                     self.ask = None;
                     return None;
@@ -81,9 +81,7 @@ impl WindowView {
                     .child(
                         v_flex()
                             .gap_1()
-                            .child(
-                                div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(computer)),
-                            )
+                            .child(div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(host)))
                             .child(
                                 div()
                                     .text_base()

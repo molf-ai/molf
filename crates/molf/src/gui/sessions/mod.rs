@@ -3,9 +3,9 @@
 //! gestures as calls; the order and the names change only by a person or a
 //! reliable event of an agent.
 //!
-//! One list for every computer (D211): Pinned, then Sessions, as with one.
-//! A session of another computer carries its name under its own; this
-//! machine's carry none. What keeps a computer from being served is one line
+//! One list for every host (D211): Pinned, then Sessions, as with one.
+//! A session of another host carries its name under its own; this
+//! machine's carry none. What keeps a host from being served is one link
 //! at the foot of the list, only while it does: a word, and a click for what
 //! to do about it — infrastructure stays out of sight while all is well.
 
@@ -24,9 +24,9 @@ use molf_keymap::actions::sessions::*;
 use molf_proto::{AgentState, SessionInfo};
 
 use super::{
-    computer::status::{Action, Status},
+    host::status::{Action, Status},
     shell::{self, Dragged, Shell},
-    table::{Computer, Key},
+    table::{HostId, Key},
 };
 use crate::gui::scale::rems_from_px;
 use crate::t;
@@ -117,8 +117,8 @@ pub struct SessionList {
     /// Where a row being moved would land: before this index of the list,
     /// in the part that is pinned or not (D115).
     drop_index: Option<Slot>,
-    /// The computer whose foot line has its popover open.
-    open_line: Option<Computer>,
+    /// The host whose foot line has its popover open.
+    open_line: Option<HostId>,
     _subscription: Subscription,
 }
 
@@ -269,7 +269,7 @@ impl SessionList {
 
     /// A row let go over the list: to where the pointer last said, or to
     /// `fallback` when it said nothing. Anywhere: the order is this
-    /// window's, whichever computer the rows are of (D210).
+    /// window's, whichever host the rows are of (D210).
     fn drop_row(&mut self, drag: &Dragged, fallback: Slot, cx: &mut Context<Self>) {
         let Dragged::Session(session) = *drag else { return };
         let Slot { index: to, pinned } = self.drop_index.take().unwrap_or(fallback);
@@ -355,7 +355,7 @@ impl SessionList {
     // ── Drawing ─────────────────────────────────────────────────────────
 
     /// Two sections (D115), the pinned rows first, then the others, each
-    /// under its head; the boundary is one index. Every computer's rows in
+    /// under its head; the boundary is one index. Every host's rows in
     /// them, in the person's order (D211).
     fn sections(&self, focused: bool, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
         let sessions = shell.sessions();
@@ -380,17 +380,17 @@ impl SessionList {
         rows
     }
 
-    /// The foot of the list: a line per computer that cannot be served as
+    /// The foot of the list: a line per host that cannot be served as
     /// it is (D211) — a word, and on a click what it is and what to do.
-    /// A computer that is merely away with its rows in the list has none:
+    /// A host that is merely away with its rows in the list has none:
     /// its rows say "offline".
     fn foot(&self, shell: &Shell, cx: &Context<Self>) -> Option<AnyElement> {
         let lines: Vec<AnyElement> = shell
-            .computers()
+            .hosts()
             .into_iter()
-            .filter_map(|computer| {
-                let status = shell.status(computer);
-                status.foot.then(|| self.foot_line(computer, status, shell, cx))
+            .filter_map(|host| {
+                let status = shell.status(host);
+                status.foot.then(|| self.foot_line(host, status, shell, cx))
             })
             .collect();
         if lines.is_empty() {
@@ -410,13 +410,13 @@ impl SessionList {
         )
     }
 
-    fn foot_line(&self, computer: Computer, status: Status, shell: &Shell, cx: &Context<Self>) -> AnyElement {
+    fn foot_line(&self, host: HostId, status: Status, shell: &Shell, cx: &Context<Self>) -> AnyElement {
         let theme: &Theme = cx.theme();
-        let name = shell.computer_name(computer);
+        let name = shell.host_name(host);
         let word: SharedString = status.word.clone().into();
         let warn = status.warns();
-        let selector = format!("computer-line-{computer}");
-        let spoken = t!("computer-line", computer = name.as_str(), state = word.as_ref());
+        let selector = format!("host-line-{host}");
+        let spoken = t!("host-line", host = name.as_str(), state = word.as_ref());
         let line = Button::new(SharedString::from(selector.clone()))
             .accessibility_label(spoken)
             .debug_selector({
@@ -459,7 +459,7 @@ impl SessionList {
                     div().h_full().rounded_full().bg(theme.primary).w(gpui_kit::relative(f32::from(done) / 100.)),
                 )
             });
-        let open = self.open_line == Some(computer);
+        let open = self.open_line == Some(host);
         let list = cx.entity().downgrade();
         let details = status;
         let popover = gpui_kit::component::popover::Popover::new(SharedString::from(format!("{selector}-popover")))
@@ -472,12 +472,12 @@ impl SessionList {
                 move |open, _, cx| {
                     let open = *open;
                     let _ = list.update(cx, |this, cx| {
-                        this.open_line = open.then_some(computer);
+                        this.open_line = open.then_some(host);
                         cx.notify();
                     });
                 }
             })
-            .content(move |_, _, cx| trouble_details(computer, &details, list.clone(), cx));
+            .content(move |_, _, cx| trouble_details(host, &details, list.clone(), cx));
         v_flex().child(popover).children(bar).into_any_element()
     }
 }
@@ -574,10 +574,10 @@ impl Render for SessionList {
     }
 }
 
-/// What a foot line's popover says and offers: the computer's status
+/// What a foot line's popover says and offers: the host's status
 /// whole, and a way to its page in the settings.
 fn trouble_details(
-    computer: Computer,
+    host: HostId,
     status: &Status,
     list: gpui_kit::WeakEntity<SessionList>,
     cx: &mut Context<gpui_kit::component::popover::PopoverState>,
@@ -593,48 +593,46 @@ fn trouble_details(
         }
     };
     let button = |id: String, label: String| {
-        let id = format!("{id}-{computer}");
+        let id = format!("{id}-{host}");
         Button::new(SharedString::from(id.clone())).debug_selector(move || id.clone()).label(label).small()
     };
     let mut actions = Vec::new();
     match status.action {
-        // A try again can need a look at how the computer is reached first.
+        // A try again can need a look at how the host is reached first.
         // Pairing anew is the phone's; the window, never refused a
         // handshake, would only try again.
         Some(Action::Retry | Action::Pair) => {
-            actions.push(button("computer-settings".into(), t!("computer-settings")).ghost().on_click({
+            actions.push(button("host-settings".into(), t!("host-settings")).ghost().on_click({
                 let close = close.clone();
                 move |_, _, cx| {
                     close(cx);
-                    crate::gui::settings::open_on(Some(crate::gui::settings::Section::Computer), Some(computer), cx);
+                    crate::gui::settings::open_on(Some(crate::gui::settings::Section::HostId), Some(host), cx);
                 }
             }))
         }
         // Destructive: the way out is as near as the way in.
-        Some(Action::Restart) => {
-            actions.push(button("computer-not-now".into(), t!("computer-not-now")).ghost().on_click({
-                let close = close.clone();
-                move |_, _, cx| close(cx)
-            }))
-        }
+        Some(Action::Restart) => actions.push(button("host-not-now".into(), t!("host-not-now")).ghost().on_click({
+            let close = close.clone();
+            move |_, _, cx| close(cx)
+        })),
         Some(Action::Start) | None => {}
     }
     if let Some(action) = status.action {
         let id = match action {
-            Action::Retry | Action::Pair => "computer-retry",
-            Action::Start => "computer-start",
-            Action::Restart => "computer-restart",
+            Action::Retry | Action::Pair => "host-retry",
+            Action::Start => "host-start",
+            Action::Restart => "host-restart",
         };
         let close = close.clone();
-        let button = button(id.into(), crate::gui::computer::status::label(action)).on_click(move |_, _, cx| {
+        let button = button(id.into(), crate::gui::host::status::label(action)).on_click(move |_, _, cx| {
             close(cx);
-            shell::later(cx, move |shell, cx| shell.retry_computer(computer, action.replaces(), cx));
+            shell::later(cx, move |shell, cx| shell.retry_host(host, action.replaces(), cx));
         });
         actions.push(if action.replaces() { button.danger() } else { button.primary() });
     }
     let copy = status.said.clone().map(|said| {
-        Button::new(SharedString::from(format!("computer-copy-{computer}")))
-            .label(t!("computer-copy"))
+        Button::new(SharedString::from(format!("host-copy-{host}")))
+            .label(t!("host-copy"))
             .small()
             .ghost()
             .on_click(move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(said.clone())))

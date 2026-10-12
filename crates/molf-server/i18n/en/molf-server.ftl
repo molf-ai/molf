@@ -39,7 +39,7 @@ cli-daemon-other-build-molf = A daemon of another build ({ $build }) is running 
 ## Pairing a phone from the terminal (MB4)
 
 cli-pair-scan = Scan this code with molf on your phone, or open the link there.
-cli-pair-this-computer = This computer: { $name }, fingerprint { $fingerprint }, at { $addrs }.
+cli-pair-this-host = This host: { $name }, fingerprint { $fingerprint }, at { $addrs }.
 cli-pair-waiting = Waiting for the phone. The code works once and expires in { $minutes } minutes; Ctrl+C gives up.
 cli-pair-paired = Paired.
 cli-pair-failed = Pairing failed: the phone sent a wrong secret. Pair again for a new code.

@@ -280,7 +280,7 @@ fn existing_dir(path: &Path) -> Result<PathBuf, CallError> {
     if path == Path::new("~") {
         // Canonical already, and `None` without `HOME` or with one that is
         // gone: then `~` itself is what is not a folder.
-        return molf_platform::host::home().filter(|home| home.is_dir()).ok_or_else(|| not_a_folder(path));
+        return molf_platform::system::home().filter(|home| home.is_dir()).ok_or_else(|| not_a_folder(path));
     }
     match canonical(path) {
         Some(dir) if dir.is_dir() => Ok(dir),

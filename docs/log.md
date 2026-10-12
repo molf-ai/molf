@@ -747,3 +747,40 @@ verifyRoborazziDebug lintDebug` зелёный; эталоны перезапи�
 live` — 17 зелёных, снимок Microphone при одном компьютере с голосом без
 строки; `cargo xtask mobile-live` зелёный, `voice` пропущен без
 `GEMINI_API_KEY`.
+
+Шаг 8 сделан — одно имя в коде: компьютер, сессия, показ (D257, D258;
+закрепление не делится — D261). Идентификатор компьютера нигде не
+называется host или line: в окне `voice_computer`, компьютер диктовки,
+слоты каталога `{ $computer }` (`{ $host }` остался там, где это строка
+`ssh`); у телефона через границу UniFFI — `ComputerInfo`, параметры
+`computer`, модуль `computer.rs` (`ComputerLink`, `ComputerModel`),
+`computersChanged`, в Kotlin ~500 мест, сценарий `mobile-live computers`.
+Сессия телефона — свой `SessionId { computer, id }` и в Rust, и в Kotlin
+(был `SessionRef`); блоб держит прежние имена полей (`hosts`,
+`voice_host`, `Host`) и порядок парами — спаривания переживают
+обновление, тест на это есть. `molf-session` называет номер pty `PtyId`;
+две `HANDSHAKE_WAIT` — `SOCKET_HANDSHAKE` и `NET_HANDSHAKE`;
+`Model.kt` — `CoreBridge.kt`, `SessionsScreen.kt` — `SessionList.kt`;
+у моста `stopSession` для сессии и `startCore`/`stopCore` для ядра.
+Строки о демоне (D258): с одним компьютером — как были, с двумя и
+больше называют, о каком, и свой тоже — место занято, подключение,
+потеря связи, не запустился, не отдал список, отказы вызова и голоса,
+страницы настроек без демона, «Restart the daemon», команда без демона;
+каждый вариант — целая строка с ключом `-on`, выбор —
+`Shell::daemon_named`; голос выключен везде при нескольких — строка без
+имени. Место проблемы демона называет компьютер по тому же правилу.
+Телефон говорит слова окна, имя слушающего компьютера ему даёт ядро
+(`dictation_done(…, daemon_on)`).
+
+Проверка: `cargo test --workspace --exclude live` (с каталожным
+гейтом), `cargo clippy --workspace --all-targets`, `cargo fmt --check` —
+зелёные; новые тесты — слой 2 `with_one_computer_the_daemon_is_not_named`
+и `with_two_computers_the_daemon_is_named`, `daemon_on` в
+`molf-mobile/tests/core.rs` (пуст при одном, слушающий при двух), пара
+в блобе (`a_session_id_is_kept_as_a_pair`), `noticeOn` в
+`CoreBridgeTest`. Android `testDebugUnitTest --rerun
+verifyRoborazziDebug lintDebug` зелёный; переименования не тронули ни
+одного эталона, новые `notice-daemon-one` и `notice-daemon-two`
+записаны и просмотрены. `cargo xtask live` — 17 зелёных; `cargo xtask
+mobile-live` на эмуляторе зелёный, `voice` пропущен без
+`GEMINI_API_KEY`.

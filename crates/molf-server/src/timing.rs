@@ -81,9 +81,13 @@ impl Timing {
 
     fn with(mut self, text: &str) -> Self {
         for pair in text.split(',').map(str::trim).filter(|pair| !pair.is_empty()) {
-            let parsed = pair.split_once('=').and_then(|(name, ms)| Some((name, ms.parse::<u64>().ok()?)));
+            // Zero is as bad as no number: a zero socket timeout is refused
+            // outright (every handshake would fail), and a zero poll spins.
+            let parsed = pair
+                .split_once('=')
+                .and_then(|(name, ms)| Some((name, ms.parse::<u64>().ok().filter(|ms| *ms > 0)?)));
             let Some((name, ms)) = parsed else {
-                tracing::warn!("{ENV}: not name=milliseconds: {pair}");
+                tracing::warn!("{ENV}: not name=milliseconds above zero: {pair}");
                 continue;
             };
             let slot = match name {
@@ -113,5 +117,13 @@ mod tests {
         assert_eq!(Timing::default().with(&quick.to_env()), quick);
         let partly = Timing::default().with("start=1000, nonsense, nothing=5");
         assert_eq!(partly, Timing { start: Duration::from_secs(1), ..Timing::default() });
+    }
+
+    /// A wait of zero is skipped like any bad value, not taken: a zero
+    /// write timeout fails every handshake, a zero poll spins.
+    #[test]
+    fn a_zero_wait_is_skipped() {
+        let zero = Timing::default().with("net_handshake=0,proc_poll=0,start=1000");
+        assert_eq!(zero, Timing { start: Duration::from_secs(1), ..Timing::default() });
     }
 }

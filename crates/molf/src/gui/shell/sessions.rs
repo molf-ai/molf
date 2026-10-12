@@ -68,6 +68,11 @@ impl Shell {
         self.table.sessions().stop(&session)
     }
 
+    /// The computers a new session can open on, this one first (S5).
+    pub fn spawn_targets(&self) -> Vec<Computer> {
+        self.table.sessions().spawn_targets(self.computers())
+    }
+
     /// A new session on `computer` in `cwd`, shown at `place` once its
     /// daemon has it.
     pub fn spawn_at(&mut self, computer: Computer, cwd: PathBuf, place: Place, cx: &mut Context<Self>) {

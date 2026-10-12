@@ -105,6 +105,43 @@ pub enum Effect<K: Key> {
     Refused(K::Computer),
 }
 
+/// What a row carried across the list is over, as the gesture reads it
+/// (S3, D149): the geometry is the client's, the place is decided here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Over<K> {
+    /// Another row: the carried one goes before it, or after it with
+    /// `after`, into that row's section.
+    Row { key: K, after: bool },
+    /// The Pinned heading, or its empty slot: the very top, pinned.
+    Top,
+    /// The line between the sections, the carried row `below` it or above.
+    Line { below: bool },
+}
+
+/// Where a carried row stands while it is carried, before anything is
+/// told: its index among `rows` with it taken out, and its section.
+/// `rows` are as shown — pinned first, each with its section as it was
+/// when the row was picked up. `None`: it stays where it is.
+///
+/// The section is the neighbour's, so the pinned stay first wherever the
+/// row goes; across the line it lands at the line — the end of the pinned
+/// or the start of the others, as a pin does (D115).
+pub fn carry<K: PartialEq>(rows: &[(K, bool)], moving: &K, over: Over<K>) -> Option<(usize, bool)> {
+    let pinned = rows.iter().find(|(k, _)| k == moving)?.1;
+    let others = || rows.iter().filter(|(k, _)| k != moving);
+    match over {
+        Over::Row { key, after } => {
+            let at = others().position(|(k, _)| *k == key)?;
+            let side = others().nth(at)?.1;
+            Some((at + usize::from(after), side))
+        }
+        Over::Top => Some((0, true)),
+        // Already on that side of the line: nothing crosses.
+        Over::Line { below } if below != pinned => None,
+        Over::Line { below } => Some((others().filter(|(_, p)| *p).count(), !below)),
+    }
+}
+
 pub struct Sessions<K: Key> {
     /// Each daemon's list, as it says it.
     lists: BTreeMap<K::Computer, SessionList>,
@@ -185,6 +222,14 @@ impl<K: Key> Sessions<K> {
 
     pub fn online(&self, computer: &K::Computer) -> bool {
         self.online.contains(computer)
+    }
+
+    /// Where a new session can open (S5, D201): the computers of
+    /// `computers` whose line serves, in the client's order. Without its
+    /// daemon nothing can start there, and a choice that only fails after
+    /// the tap is no choice.
+    pub fn spawn_targets(&self, computers: impl IntoIterator<Item = K::Computer>) -> Vec<K::Computer> {
+        computers.into_iter().filter(|c| self.online.contains(c)).collect()
     }
 
     /// Every session with its side, in the order the lists hold them.
@@ -527,6 +572,54 @@ mod tests {
         s.apply(changed(SessionInfo { agent: Some(agent), incarnation: 2, ..info(2) }));
         assert_eq!(s.stop(&k(2)), Some(Stop::Ask { incarnation: 2 }));
         assert_eq!(s.stop(&k(9)), None, "gone");
+    }
+
+    /// S5, D201: a new session opens only where the line serves, in the
+    /// client's order of its computers.
+    #[test]
+    fn a_new_session_opens_where_the_line_serves() {
+        let mut s = sessions(&[1]);
+        s.apply(Event::Listed(3, vec![info(1)]));
+        s.apply(Event::Online(3, true));
+        s.apply(Event::Online(5, true));
+        assert_eq!(s.spawn_targets([5, 3, 0, 4]), vec![5, 3, 0], "4 never reached");
+        s.apply(Event::Online(3, false));
+        assert_eq!(s.spawn_targets([0, 3, 5]), vec![0, 5]);
+        s.apply(Event::Dropped(5));
+        assert_eq!(s.spawn_targets([0, 3, 5]), vec![0]);
+    }
+
+    /// S3, D115: a carried row takes the section of the row it goes next
+    /// to; the Pinned heading is the top; across the line it lands at the
+    /// line, and short of it nowhere new.
+    #[test]
+    fn a_carried_row_lands_in_its_neighbours_section() {
+        // Two pinned, three not; 4 is carried.
+        let rows = [(1, true), (2, true), (3, false), (4, false), (5, false)];
+        let row = |key, after| Over::Row { key, after };
+        assert_eq!(carry(&rows, &4, row(1, false)), Some((0, true)), "before a pinned row: pinned");
+        assert_eq!(carry(&rows, &4, row(2, true)), Some((2, true)), "after the last pinned");
+        assert_eq!(carry(&rows, &4, row(3, false)), Some((2, false)));
+        assert_eq!(carry(&rows, &4, row(5, true)), Some((4, false)), "past the end");
+        assert_eq!(carry(&rows, &4, Over::Top), Some((0, true)));
+        assert_eq!(carry(&rows, &4, Over::Line { below: false }), Some((2, true)), "up across: the end of the pinned");
+        assert_eq!(carry(&rows, &4, Over::Line { below: true }), None, "below already");
+        assert_eq!(
+            carry(&rows, &1, Over::Line { below: true }),
+            Some((1, false)),
+            "down across: the start of the others"
+        );
+        assert_eq!(carry(&rows, &1, Over::Line { below: false }), None);
+        assert_eq!(carry(&rows, &4, row(4, false)), None, "over itself");
+        assert_eq!(carry(&rows, &9, Over::Top), None, "not shown");
+        // Nothing pinned: the empty Pinned slot is the top, and the line
+        // has nothing above it.
+        let loose = [(1, false), (2, false)];
+        assert_eq!(carry(&loose, &2, Over::Top), Some((0, true)));
+        assert_eq!(carry(&loose, &2, Over::Line { below: false }), Some((0, true)));
+        // Everything pinned: the line is the end.
+        let all = [(1, true), (2, true)];
+        assert_eq!(carry(&all, &1, Over::Line { below: true }), Some((1, false)));
     }
 
     /// Two daemons number their sessions alike; the client tells them apart.

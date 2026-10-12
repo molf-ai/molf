@@ -268,9 +268,8 @@ impl WindowView {
             let shell = shell::shell(cx);
             let shell = shell.read(cx);
             shell
-                .computers()
+                .spawn_targets()
                 .into_iter()
-                .filter(|c| shell.connected_to(*c))
                 .map(|c| super::picker::Choice {
                     label: shell.computer_name(c),
                     detail: (c == HERE).then(|| t!("computer-this-machine")),

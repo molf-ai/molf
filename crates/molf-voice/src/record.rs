@@ -15,11 +15,13 @@
 
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
+
+use parking_lot::Mutex;
 
 use cpal::{
     Data, FromSample, SampleFormat, SizedSample,
@@ -71,7 +73,7 @@ pub struct Feed {
 impl Feed {
     /// Mono samples at the recorder's rate, as they come.
     pub fn push(&self, samples: &[i16]) {
-        let mut capture = self.capture.lock().unwrap();
+        let mut capture = self.capture.lock();
         if capture.closed {
             return;
         }
@@ -87,7 +89,7 @@ impl Feed {
     /// next "stop", having spoken into nothing meanwhile.
     pub fn lose(&self, why: String) {
         let ended = {
-            let mut capture = self.capture.lock().unwrap();
+            let mut capture = self.capture.lock();
             if capture.closed || capture.lost.is_some() {
                 return;
             }
@@ -274,7 +276,7 @@ impl Recorder {
     }
 
     fn close(&mut self) -> (Vec<i16>, Option<String>, bool) {
-        let mut capture = self.capture.lock().unwrap();
+        let mut capture = self.capture.lock();
         capture.closed = true;
         let taken = (std::mem::take(&mut capture.samples), capture.lost.take(), capture.overflow);
         drop(capture);
@@ -288,7 +290,7 @@ impl Recorder {
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        self.capture.lock().unwrap().closed = true;
+        self.capture.lock().closed = true;
     }
 }
 

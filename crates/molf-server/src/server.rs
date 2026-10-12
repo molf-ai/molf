@@ -42,7 +42,7 @@ use crate::{
 /// says anything must not keep it alive for ever. Generous next to what a
 /// handshake over a local socket takes, which is well under a millisecond
 /// (A7: nothing waits without a bound).
-const HANDSHAKE_WAIT: Duration = Duration::from_secs(2);
+const SOCKET_HANDSHAKE: Duration = Duration::from_secs(2);
 
 /// How long an unknown certificate has to send `Pair` once the handshake
 /// is done; anything else, or silence, ends the connection (MB4).
@@ -198,7 +198,7 @@ pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
         let serving = hub.clone();
         let spawned = std::thread::Builder::new().name("connection".into()).spawn(move || {
             let hub = serving;
-            let ended = match stream.set_read_timeout(Some(HANDSHAKE_WAIT)) {
+            let ended = match stream.set_read_timeout(Some(SOCKET_HANDSHAKE)) {
                 Ok(()) => serve_opened(stream, hub, opened, None, || {}).ended,
                 Err(error) => {
                     // Counted in `open`: a client left counted keeps an

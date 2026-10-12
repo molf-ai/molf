@@ -26,7 +26,7 @@ use crate::{hub::Hub, server};
 
 /// Both handshakes together, TLS and WebSocket, known certificate or not
 /// (MB5, D126).
-const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
+const NET_HANDSHAKE: Duration = Duration::from_secs(10);
 
 /// Handshakes under way at once. A phone makes one per address it knows
 /// and there are few phones; what is beyond this is somebody else.
@@ -51,11 +51,11 @@ pub fn accept(stream: TcpStream, peer: SocketAddr, hub: Arc<Hub>) {
 }
 
 fn run(stream: TcpStream, hub: Arc<Hub>, slot: Slot) -> Result<(), ProtocolError> {
-    let deadline = Deadline::arm(&stream, HANDSHAKE_WAIT)?;
+    let deadline = Deadline::arm(&stream, NET_HANDSHAKE)?;
     stream.set_nodelay(true)?;
     // The socket's own bound stays for writes: a phone that stops reading
     // holds up only its own thread, and not for ever (A7).
-    stream.set_write_timeout(Some(HANDSHAKE_WAIT))?;
+    stream.set_write_timeout(Some(NET_HANDSHAKE))?;
     let Some(config) = hub.net().server_config() else {
         return Err(ProtocolError::Handshake("the daemon has no network identity".into()));
     };

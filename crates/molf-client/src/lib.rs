@@ -24,11 +24,11 @@ pub mod screen;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::{Receiver, Sender, TryRecvError, channel},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use futures::channel::oneshot;
@@ -37,6 +37,7 @@ use molf_proto::{
     Call, CallError, CallResult, ClientMessage, ErrorCode, Framed, Input, InputEvent, ProtocolError, Recv, Request,
     ServerHello, ServerMessage, SessionId, Transport, Update,
 };
+use parking_lot::Mutex;
 
 #[cfg(feature = "tls")]
 pub use connect::connect_tls;
@@ -68,6 +69,9 @@ pub struct Client {
     /// Set when the last handle goes away, so the thread — asleep in `poll` —
     /// can be woken to find out and close the socket.
     closing: Arc<AtomicBool>,
+    /// Disconnected once the thread has said goodbye: `close` waits on it,
+    /// with a deadline, rather than polling `alive`.
+    ended: Mutex<Receiver<()>>,
 }
 
 impl Drop for Client {
@@ -85,10 +89,9 @@ impl Client {
     pub fn close(&self, patience: Duration) {
         self.closing.store(true, Ordering::Release);
         self.waker.wake();
-        let deadline = Instant::now() + patience;
-        while self.alive.load(Ordering::Acquire) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        // Nothing is ever sent: the thread's end drops the sender, and that
+        // is the answer.
+        let _ = self.ended.lock().recv_timeout(patience);
     }
 }
 
@@ -110,12 +113,14 @@ impl Client {
         let pending: Arc<Mutex<HashMap<u32, ReplySlot>>> = Default::default();
         let alive = Arc::new(AtomicBool::new(true));
         let closing = Arc::new(AtomicBool::new(false));
+        let (said_goodbye, ended) = channel::<()>();
 
         let thread =
             Thread { pending: pending.clone(), alive: alive.clone(), closing: closing.clone(), waker: waker.clone() };
         std::thread::Builder::new().name("daemon-connection".into()).spawn(move || {
             let intended = thread.run(&mut framed, fd, &out_rx, &mut wake_reader, &sink);
             thread.alive.store(false, Ordering::Release);
+            drop(said_goodbye);
             // The close first: an answer cut off by it is the line's end,
             // not the daemon refusing the call — a list that never came is
             // no refused list.
@@ -124,7 +129,7 @@ impl Client {
             // of their call is unknown, and that is what they are told —
             // never silence, and never an invitation to retry (PR16). Not
             // under the lock: a slot may call in again.
-            let slots: Vec<ReplySlot> = thread.pending.lock().unwrap().drain().map(|(_, slot)| slot).collect();
+            let slots: Vec<ReplySlot> = thread.pending.lock().drain().map(|(_, slot)| slot).collect();
             for slot in slots {
                 slot(CallResult::Error(CallError::new(ErrorCode::Unknown).with_message("connection closed")));
             }
@@ -139,6 +144,7 @@ impl Client {
             next_input: AtomicU64::new(1),
             alive,
             closing,
+            ended: Mutex::new(ended),
         }))
     }
 
@@ -158,12 +164,12 @@ impl Client {
     /// thread. The building block for the ones below.
     pub fn request_with(&self, call: Call, on_reply: impl FnOnce(CallResult) + Send + 'static) {
         let id = self.next_request.fetch_add(1, Ordering::Relaxed);
-        self.pending.lock().unwrap().insert(id, Box::new(on_reply));
+        self.pending.lock().insert(id, Box::new(on_reply));
         if self.enqueue(ClientMessage::Request(Request { id, call })) {
             return;
         }
         // Taken out before it is called: a slot may call in again.
-        let slot = self.pending.lock().unwrap().remove(&id);
+        let slot = self.pending.lock().remove(&id);
         if let Some(slot) = slot {
             slot(CallResult::Error(CallError::failed("not connected")));
         }
@@ -249,7 +255,7 @@ impl Thread {
                     Ok(Recv::Message(ServerMessage::Reply(reply))) => {
                         // A caller that gave up is normal, so a missing slot
                         // is not an error.
-                        let slot = self.pending.lock().unwrap().remove(&reply.id);
+                        let slot = self.pending.lock().remove(&reply.id);
                         if let Some(slot) = slot {
                             slot(reply.result);
                         }

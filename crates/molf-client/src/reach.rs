@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -23,6 +23,7 @@ use std::{
 
 use molf_platform::Dirs;
 use molf_proto::ProxyStatus;
+use parking_lot::Mutex;
 
 use crate::daemon::{self, NoDaemon, Wait};
 
@@ -178,7 +179,7 @@ impl Ssh {
     /// and whatever a thread starts after this is ended at once.
     pub fn let_go(&self) {
         let (connect, install) = {
-            let mut children = self.children.lock().unwrap();
+            let mut children = self.children.lock();
             children.gone = true;
             (children.connect.take(), children.install.take())
         };
@@ -208,7 +209,7 @@ impl Ssh {
     /// `child` becomes the one in `slot`, ending the one before; a computer
     /// already let go of ends it at once instead. Its pid, while kept.
     fn keep(&self, slot: Slot, child: Child) -> Option<u32> {
-        let mut children = self.children.lock().unwrap();
+        let mut children = self.children.lock();
         if children.gone {
             drop(children);
             end(child);
@@ -223,7 +224,7 @@ impl Ssh {
 
     /// The process in `slot` is done with, if it is still `id`.
     fn release(&self, slot: Slot, id: u32) {
-        let mut children = self.children.lock().unwrap();
+        let mut children = self.children.lock();
         let taken = match children.slot(slot) {
             kept @ Some(_) if kept.as_ref().is_some_and(|c| c.id() == id) => kept.take(),
             _ => None,
@@ -237,7 +238,7 @@ impl Ssh {
     /// Whether `id` in `slot` has exited, reaping it if so; `None` when it
     /// is no longer there — replaced, or ended by the computer let go of.
     fn exited(&self, slot: Slot, id: u32) -> Option<Option<ExitStatus>> {
-        let mut children = self.children.lock().unwrap();
+        let mut children = self.children.lock();
         let kept = children.slot(slot);
         let child = kept.as_mut().filter(|c| c.id() == id)?;
         match child.try_wait() {
@@ -354,7 +355,7 @@ impl Ssh {
         if let Err(error) = written {
             tracing::debug!(computer = %self.name, "the copy of molf-server broke off: {error}");
         }
-        let said = said.lock().unwrap().clone();
+        let said = said.lock().clone();
         Err(if said.is_empty() { Fault::Closed } else { Fault::Said(said) })
     }
 
@@ -368,7 +369,7 @@ impl Ssh {
                 use std::io::BufRead as _;
                 for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
                     tracing::info!(computer = %name, "ssh: {line}");
-                    *said.lock().unwrap() = line;
+                    *said.lock() = line;
                 }
             })
         });
@@ -407,7 +408,7 @@ impl Ssh {
                 if let Some(reader) = reader {
                     let _ = reader.join();
                 }
-                let said = said.lock().unwrap().clone();
+                let said = said.lock().clone();
                 tracing::debug!(computer = %self.name, "no status line: {error}");
                 return Err(Unreached::Fault(match () {
                     _ if !said.is_empty() => Fault::Said(said),
@@ -601,7 +602,7 @@ mod tests {
     }
 
     fn nothing_kept(ssh: &Ssh) -> bool {
-        let children = ssh.children.lock().unwrap();
+        let children = ssh.children.lock();
         children.connect.is_none() && children.install.is_none()
     }
 
@@ -628,11 +629,8 @@ mod tests {
         std::fs::write(&file, vec![0u8; 600 * 1024]).unwrap();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let into = heard.clone();
-        assert_eq!(
-            ssh.put_file(&file, "/x/molf-server", move |sent, size| into.lock().unwrap().push((sent, size))),
-            Ok(())
-        );
-        let heard = heard.lock().unwrap();
+        assert_eq!(ssh.put_file(&file, "/x/molf-server", move |sent, size| into.lock().push((sent, size))), Ok(()));
+        let heard = heard.lock();
         assert_eq!(heard.last(), Some(&(600 * 1024, 600 * 1024)));
         assert!(heard.windows(2).all(|pair| pair[0].0 < pair[1].0));
         assert!(nothing_kept(&ssh));

@@ -60,6 +60,7 @@ cpal = { git = "https://github.com/RustAudio/cpal", rev = "79275c2313da30e9f8b1a
 # `crate=level` syntax without the regex stack behind it.
 tracing = "0.1"
 tracing-subscriber = "0.3"
+parking_lot = "0.12"
 
 [profile.dev.package.gpui-pre]
 opt-level = 3

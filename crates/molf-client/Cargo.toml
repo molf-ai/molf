@@ -21,6 +21,9 @@ molf-platform.workspace = true
 tungstenite.workspace = true
 futures.workspace = true
 tracing.workspace = true
+# A panic under a lock here would leave every later call a panic too: the
+# window and the phone hold these, and neither may die of one (D259).
+parking_lot.workspace = true
 
 [dev-dependencies]
 # `reach`'s tests: a stand-in `ssh` and a far side's home.

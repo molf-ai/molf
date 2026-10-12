@@ -4697,6 +4697,7 @@ dependencies = [
  "molf-platform",
  "molf-proto",
  "molf-tls",
+ "parking_lot",
  "rustls",
  "tempfile",
  "tracing",

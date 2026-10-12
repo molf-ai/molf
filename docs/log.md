@@ -884,3 +884,41 @@ lintDebug` зелёный, эталоны не тронуты. `mobile-live` и 
 --all-targets -D warnings` и `cargo fmt --check` чистые; `cargo xtask
 live` — 17 зелёных. `mobile-live` не гонялся; macOS-код окна (трей,
 уведомления) не собирался — изменения его не касались.
+
+Проход закончен; план ушёл в спеку, файл `plan/architecture-pass.md`
+удалён. Итоговая чистка нашла и исправила: `computers` писал вторую
+правку от последнего *прочитанного* списка — теперь от последнего
+записанного, пока чтение не покажет все ожидания (примечание к D252,
+тест, который падал до исправления, и свойство в последовательностях);
+у телефона ушли `Core.start`/`Core.stop`, которых Kotlin не звал, — запуск
+это первый `foreground`, линии кончаются вместе с `Core`;
+`MOLF_TEST_TIMING` в рабочей программе оставлен нарочно (D262).
+`[workspace.lints]` — `float_cmp` и `too_many_lines` (порог 150) во всех
+крейтах; `too_many_lines` не сработал нигде, `float_cmp` — в тестах
+(точные по построению значения, `allow` с причиной) и в раскладке
+(сравнение доли — по битам); `#[allow(clippy::too_many_arguments)]`
+остался один — метод D-Bus `Notify` в `live`, сигнатура протокола
+(`Launcher::launch` берёт `Start`, `Hub::new` — `Parts`). Мёртвое:
+`Label::key_for` и `index_at_byte`. Замок рекордера — `parking_lot`.
+Исполнители: крестик вкладки спрашивает `window::close_tab` (вкладка
+списка и сессия без связи показывали × при «только спрятать»); шаг
+TalkBack на телефоне — ядра (`sessions::step`); пропуск `Arranged`
+телефоном и `Rows`/`Refused` окном объяснён у вариантов, а что телефон с
+`Rows` не теряет перемещений, держит тест последовательностей; локальный
+демон, который не поднялся, — своя неудача `HereNotStarted` со своими
+фразами, английских обрывков в `{detail}` больше нет. Оставлено:
+таблица точки агента (окно и телефон, рисование состояния демона),
+слова шапки и адрес у телефона, выбор компьютера новой сессии по экрану
+телефона, ключи клавиш в настройках клавиатуры.
+
+Проверка: `cargo fmt --check`, `cargo clippy --workspace --all-targets
+-D warnings` чистые; `cargo test --workspace --exclude live` — 10
+прогонов подряд, каждый 774 зелёных, 12 пропущенных, ~43 с (было 1:39);
+гейт каталога зелёный; Android `testDebugUnitTest --rerun
+verifyRoborazziDebug lintDebug` — 79 тестов, эталоны не тронуты, lint
+без ошибок; `cargo xtask live` — 17 зелёных; `cargo xtask mobile-live` —
+computers, sessions, terminal, manage, background зелёные, voice
+пропущен без ключа, отдельно `select` зелёный, эмулятор погашен;
+`cargo tree -p molf-core` — без `gpui`, `uniffi`, `tungstenite`; в
+`target/debug/molf`, собранном одним `cargo build -p molf`, символов
+`rustls`/`ureq` — 0.

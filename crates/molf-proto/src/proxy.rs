@@ -59,9 +59,20 @@ impl ProxyStatus {
         serde_json::to_string(self).expect("a status always serialises")
     }
 
-    /// The line as a window reads it, without its newline.
+    /// The line as a window reads it, without its newline. A status line
+    /// this build cannot read — a known status with a field of another
+    /// type, as a proxy of another build might write — is `Unknown`, as an
+    /// unknown status is: molf answered there, just not in words this
+    /// build reads. Only a line that is no status at all is an error.
     pub fn parse(line: &[u8]) -> Result<Self, serde_json::Error> {
-        serde_json::from_slice(line)
+        serde_json::from_slice(line).or_else(|error| {
+            let value: serde_json::Value = serde_json::from_slice(line)?;
+            if value.get("status").is_some_and(serde_json::Value::is_string) {
+                Ok(ProxyStatus::Unknown)
+            } else {
+                Err(error)
+            }
+        })
     }
 }
 
@@ -95,5 +106,20 @@ mod tests {
         assert_eq!(ProxyStatus::parse(br#"{"status":"failed"}"#).unwrap(), ProxyStatus::Failed { log: None });
         assert_eq!(ProxyStatus::parse(br#"{"status":"sleeping"}"#).unwrap(), ProxyStatus::Unknown);
         assert!(ProxyStatus::parse(b"Welcome to devbox").is_err());
+    }
+
+    /// A known status with a field this build cannot read is a status all
+    /// the same, one it does not understand; a line with no status is none.
+    #[test]
+    fn a_status_with_an_unreadable_field_is_unknown() {
+        for line in [
+            &br#"{"status":"build_mismatch","daemon":null,"proxy":"e4f5g6h"}"#[..],
+            br#"{"status":"failed","log":5}"#,
+            br#"{"status":"missing","platform":["Linux"],"path":"/h"}"#,
+        ] {
+            assert_eq!(ProxyStatus::parse(line).unwrap(), ProxyStatus::Unknown, "{}", String::from_utf8_lossy(line));
+        }
+        assert!(ProxyStatus::parse(br#"{"daemon":"a1b2c3d"}"#).is_err());
+        assert!(ProxyStatus::parse(br#"{"status":7}"#).is_err());
     }
 }

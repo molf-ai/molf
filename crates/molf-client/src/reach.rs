@@ -398,7 +398,7 @@ impl Ssh {
         // ends it — and with it the wait.
         let Some(id) = self.keep(Slot::Connect, child) else { return Err(Unreached::Fault(Fault::Closed)) };
         let mut stream = ours;
-        let status = match status_line(&mut stream, STATUS_WAIT, &self.asking) {
+        let status = match status_line(&self.name, &mut stream, STATUS_WAIT, &self.asking) {
             Ok(status) => status,
             Err(error) => {
                 let timed_out = matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut);
@@ -420,9 +420,6 @@ impl Ssh {
         if status == ProxyStatus::Ready {
             self.reap_when_done(id);
             return Ok(stream);
-        }
-        if status == ProxyStatus::Unknown {
-            tracing::warn!(computer = %self.name, "the proxy said a status this build does not know");
         }
         // Nothing more is wanted of this `ssh`.
         self.release(Slot::Connect, id);
@@ -459,7 +456,12 @@ fn remote_command(build: &str, replace: bool) -> String {
 /// protocol and must stay in the socket (D204). `wait` is counted only
 /// while nobody is answering a question of `ssh`'s (`asking`): a person
 /// typing a passphrase is not a computer out of reach.
-fn status_line(stream: &mut UnixStream, wait: Duration, asking: &AtomicBool) -> io::Result<ProxyStatus> {
+fn status_line(
+    computer: &str,
+    stream: &mut UnixStream,
+    wait: Duration,
+    asking: &AtomicBool,
+) -> io::Result<ProxyStatus> {
     use std::io::Read as _;
     let slice = STATUS_SLICE.min(wait);
     stream.set_read_timeout(Some(slice))?;
@@ -490,7 +492,13 @@ fn status_line(stream: &mut UnixStream, wait: Duration, asking: &AtomicBool) -> 
         }
     }
     stream.set_read_timeout(None)?;
-    ProxyStatus::parse(&line).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    let status = ProxyStatus::parse(&line).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    if status == ProxyStatus::Unknown {
+        // The line itself: `Unknown` keeps neither the status's name nor
+        // what in it could not be read.
+        tracing::warn!(computer, "the proxy said what this build cannot read: {}", String::from_utf8_lossy(&line));
+    }
+    Ok(status)
 }
 
 /// What `uname -sm` says here: a server of this machine runs on a computer
@@ -697,6 +705,17 @@ mod tests {
         assert_eq!(ssh.connect("abc123", false).err(), Some(Unreached::Answered(ProxyStatus::Failed { log: None })));
     }
 
+    /// A status line of a known status with a field this build cannot
+    /// read is still molf answering: `Unknown` (the window's "unexpected"),
+    /// not the line closing.
+    #[test]
+    fn a_status_line_with_an_unreadable_field_is_an_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = remote(dir.path(), r#"echo '{"status":"build_mismatch","daemon":null}'"#, INSTALL_STALL);
+        assert_eq!(ssh.connect("abc123", false).err(), Some(Unreached::Answered(ProxyStatus::Unknown)));
+        assert!(nothing_kept(&ssh));
+    }
+
     /// The wait for the status line stands still while a question is
     /// open, and runs out once none is.
     #[test]
@@ -710,12 +729,12 @@ mod tests {
             theirs.write_all(b"{\"status\":\"ready\"}\n").unwrap();
             theirs
         });
-        let status = status_line(&mut ours, wait, &asking).expect("not out of time while asked");
+        let status = status_line("devbox", &mut ours, wait, &asking).expect("not out of time while asked");
         assert_eq!(status, ProxyStatus::Ready);
         let _theirs = writer.join().unwrap();
         asking.store(false, Ordering::Release);
         let started = std::time::Instant::now();
-        assert!(status_line(&mut ours, wait, &asking).is_err());
+        assert!(status_line("devbox", &mut ours, wait, &asking).is_err());
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

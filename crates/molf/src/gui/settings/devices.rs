@@ -164,93 +164,11 @@ impl SettingsView {
             self.devices.port.update(cx, |input, cx| input.set_value(port.to_string(), window, cx));
         }
 
-        // Every network the computer has, best known first, and any entry
-        // naming one it has not (an address, an interface gone).
-        let mut interfaces: Vec<Interface> = status
-            .iter()
-            .flat_map(|status| status.interfaces.iter())
-            .filter(|interface| interface.name != "lo" && !interface.addrs.is_empty())
-            // No phone comes in by a container's bridge: one is shown only
-            // when it is already listened on.
-            .filter(|interface| {
-                kind(interface) != Kind::Docker || net.listen.iter().any(|entry| split(entry).0 == interface.name)
-            })
-            .cloned()
-            .collect();
-        interfaces.sort_by_key(|interface| (kind(interface), interface.name.clone()));
-        let mut rows: Vec<(String, String, String, Option<String>)> = interfaces
-            .iter()
-            .map(|interface| {
-                let label = match kind(interface) {
-                    Kind::Tailscale => "Tailscale".to_string(),
-                    Kind::Local => t!("devices-network-local"),
-                    Kind::Docker => t!("devices-network-docker"),
-                    Kind::Other => interface.name.clone(),
-                };
-                let entry = net.listen.iter().find(|entry| split(entry).0 == interface.name).cloned();
-                // The IPv4 address is the one a person recognises; the
-                // IPv6 ones only when there is nothing else.
-                let v4: Vec<&str> =
-                    interface.addrs.iter().map(String::as_str).filter(|addr| !addr.contains(':')).collect();
-                let addrs = if v4.is_empty() { interface.addrs.join(", ") } else { v4.join(", ") };
-                (interface.name.clone(), label, addrs, entry)
-            })
-            .collect();
-        for entry in &net.listen {
-            if !rows.iter().any(|(_, _, _, e)| e.as_deref() == Some(entry.as_str())) {
-                let name = split(entry).0.to_string();
-                rows.push((name.clone(), name, String::new(), Some(entry.clone())));
-            }
-        }
-        let networks = rows.into_iter().enumerate().map(|(index, (name, label, addrs, entry))| {
-            let ticked = entry.is_some();
-            let bound = entry.as_ref().is_some_and(|entry| {
-                status.as_ref().is_some_and(|status| {
-                    status.listening.iter().any(|listen| listen.entry == *entry && !listen.bound.is_empty())
-                })
-            });
-            let state = match (ticked, net.enabled, bound) {
-                (false, _, _) => None,
-                (true, false, _) => Some((t!("settings-listen-off"), colors.description)),
-                (true, true, true) => Some((t!("settings-listen-bound"), colors.success)),
-                (true, true, false) => Some((t!("settings-listen-not-bound"), colors.warning)),
-            };
-            let listen = net.listen.clone();
-            // The whole line is the target, not only the box.
-            let toggle = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
-                let mut listen = listen.clone();
-                match (&entry, !ticked) {
-                    (Some(entry), false) => listen.retain(|e| e != entry),
-                    (None, true) => listen.push(format!("{name}:{port}")),
-                    _ => return,
-                }
-                with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["net", "listen"], listen)], cx));
-            };
-            h_flex()
-                .id(("network-row", index))
-                .debug_selector(move || format!("network-{index}"))
-                .min_h(rems_from_px(40.))
-                .px_4()
-                .py(rems_from_px(6.))
-                .gap_3()
-                .items_center()
-                .cursor_pointer()
-                .hover(|this| this.bg(colors.selected.opacity(0.5)))
-                .on_click(toggle)
-                .child(Checkbox::new(("network", index)).checked(ticked))
-                .child(div().flex_none().w(rems_from_px(130.)).text_sm().child(label))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_family(font.clone())
-                        .text_size(rems_from_px(13.))
-                        .text_color(colors.description)
-                        .child(addrs),
-                )
-                .children(state.map(|(word, color)| div().flex_none().text_xs().text_color(color).child(word)))
-                .into_any_element()
-        });
+        let rows = networks(status.as_ref(), &net.listen);
+        let networks = rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, network)| network_row(index, network, &net, port, status.as_ref(), colors, font.clone()));
         let port_row = row(
             colors,
             t!("devices-port"),
@@ -275,6 +193,13 @@ impl SettingsView {
             .child(card(colors, networks.chain(std::iter::once(port_row))))
             .child(note(colors, t!("devices-reachable-note")));
 
+        let devices_block = self.devices_block(colors, cx);
+
+        v_flex().gap_6().child(top).child(reachable).child(devices_block).into_any_element()
+    }
+
+    /// The paired phones, and the way to pair one more.
+    fn devices_block(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let devices = self.devices.devices.clone();
         let device_rows: Vec<AnyElement> = match devices {
             None => Vec::new(),
@@ -294,7 +219,7 @@ impl SettingsView {
             .primary()
             .small()
             .on_click(|_, window, cx| pairing::open_pairing(window, cx));
-        let devices_block = v_flex()
+        v_flex()
             .gap_2()
             .child(
                 h_flex()
@@ -304,9 +229,7 @@ impl SettingsView {
                     .child(pair),
             )
             .when(!device_rows.is_empty(), |this| this.child(card(colors, device_rows)))
-            .child(note(colors, t!("settings-revoke-note")));
-
-        v_flex().gap_6().child(top).child(reachable).child(devices_block).into_any_element()
+            .child(note(colors, t!("settings-revoke-note")))
     }
 
     fn device_row(&self, device: &DeviceInfo, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
@@ -421,4 +344,115 @@ fn confirm_revoke(
                     )),
             )
     });
+}
+
+/// A network on the page: its interface, its name for a person, its
+/// addresses, and the `net.listen` entry naming it, if one does.
+struct Network {
+    name: String,
+    label: String,
+    addrs: String,
+    entry: Option<String>,
+}
+
+/// Every network the computer has, best known first, and any entry
+/// naming one it has not (an address, an interface gone).
+fn networks(status: Option<&NetStatus>, listen: &[String]) -> Vec<Network> {
+    let mut interfaces: Vec<Interface> = status
+        .into_iter()
+        .flat_map(|status| status.interfaces.iter())
+        .filter(|interface| interface.name != "lo" && !interface.addrs.is_empty())
+        // No phone comes in by a container's bridge: one is shown only
+        // when it is already listened on.
+        .filter(|interface| {
+            kind(interface) != Kind::Docker || listen.iter().any(|entry| split(entry).0 == interface.name)
+        })
+        .cloned()
+        .collect();
+    interfaces.sort_by_key(|interface| (kind(interface), interface.name.clone()));
+    let mut rows: Vec<Network> = interfaces
+        .iter()
+        .map(|interface| {
+            let label = match kind(interface) {
+                Kind::Tailscale => "Tailscale".to_string(),
+                Kind::Local => t!("devices-network-local"),
+                Kind::Docker => t!("devices-network-docker"),
+                Kind::Other => interface.name.clone(),
+            };
+            let entry = listen.iter().find(|entry| split(entry).0 == interface.name).cloned();
+            // The IPv4 address is the one a person recognises; the
+            // IPv6 ones only when there is nothing else.
+            let v4: Vec<&str> = interface.addrs.iter().map(String::as_str).filter(|addr| !addr.contains(':')).collect();
+            let addrs = if v4.is_empty() { interface.addrs.join(", ") } else { v4.join(", ") };
+            Network { name: interface.name.clone(), label, addrs, entry }
+        })
+        .collect();
+    for entry in listen {
+        if !rows.iter().any(|row| row.entry.as_deref() == Some(entry.as_str())) {
+            let name = split(entry).0.to_string();
+            rows.push(Network { name: name.clone(), label: name, addrs: String::new(), entry: Some(entry.clone()) });
+        }
+    }
+    rows
+}
+
+/// One network as a line to tick: the whole line is the target, not only
+/// the box.
+fn network_row(
+    index: usize,
+    network: Network,
+    net: &molf_settings::daemon::Net,
+    port: u16,
+    status: Option<&NetStatus>,
+    colors: Colors,
+    font: gpui_kit::SharedString,
+) -> AnyElement {
+    let Network { name, label, addrs, entry } = network;
+    let ticked = entry.is_some();
+    let bound = entry.as_ref().is_some_and(|entry| {
+        status.is_some_and(|status| {
+            status.listening.iter().any(|listen| listen.entry == *entry && !listen.bound.is_empty())
+        })
+    });
+    let state = match (ticked, net.enabled, bound) {
+        (false, _, _) => None,
+        (true, false, _) => Some((t!("settings-listen-off"), colors.description)),
+        (true, true, true) => Some((t!("settings-listen-bound"), colors.success)),
+        (true, true, false) => Some((t!("settings-listen-not-bound"), colors.warning)),
+    };
+    let listen = net.listen.clone();
+    // The whole line is the target, not only the box.
+    let toggle = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+        let mut listen = listen.clone();
+        match (&entry, !ticked) {
+            (Some(entry), false) => listen.retain(|e| e != entry),
+            (None, true) => listen.push(format!("{name}:{port}")),
+            _ => return,
+        }
+        with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["net", "listen"], listen)], cx));
+    };
+    h_flex()
+        .id(("network-row", index))
+        .debug_selector(move || format!("network-{index}"))
+        .min_h(rems_from_px(40.))
+        .px_4()
+        .py(rems_from_px(6.))
+        .gap_3()
+        .items_center()
+        .cursor_pointer()
+        .hover(|this| this.bg(colors.selected.opacity(0.5)))
+        .on_click(toggle)
+        .child(Checkbox::new(("network", index)).checked(ticked))
+        .child(div().flex_none().w(rems_from_px(130.)).text_sm().child(label))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .font_family(font.clone())
+                .text_size(rems_from_px(13.))
+                .text_color(colors.description)
+                .child(addrs),
+        )
+        .children(state.map(|(word, color)| div().flex_none().text_xs().text_color(color).child(word)))
+        .into_any_element()
 }

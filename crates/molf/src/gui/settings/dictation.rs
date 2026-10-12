@@ -191,23 +191,7 @@ impl SettingsView {
         // The choice of computer is the app's: here only a line that says
         // where it is made — and none while there is nothing to choose.
         let choosing = shell::shell(cx).read(cx).voice_choice().is_some();
-        let runs_on = choosing.then(|| {
-            h_flex()
-                .gap_1()
-                .text_xs()
-                .text_color(colors.description)
-                .child(t!("runs-on-elsewhere"))
-                .child(
-                    div()
-                        .id("go-runs-on")
-                        .debug_selector(|| "go-runs-on".into())
-                        .cursor_pointer()
-                        .text_color(colors.accent)
-                        .on_click(cx.listener(|view, _, _, cx| view.go(Section::Microphone, cx)))
-                        .child(t!("settings-change")),
-                )
-                .into_any_element()
-        });
+        let runs_on = choosing.then(|| runs_on_elsewhere(colors, cx));
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else {
             return v_flex()
@@ -238,49 +222,9 @@ impl SettingsView {
         );
 
         let model = voice.gemini.model.clone();
-        let mut models: Vec<String> = GEMINI_MODELS.iter().map(|m| m.to_string()).collect();
-        if !models.contains(&model) {
-            models.push(model.clone());
-        }
-        let shown = h_flex().gap(rems_from_px(10.)).items_center().child(letter(colors, "G", 22.)).child(
-            v_flex().min_w_0().child(div().text_sm().child(model.clone())).child(
-                div().text_size(rems_from_px(11.)).text_color(colors.description).child(t!("settings-model-google")),
-            ),
-        );
-        let current = model.clone();
-        let picker = select_tall(colors, "speech-model", 340., 40., shown, move |mut menu, _, _| {
-            menu = menu.label(t!("settings-provider-google"));
-            for id in &models {
-                let picked = id.clone();
-                menu = menu.item(choice(id.clone(), *id == current, move |_, cx| {
-                    let picked = picked.clone();
-                    with_shell(cx, move |shell, cx| {
-                        shell.edit_daemon(vec![daemon_set(&["voice", "gemini", "model"], picked)], cx)
-                    })
-                }));
-            }
-            menu
-        });
+        let picker = model_picker(colors, &model);
 
-        let view = cx.entity();
-        let show_key = self.dictation.show_key;
-        let key_field = h_flex()
-            .w(rems_from_px(300.))
-            .gap_1()
-            .child(div().flex_1().child(Input::new(&self.dictation.key).font_family(font.clone()).small()))
-            .child(
-                Button::new("show-key")
-                    .label(if show_key { t!("settings-key-hide") } else { t!("settings-key-show") })
-                    .small()
-                    .on_click(move |_, window, cx| {
-                        view.update(cx, |view, cx| {
-                            view.dictation.show_key = !view.dictation.show_key;
-                            let masked = !view.dictation.show_key;
-                            view.dictation.key.update(cx, |input, cx| input.set_masked(masked, window, cx));
-                            cx.notify();
-                        })
-                    }),
-            );
+        let key_field = self.key_field(font.clone(), cx);
         let languages = h_flex()
             .flex_wrap()
             .gap(rems_from_px(6.))
@@ -330,39 +274,7 @@ impl SettingsView {
             ],
         );
 
-        let vocabulary = v_flex()
-            .px_4()
-            .pt_3()
-            .pb(rems_from_px(14.))
-            .gap(rems_from_px(10.))
-            .border_1()
-            .border_color(colors.border)
-            .rounded(rems_from_px(8.))
-            .bg(colors.card)
-            .child(
-                div()
-                    .text_xs()
-                    .line_height(rems_from_px(17.))
-                    .text_color(colors.description)
-                    .child(t!("settings-vocabulary-about")),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap(rems_from_px(6.))
-                    .children(voice.vocabulary.iter().enumerate().map(|(index, word)| {
-                        let removed = word.clone();
-                        chip(
-                            colors,
-                            ("remove-word", index),
-                            word.clone(),
-                            Some(font.clone()),
-                            move |_, _, cx| SettingsView::remove_from_list("vocabulary", removed.clone(), cx),
-                            t!("settings-remove").into(),
-                        )
-                    }))
-                    .child(div().w(rems_from_px(180.)).child(Input::new(&self.dictation.word).small())),
-            );
+        let vocabulary = self.vocabulary(colors, &voice.vocabulary, font);
 
         let dimmed = !voice.enabled;
         v_flex()
@@ -415,6 +327,67 @@ impl SettingsView {
                     .child(self.trial(colors, voice.enabled, &model, window, cx)),
             )
             .into_any_element()
+    }
+
+    /// The field for the service's key, and the button that shows it.
+    fn key_field(&self, font: SharedString, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        let show_key = self.dictation.show_key;
+        h_flex()
+            .w(rems_from_px(300.))
+            .gap_1()
+            .child(div().flex_1().child(Input::new(&self.dictation.key).font_family(font.clone()).small()))
+            .child(
+                Button::new("show-key")
+                    .label(if show_key { t!("settings-key-hide") } else { t!("settings-key-show") })
+                    .small()
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |view, cx| {
+                            view.dictation.show_key = !view.dictation.show_key;
+                            let masked = !view.dictation.show_key;
+                            view.dictation.key.update(cx, |input, cx| input.set_masked(masked, window, cx));
+                            cx.notify();
+                        })
+                    }),
+            )
+    }
+
+    /// The words the service is told to expect, as chips, and the field
+    /// for one more.
+    fn vocabulary(&self, colors: Colors, words: &[String], font: SharedString) -> impl IntoElement + use<> {
+        v_flex()
+            .px_4()
+            .pt_3()
+            .pb(rems_from_px(14.))
+            .gap(rems_from_px(10.))
+            .border_1()
+            .border_color(colors.border)
+            .rounded(rems_from_px(8.))
+            .bg(colors.card)
+            .child(
+                div()
+                    .text_xs()
+                    .line_height(rems_from_px(17.))
+                    .text_color(colors.description)
+                    .child(t!("settings-vocabulary-about")),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(rems_from_px(6.))
+                    .children(words.iter().enumerate().map(|(index, word)| {
+                        let removed = word.clone();
+                        chip(
+                            colors,
+                            ("remove-word", index),
+                            word.clone(),
+                            Some(font.clone()),
+                            move |_, _, cx| SettingsView::remove_from_list("vocabulary", removed.clone(), cx),
+                            t!("settings-remove").into(),
+                        )
+                    }))
+                    .child(div().w(rems_from_px(180.)).child(Input::new(&self.dictation.word).small())),
+            )
     }
 
     fn trial(
@@ -609,4 +582,52 @@ impl SettingsView {
         })
         .detach();
     }
+}
+
+/// The choice of computer is the app's: here only a line that says where it
+/// is made.
+fn runs_on_elsewhere(colors: Colors, cx: &mut Context<SettingsView>) -> AnyElement {
+    h_flex()
+        .gap_1()
+        .text_xs()
+        .text_color(colors.description)
+        .child(t!("runs-on-elsewhere"))
+        .child(
+            div()
+                .id("go-runs-on")
+                .debug_selector(|| "go-runs-on".into())
+                .cursor_pointer()
+                .text_color(colors.accent)
+                .on_click(cx.listener(|view, _, _, cx| view.go(Section::Microphone, cx)))
+                .child(t!("settings-change")),
+        )
+        .into_any_element()
+}
+
+/// The speech model, from the ones there are and the file's own.
+fn model_picker(colors: Colors, model: &str) -> impl IntoElement + use<> {
+    let model = model.to_string();
+    let mut models: Vec<String> = GEMINI_MODELS.iter().map(|m| m.to_string()).collect();
+    if !models.contains(&model) {
+        models.push(model.clone());
+    }
+    let shown = h_flex().gap(rems_from_px(10.)).items_center().child(letter(colors, "G", 22.)).child(
+        v_flex().min_w_0().child(div().text_sm().child(model.clone())).child(
+            div().text_size(rems_from_px(11.)).text_color(colors.description).child(t!("settings-model-google")),
+        ),
+    );
+    let current = model.clone();
+    select_tall(colors, "speech-model", 340., 40., shown, move |mut menu, _, _| {
+        menu = menu.label(t!("settings-provider-google"));
+        for id in &models {
+            let picked = id.clone();
+            menu = menu.item(choice(id.clone(), *id == current, move |_, cx| {
+                let picked = picked.clone();
+                with_shell(cx, move |shell, cx| {
+                    shell.edit_daemon(vec![daemon_set(&["voice", "gemini", "model"], picked)], cx)
+                })
+            }));
+        }
+        menu
+    })
 }

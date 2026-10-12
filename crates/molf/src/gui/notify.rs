@@ -50,8 +50,10 @@ impl Desktop {
 mod linux {
     use std::{
         collections::HashMap,
-        sync::{Arc, Mutex, PoisonError, mpsc},
+        sync::{Arc, mpsc},
     };
+
+    use parking_lot::Mutex;
 
     use super::super::table::Key;
     use zbus::{
@@ -141,7 +143,7 @@ mod linux {
         for command in commands {
             match command {
                 Command::Show(session, note) => {
-                    let replaces = shown.lock().unwrap_or_else(PoisonError::into_inner).0.get(&session).copied();
+                    let replaces = shown.lock().0.get(&session).copied();
                     let body = if markup { escape(&note.body()) } else { note.body() };
                     let mut hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from(APP))]);
                     if note.quiet {
@@ -161,13 +163,13 @@ mod linux {
                     );
                     match server.call::<_, _, u32>("Notify", &args) {
                         Ok(id) => {
-                            shown.lock().unwrap_or_else(PoisonError::into_inner).0.insert(session, id);
+                            shown.lock().0.insert(session, id);
                         }
                         Err(error) => tracing::warn!(?session, "notification not shown: {error}"),
                     }
                 }
                 Command::Retract(session) => {
-                    let id = shown.lock().unwrap_or_else(PoisonError::into_inner).0.remove(&session);
+                    let id = shown.lock().0.remove(&session);
                     if let Some(id) = id
                         && let Err(error) = server.call::<_, _, ()>("CloseNotification", &(id,))
                     {
@@ -195,7 +197,7 @@ mod linux {
         for message in signals.flatten() {
             let header = message.header();
             let body = message.body();
-            let mut shown = shown.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut shown = shown.lock();
             match header.member().map(|m| m.as_str()) {
                 Some("ActionInvoked") => {
                     let Ok((id, action)) = body.deserialize::<(u32, String)>() else { continue };

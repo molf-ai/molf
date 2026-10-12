@@ -22,6 +22,9 @@ molf-settings.workspace = true
 molf-keymap.workspace = true
 molf-voice = { workspace = true, features = ["microphone"] }
 tracing.workspace = true
+# Locks without poisoning (D259): a panic under one of the window's locks
+# must not turn every later lock into a panic too.
+parking_lot.workspace = true
 # Localisation as decided in D11/D12 (archive): catalogues inside the binary,
 # keys checked at compile time, nothing read from disk.
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }

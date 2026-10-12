@@ -11,7 +11,7 @@ use std::{
     cell::RefCell,
     rc::Rc,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -28,6 +28,7 @@ use molf_proto::{
     Call, CallError, CallResult, ClientHello, DESKTOP_VARS, Encoding, Machine, ProtocolError, ProxyStatus, Role,
     ServerHello, Transport, Update,
 };
+use parking_lot::Mutex;
 
 pub enum LinkEvent {
     /// Connected. The client is what the line's calls go through and what
@@ -300,7 +301,7 @@ fn start_client<S: Transport>(
 ) {
     let events = sender.clone();
     let gate = Arc::new(Mutex::new(()));
-    let held = gate.lock().unwrap();
+    let held = gate.lock();
     let reader_gate = gate.clone();
     let started = connection.and_then(|(framed, hello)| {
         let machine = hello.machine.clone();
@@ -308,7 +309,7 @@ fn start_client<S: Transport>(
             framed,
             hello,
             Box::new(move |event| {
-                let _order = reader_gate.lock().unwrap();
+                let _order = reader_gate.lock();
                 events.send(match event {
                     Event::Update(update) => LinkEvent::Update(*update),
                     Event::Closed { intended } => LinkEvent::Closed { intended },

@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use molf_proto::{SessionId, SessionInfo, Update};
+use molf_proto::{SessionId, SessionInfo};
 
 #[derive(Debug, Default, Clone)]
 pub struct SessionList {
@@ -41,21 +41,8 @@ impl SessionList {
         &self.sessions
     }
 
-    pub fn len(&self) -> usize {
-        self.sessions.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.sessions.is_empty()
-    }
-
     pub fn position(&self, id: SessionId) -> Option<usize> {
         self.index.get(&id).copied()
-    }
-
-    /// The incarnation input to this session is stamped with (PR12).
-    pub fn incarnation(&self, id: SessionId) -> Option<u32> {
-        self.get(id).map(|s| s.incarnation)
     }
 
     /// How many rows are pinned.
@@ -127,19 +114,6 @@ impl SessionList {
             self.sessions[at].title = title.to_string();
         }
     }
-
-    /// An update of the list, applied; whether it was one. Everything else
-    /// is left to the caller.
-    pub fn apply(&mut self, update: &Update) -> bool {
-        match update {
-            Update::SessionAdded { session } | Update::SessionChanged { session } => {
-                self.upsert(session.clone());
-                true
-            }
-            Update::SessionRemoved { session } => self.remove(*session),
-            _ => false,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -207,11 +181,11 @@ mod tests {
     #[test]
     fn a_new_row_goes_to_the_end_and_nothing_moves() {
         let mut list = list(vec![pinned(1), info(2)]);
-        assert!(list.apply(&Update::SessionAdded { session: info(3) }));
-        assert!(list.apply(&Update::SessionAdded { session: pinned(4) }));
+        list.upsert(info(3));
+        list.upsert(pinned(4));
         assert_eq!(ids(&list), vec![1, 2, 3, 4]);
         assert_eq!(list.position(SessionId(4)), Some(3));
-        assert!(list.apply(&Update::SessionChanged { session: pinned(2) }));
+        list.upsert(pinned(2));
         assert_eq!(ids(&list), vec![1, 2, 3, 4], "a pin moves no row here");
         assert_eq!(list.pinned_count(), 3);
     }
@@ -222,8 +196,8 @@ mod tests {
         assert!(list.set_pinned(SessionId(3), true));
         assert!(list.get(SessionId(3)).unwrap().pinned);
         assert!(!list.set_pinned(SessionId(7), true));
-        assert!(list.apply(&Update::SessionRemoved { session: SessionId(1) }));
-        assert!(!list.apply(&Update::SessionRemoved { session: SessionId(1) }), "gone already");
+        assert!(list.remove(SessionId(1)));
+        assert!(!list.remove(SessionId(1)), "gone already");
         assert_eq!(list.position(SessionId(3)), Some(1));
     }
 }

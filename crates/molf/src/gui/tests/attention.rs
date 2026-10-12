@@ -90,3 +90,29 @@ fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(marked(&daemon), 1, "seen once is seen");
 }
+
+/// The list after a reconnect is taken in whole: a turn finished in the
+/// tab in front while the line was down is seen — said to the daemon once
+/// the list is in, as on any return to the tab.
+#[gpui_kit::test]
+fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    start_focused(cx, &daemon);
+    let marked =
+        |daemon: &Daemon| daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::MarkSeen { .. })).count();
+    // Session 2 is the tab in front; its agent finished while nobody heard.
+    if let Some(info) = daemon.0.sessions.borrow_mut().iter_mut().find(|s| s.id.0 == 2) {
+        info.agent = Some(molf_proto::AgentInfo {
+            name: "claude".into(),
+            state: molf_proto::AgentState::Done,
+            what: None,
+            seen: false,
+        });
+    }
+    let events = daemon.0.events.borrow().clone().expect("connected");
+    events.send(LinkEvent::Closed { intended: false });
+    cx.run_until_parked();
+    cx.executor().advance_clock(crate::gui::computer::origin::RECONNECT_AFTER);
+    cx.run_until_parked();
+    assert_eq!(marked(&daemon), 1, "{:?}", daemon.0.calls.borrow());
+}

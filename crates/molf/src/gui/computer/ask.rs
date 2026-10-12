@@ -151,10 +151,9 @@ impl Shell {
             tracing::debug!(computer = %pending.computer, "ssh asks for a try that is over");
             return pending.answer(None);
         };
+        // Shown where `Ask` is carried out: here, since the question is ours.
         self.asks.push_back((computer, pending));
-        if effects.contains(&Effect::Asking(true)) {
-            self.line(computer).link.asking(true);
-        }
+        self.carry_out(computer, effects, cx);
         cx.notify();
     }
 

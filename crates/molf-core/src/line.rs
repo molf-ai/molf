@@ -304,6 +304,9 @@ pub enum Effect {
     Resume {
         whole: bool,
     },
+    /// Every showing let go for the background (MB7): the daemon stops
+    /// sending screens; the copies stay for the return.
+    Detach,
     /// Put this build's server at the path over there (D212).
     Install(String),
     /// Tell the daemon there its name (D218).
@@ -376,6 +379,9 @@ pub struct Line {
     /// Trips to the background, so the end of an old trip's grace is
     /// nothing.
     trips: u64,
+    /// A connection made while out of sight: nothing was attached on it,
+    /// so the return attaches every showing, not only the ones let go.
+    owed_whole: bool,
     leaving: bool,
 }
 
@@ -401,6 +407,7 @@ impl Line {
             told_seat_lost: false,
             background: false,
             trips: 0,
+            owed_whole: false,
             leaving: false,
         }
     }
@@ -446,10 +453,6 @@ impl Line {
 
     pub fn last_said(&self) -> Option<&Failure> {
         self.retry.last_failure()
-    }
-
-    pub fn restarting(&self) -> bool {
-        self.restarting
     }
 
     /// Whether a failure now is the next daemon of a restart not up yet,
@@ -503,7 +506,7 @@ impl Line {
                     // Gone to the background again meanwhile: the screens
                     // wait for the next return's ping.
                     if !self.background {
-                        out.push(Effect::Resume { whole: false });
+                        out.push(Effect::Resume { whole: std::mem::take(&mut self.owed_whole) });
                     }
                 } else {
                     self.drop_connection(out);
@@ -612,6 +615,7 @@ impl Line {
             Event::Backgrounded => {
                 self.background = true;
                 self.trips += 1;
+                out.push(Effect::Detach);
                 if self.reached {
                     out.push(Effect::Schedule(Timer::Grace(self.trips), self.policy.grace));
                 }
@@ -670,6 +674,7 @@ impl Line {
     fn drop_connection(&mut self, out: &mut Vec<Effect>) {
         out.push(Effect::Disconnect);
         self.reached = false;
+        self.owed_whole = false;
         self.attempt += 1;
     }
 
@@ -736,7 +741,13 @@ impl Line {
             Ok(()) => {
                 self.state = LinkState::Connected;
                 self.quiet_replace = false;
-                out.push(Effect::Resume { whole: true });
+                // Out of sight no screen is wanted: the return's ping
+                // attaches them.
+                if self.background {
+                    self.owed_whole = true;
+                } else {
+                    out.push(Effect::Resume { whole: true });
+                }
             }
             // The daemon beside the window that will not list is said: the
             // window has nothing else to show.

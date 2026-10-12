@@ -10,7 +10,10 @@ use std::{collections::HashMap, time::Duration};
 
 use futures::StreamExt as _;
 use gpui_kit::Context;
-use molf_core::line::{Effect, Event, Seat, Timer};
+use molf_core::{
+    layout::OnList,
+    line::{Effect, Event, Seat, Timer},
+};
 use molf_proto::{Call, CallResult, DaemonProblem, Machine, RefusedReason, SessionInfo, SettingEdit, WirePath};
 
 pub use molf_core::line::LinkState;
@@ -194,7 +197,7 @@ impl Shell {
     }
 
     /// What the line's core said, in its order.
-    fn carry_out(&mut self, computer: Computer, effects: Vec<Effect>, cx: &mut Context<Self>) {
+    pub(in crate::gui) fn carry_out(&mut self, computer: Computer, effects: Vec<Effect>, cx: &mut Context<Self>) {
         for effect in effects {
             let Some(line) = self.lines.get(&computer) else { return };
             match effect {
@@ -205,12 +208,13 @@ impl Shell {
                     line.link.connect(attempt);
                 }
                 Effect::Schedule(timer, wait) => self.schedule(computer, timer, wait, cx),
-                Effect::Disconnect => line.link.set_client(None),
+                Effect::Disconnect => self.let_go(computer, cx),
                 Effect::TakeSeat(attempt) => self.take_seat(attempt),
                 Effect::Subscribe(attempt) => self.subscribe(computer, attempt),
                 // The window's views attach on their own as they draw (DM8),
-                // and nobody pings a desktop's socket.
-                Effect::Resume { .. } | Effect::Ping(_) => {}
+                // and a desktop neither goes to the background nor pings its
+                // socket.
+                Effect::Resume { .. } | Effect::Detach | Effect::Ping(_) => {}
                 Effect::Install(path) => {
                     tracing::info!(computer, "putting this build's molf-server at {path}");
                     line.link.install(path);
@@ -240,8 +244,8 @@ impl Shell {
                 ),
                 Effect::Changed => {
                     let online = line.core.connected();
-                    self.table.set_online(computer, online);
-                    cx.notify();
+                    let changes = self.table.set_online(computer, online);
+                    self.carry_out_table(changes, cx);
                 }
             }
         }
@@ -317,20 +321,25 @@ impl Shell {
     /// A consistent picture of one daemon, and from here on only what
     /// follows it.
     fn on_snapshot(&mut self, computer: Computer, sessions: Vec<SessionInfo>, cx: &mut Context<Self>) {
-        self.table.set_online(computer, true);
-        self.table.replace(computer, sessions);
-        let seat = self.line(computer).core.policy().local;
+        // Online before the list goes in: what the list says to tell its
+        // daemon ("seen") waits for the line (D244).
+        let mut changes = self.table.set_online(computer, true);
+        changes.extend(self.table.replace(computer, sessions));
         if self.settings_window.is_some() && computer == self.settings_computer {
             self.ask_daemon_settings();
         }
-        if seat && !self.layout.core.restored() {
-            self.restore(cx);
-        } else if self.layout.core.restored() {
+        match self.layout.core.on_list(self.line(computer).core.policy().local) {
+            OnList::Restore => self.restore(cx),
             // A computer heard from for the first time this run kept the
             // tabs the saved layout gave it until now; those of sessions it
             // no longer has go, as after any reconnect.
-            self.reconcile_after_reconnect(computer, cx);
+            OnList::Reconcile => self.reconcile_after_reconnect(computer, cx),
+            OnList::Wait => {}
         }
+        // After the layout is this run's: an order kept before the restore
+        // would write an empty `windows.json` over the saved one. Notes
+        // answered while the line was down go; the session in front is seen.
+        self.carry_out_table(changes, cx);
         self.mark_seen_if_looked_at(cx);
         cx.notify();
     }
@@ -342,6 +351,14 @@ impl Shell {
         intended: bool,
         cx: &mut Context<Self>,
     ) {
+        self.let_go(computer, cx);
+        let at = std::time::SystemTime::now();
+        self.drive(computer, Event::Closed { attempt, intended, at }, cx);
+    }
+
+    /// The connection is gone, closed by itself or let go by the line: its
+    /// own close, then, is stale and never comes here.
+    fn let_go(&mut self, computer: Computer, cx: &mut Context<Self>) {
         let line = self.line_mut(computer);
         line.link.set_client(None);
         // Said by a daemon that is gone; the next one says its own.
@@ -350,8 +367,6 @@ impl Shell {
         for (_, (view, _)) in self.views.iter().filter(|(k, _)| k.computer == computer) {
             view.update(cx, |view, cx| view.connection_changed(false, cx));
         }
-        let at = std::time::SystemTime::now();
-        self.drive(computer, Event::Closed { attempt, intended, at }, cx);
     }
 }
 

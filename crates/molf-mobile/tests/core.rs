@@ -1075,3 +1075,21 @@ fn a_revoked_phone_knows_it_is_no_longer_paired() {
     std::thread::sleep(Duration::from_millis(300));
     assert!(until(|| core.hosts()[0].state == HostState::NotPaired), "{:?}", core.hosts());
 }
+
+/// D250: Pair again after a revocation is a pairing — the new link's
+/// secret lets the phone in again, and the line is back.
+#[test]
+fn pair_again_lets_a_revoked_phone_back_in() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let fingerprint = core.fingerprint().unwrap();
+    assert!(matches!(desk.call_blocking(Call::RevokeDevice { fingerprint }, WAIT), CallResult::Ok));
+    assert!(until(|| core.hosts()[0].state == HostState::NotPaired), "{:?}", core.hosts());
+    assert_eq!(core.pair(link_of(&desk)).expect("paired again"), host);
+    assert_eq!(devices(&desk), 1);
+    assert!(until(|| core.hosts()[0].state == HostState::Connected), "{:?}", core.hosts());
+    assert_eq!(core.hosts().len(), 1, "one host, not two");
+}

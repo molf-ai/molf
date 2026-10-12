@@ -157,29 +157,6 @@ impl HostLink {
         }
     }
 
-    /// The showings let go for the background (MB7): the daemon stops
-    /// sending screens; the copies stay for the return.
-    pub fn detach_all(&self) {
-        let (client, sessions) = {
-            let mut model = self.model.lock().unwrap();
-            let sessions: Vec<SessionId> = model
-                .showings
-                .iter_mut()
-                .filter(|(_, s)| !s.detached)
-                .map(|(id, s)| {
-                    s.detached = true;
-                    *id
-                })
-                .collect();
-            (model.serving(), sessions)
-        };
-        if let Some(client) = client {
-            for session in sessions {
-                client.send(Call::Detach { session });
-            }
-        }
-    }
-
     /// Where the line stands, as the phone shows it (D246, D250).
     pub fn state(&self) -> HostState {
         shown(&self.model.lock().unwrap().line)
@@ -530,6 +507,7 @@ impl Worker {
                 });
             }
             Effect::Resume { whole } => self.resume(whole),
+            Effect::Detach => self.detach(),
             Effect::Changed => {
                 let online = self.model.lock().unwrap().line.connected();
                 self.inner.online(&self.host, online);
@@ -635,6 +613,29 @@ impl Worker {
         let Some(client) = client else { return };
         for session in sessions {
             attach(&self.model, &self.to_self, &client, attempt, session);
+        }
+    }
+
+    /// The showings let go for the background (MB7): the daemon stops
+    /// sending screens; the copies stay for the return.
+    fn detach(&self) {
+        let (client, sessions) = {
+            let mut model = self.model.lock().unwrap();
+            let sessions: Vec<SessionId> = model
+                .showings
+                .iter_mut()
+                .filter(|(_, s)| !s.detached)
+                .map(|(id, s)| {
+                    s.detached = true;
+                    *id
+                })
+                .collect();
+            (model.serving(), sessions)
+        };
+        if let Some(client) = client {
+            for session in sessions {
+                client.send(Call::Detach { session });
+            }
         }
     }
 

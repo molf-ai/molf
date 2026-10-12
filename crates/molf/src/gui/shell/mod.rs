@@ -336,7 +336,8 @@ impl Shell {
             Update::Meta(meta) => {
                 let session = at(meta.session);
                 if meta.title.is_some() {
-                    self.table.update(computer, &Update::Meta(meta.clone()));
+                    let changes = self.table.update(computer, &Update::Meta(meta.clone()));
+                    self.carry_out_table(changes, cx);
                 }
                 // A dot on a tab nobody is looking at, until it is (T10).
                 if meta.bell && self.settings().terminal.bell == Bell::Visual && !self.in_front(session) {

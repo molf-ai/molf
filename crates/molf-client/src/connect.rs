@@ -50,12 +50,15 @@ pub fn connect_tls(
     let connection =
         rustls::ClientConnection::new(config, name).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let mut stream = ClientStream::new(connection, socket);
-    stream
-        .complete_handshake()
-        .map_err(|e| refused(&e).unwrap_or_else(|| ProtocolError::Handshake(format!("tls: {e}"))))?;
+    // An alert here is no refusal of the phone: the daemon has not seen
+    // its certificate yet, and whatever answers at a stale address — some
+    // other TLS service — may send one. Taken for "not paired", it would
+    // stop the tries for good.
+    stream.complete_handshake().map_err(|e| ProtocolError::Handshake(format!("tls: {e}")))?;
     // With TLS 1.3 the daemon judges the phone's certificate after the
-    // phone's side of the handshake is done: its refusal arrives as an
-    // alert on the first read, the WebSocket's.
+    // phone's side of the handshake is done — and after this side's
+    // verifier took the daemon for the pinned one: its refusal arrives as
+    // an alert on the first read, the WebSocket's.
     let framed = handshake(stream, encoding)?;
     let (mut framed, hello) = hello(framed, ClientHello::new(client, Role::Phone))?;
     framed.set_read_timeout(None)?;

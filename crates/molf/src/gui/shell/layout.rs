@@ -231,7 +231,13 @@ impl Shell {
     pub(in crate::gui) fn save(&mut self, cx: &mut Context<Self>) {
         let Some(writer) = &self.layout.writer else { return };
         let failure = writer.last_error();
-        let computers = self.lines.iter().filter_map(|(c, line)| Some((*c, line.origin.host()?.to_string()))).collect();
+        // A computer still on trial is not the window's yet (D221).
+        let computers = self
+            .lines
+            .iter()
+            .filter(|(_, line)| !line.core.trial())
+            .filter_map(|(c, line)| Some((*c, line.origin.host()?.to_string())))
+            .collect();
         let saved = self.layout.core.saved(computers, self.table.order().clone());
         writer.save_owned(WindowsState { version: WindowsState::VERSION, saved });
         match failure {
@@ -352,8 +358,12 @@ impl Shell {
         };
         // The file names computers by the numbers of the run that wrote it;
         // this run's numbers are found by name.
-        let numbers: HashMap<String, Computer> =
-            self.lines.iter().filter_map(|(c, line)| Some((line.origin.host()?.to_string(), *c))).collect();
+        let numbers: HashMap<String, Computer> = self
+            .lines
+            .iter()
+            .filter(|(_, line)| !line.core.trial())
+            .filter_map(|(c, line)| Some((line.origin.host()?.to_string(), *c)))
+            .collect();
         let launch = (self.launch.start_dir.clone(), self.launch.cwd.take());
         let edge = self.list_edge();
         let effects = self.layout.core.restore(saved, &numbers, self.table.sessions_mut(), launch, edge);

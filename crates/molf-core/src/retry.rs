@@ -14,8 +14,8 @@ pub const QUICK_TRIES: u32 = 3;
 pub const SLOW: Duration = Duration::from_secs(60);
 
 /// The pace of tries at a computer out of reach, and what is kept about its
-/// time away. `F` is why the last try failed, in the client's own terms —
-/// `ssh`'s words on the window; the phone keeps nothing.
+/// time away. `F` is why the last try failed: the line's
+/// [`Failure`](crate::line::Failure).
 #[derive(Debug)]
 pub struct Retry<F> {
     /// Failed tries in a row since the computer was last reached or the

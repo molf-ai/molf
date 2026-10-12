@@ -24,7 +24,8 @@ use crate::{
 };
 
 impl Shell {
-    /// Every session, computer by computer, each in its daemon's order (S3).
+    /// Every session as the list shows them: the pinned first, in the
+    /// person's order (D115, D210).
     pub fn sessions(&self) -> Vec<(Key, &SessionInfo)> {
         self.table.all()
     }

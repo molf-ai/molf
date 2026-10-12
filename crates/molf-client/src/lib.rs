@@ -112,13 +112,18 @@ impl Client {
         std::thread::Builder::new().name("daemon-connection".into()).spawn(move || {
             let intended = thread.run(&mut framed, fd, &out_rx, &mut wake_reader, &sink);
             thread.alive.store(false, Ordering::Release);
+            // The close first: an answer cut off by it is the line's end,
+            // not the daemon refusing the call — a list that never came is
+            // no refused list.
+            sink(Event::Closed { intended });
             // Whoever is still waiting for an answer gets one: the outcome
             // of their call is unknown, and that is what they are told —
-            // never silence, and never an invitation to retry (PR16).
-            for (_, slot) in thread.pending.lock().unwrap().drain() {
+            // never silence, and never an invitation to retry (PR16). Not
+            // under the lock: a slot may call in again.
+            let slots: Vec<ReplySlot> = thread.pending.lock().unwrap().drain().map(|(_, slot)| slot).collect();
+            for slot in slots {
                 slot(CallResult::Error(CallError::new(ErrorCode::Unknown).with_message("connection closed")));
             }
-            sink(Event::Closed { intended });
         })?;
 
         Ok(Arc::new(Self {
@@ -150,9 +155,12 @@ impl Client {
     pub fn request_with(&self, call: Call, on_reply: impl FnOnce(CallResult) + Send + 'static) {
         let id = self.next_request.fetch_add(1, Ordering::Relaxed);
         self.pending.lock().unwrap().insert(id, Box::new(on_reply));
-        if !self.enqueue(ClientMessage::Request(Request { id, call }))
-            && let Some(slot) = self.pending.lock().unwrap().remove(&id)
-        {
+        if self.enqueue(ClientMessage::Request(Request { id, call })) {
+            return;
+        }
+        // Taken out before it is called: a slot may call in again.
+        let slot = self.pending.lock().unwrap().remove(&id);
+        if let Some(slot) = slot {
             slot(CallResult::Error(CallError::failed("not connected")));
         }
     }

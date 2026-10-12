@@ -60,7 +60,7 @@ fn changes(s: Vec<sessions::Effect<Key>>, a: Vec<attention::Effect<Key>>) -> Vec
 }
 
 /// `agent.notify` as the core reads it.
-pub fn wanted(notify: Notify) -> Wanted {
+fn wanted(notify: Notify) -> Wanted {
     match notify {
         Notify::Never => Wanted::Never,
         Notify::Waiting => Wanted::Waiting,
@@ -114,19 +114,23 @@ impl SessionTable {
 
     /// Whether the line to `computer` serves: pins and "seen" wait for it
     /// (D244).
-    pub fn set_online(&mut self, computer: Computer, online: bool) {
-        self.sessions.apply(sessions::Event::Online(computer, online));
-        self.attention.apply(attention::Event::Online(computer, online));
+    #[must_use]
+    pub fn set_online(&mut self, computer: Computer, online: bool) -> Vec<Change> {
+        let s = self.sessions.apply(sessions::Event::Online(computer, online));
+        changes(s, self.attention.apply(attention::Event::Online(computer, online)))
     }
 
     /// What the person looks at now, and which notes they want: facts the
     /// attention reads as it takes news in.
+    #[must_use]
     pub fn looking(&mut self, front: Option<Key>, notify: Notify) -> Vec<Change> {
-        self.attention.apply(attention::Event::Wanted(wanted(notify)));
-        changes(Vec::new(), self.attention.apply(attention::Event::Front(front)))
+        let mut a = self.attention.apply(attention::Event::Wanted(wanted(notify)));
+        a.extend(self.attention.apply(attention::Event::Front(front)));
+        changes(Vec::new(), a)
     }
 
     /// The person looked at this session: typed into it.
+    #[must_use]
     pub fn looked(&mut self, key: Key) -> Vec<Change> {
         changes(Vec::new(), self.attention.apply(attention::Event::Looked(key)))
     }
@@ -139,6 +143,7 @@ impl SessionTable {
     }
 
     /// A new picture from a daemon (a snapshot after connecting).
+    #[must_use]
     pub fn replace(&mut self, computer: Computer, list: Vec<SessionInfo>) -> Vec<Change> {
         let a = self.attention.apply(attention::Event::Listed(computer, list.clone()));
         let s = self.sessions.apply(sessions::Event::Listed(computer, list));
@@ -147,6 +152,7 @@ impl SessionTable {
     }
 
     /// A computer taken out of the window: its sessions with it.
+    #[must_use]
     pub fn drop_computer(&mut self, computer: Computer) -> Vec<Change> {
         let s = self.sessions.apply(sessions::Event::Dropped(computer));
         let a = self.attention.apply(attention::Event::Dropped(computer));
@@ -156,6 +162,7 @@ impl SessionTable {
 
     /// An update of a daemon's list: a session added, changed, gone, or
     /// its title.
+    #[must_use]
     pub fn update(&mut self, computer: Computer, update: &Update) -> Vec<Change> {
         let a = self.attention.apply(attention::Event::Update(computer, update.clone()));
         let s = self.sessions.apply(sessions::Event::Update(computer, update.clone()));
@@ -169,11 +176,13 @@ impl SessionTable {
 
     /// The row put by the person at `index` of the list — counted once it
     /// is taken out — into the section `pinned` names.
+    #[must_use]
     pub fn place(&mut self, key: Key, index: usize, pinned: bool) -> Vec<Change> {
         changes(self.sessions.apply(sessions::Event::Place { key, index, pinned, among: None }), Vec::new())
     }
 
     /// Pinned or not (D115).
+    #[must_use]
     pub fn pin(&mut self, key: Key, pinned: bool) -> Vec<Change> {
         changes(self.sessions.apply(sessions::Event::Pin(key, pinned)), Vec::new())
     }
@@ -235,7 +244,7 @@ mod tests {
 
     fn table(ids: &[u64]) -> SessionTable {
         let mut table = SessionTable::default();
-        table.replace(HERE, ids.iter().map(|id| info(*id)).collect());
+        let _ = table.replace(HERE, ids.iter().map(|id| info(*id)).collect());
         table
     }
 
@@ -250,7 +259,7 @@ mod tests {
         table.touch(k(3));
         table.touch(k(2));
         assert_eq!(table.by_recency().iter().map(|(_, s)| s.id.0).collect::<Vec<_>>(), vec![2, 3, 1]);
-        table.update(HERE, &Update::SessionRemoved { session: SessionId(2) });
+        let _ = table.update(HERE, &Update::SessionRemoved { session: SessionId(2) });
         assert_eq!(table.recent(), &[k(3)]);
     }
 
@@ -264,10 +273,10 @@ mod tests {
         assert!(table.silence(k(1)));
         assert!(!table.silence(k(1)));
         table.ring(k(2));
-        table.replace(HERE, vec![info(1)]);
+        let _ = table.replace(HERE, vec![info(1)]);
         assert!(!table.bell(k(2)));
         table.ring(k(1));
-        table.drop_computer(HERE);
+        let _ = table.drop_computer(HERE);
         assert!(!table.bell(k(1)));
     }
 }

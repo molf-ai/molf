@@ -10,7 +10,7 @@
 //! window's to carry out.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     path::PathBuf,
 };
 
@@ -58,6 +58,18 @@ impl Outcome {
     }
 }
 
+/// What a computer's list, come in, asks of the layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnList {
+    /// This machine's first: bring the saved layout back ([`Layout::restore`]).
+    Restore,
+    /// Its tabs follow what it has now ([`Layout::listed`]).
+    Reconcile,
+    /// Another computer's before this machine's: the saved layout, when it
+    /// comes back, reconciles it.
+    Wait,
+}
+
 pub struct Layout {
     model: Workspace,
     /// The saved layout was brought back: the start is over.
@@ -77,6 +89,16 @@ impl Layout {
 
     pub fn restored(&self) -> bool {
         self.restored
+    }
+
+    /// A list of `computer` came; `here` — this machine's, whose first list
+    /// starts the run's layout (W12).
+    pub fn on_list(&self, here: bool) -> OnList {
+        match (self.restored, here) {
+            (true, _) => OnList::Reconcile,
+            (false, true) => OnList::Restore,
+            (false, false) => OnList::Wait,
+        }
     }
 
     /// One model operation. Wherever a tab went, and however the list
@@ -262,11 +284,6 @@ impl Layout {
     pub fn saved(&self, computers: BTreeMap<u16, String>, order: Order<Key>) -> Saved {
         Saved { computers, order, layout: self.model.clone() }
     }
-
-    /// Sessions with a tab, for the views the window keeps.
-    pub fn shown(&self) -> HashSet<Key> {
-        self.model.sessions().into_iter().collect()
-    }
 }
 
 /// Where `of` stands in the list once `taken` is taken out: the index a
@@ -318,9 +335,12 @@ mod tests {
     fn a_fresh_start_is_one_window_with_a_terminal() {
         let mut layout = Layout::default();
         let mut s = sessions(HERE, &[]);
+        assert_eq!(layout.on_list(false), OnList::Wait, "a far list before this machine's");
+        assert_eq!(layout.on_list(true), OnList::Restore);
         let effects = layout.restore(None, &HashMap::new(), &mut s, launch(), ListEdge::Left);
         assert_eq!(spawns(&effects), 1);
         assert!(layout.restored());
+        assert_eq!(layout.on_list(true), OnList::Reconcile, "once a run");
         assert_eq!(layout.model().windows().len(), 1);
     }
 

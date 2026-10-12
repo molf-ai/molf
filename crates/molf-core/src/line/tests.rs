@@ -415,7 +415,10 @@ fn the_phone_tries_on_a_tap_and_knows_a_refusal() {
 #[test]
 fn the_phone_in_the_background() {
     let mut line = serving(phone());
-    assert_eq!(line.apply(Event::Backgrounded), [Effect::Schedule(Timer::Grace(1), Duration::from_secs(30))]);
+    assert_eq!(
+        line.apply(Event::Backgrounded),
+        [Effect::Detach, Effect::Schedule(Timer::Grace(1), Duration::from_secs(30))]
+    );
     assert_eq!(line.apply(Event::Foreground), [Effect::Ping(1)], "back within the grace");
     assert_eq!(line.apply(Event::Fired(Timer::Grace(1), T0)), [], "that trip is over");
     assert_eq!(line.apply(Event::Pinged(1, true)), [Effect::Resume { whole: false }]);
@@ -451,6 +454,23 @@ fn a_line_made_in_the_background_has_its_grace() {
     line.apply(Event::Backgrounded);
     let effects = line.apply(Event::Reached(1));
     assert!(effects.contains(&Effect::Schedule(Timer::Grace(1), Duration::from_secs(30))));
+}
+
+/// A line that comes up out of sight sends no screens; the return's ping
+/// attaches every showing, since none was attached on it.
+#[test]
+fn a_line_made_in_the_background_waits_for_the_return_to_show() {
+    let mut line = phone();
+    line.apply(Event::Start);
+    line.apply(Event::Backgrounded);
+    line.apply(Event::Reached(1));
+    let effects = line.apply(Event::Listed(1, Ok(()), T0));
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Resume { .. })), "{effects:?}");
+    assert_eq!(line.apply(Event::Foreground), [Effect::Ping(1)]);
+    assert_eq!(line.apply(Event::Pinged(1, true)), [Effect::Resume { whole: true }]);
+    line.apply(Event::Backgrounded);
+    line.apply(Event::Foreground);
+    assert_eq!(line.apply(Event::Pinged(1, true)), [Effect::Resume { whole: false }], "owed once");
 }
 
 /// Whatever comes after the client said it is going is nothing.

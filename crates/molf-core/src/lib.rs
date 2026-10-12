@@ -23,7 +23,7 @@
 pub mod attention;
 pub mod layout;
 pub mod line;
-pub mod list;
+mod list;
 pub mod order;
 pub mod retry;
 pub mod sessions;

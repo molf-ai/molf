@@ -47,6 +47,16 @@ pub struct Mobile {
     pub extra_keys: Vec<Vec<ExtraKey>>,
 }
 
+impl Mobile {
+    /// The rows of `defaults/daemon.jsonc`: what a phone shows until a
+    /// daemon sends its own, and for a daemon it cannot reach. Read from
+    /// the one file every default lives in, not copied into the phone.
+    pub fn defaults() -> Mobile {
+        let tree = crate::document::defaults::<DaemonSettings>(Platform::current());
+        serde_json::from_value(tree["mobile"].clone()).expect("the embedded defaults of daemon.json fit `Mobile`")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ExtraKey {
@@ -180,5 +190,20 @@ impl Document for DaemonSettings {
             Platform::Linux => &["terminal.option_as_alt"],
             Platform::MacOs => &[],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MB6: the phone's rows before a daemon's are the file's defaults.
+    #[test]
+    fn the_phones_rows_are_the_defaults() {
+        let rows = Mobile::defaults().extra_keys;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0][0].key(), "ESC");
+        assert_eq!((rows[0][2].key(), rows[0][2].popup()), ("-", Some("|")));
+        assert_eq!(rows[1][1].key(), "CTRL");
     }
 }

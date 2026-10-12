@@ -1093,3 +1093,66 @@ fn pair_again_lets_a_revoked_phone_back_in() {
     assert!(until(|| core.hosts()[0].state == HostState::Connected), "{:?}", core.hosts());
     assert_eq!(core.hosts().len(), 1, "one host, not two");
 }
+
+/// Storage that, while it writes, asks the core what it keeps from another
+/// thread — as the interface's main thread asks `dictation_host` while a
+/// host's thread writes — and notes whether the answer came in time. A
+/// write is slow on purpose: a Keystore cipher and a file.
+#[derive(Default)]
+struct Asking {
+    core: std::sync::OnceLock<std::sync::Weak<Core>>,
+    answered: Mutex<Vec<bool>>,
+    saved: Mutex<Option<Vec<u8>>>,
+}
+
+impl molf_mobile::Storage for Asking {
+    fn load(&self) -> Result<Option<Vec<u8>>, molf_mobile::StorageError> {
+        Ok(None)
+    }
+    fn save(&self, bytes: Vec<u8>) {
+        if let Some(core) = self.core.get().and_then(std::sync::Weak::upgrade) {
+            let (tell, told) = channel();
+            std::thread::spawn(move || {
+                let _ = core.current_host();
+                let _ = tell.send(());
+            });
+            self.answered.lock().unwrap().push(told.recv_timeout(Duration::from_secs(2)).is_ok());
+        }
+        *self.saved.lock().unwrap() = Some(bytes);
+    }
+}
+
+/// The blob is written with the state let go (api.rs, `Inner`): the
+/// interface reading it does not wait for the Keystore.
+#[test]
+fn the_state_is_read_while_the_blob_is_written() {
+    let storage = Arc::new(Asking::default());
+    let core = Core::new(storage.clone(), Arc::new(Noted::default()), "Pixel 8".into());
+    storage.core.set(Arc::downgrade(&core)).ok();
+    core.set_current_host("a".into());
+    core.set_voice_host(Some("a".into()));
+    assert_eq!(*storage.answered.lock().unwrap(), vec![true, true]);
+}
+
+/// Many writers at once: whatever order they leave the lock in, the bytes
+/// that stay are the last state's, never an older one's landing late.
+#[test]
+fn the_last_state_is_what_stays_written() {
+    let storage = Arc::new(MemoryStorage::default());
+    let core = Core::new(storage.clone(), Arc::new(Noted::default()), "Pixel 8".into());
+    let threads: Vec<_> = (0..8)
+        .map(|t| {
+            let core = core.clone();
+            std::thread::spawn(move || {
+                for i in 0..200 {
+                    core.set_current_host(format!("{t}-{i}"));
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let kept = molf_mobile::Stored::load(MemoryStorage::with(storage.bytes().unwrap()).as_ref());
+    assert_eq!(kept.current, core.current_host());
+}

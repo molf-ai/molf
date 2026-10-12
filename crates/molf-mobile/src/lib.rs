@@ -21,5 +21,5 @@ mod types;
 uniffi::setup_scaffolding!();
 
 pub use api::*;
-pub use store::{MemoryStorage, Storage, Stored};
+pub use store::{MemoryStorage, Storage, StorageError, Stored};
 pub use types::*;

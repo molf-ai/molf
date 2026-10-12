@@ -21,11 +21,12 @@ impl Core {
     /// Runs on (D203, D214): `host` turns every dictation into text from
     /// now on; `None` lets the core choose again. Kept with the hosts.
     pub fn set_voice_host(&self, host: Option<String>) {
-        {
+        let write = {
             let mut stored = self.inner.stored.lock().unwrap();
             stored.voice_host = host;
-            stored.save(self.inner.storage.as_ref());
-        }
+            self.inner.snapshot(&stored)
+        };
+        self.inner.write(write);
         self.inner.listener.hosts_changed();
     }
 

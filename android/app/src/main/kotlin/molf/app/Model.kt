@@ -55,11 +55,11 @@ data class AppState(
     val screen: Screen = Screen.Home,
     val pairing: Boolean = false,
     val pairError: PairError? = null,
-    /// The copy of the screen of the session being shown, if any.
-    val terminal: ScreenSnapshot? = null,
     val extraKeys: Map<String, List<ExtraKeyRow>> = emptyMap(),
-    /// Hosts with voice input on (V8); a host not here has it off.
-    val voice: Map<String, Boolean> = emptyMap(),
+    /// Hosts whose sessions a dictation can go into: some computer would
+    /// hear it (D203, V8). Asked of the core when hosts or their settings
+    /// move, not while drawing.
+    val hearing: Set<String> = emptySet(),
     val textLine: Boolean = false,
     /// A code the interface turns into words (D91); cleared once shown.
     val notice: String? = null,
@@ -70,6 +70,14 @@ data class AppState(
     /// The microphone is open, or the daemon is listening to what it heard.
     val dictation: Dictation? = null,
 )
+
+/// The copy of the screen of the session the terminal shows, with the
+/// session it is of: `screen` is null until the first picture arrives.
+/// Apart from [AppState], which would otherwise change with every frame of
+/// the terminal and redraw every screen with it; only the terminal reads
+/// this. It is also where the session in front is decided for a picture:
+/// one arriving for another session is dropped in the same `update`.
+data class Frame(val host: String, val session: ULong, val screen: ScreenSnapshot? = null)
 
 /// A dictation under way (MB12): its target, how long, how loud, and
 /// whether it is at the service now.
@@ -97,6 +105,11 @@ class CoreBridge(
     /// moment apart ran on two threads, and under load the second reached
     /// the daemon first ("ehco" for "echo", seen on the emulator).
     private val pty: CoroutineScope = PtyScope,
+    /// Renames, pins, moves, stops and forgets go down a lane of their
+    /// own, in order: on the shared pool a rename and its reset a moment
+    /// apart could reach the daemon the other way round. Not the pty's:
+    /// a keystroke does not wait behind them.
+    private val control: CoroutineScope = ControlScope,
     /// The current computer as an earlier build kept it, in the app's
     /// preferences: taken over once by the core, which keeps it since
     /// (D239).
@@ -106,26 +119,46 @@ class CoreBridge(
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state
 
+    private val _frame = MutableStateFlow<Frame?>(null)
+    val frame: StateFlow<Frame?> = _frame
+
     /// The state with `hosts` in it and a current computer that is one of
     /// them: the one asked for, else the one kept, else the first. A
     /// forgotten current gives way to the next paired one.
     /// "All computers" only while there are two or more to show.
+    /// What is kept per host goes with a host no longer paired: a computer
+    /// forgotten and paired again starts from its fresh list, not the one
+    /// it had.
     private fun withHosts(state: AppState, hosts: List<HostInfo>, wanted: String? = state.current): AppState {
         val all = wanted == ALL_COMPUTERS && hosts.size > 1
         val current = if (all) ALL_COMPUTERS else wanted?.takeIf { w -> hosts.any { it.id == w } } ?: hosts.firstOrNull()?.id
         val shown = if (all) hosts.map { it.id } else listOfNotNull(current)
-        val sessions = state.sessions + shown.filter { it !in state.sessions }.associateWith { core.sessions(it) }
-        return state.copy(hosts = hosts, current = current, sessions = sessions)
+        val paired = hosts.mapTo(HashSet()) { it.id }
+        val kept = state.sessions.filterKeys { it in paired }
+        val sessions = kept + shown.filter { it !in kept }.associateWith { core.sessions(it) }
+        return state.copy(
+            hosts = hosts,
+            current = current,
+            sessions = sessions,
+            extraKeys = state.extraKeys.filterKeys { it in paired },
+            hearing = state.hearing.filterTo(HashSet()) { it in paired },
+        )
     }
+
+    /// The hosts into whose sessions a dictation would be heard (D203).
+    private fun hearing(hosts: List<HostInfo>): Set<String> =
+        hosts.mapNotNullTo(HashSet()) { host -> host.id.takeIf { core.dictationHost(it) != null } }
 
     private val listener = object : Listener {
         override fun hostsChanged() {
             val hosts = core.hosts()
-            _state.update { withHosts(it, hosts) }
+            val hearing = hearing(hosts)
+            _state.update { withHosts(it, hosts).copy(hearing = hearing) }
         }
 
         override fun sessionsChanged(host: String) {
             val sessions = core.sessions(host)
+            val hosts = core.hosts()
             _state.update { state ->
                 // The session in front is gone — its process ended (DM10),
                 // or the desk stopped it: there is nothing left to show, so
@@ -136,31 +169,34 @@ class CoreBridge(
                     state.copy(
                         sessions = state.sessions + (host to sessions),
                         screen = if (ended) Screen.Home else shown,
-                        terminal = if (ended) null else state.terminal,
                     ),
-                    core.hosts(),
+                    hosts,
                 )
             }
+            _frame.update { f -> if (f != null && f.host == host && sessions.none { it.id == f.session }) null else f }
         }
 
         override fun screenChanged(host: String, session: ULong) {
-            val shown = _state.value.screen
-            if (shown is Screen.Terminal && shown.host == host && shown.session == session) {
-                val snapshot = core.screen(host, session)
-                android.util.Log.i("molf", "screen changed: generation ${snapshot?.generation}")
-                _state.update { it.copy(terminal = snapshot) }
-            } else {
-                android.util.Log.i("molf", "screen changed for a session not in front: $shown")
-            }
+            // A first look saves the core a call for a session not in
+            // front; the decision is the `update` below, against the frame
+            // as it is then: a terminal opened meanwhile has replaced it,
+            // and a picture of the session before is not its.
+            val before = _frame.value
+            if (before == null || before.host != host || before.session != session) return
+            val snapshot = core.screen(host, session)
+            _frame.update { f -> if (f != null && f.host == host && f.session == session) f.copy(screen = snapshot) else f }
         }
 
         override fun settingsChanged(host: String) {
             val rows = core.extraKeys(host)
-            val voice = core.voiceEnabled(host)
+            // Voice on or off here may change who hears a dictation
+            // everywhere (D203).
+            val hosts = core.hosts()
+            val hearing = hearing(hosts)
             _state.update {
                 it.copy(
                     extraKeys = if (rows != null) it.extraKeys + (host to rows) else it.extraKeys,
-                    voice = it.voice + (host to voice),
+                    hearing = hearing,
                 )
             }
         }
@@ -222,12 +258,13 @@ class CoreBridge(
     }
 
     /// Whether a dictation into a session of `host` would be heard by
-    /// some computer (D203): the core's rule, asked when drawn.
-    fun canDictate(host: String): Boolean = core.dictationHost(host) != null
+    /// some computer (D203): the core's rule, asked again at the tap.
+    private fun canDictate(host: String): Boolean = core.dictationHost(host) != null
 
     /// Runs on in the phone's settings (D214), or Automatic with `null`.
+    /// On the control lane: two choices in a row are kept in that order.
     fun setVoiceHost(host: String?) {
-        scope.launch { core.setVoiceHost(host) }
+        control.launch { core.setVoiceHost(host) }
     }
 
     /// Who posts the agents' notifications (MB9); none on the JVM.
@@ -244,8 +281,14 @@ class CoreBridge(
             cells = cols to rows
             val t = shown() ?: return
             pty.launch {
-                if (_state.value.terminal == null) core.attach(t.host, t.session, cols.toUShort(), rows.toUShort())
-                else core.resize(t.host, t.session, cols.toUShort(), rows.toUShort())
+                // A picture of this very session: it is attached. One of
+                // the session before, or none yet, is not.
+                val f = _frame.value
+                if (f?.screen != null && f.host == t.host && f.session == t.session) {
+                    core.resize(t.host, t.session, cols.toUShort(), rows.toUShort())
+                } else {
+                    core.attach(t.host, t.session, cols.toUShort(), rows.toUShort())
+                }
             }
         }
 
@@ -318,7 +361,10 @@ class CoreBridge(
     }
 
     fun openTerminal(host: String, session: ULong) {
-        _state.update { it.copy(screen = Screen.Terminal(host, session), terminal = null, textLine = false) }
+        // The frame first: from here on a picture of the session before is
+        // dropped, before the screen even says it changed.
+        _frame.value = Frame(host, session)
+        _state.update { it.copy(screen = Screen.Terminal(host, session), textLine = false) }
         pty.launch {
             core.markSeen(host, session)
             // The view says its size as it lays out; until then the last
@@ -360,17 +406,17 @@ class CoreBridge(
 
     fun rename(host: String, id: ULong, name: String?) {
         _state.update { it.copy(renaming = null) }
-        scope.launch { core.rename(host, id, name) }
+        control.launch { core.rename(host, id, name) }
     }
 
     fun setPinned(host: String, id: ULong, pinned: Boolean) {
-        scope.launch { core.setPinned(host, id, pinned) }
+        control.launch { core.setPinned(host, id, pinned) }
     }
 
     /// A row dragged to `index` of its computer's list, into the section
     /// `pinned` names (S3, D115). The list shows the daemon's answer.
     fun reorder(host: String, id: ULong, index: Int, pinned: Boolean) {
-        scope.launch { core.reorder(host, id, index.toUInt(), pinned) }
+        control.launch { core.reorder(host, id, index.toUInt(), pinned) }
     }
 
     /// Stop asks first when an agent lives in the session (S2); a shell
@@ -388,7 +434,7 @@ class CoreBridge(
         val shown = _state.value.screen
         _state.update { it.copy(stopping = null) }
         if (shown is Screen.Terminal && shown.host == host && shown.session == id) back()
-        scope.launch { core.stopSession(host, id) }
+        control.launch { core.stopSession(host, id) }
     }
 
     fun noticeShown() = _state.update { it.copy(notice = null) }
@@ -430,8 +476,11 @@ class CoreBridge(
         when (screen) {
             Screen.Home -> return false
             is Screen.Terminal -> {
-                scope.launch { core.detach(screen.host, screen.session) }
-                _state.update { it.copy(screen = Screen.Home, terminal = null) }
+                // Down the pty's lane, as its attach went: Back and the
+                // same row again must not detach after attaching.
+                pty.launch { core.detach(screen.host, screen.session) }
+                _frame.value = null
+                _state.update { it.copy(screen = Screen.Home) }
             }
             Screen.Pair, Screen.Settings -> show(Screen.Home)
         }
@@ -452,14 +501,14 @@ class CoreBridge(
         val shown = _state.value.screen
         if (shown is Screen.Terminal) {
             if (shown.host == host && shown.session == session) return
-            scope.launch { core.detach(shown.host, shown.session) }
+            pty.launch { core.detach(shown.host, shown.session) }
         }
         choose(host)
         openTerminal(host, session)
     }
 
     fun forget(host: String) {
-        scope.launch { core.forget(host) }
+        control.launch { core.forget(host) }
     }
 
     /// A link scanned, pasted or opened from outside. Blocking in the
@@ -496,5 +545,8 @@ class CoreBridge(
         // One task at a time, first come first served: the core only
         // enqueues what these send, so nothing waits here for the network.
         val PtyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        // A lane of its own, one at a time: the order of the person's
+        // changes is kept, and input does not wait behind them.
+        val ControlScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     }
 }

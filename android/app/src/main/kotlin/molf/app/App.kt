@@ -48,14 +48,21 @@ fun App(bridge: CoreBridge) {
         androidx.compose.foundation.layout.Box(
             Modifier.fillMaxSize().safeDrawingPadding().semantics { testTagsAsResourceId = true },
         ) {
-            // A row's menu acts on the row's own computer.
-            val menuFor = { host: String ->
-                SessionMenu(
-                    onRename = { bridge.showRename(host, it.id) },
-                    onPin = { row, pinned -> bridge.setPinned(host, row.id, pinned) },
-                    onResetName = { bridge.rename(host, it.id, null) },
-                    onStop = { bridge.askStop(host, it.id) },
-                )
+            // A row's menu acts on the row's own computer. One per computer,
+            // kept: a new one each pass is a new argument to every row, and
+            // every row would be drawn again.
+            val menus = androidx.compose.runtime.remember(bridge) { HashMap<String, SessionMenu>() }
+            val menuFor = androidx.compose.runtime.remember(bridge) {
+                { host: String ->
+                    menus.getOrPut(host) {
+                        SessionMenu(
+                            onRename = { bridge.showRename(host, it.id) },
+                            onPin = { row, pinned -> bridge.setPinned(host, row.id, pinned) },
+                            onResetName = { bridge.rename(host, it.id, null) },
+                            onStop = { bridge.askStop(host, it.id) },
+                        )
+                    }
+                }
             }
             when (val screen = state.screen) {
                 Screen.Home -> {
@@ -87,28 +94,25 @@ fun App(bridge: CoreBridge) {
                     val askMicrophone = androidx.activity.compose.rememberLauncherForActivityResult(
                         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
                     ) { granted -> if (granted) bridge.startDictation(context) }
-                    TerminalScreen(
+                    val dictation = state.dictation
+                    ShownTerminal(
+                        bridge = bridge,
+                        shown = screen,
                         session = state.sessions[screen.host].orEmpty().firstOrNull { it.id == screen.session },
-                        screen = state.terminal,
                         extraKeys = state.extraKeys[screen.host] ?: DefaultExtraKeys,
-                        actions = bridge.terminal,
-                        onBack = { bridge.back() },
                         textLine = state.textLine,
-                        onTextLine = bridge::setTextLine,
                         menu = menuFor(screen.host),
-                        dictation = state.dictation,
-                        // Some computer hears it, not only this one (D203);
-                        // read again whenever the state moves.
-                        voice = state.voice.isNotEmpty() && state.hosts.isNotEmpty() && bridge.canDictate(screen.host),
+                        dictation = dictation,
+                        // Some computer hears it, not only this one (D203).
+                        voice = screen.host in state.hearing,
                         onMic = {
                             when {
-                                state.dictation != null -> bridge.stopDictation()
+                                dictation != null -> bridge.stopDictation()
                                 androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
                                     android.content.pm.PackageManager.PERMISSION_GRANTED -> bridge.startDictation(context)
                                 else -> askMicrophone.launch(android.Manifest.permission.RECORD_AUDIO)
                             }
                         },
-                        onDiscard = bridge::discardDictation,
                     )
                 }
                 Screen.Pair -> PairScreen(
@@ -130,6 +134,38 @@ fun App(bridge: CoreBridge) {
             }
         }
     }
+}
+
+/// The terminal with its picture. The frames are read here, in a function
+/// of its own, so that a new one redraws this and not the whole app.
+@Composable
+private fun ShownTerminal(
+    bridge: CoreBridge,
+    shown: Screen.Terminal,
+    session: molf.core.SessionRow?,
+    extraKeys: List<molf.core.ExtraKeyRow>,
+    textLine: Boolean,
+    menu: SessionMenu,
+    dictation: Dictation?,
+    voice: Boolean,
+    onMic: () -> Unit,
+) {
+    val frame by bridge.frame.collectAsStateWithLifecycle()
+    TerminalScreen(
+        session = session,
+        // Only a picture of this very session.
+        screen = frame?.takeIf { it.host == shown.host && it.session == shown.session }?.screen,
+        extraKeys = extraKeys,
+        actions = bridge.terminal,
+        onBack = { bridge.back() },
+        textLine = textLine,
+        onTextLine = bridge::setTextLine,
+        menu = menu,
+        dictation = dictation,
+        voice = voice,
+        onMic = onMic,
+        onDiscard = bridge::discardDictation,
+    )
 }
 
 /// A short toast for a code the core reported (D91): the words are the

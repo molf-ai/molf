@@ -75,8 +75,17 @@ pub(crate) struct Inner {
     /// nor any of them while waiting for anything or telling the
     /// interface: two hosts' threads tell it at once, and it asks
     /// `hosts()` and `sessions()` back on them. A link's own model lock is
-    /// taken under `links`, never the other way.
+    /// taken under `links`, never the other way. Writing the blob is
+    /// waiting too — a Keystore cipher and a file — so it happens after
+    /// `stored` is let go (`Inner::write`).
     pub(crate) lists: Mutex<Lists>,
+    /// The number of the last state of `stored` turned into bytes, counted
+    /// under `stored`.
+    made: std::sync::atomic::AtomicU64,
+    /// The number of the bytes last handed to `storage`, held while they
+    /// are: two writers racing out of `stored` must not let the older
+    /// bytes land last.
+    written: Mutex<u64>,
     links: Mutex<HashMap<Fingerprint, HostLink>>,
     /// Whether the app is in front: a line is started only then (MB7). One
     /// already running keeps its connection for the grace on its own.
@@ -106,6 +115,8 @@ impl Core {
                 device_name,
                 stored: Mutex::new(stored),
                 lists: Mutex::new(lists),
+                made: std::sync::atomic::AtomicU64::new(0),
+                written: Mutex::new(0),
                 links: Mutex::new(HashMap::new()),
                 active: std::sync::atomic::AtomicBool::new(false),
                 dictation: Mutex::new(None),
@@ -203,7 +214,7 @@ impl Core {
         // secret again: Pair again is a pairing, not new addresses.
         let not_paired = self.with_link_value(&id, HostLink::state) == Some(HostState::NotPaired);
         if known && !not_paired {
-            {
+            let write = {
                 let mut stored = self.inner.stored.lock().unwrap();
                 if let Some(host) = stored.hosts.iter_mut().find(|h| h.fingerprint == id) {
                     host.addrs = addrs;
@@ -211,8 +222,9 @@ impl Core {
                         host.name = link.name.clone();
                     }
                 }
-                stored.save(self.inner.storage.as_ref());
-            }
+                self.inner.snapshot(&stored)
+            };
+            self.inner.write(write);
             // New addresses: the connection starts over with them.
             self.disconnect_host(link.fingerprint);
             self.connect_host(link.fingerprint);
@@ -241,7 +253,7 @@ impl Core {
         }
         drop(client);
         let fallback = if link.name.is_empty() { id[..8].to_string() } else { link.name.clone() };
-        {
+        let write = {
             let mut stored = self.inner.stored.lock().unwrap();
             match stored.hosts.iter_mut().find(|h| h.fingerprint == id) {
                 Some(host) => {
@@ -252,8 +264,9 @@ impl Core {
                 }
                 None => stored.hosts.push(StoredHost { fingerprint: id.clone(), name: fallback, addrs }),
             }
-            stored.save(self.inner.storage.as_ref());
-        }
+            self.inner.snapshot(&stored)
+        };
+        self.inner.write(write);
         // A line that gave up on the refusal starts over, let in now.
         self.disconnect_host(link.fingerprint);
         self.connect_host(link.fingerprint);
@@ -267,7 +280,7 @@ impl Core {
         let Some(fingerprint) = Fingerprint::parse(&host) else { return };
         // Out of the store first: a return to the front meanwhile starts a
         // line for every stored host, and would start this one again.
-        {
+        let write = {
             let mut stored = self.inner.stored.lock().unwrap();
             stored.hosts.retain(|h| h.fingerprint != host);
             // Runs on named it: a choice of a computer the phone no longer
@@ -276,8 +289,9 @@ impl Core {
             if stored.voice_host.as_deref() == Some(host.as_str()) {
                 stored.voice_host = None;
             }
-            stored.save(self.inner.storage.as_ref());
-        }
+            self.inner.snapshot(&stored)
+        };
+        self.inner.write(write);
         self.disconnect_host(fingerprint);
         let (s, a) = {
             let mut lists = self.inner.lists.lock().unwrap();
@@ -299,11 +313,15 @@ impl Core {
     }
 
     pub fn set_current_host(&self, host: String) {
-        let mut stored = self.inner.stored.lock().unwrap();
-        if stored.current.as_deref() != Some(host.as_str()) {
+        let write = {
+            let mut stored = self.inner.stored.lock().unwrap();
+            if stored.current.as_deref() == Some(host.as_str()) {
+                return;
+            }
             stored.current = Some(host);
-            stored.save(self.inner.storage.as_ref());
-        }
+            self.inner.snapshot(&stored)
+        };
+        self.inner.write(write);
     }
 
     /// The app is in front: every host is connected and kept so.
@@ -494,13 +512,17 @@ impl Core {
 
     /// The phone's identity, made at the first pairing (D126).
     fn identity(&self) -> Identity {
-        let mut stored = self.inner.stored.lock().unwrap();
-        if let Some(identity) = stored.identity() {
-            return identity;
-        }
-        let identity = Identity::generate(&self.inner.device_name);
-        stored.identity = Some((identity.key_pem().to_string(), identity.certificate_pem().to_string()));
-        stored.save(self.inner.storage.as_ref());
+        // Made under the lock: two callers at once must not each make one.
+        let (identity, write) = {
+            let mut stored = self.inner.stored.lock().unwrap();
+            if let Some(identity) = stored.identity() {
+                return identity;
+            }
+            let identity = Identity::generate(&self.inner.device_name);
+            stored.identity = Some((identity.key_pem().to_string(), identity.certificate_pem().to_string()));
+            (identity, self.inner.snapshot(&stored))
+        };
+        self.inner.write(write);
         identity
     }
 
@@ -536,17 +558,52 @@ impl Core {
     }
 }
 
+/// The blob of one state of `stored`, numbered in the order the states
+/// were made.
+pub(crate) struct Snapshot {
+    number: u64,
+    bytes: Vec<u8>,
+}
+
 impl Inner {
+    /// The state as it stands, to be written once `stored` is let go. The
+    /// guard is asked for so the number is taken under the lock: numbers
+    /// then follow the order of the changes.
+    pub(crate) fn snapshot(&self, stored: &std::sync::MutexGuard<'_, Stored>) -> Option<Snapshot> {
+        let bytes = stored.bytes()?;
+        let number = self.made.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        Some(Snapshot { number, bytes })
+    }
+
+    /// Hands the bytes to the interface's storage with `stored` let go:
+    /// a reader of the state — `dictation_host` on the main thread — does
+    /// not wait for a Keystore cipher. Bytes older than ones already
+    /// written are dropped: the newer state has landed, and a late writer
+    /// would put the older one back.
+    pub(crate) fn write(&self, snapshot: Option<Snapshot>) {
+        let Some(Snapshot { number, bytes }) = snapshot else { return };
+        let mut written = self.written.lock().unwrap();
+        if number < *written {
+            return;
+        }
+        self.storage.save(bytes);
+        *written = number;
+    }
+
     /// The name a computer gives itself replaces the one it was paired
     /// under, and is remembered for when it is away (D218). Told by the
     /// host's thread, never from inside a callback of the interface.
     pub(crate) fn named(&self, host: &str, name: &str) {
-        let mut stored = self.stored.lock().unwrap();
-        let Some(kept) = stored.hosts.iter_mut().find(|h| h.fingerprint == host) else { return };
-        if kept.name != name {
+        let write = {
+            let mut stored = self.stored.lock().unwrap();
+            let Some(kept) = stored.hosts.iter_mut().find(|h| h.fingerprint == host) else { return };
+            if kept.name == name {
+                return;
+            }
             kept.name = name.to_string();
-            stored.save(self.storage.as_ref());
-        }
+            self.snapshot(&stored)
+        };
+        self.write(write);
     }
 
     /// The line to `host` serves, or no longer does: pins and "seen" wait
@@ -604,9 +661,12 @@ impl Inner {
         }
         if order {
             let order = self.lists.lock().unwrap().sessions.order().clone();
-            let mut stored = self.stored.lock().unwrap();
-            stored.order = order;
-            stored.save(self.storage.as_ref());
+            let write = {
+                let mut stored = self.stored.lock().unwrap();
+                stored.order = order;
+                self.snapshot(&stored)
+            };
+            self.write(write);
         }
         for host in changed {
             self.listener.sessions_changed(host);

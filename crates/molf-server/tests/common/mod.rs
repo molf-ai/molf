@@ -15,7 +15,7 @@ use std::{
 use molf_client::{Client, Event, ScreenReplica};
 use molf_platform::Dirs;
 use molf_proto::*;
-use molf_server::InProcess;
+use molf_server::{InProcess, Timing};
 
 pub const WAIT: Duration = Duration::from_secs(10);
 
@@ -33,8 +33,19 @@ pub fn start() -> Daemon {
 }
 
 pub fn start_in(temp: tempfile::TempDir) -> Daemon {
+    start_timed_in(temp, Timing::default())
+}
+
+/// With the waits a test shortens (`molf_server::Timing`).
+pub fn start_timed(timing: Timing) -> Daemon {
+    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    start_timed_in(temp, timing)
+}
+
+fn start_timed_in(temp: tempfile::TempDir, timing: Timing) -> Daemon {
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
+    let hub =
+        molf_server::run_in_process_with(dirs.clone(), Box::new(molf_server::SystemAddresses), timing).expect("daemon");
     Daemon { hub, dirs, _temp: temp }
 }
 

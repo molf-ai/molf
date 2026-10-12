@@ -57,6 +57,7 @@ use crate::{
     registry::Registry,
     settings::SettingsFile,
     signal::Signal,
+    timing::Timing,
     tray::Tray,
 };
 
@@ -71,6 +72,8 @@ pub struct Hub {
     /// Names this start of the daemon (PR3).
     pub run: String,
     pub started: Instant,
+    /// The waits a test shortens (`timing`).
+    pub timing: Timing,
     clock: Clock,
     /// Tells whoever owns the daemon that it is time to go.
     leaving: Sender<()>,
@@ -121,6 +124,7 @@ impl Hub {
         addresses: Box<dyn AddressSource>,
         settings: Arc<SettingsFile>,
         agents: Arc<Mutex<Vec<InstalledAgent>>>,
+        timing: Timing,
     ) -> Arc<Self> {
         let clock = Clock::start();
         Arc::new_cyclic(|hub: &Weak<Hub>| {
@@ -129,6 +133,7 @@ impl Hub {
                 net,
                 run: new_run_id(),
                 started: Instant::now(),
+                timing,
                 machine: molf_client::machine::local(&dirs),
                 clock,
                 launcher,

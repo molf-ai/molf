@@ -32,7 +32,8 @@ fn the_folder_names_a_session_until_a_person_does() {
 /// S4: the folder name is live — it follows `cd` once the shell reports it.
 #[test]
 fn the_folder_name_follows_cd() {
-    let daemon = start();
+    let poll = std::time::Duration::from_millis(200);
+    let daemon = start_timed(molf_server::Timing { proc_poll: poll, ..Default::default() });
     let peer = connect(&daemon);
     peer.call(Call::Subscribe);
     let temp = tempfile::tempdir().unwrap();
@@ -45,7 +46,9 @@ fn the_folder_name_follows_cd() {
 
     peer.ok(Call::Rename { session: session.id, name: Some("mine".into()) });
     peer.type_line(&session, &format!("cd {}", first.display()));
-    std::thread::sleep(std::time::Duration::from_secs(5));
+    // Two equal readings are what the daemon believes; five polls are past
+    // any lag it is allowed.
+    std::thread::sleep(poll * 5);
     assert_eq!(sessions(&peer)[0].name, "mine", "a name a person gave is not taken by cd");
 }
 

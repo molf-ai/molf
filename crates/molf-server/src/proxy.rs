@@ -39,19 +39,17 @@ use molf_client::daemon::{self, NoDaemon, Wait};
 use molf_platform::Dirs;
 use molf_proto::ProxyStatus;
 
-/// How long, all told, the daemon's lock may stay free without a socket
-/// before the proxy says `failed`: a daemon that dies at start is not
-/// started again for ever. A daemon on its way holds the lock and is
-/// waited for, however long its login shell takes (D208).
-const START: Duration = Duration::from_secs(10);
-
-pub fn run(dirs: &Dirs, replace: bool, build: &str) -> i32 {
+/// `start` is how long, all told, the daemon's lock may stay free without a
+/// socket before the proxy says `failed` (`Timing::start`). A daemon on its
+/// way holds the lock and is waited for, however long its login shell takes
+/// (D208).
+pub fn run(dirs: &Dirs, replace: bool, build: &str, start: Duration) -> i32 {
     // Nothing tells this process that `ssh` is gone while it waits: it has
     // no terminal, so no SIGHUP comes. Its standard input closing is that
     // word, and the wait ends with it.
     let gone = Arc::new(AtomicBool::new(false));
     watch_input(gone.clone());
-    let wait = Wait { cancel: Some(gone), give_up: Some(START) };
+    let wait = Wait { cancel: Some(gone), give_up: Some(start) };
     let mut start = || daemon::spawn(&std::env::current_exe()?, dirs);
     let socket = match daemon::ensure(dirs, build, Some(&mut start), replace, &wait) {
         Ok(socket) => socket,

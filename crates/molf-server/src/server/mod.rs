@@ -35,10 +35,6 @@ use gate::{Gate, gate};
 use socket::handshake;
 pub use socket::listen;
 
-/// How long an unknown certificate has to send `Pair` once the handshake
-/// is done; anything else, or silence, ends the connection (MB4).
-const GUEST_WAIT: Duration = Duration::from_secs(10);
-
 /// One session watched by one client, at the pace that client asked for.
 struct Attachment {
     entry: Arc<Entry>,
@@ -143,7 +139,7 @@ fn serve_opened<S: Transport>(
         outbox,
         attachments: HashMap::new(),
         peer,
-        guest_deadline: matches!(peer, Some(Peer::Guest(_))).then(|| Instant::now() + GUEST_WAIT),
+        guest_deadline: matches!(peer, Some(Peer::Guest(_))).then(|| Instant::now() + hub.timing.guest_wait),
     };
     let ended = handshake(stream).and_then(|framed| {
         shaken();

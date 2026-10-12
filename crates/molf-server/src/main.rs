@@ -66,11 +66,12 @@ fn main() {
             logging::init(logging::Role::Daemon);
             // Not the environment it was started with (D208).
             let runtime = dirs.runtime.clone();
-            let settle = move || match login::environment(&runtime) {
+            let timing = molf_server::Timing::from_env();
+            let settle = move || match login::environment(&runtime, timing.login_shell) {
                 Some(env) => login::become_(env),
                 None => tracing::warn!("login: no environment from the login shell; keeping the one given"),
             };
-            if let Err(error) = molf_server::run(dirs.clone(), start_tray(&dirs), BUILD, settle) {
+            if let Err(error) = molf_server::run(dirs.clone(), start_tray(&dirs), BUILD, timing, settle) {
                 tracing::error!("daemon did not start: {error}");
                 std::process::exit(1);
             }
@@ -83,7 +84,7 @@ fn main() {
             // Its stderr is the window's ssh's: what goes wrong here is
             // read there.
             logging::init(logging::Role::Window);
-            std::process::exit(proxy::run(&dirs, replace, BUILD));
+            std::process::exit(proxy::run(&dirs, replace, BUILD, molf_server::Timing::from_env().start));
         }
         "print-env" => std::process::exit(login::print_env(&args.next().unwrap_or_default())),
         "status" | "stop" | "pair" | "devices" => {

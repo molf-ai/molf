@@ -30,6 +30,7 @@ fn hub(temp: &tempfile::TempDir) -> Arc<Hub> {
         Box::new(crate::SystemAddresses),
         file.file(),
         Arc::new(Mutex::new(Vec::new())),
+        Default::default(),
     )
 }
 

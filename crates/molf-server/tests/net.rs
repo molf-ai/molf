@@ -48,10 +48,24 @@ fn start_remote() -> Daemon {
 }
 
 fn start_remote_with(json: &str, addresses: Box<dyn AddressSource>) -> Daemon {
+    start_remote_timed(json, addresses, molf_server::Timing::default())
+}
+
+/// The waits these tests prove, shortened (`molf_server::Timing`): what is
+/// tested is that the daemon keeps its bound, not how long the bound is.
+fn quick() -> molf_server::Timing {
+    molf_server::Timing {
+        net_handshake: Duration::from_secs(2),
+        guest_wait: Duration::from_secs(2),
+        ..Default::default()
+    }
+}
+
+fn start_remote_timed(json: &str, addresses: Box<dyn AddressSource>, timing: molf_server::Timing) -> Daemon {
     let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
     daemon_json(temp.path(), json);
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let hub = molf_server::run_in_process_with(dirs.clone(), addresses).expect("daemon");
+    let hub = molf_server::run_in_process_with(dirs.clone(), addresses, timing).expect("daemon");
     Daemon { hub, dirs, _temp: temp }
 }
 
@@ -314,18 +328,20 @@ fn only_four_unknown_certificates_are_let_in_at_once() {
 }
 
 #[test]
-fn a_silent_guest_is_gone_after_ten_seconds() {
-    let daemon = start_remote();
+fn a_silent_guest_is_gone_after_its_wait() {
+    let timing = quick();
+    let daemon = start_remote_timed(&loopback_json(""), Box::new(molf_server::SystemAddresses), timing);
     listening(&daemon);
     let desk = connect(&daemon);
     let link = open_pairing(&desk);
     let guest = connect_phone(link.addrs[0], &phone(), link.fingerprint).unwrap();
     let started = Instant::now();
-    // The daemon's ten seconds against a wait of ten raced: the wait is
+    // The daemon's wait against one of the same length raced: the wait is
     // the bound below, not the daemon's own.
-    assert!(guest.closed_within(Duration::from_secs(15)));
-    assert!(started.elapsed() >= Duration::from_secs(9), "closed too early: {:?}", started.elapsed());
-    assert!(started.elapsed() < Duration::from_secs(15));
+    let bound = timing.guest_wait + Duration::from_secs(5);
+    assert!(guest.closed_within(bound));
+    assert!(started.elapsed() >= timing.guest_wait * 9 / 10, "closed too early: {:?}", started.elapsed());
+    assert!(started.elapsed() < bound);
 }
 
 #[test]
@@ -363,23 +379,26 @@ fn closed_within(socket: &mut std::net::TcpStream, wait: Duration) -> bool {
 }
 
 #[test]
-fn a_handshake_that_trickles_is_cut_at_ten_seconds_in_all() {
+fn a_handshake_that_trickles_is_cut_at_its_wait_in_all() {
     use std::io::Write;
-    let daemon = start_remote();
+    let timing = quick();
+    let daemon = start_remote_timed(&loopback_json(""), Box::new(molf_server::SystemAddresses), timing);
     let addr = listening(&daemon);
     let mut socket = std::net::TcpStream::connect(addr).unwrap();
     let started = Instant::now();
     socket.write_all(&TLS_RECORD_START).unwrap();
-    // A byte every two seconds: each read is quick, the handshake never ends.
+    // A byte every fifth of the wait: each read is quick, the handshake
+    // never ends.
+    let wait = timing.net_handshake;
     let mut writer = socket.try_clone().unwrap();
     std::thread::spawn(move || {
         while writer.write_all(&[0]).is_ok() {
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(wait / 5);
         }
     });
-    assert!(closed_within(&mut socket, Duration::from_secs(15)), "still open after 15 s");
-    assert!(started.elapsed() >= Duration::from_secs(9), "closed too early: {:?}", started.elapsed());
-    assert!(started.elapsed() < Duration::from_secs(13), "closed late: {:?}", started.elapsed());
+    assert!(closed_within(&mut socket, wait + Duration::from_secs(5)), "still open long after its wait");
+    assert!(started.elapsed() >= wait * 9 / 10, "closed too early: {:?}", started.elapsed());
+    assert!(started.elapsed() < wait + Duration::from_secs(3), "closed late: {:?}", started.elapsed());
 }
 
 #[test]
@@ -520,7 +539,8 @@ fn an_unreadable_key_is_a_problem_and_never_a_new_key() {
     std::fs::write(remote_dir.join("cert.pem"), "garbage").unwrap();
     daemon_json(temp.path(), &loopback_json(""));
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let hub = molf_server::run_in_process_with(dirs.clone(), Box::new(FakeAddresses::default())).expect("daemon");
+    let hub = molf_server::run_in_process_with(dirs.clone(), Box::new(FakeAddresses::default()), Default::default())
+        .expect("daemon");
     let daemon = Daemon { hub, dirs, _temp: temp };
     let desk = connect(&daemon);
     let state = subscribe(&desk);

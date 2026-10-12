@@ -718,3 +718,32 @@ again, пока идёт попытка — «Connecting to …» без кно�
 зелёный (слова у `remote`, `other_build` — новые), `cargo xtask
 mobile-live` на эмуляторе зелёный, `voice` пропущен без
 `GEMINI_API_KEY`. Глазами владельца — в «Ждут владельца».
+
+Шаг 7 сделан — кто исполняет сервис, одно правило (D255).
+`molf_core::voice::hearer` стал `molf_core::provider`: `Capability` с
+одним вариантом `Voice`, `Candidate { key, connected, voice }`,
+`provider(capability, chosen, near, computers)` — «на связи» теперь
+внутри правила, а не в замыкании зовущего, — и `choice`: есть ли строка
+«Runs on» и какая из четырёх фраз под ней (Automatic, There, Away, Off).
+Строка есть, пока голос включён на двух компьютерах и больше или выбор
+уже сделан (допущение, примечание в D255). Окно берёт из ядра и правило,
+и строку, и фразу; `voice_unavailable` выводится из того же ответа; на
+странице Dictation демона ссылки на «Runs on» нет, когда нет строки;
+пятая фраза «No computer can hear now…» ушла из каталога. Телефон:
+`Core::runs_on` → `RunsOn`, `HostInfo.hears`, `Core::all_stands` — Kotlin
+больше не повторяет правило (`hears()`, `runsOnNow()`) и не считает
+`hosts.size > 1` для «All computers»; без строки в Settings — фраза о
+том, когда выбор появится.
+
+Проверка: `cargo test --workspace --exclude live` (с каталожным гейтом),
+`cargo clippy --workspace --all-targets`, `cargo fmt --check` — зелёные;
+новые тесты — `provider` на последовательностях событий, `runs_on` и
+`all_stands` на двух демонах в `molf-mobile/tests/core.rs`, слой 2
+`runs_on_only_with_two_computers_that_hear`, `CoreBridgeTest`
+`runsOnAndAllComputersAreTheCores`. Android `testDebugUnitTest --rerun
+verifyRoborazziDebug lintDebug` зелёный; эталоны перезаписаны и
+просмотрены: `settings` (два компьютера с голосом), `settings-runs-on`
+(без «cannot hear now» — оба слышат), новый `settings-one`. `cargo xtask
+live` — 17 зелёных, снимок Microphone при одном компьютере с голосом без
+строки; `cargo xtask mobile-live` зелёный, `voice` пропущен без
+`GEMINI_API_KEY`.

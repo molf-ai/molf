@@ -138,7 +138,9 @@ impl Core {
                     let all = lists.sessions.of(&fp.to_string());
                     let waiting = all
                         .iter()
-                        .filter(|s| s.agent.as_ref().is_some_and(|a| a.state == molf_proto::AgentState::Waiting && !a.seen))
+                        .filter(|s| {
+                            s.agent.as_ref().is_some_and(|a| a.state == molf_proto::AgentState::Waiting && !a.seen)
+                        })
                         .count();
                     (fp.to_string(), (all.len(), waiting))
                 })
@@ -584,7 +586,8 @@ impl Inner {
         for effect in a {
             match effect {
                 attention::Effect::Note((host, session), ask) => {
-                    let name = self.lists.lock().unwrap().sessions.get(&(host.clone(), session)).map(|s| s.name.clone());
+                    let name =
+                        self.lists.lock().unwrap().sessions.get(&(host.clone(), session)).map(|s| s.name.clone());
                     let dot = match ask {
                         Ask::Waiting => AgentDot::Waiting,
                         Ask::Done => AgentDot::Done,

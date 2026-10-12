@@ -93,7 +93,8 @@ impl Layout {
         if let Err(broken) = self.model.check() {
             panic!("the layout broke an invariant: {broken}");
         }
-        let outcome = Outcome { layout: self.model.revision() != revision, active: self.model.active_window() != active };
+        let outcome =
+            Outcome { layout: self.model.revision() != revision, active: self.model.active_window() != active };
         (result, outcome)
     }
 

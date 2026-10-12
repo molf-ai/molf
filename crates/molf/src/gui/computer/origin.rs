@@ -44,6 +44,7 @@ impl Origin {
                 quick: RECONNECT_AFTER,
                 after_loss: RECONNECT_AFTER,
                 grace: Duration::ZERO,
+                list_wait: None,
             },
             // Over `ssh` a try costs a handshake, and a machine out of reach
             // is usually away for a while: every client's pace for a
@@ -56,6 +57,7 @@ impl Origin {
                 quick: QUICK,
                 after_loss: QUICK,
                 grace: Duration::ZERO,
+                list_wait: None,
             },
         }
     }

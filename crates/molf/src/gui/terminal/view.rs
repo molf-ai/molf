@@ -1377,15 +1377,13 @@ impl Render for TerminalView {
                                 Button::new("computer-settings")
                                     .debug_selector(|| "terminal-computer-settings".into())
                                     .label(t!("computer-settings"))
-                                    .on_click(
-                                    move |_, _, cx| {
+                                    .on_click(move |_, _, cx| {
                                         crate::gui::settings::open_on(
                                             Some(crate::gui::settings::Section::Computer),
                                             Some(computer),
                                             cx,
                                         )
-                                    },
-                                )
+                                    })
                             } else {
                                 Button::new("reconnect")
                                     .debug_selector(|| "terminal-reconnect".into())
@@ -1406,7 +1404,11 @@ fn overlay(far: bool, connected: bool, failed: bool, status: Status) -> Option<V
     match (connected, far) {
         (false, true) => {
             let destructive = status.action.is_some_and(Action::replaces);
-            Some(std::iter::once(status.title).chain(destructive.then_some(status.detail).into_iter().flatten()).collect())
+            Some(
+                std::iter::once(status.title)
+                    .chain(destructive.then_some(status.detail).into_iter().flatten())
+                    .collect(),
+            )
         }
         (false, false) => Some(vec![t!("session-not-connected")]),
         _ if failed => Some(vec![t!("session-failed")]),

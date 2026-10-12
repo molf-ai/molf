@@ -17,10 +17,10 @@
 mod app;
 mod computer;
 mod daemon;
+mod devices;
 mod dictation;
 mod keyboard;
 mod microphone;
-mod devices;
 mod widgets;
 
 use gpui_kit::component::{

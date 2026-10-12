@@ -166,7 +166,8 @@ impl Shell {
             Dragged::Tab(tab) => self.model().tab(tab).and_then(|t| t.session()),
             Dragged::Session(session) => Some(session),
         };
-        let slot = moving.and_then(|moving| self.layout.core.slot(moving, group, index, on_line, self.table.sessions()));
+        let slot =
+            moving.and_then(|moving| self.layout.core.slot(moving, group, index, on_line, self.table.sessions()));
         self.drop_at(dragged, Place::Group { group, index: Some(index) }, cx);
         if let Some((session, at, pinned)) = slot {
             self.reorder(session, at, pinned, cx);

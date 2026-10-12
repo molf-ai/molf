@@ -11,12 +11,12 @@
 use std::{path::Path, time::SystemTime};
 
 use chrono::{Local, TimeZone as _};
+pub use molf_core::status::{Action, Level};
 use molf_core::{
     line::{Line, LinkState, Refusal},
     retry::QUICK_TRIES,
     status::Standing,
 };
-pub use molf_core::status::{Action, Level};
 use molf_proto::{AgentState, SessionInfo};
 
 use super::link::{Describe as _, Failure};
@@ -113,7 +113,12 @@ pub fn of(line: &Line, facts: &Context) -> Status {
                 Some(time) => t!("computer-cant-reach-since", time = time),
                 None => t!("computer-cant-reach"),
             };
-            Status { head, detail: ours.into_iter().chain([tried]).collect(), said, ..blank(t!("computer-cant-reach"), title) }
+            Status {
+                head,
+                detail: ours.into_iter().chain([tried]).collect(),
+                said,
+                ..blank(t!("computer-cant-reach"), title)
+            }
         }
         LinkState::Failed(failure) => {
             let title = if here {
@@ -192,7 +197,6 @@ fn restart_body(sessions: Option<usize>) -> String {
         None => t!("computer-restart-body-unknown"),
     }
 }
-
 
 /// "14:02", in this computer's time zone.
 fn clock(at: SystemTime) -> Option<String> {

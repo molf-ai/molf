@@ -99,6 +99,7 @@ mod tests {
             quick: Duration::from_secs(5),
             after_loss: Duration::from_secs(5),
             grace: Duration::ZERO,
+            list_wait: None,
         };
         let mut line = Line::new(policy, false);
         line.apply(Event::Start);
@@ -111,12 +112,10 @@ mod tests {
     fn a_computer_away() {
         let mut far = line(false);
         far.apply(Event::Failed(1, Failure::NoAnswer, SystemTime::UNIX_EPOCH));
-        assert_eq!(of(&far, false), Standing {
-            level: Level::Attention,
-            action: Some(Action::Retry),
-            bar: false,
-            foot: true
-        });
+        assert_eq!(
+            of(&far, false),
+            Standing { level: Level::Attention, action: Some(Action::Retry), bar: false, foot: true }
+        );
         assert!(!of(&far, true).foot, "its rows say it");
         let mut here = line(true);
         here.apply(Event::Reached(1));

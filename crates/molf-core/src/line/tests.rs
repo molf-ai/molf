@@ -17,6 +17,7 @@ fn here() -> Line {
             quick: AFTER,
             after_loss: AFTER,
             grace: Duration::ZERO,
+            list_wait: None,
         },
         false,
     )
@@ -35,6 +36,7 @@ fn far_on(platform: Option<&str>, trial: bool) -> Line {
             quick: QUICK,
             after_loss: QUICK,
             grace: Duration::ZERO,
+            list_wait: None,
         },
         trial,
     )
@@ -49,6 +51,7 @@ fn phone() -> Line {
             quick: QUICK,
             after_loss: Duration::ZERO,
             grace: Duration::from_secs(30),
+            list_wait: Some(Duration::from_secs(10)),
         },
         false,
     )
@@ -64,7 +67,7 @@ fn away(mut line: Line, n: usize) -> Line {
     for _ in 0..n {
         let a = line.attempt();
         line.apply(Event::Failed(a, unreachable(), T0));
-        line.apply(Event::Fired(Timer::Retry(a)));
+        line.apply(Event::Fired(Timer::Retry(a), T0));
     }
     line
 }
@@ -78,7 +81,7 @@ fn serving(mut line: Line) -> Line {
             line.apply(Event::Seat(a, Seat::Taken));
         }
     }
-    line.apply(Event::Listed(a, Ok(())));
+    line.apply(Event::Listed(a, Ok(()), T0));
     assert!(line.connected());
     line
 }
@@ -113,7 +116,7 @@ fn an_unreachable_computer_is_tried_quickly_then_once_a_minute() {
     for _ in 0..4 {
         let a = line.attempt();
         paces.extend(waits(&line.apply(Event::Failed(a, unreachable(), T0))));
-        assert_eq!(connects(&line.apply(Event::Fired(Timer::Retry(a)))), [a + 1]);
+        assert_eq!(connects(&line.apply(Event::Fired(Timer::Retry(a), T0))), [a + 1]);
     }
     assert_eq!(paces, [QUICK, QUICK, SLOW, SLOW]);
     assert_eq!((line.tries(), line.away_since()), (4, Some(T0)));
@@ -144,7 +147,7 @@ fn the_end_of_an_earlier_try_is_not_the_current_ones() {
     assert_eq!(line.state(), &LinkState::Connecting);
     assert_eq!(line.last_said(), Some(&unreachable()), "not the killed one's words");
     // Its timer, set before the person asked, is stale too.
-    assert_eq!(line.apply(Event::Fired(Timer::Retry(old))), []);
+    assert_eq!(line.apply(Event::Fired(Timer::Retry(old), T0)), []);
 }
 
 /// D213, D247: a question lives as long as its try; a no is the try's
@@ -194,10 +197,10 @@ fn this_machines_failure_opens_the_window() {
     let mut line = here();
     line.apply(Event::Start);
     let failure = Failure::Here("no socket".into());
-    assert_eq!(line.apply(Event::Failed(1, failure.clone(), T0)), [
-        Effect::ShowWindow { list: false },
-        Effect::Changed
-    ]);
+    assert_eq!(
+        line.apply(Event::Failed(1, failure.clone(), T0)),
+        [Effect::ShowWindow { list: false }, Effect::Changed]
+    );
     assert_eq!(line.state(), &LinkState::Failed(failure));
 }
 
@@ -212,14 +215,16 @@ fn a_restart_tries_for_the_next_daemon() {
     assert_eq!(waits(&line.apply(Event::Closed { attempt: a, intended: true, at: T0 })), [AFTER]);
     for _ in 0..RESTART_TRIES {
         let a = line.attempt();
-        line.apply(Event::Fired(Timer::Retry(a)));
+        line.apply(Event::Fired(Timer::Retry(a), T0));
         let a = line.attempt();
         assert_eq!(waits(&line.apply(Event::Failed(a, Failure::Here("busy".into()), T0))), [AFTER]);
     }
     let a = line.attempt();
-    line.apply(Event::Fired(Timer::Retry(a)));
+    line.apply(Event::Fired(Timer::Retry(a), T0));
     let a = line.attempt();
-    assert!(line.apply(Event::Failed(a, Failure::Here("busy".into()), T0)).contains(&Effect::ShowWindow { list: false }));
+    assert!(
+        line.apply(Event::Failed(a, Failure::Here("busy".into()), T0)).contains(&Effect::ShowWindow { list: false })
+    );
 }
 
 /// PR16, D105: stopped on purpose, this machine's daemon takes molf with
@@ -275,7 +280,7 @@ fn the_seat_comes_before_the_list() {
     line.apply(Event::Reached(1));
     assert_eq!(line.apply(Event::Seat(1, Seat::LineDown)), [Effect::SeatLost]);
     line.apply(Event::Closed { attempt: 1, intended: false, at: T0 });
-    line.apply(Event::Fired(Timer::Retry(1)));
+    line.apply(Event::Fired(Timer::Retry(1), T0));
     line.apply(Event::Reached(2));
     assert_eq!(line.apply(Event::Seat(2, Seat::LineDown)), [], "said once");
     assert_eq!(line.state(), &LinkState::Reconnecting);
@@ -290,7 +295,7 @@ fn a_window_asked_for_before_the_list_is_opened_after_it() {
     let ask = OpenRequest { request_id: "r".into(), cwd: None };
     assert_eq!(line.apply(Event::OpenAsked(ask.clone())), []);
     line.apply(Event::Seat(1, Seat::Taken));
-    let effects = line.apply(Event::Listed(1, Ok(())));
+    let effects = line.apply(Event::Listed(1, Ok(()), T0));
     assert!(effects.contains(&Effect::OpenWindow(ask.clone())));
     assert_eq!(line.apply(Event::OpenAsked(ask.clone())), [Effect::OpenWindow(ask)]);
 }
@@ -302,12 +307,12 @@ fn no_list_is_said() {
     line.apply(Event::Start);
     line.apply(Event::Reached(1));
     line.apply(Event::Seat(1, Seat::Taken));
-    let effects = line.apply(Event::Listed(1, Err(None)));
+    let effects = line.apply(Event::Listed(1, Err(None), T0));
     assert!(effects.contains(&Effect::ShowWindow { list: false }));
     assert_eq!(line.state(), &LinkState::NoSessionList(None));
     // An answer of a connection that is over is no news.
     line.apply(Event::Closed { attempt: 1, intended: false, at: T0 });
-    assert_eq!(line.apply(Event::Listed(1, Err(None))), []);
+    assert_eq!(line.apply(Event::Listed(1, Err(None), T0)), []);
     assert_eq!(line.state(), &LinkState::Reconnecting);
 }
 
@@ -333,11 +338,10 @@ fn a_missing_server_is_put_there_once() {
 
     let mut line = far_on(Some("Darwin arm64"), false);
     line.apply(Event::Start);
-    line.apply(Event::Refused(1, Refusal::ServerMissing {
-        build: "b".into(),
-        platform: "Linux x86_64".into(),
-        path: "/p".into(),
-    }));
+    line.apply(Event::Refused(
+        1,
+        Refusal::ServerMissing { build: "b".into(), platform: "Linux x86_64".into(), path: "/p".into() },
+    ));
     assert!(matches!(line.state(), LinkState::Refused(_)), "this machine's does not run there");
 }
 
@@ -376,10 +380,10 @@ fn a_name_waits_for_a_daemon() {
 #[test]
 fn the_phone_reconnects_at_once_and_on_a_new_network() {
     let mut line = serving(phone());
-    assert_eq!(line.apply(Event::Closed { attempt: 1, intended: false, at: T0 }), [
-        Effect::Connect { attempt: 2, replace: false },
-        Effect::Changed
-    ]);
+    assert_eq!(
+        line.apply(Event::Closed { attempt: 1, intended: false, at: T0 }),
+        [Effect::Connect { attempt: 2, replace: false }, Effect::Changed]
+    );
     assert_eq!(waits(&line.apply(Event::Failed(2, Failure::Unreachable("no route".into()), T0))), [QUICK]);
     assert_eq!(line.state(), &LinkState::Reconnecting);
     assert_eq!(connects(&line.apply(Event::NetworkChanged)), [3]);
@@ -413,11 +417,11 @@ fn the_phone_in_the_background() {
     let mut line = serving(phone());
     assert_eq!(line.apply(Event::Backgrounded), [Effect::Schedule(Timer::Grace(1), Duration::from_secs(30))]);
     assert_eq!(line.apply(Event::Foreground), [Effect::Ping(1)], "back within the grace");
-    assert_eq!(line.apply(Event::Fired(Timer::Grace(1))), [], "that trip is over");
+    assert_eq!(line.apply(Event::Fired(Timer::Grace(1), T0)), [], "that trip is over");
     assert_eq!(line.apply(Event::Pinged(1, true)), [Effect::Resume { whole: false }]);
 
     line.apply(Event::Backgrounded);
-    let effects = line.apply(Event::Fired(Timer::Grace(3)));
+    let effects = line.apply(Event::Fired(Timer::Grace(3), T0));
     assert_eq!(effects[0], Effect::Disconnect);
     assert_eq!(line.state(), &LinkState::Paused);
     assert_eq!(connects(&line.apply(Event::Foreground)), [3]);
@@ -464,4 +468,31 @@ fn only_ssh_or_the_handshake_refuse_a_sign_in() {
     assert!(Failure::Said("Host key verification failed.".into()).refused_sign_in());
     assert!(Failure::NotLetIn("x".into()).refused_sign_in());
     assert!(!Failure::NoSsh("Permission denied".into()).refused_sign_in());
+}
+
+/// The review of 2026-10-12, on the phone: a list that fails, or never
+/// comes over a socket that only looks open, is a broken line — let go and
+/// tried again at the pace of a computer out of reach, not left serving
+/// nothing.
+#[test]
+fn a_line_without_its_list_is_made_again() {
+    let mut line = phone();
+    line.apply(Event::Start);
+    let effects = line.apply(Event::Reached(1));
+    assert_eq!(effects[..2], [Effect::Subscribe(1), Effect::Schedule(Timer::List(1), Duration::from_secs(10))]);
+    let effects = line.apply(Event::Fired(Timer::List(1), T0));
+    assert_eq!(effects[0], Effect::Disconnect);
+    assert_eq!(waits(&effects), [QUICK]);
+    assert_eq!(line.state(), &LinkState::Reconnecting);
+    let a = line.attempt();
+    assert_eq!(connects(&line.apply(Event::Fired(Timer::Retry(a), T0))), [a + 1]);
+
+    let mut line = serving(far());
+    assert_eq!(line.apply(Event::Fired(Timer::List(1), T0)), [], "listed in time");
+    let mut line = far();
+    line.apply(Event::Start);
+    line.apply(Event::Reached(1));
+    let effects = line.apply(Event::Listed(1, Err(None), T0));
+    assert_eq!(effects[0], Effect::Disconnect);
+    assert_eq!(waits(&effects), [QUICK]);
 }

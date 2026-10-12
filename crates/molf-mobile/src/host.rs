@@ -24,8 +24,8 @@ use std::{
 use molf_client::{Client, Event as ClientEvent, ScreenReplica, View, overscan, selection::Side};
 use molf_core::line::{Attempt, Effect, Event, Failure, LinkState, Policy, Timer};
 use molf_proto::{
-    Call, CallResult, Encoding, ExtraKey, InputEvent, MouseButton, MouseInput, MouseKind, Pos, ProtocolError, SessionId,
-    Update,
+    Call, CallResult, Encoding, ExtraKey, InputEvent, MouseButton, MouseInput, MouseKind, Pos, ProtocolError,
+    SessionId, Update,
 };
 use molf_tls::{Fingerprint, Identity};
 
@@ -57,6 +57,7 @@ pub fn policy() -> Policy {
         quick: molf_core::retry::QUICK,
         after_loss: Duration::ZERO,
         grace: BACKGROUND_GRACE,
+        list_wait: Some(ANSWER),
     }
 }
 
@@ -105,7 +106,12 @@ pub struct HostLink {
 
 impl HostLink {
     /// The line starts trying at once.
-    pub(crate) fn start(fingerprint: Fingerprint, addrs: Vec<SocketAddr>, identity: Identity, inner: Arc<Inner>) -> Self {
+    pub(crate) fn start(
+        fingerprint: Fingerprint,
+        addrs: Vec<SocketAddr>,
+        identity: Identity,
+        inner: Arc<Inner>,
+    ) -> Self {
         let model = Arc::new(Mutex::new(HostModel {
             line: molf_core::line::Line::new(policy(), false),
             client: None,
@@ -438,14 +444,15 @@ impl Worker {
             match msg {
                 Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(msg) => self.take(msg),
-                Err(RecvTimeoutError::Timeout) => {
-                    let now = Instant::now();
-                    let (due, later): (Vec<_>, Vec<_>) = self.timers.drain(..).partition(|(at, _)| *at <= now);
-                    self.timers = later;
-                    for (_, timer) in due {
-                        self.line(Event::Fired(timer));
-                    }
-                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            // Every pass, not only on a quiet inbox: a busy agent's updates
+            // would hold back the grace or a retry for as long as they come.
+            let now = Instant::now();
+            let (due, later): (Vec<_>, Vec<_>) = self.timers.drain(..).partition(|(at, _)| *at <= now);
+            self.timers = later;
+            for (_, timer) in due {
+                self.line(Event::Fired(timer, SystemTime::now()));
             }
         }
         self.model.lock().unwrap().client = None;
@@ -550,7 +557,11 @@ impl Worker {
 
     /// Try `attempt` made a connection: its client starts, and the line
     /// hears it.
-    fn reached(&mut self, attempt: Attempt, (framed, hello): (molf_proto::Framed<molf_tls::ClientStream>, molf_proto::ServerHello)) {
+    fn reached(
+        &mut self,
+        attempt: Attempt,
+        (framed, hello): (molf_proto::Framed<molf_tls::ClientStream>, molf_proto::ServerHello),
+    ) {
         let events = self.to_self.clone();
         let machine = hello.machine.clone();
         let client = match Client::start(
@@ -588,7 +599,7 @@ impl Worker {
             CallResult::Error(error) => Err(Some(error)),
             _ => Err(None),
         };
-        self.line(Event::Listed(attempt, listed));
+        self.line(Event::Listed(attempt, listed, SystemTime::now()));
     }
 
     /// Every screen the phone was looking at, again and whole: all of them

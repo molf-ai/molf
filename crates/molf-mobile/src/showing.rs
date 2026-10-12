@@ -138,4 +138,3 @@ impl Showing {
         self.scroller.settle(&self.replica)
     }
 }
-

@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     error::CallError,
     input::Input,
-    path::WirePath,
     net::{DeviceInfo, ExtraKey, PairingClosedReason},
+    path::WirePath,
     screen::ScreenDelta,
     session::{SessionId, SessionInfo, SessionMeta},
     settings::{DaemonSettingsState, InstalledAgent, NetStatus, SettingEdit},

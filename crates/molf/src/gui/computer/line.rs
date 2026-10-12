@@ -131,7 +131,12 @@ impl Shell {
     }
 
     /// What the link said, in the order it said it.
-    pub(in crate::gui) fn on_link_events(&mut self, computer: Computer, batch: Vec<link::Tagged>, cx: &mut Context<Self>) {
+    pub(in crate::gui) fn on_link_events(
+        &mut self,
+        computer: Computer,
+        batch: Vec<link::Tagged>,
+        cx: &mut Context<Self>,
+    ) {
         for (attempt, event) in batch {
             // A computer taken out of the window while its news was on the
             // way: nothing of it is wanted any more.
@@ -246,7 +251,8 @@ impl Shell {
     fn schedule(&self, computer: Computer, timer: Timer, wait: Duration, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
-            let _ = this.update(cx, |shell, cx| shell.drive(computer, Event::Fired(timer), cx));
+            let _ = this
+                .update(cx, |shell, cx| shell.drive(computer, Event::Fired(timer, std::time::SystemTime::now()), cx));
         })
         .detach();
     }
@@ -290,7 +296,7 @@ impl Shell {
             };
             let Some(line) = shell.lines.get_mut(&computer) else { return };
             let current = line.core.current(attempt);
-            let effects = line.core.apply(Event::Listed(attempt, listed));
+            let effects = line.core.apply(Event::Listed(attempt, listed, std::time::SystemTime::now()));
             if current && let Some(sessions) = sessions {
                 shell.on_snapshot(computer, sessions, cx);
             }
@@ -329,7 +335,13 @@ impl Shell {
         cx.notify();
     }
 
-    fn on_closed(&mut self, computer: Computer, attempt: molf_core::line::Attempt, intended: bool, cx: &mut Context<Self>) {
+    fn on_closed(
+        &mut self,
+        computer: Computer,
+        attempt: molf_core::line::Attempt,
+        intended: bool,
+        cx: &mut Context<Self>,
+    ) {
         let line = self.line_mut(computer);
         line.link.set_client(None);
         // Said by a daemon that is gone; the next one says its own.

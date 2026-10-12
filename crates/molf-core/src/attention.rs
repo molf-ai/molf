@@ -118,6 +118,12 @@ impl<K: Key + Hash> Attention<K> {
         let mut out = Vec::new();
         match event {
             Event::Listed(computer, sessions) => {
+                let asking: Vec<K> = self
+                    .agents
+                    .iter()
+                    .filter(|(k, agent)| k.computer() == computer && Ask::of(Some(agent)).is_some())
+                    .map(|(k, _)| k.clone())
+                    .collect();
                 self.agents.retain(|k, _| k.computer() != computer);
                 // A request made over the old connection may never be
                 // answered.
@@ -125,6 +131,14 @@ impl<K: Key + Hash> Attention<K> {
                 for session in sessions {
                     if let Some(agent) = session.agent {
                         self.agents.insert(K::new(computer.clone(), session.id), agent);
+                    }
+                }
+                // Answered elsewhere while the line was down — on the phone,
+                // in another window — or gone: its note goes. Nothing in
+                // the list is news.
+                for key in asking {
+                    if self.ask(&key).is_none() {
+                        out.push(Effect::Retract(key));
                     }
                 }
                 if let Some(front) = self.front.clone() {
@@ -264,9 +278,10 @@ mod tests {
         assert_eq!(a.apply(changed(with_agent(1, AgentState::Working, false))), [Effect::Retract(k(1))]);
         a.apply(Event::Wanted(Wanted::Waiting));
         assert_eq!(a.apply(changed(with_agent(1, AgentState::Done, false))), [], "only waiting was asked for");
-        assert_eq!(a.apply(Event::Update("a".into(), Update::SessionRemoved { session: SessionId(1) })), [
-            Effect::Retract(k(1))
-        ]);
+        assert_eq!(
+            a.apply(Event::Update("a".into(), Update::SessionRemoved { session: SessionId(1) })),
+            [Effect::Retract(k(1))]
+        );
     }
 
     /// The session in front is not noted but seen, once until the daemon
@@ -288,6 +303,18 @@ mod tests {
         assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, true))), [Effect::Retract(k(1))]);
     }
 
+    /// A note of a request answered while the line was down goes with the
+    /// list that comes after it.
+    #[test]
+    fn a_list_takes_back_what_was_answered_meanwhile() {
+        let mut a = attention();
+        a.apply(changed(with_agent(1, AgentState::Waiting, false)));
+        a.apply(changed(with_agent(2, AgentState::Done, false)));
+        let effects = a.apply(Event::Listed("a".into(), vec![with_agent(1, AgentState::Working, false)]));
+        assert!(effects.contains(&Effect::Retract(k(1))) && effects.contains(&Effect::Retract(k(2))), "{effects:?}");
+        assert_eq!(a.apply(changed(with_agent(1, AgentState::Working, false))), []);
+    }
+
     /// Without the line nothing is told; the list after it asks anew.
     #[test]
     fn seen_waits_for_the_line() {
@@ -297,8 +324,9 @@ mod tests {
         assert_eq!(a.apply(Event::Looked(k(1))), []);
         a.apply(Event::Online("a".into(), true));
         a.apply(Event::Front(Some(k(1))));
-        assert_eq!(a.apply(Event::Listed("a".into(), vec![with_agent(1, AgentState::Done, false)])), [
-            Effect::MarkSeen(k(1))
-        ]);
+        assert_eq!(
+            a.apply(Event::Listed("a".into(), vec![with_agent(1, AgentState::Done, false)])),
+            [Effect::MarkSeen(k(1))]
+        );
     }
 }

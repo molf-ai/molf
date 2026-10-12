@@ -64,6 +64,7 @@ import molf.core.Over
 import molf.core.SessionRow
 import molf.core.ShownRow
 import molf.core.carry
+import molf.core.stepRow
 
 /// The sessions of one computer: Pinned and Sessions as the desktop's
 /// list has them (D115), each row with the agent's dot, the name, the
@@ -425,9 +426,10 @@ private fun Modifier.dashed(color: Color, radius: Dp) = drawBehind {
     )
 }
 
-/// A row one step up or down without dragging, for TalkBack: over the
-/// row above or below, or over the line when that is the next step — the
-/// section changing, in place. Where it lands is the core's, as for a drag.
+/// A row one step up or down without dragging, for TalkBack. The step and
+/// where it lands are the core's (`stepRow`) — the line between the
+/// sections is a step of its own; an action is offered only where a step
+/// goes somewhere.
 private fun moves(
     session: SessionRow,
     shown: List<SessionRow>,
@@ -435,27 +437,14 @@ private fun moves(
     down: String,
     onReorder: (SessionRow, Int, Boolean) -> Unit,
 ): List<CustomAccessibilityAction> {
-    val index = shown.indexOfFirst { it.id == session.id }
-    if (index < 0) return emptyList()
-    val above = shown.getOrNull(index - 1)
-    val below = shown.getOrNull(index + 1)
-    val step = { over: Over ->
-        val slot = carry(shown.map { ShownRow(it.id, it.pinned) }, session.id, over)
-        if (slot != null) onReorder(session, slot.index.toInt(), slot.pinned)
-        slot != null
+    val rows = shown.map { ShownRow(it.id, it.pinned) }
+    val action = { label: String, upward: Boolean ->
+        stepRow(rows, session.id, upward)?.let { slot ->
+            CustomAccessibilityAction(label) {
+                onReorder(session, slot.index.toInt(), slot.pinned)
+                true
+            }
+        }
     }
-    val upOver = when {
-        !session.pinned && (above == null || above.pinned) -> Over.Line(false)
-        above != null -> Over.Row(above.id, false)
-        else -> null
-    }
-    val downOver = when {
-        session.pinned && (below == null || !below.pinned) -> Over.Line(true)
-        below != null -> Over.Row(below.id, true)
-        else -> null
-    }
-    return listOfNotNull(
-        upOver?.let { over -> CustomAccessibilityAction(up) { step(over) } },
-        downOver?.let { over -> CustomAccessibilityAction(down) { step(over) } },
-    )
+    return listOfNotNull(action(up, true), action(down, false))
 }

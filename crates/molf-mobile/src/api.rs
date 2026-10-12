@@ -775,6 +775,14 @@ pub fn carry(rows: Vec<ShownRow>, moving: u64, over: Over) -> Option<Slot> {
     sessions::carry(&rows, &moving, over).map(|(index, pinned)| Slot { index: index as u32, pinned })
 }
 
+/// Where one step up or down takes a row (S3): a screen reader's Move up
+/// and Move down. `None`: no step that way, and no action to offer.
+#[uniffi::export]
+pub fn step_row(rows: Vec<ShownRow>, moving: u64, up: bool) -> Option<Slot> {
+    let rows: Vec<(u64, bool)> = rows.iter().map(|r| (r.id, r.pinned)).collect();
+    sessions::step(&rows, &moving, up).map(|(index, pinned)| Slot { index: index as u32, pinned })
+}
+
 /// The extra key rows of daemon.jsonc's defaults (MB6): what a computer
 /// that has not sent its own shows.
 #[uniffi::export]

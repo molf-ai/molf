@@ -151,6 +151,32 @@ pub fn carry<K: PartialEq>(rows: &[(K, bool)], moving: &K, over: Over<K>) -> Opt
     }
 }
 
+/// One step of a row up or down the list as shown (S3, D115) — a screen
+/// reader's Move up and Move down — then where it lands is [`carry`]'s. The
+/// line between the sections is a step of its own: the first unpinned row
+/// steps up across it into the pinned, the last pinned steps down into the
+/// others. `None`: no step that way.
+pub fn step<K: PartialEq + Clone>(rows: &[(K, bool)], moving: &K, up: bool) -> Option<(usize, bool)> {
+    let at = rows.iter().position(|(k, _)| k == moving)?;
+    let pinned = rows[at].1;
+    let over = if up {
+        let above = at.checked_sub(1).map(|i| &rows[i]);
+        match above {
+            _ if !pinned && above.is_none_or(|(_, p)| *p) => Over::Line { below: false },
+            Some((key, _)) => Over::Row { key: key.clone(), after: false },
+            None => return None,
+        }
+    } else {
+        let below = rows.get(at + 1);
+        match below {
+            _ if pinned && below.is_none_or(|(_, p)| !p) => Over::Line { below: true },
+            Some((key, _)) => Over::Row { key: key.clone(), after: true },
+            None => return None,
+        }
+    };
+    carry(rows, moving, over)
+}
+
 pub struct Sessions<K: Key> {
     /// Each daemon's list, as it says it.
     lists: BTreeMap<K::Computer, SessionList>,
@@ -596,6 +622,22 @@ mod tests {
         assert_eq!(s.spawn_targets([0, 3, 5]), vec![0, 5]);
         s.apply(Event::Dropped(5));
         assert_eq!(s.spawn_targets([0, 3, 5]), vec![0]);
+    }
+
+    /// A screen reader's step: one row at a time, the line a step of its
+    /// own, nothing past either end.
+    #[test]
+    fn a_step_crosses_the_line_as_a_step_of_its_own() {
+        let rows = [(1, true), (2, true), (3, false), (4, false)];
+        assert_eq!(step(&rows, &1, true), None, "the top");
+        assert_eq!(step(&rows, &2, true), Some((0, true)));
+        assert_eq!(step(&rows, &2, false), Some((1, false)), "the last pinned: down across the line");
+        assert_eq!(step(&rows, &3, true), Some((2, true)), "the first unpinned: up across the line");
+        assert_eq!(step(&rows, &3, false), Some((3, false)));
+        assert_eq!(step(&rows, &4, false), None, "the end");
+        assert_eq!(step(&rows, &9, true), None, "not shown");
+        let loose = [(1, false), (2, false)];
+        assert_eq!(step(&loose, &1, true), Some((0, true)), "nothing pinned: up is a pin");
     }
 
     /// S3, D115: a carried row takes the section of the row it goes next

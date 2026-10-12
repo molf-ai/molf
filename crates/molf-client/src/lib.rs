@@ -10,13 +10,15 @@
 //! Beside the connection, the replica of a screen and what is read off it
 //! (D232): what every client does with the daemon's diffs. What a client
 //! decides — about its computers, its list, its windows — is not here but
-//! in `molf-core` (D249): this crate is the wire. The connection itself has
+//! in `molf-core` (D249): this crate is the wire, and the way to it —
+//! this machine's daemon or another computer's through `ssh` (`reach`). The connection itself has
 //! no tests here — every path through it is a path to a daemon, and
 //! `molf-server`'s tests drive it against a real one.
 
 pub mod connect;
 pub mod daemon;
 pub mod machine;
+pub mod reach;
 pub mod screen;
 
 use std::{

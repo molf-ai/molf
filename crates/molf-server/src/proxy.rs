@@ -6,12 +6,7 @@
 //!
 //! Before the pipe, one line, the only thing that must be read across
 //! builds (D204), so it is simpler than the protocol and never changes:
-//!
-//! ```text
-//! {"status":"ready"}
-//! {"status":"build_mismatch","daemon":"a1b2c3d","proxy":"e4f5g6h","sessions":2}
-//! {"status":"failed","log":"/home/u/.local/state/molf/daemon.log"}
-//! ```
+//! `molf_proto::ProxyStatus`, the type the window reads it with.
 //!
 //! Codes, not sentences: the window words them from its own catalogue.
 //! `sessions` is counted by the daemon's processes (`null` when they could
@@ -42,6 +37,7 @@ use std::{
 
 use molf_client::daemon::{self, NoDaemon, Wait};
 use molf_platform::Dirs;
+use molf_proto::ProxyStatus;
 
 /// How long, all told, the daemon's lock may stay free without a socket
 /// before the proxy says `failed`: a daemon that dies at start is not
@@ -62,12 +58,7 @@ pub fn run(dirs: &Dirs, replace: bool, build: &str) -> i32 {
         Err(NoDaemon::OtherBuild { build: daemon, sessions }) => {
             // Counted here, where its processes are, so that the window
             // treats a computer afar as it treats its own (D223).
-            let sessions = sessions.map_or("null".to_string(), |n| n.to_string());
-            say(&format!(
-                r#"{{"status":"build_mismatch","daemon":{},"proxy":{},"sessions":{sessions}}}"#,
-                json(&daemon),
-                json(build)
-            ));
+            say(&ProxyStatus::BuildMismatch { daemon, proxy: build.to_string(), sessions });
             return 0;
         }
         Err(NoDaemon::Cancelled) => {
@@ -76,12 +67,12 @@ pub fn run(dirs: &Dirs, replace: bool, build: &str) -> i32 {
         }
         Err(error) => {
             tracing::error!("proxy: no daemon to join: {error}");
-            say(&format!(r#"{{"status":"failed","log":{}}}"#, json(&dirs.daemon_log().display().to_string())));
+            say(&ProxyStatus::Failed { log: Some(dirs.daemon_log().display().to_string()) });
             return 1;
         }
     };
     point_agent_link(dirs);
-    say(r#"{"status":"ready"}"#);
+    say(&ProxyStatus::Ready);
     pipe(socket);
     0
 }
@@ -125,14 +116,9 @@ fn point_agent_link(dirs: &Dirs) {
 }
 
 /// The status line, flushed before a byte of the protocol.
-fn say(line: &str) {
+fn say(status: &ProxyStatus) {
     let mut out = io::stdout().lock();
-    let _ = writeln!(out, "{line}").and_then(|()| out.flush());
-}
-
-fn json(text: &str) -> String {
-    let escaped: String = text.chars().filter(|c| !c.is_control()).collect::<String>().replace('\\', r"\\");
-    format!("\"{}\"", escaped.replace('"', "\\\""))
+    let _ = writeln!(out, "{}", status.line()).and_then(|()| out.flush());
 }
 
 /// Standard input into the socket, the socket into standard output, until

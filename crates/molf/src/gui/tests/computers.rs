@@ -580,7 +580,7 @@ fn ssh_words_and_molfs_own_reasons_are_told_apart(cx: &mut TestAppContext) {
 /// are sentences of the catalogue (D222).
 #[test]
 fn only_ssh_words_are_shown_as_said() {
-    use crate::gui::computer::link::{Describe as _, Failure};
+    use crate::gui::computer::{link::Failure, status::Describe as _};
     assert_eq!(Failure::Said("Permission denied (publickey).".into()).said(), Some("Permission denied (publickey)."));
     assert_eq!(Failure::NoSsh("Permission denied".into()).said(), None);
     assert!(!Failure::NoAnswer.describe().is_empty());

@@ -200,8 +200,9 @@ fn main() {
 /// with the same directories. Replaces this process: the exit code and the
 /// terminal are the server's.
 fn hand_over(command: &str, dirs: &Dirs, revoke: Option<&str>) -> ! {
+    use molf_client::daemon::{NoServer, server_beside_exe};
     use std::os::unix::process::CommandExt as _;
-    let error = match gui::computer::link::server_binary() {
+    let failed = match server_beside_exe() {
         Ok(server) => {
             let mut run = std::process::Command::new(server);
             // What the server says then names `molf --stop`, the command
@@ -210,12 +211,18 @@ fn hand_over(command: &str, dirs: &Dirs, revoke: Option<&str>) -> ! {
             if let Some(fingerprint) = revoke {
                 run.args(["--revoke", fingerprint]);
             }
-            run.exec()
+            NoServer::NoExecutable(run.exec())
         }
         Err(error) => error,
     };
     i18n::follow_system_language();
-    eprintln!("{}", t!("cli-no-server", error = error.to_string()));
+    // Each reason a whole sentence of the catalogue (AGENTS.md, rule 3):
+    // a missing file is not an error slotted into another sentence.
+    let said = match failed {
+        NoServer::Missing(path) => t!("cli-server-missing", path = path.display().to_string()),
+        NoServer::NoExecutable(error) => t!("cli-no-server", error = error.to_string()),
+    };
+    eprintln!("{said}");
     std::process::exit(2)
 }
 

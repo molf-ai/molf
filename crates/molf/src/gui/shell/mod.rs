@@ -244,7 +244,7 @@ impl Shell {
                 desktop: None,
                 settings_window: None,
                 quitting: false,
-                platform: link::platform_here(),
+                platform: molf_client::reach::platform_here(),
                 asks: std::collections::VecDeque::new(),
                 _askpass: None,
             }

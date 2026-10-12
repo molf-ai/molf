@@ -19,7 +19,7 @@
 use std::{
     io,
     os::unix::net::UnixStream,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -192,4 +192,45 @@ pub fn spawn(server: &Path, dirs: &Dirs) -> io::Result<()> {
         // leaves no zombie behind.
         .and_then(|mut child| child.wait())
         .map(drop)
+}
+
+/// Why there is no `molf-server` beside the running executable.
+#[derive(Debug)]
+pub enum NoServer {
+    /// The running executable could not be named, or the server beside it
+    /// not run.
+    NoExecutable(io::Error),
+    /// Nothing at the place it should be.
+    Missing(PathBuf),
+}
+
+impl std::fmt::Display for NoServer {
+    /// For logs and for a detail inside a catalogue message; a person who
+    /// is told only this reads a catalogue sentence of each variant.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NoServer::NoExecutable(error) => write!(f, "this executable has no path: {error}"),
+            NoServer::Missing(path) => write!(f, "{} is missing", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for NoServer {}
+
+impl From<NoServer> for io::Error {
+    fn from(error: NoServer) -> Self {
+        match error {
+            NoServer::NoExecutable(error) => error,
+            missing @ NoServer::Missing(_) => io::Error::new(io::ErrorKind::NotFound, missing.to_string()),
+        }
+    }
+}
+
+/// `molf-server` beside the running executable: one delivery, one build
+/// (D99). A helper, not a rule: which file starts a daemon or goes to
+/// another computer is still the caller's to say — the window and its
+/// command line take this one, `molf-server` takes itself.
+pub fn server_beside_exe() -> Result<PathBuf, NoServer> {
+    let server = std::env::current_exe().map_err(NoServer::NoExecutable)?.with_file_name("molf-server");
+    if server.is_file() { Ok(server) } else { Err(NoServer::Missing(server)) }
 }

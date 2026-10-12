@@ -19,8 +19,38 @@ use molf_core::{
 };
 use molf_proto::{AgentState, SessionInfo};
 
-use super::link::{Describe as _, Failure};
+use super::link::Failure;
 use crate::t;
+
+/// A failure in the window's words: molf's reason as a sentence of the
+/// catalogue, `ssh`'s words as they came (D222). The reason itself is the
+/// core's; only the wording is the window's.
+pub trait Describe {
+    fn describe(&self) -> String;
+}
+
+impl Describe for Failure {
+    fn describe(&self) -> String {
+        match self {
+            Failure::Said(said) => said.clone(),
+            Failure::NoSsh(detail) => t!("link-failed-no-ssh", detail = detail.as_str()),
+            Failure::NoAnswer => t!("link-failed-no-answer"),
+            Failure::Closed => t!("link-failed-closed"),
+            Failure::ServerFailed(None) => t!("link-failed-server"),
+            Failure::ServerFailed(Some(log)) => t!("link-failed-server-log", log = log.as_str()),
+            Failure::Unexpected => t!("link-failed-unexpected"),
+            Failure::OldStayed(detail) => t!("link-failed-old-stayed", detail = detail.as_str()),
+            // The window reaches no computer by address, and is never
+            // refused a handshake: the phone's reasons, worded as a line
+            // that broke.
+            Failure::Daemon(detail) | Failure::Unreachable(detail) | Failure::NotLetIn(detail) => {
+                t!("link-failed-daemon", detail = detail.as_str())
+            }
+            Failure::Here(detail) => t!("link-failed-here", detail = detail.as_str()),
+            Failure::Copy(detail) => t!("link-failed-copy", detail = detail.as_str()),
+        }
+    }
+}
 
 /// The label of an action, the same on every button that offers it.
 pub fn label(action: Action) -> String {

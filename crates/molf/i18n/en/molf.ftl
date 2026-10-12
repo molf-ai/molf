@@ -12,6 +12,7 @@ cli-conflicting-options = { $first } and { $second } cannot be used together.
 cli-no-folder-with = { $option } takes no folder.
 cli-revoke-alone = --revoke goes with --devices.
 cli-no-server = molf-server could not be run from beside molf: { $error }
+cli-server-missing = molf-server is missing: it should be at { $path }.
 
 ## The tray icon (TR4)
 

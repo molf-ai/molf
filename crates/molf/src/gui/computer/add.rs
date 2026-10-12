@@ -20,7 +20,8 @@ use gpui_kit::{
 
 use super::{
     line::LinkState,
-    link::{Describe as _, Failure, Refusal},
+    link::{Failure, Refusal},
+    status::Describe as _,
 };
 use crate::gui::{
     scale::{rems_from_px, scaled_px},

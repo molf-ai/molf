@@ -603,3 +603,28 @@ ureq` пуст. **Не проверено:** сборка флейка — ни 
 (`nix build` не запускался); изменение на Darwin прочитано по исходнику
 crane (`buildPhaseCargoCommand`, `installFromCargoBuildLog`), бинарь окна
 на Mac не смотрели.
+
+Шаг 3 сделан — транспорт из GUI. Запуск `ssh`, команда для той стороны,
+копия сервера и чтение первой строки `proxy` переехали из
+`gui/computer/link.rs` (было 1074 строки, стало 474) в
+`molf-client::reach`: `Local` — свой демон, `Ssh` — другой компьютер.
+Что держало их у окна, теперь дают параметрами: программу и переменные
+askpass, номер сборки, ход копии (замыкание вместо `LinkEvent::Installing`).
+`reach` отвечает своими `Fault` и `Unreached`, а не `Failure` ядра —
+`molf-client` не тянет `molf-core`; перевод в `Failure` и `Refusal` —
+десяток строк в `link.rs`. Первая строка `proxy` — `ProxyStatus` в
+`molf-proto`: его пишет `proxy.rs` и читает окно, строку `missing`
+оболочки тот же тип читает (тест на `printf`), неизвестный статус —
+`Unknown`, нет поля — значение по умолчанию, как было. `Describe` — в
+`computer/status.rs`. `server_beside_exe` — в `molf-client::daemon`, CLI
+окна больше не зовёт `gui`; «нет `molf-server` рядом» — свой вариант
+`NoServer::Missing` и своя фраза `cli-server-missing` вместо пути в
+слоте `cli-no-server`.
+
+Проверка: `cargo test --workspace --exclude live` зелёный, тесты
+`reach` (с подделкой `ssh`) идут в `cargo test -p molf-client` без окна;
+`cargo clippy --workspace --all-targets` без предупреждений; каталожный
+гейт зелёный; живой слой `cargo xtask live remote` (6 тестов с `sshd` на
+127.0.0.1), `other_build` и `smoke` зелёные; `molf --status` без
+`molf-server` рядом говорит новую фразу. **Не проверено:** `ssh` с Mac
+(живой слой на macOS не гонялся).

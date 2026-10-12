@@ -4698,6 +4698,7 @@ dependencies = [
  "molf-proto",
  "molf-tls",
  "rustls",
+ "tempfile",
  "tracing",
  "tungstenite",
 ]

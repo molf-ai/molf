@@ -8,7 +8,8 @@ publish.workspace = true
 # a screen it keeps — no GPUI, no pty, no engine, no decisions (those are
 # `molf-core`'s), and no knowledge of which executable is the daemon: the
 # caller hands that in. The window, the phone, the command line and the
-# tests all talk through this.
+# tests all talk through this; the way to a daemon — its socket here, `ssh`
+# to another computer (`reach`) — too.
 [dependencies]
 molf-proto.workspace = true
 # The phone's channel (MB5): the stream and the configuration of the TLS
@@ -20,6 +21,10 @@ molf-platform.workspace = true
 tungstenite.workspace = true
 futures.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+# `reach`'s tests: a stand-in `ssh` and a far side's home.
+tempfile = "3"
 
 [features]
 # `connect_tls`, the phone's way in (MB5), with rustls and ring under it. On

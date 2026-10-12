@@ -9,22 +9,25 @@
 
 use std::{
     cell::RefCell,
-    os::unix::net::UnixStream,
-    path::PathBuf,
     rc::Rc,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use molf_client::{Client, Event, daemon::NoDaemon};
+use molf_client::{
+    Client, Event,
+    daemon::{NoDaemon, server_beside_exe},
+    reach::{Askpass, Fault, Local, Ssh, Unreached},
+};
 use molf_platform::Dirs;
 use molf_proto::{
-    Call, CallError, CallResult, ClientHello, DESKTOP_VARS, Encoding, Machine, ProtocolError, Role, ServerHello,
-    Transport, Update,
+    Call, CallError, CallResult, ClientHello, DESKTOP_VARS, Encoding, Machine, ProtocolError, ProxyStatus, Role,
+    ServerHello, Transport, Update,
 };
-
-use crate::t;
 
 pub enum LinkEvent {
     /// Connected. The client is what the line's calls go through and what
@@ -80,36 +83,6 @@ impl Events {
 }
 
 pub use molf_core::line::{Attempt, Failure, Refusal};
-
-/// A failure in the window's words: molf's reason as a sentence of the
-/// catalogue, `ssh`'s words as they came (D222). The reason itself is the
-/// core's; only the wording is the window's.
-pub trait Describe {
-    fn describe(&self) -> String;
-}
-
-impl Describe for Failure {
-    fn describe(&self) -> String {
-        match self {
-            Failure::Said(said) => said.clone(),
-            Failure::NoSsh(detail) => t!("link-failed-no-ssh", detail = detail.as_str()),
-            Failure::NoAnswer => t!("link-failed-no-answer"),
-            Failure::Closed => t!("link-failed-closed"),
-            Failure::ServerFailed(None) => t!("link-failed-server"),
-            Failure::ServerFailed(Some(log)) => t!("link-failed-server-log", log = log.as_str()),
-            Failure::Unexpected => t!("link-failed-unexpected"),
-            Failure::OldStayed(detail) => t!("link-failed-old-stayed", detail = detail.as_str()),
-            // The window reaches no computer by address, and is never
-            // refused a handshake: the phone's reasons, worded as a line
-            // that broke.
-            Failure::Daemon(detail) | Failure::Unreachable(detail) | Failure::NotLetIn(detail) => {
-                t!("link-failed-daemon", detail = detail.as_str())
-            }
-            Failure::Here(detail) => t!("link-failed-here", detail = detail.as_str()),
-            Failure::Copy(detail) => t!("link-failed-copy", detail = detail.as_str()),
-        }
-    }
-}
 
 /// Another computer before its daemon has answered: nothing known but the
 /// name it goes by. This machine before its daemon answers is
@@ -263,12 +236,12 @@ impl Daemon {
 
 impl Backend for Daemon {
     fn replace_next(&self) {
-        self.replace.store(true, std::sync::atomic::Ordering::Release);
+        self.replace.store(true, Ordering::Release);
     }
 
     fn connect(&self, sender: Events) {
         let (dirs, encoding) = (self.dirs.clone(), self.encoding);
-        let replace = self.replace.swap(false, std::sync::atomic::Ordering::AcqRel);
+        let replace = self.replace.swap(false, Ordering::AcqRel);
         std::thread::Builder::new()
             .name("daemon-connect".into())
             .spawn(move || {
@@ -279,9 +252,9 @@ impl Backend for Daemon {
                 // Nothing in the window gives up on a daemon that is
                 // starting: a machine under load takes what it takes (DM1,
                 // D66), and the window says it is connecting.
-                let wait = molf_client::daemon::Wait::default();
-                let mut spawn = || molf_client::daemon::spawn(&server_binary()?, &dirs);
-                let stream = match molf_client::daemon::ensure(&dirs, this, Some(&mut spawn), replace, &wait) {
+                let local = Local::new(dirs.clone(), this);
+                let server = || server_beside_exe().map_err(std::io::Error::from);
+                let stream = match local.reach(server, replace) {
                     Ok(stream) => stream,
                     Err(NoDaemon::OtherBuild { build, sessions }) => {
                         let refusal = Refusal::OtherBuild { daemon: build, this: this.to_string(), sessions };
@@ -351,499 +324,115 @@ fn start_client<S: Transport>(
     drop(held);
 }
 
-/// Another computer's daemon (D201): the system's `ssh` to it, with its
-/// configuration, keys, `ProxyJump` and `known_hosts` as in a terminal, and
-/// `molf-server proxy` there joining the stream to the daemon's socket. The
-/// stream is one end of a socket pair whose other end is `ssh`'s stdin and
-/// stdout, so the connection is a unix socket like this machine's.
+/// Another computer's daemon (D201), through `molf_client::reach::Ssh`.
 ///
 /// This is the window's handle: when it goes, the computer is out of the
 /// window, and its `ssh` ends here and now — whatever thread is still
-/// waiting on it. The threads hold only [`Reach`], which ends nothing.
+/// waiting on it. The threads hold only the `Ssh`, which ends nothing.
 pub struct Remote {
-    reach: Arc<Reach>,
-}
-
-/// What the window's handle and its threads share.
-struct Reach {
-    /// What `ssh` knows the computer by.
-    name: String,
+    ssh: Arc<Ssh>,
     encoding: Encoding,
-    /// Where `ssh` keeps the master connection all lines to one host share.
-    control: PathBuf,
-    children: Mutex<Children>,
     /// The next attempt replaces a daemon of another build (D204).
-    replace: AtomicBool,
-    /// Where this window takes `ssh`'s questions (D213).
-    askpass: PathBuf,
-    /// A question of this computer's is open in the window: the waits
-    /// below are paused.
-    asking: AtomicBool,
-    /// `ssh` itself; another program in the tests.
-    program: PathBuf,
-    /// How long a copy may go without a byte moving (`put_file`).
-    stall: Duration,
+    replace: Arc<AtomicBool>,
 }
-
-/// The `ssh` processes of a computer: one trying or holding the line, one
-/// copying the server. Each is killed and waited for when it is done with
-/// or replaced, so none is left a zombie.
-#[derive(Default)]
-struct Children {
-    connect: Option<std::process::Child>,
-    install: Option<std::process::Child>,
-    /// The window let go of the computer: a process started after that is
-    /// ended at once.
-    gone: bool,
-}
-
-#[derive(Clone, Copy)]
-enum Slot {
-    Connect,
-    Install,
-}
-
-impl Children {
-    fn slot(&mut self, slot: Slot) -> &mut Option<std::process::Child> {
-        match slot {
-            Slot::Connect => &mut self.connect,
-            Slot::Install => &mut self.install,
-        }
-    }
-}
-
-fn end(mut child: std::process::Child) {
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-/// How long the first line may take: an `ssh` handshake, a jump host, a
-/// `molf-server` that starts its daemon in a login shell.
-const STATUS_WAIT: Duration = Duration::from_secs(60);
-/// How often the waits look whether a question is open, or a process ended.
-const STATUS_SLICE: Duration = Duration::from_millis(250);
-/// How long a copy of the server may go without a byte moving before it is
-/// given up: the line is dead, and Installing must not show for ever.
-const INSTALL_STALL: Duration = Duration::from_secs(60);
 
 impl Remote {
     pub fn new(name: String, dirs: &Dirs, encoding: Encoding) -> Self {
-        Self::with_program(name, dirs, encoding, PathBuf::from("ssh"), INSTALL_STALL)
-    }
-
-    fn with_program(name: String, dirs: &Dirs, encoding: Encoding, program: PathBuf, stall: Duration) -> Self {
-        Self {
-            reach: Arc::new(Reach {
-                name,
-                encoding,
-                control: dirs.runtime.join("ssh-%C"),
-                children: Mutex::default(),
-                replace: AtomicBool::new(false),
-                askpass: crate::askpass::socket(&dirs.runtime),
-                asking: AtomicBool::new(false),
-                program,
-                stall,
-            }),
-        }
-    }
-}
-
-impl Reach {
-    /// `ssh` to this computer with the window's options: one master
-    /// connection per host, questions asked in the window (D201, D213).
-    fn ssh(&self) -> std::process::Command {
-        let mut ssh = std::process::Command::new(&self.program);
-        ssh.arg("-T")
-            .args(["-o", "ControlMaster=auto"])
-            .arg("-o")
-            .arg(format!("ControlPath={}", self.control.display()))
-            .args(["-o", "ControlPersist=60"])
-            // A line that died is found out within a minute, not at the
-            // next keystroke.
-            .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]);
-        if let Ok(me) = std::env::current_exe() {
-            ssh.env("SSH_ASKPASS", me)
-                .env("SSH_ASKPASS_REQUIRE", "force")
-                .env(crate::askpass::VARIABLE, &self.askpass)
-                .env(crate::askpass::COMPUTER, &self.name);
-        }
-        ssh
-    }
-
-    /// `child` becomes the one in `slot`, ending the one before; a computer
-    /// already out of the window ends it at once instead. Its pid, while
-    /// kept.
-    fn keep(&self, slot: Slot, child: std::process::Child) -> Option<u32> {
-        let mut children = self.children.lock().unwrap();
-        if children.gone {
-            drop(children);
-            end(child);
-            return None;
-        }
-        let id = child.id();
-        if let Some(old) = children.slot(slot).replace(child) {
-            end(old);
-        }
-        Some(id)
-    }
-
-    /// The process in `slot` is done with, if it is still `id`.
-    fn release(&self, slot: Slot, id: u32) {
-        let mut children = self.children.lock().unwrap();
-        let taken = match children.slot(slot) {
-            kept @ Some(_) if kept.as_ref().is_some_and(|c| c.id() == id) => kept.take(),
-            _ => None,
-        };
-        drop(children);
-        if let Some(child) = taken {
-            end(child);
-        }
-    }
-
-    /// Whether `id` in `slot` has exited, reaping it if so; `None` when it
-    /// is no longer there — replaced, or ended by the window letting go.
-    fn exited(&self, slot: Slot, id: u32) -> Option<Option<std::process::ExitStatus>> {
-        let mut children = self.children.lock().unwrap();
-        let kept = children.slot(slot);
-        let child = kept.as_mut().filter(|c| c.id() == id)?;
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                kept.take();
-                Some(Some(status))
-            }
-            Ok(None) => Some(None),
-            // Not ours to wait for any more: as good as gone, and not a
-            // success.
-            Err(_) => {
-                use std::os::unix::process::ExitStatusExt as _;
-                kept.take();
-                Some(Some(std::process::ExitStatus::from_raw(1 << 8)))
-            }
-        }
-    }
-
-    /// The `ssh` holding a line that came up is reaped when it ends — the
-    /// line closed, the network went — rather than staying a zombie until
-    /// the next attempt.
-    fn reap_when_done(self: &Arc<Self>, id: u32) {
-        let this = Arc::downgrade(self);
-        let _ = std::thread::Builder::new().name("ssh-reaper".into()).spawn(move || {
-            loop {
-                std::thread::sleep(STATUS_SLICE * 4);
-                let Some(reach) = this.upgrade() else { return };
-                if !matches!(reach.exited(Slot::Connect, id), Some(None)) {
-                    return;
-                }
-            }
+        // `ssh` asks its questions through this very executable, which
+        // takes them to this window's socket (D213).
+        let askpass = std::env::current_exe().ok().map(|me| Askpass {
+            program: me,
+            env: vec![
+                (crate::askpass::VARIABLE.into(), crate::askpass::socket(&dirs.runtime).into()),
+                (crate::askpass::COMPUTER.into(), name.clone().into()),
+            ],
         });
-    }
-
-    /// Copies this executable's `molf-server` to `path` over there (D212).
-    fn put_server(&self, path: &str, events: &Events) -> Result<(), Failure> {
-        let local = server_binary().map_err(|e| Failure::Copy(e.to_string()))?;
-        self.put_file(&local, path, events)
-    }
-
-    /// Copies `local` to `path` over there: into a file beside it, made
-    /// executable, then moved in place, so a copy cut short never passes for
-    /// the server. A copy that stalls for `stall` (not counting a question
-    /// being answered) is given up, and one whose computer is taken out of
-    /// the window ends with it.
-    fn put_file(&self, local: &std::path::Path, path: &str, events: &Events) -> Result<(), Failure> {
-        use std::{
-            io::{Read as _, Write as _},
-            sync::atomic::{AtomicU64, Ordering},
-        };
-        let mut file = std::fs::File::open(local).map_err(|e| Failure::Copy(format!("{}: {e}", local.display())))?;
-        let size = file.metadata().map(|m| m.len()).unwrap_or(0);
-        let quoted = format!("'{}'", path.replace('\'', r"'\''"));
-        let script = format!(
-            "mkdir -p \"$(dirname {quoted})\" && cat > {quoted}.part && chmod 755 {quoted}.part && mv {quoted}.part {quoted}"
-        );
-        let mut ssh = self.ssh();
-        ssh.arg("--")
-            .arg(&self.name)
-            .arg(format!("sh -c '{}'", script.replace('\'', r"'\''")))
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped());
-        let mut child = ssh.spawn().map_err(|e| Failure::NoSsh(e.to_string()))?;
-        drop(ssh);
-        let mut stdin = child.stdin.take().ok_or(Failure::Closed)?;
-        let (said, reader) = self.listen(&mut child);
-        let Some(id) = self.keep(Slot::Install, child) else { return Err(Failure::Closed) };
-        // The bytes go from a thread of their own: a stalled `ssh` blocks
-        // the write, and only a kill of it unblocks the write with an error.
-        let sent = Arc::new(AtomicU64::new(0));
-        let writer = {
-            let (sent, events) = (sent.clone(), events.clone());
-            std::thread::spawn(move || -> std::io::Result<()> {
-                let mut buffer = vec![0u8; 256 * 1024];
-                loop {
-                    let read = file.read(&mut buffer)?;
-                    if read == 0 {
-                        return Ok(());
-                    }
-                    stdin.write_all(&buffer[..read])?;
-                    let now = sent.fetch_add(read as u64, Ordering::AcqRel) + read as u64;
-                    events.send(LinkEvent::Installing { sent: now, size });
-                }
-            })
-        };
-        let (mut seen, mut idle) = (0, Duration::ZERO);
-        let status = loop {
-            match self.exited(Slot::Install, id) {
-                Some(Some(status)) => break Some(status),
-                // Ended by the window letting go of the computer.
-                None => break None,
-                Some(None) => {}
-            }
-            std::thread::sleep(STATUS_SLICE);
-            let now = sent.load(Ordering::Acquire);
-            if now != seen {
-                (seen, idle) = (now, Duration::ZERO);
-            } else if !self.asking.load(Ordering::Acquire) {
-                idle += STATUS_SLICE;
-            }
-            if idle >= self.stall {
-                tracing::warn!(computer = %self.name, "the copy of molf-server stalled at {now} of {size} bytes");
-                self.release(Slot::Install, id);
-                let _ = writer.join();
-                return Err(Failure::NoAnswer);
-            }
-        };
-        let written = writer.join().unwrap_or_else(|_| Err(std::io::Error::other("the copy panicked")));
-        if let Some(reader) = reader {
-            let _ = reader.join();
-        }
-        let Some(status) = status else { return Err(Failure::Closed) };
-        if status.success() && written.is_ok() && sent.load(Ordering::Acquire) == size {
-            return Ok(());
-        }
-        if let Err(error) = written {
-            tracing::debug!(computer = %self.name, "the copy of molf-server broke off: {error}");
-        }
-        let said = said.lock().unwrap().clone();
-        Err(if said.is_empty() { Failure::Closed } else { Failure::Said(said) })
-    }
-
-    /// What `ssh` says goes to the log as it comes; the last of it is the
-    /// reason when nothing else is.
-    fn listen(&self, child: &mut std::process::Child) -> (Arc<Mutex<String>>, Option<std::thread::JoinHandle<()>>) {
-        let said = Arc::new(Mutex::new(String::new()));
-        let reader = child.stderr.take().map(|stderr| {
-            let (said, name) = (said.clone(), self.name.clone());
-            std::thread::spawn(move || {
-                use std::io::BufRead as _;
-                for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
-                    tracing::info!(computer = %name, "ssh: {line}");
-                    *said.lock().unwrap() = line;
-                }
-            })
-        });
-        (said, reader)
-    }
-
-    fn attempt(self: &Arc<Self>) -> Result<UnixStream, Outcome> {
-        let failed = |error: std::io::Error| Outcome::Failed(Failure::Daemon(error.to_string()));
-        let (ours, theirs) = UnixStream::pair().map_err(failed)?;
-        let replace = self.replace.swap(false, std::sync::atomic::Ordering::AcqRel);
-        let mut ssh = self.ssh();
-        ssh.arg("--").arg(&self.name).arg(remote_command(env!("MOLF_BUILD"), replace));
-        let into = theirs.try_clone().map_err(failed)?;
-        ssh.stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(into)))
-            .stdout(std::process::Stdio::from(std::os::fd::OwnedFd::from(theirs)))
-            .stderr(std::process::Stdio::piped());
-        let mut child = ssh.spawn().map_err(|e| Outcome::Failed(Failure::NoSsh(e.to_string())))?;
-        // The command holds its copies of the other end: kept, they hide
-        // `ssh` going away, and a refused sign-in waits out the status
-        // line's minute instead of being heard at once.
-        drop(ssh);
-        let (said, reader) = self.listen(&mut child);
-        // Kept before the wait, so that the window letting go of the
-        // computer meanwhile ends it — and with it the wait.
-        let Some(id) = self.keep(Slot::Connect, child) else { return Err(Outcome::Failed(Failure::Closed)) };
-        let mut stream = ours;
-        let status = match status_line(&mut stream, STATUS_WAIT, &self.asking) {
-            Ok(status) => status,
-            Err(error) => {
-                let timed_out = matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
-                // Done with either way: ended and waited for, so its last
-                // words are through the pipe before they are taken.
-                self.release(Slot::Connect, id);
-                if let Some(reader) = reader {
-                    let _ = reader.join();
-                }
-                let said = said.lock().unwrap().clone();
-                tracing::debug!(computer = %self.name, "no status line: {error}");
-                return Err(Outcome::Failed(match () {
-                    _ if !said.is_empty() => Failure::Said(said),
-                    _ if timed_out => Failure::NoAnswer,
-                    _ => Failure::Closed,
-                }));
-            }
-        };
-        let refused = |outcome| {
-            // Nothing more is wanted of this `ssh`.
-            self.release(Slot::Connect, id);
-            Err(outcome)
-        };
-        match status.get("status").and_then(|s| s.as_str()) {
-            Some("ready") => {
-                self.reap_when_done(id);
-                Ok(stream)
-            }
-            Some("build_mismatch") => refused(Outcome::Refused(Refusal::OtherBuild {
-                daemon: text(&status, "daemon"),
-                this: text(&status, "proxy"),
-                sessions: status.get("sessions").and_then(|n| n.as_u64()).map(|n| n as usize),
-            })),
-            Some("missing") => refused(Outcome::Refused(Refusal::ServerMissing {
-                build: env!("MOLF_BUILD").to_string(),
-                platform: text(&status, "platform"),
-                path: text(&status, "path"),
-            })),
-            Some("failed") => {
-                let log = Some(text(&status, "log")).filter(|log| !log.is_empty());
-                refused(Outcome::Failed(Failure::ServerFailed(log)))
-            }
-            _ => {
-                tracing::warn!(computer = %self.name, "the proxy said {status}");
-                refused(Outcome::Failed(Failure::Unexpected))
-            }
-        }
+        Self { ssh: Arc::new(Ssh::new(name, &dirs.runtime, askpass)), encoding, replace: Arc::default() }
     }
 }
 
-/// What runs over there, through whatever shell the account has: this
-/// build's server, handed over to its proxy, from the first place that has
-/// one (D202, D228) — the copy the window puts there, a Linux archive's
-/// `~/.local/bin`, a Mac's `molf.app`, then `PATH`, where nix and packages
-/// put it. A `molf-server` of another build is passed over: the window
-/// would not understand it (D99). None — a line saying where the copy goes,
-/// and on what. Plain `sh` (`dash` will do) whatever the login shell is,
-/// and no single quote inside, so fish and csh pass it through untouched.
-///
-/// The known places are tried by name, `PATH` last: `ssh host cmd` reads no
-/// profile, so Homebrew's, `~/.local/bin` and an app bundle are not on it.
-fn remote_command(build: &str, replace: bool) -> String {
-    let proxy = if replace { "proxy --replace" } else { "proxy" };
-    let script = format!(
-        r#"b="{build}"; c="$HOME/.molf/server/$b/molf-server"; for f in "$c" "$HOME/.local/bin/molf-server" "/Applications/molf.app/Contents/MacOS/molf-server" "$HOME/Applications/molf.app/Contents/MacOS/molf-server" "$(command -v molf-server 2>/dev/null)"; do if [ -n "$f" ] && [ -x "$f" ] && [ "$("$f" version 2>/dev/null)" = "$b" ]; then exec "$f" {proxy}; fi; done; printf '{{"status":"missing","platform":"%s","path":"%s"}}\n' "$(uname -sm)" "$c""#
-    );
-    // The script's own quotes are single ones only in printf's format,
-    // which the outer single quotes cannot hold: they are closed and
-    // reopened around a quoted one, the usual `'\''`.
-    format!("sh -c '{}'", script.replace('\'', r"'\''"))
-}
-
-enum Outcome {
-    Refused(Refusal),
-    Failed(Failure),
-}
-
-fn text(status: &serde_json::Value, field: &str) -> String {
-    status.get(field).and_then(|v| v.as_str()).unwrap_or_default().to_string()
-}
-
-/// The proxy's first line, a byte at a time: whatever follows it is the
-/// protocol and must stay in the socket (D204). `wait` is counted only
-/// while nobody is answering a question of `ssh`'s (`asking`): a person
-/// typing a passphrase is not a computer out of reach.
-fn status_line(stream: &mut UnixStream, wait: Duration, asking: &AtomicBool) -> std::io::Result<serde_json::Value> {
-    use std::io::Read as _;
-    let slice = STATUS_SLICE.min(wait);
-    stream.set_read_timeout(Some(slice))?;
-    let mut waited = Duration::ZERO;
-    let mut line = Vec::new();
-    let mut byte = [0u8];
-    loop {
-        // One byte: a timed-out read takes nothing from the stream.
-        match stream.read_exact(&mut byte) {
-            Ok(()) => {}
-            Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
-                if !asking.load(std::sync::atomic::Ordering::Acquire) {
-                    waited += slice;
-                }
-                if waited >= wait {
-                    return Err(error);
-                }
-                continue;
-            }
-            Err(error) => return Err(error),
+/// Why a try at another computer ended, as the line takes it. The build a
+/// missing server should be is this one: the window asked for it.
+fn unreached(unreached: Unreached) -> LinkEvent {
+    match unreached {
+        Unreached::Fault(fault) => LinkEvent::Failed(failure(fault)),
+        Unreached::Answered(ProxyStatus::BuildMismatch { daemon, proxy, sessions }) => {
+            LinkEvent::Refused(Refusal::OtherBuild { daemon, this: proxy, sessions })
         }
-        if byte[0] == b'\n' {
-            break;
+        Unreached::Answered(ProxyStatus::Missing { platform, path }) => {
+            LinkEvent::Refused(Refusal::ServerMissing { build: env!("MOLF_BUILD").to_string(), platform, path })
         }
-        line.push(byte[0]);
-        if line.len() > 4096 {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "no status line"));
+        Unreached::Answered(ProxyStatus::Failed { log }) => {
+            LinkEvent::Failed(Failure::ServerFailed(log.filter(|log| !log.is_empty())))
         }
+        Unreached::Answered(ProxyStatus::Ready | ProxyStatus::Unknown) => LinkEvent::Failed(Failure::Unexpected),
     }
-    stream.set_read_timeout(None)?;
-    serde_json::from_slice(&line).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+fn failure(fault: Fault) -> Failure {
+    match fault {
+        Fault::Said(said) => Failure::Said(said),
+        Fault::NoSsh(detail) => Failure::NoSsh(detail),
+        Fault::NoAnswer => Failure::NoAnswer,
+        Fault::Closed => Failure::Closed,
+        Fault::Socket(detail) => Failure::Daemon(detail),
+        Fault::Copy(detail) => Failure::Copy(detail),
+    }
 }
 
 impl Backend for Remote {
     fn connect(&self, sender: Events) {
-        let this = self.reach.clone();
+        let (ssh, encoding) = (self.ssh.clone(), self.encoding);
+        let replace = self.replace.swap(false, Ordering::AcqRel);
         std::thread::Builder::new()
             .name("remote-connect".into())
-            .spawn(move || match this.attempt() {
+            .spawn(move || match ssh.connect(env!("MOLF_BUILD"), replace) {
                 Ok(stream) => {
                     let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
-                    let connection =
-                        molf_client::over(stream, this.encoding, ClientHello::new(&name, Role::WindowAfar));
+                    let connection = molf_client::over(stream, encoding, ClientHello::new(&name, Role::WindowAfar));
                     start_client(connection, &sender, Failure::Daemon);
                 }
-                Err(Outcome::Refused(refusal)) => {
-                    sender.send(LinkEvent::Refused(refusal));
-                }
-                Err(Outcome::Failed(reason)) => {
-                    sender.send(LinkEvent::Failed(reason));
+                Err(why) => {
+                    sender.send(unreached(why));
                 }
             })
             .expect("connect thread");
     }
 
     fn replace_next(&self) {
-        self.reach.replace.store(true, std::sync::atomic::Ordering::Release);
+        self.replace.store(true, Ordering::Release);
     }
 
     fn asking(&self, open: bool) {
-        self.reach.asking.store(open, std::sync::atomic::Ordering::Release);
+        self.ssh.asking(open);
     }
 
+    /// This executable's `molf-server` to `path` over there (D212).
     fn install(&self, path: String, events: Events) {
-        let this = self.reach.clone();
+        let ssh = self.ssh.clone();
         std::thread::Builder::new()
             .name("remote-install".into())
             .spawn(move || {
-                let outcome = this.put_server(&path, &events);
+                let progress = events.clone();
+                let outcome = match server_beside_exe() {
+                    Ok(local) => ssh
+                        .put_file(&local, &path, move |sent, size| {
+                            progress.send(LinkEvent::Installing { sent, size });
+                        })
+                        .map_err(failure),
+                    Err(error) => Err(Failure::Copy(error.to_string())),
+                };
                 events.send(LinkEvent::Installed(outcome));
             })
             .expect("install thread");
     }
 }
 
-/// What `uname -sm` says here: a server of this machine runs on a computer
-/// that says the same (D212).
-pub fn platform_here() -> Option<String> {
-    let out = std::process::Command::new("uname").arg("-sm").output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
 impl Drop for Remote {
     /// The window let go of the computer: its line and its copy end here
-    /// and now, and whatever its threads start after this is ended at once.
-    /// The connection itself said goodbye already (`Link`'s drop).
+    /// and now. The connection itself said goodbye already (`Link`'s drop).
     fn drop(&mut self) {
-        let (connect, install) = {
-            let mut children = self.reach.children.lock().unwrap();
-            children.gone = true;
-            (children.connect.take(), children.install.take())
-        };
-        connect.into_iter().chain(install).for_each(end);
+        self.ssh.let_go();
     }
 }
 
@@ -852,223 +441,34 @@ fn desktop() -> Vec<(String, String)> {
     DESKTOP_VARS.iter().filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?))).collect()
 }
 
-/// `molf-server` beside this executable: one delivery, one build (D99).
-pub(crate) fn server_binary() -> std::io::Result<std::path::PathBuf> {
-    let server = std::env::current_exe()?.with_file_name("molf-server");
-    if server.is_file() {
-        Ok(server)
-    } else {
-        Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{} is missing", server.display())))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::computer::status::Describe as _;
 
-    /// The command survives `sh -c` as one word and prints a status line
-    /// a window can read when the server is not there.
-    #[test]
-    fn the_remote_command_says_where_the_server_was_looked_for() {
-        let home = tempfile::tempdir().unwrap();
-        let out = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(remote_command("abc123", false))
-            .env("HOME", home.path())
-            .output()
-            .unwrap();
-        let line = String::from_utf8(out.stdout).unwrap();
-        let status: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
-        assert_eq!(status["status"], "missing");
-        assert!(status["path"].as_str().unwrap().ends_with(".molf/server/abc123/molf-server"));
-        assert!(!status["platform"].as_str().unwrap().is_empty());
-    }
-
-    /// A `molf-server` of `build` at `path`: says its build, and what it
-    /// was run as otherwise.
-    fn server_at(path: &std::path::Path, build: &str) {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let script = format!("#!/bin/sh\nif [ \"$1\" = version ]; then echo {build}; else echo \"ran $0 $*\"; fi\n");
-        std::fs::write(path, script).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-
-    /// What the far side prints for `remote_command`, with `home` as its
-    /// `HOME` and `bin` first on a `PATH` that has nothing else of molf's.
-    fn far_side(home: &std::path::Path, bin: &std::path::Path) -> String {
-        let path = format!("{}:/usr/bin:/bin:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-        // The test's own PATH may hold a real molf-server: it goes after a
-        // shadow that is of no build.
-        let out = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(remote_command("abc123", false))
-            .env("HOME", home)
-            .env("PATH", path)
-            .output()
-            .unwrap();
-        String::from_utf8(out.stdout).unwrap()
-    }
-
-    /// Each place is found, in its order; another build is passed over;
-    /// none is `missing` with the copy's place.
-    #[test]
-    fn the_server_is_looked_for_where_molf_is_installed() {
-        let home = tempfile::tempdir().unwrap();
-        let bin = tempfile::tempdir().unwrap();
-        let (h, b) = (home.path(), bin.path());
-        // A shadow of no build first on PATH, so that a real one further on
-        // is never what the test finds.
-        server_at(&b.join("molf-server"), "zzz");
-        assert!(far_side(h, b).contains("\"status\":\"missing\""));
-        assert!(far_side(h, b).contains(".molf/server/abc123/molf-server"));
-
-        server_at(&b.join("molf-server"), "abc123");
-        assert_eq!(far_side(h, b).trim(), format!("ran {}/molf-server proxy", b.display()), "from PATH");
-
-        let app = h.join("Applications/molf.app/Contents/MacOS/molf-server");
-        server_at(&app, "abc123");
-        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", app.display()), "an app before PATH");
-
-        let local = h.join(".local/bin/molf-server");
-        server_at(&local, "other");
-        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", app.display()), "another build passed over");
-        server_at(&local, "abc123");
-        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", local.display()), "~/.local/bin before an app");
-
-        let copy = h.join(".molf/server/abc123/molf-server");
-        server_at(&copy, "abc123");
-        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", copy.display()), "the window's copy first");
-    }
-
-    /// A stand-in for `ssh`: a script that ignores its arguments. Written
-    /// by a child, not by the test: a neighbour test forking while this
-    /// process held the file open for writing would carry the descriptor
-    /// into its child, and the exec here would fail with `ETXTBSY` ("Text
-    /// file busy") — a child's descriptor dies with the child.
-    fn fake_ssh(dir: &std::path::Path, body: &str) -> PathBuf {
-        let path = dir.join("ssh");
-        let written = std::process::Command::new("/bin/sh")
-            .args(["-c", r#"printf '%s\n' '#!/bin/sh' "$1" > "$2" && chmod 755 "$2""#, "sh", body])
-            .arg(&path)
-            .status()
-            .unwrap();
-        assert!(written.success());
-        path
-    }
-
-    fn remote(dir: &std::path::Path, body: &str, stall: Duration) -> Remote {
-        let dirs = Dirs::new(dir.join("c"), dir.join("s"), dir.join("r"));
-        Remote::with_program("devbox".into(), &dirs, Encoding::MessagePack, fake_ssh(dir, body), stall)
-    }
-
-    fn nothing_kept(remote: &Arc<Reach>) -> bool {
-        let children = remote.children.lock().unwrap();
-        children.connect.is_none() && children.install.is_none()
-    }
-
-    /// A copy that stops moving is given up, and its `ssh` is ended and
-    /// waited for: Installing does not show for ever.
-    #[test]
-    fn a_stalled_copy_is_given_up() {
-        let dir = tempfile::tempdir().unwrap();
-        let remote = remote(dir.path(), "exec sleep 30", Duration::from_millis(500));
-        let big = dir.path().join("molf-server");
-        std::fs::write(&big, vec![0u8; 4 << 20]).unwrap();
-        let events = Events { attempt: None, sender: unbounded().0 };
-        let started = std::time::Instant::now();
-        assert_eq!(remote.reach.put_file(&big, "/x/molf-server", &events), Err(Failure::NoAnswer));
-        assert!(started.elapsed() < Duration::from_secs(5));
-        assert!(nothing_kept(&remote.reach));
-    }
-
-    /// A computer taken out of the window ends its copy and its attempt at
-    /// once, not when they would have given up by themselves.
-    #[test]
-    fn what_a_computer_runs_ends_with_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let remote = remote(dir.path(), "exec sleep 30", Duration::from_secs(60));
-        let big = dir.path().join("molf-server");
-        std::fs::write(&big, vec![0u8; 4 << 20]).unwrap();
-        let reach = remote.reach.clone();
-        let copy = std::thread::spawn(move || {
-            let events = Events { attempt: None, sender: unbounded().0 };
-            reach.put_file(&big, "/x/molf-server", &events)
-        });
-        let reach = remote.reach.clone();
-        let attempt =
-            std::thread::spawn(move || reach.attempt().err().map(|outcome| matches!(outcome, Outcome::Failed(_))));
-        std::thread::sleep(Duration::from_millis(500));
-        let started = std::time::Instant::now();
-        let reach = remote.reach.clone();
-        drop(remote);
-        assert_eq!(copy.join().unwrap(), Err(Failure::Closed));
-        assert_eq!(attempt.join().unwrap(), Some(true));
-        assert!(started.elapsed() < Duration::from_secs(5));
-        assert!(nothing_kept(&reach));
-    }
-
-    /// An `ssh` that fails is waited for — no zombie until the next try —
-    /// and its own last words are the reason.
-    #[test]
-    fn a_failed_attempt_leaves_no_process_and_keeps_ssh_words() {
-        let dir = tempfile::tempdir().unwrap();
-        let remote = remote(
-            dir.path(),
-            "echo 'ssh: connect to host devbox port 22: Connection refused' >&2; exit 255",
-            INSTALL_STALL,
-        );
-        let outcome = remote.reach.attempt().err().unwrap();
-        assert!(matches!(
-            outcome,
-            Outcome::Failed(Failure::Said(said)) if said == "ssh: connect to host devbox port 22: Connection refused"
-        ));
-        assert!(nothing_kept(&remote.reach));
-        let quiet = tempfile::tempdir().unwrap();
-        let remote = super::tests::remote(quiet.path(), "exit 255", INSTALL_STALL);
-        assert!(matches!(remote.reach.attempt().err().unwrap(), Outcome::Failed(Failure::Closed)));
-    }
-
-    /// molf there could not start its daemon: the reason is that, with
+    /// molf there could not start its daemon: the window says so with
     /// where its log is there — not "no answer" (RM5).
     #[test]
     fn a_daemon_that_could_not_start_there_names_its_log() {
-        let dir = tempfile::tempdir().unwrap();
-        let remote = remote(
-            dir.path(),
-            r#"echo '{"status":"failed","log":"/home/u/.local/state/molf/daemon.log"}'"#,
-            INSTALL_STALL,
-        );
-        let failure = match remote.reach.attempt().err().unwrap() {
-            Outcome::Failed(failure) => failure,
-            Outcome::Refused(refusal) => panic!("{refusal:?}"),
+        let log = "/home/u/.local/state/molf/daemon.log";
+        let LinkEvent::Failed(failure) = unreached(Unreached::Answered(ProxyStatus::Failed { log: Some(log.into()) }))
+        else {
+            panic!("not a failure")
         };
-        assert_eq!(failure, Failure::ServerFailed(Some("/home/u/.local/state/molf/daemon.log".into())));
-        assert!(failure.describe().contains("/home/u/.local/state/molf/daemon.log"));
-        let quiet = tempfile::tempdir().unwrap();
-        let remote = super::tests::remote(quiet.path(), r#"echo '{"status":"failed"}'"#, INSTALL_STALL);
-        assert!(matches!(remote.reach.attempt().err().unwrap(), Outcome::Failed(Failure::ServerFailed(None))));
+        assert_eq!(failure, Failure::ServerFailed(Some(log.into())));
+        assert!(failure.describe().contains(log));
+        let empty = unreached(Unreached::Answered(ProxyStatus::Failed { log: Some(String::new()) }));
+        assert!(matches!(empty, LinkEvent::Failed(Failure::ServerFailed(None))));
     }
 
-    /// The wait for the status line stands still while a question is
-    /// open, and runs out once none is.
+    /// The server missing there is missing of this build, the one the
+    /// window asked for.
     #[test]
-    fn the_status_wait_pauses_while_a_question_is_open() {
-        use std::io::Write as _;
-        let wait = Duration::from_millis(300);
-        let (mut ours, mut theirs) = UnixStream::pair().unwrap();
-        let asking = AtomicBool::new(true);
-        let writer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(900));
-            theirs.write_all(b"{\"status\":\"ready\"}\n").unwrap();
-            theirs
-        });
-        let status = status_line(&mut ours, wait, &asking).expect("not out of time while asked");
-        assert_eq!(status["status"], "ready");
-        let _theirs = writer.join().unwrap();
-        asking.store(false, std::sync::atomic::Ordering::Release);
-        let started = std::time::Instant::now();
-        assert!(status_line(&mut ours, wait, &asking).is_err());
-        assert!(started.elapsed() < Duration::from_secs(2));
+    fn a_missing_server_is_of_this_build() {
+        let missing = ProxyStatus::Missing { platform: "Linux x86_64".into(), path: "/h/molf-server".into() };
+        let LinkEvent::Refused(Refusal::ServerMissing { build, .. }) = unreached(Unreached::Answered(missing)) else {
+            panic!("not refused")
+        };
+        assert_eq!(build, env!("MOLF_BUILD"));
     }
 }

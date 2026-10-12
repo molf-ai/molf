@@ -663,3 +663,32 @@ askpass, номер сборки, ход копии (замыкание вмес
 списка: окно пропускает `Rows` и `Refused` (`shell/sessions.rs`), телефон —
 `Arranged` (`api.rs`). **Не проверено:** живые слои (`cargo xtask live`,
 `mobile-live`) не гонялись.
+
+Шаг 5 — телефон без решений. То, что телефон решал сам на Kotlin, теперь
+у ядра. Stop: `stop_of` отвечает `Ask` или `Kill` с поколением
+(`Sessions::stop`), `stop_session` гасит именно его. Куда открыть новую
+сессию — `spawn_targets()` (`Sessions::spawn_targets`, им же собирает
+«New session on…» окно). Место строки, которую несут, — `carry` ядра
+(`molf_core::sessions::carry`): жест говорит только, над чем строка, и
+спрашивает ядро, когда это меняется, а не на каждом кадре; TalkBack —
+тем же вызовом. Что показывает дом — вариант `Current { All, Host }`
+вместо строки `*all*`, правило «просили → запомненный → первый, «все» от
+двух» — `current(wanted)`; строка прежних сборок в блобе читается как
+«не выбрано», блоб грузится. Уведомления — `Notice` по тому, что не
+вышло, а не код провода: отказ переименования больше не говорит про
+ввод; `when` в `App.kt` исчерпывающий, у `VoiceDisabled` своя фраза,
+неудачный `spawn` говорит ядро. Ряды клавиш до демона — умолчания
+`daemon.jsonc` через `extra_keys(host)`: у `molf-mobile` ребро к
+`molf-settings` без `notify`, замер — +116 КБ к 7,4 МБ библиотеки без
+символов (release на хосте); копия `DefaultExtraKeys` ушла.
+`voice_enabled` ушёл — голос одним полем `HostInfo.voice`.
+`CoreError::Failed` из `pair` и `spawn` сначала пишет причину `warn!`.
+
+Проверка: `cargo test --workspace --exclude live`, `cargo clippy
+--workspace --all-targets`, `cargo fmt --check`, `cargo test -p
+molf-mobile` — зелёные; Android `testDebugUnitTest --rerun
+verifyRoborazziDebug lintDebug` зелёный, эталоны не менялись (жесты
+переноса в `ScreensTest` идут через настоящий `carry`); `cargo xtask
+mobile-live` — `hosts sessions terminal manage background` зелёные, `select` отдельным
+прогоном тоже,
+`voice` пропущен без `GEMINI_API_KEY`.

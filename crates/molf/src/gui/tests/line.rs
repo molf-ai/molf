@@ -91,7 +91,7 @@ fn a_line_lost_while_registering_is_reconnected(cx: &mut TestAppContext) {
     assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::Reconnecting);
 
     *daemon.0.register.borrow_mut() = None;
-    cx.executor().advance_clock(crate::gui::computer::reconnect::RECONNECT_AFTER);
+    cx.executor().advance_clock(crate::gui::computer::origin::RECONNECT_AFTER);
     cx.run_until_parked();
     assert_eq!(link_state(cx), crate::gui::computer::line::LinkState::Connected);
 }

@@ -1,66 +1,28 @@
-//! The line to one computer's daemon (PR7, PR16): how it stands, the calls
-//! answered in their place among the updates, the seat (A4), the list of
-//! sessions, and what happens when the line is lost.
+//! The line to one computer's daemon, as the window carries it out: what
+//! comes back from the link is turned into events of the line's core
+//! (`molf_core::line`), and what the core answers is done here — a try
+//! started, a timer set, the seat or the list asked for, a window opened,
+//! molf quit. The calls answered in their place among the updates (A5) and
+//! what the daemon said of itself are kept here too; every decision about
+//! the line is the core's.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, time::Duration};
 
 use futures::StreamExt as _;
 use gpui_kit::Context;
-use molf_client::Client;
-use molf_proto::{Call, CallResult, DaemonProblem, Machine, RefusedReason, SessionInfo, WirePath};
+use molf_core::line::{Effect, Event, Seat, Timer};
+use molf_proto::{Call, CallResult, DaemonProblem, Machine, RefusedReason, SessionInfo, SettingEdit, WirePath};
 
-use crate::{
-    gui::{
-        computer::{
-            link::{self, Backend, Link},
-            origin::{Origin, Seat},
-            reconnect::{Next, Reconnect},
-        },
-        shell::{Shell, settings::DaemonView},
-        table::{Computer, HERE},
+pub use molf_core::line::LinkState;
+
+use crate::gui::{
+    computer::{
+        link::{self, Backend, Link, LinkEvent},
+        origin::Origin,
     },
-    t,
+    shell::{Shell, settings::DaemonView},
+    table::{Computer, HERE},
 };
-
-/// Where the line to the daemon stands (PR7).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LinkState {
-    Connecting,
-    Connected,
-    /// Lost; the next attempt is on its way.
-    Reconnecting,
-    Failed(link::Failure),
-    /// After a reconnect another window process holds the daemon's seat
-    /// (A4): this one no longer hears of changes.
-    SeatTaken,
-    /// Connected, but the daemon did not send its list of sessions; the
-    /// reason as words.
-    NoSessionList(String),
-    /// Another computer's daemon was stopped on purpose; it is not started
-    /// again from here by itself (PR16).
-    Stopped,
-    /// Another computer cannot be served as it is: no server of this build
-    /// there, or a daemon of another build (D202, D204). Waits for the
-    /// person.
-    Refused(link::Refusal),
-    /// `ssh` was not let in — a refused key or password, a host key not
-    /// trusted, a question answered no — with what `ssh` said last. Not
-    /// tried again by itself: the next try would ask, or fail, the same
-    /// way (D213).
-    SignInFailed(link::Failure),
-    /// This build's server is being put over there (D212): how much of it,
-    /// and what the computer said before, should the copy fail.
-    Installing {
-        done: u8,
-        missing: link::Refusal,
-    },
-    /// The copy of the server did not get there: why, and what it was to
-    /// settle. Try again puts it there again.
-    InstallFailed {
-        failure: link::Failure,
-        missing: link::Refusal,
-    },
-}
 
 pub(in crate::gui) type Reply = Box<dyn FnOnce(&mut Shell, CallResult, &mut Context<Shell>)>;
 
@@ -68,9 +30,9 @@ pub(in crate::gui) type Reply = Box<dyn FnOnce(&mut Shell, CallResult, &mut Cont
 pub(in crate::gui) struct Line {
     /// Where it goes: this machine, or another by `ssh`.
     pub(in crate::gui) origin: Origin,
+    /// What it decides: where it stands, when it is tried, and why not.
+    pub(in crate::gui) core: molf_core::line::Line,
     pub(in crate::gui) link: Link,
-    /// Where it stands, and how it is kept (PR16, D222).
-    pub(in crate::gui) reconnect: Reconnect,
     /// Its daemon has voice input on (V8, `Update::Voice`).
     pub(in crate::gui) voice: bool,
     /// The daemon's machine, as its hello said (spec/remote.md RM7).
@@ -89,22 +51,16 @@ pub(in crate::gui) struct Line {
     /// daemon more after a change can tell one happened.
     pub(in crate::gui) daemon_settings_revision: u64,
     pub(in crate::gui) settings_asked: bool,
-    /// The name given in "Add a computer", for its `daemon.json`: kept
-    /// until a daemon there answers, since a computer that only needs molf
-    /// is added before there is anyone to tell (D221).
-    pub(in crate::gui) name_to_give: Option<String>,
-    /// A daemon of another build with no sessions may still be replaced
-    /// without a question (D223): only until this line first reaches a
-    /// daemon, and only once, so two builds' windows cannot take turns
-    /// replacing each other's.
-    quiet_replace: bool,
 }
 
 impl Line {
     /// A line over `backend`, its news taken in by the shell, tagged with
-    /// the computer it came from. Not connected yet.
+    /// the computer it came from. Not connected yet: `Event::Start` is.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::gui) fn new(
         origin: Origin,
+        trial: bool,
+        platform: Option<String>,
         backend: Box<dyn Backend>,
         machine: Machine,
         batch: Duration,
@@ -126,10 +82,11 @@ impl Line {
             }
         })
         .detach();
+        let core = molf_core::line::Line::new(origin.policy(platform), trial);
         Line {
             origin,
+            core,
             link,
-            reconnect: Reconnect::default(),
             voice: false,
             machine,
             replies: HashMap::new(),
@@ -138,8 +95,6 @@ impl Line {
             daemon_settings: None,
             daemon_settings_revision: 0,
             settings_asked: false,
-            name_to_give: None,
-            quiet_replace: true,
         }
     }
 }
@@ -175,172 +130,190 @@ impl Shell {
         });
     }
 
-    /// The line could not be made: said, and tried again or not by
-    /// whose line it is (`Reconnect::failed`).
-    pub(in crate::gui) fn on_failed(
-        &mut self,
-        computer: Computer,
-        reason: link::Failure,
-        said_no: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let line = self.line_mut(computer);
-        // A restart's next daemon still stepping aside for the old one is
-        // no news. Otherwise the reason is a diagnostic; the sentence is
-        // ours.
-        if !line.reconnect.restart_pending() {
-            tracing::warn!(computer, "daemon: {reason}");
-        }
-        let next = line.reconnect.failed(&line.origin, reason, said_no, std::time::SystemTime::now());
-        self.carry_out(computer, next, cx);
-        cx.notify();
-    }
-
-    /// What `Reconnect` said comes next.
-    fn carry_out(&mut self, computer: Computer, next: Next, cx: &mut Context<Self>) {
-        match next {
-            Next::RetryIn(wait) => self.connect_later(computer, wait, cx),
-            Next::Quit => self.quit(cx),
-            Next::ShowWindow => self.show_first_window(cx),
-            Next::Nothing => {}
-        }
-    }
-
-    /// The computer answered and cannot be served as it is (D202, D204).
-    pub(in crate::gui) fn on_refused(&mut self, computer: Computer, refusal: link::Refusal, cx: &mut Context<Self>) {
-        if self.install_missing(computer, &refusal, cx) {
-            return;
-        }
-        // A daemon of another build with no sessions, before this
-        // line first reached a daemon — here as the window starts,
-        // or on another computer: nothing of the person's goes with
-        // it, so it is replaced without a question and the start
-        // goes on — the terminal `molf DIR` asked for included
-        // (D223).
-        if matches!(refusal, link::Refusal::OtherBuild { sessions: Some(0), .. }) && self.line(computer).quiet_replace {
-            tracing::info!(computer, "a daemon of another build with no sessions: replaced");
-            self.line_mut(computer).quiet_replace = false;
-            return self.retry_computer(computer, true, cx);
-        }
-        tracing::warn!(computer, "refused: {refusal:?}");
-        let line = self.line_mut(computer);
-        line.reconnect.set(LinkState::Refused(refusal));
-        // This machine's: there is no window yet to ask in, and
-        // what is asked is said at the foot of the list (D211),
-        // so the window opens with its list showing.
-        if line.origin.failure_shows_window() {
-            if let Some(window) = self.layout.model.windows().first().map(|w| w.id) {
-                let edge = self.list_edge();
-                let _ = self.apply(cx, |ws| ws.show_list(window, edge));
+    /// What the link said, in the order it said it.
+    pub(in crate::gui) fn on_link_events(&mut self, computer: Computer, batch: Vec<link::Tagged>, cx: &mut Context<Self>) {
+        for (attempt, event) in batch {
+            // A computer taken out of the window while its news was on the
+            // way: nothing of it is wanted any more.
+            let Some(line) = self.lines.get(&computer) else { return };
+            // A try given up on for a newer one still reports its end, and
+            // the updates of its connection are no news either (D240).
+            if attempt.is_some_and(|attempt| !line.core.current(attempt)) {
+                tracing::debug!(computer, "news of an earlier try, dropped");
+                continue;
             }
-            self.show_first_window(cx);
+            let attempt = attempt.unwrap_or(line.core.attempt());
+            let now = std::time::SystemTime::now();
+            match event {
+                LinkEvent::Connected(client, machine) => {
+                    let line = self.line_mut(computer);
+                    line.machine = *machine;
+                    line.link.set_client(client);
+                    self.drive(computer, Event::Reached(attempt), cx);
+                }
+                LinkEvent::Failed(reason) => {
+                    // A restart's next daemon still stepping aside for the
+                    // old one is no news.
+                    if !line.core.restart_pending() {
+                        tracing::warn!(computer, "daemon: {reason}");
+                    }
+                    self.drive(computer, Event::Failed(attempt, reason, now), cx);
+                }
+                LinkEvent::Refused(refusal) => {
+                    tracing::info!(computer, "refused: {refusal:?}");
+                    self.drive(computer, Event::Refused(attempt, refusal), cx);
+                }
+                LinkEvent::Installing { sent, size } => self.drive(computer, Event::Installing { sent, size }, cx),
+                LinkEvent::Installed(outcome) => {
+                    if let Err(failure) = &outcome {
+                        tracing::warn!(computer, "molf-server not put there: {failure}");
+                    }
+                    self.drive(computer, Event::Installed(outcome), cx);
+                }
+                LinkEvent::Closed { intended } => self.on_closed(computer, attempt, intended, cx),
+                LinkEvent::Update(update) => self.on_update(computer, update, cx),
+                LinkEvent::Reply { token, result } => {
+                    if let Some(handler) = self.line_mut(computer).replies.remove(&token) {
+                        handler(self, result, cx);
+                    }
+                }
+            }
         }
-        cx.notify();
     }
 
-    /// Another attempt at `computer`'s line after `wait`, unless something
-    /// else has happened to it meanwhile.
-    fn connect_later(&self, computer: Computer, wait: Duration, cx: &mut Context<Self>) {
+    /// An event of `computer`'s line, and what its core says to do.
+    pub(in crate::gui) fn drive(&mut self, computer: Computer, event: Event, cx: &mut Context<Self>) {
+        let Some(line) = self.lines.get_mut(&computer) else { return };
+        let effects = line.core.apply(event);
+        self.carry_out(computer, effects, cx);
+    }
+
+    /// What the line's core said, in its order.
+    fn carry_out(&mut self, computer: Computer, effects: Vec<Effect>, cx: &mut Context<Self>) {
+        for effect in effects {
+            let Some(line) = self.lines.get(&computer) else { return };
+            match effect {
+                Effect::Connect { attempt, replace } => {
+                    if replace {
+                        line.link.replace_next();
+                    }
+                    line.link.connect(attempt);
+                }
+                Effect::Schedule(timer, wait) => self.schedule(computer, timer, wait, cx),
+                Effect::Disconnect => line.link.set_client(None),
+                Effect::TakeSeat(attempt) => self.take_seat(attempt),
+                Effect::Subscribe(attempt) => self.subscribe(computer, attempt),
+                // The window's views attach on their own as they draw (DM8),
+                // and nobody pings a desktop's socket.
+                Effect::Resume { .. } | Effect::Ping(_) => {}
+                Effect::Install(path) => {
+                    tracing::info!(computer, "putting this build's molf-server at {path}");
+                    line.link.install(path);
+                }
+                Effect::GiveName(name) => self.give_name(computer, name),
+                Effect::HandOver => self.hand_over(),
+                Effect::OpenWindow(request) => self.on_open_window(request.request_id, request.cwd, cx),
+                Effect::Quit => self.quit(cx),
+                Effect::ShowWindow { list } => {
+                    // What is asked is said at the foot of the list (D211),
+                    // so the window opens with its list showing.
+                    if list && let Some(window) = self.layout.model.windows().first().map(|w| w.id) {
+                        let edge = self.list_edge();
+                        let _ = self.apply(cx, |ws| ws.show_list(window, edge));
+                    }
+                    self.show_first_window(cx);
+                }
+                Effect::CloseQuestions => self.close_questions(computer),
+                // Answered where the question is taken in (`on_ask`).
+                Effect::Ask | Effect::Decline => {}
+                Effect::Asking(open) => line.link.asking(open),
+                // What ended the line is known to the daemon, not here: it
+                // dropped the connection, and its log says why.
+                Effect::SeatLost => tracing::warn!(
+                    "daemon: the line went down before the seat was answered; reconnecting. See {}",
+                    self.dirs().daemon_log().display()
+                ),
+                Effect::Changed => {
+                    let online = line.core.connected();
+                    self.table.set_online(computer, online);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// A wait the line asked for, fired back at it.
+    fn schedule(&self, computer: Computer, timer: Timer, wait: Duration, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
-            let _ = this.update(cx, |shell, _| {
-                if let Some(line) = shell.lines.get(&computer)
-                    && line.reconnect.retry_due()
-                {
-                    line.link.connect();
-                }
-            });
+            let _ = this.update(cx, |shell, cx| shell.drive(computer, Event::Fired(timer), cx));
         })
         .detach();
     }
 
-    /// The line is up: its client is kept, and the seat or the list is
-    /// asked for.
-    pub(in crate::gui) fn on_connected(&mut self, computer: Computer, client: Option<Arc<Client>>) {
-        self.line(computer).link.set_client(client);
-        let line = self.line_mut(computer);
-        line.reconnect.connected();
-        if !line.origin.takes_seat() {
-            self.give_name(computer);
-            // A window on another machine takes no seat there (D206): the
-            // list at once.
-            return self.subscribe(computer);
-        }
-        // The seat first (A4): of two window processes started at the same
-        // moment, one keeps the windows and the other hands its request over
-        // and leaves.
-        self.request(HERE, Call::RegisterGui, |shell, result, cx| shell.on_registered(result, cx));
+    /// The seat first (A4): of two window processes started at the same
+    /// moment, one keeps the windows and the other hands its request over
+    /// and leaves.
+    fn take_seat(&mut self, attempt: molf_core::line::Attempt) {
+        self.request(HERE, Call::RegisterGui, move |shell, result, cx| {
+            let seat = match result {
+                CallResult::Ok => Seat::Taken,
+                // Only the daemon's own refusal means another process holds
+                // the seat; any other failure is the line itself going down.
+                CallResult::Error(error) if error.reason() != Some(RefusedReason::GuiAlreadyRegistered) => {
+                    tracing::debug!("seat not answered: {error}");
+                    Seat::LineDown
+                }
+                _ => Seat::HeldElsewhere { restored: shell.launch.restored },
+            };
+            shell.drive(HERE, Event::Seat(attempt, seat), cx);
+        });
     }
 
-    fn on_registered(&mut self, result: CallResult, cx: &mut Context<Self>) {
-        match result {
-            CallResult::Ok => self.seat().told_register_lost = false,
-            // Only the daemon's own refusal means another process holds the
-            // seat. Any other failure is the line itself going down, and its
-            // `Closed` — before or after this answer — brings the reconnect;
-            // reading it as a lost seat would stop the reconnecting for good.
-            CallResult::Error(error) if error.reason() != Some(RefusedReason::GuiAlreadyRegistered) => {
-                if !std::mem::replace(&mut self.seat().told_register_lost, true) {
-                    // What ended the line is known to the daemon, not here:
-                    // it dropped the connection, and its log says why.
-                    tracing::warn!(
-                        "daemon: the line went down before the seat was answered ({}); reconnecting. See {}",
-                        error.message.as_deref().unwrap_or("no reason given"),
-                        self.dirs().daemon_log().display()
-                    );
-                }
-                return;
-            }
-            _ => return self.on_seat_taken(cx),
-        }
-        self.subscribe(HERE);
+    /// Another window process has the seat and this one shows nothing yet:
+    /// its start is handed over, and it leaves.
+    fn hand_over(&mut self) {
+        let request = Call::OpenWindow { request_id: request_id(), cwd: self.launch.cwd.clone().map(WirePath::new) };
+        // Whatever comes back, this process is done: a lost answer is not
+        // asked again.
+        self.request(HERE, request, |_, _, cx| cx.quit());
     }
 
     /// The list and what follows it. Answered in order with the updates:
     /// nothing that follows the snapshot is taken in before it.
-    pub(in crate::gui) fn subscribe(&mut self, computer: Computer) {
+    fn subscribe(&mut self, computer: Computer, attempt: molf_core::line::Attempt) {
         self.request(computer, Call::SubscribeSessions, move |shell, result, cx| {
-            let reason = match result {
-                CallResult::Sessions { sessions } => {
-                    shell.on_snapshot(computer, sessions, cx);
-                    return shell.open_waiting(cx);
-                }
-                CallResult::Error(error) => crate::errors::describe(&error),
-                _ => t!("error-unsupported"),
+            let (sessions, listed) = match result {
+                CallResult::Sessions { sessions } => (Some(sessions), Ok(())),
+                CallResult::Error(error) => (None, Err(Some(error))),
+                _ => (None, Err(None)),
             };
-            let line = shell.line_mut(computer);
-            line.reconnect.set(LinkState::NoSessionList(reason));
-            if line.origin.takes_seat() {
-                shell.show_first_window(cx);
-                shell.open_waiting(cx);
+            let Some(line) = shell.lines.get_mut(&computer) else { return };
+            let current = line.core.current(attempt);
+            let effects = line.core.apply(Event::Listed(attempt, listed));
+            if current && let Some(sessions) = sessions {
+                shell.on_snapshot(computer, sessions, cx);
             }
-            cx.notify();
+            shell.carry_out(computer, effects, cx);
         });
     }
 
-    fn on_seat_taken(&mut self, cx: &mut Context<Self>) {
-        if self.launch.restored {
-            // Lost the seat while away: another window process has it now,
-            // and this one would no longer hear of anything.
-            self.line_mut(HERE).reconnect.set(LinkState::SeatTaken);
-            cx.notify();
-        } else {
-            let request =
-                Call::OpenWindow { request_id: request_id(), cwd: self.launch.cwd.clone().map(WirePath::new) };
-            // Whatever comes back, this process is done: a lost answer is
-            // not asked again.
-            self.request(HERE, request, |_, _, cx| cx.quit());
-        }
+    /// The name given in "Add a computer" goes to the daemon there.
+    fn give_name(&mut self, computer: Computer, name: String) {
+        let edit = SettingEdit { path: vec!["name".into()], value: Some(serde_json::json!(name)) };
+        self.request(computer, Call::EditDaemonSettings { edits: vec![edit] }, move |shell, result, cx| {
+            if let CallResult::Error(error) = result {
+                shell.fail(computer, &error, cx);
+            }
+        });
     }
 
     /// A consistent picture of one daemon, and from here on only what
     /// follows it.
     fn on_snapshot(&mut self, computer: Computer, sessions: Vec<SessionInfo>, cx: &mut Context<Self>) {
+        self.table.set_online(computer, true);
         self.table.replace(computer, sessions);
-        let line = self.line_mut(computer);
-        line.reconnect.set(LinkState::Connected);
-        line.quiet_replace = false;
-        let seat = line.origin.takes_seat();
+        let seat = self.line(computer).core.policy().local;
         if self.settings_window.is_some() && computer == self.settings_computer {
             self.ask_daemon_settings();
         }
@@ -352,30 +325,21 @@ impl Shell {
             // no longer has go, as after any reconnect.
             self.reconcile_after_reconnect(computer, cx);
         }
+        self.mark_seen_if_looked_at(cx);
         cx.notify();
     }
 
-    pub(in crate::gui) fn on_closed(&mut self, computer: Computer, intended: bool, cx: &mut Context<Self>) {
-        self.line(computer).link.set_client(None);
+    fn on_closed(&mut self, computer: Computer, attempt: molf_core::line::Attempt, intended: bool, cx: &mut Context<Self>) {
         let line = self.line_mut(computer);
+        line.link.set_client(None);
         // Said by a daemon that is gone; the next one says its own.
         line.problems.clear();
         line.settings_asked = false;
         for (_, (view, _)) in self.views.iter().filter(|(k, _)| k.computer == computer) {
             view.update(cx, |view, cx| view.connection_changed(false, cx));
         }
-        if self.quitting {
-            return;
-        }
-        let line = self.line_mut(computer);
-        let next = line.reconnect.closed(&line.origin, intended, std::time::SystemTime::now());
-        self.carry_out(computer, next, cx);
-        cx.notify();
-    }
-
-    /// This machine's seat (A4).
-    fn seat(&mut self) -> &mut Seat {
-        self.line_mut(HERE).origin.seat_mut().expect("this machine's line holds the seat")
+        let at = std::time::SystemTime::now();
+        self.drive(computer, Event::Closed { attempt, intended, at }, cx);
     }
 }
 

@@ -1207,7 +1207,7 @@ impl WindowView {
                             h_flex().child(
                                 Button::new("other-build-restart")
                                     .debug_selector(|| "other-build-restart".into())
-                                    .label(Action::Restart.label())
+                                    .label(crate::gui::computer::status::label(Action::Restart))
                                     .danger()
                                     .small()
                                     .on_click(|_, _, cx| {

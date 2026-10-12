@@ -1,283 +1,154 @@
-//! One paired daemon: the connection to it, kept alive for as long as the
-//! app is in front (MB7), the list of its sessions as the daemon tells it
-//! (MB2), and the screens the phone is looking at (MB-3).
+//! One paired daemon, as the phone carries out its line (MB2, MB7): the
+//! connection, the screens the phone looks at, and a thread that turns
+//! whatever happened — a try's outcome, the daemon's news, a timer — into
+//! events of the line's core (`molf_core::line`) and the list's
+//! (`molf_core::sessions`, `molf_core::attention`), and does what they
+//! answer. The thread waits; it decides nothing: when to try, when to give
+//! up, what to do on the return from the background is the core's, the
+//! same as the window's (D238, D249).
 //!
 //! Every address of the host is tried at once and the first handshake
-//! wins. A lost connection is ordinary: it is made again at once; a host
-//! out of reach is tried as the window tries another computer (D222, D238)
-//! — three tries five seconds apart, then once a minute, never giving up —
-//! and a change of
-//! network or the return to the front starts the quick tries over. A new `run` of
-//! the daemon voids everything held: the list is asked for again, and
-//! every showing is attached again for a full screen.
+//! wins. A new connection voids every screen held: each showing is
+//! attached again for a full screen.
 
 use std::{
     collections::HashMap,
     net::SocketAddr,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 
-use molf_client::{
-    Attention, Client, Event, ScreenReplica, Scroller, SessionList, View,
-    computers::{QUICK, Retry},
-    overscan,
-    selection::{Granularity, Selection, Side},
-};
+use molf_client::{Client, Event as ClientEvent, ScreenReplica, View, overscan, selection::Side};
+use molf_core::line::{Attempt, Effect, Event, Failure, LinkState, Policy, Timer};
 use molf_proto::{
-    AgentState, Call, CallResult, Encoding, ExtraKey, InputEvent, Line, MouseButton, MouseInput, MouseKind, Pos,
-    SessionId, SessionInfo, Update,
+    Call, CallResult, Encoding, ExtraKey, InputEvent, MouseButton, MouseInput, MouseKind, Pos, ProtocolError, SessionId,
+    Update,
 };
 use molf_tls::{Fingerprint, Identity};
 
 use crate::{
-    api::Listener,
-    types::{AgentDot, HostState},
+    api::Inner,
+    showing::{SelectionRead, Showing, Swipe},
+    types::HostState,
 };
 
 /// How long one address gets to answer: connect and both handshakes.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long `SubscribeSessions` may take to be answered.
+/// How long a call the phone waits for may take.
 const ANSWER: Duration = Duration::from_secs(10);
 /// How long a ping on return may take before the connection is remade.
 const PING_WAIT: Duration = Duration::from_secs(3);
+/// How long connections outlive the app's trip to the background (D126).
+pub const BACKGROUND_GRACE: Duration = Duration::from_secs(30);
 
-/// One session the phone shows: the copy of its screen and the size the
-/// phone asked for.
-pub struct Showing {
-    pub replica: ScreenReplica,
-    /// The picture under the finger, ahead of the daemon's viewport (T7).
-    scroller: Scroller,
-    /// Fractions of a row a swipe moved while the program had the mouse,
-    /// until they make a whole wheel press.
-    wheel_debt: f32,
-    cols: u16,
-    rows: u16,
-    /// An `Attach` is out; a delta that arrives meanwhile is for the copy
-    /// the answer replaces, and is dropped.
-    attaching: bool,
-    /// `Detach` was sent for the background (MB7); the copy is kept for
-    /// the return, which attaches again.
-    detached: bool,
-    /// What the person selected (T5), by absolute row: it stays on its
-    /// text while the picture scrolls, and goes when that text changes.
-    pub selection: Option<Selection>,
-}
-
-/// What copying a selection needs once it has ended (`take_selection`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SelectionRead {
-    pub start: Pos,
-    pub end: Pos,
-    pub revision: u64,
-    pub incarnation: Option<u32>,
-    /// The text from the rows the phone held, when it held them all.
-    pub here: Option<String>,
-}
-
-/// What a swipe comes to (`Showing::swipe`).
-enum Swipe {
-    /// Whole wheel presses for the program, negative for older.
-    Wheel(i32),
-    /// The picture moved; the daemon is asked for the row it reached.
-    Moved(View, Option<molf_proto::ScrollTo>),
-}
-
-impl Showing {
-    fn new(cols: u16, rows: u16) -> Self {
-        Self {
-            replica: ScreenReplica::default(),
-            scroller: Scroller::new(),
-            wheel_debt: 0.0,
-            cols,
-            rows,
-            attaching: false,
-            detached: false,
-            selection: None,
-        }
-    }
-
-    /// A long press: the word under the finger. Over a blank — past the
-    /// end of a line, between words — the one cell, so that a press
-    /// always shows something to take the handles from.
-    fn select_word(&mut self, at: Pos, side: Side) {
-        let cols = self.replica.screen.cols;
-        let row = self.replica.line_at(at.row).cloned();
-        let blank = row.as_deref().is_none_or(|row| {
-            let text = molf_client::grid::RowText::new(row);
-            text.index_at_col(at.col).is_none_or(|index| text.first_char(index).is_whitespace())
-        });
-        self.selection = Some(if blank {
-            let mut cell = Selection::start(at, Side::Left, Granularity::Cell, row.as_deref(), cols);
-            cell.extend(at, Side::Right, row.as_deref(), cols);
-            cell
-        } else {
-            Selection::start(at, side, Granularity::Word, row.as_deref(), cols)
-        });
-    }
-
-    fn select_extend(&mut self, to: Pos, side: Side) {
-        let cols = self.replica.screen.cols;
-        let row = self.replica.line_at(to.row).cloned();
-        if let Some(selection) = self.selection.as_mut() {
-            selection.extend(to, side, row.as_deref(), cols);
-        }
-    }
-
-    /// The rows of the selection, when the phone holds every one of them:
-    /// the text without the daemon, for when it cannot be asked.
-    fn selected_here(&self) -> Option<String> {
-        let selection = self.selection.as_ref().filter(|s| !s.is_empty())?;
-        let (first, last) = selection.rows();
-        let rows: Vec<Line> = (first..=last).map(|row| self.replica.line_at(row).cloned()).collect::<Option<_>>()?;
-        Some(molf_client::selection::text_from_screen(selection, &rows, first, self.replica.screen.cols))
-    }
-
-    /// After the copy changed: a selection whose rows were renumbered or
-    /// rewritten goes rather than copy other text than it shows (T6).
-    fn keep_selection(&mut self, revision: u64, touched: impl FnOnce(u64, u64) -> bool) {
-        let Some(selection) = &self.selection else { return };
-        let (first, last) = selection.rows();
-        if revision != self.replica.screen.history_revision || touched(first, last) {
-            self.selection = None;
-        }
-    }
-
-    /// Where the picture is drawn from now.
-    pub fn view(&mut self) -> View {
-        self.scroller.view(&self.replica)
-    }
-
-    /// A swipe of `rows`, any fraction of one. While the program has the
-    /// mouse (D107) the history it is looking at is its own — the
-    /// alternate screen has none to scroll — so the swipe reaches it as
-    /// wheel presses, one a row, as the window's trackpad does. Otherwise
-    /// the picture moves ahead of the daemon's viewport over the rows the
-    /// phone holds around it (T7).
-    fn swipe(&mut self, rows: f32) -> Swipe {
-        if self.replica.screen.mouse {
-            self.wheel_debt += rows;
-            let whole = self.wheel_debt.trunc();
-            self.wheel_debt -= whole;
-            return Swipe::Wheel(whole as i32);
-        }
-        let (view, ask) = self.scroller.by(&self.replica, f64::from(rows));
-        Swipe::Moved(view, ask)
-    }
-
-    /// The finger is off: the picture rests on a whole row.
-    fn settle(&mut self) -> (View, Option<molf_proto::ScrollTo>) {
-        self.wheel_debt = 0.0;
-        self.scroller.settle(&self.replica)
+/// The phone's line (D238, MB7): a lost connection is made again at once —
+/// on a phone it is mostly a change of network, or a socket Android cut —
+/// a host out of reach is tried at every client's pace, a daemon stopped
+/// on purpose cannot be started from here and is tried for, and the
+/// connection outlives a trip to the background by the grace.
+pub fn policy() -> Policy {
+    Policy {
+        local: false,
+        can_start: false,
+        install_on: None,
+        quick: molf_core::retry::QUICK,
+        after_loss: Duration::ZERO,
+        grace: BACKGROUND_GRACE,
     }
 }
 
-/// What the interface reads of a host, under one lock.
-#[derive(Default)]
-struct HostModel {
-    state: HostState,
-    sessions: SessionList,
+/// What the interface reads of a host, under one lock: its line, the
+/// connection, what its daemon said of itself, and the screens shown.
+pub(crate) struct HostModel {
+    pub(crate) line: molf_core::line::Line,
+    /// The connection of the latest try that reached the daemon.
+    client: Option<Arc<Client>>,
     extra_keys: Option<Vec<Vec<ExtraKey>>>,
     /// Voice input on at the host (V8): off until the daemon says.
     voice: bool,
-    /// The daemon's `run`, for telling a restart from a hiccup (PR7).
-    run: Option<String>,
     /// The daemon's home, what session folders are shown from.
-    home: Option<std::path::PathBuf>,
+    pub(crate) home: Option<std::path::PathBuf>,
     /// What the computer calls itself, as its last hello or `Named` said
     /// (D218).
     name: Option<String>,
-    /// The live connection, while there is one: what input goes through.
-    client: Option<Arc<Client>>,
     showings: HashMap<SessionId, Showing>,
-    /// Sessions whose pin the daemon says changed — somebody else's: this
-    /// phone's own, and an update older than it, are none
-    /// (`SessionList::flips`) — for the order to put at the line when it is
-    /// next read (D115, D233). The order is the core's and sits behind
-    /// another lock.
-    flipped: Vec<SessionId>,
 }
 
 impl HostModel {
-    /// An update of the list taken in; whether it was one.
-    fn take_in(&mut self, update: &Update) -> bool {
-        if let Update::SessionRemoved { session } = update {
-            self.showings.remove(session);
-        }
-        if let Update::SessionChanged { session } = update
-            && self.sessions.flips(session)
-        {
-            self.flipped.push(session.id);
-        }
-        self.sessions.apply(update)
+    /// The connection, while the line serves: calls wait for the list.
+    fn serving(&self) -> Option<Arc<Client>> {
+        self.client.clone().filter(|_| self.line.connected())
     }
 }
 
-/// What reaches the host's thread: the connection's events, the answers
-/// to `Attach`, and orders from the core.
-pub enum Msg {
-    /// From the connection numbered `.0`: one that is over says nothing
-    /// about the one that replaced it.
-    Event(u64, Event),
-    Attached(u64, SessionId, CallResult),
-    /// Drop this connection and make a new one now: the network changed,
-    /// or a ping went unanswered (MB7).
-    Reconnect,
-    /// Back from the background: a connection still held is proved alive
-    /// by a ping, then every showing is attached again, whole; one that
-    /// does not answer is remade (MB7).
-    Return,
+/// What reaches the host's thread.
+pub(crate) enum Msg {
+    Line(Event),
+    /// Try `.0` made a connection.
+    Reached(Attempt, Box<(molf_proto::Framed<molf_tls::ClientStream>, molf_proto::ServerHello)>),
+    /// From the connection of try `.0`.
+    Client(Attempt, ClientEvent),
+    Listed(Attempt, CallResult),
+    Attached(Attempt, SessionId, CallResult),
+    Stop,
 }
 
-/// A host's connection thread and what it holds.
+/// A host's thread and what it holds.
 pub struct HostLink {
     model: Arc<Mutex<HostModel>>,
     to_worker: Sender<Msg>,
-    /// Which connection is current; grows with every one made.
-    generation: Arc<AtomicU64>,
-    stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
-/// Whether the app is in front, shared with every host's thread: a
-/// connection lost in the background is not made anew until the return
-/// (MB7) — Android aborts a cached app's sockets on its own, and a
-/// reconnect there would only be aborted again.
 impl HostLink {
-    pub fn start(
-        fingerprint: Fingerprint,
-        addrs: Vec<SocketAddr>,
-        identity: Identity,
-        listener: Arc<dyn Listener>,
-        device_name: String,
-        active: Arc<AtomicBool>,
-    ) -> Self {
-        let model = Arc::new(Mutex::new(HostModel::default()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let generation = Arc::new(AtomicU64::new(0));
+    /// The line starts trying at once.
+    pub(crate) fn start(fingerprint: Fingerprint, addrs: Vec<SocketAddr>, identity: Identity, inner: Arc<Inner>) -> Self {
+        let model = Arc::new(Mutex::new(HostModel {
+            line: molf_core::line::Line::new(policy(), false),
+            client: None,
+            extra_keys: None,
+            voice: false,
+            home: None,
+            name: None,
+            showings: HashMap::new(),
+        }));
         let (to_worker, inbox) = channel();
+        let _ = to_worker.send(Msg::Line(Event::Start));
         let worker = Worker {
             fingerprint,
+            host: fingerprint.to_string(),
             addrs,
             identity,
-            listener,
+            inner,
             model: model.clone(),
-            stop: stop.clone(),
-            active,
-            generation: generation.clone(),
             inbox,
             to_self: to_worker.clone(),
-            device_name,
+            timers: Vec::new(),
         };
         let thread = std::thread::Builder::new()
             .name(format!("host {}", fingerprint.short()))
             .spawn(move || worker.run())
             .expect("host thread");
-        Self { model, to_worker, generation, stop, thread: Some(thread) }
+        Self { model, to_worker, thread: Some(thread) }
+    }
+
+    /// An event of the line: the app went away or came back, the network
+    /// changed, the person tapped.
+    pub(crate) fn tell(&self, event: Event) {
+        let _ = self.to_worker.send(Msg::Line(event));
+    }
+
+    /// Ends the connection and the thread. Blocks until the thread is gone:
+    /// the model is not touched after this returns.
+    pub fn stop(mut self) {
+        let _ = self.to_worker.send(Msg::Line(Event::Leaving));
+        let _ = self.to_worker.send(Msg::Stop);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 
     /// The showings let go for the background (MB7): the daemon stops
@@ -294,7 +165,7 @@ impl HostLink {
                     *id
                 })
                 .collect();
-            (model.client.clone(), sessions)
+            (model.serving(), sessions)
         };
         if let Some(client) = client {
             for session in sessions {
@@ -303,61 +174,39 @@ impl HostLink {
         }
     }
 
-    pub fn order(&self, msg: Msg) {
-        let _ = self.to_worker.send(msg);
-    }
-
-    pub fn connected(&self) -> bool {
-        self.model.lock().unwrap().client.is_some()
-    }
-
-    /// Ends the connection and the thread. Blocks until the thread is gone:
-    /// the model is not touched after this returns.
-    pub fn stop(mut self) {
-        self.stop.store(true, Ordering::Release);
-        let _ = self.to_worker.send(Msg::Reconnect);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+    /// Where the line stands, as the phone shows it (D246, D250).
+    pub fn state(&self) -> HostState {
+        match self.model.lock().unwrap().line.state() {
+            LinkState::Connected => HostState::Connected,
+            LinkState::Connecting => HostState::Connecting,
+            LinkState::SignInFailed(_) => HostState::NotPaired,
+            _ => HostState::Offline,
         }
     }
 
     /// Asks for the screen of `session` at this size: a new showing, or a
     /// full screen again for one that fell out of step.
     pub fn attach(&self, session: SessionId, cols: u16, rows: u16) {
-        let client = {
-            let mut model = self.model.lock().unwrap();
-            let showing = model.showings.entry(session).or_insert_with(|| Showing::new(cols, rows));
-            showing.cols = cols;
-            showing.rows = rows;
-            showing.attaching = true;
-            showing.detached = false;
-            model.client.clone()
+        let mut model = self.model.lock().unwrap();
+        let showing = model.showings.entry(session).or_insert_with(|| Showing::new(cols, rows));
+        showing.cols = cols;
+        showing.rows = rows;
+        let (Some(client), attempt) = (model.serving(), model.line.attempt()) else {
+            // Attached with the rest once the line serves.
+            if let Some(showing) = model.showings.get_mut(&session) {
+                showing.detached = false;
+            }
+            return;
         };
-        let Some(client) = client else { return };
-        let to_worker = self.to_worker.clone();
-        let generation = self.generation.load(Ordering::Acquire);
-        client.request_with(
-            Call::Attach {
-                session,
-                cols,
-                rows,
-                // The pace is the link's: each screen waits for the ack of the
-                // last (MB8, D144).
-                interval_ms: None,
-                observer: false,
-                overscan: overscan(rows),
-            },
-            move |result| {
-                let _ = to_worker.send(Msg::Attached(generation, session, result));
-            },
-        );
+        drop(model);
+        attach(&self.model, &self.to_worker, &client, attempt, session);
     }
 
-    /// The live connection, if there is one right now. Handed out for a call
+    /// The live connection, while the line serves. Handed out for a call
     /// that waits (spawn, dictation): the caller waits for the answer after
     /// letting go of `links`, never under it.
     pub fn client(&self) -> Option<Arc<Client>> {
-        self.model.lock().unwrap().client.clone()
+        self.model.lock().unwrap().serving()
     }
 
     /// A call whose answer nobody waits for; dropped without a connection.
@@ -365,58 +214,6 @@ impl HostLink {
         if let Some(client) = self.client() {
             client.send(call);
         }
-    }
-
-    /// A call answered to `then`, on the connection's thread.
-    pub fn request(&self, call: Call, then: impl FnOnce(CallResult) + Send + 'static) {
-        if let Some(client) = self.client() {
-            client.request_with(call, then);
-        }
-    }
-
-    /// Input to the session's current process; nothing when the phone does
-    /// not know the session or has no connection (PR12).
-    pub fn input(&self, session: SessionId, event: InputEvent) {
-        let (client, incarnation) = {
-            let model = self.model.lock().unwrap();
-            (model.client.clone(), model.sessions.incarnation(session))
-        };
-        if let (Some(client), Some(incarnation)) = (client, incarnation) {
-            client.input(session, incarnation, event);
-        }
-    }
-
-    /// State, sessions, and how many agents wait unseen: a row of Computers.
-    pub fn summary(&self) -> (HostState, usize, usize) {
-        let model = self.model.lock().unwrap();
-        let waiting = model
-            .sessions
-            .all()
-            .iter()
-            .filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Waiting && !a.seen))
-            .count();
-        (model.state, model.sessions.len(), waiting)
-    }
-
-    /// Pinned or not, on the list at once, before the daemon confirms it:
-    /// its echo is then no change of side (D233).
-    pub fn set_pinned(&self, session: SessionId, pinned: bool) {
-        self.model.lock().unwrap().sessions.set_pinned(session, pinned);
-    }
-
-    /// The sessions whose side the daemon changed since the last look.
-    pub fn take_flipped(&self) -> Vec<SessionId> {
-        std::mem::take(&mut self.model.lock().unwrap().flipped)
-    }
-
-    /// The sessions, and the home their folders are shown from.
-    pub fn sessions<T>(&self, read: impl FnOnce(&[SessionInfo], Option<&std::path::Path>) -> T) -> T {
-        let model = self.model.lock().unwrap();
-        read(model.sessions.all(), model.home.as_deref())
-    }
-
-    pub fn incarnation(&self, session: SessionId) -> Option<u32> {
-        self.model.lock().unwrap().sessions.incarnation(session)
     }
 
     pub fn extra_keys(&self) -> Option<Vec<Vec<ExtraKey>>> {
@@ -430,6 +227,11 @@ impl HostLink {
     /// The computer's own name, once its daemon has said it (D218).
     pub fn name(&self) -> Option<String> {
         self.model.lock().unwrap().name.clone()
+    }
+
+    /// The daemon's home, what session folders are shown from.
+    pub fn home(&self) -> Option<std::path::PathBuf> {
+        self.model.lock().unwrap().home.clone()
     }
 
     /// Reads a showing that has had its first screen; reading moves a
@@ -464,10 +266,9 @@ impl HostLink {
 
     /// A swipe over the showing, with the finger over the cell (`col`,
     /// `row`). The answer is where the picture is now, or `None` when the
-    /// swipe went to the program as the wheel. The choice is made here,
-    /// where the copy of the screen says which it is, not on the phone,
-    /// which only drew it.
-    pub fn swipe(&self, session: SessionId, rows: f32, col: u16, row: u16) -> Option<View> {
+    /// swipe went to the program as the wheel; `incarnation` is the
+    /// session's process the wheel is for.
+    pub fn swipe(&self, session: SessionId, incarnation: Option<u32>, rows: f32, col: u16, row: u16) -> Option<View> {
         let swipe = self.model.lock().unwrap().showings.get_mut(&session)?.swipe(rows);
         match swipe {
             Swipe::Moved(view, ask) => {
@@ -484,6 +285,7 @@ impl HostLink {
                     // pixel.
                     self.input(
                         session,
+                        incarnation,
                         InputEvent::Mouse(MouseInput {
                             kind: MouseKind::Press,
                             button,
@@ -500,12 +302,20 @@ impl HostLink {
         }
     }
 
+    /// Input to the session's current process; nothing without the
+    /// process's incarnation or a connection (PR12).
+    pub fn input(&self, session: SessionId, incarnation: Option<u32>, event: InputEvent) {
+        if let (Some(client), Some(incarnation)) = (self.client(), incarnation) {
+            client.input(session, incarnation, event);
+        }
+    }
+
     /// A selection made, grown or cleared by `change`, answered with where
     /// it now is: first and last cell, inclusive.
     pub fn select(&self, session: SessionId, change: impl FnOnce(&mut Showing)) -> Option<(Pos, Pos)> {
         self.showing(session, |showing| {
             change(showing);
-            showing.selection.as_ref().filter(|s| !s.is_empty()).map(Selection::range)
+            showing.selection.as_ref().filter(|s| !s.is_empty()).map(molf_client::selection::Selection::range)
         })?
     }
 
@@ -520,9 +330,8 @@ impl HostLink {
     /// Copy, first half: the selection ends, and what reading it needs is
     /// kept — taken at once, under the lock, so that nothing the view
     /// draws next can bring it back.
-    pub fn take_selection(&self, session: SessionId) -> Option<SelectionRead> {
+    pub fn take_selection(&self, session: SessionId, incarnation: Option<u32>) -> Option<SelectionRead> {
         let mut model = self.model.lock().unwrap();
-        let incarnation = model.sessions.incarnation(session);
         let showing = model.showings.get_mut(&session)?;
         let here = showing.selected_here();
         let selection = showing.selection.take().filter(|s| !s.is_empty())?;
@@ -577,232 +386,227 @@ impl HostLink {
     }
 }
 
+/// `Attach` for a showing, answered to the host's thread with the try it
+/// was asked in.
+fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, attempt: Attempt, session: SessionId) {
+    let (cols, rows) = {
+        let mut model = model.lock().unwrap();
+        let Some(showing) = model.showings.get_mut(&session) else { return };
+        showing.attaching = true;
+        showing.detached = false;
+        (showing.cols, showing.rows)
+    };
+    let to_worker = to_worker.clone();
+    client.request_with(
+        Call::Attach {
+            session,
+            cols,
+            rows,
+            // The pace is the link's: each screen waits for the ack of the
+            // last (MB8, D144).
+            interval_ms: None,
+            observer: false,
+            overscan: overscan(rows),
+        },
+        move |result| {
+            let _ = to_worker.send(Msg::Attached(attempt, session, result));
+        },
+    );
+}
+
 struct Worker {
     fingerprint: Fingerprint,
+    host: String,
     addrs: Vec<SocketAddr>,
     identity: Identity,
-    listener: Arc<dyn Listener>,
+    inner: Arc<Inner>,
     model: Arc<Mutex<HostModel>>,
-    stop: Arc<AtomicBool>,
-    active: Arc<AtomicBool>,
-    generation: Arc<AtomicU64>,
     inbox: Receiver<Msg>,
     to_self: Sender<Msg>,
-    device_name: String,
+    /// The waits the line asked for, by when they are due.
+    timers: Vec<(Instant, Timer)>,
 }
 
 impl Worker {
-    fn stopping(&self) -> bool {
-        self.stop.load(Ordering::Acquire)
-    }
-
-    fn host(&self) -> String {
-        self.fingerprint.to_string()
-    }
-
-    fn set_state(&self, state: HostState) {
-        let changed = {
-            let mut model = self.model.lock().unwrap();
-            let changed = model.state != state;
-            model.state = state;
-            changed
-        };
-        if changed {
-            self.listener.hosts_changed();
-        }
-    }
-
-    fn run(self) {
-        // Why a try failed is in the log; the phone shows only that the
-        // host is out of reach.
-        let mut retry: Retry<()> = Retry::default();
-        let name = format!("molf-android/{} {}", env!("CARGO_PKG_VERSION"), self.device_name);
+    fn run(mut self) {
         loop {
-            if self.stopping() {
-                break;
-            }
-            // Out of sight, a lost connection stays lost until the return:
-            // the orders that arrive meanwhile are kept for then.
-            if !self.active.load(Ordering::Acquire) {
-                self.set_state(HostState::Offline);
-                while !self.active.load(Ordering::Acquire) && !self.stopping() {
-                    // Orders given to a connection that is gone are void.
-                    while self.inbox.try_recv().is_ok() {}
-                    std::thread::sleep(Duration::from_millis(250));
-                }
-                // Back in front: a host away all this while may be back.
-                retry.asked();
-                continue;
-            }
-            self.set_state(HostState::Connecting);
-            let Some(config) = molf_tls::client_config(&self.identity, self.fingerprint).ok() else { break };
-            match connect_first(&self.addrs, config, &name) {
-                Ok((framed, hello)) => {
-                    retry.reached();
-                    self.serve(framed, hello);
-                    if self.stopping() {
-                        break;
-                    }
-                    // Lost: back at once; failing that, at the pace above.
-                    retry.lost(std::time::SystemTime::now());
-                    continue;
-                }
-                Err(error) => {
-                    tracing::info!(host = %self.fingerprint.short(), tries = retry.tries() + 1, "unreachable: {error}");
-                    self.set_state(HostState::Offline);
-                    let pause = retry.failed(QUICK, (), std::time::SystemTime::now());
-                    if self.wait_for_retry(pause) {
-                        retry.asked();
+            let next = self.timers.iter().map(|(at, _)| *at).min();
+            let msg = match next {
+                Some(at) => self.inbox.recv_timeout(at.saturating_duration_since(Instant::now())),
+                None => self.inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match msg {
+                Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(msg) => self.take(msg),
+                Err(RecvTimeoutError::Timeout) => {
+                    let now = Instant::now();
+                    let (due, later): (Vec<_>, Vec<_>) = self.timers.drain(..).partition(|(at, _)| *at <= now);
+                    self.timers = later;
+                    for (_, timer) in due {
+                        self.line(Event::Fired(timer));
                     }
                 }
             }
         }
         self.model.lock().unwrap().client = None;
-        self.set_state(HostState::Offline);
+        self.inner.online(&self.host, false);
     }
 
-    /// Sleeps until the next try is due, the core stops the host, or an
-    /// order says the way may be open again — the network changed, the app
-    /// came back to the front — which is answered at once with quick tries
-    /// (true): a minute's wait is for a computer switched off, not for a
-    /// phone that just found its Wi-Fi.
-    fn wait_for_retry(&self, pause: Duration) -> bool {
-        let deadline = std::time::Instant::now() + pause;
-        while !self.stopping() {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
-                return false;
+    fn take(&mut self, msg: Msg) {
+        let current = |model: &Mutex<HostModel>, attempt| model.lock().unwrap().line.current(attempt);
+        match msg {
+            Msg::Line(event) => self.line(event),
+            Msg::Reached(attempt, connection) if current(&self.model, attempt) => self.reached(attempt, *connection),
+            Msg::Client(attempt, ClientEvent::Update(update)) if current(&self.model, attempt) => {
+                self.update(attempt, *update)
             }
-            match self.inbox.recv_timeout(left.min(Duration::from_millis(100))) {
-                Ok(Msg::Reconnect | Msg::Return) => return !self.stopping(),
-                // News of a connection that is over says nothing now.
-                Ok(Msg::Event(..) | Msg::Attached(..)) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return false,
+            Msg::Client(attempt, ClientEvent::Closed { intended }) if current(&self.model, attempt) => {
+                tracing::info!(host = %self.fingerprint.short(), "connection lost");
+                self.model.lock().unwrap().client = None;
+                self.line(Event::Closed { attempt, intended, at: SystemTime::now() });
             }
+            Msg::Listed(attempt, result) if current(&self.model, attempt) => self.listed(attempt, result),
+            Msg::Attached(attempt, session, result) if current(&self.model, attempt) => self.attached(session, result),
+            // News of a try that is over says nothing about the one now.
+            Msg::Reached(..) | Msg::Client(..) | Msg::Listed(..) | Msg::Attached(..) | Msg::Stop => {}
         }
-        false
     }
 
-    /// One connection, from hello to close.
-    fn serve(&self, framed: molf_proto::Framed<molf_tls::ClientStream>, hello: molf_proto::ServerHello) {
+    /// An event of the line, and what its core says to do.
+    fn line(&mut self, event: Event) {
+        let effects = self.model.lock().unwrap().line.apply(event);
+        for effect in effects {
+            self.carry_out(effect);
+        }
+    }
+
+    fn carry_out(&mut self, effect: Effect) {
+        match effect {
+            Effect::Connect { attempt, .. } => self.connect(attempt),
+            Effect::Schedule(timer, wait) => self.timers.push((Instant::now() + wait, timer)),
+            Effect::Disconnect => self.model.lock().unwrap().client = None,
+            Effect::Subscribe(attempt) => {
+                let Some(client) = self.model.lock().unwrap().client.clone() else { return };
+                // Answered through the connection's own order: nothing that
+                // follows the snapshot is taken in before it.
+                let to_self = self.to_self.clone();
+                client.request_with(Call::SubscribeSessions, move |result| {
+                    let _ = to_self.send(Msg::Listed(attempt, result));
+                });
+            }
+            Effect::Ping(attempt) => {
+                let Some(client) = self.model.lock().unwrap().client.clone() else { return };
+                // A half-open socket on Android says it is open and is not
+                // (MB7, orca's issue 5049): the answer is what proves it.
+                let to_self = self.to_self.clone();
+                let _ = std::thread::Builder::new().name("ping".into()).spawn(move || {
+                    let alive = !matches!(client.call_blocking(Call::ConnectionStats, PING_WAIT), CallResult::Error(_));
+                    let _ = to_self.send(Msg::Line(Event::Pinged(attempt, alive)));
+                });
+            }
+            Effect::Resume { whole } => self.resume(whole),
+            Effect::Changed => {
+                let online = self.model.lock().unwrap().line.connected();
+                self.inner.online(&self.host, online);
+                self.inner.listener.hosts_changed();
+            }
+            // The phone has no seat, no `ssh`, no window and no server to
+            // put anywhere: its policy never asks for these.
+            Effect::TakeSeat(_)
+            | Effect::Install(_)
+            | Effect::GiveName(_)
+            | Effect::HandOver
+            | Effect::OpenWindow(_)
+            | Effect::Quit
+            | Effect::ShowWindow { .. }
+            | Effect::CloseQuestions
+            | Effect::Ask
+            | Effect::Decline
+            | Effect::Asking(_)
+            | Effect::SeatLost => {}
+        }
+    }
+
+    /// Try `attempt`, off this thread: the handshakes block, and the line
+    /// may give up on the try meanwhile.
+    fn connect(&self, attempt: Attempt) {
+        let (addrs, identity, fingerprint, to_self) =
+            (self.addrs.clone(), self.identity.clone(), self.fingerprint, self.to_self.clone());
+        let name = format!("molf-android/{} {}", env!("CARGO_PKG_VERSION"), self.inner.device_name);
+        let _ = std::thread::Builder::new().name(format!("try {}", fingerprint.short())).spawn(move || {
+            let outcome = molf_tls::client_config(&identity, fingerprint)
+                .map_err(|e| Failure::Unreachable(e.to_string()))
+                .and_then(|config| connect_first(&addrs, config, &name));
+            let msg = match outcome {
+                Ok(connection) => Msg::Reached(attempt, Box::new(connection)),
+                Err(failure) => {
+                    tracing::info!(host = %fingerprint.short(), "not reached: {failure}");
+                    Msg::Line(Event::Failed(attempt, failure, SystemTime::now()))
+                }
+            };
+            let _ = to_self.send(msg);
+        });
+    }
+
+    /// Try `attempt` made a connection: its client starts, and the line
+    /// hears it.
+    fn reached(&mut self, attempt: Attempt, (framed, hello): (molf_proto::Framed<molf_tls::ClientStream>, molf_proto::ServerHello)) {
         let events = self.to_self.clone();
-        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let machine = hello.machine.clone();
         let client = match Client::start(
             framed,
-            hello.clone(),
+            hello,
             Box::new(move |event| {
-                let _ = events.send(Msg::Event(generation, event));
+                let _ = events.send(Msg::Client(attempt, event));
             }),
         ) {
             Ok(client) => client,
             Err(error) => {
                 tracing::warn!("connection thread did not start: {error}");
-                return;
+                return self.line(Event::Failed(attempt, Failure::Daemon(error.to_string()), SystemTime::now()));
             }
         };
-        // A new run of the daemon: what was held is void (PR7).
         {
             let mut model = self.model.lock().unwrap();
-            if model.run.as_deref() != Some(hello.run.as_str()) {
-                model.sessions.replace(Vec::new());
-                model.run = Some(hello.run.clone());
-            }
-            model.home = hello.machine.home.map(|home| home.0);
-            model.name = Some(hello.machine.name.clone()).filter(|name| !name.is_empty());
+            model.client = Some(client);
+            model.home = machine.home.map(|home| home.0);
+            model.name = Some(machine.name).filter(|name| !name.is_empty());
         }
-        match client.call_blocking(Call::SubscribeSessions, ANSWER) {
+        self.line(Event::Reached(attempt));
+    }
+
+    /// The list came: into the core, and the showings of sessions the
+    /// daemon no longer has are over.
+    fn listed(&mut self, attempt: Attempt, result: CallResult) {
+        let listed = match result {
             CallResult::Sessions { sessions } => {
-                self.model.lock().unwrap().sessions.replace(sessions);
+                tracing::info!(host = %self.fingerprint.short(), sessions = sessions.len(), "session list received");
+                self.model.lock().unwrap().showings.retain(|id, _| sessions.iter().any(|s| s.id == *id));
+                self.inner.listed(&self.host, sessions);
+                Ok(())
             }
-            other => {
-                tracing::warn!(?other, "no session list");
-                return;
-            }
-        }
-        let showings: Vec<(SessionId, u16, u16)> = {
-            let mut model = self.model.lock().unwrap();
-            model.client = Some(client.clone());
-            // A showing of a session the daemon no longer has is over.
-            let HostModel { sessions, showings, .. } = &mut *model;
-            showings.retain(|id, _| sessions.contains(*id));
-            model.showings.iter().map(|(id, s)| (*id, s.cols, s.rows)).collect()
+            CallResult::Error(error) => Err(Some(error)),
+            _ => Err(None),
         };
-        self.set_state(HostState::Connected);
-        self.listener.sessions_changed(self.host());
-        // Every screen the phone was looking at, again and whole.
-        tracing::info!(host = %self.fingerprint.short(), showings = showings.len(), "session list received");
-        for (session, cols, rows) in showings {
-            self.reattach(&client, session, cols, rows);
-        }
-        loop {
-            if self.stopping() {
-                self.model.lock().unwrap().client = None;
-                return;
-            }
-            match self.inbox.recv_timeout(Duration::from_millis(250)) {
-                // A connection that is over says nothing about this one.
-                Ok(Msg::Event(from, _)) | Ok(Msg::Attached(from, _, _)) if from != generation => {}
-                Ok(Msg::Event(_, Event::Update(update))) => self.on_update(&client, *update),
-                Ok(Msg::Attached(_, session, result)) => self.on_attached(session, result),
-                Ok(Msg::Reconnect) => {
-                    tracing::info!(host = %self.fingerprint.short(), "reconnecting on request");
-                    self.model.lock().unwrap().client = None;
-                    self.set_state(HostState::Connecting);
-                    return;
-                }
-                // A half-open socket on Android says it is open and is not
-                // (MB7, orca's issue 5049): the answer is what proves it.
-                Ok(Msg::Return) => {
-                    if matches!(client.call_blocking(Call::ConnectionStats, PING_WAIT), CallResult::Error(_)) {
-                        tracing::info!(host = %self.fingerprint.short(), "no answer on return, reconnecting");
-                        self.model.lock().unwrap().client = None;
-                        self.set_state(HostState::Connecting);
-                        return;
-                    }
-                    let showings: Vec<(SessionId, u16, u16)> = {
-                        let model = self.model.lock().unwrap();
-                        model.showings.iter().filter(|(_, s)| s.detached).map(|(id, s)| (*id, s.cols, s.rows)).collect()
-                    };
-                    for (session, cols, rows) in showings {
-                        self.reattach(&client, session, cols, rows);
-                    }
-                }
-                Ok(Msg::Event(_, Event::Closed { .. })) | Err(RecvTimeoutError::Disconnected) => {
-                    tracing::info!(host = %self.fingerprint.short(), "connection lost");
-                    self.model.lock().unwrap().client = None;
-                    self.set_state(HostState::Connecting);
-                    return;
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-            }
+        self.line(Event::Listed(attempt, listed));
+    }
+
+    /// Every screen the phone was looking at, again and whole: all of them
+    /// on a new connection, the ones let go for the background on a return.
+    fn resume(&self, whole: bool) {
+        let (client, attempt, sessions) = {
+            let model = self.model.lock().unwrap();
+            let sessions: Vec<SessionId> =
+                model.showings.iter().filter(|(_, s)| whole || s.detached).map(|(id, _)| *id).collect();
+            (model.client.clone(), model.line.attempt(), sessions)
+        };
+        let Some(client) = client else { return };
+        for session in sessions {
+            attach(&self.model, &self.to_self, &client, attempt, session);
         }
     }
 
-    fn reattach(&self, client: &Arc<Client>, session: SessionId, cols: u16, rows: u16) {
-        if let Some(showing) = self.model.lock().unwrap().showings.get_mut(&session) {
-            showing.attaching = true;
-            showing.detached = false;
-        }
-        let to_worker = self.to_self.clone();
-        let generation = self.generation.load(Ordering::Acquire);
-        client.request_with(
-            Call::Attach {
-                session,
-                cols,
-                rows,
-                // The pace is the link's: each screen waits for the ack of the
-                // last (MB8, D144).
-                interval_ms: None,
-                observer: false,
-                overscan: overscan(rows),
-            },
-            move |result| {
-                let _ = to_worker.send(Msg::Attached(generation, session, result));
-            },
-        );
-    }
-
-    fn on_update(&self, client: &Arc<Client>, update: Update) {
+    fn update(&mut self, attempt: Attempt, update: Update) {
         match update {
             Update::Screen { delta } => {
                 let outcome = {
@@ -817,68 +621,56 @@ impl Worker {
                             showing.keep_selection(revision, |first, last| changes.touches(first, last));
                             Ok(())
                         }
-                        Err(_) => Err((showing.cols, showing.rows)),
+                        Err(_) => Err(()),
                     }
                 };
                 match outcome {
-                    Ok(()) => self.listener.screen_changed(self.host(), delta.session.0),
+                    Ok(()) => self.inner.listener.screen_changed(self.host.clone(), delta.session.0),
                     // Out of step: a full screen is the way back (PR3).
-                    Err((cols, rows)) => self.reattach(client, delta.session, cols, rows),
+                    Err(()) => {
+                        let client = self.model.lock().unwrap().client.clone();
+                        if let Some(client) = client {
+                            attach(&self.model, &self.to_self, &client, attempt, delta.session);
+                        }
+                    }
                 }
             }
             Update::MobileSettings { extra_keys } => {
                 self.model.lock().unwrap().extra_keys = Some(extra_keys);
-                self.listener.settings_changed(self.host());
+                self.inner.listener.settings_changed(self.host.clone());
             }
             Update::Named { name } => {
                 self.model.lock().unwrap().name = Some(name);
-                self.listener.hosts_changed();
+                self.inner.listener.hosts_changed();
             }
             Update::Voice { enabled } => {
                 self.model.lock().unwrap().voice = enabled;
-                self.listener.settings_changed(self.host());
+                self.inner.listener.settings_changed(self.host.clone());
             }
             Update::InputRejected { session, error, .. } => {
                 tracing::warn!(session = session.0, "input rejected: {error}");
-                self.listener.notice(self.host(), crate::api::code_name(&error));
+                self.inner.listener.notice(self.host.clone(), crate::api::code_name(&error));
             }
-            Update::Meta(_) | Update::Problems { .. } | Update::DevicePaired { .. } | Update::PairingClosed { .. } => {}
-            Update::ShuttingDown | Update::OpenWindow { .. } | Update::Clipboard { .. } => {}
-            other => {
-                // What the agent wants of the person, read before the list
-                // is rewritten (MB9, S11): news is posted, a request that is
-                // over is taken back.
-                let attention = match &other {
-                    Update::SessionChanged { session } | Update::SessionAdded { session } => {
-                        let model = self.model.lock().unwrap();
-                        let before = model.sessions.get(session.id);
-                        match Attention::new_in(before, session) {
-                            Some(news) => Some((session.id, session.name.clone(), Some(news))),
-                            None => (Attention::of(before.and_then(|s| s.agent.as_ref())).is_some()
-                                && Attention::of(session.agent.as_ref()).is_none())
-                            .then(|| (session.id, session.name.clone(), None)),
-                        }
-                    }
-                    _ => None,
-                };
-                let changed = self.model.lock().unwrap().take_in(&other);
-                if changed {
-                    self.listener.sessions_changed(self.host());
+            Update::ShuttingDown => self.line(Event::ShuttingDown),
+            update @ (Update::SessionAdded { .. }
+            | Update::SessionChanged { .. }
+            | Update::SessionRemoved { .. }
+            | Update::Meta(_)) => {
+                if let Update::SessionRemoved { session } = &update {
+                    self.model.lock().unwrap().showings.remove(session);
                 }
-                if let Some((session, name, news)) = attention {
-                    match news {
-                        Some(Attention::Waiting) => {
-                            self.listener.attention(self.host(), session.0, name, AgentDot::Waiting)
-                        }
-                        Some(Attention::Done) => self.listener.attention(self.host(), session.0, name, AgentDot::Done),
-                        None => self.listener.attention_gone(self.host(), session.0),
-                    }
-                }
+                self.inner.updated(&self.host, update);
             }
+            Update::Problems { .. }
+            | Update::DevicePaired { .. }
+            | Update::PairingClosed { .. }
+            | Update::OpenWindow { .. }
+            | Update::Clipboard { .. }
+            | Update::DaemonSettings(_) => {}
         }
     }
 
-    fn on_attached(&self, session: SessionId, result: CallResult) {
+    fn attached(&self, session: SessionId, result: CallResult) {
         tracing::info!(session = session.0, ok = matches!(result, CallResult::Screen { .. }), "attached");
         {
             let mut model = self.model.lock().unwrap();
@@ -907,24 +699,25 @@ impl Worker {
                     tracing::warn!(session = session.0, ?other, "attach refused");
                     model.showings.remove(&session);
                     drop(model);
-                    self.listener.notice(self.host(), "no_such_session".into());
+                    self.inner.listener.notice(self.host.clone(), "no_such_session".into());
                     return;
                 }
             }
         }
-        self.listener.screen_changed(self.host(), session.0);
+        self.inner.listener.screen_changed(self.host.clone(), session.0);
     }
 }
 
 /// Every address at once; the first handshake wins (MB4). Blocks up to
-/// `CONNECT_TIMEOUT`.
+/// `CONNECT_TIMEOUT`. A daemon that answered and refused the phone's
+/// certificate on any address is the answer when none let it in (D250).
 pub fn connect_first(
     addrs: &[SocketAddr],
     config: Arc<rustls::ClientConfig>,
     client: &str,
-) -> Result<(molf_proto::Framed<molf_tls::ClientStream>, molf_proto::ServerHello), String> {
+) -> Result<(molf_proto::Framed<molf_tls::ClientStream>, molf_proto::ServerHello), Failure> {
     if addrs.is_empty() {
-        return Err("no address".into());
+        return Err(Failure::Unreachable("no address".into()));
     }
     let (tx, rx) = channel();
     for addr in addrs {
@@ -938,53 +731,19 @@ pub fn connect_first(
             .expect("connect thread");
     }
     drop(tx);
-    let mut last_error = String::from("no address answered");
+    let mut failure = Failure::Unreachable("no address answered".into());
     while let Ok((addr, result)) = rx.recv() {
         match result {
             Ok(connected) => {
                 tracing::info!(%addr, "connected");
                 return Ok(connected);
             }
-            Err(error) => last_error = format!("{addr}: {error}"),
+            Err(ProtocolError::NotLetIn(alert)) => failure = Failure::NotLetIn(format!("{addr}: {alert}")),
+            Err(error) if !matches!(failure, Failure::NotLetIn(_)) => {
+                failure = Failure::Unreachable(format!("{addr}: {error}"))
+            }
+            Err(_) => {}
         }
     }
-    Err(last_error)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use molf_proto::{Lifecycle, WirePath};
-
-    fn info(id: u64, pinned: bool) -> SessionInfo {
-        SessionInfo {
-            id: SessionId(id),
-            incarnation: 1,
-            name: format!("s{id}"),
-            user_name: None,
-            cwd: WirePath::new("/"),
-            title: String::new(),
-            cols: 80,
-            rows: 24,
-            lifecycle: Lifecycle::Running,
-            agent: None,
-            pinned,
-        }
-    }
-
-    /// The phone's own pin, an update the daemon sent before it, and the
-    /// echo: none of them is a flip for the order to put at the line — the
-    /// row stays where it was dropped. A pin from elsewhere afterwards is.
-    #[test]
-    fn only_a_pin_from_elsewhere_is_a_flip() {
-        let mut model = HostModel::default();
-        model.sessions.replace(vec![info(1, true), info(2, false)]);
-        model.sessions.set_pinned(SessionId(2), true);
-        assert!(model.take_in(&Update::SessionChanged { session: info(2, false) }));
-        assert!(model.sessions.get(SessionId(2)).unwrap().pinned, "the older update undid the pin");
-        assert!(model.take_in(&Update::SessionChanged { session: info(2, true) }));
-        assert!(model.flipped.is_empty(), "{:?}", model.flipped);
-        assert!(model.take_in(&Update::SessionChanged { session: info(2, false) }));
-        assert_eq!(model.flipped, vec![SessionId(2)]);
-    }
+    Err(failure)
 }

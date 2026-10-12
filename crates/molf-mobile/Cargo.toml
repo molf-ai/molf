@@ -26,6 +26,7 @@ cli = ["uniffi/cli"]
 uniffi = "0.32"
 molf-proto.workspace = true
 molf-client.workspace = true
+molf-core.workspace = true
 molf-tls.workspace = true
 # The WAV around the phone's PCM and the ceiling of one request (V3, V6).
 molf-voice.workspace = true

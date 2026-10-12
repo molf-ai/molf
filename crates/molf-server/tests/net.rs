@@ -385,7 +385,9 @@ fn strangers_and_revoked_phones_fail_the_handshake_and_a_revoke_ends_a_live_conn
     let desk = connect(&daemon);
     let fingerprint = daemon_fingerprint(&daemon);
 
-    assert!(connect_phone(addr, &phone(), fingerprint).is_err(), "a stranger got in with no window open");
+    // Refused by the daemon, and told apart from a line that broke (D250).
+    let stranger = connect_phone(addr, &phone(), fingerprint).err().expect("a stranger got in with no window open");
+    assert!(matches!(stranger, ProtocolError::NotLetIn(_)), "{stranger}");
 
     let identity = phone();
     let (live, result) = pair(&open_pairing(&desk), &identity, "Pixel");
@@ -395,7 +397,8 @@ fn strangers_and_revoked_phones_fail_the_handshake_and_a_revoke_ends_a_live_conn
     desk.ok(Call::RevokeDevice { fingerprint: identity.fingerprint.to_string() });
     assert!(live.closed(), "the revoked phone's connection stayed");
     assert!(devices(&desk).is_empty());
-    assert!(connect_phone(addr, &identity, fingerprint).is_err(), "a revoked certificate got in");
+    let revoked = connect_phone(addr, &identity, fingerprint).err().expect("a revoked certificate got in");
+    assert!(matches!(revoked, ProtocolError::NotLetIn(_)), "{revoked}");
     let error = desk.error(Call::RevokeDevice { fingerprint: identity.fingerprint.to_string() });
     assert_eq!(error.reason(), Some(RefusedReason::NoSuchDevice));
 }

@@ -50,7 +50,7 @@ pub struct Stored {
     /// The person's order of the sessions, by host fingerprint and the
     /// host's id (D210): the phone's own, not the window's.
     #[serde(default)]
-    pub order: molf_client::Order<(String, u64)>,
+    pub order: molf_core::order::Order<(String, u64)>,
     /// The computer home shows, by fingerprint, or the interface's word for
     /// all of them (D149): the app opens on it. Which one it is is no
     /// secret, but one keeper of the phone's choices beats two (D239).

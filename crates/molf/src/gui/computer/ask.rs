@@ -12,13 +12,11 @@ use std::{
 use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui_kit::Context;
 
+use molf_core::line::{Effect, Event};
+
 use crate::{
     askpass::{Asked, Reply, Request},
-    gui::{
-        computer::line::{Line, LinkState},
-        shell::Shell,
-        table::Computer,
-    },
+    gui::{shell::Shell, table::Computer},
 };
 
 /// A question waiting for the person.
@@ -141,22 +139,22 @@ pub fn listen(dirs: &molf_platform::Dirs, cx: &mut Context<Shell>) -> Option<Lis
 
 impl Shell {
     /// `ssh` asks (D213): shown in the window in front, after any question
-    /// before it. A question from a computer that is not being tried — taken out, or
-    /// its try already over, an `ssh` killed by the next one asking late —
-    /// is answered no at once: nobody waits for that answer.
+    /// before it — or, when its computer's line is not trying (taken out,
+    /// its try already over, an `ssh` killed by the next one asking late),
+    /// answered no at once: nobody waits for that answer.
     pub(in crate::gui) fn on_ask(&mut self, pending: Pending, cx: &mut Context<Self>) {
-        let trying = |line: &Line| {
-            matches!(
-                line.reconnect.state(),
-                LinkState::Connecting | LinkState::Reconnecting | LinkState::Installing { .. }
-            )
+        let effects = match self.computer_named(&pending.computer) {
+            Some(computer) => self.lines.get_mut(&computer).map(|line| (computer, line.core.apply(Event::Question))),
+            None => None,
         };
-        let Some(computer) = self.computer_named(&pending.computer).filter(|c| trying(self.line(*c))) else {
+        let Some((computer, effects)) = effects.filter(|(_, effects)| effects.contains(&Effect::Ask)) else {
             tracing::debug!(computer = %pending.computer, "ssh asks for a try that is over");
             return pending.answer(None);
         };
         self.asks.push_back((computer, pending));
-        self.asking_changed(computer);
+        if effects.contains(&Effect::Asking(true)) {
+            self.line(computer).link.asking(true);
+        }
         cx.notify();
     }
 
@@ -169,37 +167,20 @@ impl Shell {
     pub fn answer_ask(&mut self, id: u64, answer: Option<String>, cx: &mut Context<Self>) {
         let Some(at) = self.asks.iter().position(|(_, p)| p.id == id) else { return };
         let Some((computer, pending)) = self.asks.remove(at) else { return };
-        if answer.is_none() {
-            self.said_no.insert(computer);
-        }
+        let no = answer.is_none();
         pending.answer(answer);
-        self.asking_changed(computer);
+        self.drive(computer, Event::Answered { no }, cx);
         cx.notify();
     }
 
-    /// A try at `computer` is over — it answered, failed, was refused, a
-    /// new one replaced it, or the computer was taken out: its questions
-    /// close, and a no said in it is forgotten. Whether a question closed.
-    pub(in crate::gui) fn end_try(&mut self, computer: Computer) -> bool {
-        self.said_no.remove(&computer);
+    /// The try at `computer` is over, or the computer is: its questions
+    /// are answered no.
+    pub(in crate::gui) fn close_questions(&mut self, computer: Computer) {
         let (gone, kept): (std::collections::VecDeque<_>, std::collections::VecDeque<_>) =
             std::mem::take(&mut self.asks).into_iter().partition(|(c, _)| *c == computer);
         self.asks = kept;
-        if gone.is_empty() {
-            return false;
-        }
         for (_, pending) in gone {
             pending.answer(None);
-        }
-        self.asking_changed(computer);
-        true
-    }
-
-    /// The line's wait for its first word pauses while a person is
-    /// answering for it (`Backend::asking`).
-    fn asking_changed(&self, computer: Computer) {
-        if let Some(line) = self.lines.get(&computer) {
-            line.link.asking(self.asks.iter().any(|(c, _)| *c == computer));
         }
     }
 }

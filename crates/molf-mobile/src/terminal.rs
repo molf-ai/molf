@@ -80,7 +80,8 @@ impl Core {
     /// the picture is now; `None` when the program has the mouse and the
     /// swipe went to it as the wheel (`HostLink::swipe`).
     pub fn scroll(&self, host: String, session: u64, rows: f32, col: u16, row: u16) -> Option<ScrollPosition> {
-        self.with_link_value(&host, |link| link.swipe(SessionId(session), rows, col, row))?.map(Into::into)
+        let incarnation = self.incarnation(&host, session);
+        self.with_link_value(&host, |link| link.swipe(SessionId(session), incarnation, rows, col, row))?.map(Into::into)
     }
 
     /// The finger is off and no fling carries the picture: it comes to rest
@@ -135,7 +136,8 @@ impl Core {
     /// is handed back, to be read by `selection_text` off the interface's
     /// thread. `None` when nothing is selected.
     pub fn selection_take(&self, host: String, session: u64) -> Option<Arc<SelectionRead>> {
-        self.with_link_value(&host, |link| link.take_selection(SessionId(session)))?
+        let incarnation = self.incarnation(&host, session);
+        self.with_link_value(&host, |link| link.take_selection(SessionId(session), incarnation))?
             .map(|read| Arc::new(SelectionRead(read)))
     }
 
@@ -173,4 +175,4 @@ impl Core {
 /// A selection taken for copying (`Core::selection_take`): opaque to
 /// Kotlin, which only hands it back.
 #[derive(uniffi::Object)]
-pub struct SelectionRead(crate::host::SelectionRead);
+pub struct SelectionRead(crate::showing::SelectionRead);

@@ -7,20 +7,16 @@
 //! Nothing here waits for the daemon on the caller's thread unless the caller
 //! asks for exactly that, which only the command line and tests do (PR15).
 //!
-//! Beside the connection, what every client does with what the daemon says
-//! (D232): the list of sessions, the client's own order of them, and the
-//! replica of a screen with what is read off it; and what every client
-//! decides about its computers (D238): how often one out of reach is tried,
-//! whose daemon hears a dictation. The connection itself has
+//! Beside the connection, the replica of a screen and what is read off it
+//! (D232): what every client does with the daemon's diffs. What a client
+//! decides — about its computers, its list, its windows — is not here but
+//! in `molf-core` (D249): this crate is the wire. The connection itself has
 //! no tests here — every path through it is a path to a daemon, and
 //! `molf-server`'s tests drive it against a real one.
 
-pub mod computers;
 pub mod connect;
 pub mod daemon;
-pub mod list;
 pub mod machine;
-pub mod order;
 pub mod screen;
 
 use std::{
@@ -41,8 +37,6 @@ use molf_proto::{
 };
 
 pub use connect::{connect, connect_tls, over};
-pub use list::{Attention, SessionList};
-pub use order::Order;
 pub use screen::{Changes, Gap, ScreenReplica, Scroller, View, grid, links, overscan, search, selection};
 
 /// What reaches the owner of the connection without having been asked for.

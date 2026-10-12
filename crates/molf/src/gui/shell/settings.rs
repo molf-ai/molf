@@ -138,8 +138,7 @@ impl Shell {
         if !self.connected_to(computer) {
             return;
         }
-        let line = self.line_mut(computer);
-        line.reconnect.restart();
+        self.drive(computer, molf_core::line::Event::Restart, cx);
         self.save(cx);
         self.flush();
         self.request(computer, Call::Shutdown, |_, _, _| {});

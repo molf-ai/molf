@@ -442,7 +442,7 @@ fn a_computer_is_reached_another_way(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_unreachable_computer_is_tried_less_often(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["bad-u-prod"] }"#));
-    let tries = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).line(1).reconnect.tries());
+    let tries = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).line(1).core.tries());
     let wait = |cx: &mut TestAppContext, secs| {
         cx.executor().advance_clock(std::time::Duration::from_secs(secs));
         cx.run_until_parked();
@@ -582,7 +582,7 @@ fn ssh_words_and_molfs_own_reasons_are_told_apart(cx: &mut TestAppContext) {
 /// are sentences of the catalogue (D222).
 #[test]
 fn only_ssh_words_are_shown_as_said() {
-    use crate::gui::computer::link::Failure;
+    use crate::gui::computer::link::{Describe as _, Failure};
     assert_eq!(Failure::Said("Permission denied (publickey).".into()).said(), Some("Permission denied (publickey)."));
     assert_eq!(Failure::NoSsh("Permission denied".into()).said(), None);
     assert!(!Failure::NoAnswer.describe().is_empty());
@@ -607,7 +607,7 @@ fn the_end_of_an_earlier_try_is_not_the_current_ones(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let shell = shell::shell(cx).read(cx);
         assert_eq!(shell.link_state_of(1), &crate::gui::computer::line::LinkState::Connecting);
-        assert_eq!(shell.line(1).reconnect.last_said(), None);
+        assert_eq!(shell.line(1).core.last_said(), None);
     });
 }
 
@@ -687,12 +687,12 @@ fn removing_a_computer_already_gone_does_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_failed_install_says_why_and_tries_again(cx: &mut TestAppContext) {
     use crate::gui::computer::{line::LinkState, status::Action};
-    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["bare-devbox"] }"#));
+    launch(cx, Daemon::default());
     // This machine runs what the stand-in says it lacks: the copy goes.
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             shell.platform = Some("Plan9 mips".into());
-            shell.retry_computer(1, false, cx);
+            shell.edit_settings(vec![molf_settings::Edit::set(&["computers"], vec!["bare-devbox"])], cx);
         })
     });
     cx.run_until_parked();

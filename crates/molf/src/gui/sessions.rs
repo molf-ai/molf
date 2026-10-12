@@ -885,7 +885,7 @@ fn trouble_details(
             Action::Restart => "computer-restart",
         };
         let close = close.clone();
-        let button = button(id.into(), action.label()).on_click(move |_, _, cx| {
+        let button = button(id.into(), crate::gui::computer::status::label(action)).on_click(move |_, _, cx| {
             close(cx);
             shell::later(cx, move |shell, cx| shell.retry_computer(computer, action.replaces(), cx));
         });

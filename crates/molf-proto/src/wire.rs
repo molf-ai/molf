@@ -111,6 +111,9 @@ pub enum ProtocolError {
     Decode(String),
     /// The peer speaks a version or an encoding this build does not.
     Handshake(String),
+    /// The peer answered and would not let this client in: it refused the
+    /// client's certificate (D250). Not the same as not getting through.
+    NotLetIn(String),
     Closed,
     /// The socket itself failed. Kept whole: its kind says what happened,
     /// which a string would only describe.
@@ -126,6 +129,7 @@ impl std::fmt::Display for ProtocolError {
             ProtocolError::Encode(m) => write!(f, "encode: {m}"),
             ProtocolError::Decode(m) => write!(f, "decode: {m}"),
             ProtocolError::Handshake(m) => write!(f, "handshake: {m}"),
+            ProtocolError::NotLetIn(m) => write!(f, "not let in: {m}"),
             ProtocolError::Closed => write!(f, "connection closed"),
             ProtocolError::Io(error) => write!(f, "io: {error}"),
             ProtocolError::WebSocket(error) => write!(f, "websocket: {error}"),

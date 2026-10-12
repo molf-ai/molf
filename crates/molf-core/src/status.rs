@@ -1,0 +1,137 @@
+//! How a computer stands, as every client shows it (D236, D246): how bad it
+//! is, the one thing to do about it, and where it is said — a function of
+//! the line. The words are each client's own (the window's catalogue, the
+//! phone's resources); what they say is decided here once.
+//!
+//! The level is D157's: what notifications will be coloured and placed by.
+
+use crate::line::{Line, LinkState, Refusal};
+
+/// D157's four levels, by what the state means to the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// A fact; nothing to do.
+    Info,
+    /// All is well.
+    Done,
+    /// Something is wrong, and work goes on.
+    Attention,
+    /// What should be is not.
+    Error,
+}
+
+/// The one thing to do about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Try the line again now.
+    Retry,
+    /// Start a daemon stopped on purpose.
+    Start,
+    /// Stop a daemon of another build for this one (D204).
+    Restart,
+}
+
+impl Action {
+    /// Whether the try replaces a daemon of another build there.
+    pub fn replaces(self) -> bool {
+        self == Action::Restart
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Standing {
+    pub level: Level,
+    pub action: Option<Action>,
+    /// The daemon beside the client leaves it nothing to show: the
+    /// client's own bar says why.
+    pub bar: bool,
+    /// Said apart from the rows (D211): at the foot of the window's list. A
+    /// computer merely away whose rows are listed has none — its rows say
+    /// so.
+    pub foot: bool,
+}
+
+/// How the computer of `line` stands; `listed` — whether any of its
+/// sessions are in the client's list.
+pub fn of(line: &Line, listed: bool) -> Standing {
+    let local = line.policy().local;
+    let away = !local && !listed;
+    let standing = |level, action| Standing { level, action, bar: false, foot: false };
+    match line.state() {
+        LinkState::Connected => standing(Level::Done, None),
+        LinkState::Connecting => Standing { bar: local, foot: away, ..standing(Level::Info, None) },
+        // The daemon beside the client is back within a second, started
+        // anew if it crashed (D157: the bar's reconnecting is a fact);
+        // another computer away is something wrong while work goes on.
+        LinkState::Reconnecting => Standing {
+            bar: local,
+            foot: away,
+            ..standing(if local { Level::Info } else { Level::Attention }, Some(Action::Retry))
+        },
+        LinkState::Failed(_) | LinkState::SeatTaken | LinkState::NoSessionList(_) => {
+            Standing { bar: local, ..standing(Level::Error, None) }
+        }
+        LinkState::Stopped => Standing { foot: true, ..standing(Level::Info, Some(Action::Start)) },
+        LinkState::Refused(Refusal::OtherBuild { .. }) => {
+            Standing { foot: true, ..standing(Level::Attention, Some(Action::Restart)) }
+        }
+        LinkState::Refused(Refusal::ServerMissing { .. })
+        | LinkState::SignInFailed(_)
+        | LinkState::InstallFailed { .. } => Standing { foot: true, ..standing(Level::Attention, Some(Action::Retry)) },
+        LinkState::Installing { .. } => Standing { foot: true, ..standing(Level::Info, None) },
+        // Out of sight: nobody looks, and the return tries at once.
+        LinkState::Paused => standing(Level::Info, Some(Action::Retry)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::*;
+    use crate::line::{Event, Failure, Policy};
+
+    fn line(local: bool) -> Line {
+        let policy = Policy {
+            local,
+            can_start: !local,
+            install_on: None,
+            quick: Duration::from_secs(5),
+            after_loss: Duration::from_secs(5),
+            grace: Duration::ZERO,
+        };
+        let mut line = Line::new(policy, false);
+        line.apply(Event::Start);
+        line
+    }
+
+    /// A computer away: attention and Try again; only another computer
+    /// with no rows has a line at the foot, and this machine's bar says it.
+    #[test]
+    fn a_computer_away() {
+        let mut far = line(false);
+        far.apply(Event::Failed(1, Failure::NoAnswer, SystemTime::UNIX_EPOCH));
+        assert_eq!(of(&far, false), Standing {
+            level: Level::Attention,
+            action: Some(Action::Retry),
+            bar: false,
+            foot: true
+        });
+        assert!(!of(&far, true).foot, "its rows say it");
+        let mut here = line(true);
+        here.apply(Event::Reached(1));
+        here.apply(Event::Closed { attempt: 1, intended: false, at: SystemTime::UNIX_EPOCH });
+        let standing = of(&here, false);
+        assert_eq!((standing.level, standing.bar, standing.foot), (Level::Info, true, false));
+    }
+
+    /// Another build asks for the one action that replaces.
+    #[test]
+    fn another_build_asks_for_a_restart() {
+        let mut far = line(false);
+        far.apply(Event::Refused(1, Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) }));
+        let standing = of(&far, true);
+        assert!(standing.action.is_some_and(Action::replaces));
+        assert!(standing.foot);
+    }
+}

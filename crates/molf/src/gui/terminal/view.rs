@@ -1389,7 +1389,7 @@ impl Render for TerminalView {
                             } else {
                                 Button::new("reconnect")
                                     .debug_selector(|| "terminal-reconnect".into())
-                                    .label(action.label())
+                                    .label(crate::gui::computer::status::label(action))
                                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Reconnect)))
                             };
                             el.child(div().flex_1()).child(button.small())
@@ -1422,16 +1422,19 @@ mod tests {
     /// computer's state says — "molf can't reach …" — not words of its own.
     #[test]
     fn a_far_terminal_without_its_line_says_the_computers_state() {
-        use crate::gui::computer::{origin::Origin, reconnect::Reconnect, status};
-        let far = Origin::ssh("devbox".into(), false);
-        let mut line = Reconnect::default();
-        line.closed(&far, false, std::time::SystemTime::now());
+        use molf_core::line::{Event, Line};
+
+        use crate::gui::computer::{origin::Origin, status};
+        let mut line = Line::new(Origin::Ssh { host: "devbox".into() }.policy(None), false);
+        line.apply(Event::Start);
+        line.apply(Event::Reached(1));
+        line.apply(Event::Closed { attempt: 1, intended: false, at: std::time::SystemTime::now() });
         let facts = status::Context { host: "devbox", sessions: &[], daemon_log: std::path::Path::new("/l") };
-        let state = status::of(&far, &line, &facts);
+        let state = status::of(&line, &facts);
         assert_eq!(state.action, Some(Action::Retry));
         let said = overlay(true, false, false, state).unwrap();
         assert_eq!(said, vec![t!("computer-cant-reach-title", host = "devbox")]);
-        assert_eq!(overlay(false, true, false, status::of(&far, &line, &facts)), None);
+        assert_eq!(overlay(false, true, false, status::of(&line, &facts)), None);
     }
 
     #[test]

@@ -95,7 +95,7 @@ impl SettingsView {
         }
 
         let action = status.action.map(|action| {
-            Button::new("computer-page-action").label(action.label()).small().on_click(move |_, _, cx| {
+            Button::new("computer-page-action").label(crate::gui::computer::status::label(action)).small().on_click(move |_, _, cx| {
                 shell::later(cx, move |shell, cx| shell.retry_computer(computer, action.replaces(), cx))
             })
         });

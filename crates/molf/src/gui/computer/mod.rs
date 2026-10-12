@@ -1,25 +1,24 @@
 //! The computers of the window (D201): this machine and every other one
 //! `computers` names, each with a line to its daemon. Here the shell keeps
 //! the list of them — follows `computers`, tries a new one, takes one out,
-//! names them — and the files beside say how one is reached (`link`), what
-//! its line does (`line`), what differs between this machine and another
-//! (`origin`), how the line is kept (`reconnect`), how it stands in words
-//! (`status`), what its `ssh` asks (`ask`), how a server is put there
-//! (`install`), and the dialog that adds one (`add`).
+//! names them — and the files beside say how one is reached (`link`), how
+//! the window carries out its line (`line`; what the line decides is
+//! `molf_core::line`), which policy it has (`origin`), how it stands in
+//! words (`status`), what its `ssh` asks (`ask`), and the dialog that adds
+//! one (`add`).
 
 pub(crate) mod add;
 pub(crate) mod ask;
-mod install;
 pub(crate) mod line;
 pub(crate) mod link;
 pub(crate) mod origin;
-pub(crate) mod reconnect;
 pub(crate) mod status;
 
 use std::path::{Path, PathBuf};
 
 use gpui_kit::Context;
-use molf_proto::{Call, CallResult, Machine, SettingEdit};
+use molf_core::line::Event;
+use molf_proto::Machine;
 use molf_settings::Edit;
 
 use crate::gui::{
@@ -49,7 +48,7 @@ impl Shell {
 
     /// Every computer the window has, this machine first.
     pub fn computers(&self) -> Vec<Computer> {
-        self.lines.iter().filter(|(_, line)| !line.origin.trial()).map(|(c, _)| *c).collect()
+        self.lines.iter().filter(|(_, line)| !line.core.trial()).map(|(c, _)| *c).collect()
     }
 
     /// A computer's machine, as its daemon's hello said.
@@ -82,7 +81,7 @@ impl Shell {
         let line = self.line(computer);
         let (host, log) = (self.computer_name(computer), self.dirs.daemon_log());
         let facts = status::Context { host: &host, sessions: self.sessions_of(computer), daemon_log: &log };
-        status::of(&line.origin, &line.reconnect, &facts)
+        status::of(&line.core, &facts)
     }
 
     /// A computer's name when it is another one than this: what a
@@ -106,29 +105,29 @@ impl Shell {
     /// state itself; every view reads `status`.
     #[cfg(test)]
     pub fn link_state(&self) -> &LinkState {
-        self.line(HERE).reconnect.state()
+        self.line(HERE).core.state()
     }
 
     #[cfg(test)]
     pub fn link_state_of(&self, computer: Computer) -> &LinkState {
-        self.line(computer).reconnect.state()
+        self.line(computer).core.state()
     }
 
     pub fn connected_to(&self, computer: Computer) -> bool {
-        self.lines.get(&computer).is_some_and(|line| line.reconnect.state() == &LinkState::Connected)
+        self.lines.get(&computer).is_some_and(|line| line.core.connected())
     }
 
     /// Whether `computer` is on the line and recognises speech: a
     /// dictation could go there (D203).
     pub fn hears(&self, computer: Computer) -> bool {
-        self.lines.get(&computer).is_some_and(|l| l.voice && l.reconnect.state() == &LinkState::Connected)
+        self.lines.get(&computer).is_some_and(|l| l.voice && l.core.connected())
     }
 
     /// Whose daemon recognises a dictation into a session of `near`
     /// (D203): the one `voice.host` names, when it is on the line and has
     /// voice on; without a name, `near` when it has, else the first
     /// computer that has. `None`: nobody would. The rule is the phone's
-    /// too (`molf_client::computers::hearer`).
+    /// too (`molf_core::voice::hearer`).
     pub fn voice_host(&self, near: Option<Computer>) -> Option<Computer> {
         // Chosen by name in `voice.host`: a name no computer has is a
         // computer nobody hears on.
@@ -139,7 +138,7 @@ impl Shell {
             .as_deref()
             .map(|name| self.computers().into_iter().find(|c| self.computer_key(*c) == name));
         let hears = |c: &Option<Computer>| c.is_some_and(|c| self.hears(c));
-        molf_client::computers::hearer(chosen, near.map(Some), self.computers().into_iter().map(Some), hears).flatten()
+        molf_core::voice::hearer(chosen, near.map(Some), self.computers().into_iter().map(Some), hears).flatten()
     }
 
     /// A line for every computer `computers` names and none for one it no
@@ -157,7 +156,7 @@ impl Shell {
             .lines
             .iter()
             .filter(|(_, line)| {
-                !line.origin.trial() && line.origin.host().is_some_and(|host| !wanted.iter().any(|w| w == host))
+                !line.core.trial() && line.origin.host().is_some_and(|host| !wanted.iter().any(|w| w == host))
             })
             .map(|(c, _)| *c)
             .collect();
@@ -179,14 +178,15 @@ impl Shell {
         self.next_computer += 1;
         let backend = (self.remote_backend)(&host, &self.dirs, self.encoding);
         let machine = link::unknown(&host);
-        let line = Line::new(Origin::ssh(host, trial), backend, machine, self.batch, computer, cx);
-        line.link.connect();
+        let platform = self.platform.clone();
+        let line = Line::new(Origin::Ssh { host }, trial, platform, backend, machine, self.batch, computer, cx);
         self.lines.insert(computer, line);
+        self.drive(computer, Event::Start, cx);
         computer
     }
 
     pub(in crate::gui) fn drop_computer(&mut self, computer: Computer, cx: &mut Context<Self>) {
-        let _ = self.end_try(computer);
+        self.close_questions(computer);
         // Its line goes first: nothing it still says is taken in.
         self.lines.remove(&computer);
         self.table.drop_computer(computer);
@@ -217,9 +217,16 @@ impl Shell {
         Some(computer)
     }
 
+    /// How a computer being tried came out, once it has: in, or out with
+    /// why (`molf_core::line::Line::trial_outcome`).
+    pub fn trial_outcome(&self, computer: Computer) -> Option<Result<(), link::Failure>> {
+        let line = self.lines.get(&computer).filter(|line| line.core.trial())?;
+        Some(line.core.trial_outcome()?.map_err(Clone::clone))
+    }
+
     /// How a computer being tried stands, while it is one.
     pub fn trial_state(&self, computer: Computer) -> Option<&LinkState> {
-        self.lines.get(&computer).filter(|line| line.origin.trial()).map(|line| line.reconnect.state())
+        self.lines.get(&computer).filter(|line| line.core.trial()).map(|line| line.core.state())
     }
 
     /// The computer tried answered: into `computers` — in the place of
@@ -232,9 +239,10 @@ impl Shell {
         replacing: Option<Computer>,
         cx: &mut Context<Self>,
     ) {
-        let Some(line) = self.lines.get_mut(&computer).filter(|line| line.origin.trial()) else { return };
-        line.origin.adopt();
+        let Some(line) = self.lines.get(&computer).filter(|line| line.core.trial()) else { return };
         let Some(host) = line.origin.host().map(str::to_string) else { return };
+        let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        self.drive(computer, Event::Adopted { name }, cx);
         let mut list = self.settings().computers.clone();
         match replacing.and_then(|old| self.lines.get(&old)).and_then(|line| line.origin.host().map(str::to_string)) {
             Some(old) => {
@@ -257,29 +265,12 @@ impl Shell {
                 self.edit_settings(vec![Edit::set(&["computers"], list)], cx);
             }
         }
-        if let Some(name) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
-            self.line_mut(computer).name_to_give = Some(name);
-            if self.connected_to(computer) {
-                self.give_name(computer);
-            }
-        }
         cx.notify();
-    }
-
-    /// The name given in "Add a computer" goes to the daemon there.
-    pub(in crate::gui) fn give_name(&mut self, computer: Computer) {
-        let Some(name) = self.line_mut(computer).name_to_give.take() else { return };
-        let edit = SettingEdit { path: vec!["name".into()], value: Some(serde_json::json!(name)) };
-        self.request(computer, Call::EditDaemonSettings { edits: vec![edit] }, move |shell, result, cx| {
-            if let CallResult::Error(error) = result {
-                shell.fail(computer, &error, cx);
-            }
-        });
     }
 
     /// The person gave up on a computer being tried: its line goes.
     pub fn drop_trial(&mut self, computer: Computer, cx: &mut Context<Self>) {
-        if self.lines.get(&computer).is_some_and(|line| line.origin.trial()) {
+        if self.lines.get(&computer).is_some_and(|line| line.core.trial()) {
             self.drop_computer(computer, cx);
             cx.notify();
         }
@@ -297,28 +288,11 @@ impl Shell {
         self.edit_settings(vec![Edit::set(&["computers"], left)], cx);
     }
 
-    /// Retry from a computer's section, after a missing server was put in
-    /// place; with `replace`, a daemon of another build there is stopped
+    /// Try again, Start, Restart: a try now and the quick tries again
+    /// (D222); with `replace`, a daemon of another build there is stopped
     /// for this build's (D204).
     pub fn retry_computer(&mut self, computer: Computer, replace: bool, cx: &mut Context<Self>) {
-        if !self.lines.contains_key(&computer) {
-            return;
-        }
-        // The try this one replaces kills its `ssh`: what that one asked
-        // goes with it.
-        let _ = self.end_try(computer);
-        // A copy that failed is made again: the try that follows finds the
-        // server missing and puts it there anew.
-        if matches!(self.line(computer).reconnect.state(), LinkState::InstallFailed { .. }) {
-            self.installed.remove(&computer);
-        }
-        let Some(line) = self.lines.get_mut(&computer) else { return };
-        if replace {
-            line.link.replace_next();
-        }
-        // Asked for: at once, and quick tries again (D222).
-        line.reconnect.asked();
-        line.link.connect();
+        self.drive(computer, Event::TryNow { replace }, cx);
         cx.notify();
     }
 }

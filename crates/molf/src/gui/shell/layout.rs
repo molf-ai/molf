@@ -10,7 +10,7 @@ use std::{
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, WindowBounds, WindowOptions, point, px, size,
 };
-use molf_client::Order;
+use molf_core::order::Order;
 use molf_layout::{GroupId, Place, Tab, WindowId, Workspace};
 use molf_platform::persist::{self, Loaded, Versioned, Writer};
 use serde::{Deserialize, Serialize};

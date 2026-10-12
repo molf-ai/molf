@@ -1043,3 +1043,21 @@ fn a_renamed_computer_is_renamed_on_the_phone() {
     let (again, _) = phone(storage);
     assert_eq!(again.hosts()[0].name, "studio", "remembered");
 }
+
+/// D250: a phone the daemon revoked is told it is no longer paired there,
+/// rather than "Can't reach", and is not knocked on again; Try again asks
+/// once more and gets the same answer.
+#[test]
+fn a_revoked_phone_knows_it_is_no_longer_paired() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].state == HostState::Connected));
+    let fingerprint = core.fingerprint().unwrap();
+    assert!(matches!(desk.call_blocking(Call::RevokeDevice { fingerprint }, WAIT), CallResult::Ok));
+    assert!(until(|| core.hosts()[0].state == HostState::NotPaired), "{:?}", core.hosts());
+    core.retry_host(host);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(until(|| core.hosts()[0].state == HostState::NotPaired), "{:?}", core.hosts());
+}

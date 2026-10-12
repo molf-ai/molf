@@ -8,7 +8,7 @@
 //! daemon sent them.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     os::unix::net::UnixStream,
     path::PathBuf,
     rc::Rc,
@@ -59,7 +59,7 @@ pub enum LinkEvent {
 
 /// What a line's channel carries: an event, and the try it belongs to.
 /// `None` is news of no try — a call's answer, a copy of the server.
-pub type Tagged = (Option<u64>, LinkEvent);
+pub type Tagged = (Option<Attempt>, LinkEvent);
 
 /// Where one try sends its news: a try's events carry its number, so the
 /// line can tell those of a try it has since given up on. A killed `ssh`'s
@@ -68,7 +68,7 @@ pub type Tagged = (Option<u64>, LinkEvent);
 /// lost and tried again on top of it.
 #[derive(Clone)]
 pub struct Events {
-    attempt: Option<u64>,
+    attempt: Option<Attempt>,
     sender: UnboundedSender<Tagged>,
 }
 
@@ -79,48 +79,17 @@ impl Events {
     }
 }
 
-/// Why a line could not be made. `Said` is `ssh`'s own last line — data,
-/// shown as it came, the way a terminal would have shown it; everything
-/// else is molf's own reason, worded by the window through the catalogue,
-/// with the system's words only as a detail (D222).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Failure {
-    /// What `ssh` said last on its way out.
-    Said(String),
-    /// `ssh` itself could not be run.
-    NoSsh(String),
-    /// Nothing came back within the wait, and `ssh` said nothing.
-    NoAnswer,
-    /// The line closed before molf there said a word, and `ssh` said
-    /// nothing.
-    Closed,
-    /// molf there could not start its daemon (`{"status":"failed"}`), with
-    /// where its log is there, when the proxy named it.
-    ServerFailed(Option<String>),
-    /// molf there answered with something this build does not know.
-    Unexpected,
-    /// This machine's daemon of another build did not stop for this one.
-    OldStayed(String),
-    /// The line to the daemon there broke during the handshake.
-    Daemon(String),
-    /// This machine's daemon could not be reached or started, or its line
-    /// broke during the handshake: not "there", and its log is here.
-    Here(String),
-    /// This machine's file could not be read or the copy not written.
-    Copy(String),
+pub use molf_core::line::{Attempt, Failure, Refusal};
+
+/// A failure in the window's words: molf's reason as a sentence of the
+/// catalogue, `ssh`'s words as they came (D222). The reason itself is the
+/// core's; only the wording is the window's.
+pub trait Describe {
+    fn describe(&self) -> String;
 }
 
-impl Failure {
-    /// `ssh`'s own words, when that is what this is.
-    pub fn said(&self) -> Option<&str> {
-        match self {
-            Failure::Said(said) => Some(said),
-            _ => None,
-        }
-    }
-
-    /// molf's reason as a sentence; `ssh`'s words as they came.
-    pub fn describe(&self) -> String {
+impl Describe for Failure {
+    fn describe(&self) -> String {
         match self {
             Failure::Said(said) => said.clone(),
             Failure::NoSsh(detail) => t!("link-failed-no-ssh", detail = detail.as_str()),
@@ -130,31 +99,16 @@ impl Failure {
             Failure::ServerFailed(Some(log)) => t!("link-failed-server-log", log = log.as_str()),
             Failure::Unexpected => t!("link-failed-unexpected"),
             Failure::OldStayed(detail) => t!("link-failed-old-stayed", detail = detail.as_str()),
-            Failure::Daemon(detail) => t!("link-failed-daemon", detail = detail.as_str()),
+            // The window reaches no computer by address, and is never
+            // refused a handshake: the phone's reasons, worded as a line
+            // that broke.
+            Failure::Daemon(detail) | Failure::Unreachable(detail) | Failure::NotLetIn(detail) => {
+                t!("link-failed-daemon", detail = detail.as_str())
+            }
             Failure::Here(detail) => t!("link-failed-here", detail = detail.as_str()),
             Failure::Copy(detail) => t!("link-failed-copy", detail = detail.as_str()),
         }
     }
-}
-
-impl std::fmt::Display for Failure {
-    /// For the log: the variant and its detail, in English for a developer.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-
-/// Why another computer's line was refused before the protocol: codes, as
-/// the proxy's status line gives them; the window words them (D204).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Refusal {
-    /// No `molf-server` of this build at `path` there (D202). `platform`
-    /// is what `uname -sm` says, so the right build can be fetched.
-    ServerMissing { build: String, platform: String, path: String },
-    /// A daemon of another build runs there (D204), with this many
-    /// sessions, counted by its processes here or by the proxy there;
-    /// `None` where they could not be read (D223).
-    OtherBuild { daemon: String, this: String, sessions: Option<usize> },
 }
 
 /// Another computer before its daemon has answered: nothing known but the
@@ -222,20 +176,12 @@ pub struct Link {
     client: ClientSlot,
     backend: Box<dyn Backend>,
     sender: UnboundedSender<Tagged>,
-    /// The number of the latest try; news of an earlier one is stale.
-    attempt: Cell<u64>,
 }
 
 impl Link {
     pub fn new(backend: Box<dyn Backend>) -> (Self, UnboundedReceiver<Tagged>) {
         let (sender, receiver) = unbounded();
-        (Self { client: ClientSlot::default(), backend, sender, attempt: Cell::new(0) }, receiver)
-    }
-
-    /// Whether news of try `attempt` is still wanted: it is of no try, or
-    /// of the latest one.
-    pub fn current(&self, attempt: Option<u64>) -> bool {
-        attempt.is_none_or(|attempt| attempt == self.attempt.get())
+        (Self { client: ClientSlot::default(), backend, sender }, receiver)
     }
 
     /// News of no try in particular.
@@ -254,13 +200,10 @@ impl Link {
         self.client.set(client);
     }
 
-    /// Connects in the background, starting a daemon that is not running.
-    /// After an explicit Shutdown nobody calls this by itself: the line is
-    /// not tried again (`Reconnect`), and only the person's Start does — a
-    /// window merely left open must not undo the stop (PR16).
-    pub fn connect(&self) {
-        self.attempt.set(self.attempt.get() + 1);
-        self.backend.connect(Events { attempt: Some(self.attempt.get()), sender: self.sender.clone() });
+    /// Try `attempt`, in the background, starting a daemon that is not
+    /// running: only when the line's core says so (PR16).
+    pub fn connect(&self, attempt: Attempt) {
+        self.backend.connect(Events { attempt: Some(attempt), sender: self.sender.clone() });
     }
 
     /// The next connection replaces a daemon of another build (D204).

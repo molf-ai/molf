@@ -1,8 +1,8 @@
-//! The daemon's list of sessions as a client holds it (S3, S11): the rows in
-//! the order they came — creation — kept by the updates that change them,
-//! and what an agent's change asks of the person. Nothing here orders rows:
+//! The daemon's list of sessions as a client holds it (S3): the rows in
+//! the order they came — creation — kept by the updates that change them.
+//! Nothing here orders rows:
 //! the order a person sees, the line between pinned and the rest included,
-//! is [`Order`](crate::Order)'s alone (D210, D233).
+//! is [`Order`](crate::order::Order)'s alone (D210, D233).
 //!
 //! Like the replica of a screen, this is what every client does with the
 //! updates and none of it draws anything: the window and the phone once
@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use molf_proto::{AgentInfo, AgentState, SessionId, SessionInfo, Update};
+use molf_proto::{SessionId, SessionInfo, Update};
 
 #[derive(Debug, Default, Clone)]
 pub struct SessionList {
@@ -109,7 +109,7 @@ impl SessionList {
     }
 
     /// Pinned or not, shown at once, before the daemon confirms it; where
-    /// the row then stands is [`Order::pin`](crate::Order::pin)'s. Kept as
+    /// the row then stands is [`Order::pin`](crate::order::Order::pin)'s. Kept as
     /// pending until the daemon echoes it (see `pending`). `false` when
     /// there is no such session.
     pub fn set_pinned(&mut self, id: SessionId, pinned: bool) -> bool {
@@ -142,41 +142,10 @@ impl SessionList {
     }
 }
 
-/// What an agent asks of the person (S11).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Attention {
-    Waiting,
-    Done,
-}
-
-impl Attention {
-    /// What this agent asks now: an answer, or a look at what it finished,
-    /// as long as the person has not seen it.
-    pub fn of(agent: Option<&AgentInfo>) -> Option<Self> {
-        match agent.filter(|a| !a.seen)?.state {
-            AgentState::Waiting => Some(Attention::Waiting),
-            AgentState::Done => Some(Attention::Done),
-            _ => None,
-        }
-    }
-
-    /// A new request, worth one notification: the agent moved into waiting
-    /// or finished, unseen, or waits for something else now. A repeated hook
-    /// that changes nothing is not one.
-    pub fn new_in(before: Option<&SessionInfo>, now: &SessionInfo) -> Option<Self> {
-        let agent = now.agent.as_ref()?;
-        let was = before.and_then(|s| s.agent.as_ref()).map(|a| (a.state, &a.what));
-        if was == Some((agent.state, &agent.what)) {
-            return None;
-        }
-        Self::of(Some(agent))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use molf_proto::{Lifecycle, WirePath};
+    use molf_proto::{AgentInfo, AgentState, Lifecycle, WirePath};
 
     fn info(id: u64) -> SessionInfo {
         SessionInfo {
@@ -256,20 +225,5 @@ mod tests {
         assert!(list.apply(&Update::SessionRemoved { session: SessionId(1) }));
         assert!(!list.apply(&Update::SessionRemoved { session: SessionId(1) }), "gone already");
         assert_eq!(list.position(SessionId(3)), Some(1));
-    }
-
-    #[test]
-    fn a_transition_is_news_once() {
-        let working = with_agent(1, AgentState::Working, false);
-        let waiting = with_agent(1, AgentState::Waiting, false);
-        let done = with_agent(1, AgentState::Done, false);
-        assert_eq!(Attention::new_in(Some(&working), &waiting), Some(Attention::Waiting));
-        assert_eq!(Attention::new_in(Some(&waiting), &waiting), None, "a repeated hook");
-        assert_eq!(Attention::new_in(Some(&waiting), &done), Some(Attention::Done));
-        assert_eq!(Attention::new_in(None, &with_agent(1, AgentState::Waiting, true)), None, "seen already");
-        let mut asks_else = waiting.clone();
-        asks_else.agent.as_mut().unwrap().what = Some("another question".into());
-        assert_eq!(Attention::new_in(Some(&waiting), &asks_else), Some(Attention::Waiting));
-        assert_eq!(Attention::of(with_agent(1, AgentState::Waiting, true).agent.as_ref()), None);
     }
 }

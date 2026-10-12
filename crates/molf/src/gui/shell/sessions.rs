@@ -10,11 +10,14 @@ use molf_layout::Place;
 use molf_proto::{Call, CallResult, RefusedReason, SessionInfo, Spawn, WirePath};
 use molf_settings::gui::Sound;
 
+use molf_core::{attention::Ask, sessions};
+use molf_proto::Update;
+
 use crate::{
     gui::{
         notify::{self, Desktop},
         shell::{Shell, later},
-        table::{Attention, Computer, Key, key, wire},
+        table::{Change, Computer, Key, key, wire},
         terminal::{TerminalEvent, TerminalView},
     },
     t,
@@ -104,9 +107,15 @@ impl Shell {
 
     fn show_spawned(&mut self, computer: Computer, info: SessionInfo, place: Place, cx: &mut Context<Self>) {
         let id = key(computer, info.id);
-        if !self.upsert_listed(computer, info, cx) {
+        // Taken in only if the list still holds it. The answer comes after
+        // every update the daemon sent before it, so a session missing from
+        // the list here has already ended: its removal came first, or a
+        // program that exited at once was never listed at all. Taking the
+        // answer in would bring back a row nothing removes.
+        if !self.table.contains(id) {
             return;
         }
+        self.take_list_update(computer, Update::SessionChanged { session: info }, cx);
         // The place was chosen when the terminal was asked for; the group may
         // be gone by the time it arrives, and then it goes where the person
         // is now.
@@ -139,42 +148,66 @@ impl Shell {
         }
     }
 
-    pub(in crate::gui) fn upsert(&mut self, computer: Computer, session: SessionInfo, cx: &mut Context<Self>) {
-        let id = key(computer, session.id);
-        let before = self.session(id).map(|s| s.pinned);
-        let attention = self.table.upsert(computer, session, self.settings().agent.notify);
-        // As the table holds it: an update older than a pin set here keeps
-        // the pin (`SessionList::flips`), and the tab stays where it is.
-        let Some(session) = self.session(id).cloned() else { return };
-        let flipped = before.is_some_and(|before| before != session.pinned);
-        if let Some(attention) = attention {
-            self.notify_attention(id, attention, cx);
+    /// An update of `computer`'s list — a session added, changed, gone, or
+    /// its title — taken in by the table, and what it says done.
+    pub(in crate::gui) fn take_list_update(&mut self, computer: Computer, update: Update, cx: &mut Context<Self>) {
+        // What the person looks at now decides whether news is a note or
+        // already seen.
+        self.mark_seen_if_looked_at(cx);
+        let changes = self.table.update(computer, &update);
+        match update {
+            Update::SessionAdded { session } | Update::SessionChanged { session } => {
+                let id = key(computer, session.id);
+                if let (Some(info), Some((view, _))) = (self.session(id).cloned(), self.views.get(&id)) {
+                    view.update(cx, |view, cx| view.set_info(info, cx));
+                }
+            }
+            Update::SessionRemoved { session } => {
+                let session = key(computer, session);
+                self.views.remove(&session);
+                // The tab goes with it, in any window (DM10); the list loses
+                // its row whether or not there was a tab.
+                self.apply(cx, |ws| ws.remove_session(session));
+            }
+            _ => {}
         }
-        if self.in_front_focused(id, cx) {
-            self.mark_seen(id, cx);
-        }
-        self.retract_stale_note(id);
-        if let Some((view, _)) = self.views.get(&id) {
-            view.update(cx, |view, cx| view.set_info(session, cx));
-        }
-        // Pinned or unpinned elsewhere: its tab changes sides here too.
-        if flipped {
-            self.apply(cx, |_| ());
-        }
-        cx.notify();
+        self.carry_out_table(changes, cx);
     }
 
-    /// The session a `Spawned` answer names, taken in only if the list still
-    /// holds it. The answer comes after every update the daemon sent before
-    /// it, so a session missing from the list here has already ended: its
-    /// removal came first, or a program that exited at once was never listed
-    /// at all. Taking the answer in would bring back a row nothing removes.
-    fn upsert_listed(&mut self, computer: Computer, session: SessionInfo, cx: &mut Context<Self>) -> bool {
-        let listed = self.table.contains(key(computer, session.id));
-        if listed {
-            self.upsert(computer, session, cx);
+    /// What the table's automata said, in their order.
+    pub(in crate::gui) fn carry_out_table(&mut self, changes: Vec<Change>, cx: &mut Context<Self>) {
+        let (mut arranged, mut order) = (false, false);
+        for change in changes {
+            match change {
+                Change::Sessions(sessions::Effect::SetPinned { key, pinned }) => {
+                    self.call(key.computer, Call::SetPinned { session: wire(key), pinned }, cx)
+                }
+                Change::Sessions(sessions::Effect::Arranged) => arranged = true,
+                Change::Sessions(sessions::Effect::OrderChanged) => order = true,
+                // The window draws the list from the table as it is, and a
+                // refused drop never moved the row here.
+                Change::Sessions(sessions::Effect::Rows(_) | sessions::Effect::Refused(_)) => {}
+                Change::Attention(molf_core::attention::Effect::Note(session, ask)) => self.note(session, ask, cx),
+                Change::Attention(molf_core::attention::Effect::Retract(session)) => {
+                    if let Some(desktop) = &self.desktop {
+                        desktop.retract(session);
+                    }
+                }
+                Change::Attention(molf_core::attention::Effect::MarkSeen(session)) => {
+                    self.call(session.computer, Call::MarkSeen { session: wire(session) }, cx)
+                }
+            }
         }
-        listed
+        // Wherever a row went, every strip shows its sessions in the list's
+        // order (D123).
+        if arranged {
+            self.apply(cx, |_| ());
+        }
+        // The order is in `windows.json`, though no layout changed.
+        if order {
+            self.save(cx);
+        }
+        cx.notify();
     }
 
     /// A name of the person's; `None` gives the automatic one back (S4).
@@ -186,42 +219,18 @@ impl Shell {
     /// The row put at `index` of the list — counted once it is taken out
     /// — into the section `pinned` names (S3, D115). The place is this
     /// window's (D210) and goes into `windows.json`; a pin is the session's,
-    /// and its daemon is told. A row that changed sides takes its tab along
-    /// in the strip.
-    ///
-    /// Across the line of a computer without the line to it, the row does
-    /// not move: the pin could not be told, and the next list from the
-    /// daemon would put the flag back while the row stayed where it was
-    /// dropped (D244).
+    /// and its daemon is told; across the line only with the line to it
+    /// (D244).
     pub fn reorder(&mut self, session: Key, index: usize, pinned: bool, cx: &mut Context<Self>) {
-        let was = self.session(session).map(|s| s.pinned);
-        if was != Some(pinned) && !self.connected_to(session.computer) {
-            return;
-        }
-        if self.table.move_to(session, index, pinned) {
-            if was != Some(pinned) {
-                self.call(session.computer, Call::SetPinned { session: wire(session), pinned }, cx);
-            }
-            self.apply(cx, |_| ());
-            // The order is in `windows.json`, though no layout changed.
-            self.save(cx);
-            cx.notify();
-        }
+        let changes = self.table.place(session, index, pinned);
+        self.carry_out_table(changes, cx);
     }
 
     /// Pinned: to the end of the pinned rows; unpinned: to the head of the
-    /// others (D115). The place is the window's order (`Order::pin`); the
-    /// daemon is told only the flag. Not without the line to it (D244).
+    /// others (D115). Not without the line to it (D244).
     pub fn set_pinned(&mut self, session: Key, pinned: bool, cx: &mut Context<Self>) {
-        if !self.connected_to(session.computer) {
-            return;
-        }
-        if self.session(session).is_some_and(|s| s.pinned != pinned) && self.table.set_pinned(session, pinned) {
-            self.call(session.computer, Call::SetPinned { session: wire(session), pinned }, cx);
-            self.apply(cx, |_| ());
-            self.save(cx);
-            cx.notify();
-        }
+        let changes = self.table.pin(session, pinned);
+        self.carry_out_table(changes, cx);
     }
 
     pub fn toggle_pin(&mut self, session: Key, cx: &mut Context<Self>) {
@@ -311,31 +320,26 @@ impl Shell {
     /// "Finished" and "waiting" hold until the person has seen the session
     /// (S10): it is on view in the focused window, or they typed into it.
     pub fn mark_seen_if_looked_at(&mut self, cx: &mut Context<Self>) {
-        let looked_at: Vec<Key> = self.table.unseen().into_iter().filter(|id| self.in_front_focused(*id, cx)).collect();
-        for session in looked_at {
-            self.mark_seen(session, cx);
-        }
+        let front = self.layout.model.front_session().filter(|s| self.in_front_focused(*s, cx));
+        let changes = self.table.looking(front, self.settings().agent.notify);
+        self.carry_out_table(changes, cx);
     }
 
     fn mark_seen(&mut self, session: Key, cx: &mut Context<Self>) {
-        if self.connected_to(session.computer) && self.table.ask_seen(session) {
-            self.call(session.computer, Call::MarkSeen { session: wire(session) }, cx);
-        }
+        let changes = self.table.looked(session);
+        self.carry_out_table(changes, cx);
     }
 
     /// One system notification per transition into "waiting" or "finished"
-    /// (S11), unless the person is looking at that very session. The mark in
-    /// the list and on the tab stays whether or not the desktop shows it.
-    fn notify_attention(&mut self, session: Key, attention: Attention, cx: &mut Context<Self>) {
+    /// (S11). The mark in the list and on the tab stays whether or not the
+    /// desktop shows it.
+    fn note(&mut self, session: Key, ask: Ask, cx: &mut Context<Self>) {
         let Some(info) = self.session(session) else { return };
-        if self.in_front_focused(session, cx) {
-            return;
-        }
         let note = notify::Note {
             title: info.name.clone(),
-            status: match attention {
-                Attention::Waiting => t!("notify-waiting"),
-                Attention::Done => t!("notify-done"),
+            status: match ask {
+                Ask::Waiting => t!("notify-waiting"),
+                Ask::Done => t!("notify-done"),
             },
             folder: info.cwd.display_from(self.home_of(session.computer)),
             quiet: self.settings().agent.sound == Sound::None,
@@ -361,18 +365,6 @@ impl Shell {
         if self.session(session).is_some() {
             let window = self.window_of_session(session).unwrap_or(self.layout.model.active_window());
             self.reveal(session, window, cx);
-        }
-    }
-
-    /// A session's notification stays while it still says something: its
-    /// agent waits or has finished, and the person has not looked.
-    pub(in crate::gui) fn retract_stale_note(&self, session: Key) {
-        let Some(desktop) = &self.desktop else { return };
-        let current = self.session(session).and_then(|s| s.agent.as_ref()).is_some_and(|agent| {
-            !agent.seen && matches!(agent.state, molf_proto::AgentState::Waiting | molf_proto::AgentState::Done)
-        });
-        if !current {
-            desktop.retract(session);
         }
     }
 

@@ -40,7 +40,7 @@ impl Core {
         // The window's rule too (D238); the hosts are asked for only when
         // neither the choice nor the session's own decides.
         let all = [()].into_iter().flat_map(|()| self.hosts()).map(|host| host.id);
-        molf_client::computers::hearer(chosen, Some(host), all, hears)
+        molf_core::voice::hearer(chosen, Some(host), all, hears)
     }
 
     /// The microphone opened for `session`: the address is taken now (V2),
@@ -94,7 +94,7 @@ impl Core {
             CallResult::Text { text } => {
                 // Into the session the recording began in (V2); gone
                 // meanwhile, the text is the interface's to keep.
-                let incarnation = self.with_link_value(&host, |link| link.incarnation(SessionId(session))).flatten();
+                let incarnation = self.incarnation(&host, session);
                 let client = self.with_link_value(&host, crate::host::HostLink::client).flatten();
                 match incarnation.zip(client) {
                     Some((incarnation, client)) => {

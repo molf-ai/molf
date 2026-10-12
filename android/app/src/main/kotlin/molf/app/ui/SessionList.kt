@@ -1,5 +1,6 @@
 package molf.app.ui
 
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.flow.collectLatest
+import molf.app.BuildConfig
 import molf.app.R
 import molf.core.Over
 import molf.core.SessionRow
@@ -143,10 +145,10 @@ fun SessionList(
                     val dy = change.position.y - change.previousPosition.y
                     if (dy != 0f) drag.move(dy)
                 }
-                // Logged: what the live layer reads when a drag on the
-                // emulator went nowhere.
+                // Logged in a debug build: what the live layer reads when a
+                // drag on the emulator went nowhere.
                 val landed = drag.drop()
-                android.util.Log.i("molf", "row dropped: $landed")
+                if (BuildConfig.DEBUG) Log.i("molf", "row dropped: $landed")
                 landed?.let { (row, index, pinned) -> if (!drag.unmoved(row, index, pinned)) onReorder(row, index, pinned) }
             }
         },

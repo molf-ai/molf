@@ -1,14 +1,29 @@
 package molf.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.AnnotatedString
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import molf.app.ui.HomeScreen
 import molf.app.ui.MolfTheme
@@ -27,18 +42,18 @@ fun App(bridge: CoreBridge) {
     val state by bridge.state.collectAsStateWithLifecycle()
     // The agents' notifications need a permission from Android 13 on;
     // asked once there is a computer to hear from (spec/mobile.md, MB9).
-    val askNotifications = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    val askNotifications = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
     ) {}
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    androidx.compose.runtime.SideEffect { bridge.keep = { text -> clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)) } }
-    androidx.compose.runtime.LaunchedEffect(state.computers.isNotEmpty()) {
-        if (state.computers.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 33 &&
-            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    SideEffect { bridge.keep = { text -> clipboard.setText(AnnotatedString(text)) } }
+    LaunchedEffect(state.computers.isNotEmpty()) {
+        if (state.computers.isNotEmpty() && Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
         ) {
-            askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
     MolfTheme {
@@ -46,14 +61,14 @@ fun App(bridge: CoreBridge) {
         state.notice?.let { notice -> NoticeToast(notice, state.noticeOn, onShown = bridge::noticeShown) }
         // Test tags reach uiautomator as resource ids: what the live layer
         // taps by (spec/mobile.md, layer 3).
-        androidx.compose.foundation.layout.Box(
+        Box(
             Modifier.fillMaxSize().safeDrawingPadding().semantics { testTagsAsResourceId = true },
         ) {
             // A row's menu acts on the row's own computer. One per computer,
             // kept: a new one each pass is a new argument to every row, and
             // every row would be drawn again.
-            val menus = androidx.compose.runtime.remember(bridge) { HashMap<String, SessionMenu>() }
-            val menuFor = androidx.compose.runtime.remember(bridge) {
+            val menus = remember(bridge) { HashMap<String, SessionMenu>() }
+            val menuFor = remember(bridge) {
                 { computer: String ->
                     menus.getOrPut(computer) {
                         SessionMenu(
@@ -96,8 +111,8 @@ fun App(bridge: CoreBridge) {
                     onVoiceComputer = bridge::setVoiceComputer,
                 )
                 is Screen.Terminal -> {
-                    val askMicrophone = androidx.activity.compose.rememberLauncherForActivityResult(
-                        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+                    val askMicrophone = rememberLauncherForActivityResult(
+                        ActivityResultContracts.RequestPermission(),
                     ) { granted -> if (granted) bridge.startDictation(context) }
                     val dictation = state.dictation
                     ShownTerminal(
@@ -113,9 +128,9 @@ fun App(bridge: CoreBridge) {
                         onMic = {
                             when {
                                 dictation != null -> bridge.stopDictation()
-                                androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
-                                    android.content.pm.PackageManager.PERMISSION_GRANTED -> bridge.startDictation(context)
-                                else -> askMicrophone.launch(android.Manifest.permission.RECORD_AUDIO)
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                                    PackageManager.PERMISSION_GRANTED -> bridge.startDictation(context)
+                                else -> askMicrophone.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         },
                     )
@@ -177,10 +192,10 @@ private fun ShownTerminal(
 /// interface's, one for each thing that can go wrong.
 @Composable
 private fun NoticeToast(notice: Notice, daemonOn: String?, onShown: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val text = noticeWords(notice, daemonOn)
-    androidx.compose.runtime.LaunchedEffect(notice) {
-        android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+    LaunchedEffect(notice) {
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
         onShown()
     }
 }
@@ -192,12 +207,12 @@ private fun NoticeToast(notice: Notice, daemonOn: String?, onShown: () -> Unit) 
 internal fun noticeWords(notice: Notice, daemonOn: String?): String {
     if (daemonOn != null) {
         when (notice) {
-            Notice.VOICE_NO_API_KEY -> return androidx.compose.ui.res.stringResource(R.string.voice_no_api_key_on, daemonOn)
-            Notice.VOICE_DISABLED -> return androidx.compose.ui.res.stringResource(R.string.voice_disabled_on, daemonOn)
+            Notice.VOICE_NO_API_KEY -> return stringResource(R.string.voice_no_api_key_on, daemonOn)
+            Notice.VOICE_DISABLED -> return stringResource(R.string.voice_disabled_on, daemonOn)
             else -> {}
         }
     }
-    return androidx.compose.ui.res.stringResource(
+    return stringResource(
         when (notice) {
             Notice.INPUT_REJECTED -> R.string.notice_input_rejected
             Notice.NO_SUCH_SESSION -> R.string.notice_no_such_session

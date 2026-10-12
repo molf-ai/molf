@@ -483,9 +483,6 @@ class CoreBridge(
         }
     }
 
-    /// The core's lines, all of them: not one session's (`stopSession`).
-    fun startCore() = core.start()
-    fun stopCore() = core.stop()
     fun foreground() = core.foreground()
     fun background() = core.background()
     fun networkChanged() = core.networkChanged()

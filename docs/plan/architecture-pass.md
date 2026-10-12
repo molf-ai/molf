@@ -2,7 +2,7 @@
 
 **Состояние:** решено владельцем 2026-10-12 — «сейчас мы это в работу
 возьмём»; кто исполняет сервис — D255 (D253 пересмотрен), состояния компьютера — D254, ребро сервер → клиент — D256, слово «daemon» — D257, D258. Не начат. Основа —
-разбор ветки `workspace-core` 2026-10-12: замеры кода, слои, продукт.
+разбор ветки `workspace-core` 2026-10-12: замеры кода, слои, продукт; второй разбор того же дня — крейты, окно, телефон (баги — в шаге 1, остальное — по шагам).
 
 ## Зачем
 
@@ -28,8 +28,45 @@
    (`ask.rs:204`): в полном прогоне падает, отдельно проходит. Гипотеза
    (не проверена): дочерний процесс соседнего теста наследует дескриптор
    закрытого сокета между `fork` и `exec`, и сокет не отказывает. Сначала
-   подтвердить, потом чинить причину. Проверка: 20 полных прогонов
-   подряд зелёные.
+   подтвердить, потом чинить причину.
+
+   Баги разбора 2026-10-12 — до остального прохода, у каждого свой
+   тест, который падает до правки:
+   - Демон падает со всеми терминалами, если не дали поток соединения:
+     `.expect("connection thread")` (`server.rs:217`) при
+     `abort_on_panic` (`lib.rs:272`). Как в `net/accept.rs:47` — запись в
+     журнал и `hub.remove_client`.
+   - Телефон, гонка в `screenChanged` (`Model.kt:147`): какая сессия на
+     экране, проверяется вне `_state.update`, пишется внутри — снимок
+     чужой сессии и `resize` вместо `attach` (`Model.kt:239`). Проверка —
+     внутри лямбды `update`.
+   - Телефон, вызовы управления без порядка: `rename`, `setPinned`,
+     `reorder`, `stopSession`, `forget` на общем `Dispatchers.IO`
+     (`Model.kt:323–336, 351, 449`). Одна полоса
+     `limitedParallelism(1)`, как `PtyScope` у ввода.
+   - Ядро телефона пишет хранилище под замком: `set_current_host`
+     (`api.rs:301`) зовёт `stored.save()` — Keystore и файл — держа
+     `stored`, вопреки своему инварианту (`api.rs:69`). Сериализовать под
+     замком, `storage.save` — после; у `Storage::load` — `Result`
+     (повреждённый ключ, `AEADBadTagException`, сейчас не выражается).
+   - Телефон перекомпонует весь `App` на каждый кадр терминала и на
+     каждый зовёт ядро с главного потока: снимок экрана лежит в общем
+     `AppState` (`Model.kt:151`), `bridge.canDictate()` вызывается из
+     композиции (`App.kt:102`), `menuFor` (`App.kt:58`) каждый раз
+     создаёт новый `SessionMenu`. Снимок — свой `StateFlow`, который
+     читает только терминал; «можно ли диктовать» — поле от ядра.
+   - Телефон, карта `sessions` не чистится (`withHosts`, `Model.kt:116`):
+     забытый и заново привязанный компьютер показывает старый список.
+     Обрезать по `hosts`.
+   - Окно, проверка микрофона зависает: ошибка запуска потока
+     проглатывается (`settings/microphone.rs:402`), остаётся
+     `Check::Recording { recorder: None }` навсегда.
+   - Слой 2 ждёт по настенным часам: `sleep(400ms)` в
+     `gui/tests/computers.rs:343` и `gui/tests/pairing.rs:37` — против
+     TS2. Анимацию диалога — выключателем в тестах или по часам кита.
+
+   Проверка: 20 полных прогонов подряд зелёные; новые тесты багов
+   зелёные.
 
 2. **Рёбра крейтов.**
    - `ScreenReplica` в `molf-server` нужна только тестам (`tracker.rs`)
@@ -43,6 +80,19 @@
      нет ребра к `molf-proto` и не нужно.
    - `molf-voice` не знает `molf-settings` (`gemini.rs:12`): берёт свой
      запрос, `molf-server` переводит из `DaemonSettings`.
+   - Окно и телефон не линкуют серверное. Запрос к Gemini (`ureq`)
+     делает только демон (`server.rs:766`) — `molf-voice/src/gemini.rs`
+     за фичей `service`, её включает `molf-server`; телефону остаются
+     `wav` и `MAX_AUDIO_BYTES`. `connect_tls` в `molf-client`
+     (`connect.rs:16`) нужен только телефону и тесту `net.rs` — за фичей
+     `tls`; окно перестаёт тянуть rustls и ring. Проверка:
+     `cargo tree -p molf -i rustls` и `cargo tree -p molf-mobile -i ureq`
+     пустые.
+   - `hub/sessions.rs:280` читает `HOME` сам — через `host::home()`.
+   - Таблица крейтов в [architecture.md](../spec/architecture.md) — по
+     коду: `net.rs` вместо `remote.rs` у `molf-proto`; `host`,
+     `logging`, `running`, `fds` у `molf-platform`; `print-env` у
+     `molf-server`.
 
    Ребро `molf-server → molf-client` остаётся (D256): его тянут команды
    бинаря — `status`, `stop`, `pair`, `devices`, `proxy`, — а они
@@ -59,6 +109,11 @@
    `molf-proto` вместо JSON руками (`proxy.rs:67`) и разбора `Value`
    (`link.rs:690`). `link.rs` остаётся `ClientSlot` и канал к GPUI;
    `live` и `xtask` берут `reach` вместо своих подделок `ssh`.
+   С ними уходят: `server_binary` (`link.rs:856`) — в
+   `molf-client::daemon`, где уже решается, каким файлом запускать (CLI
+   окна, `main.rs:204`, перестаёт звать модуль `gui`); слова неудач
+   (`Describe`) — в `computer/status.rs`; `format!("{} is missing")`
+   (`link.rs:861`) в слоте `cli-no-server` — свой вариант ошибки.
    Проверка: тесты `reach` без окна; живой `sshd` на 127.0.0.1 зелёный.
 
 4. **Корень ядра — `molf_core::Client`.** Один `Event`, один `Effect`,
@@ -69,7 +124,16 @@
    - закрытие вкладки — закреплена ли, на связи ли, спросить ли
      (`shell/sessions.rs:249`);
    - где открыть новый терминал, компьютер и каталог
-     (`shell/layout.rs:279`, `window.rs:252` с запасным `"/"`).
+     (`shell/layout.rs:279`, `window.rs:252` с запасным `"/"`);
+   - у окна: спросить ли перед остановкой (`agent_alive`,
+     `gui/sessions.rs:255`) и арифметика переноса строки
+     `to > from ? to-1 : to` (`gui/sessions.rs:295`) — те же правила, что
+     у телефона в шаге 5: `StopRequested` и перенос «from → to» —
+     события ядра для обоих.
+
+   Вход ядра от демона — сразу `Synced(DaemonState)` в форме шага 9:
+   пока провод прежний, `DaemonState` собирает из `Update` `molf-client`;
+   шаг 9 потом меняет только провод, а не `apply` второй раз.
 
    `Effect` — только ввод-вывод: послать вызов, подключиться, таймер,
    записать файл, уведомить, спросить, показать. Части только окна
@@ -78,9 +142,13 @@
    исполнитель молча пропускает: сейчас окно пропускает `Resume`,
    `Detach`, `Ping` (`computer/line.rs:217`), телефон — 12 вариантов
    (`molf-mobile/src/host.rs:517`). Окно и телефон — тонкие исполнители.
+   «Не пропустит» держится типом, а не договором: `Effect` = общие
+   варианты + `Window(W)` + `Phone(P)`, исполнитель телефона берёт
+   `Effect<Infallible, P>` — оконного варианта у него нет, и пустая ветка
+   не пишется.
    Проверка: правила склейки — `#[test]` ядра на последовательностях
-   событий; слой 2 окна и `CoreOnJvmTest` без изменений зелёные;
-   `window.rs` худеет.
+   событий; слой 2 окна и `CoreOnJvmTest` без изменений зелёные; в
+   исполнителях нет пустых веток по `Effect`.
 
 5. **Телефон без решений.**
    - «Спросить перед остановкой, если там агент» — в ядре
@@ -92,6 +160,22 @@
    - Состояние компьютера — `molf_core::status::of`, как у окна; свой
      `HostState` из `host.rs:368` (`shown()`) уходит, Kotlin только
      рисует.
+   - Запасной текущий компьютер («просили → сохранённый → первый»,
+     «все» только при двух и больше; `withHosts`, `Model.kt:113`) — у
+     ядра. Заглушка `ALL_COMPUTERS = "*all*"` в пространстве id хостов
+     уходит: «все» — свой вариант у ядра, а не строка.
+   - Коды уведомлений — `uniffi::Enum`, а не `String` (`api.rs:54`):
+     сейчас ручной `when` (`App.kt:139`) показывает «The terminal did not
+     take that input.» и на отказ переименования; `input_rejected` из
+     `api.rs:52` в `ErrorCode` нет.
+   - Голос телефона хранится трижды (`HostInfo.voice`, `AppState.voice`
+     через `voiceEnabled` — `Model.kt:158`, `canDictate`): остаётся
+     поле ядра.
+   - Доп. клавиши по умолчанию — из `molf-settings`
+     (`defaults/daemon.jsonc:80`) через `extra_keys()` ядра, не копия
+     `DefaultExtraKeys` (`TerminalScreen.kt:82`).
+   - `CoreError::Failed` (`api.rs:223, 229`) — с `warn!` причины перед
+     сворачиванием.
 
    Проверка: `CoreOnJvmTest`, `testDebugUnitTest`, `verifyRoborazziDebug`,
    `mobile-live` на эмуляторе.
@@ -112,13 +196,23 @@
    когда выбирать есть из чего** — функция включена на двух компьютерах
    и больше; на одном строки нет. Фразы о выбранном компьютере («Dictation
    runs on …, and molf can't reach it now.») остаются голосовыми, общими
-   не делаются (допущение 4). Проверка: тесты `provider` на
+   не делаются (допущение 4). Kotlin перестаёт решать сам: `hears()` и
+   `runsOnNow()` (`SettingsScreen.kt:77`) повторяют правило и выбирают
+   одну из четырёх фраз — фразу выбирает ядро. Проверка: тесты `provider` на
    последовательностях; снимки Microphone и Settings телефона с одним и
    с двумя компьютерами, где голос включён.
 
 8. **Одно имя в коде: компьютер, сессия, показ.**
    - В коде host, line и computer — один `Computer`; `SessionId
      {computer, id}` и на телефоне.
+   - Три `SessionId` с одним именем: в `molf-session` — `PtyId` (он не
+     знает провода и правильно отделён, но читается как проводной).
+   - Имена по содержимому: `Model.kt` → `CoreBridge.kt` (там класс
+     `CoreBridge`), `SessionsScreen.kt` → `SessionList.kt`;
+     `CoreBridge.stop()` и `stop(host, id)` — разные имена для «ядро» и
+     «сессия»; две `HANDSHAKE_WAIT` (`server.rs:45` — сокет, 2 с;
+     `net/accept.rs:29` — TLS, 10 с) — `SOCKET_HANDSHAKE` и
+     `NET_HANDSHAKE`.
    - Слово «daemon» в интерфейсе остаётся (D257): демон может стоять и
      на сервере, и «компьютер» его не заменяет.
    - Строки о демоне называют компьютер, когда компьютеров больше
@@ -149,16 +243,64 @@
 10. **Чистка по замерам.**
     - `window.rs`: `register_actions` (170 строк), `top_bar`, `ask_sheet`,
       `tab`, `group` — по своим модулям; аргументы `tab` и
-      `sessions.rs::row` — структурой (уходят два `#[allow]`).
-      `terminal/view.rs::render` (246 строк) — по частям.
+      `sessions.rs::row` — структурой. `#[allow]` в коде четыре, уходят
+      все: ещё `Shell::new` (`shell/mod.rs:198`) и `Line::new`
+      (`computer/line.rs:62`).
+    - Длинные функции: `sessions.rs::row` (241 строка), `dictation_page`
+      (227), `settings/app.rs::terminal_page` (203), `devices_page`
+      (164), `terminal/element.rs::prepaint` (163),
+      `terminal/view.rs::render` (246). `terminal/view.rs` (1473 строки)
+      делится не только из-за `render`: мышь (691–912), поиск (913–1018)
+      и IME (1076–1149) — свои модули.
+    - Файлы со смешанными обязанностями: `molf-session/src/lib.rs`
+      (1177) — `pty.rs` (`fork`/`exec`), `pwd.rs` (OSC 7),
+      `process.rs` (процесс переднего плана, две ОС), `Session` в корне;
+      `molf-server/src/server.rs` (926) — приём сокета и рукопожатие
+      рядом с `net/accept.rs`, права — `gate.rs`, `Connection::call`
+      (`match` на 220 строк) — по родам вызовов; `HomeScreen.kt` (699) —
+      три экрана в три файла.
+    - Рекордер открывается, останавливается и бросается вне потока в
+      четырёх копиях (`gui/voice.rs:202–330`, `settings/dictation.rs:541`,
+      `settings/microphone.rs:79–496`) с разной обработкой; поколения
+      проверки диктовки — глобальный `static TRIALS`
+      (`dictation.rs:82`). Один помощник в `gui/voice`: `open`, `stop`,
+      `drop_off_thread`; поколение — в состоянии.
+    - W6 везде: `shell.update` прямо из вида в `computer/add.rs:147, 174,
+      178` и `settings/mod.rs:158, 185` — через `later`, как соседний
+      `give_up`; исключения (`begin_drag`, `take_drag`) — записаны в doc
+      у `later`.
+    - Каталог, правило 3: английские фрагменты в слоте `voice-failed
+      {detail}` — «the opening thread ended» (`gui/voice.rs:216`), «the
+      recording thread ended» (`:293`), «stopped»
+      (`settings/dictation.rs:583`, `settings/microphone.rs:451`) — свои
+      варианты ошибки со своими сообщениями.
+    - Размещение в `molf`: модули только окна (`themes.rs`, `fonts.rs`,
+      `assets.rs`, `devices.rs`) — из корня крейта в `gui/`
+      (`devices.rs` — в `settings/devices.rs`, его doc «command line and
+      window both» устарел; копия `short`/`dates` в `molf-server`
+      `cli.rs:344` остаётся — разные бинари, разные каталоги);
+      `picker_remove_computer` (`gui/mod.rs:68`) — в `computer/`;
+      `gui::voice::describe` (`voice.rs:628`) — рядом с `errors.rs`;
+      `pub(crate)` у `settings` и `voice` в `gui/mod.rs` — уже.
+    - Тестовые помощники `line`/`screen` слово в слово в
+      `molf-client/src/screen/mod.rs:18` и `molf-server/src/tracker.rs:361`
+      — из `molf-client` под фичей `testing`.
+    - `Client::close` (`molf-client/src/lib.rs:81`) крутит `sleep(1ms)` —
+      ждать `JoinHandle` или канал со сроком.
+    - Телефон: `Log.i` на каждый кадр, размер и перетаскивание
+      (`Model.kt:150, 153`, `TerminalView.kt:262, 293`,
+      `SessionsScreen.kt:146`) — под `BuildConfig.DEBUG` или прочь;
+      полные имена `androidx.compose.…` в `App.kt` — импортами.
+    - `xtask/src/mobile.rs` (1335) — сценарии в `mobile/scenarios/`.
     - `molf-core` — тесты на случайные последовательности, как
       `molf-layout/tests/model.rs`: устаревшие попытки не действуют,
       порядок сохраняется, ожидания `computers` снимаются.
     - Время демона подменяемое (`clock.rs`): лимит рукопожатия и
       задержки — из настроек теста; уходят `sleep(5s)` в `list.rs:48` и
       ожидания по 10 с в `net`, `login`, `proxy`.
-    - Около 225 `lock().unwrap()` — один помощник с одним правилом про
-      отравленный мьютекс.
+    - Около 225 `lock().unwrap()` — один помощник `locked()` в
+      `molf-platform`, который не паникует на отравленном мьютексе, а
+      берёт данные (`PoisonError::into_inner`, допущение 5).
     - `unreachable_pub` в `molf-server` (73 `pub` никому не нужны),
       неиспользуемое в `molf-core`, `molf-session`, `molf-layout`;
       `[workspace.lints]` с небольшим набором из pedantic
@@ -181,6 +323,17 @@
 4. Делать ли фразы «… runs on …, and molf can't reach it now.» общими
    для всех сервисов — владелец не уверен (2026-10-12); пока второго
    сервиса нет, они остаются у голоса.
+5. Отравленный мьютекс (шаг 10) — не паника. Мьютекс «отравлен», когда
+   поток упал, держа его; `lock().unwrap()` тогда роняет и каждого
+   следующего. В демоне до этого не доходит — любая паника там
+   `abort` (`lib.rs:272`); в окне и телефоне одна паника под замком
+   (uniffi превращает её в исключение Kotlin) делает каждый следующий
+   вызов паникой — приложение мёртво до перезапуска. Данные под нашими
+   замками — небольшие записи, которые меняются целиком, полуизменённое
+   состояние вреднее не станет, чем мёртвое приложение. Так живут
+   `parking_lot` и новый `std::sync::nonpoison` (пока нестабильный).
+   Рекомендация разбора 2026-10-12; владелец спросил мнения — если
+   возразит, менять до шага 10.
 
 ## Что меняется в спеке
 

@@ -56,8 +56,18 @@ pub trait Listener: Send + Sync {
     /// was; `delivered` is whether it went into its session — otherwise
     /// the text is the interface's to keep in the clipboard. `notice` is
     /// what to tell the person, one of the `Voice…` ones, or `None` when
-    /// there is nothing to.
-    fn dictation_done(&self, computer: String, session: u64, text: String, delivered: bool, notice: Option<Notice>);
+    /// there is nothing to. `daemon_on` names the computer whose daemon the
+    /// notice is about, by its name, only while there are several (D258):
+    /// with one, "the daemon" says it all.
+    fn dictation_done(
+        &self,
+        computer: String,
+        session: u64,
+        text: String,
+        delivered: bool,
+        notice: Option<Notice>,
+        daemon_on: Option<String>,
+    );
 }
 
 pub(crate) struct Inner {

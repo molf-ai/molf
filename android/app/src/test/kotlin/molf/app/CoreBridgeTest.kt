@@ -271,17 +271,24 @@ class CoreBridgeTest {
         val kept = mutableListOf<String>()
         bridge.keep = { kept += it }
 
-        listener.dictationDone("a", 1u, "hello", delivered = true, notice = null)
+        listener.dictationDone("a", 1u, "hello", delivered = true, notice = null, daemonOn = null)
         assertNull(state.notice)
 
-        listener.dictationDone("a", 1u, "", delivered = false, notice = Notice.VOICE_NOTHING_HEARD)
+        listener.dictationDone("a", 1u, "", delivered = false, notice = Notice.VOICE_NOTHING_HEARD, daemonOn = null)
         assertEquals(Notice.VOICE_NOTHING_HEARD, state.notice)
 
-        listener.dictationDone("a", 1u, "hello", delivered = false, notice = Notice.VOICE_TERMINAL_GONE)
+        listener.dictationDone("a", 1u, "hello", delivered = false, notice = Notice.VOICE_TERMINAL_GONE, daemonOn = null)
         assertEquals(Notice.VOICE_TERMINAL_GONE, state.notice)
 
-        listener.dictationDone("a", 1u, "hello", delivered = false, notice = Notice.VOICE_TOO_LONG)
+        listener.dictationDone("a", 1u, "hello", delivered = false, notice = Notice.VOICE_TOO_LONG, daemonOn = null)
         assertEquals(Notice.VOICE_TOO_LONG, state.notice)
+
+        // Whose daemon refused, when the core names it (D258): kept with
+        // the notice, gone with it.
+        listener.dictationDone("a", 1u, "", delivered = false, notice = Notice.VOICE_DISABLED, daemonOn = "laptop")
+        assertEquals(Notice.VOICE_DISABLED to "laptop", state.notice to state.noticeOn)
+        bridge.noticeShown()
+        assertNull(state.noticeOn)
 
         // Only the text that had nowhere to go went to the clipboard.
         assertEquals(listOf("hello", "hello"), kept)
@@ -676,7 +683,7 @@ class CoreBridgeTest {
         assertEquals("dictationStop", core.calls.last())
         assertTrue(core.calls.count { it == "dictationFeed" } >= 2)
 
-        listener.dictationDone("a", 1u, "hello", delivered = true, notice = null)
+        listener.dictationDone("a", 1u, "hello", delivered = true, notice = null, daemonOn = null)
         assertNull(state.dictation)
     }
 

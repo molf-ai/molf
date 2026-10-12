@@ -28,6 +28,9 @@ import molf.app.ui.MolfTheme
 import molf.app.ui.PairScreen
 import molf.app.ui.SessionMenu
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertTrue
@@ -319,6 +322,34 @@ class ScreensTest {
         compose.onAllNodesWithTag("runs-on").assertCountEquals(0)
         compose.onNodeWithTag("runs-on-none").assertIsDisplayed()
         compose.onRoot().captureRoboImage("screenshots/settings-one.png")
+    }
+
+    /// D258: a notice about a daemon in the window's words — with one
+    /// computer it names none, with several it says whose.
+    @Composable
+    private fun DaemonNotices(daemonOn: String?) = MolfTheme {
+        androidx.compose.foundation.layout.Column(
+            androidx.compose.ui.Modifier.background(molf.app.ui.Ayu.bg).padding(16.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+        ) {
+            for (notice in listOf(molf.core.Notice.VOICE_NO_API_KEY, molf.core.Notice.VOICE_DISABLED)) {
+                androidx.compose.material3.Text(noticeWords(notice, daemonOn), color = molf.app.ui.Ayu.text)
+            }
+        }
+    }
+
+    @Test
+    fun daemonNoticesWithOneComputer() {
+        compose.setContent { DaemonNotices(null) }
+        compose.onNodeWithText("Voice input is off: set “voice.enabled” in daemon.json.").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/notice-daemon-one.png")
+    }
+
+    @Test
+    fun daemonNoticesWithTwoComputers() {
+        compose.setContent { DaemonNotices("laptop") }
+        compose.onNodeWithText("Voice input is off on laptop: set “voice.enabled” in its daemon.json.").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/notice-daemon-two.png")
     }
 
     /// D214, D246: the window's sentences under Runs on, as the core picks

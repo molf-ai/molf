@@ -93,13 +93,19 @@ impl Core {
     pub fn dictation_stop(&self) {
         let Some(Dictation { computer, session, pcm }) = self.inner.dictation.lock().unwrap().take() else { return };
         let listener = self.inner.listener.clone();
-        let done = |text: String, delivered: bool, notice: Option<Notice>| {
-            listener.dictation_done(computer.clone(), session, text, delivered, notice);
-        };
         let audio = molf_voice::wav::wrap(&pcm);
         // Heard by the computer chosen for it (D203); the text goes into the
         // session, on its own computer.
         let hearer = self.dictation_computer(computer.clone());
+        // What the hearer's daemon refuses is said with its name when
+        // there are several (D258) — it need not be the session's.
+        let daemon_on = hearer.as_ref().and_then(|hearer| {
+            let computers = self.computers();
+            (computers.len() > 1).then(|| computers.into_iter().find(|c| &c.id == hearer).map(|c| c.name)).flatten()
+        });
+        let done = |text: String, delivered: bool, notice: Option<Notice>| {
+            listener.dictation_done(computer.clone(), session, text, delivered, notice, daemon_on.clone());
+        };
         let Some(listening) =
             hearer.and_then(|h| self.with_link_value(&h, crate::computer::ComputerLink::client).flatten())
         else {

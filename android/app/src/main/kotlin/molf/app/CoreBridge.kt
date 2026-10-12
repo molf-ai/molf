@@ -77,6 +77,9 @@ data class AppState(
     /// What the core told, for the interface to put in words (D91);
     /// cleared once shown.
     val notice: Notice? = null,
+    /// The computer whose daemon the notice is about, by name — only while
+    /// there are several (D258), as the core says.
+    val noticeOn: String? = null,
     /// The session whose name is being edited, or whose stop is being
     /// asked about. The menu before them is the row's own.
     val renaming: SessionId? = null,
@@ -222,7 +225,7 @@ class CoreBridge(
         }
 
         override fun notice(computer: String, notice: Notice) {
-            _state.update { it.copy(notice = notice) }
+            _state.update { it.copy(notice = notice, noticeOn = null) }
         }
 
         override fun attention(computer: String, session: ULong, name: String, state: AgentDot) {
@@ -233,9 +236,9 @@ class CoreBridge(
             notifier?.retract(computer, session)
         }
 
-        override fun dictationDone(computer: String, session: ULong, text: String, delivered: Boolean, notice: Notice?) {
+        override fun dictationDone(computer: String, session: ULong, text: String, delivered: Boolean, notice: Notice?, daemonOn: String?) {
             if (!delivered && text.isNotEmpty()) keep?.invoke(text)
-            _state.update { it.copy(dictation = null, notice = notice) }
+            _state.update { it.copy(dictation = null, notice = notice, noticeOn = daemonOn) }
         }
     }
 
@@ -457,7 +460,7 @@ class CoreBridge(
         control.launch { core.stopSession(computer, id, incarnation) }
     }
 
-    fun noticeShown() = _state.update { it.copy(notice = null) }
+    fun noticeShown() = _state.update { it.copy(notice = null, noticeOn = null) }
 
     val core: CoreInterface = makeCore(storage, listener).also { it.initLogging() }
 

@@ -43,7 +43,7 @@ fun App(bridge: CoreBridge) {
     }
     MolfTheme {
         BackHandler(enabled = state.screen != Screen.Home) { bridge.back() }
-        state.notice?.let { notice -> NoticeToast(notice, onShown = bridge::noticeShown) }
+        state.notice?.let { notice -> NoticeToast(notice, state.noticeOn, onShown = bridge::noticeShown) }
         // Test tags reach uiautomator as resource ids: what the live layer
         // taps by (spec/mobile.md, layer 3).
         androidx.compose.foundation.layout.Box(
@@ -176,9 +176,28 @@ private fun ShownTerminal(
 /// A short toast for what the core told (D91): the words are the
 /// interface's, one for each thing that can go wrong.
 @Composable
-private fun NoticeToast(notice: Notice, onShown: () -> Unit) {
+private fun NoticeToast(notice: Notice, daemonOn: String?, onShown: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val text = androidx.compose.ui.res.stringResource(
+    val text = noticeWords(notice, daemonOn)
+    androidx.compose.runtime.LaunchedEffect(notice) {
+        android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+        onShown()
+    }
+}
+
+/// The words of a notice. One about a daemon names its computer when the
+/// core gives a name — while there are several (D258); each variant is a
+/// whole string.
+@Composable
+internal fun noticeWords(notice: Notice, daemonOn: String?): String {
+    if (daemonOn != null) {
+        when (notice) {
+            Notice.VOICE_NO_API_KEY -> return androidx.compose.ui.res.stringResource(R.string.voice_no_api_key_on, daemonOn)
+            Notice.VOICE_DISABLED -> return androidx.compose.ui.res.stringResource(R.string.voice_disabled_on, daemonOn)
+            else -> {}
+        }
+    }
+    return androidx.compose.ui.res.stringResource(
         when (notice) {
             Notice.INPUT_REJECTED -> R.string.notice_input_rejected
             Notice.NO_SUCH_SESSION -> R.string.notice_no_such_session
@@ -196,8 +215,4 @@ private fun NoticeToast(notice: Notice, onShown: () -> Unit) {
             Notice.VOICE_FAILED -> R.string.voice_failed
         },
     )
-    androidx.compose.runtime.LaunchedEffect(notice) {
-        android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
-        onShown()
-    }
 }

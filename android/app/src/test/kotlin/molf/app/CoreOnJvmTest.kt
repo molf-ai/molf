@@ -123,6 +123,6 @@ class CoreOnJvmTest {
         override fun notice(computer: String, notice: Notice) { calls += "notice $computer $notice" }
         override fun attention(computer: String, session: ULong, name: String, state: AgentDot) { calls += "attention $computer $session" }
         override fun attentionGone(computer: String, session: ULong) { calls += "attentionGone $computer $session" }
-        override fun dictationDone(computer: String, session: ULong, text: String, delivered: Boolean, notice: Notice?) { calls += "dictationDone $computer $session" }
+        override fun dictationDone(computer: String, session: ULong, text: String, delivered: Boolean, notice: Notice?, daemonOn: String?) { calls += "dictationDone $computer $session" }
     }
 }

@@ -107,7 +107,7 @@ fn devices(desk: &Client) -> usize {
 
 /// A dictation's end as told: the session, the text, whether it went in,
 /// and what the person is told.
-type Dictated = (u64, String, bool, Option<Notice>);
+type Dictated = (u64, String, bool, Option<Notice>, Option<String>);
 
 #[derive(Default)]
 struct Noted {
@@ -142,8 +142,16 @@ impl Listener for Noted {
     fn attention_gone(&self, _computer: String, session: u64) {
         self.attention.lock().unwrap().push((session, String::new(), None));
     }
-    fn dictation_done(&self, _computer: String, session: u64, text: String, delivered: bool, failure: Option<Notice>) {
-        self.dictations.lock().unwrap().push((session, text, delivered, failure));
+    fn dictation_done(
+        &self,
+        _computer: String,
+        session: u64,
+        text: String,
+        delivered: bool,
+        failure: Option<Notice>,
+        daemon_on: Option<String>,
+    ) {
+        self.dictations.lock().unwrap().push((session, text, delivered, failure, daemon_on));
     }
 }
 
@@ -760,6 +768,7 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     let done = noted.dictations.lock().unwrap().clone();
     assert_eq!(done.len(), 1);
     assert_eq!((done[0].0, done[0].2, done[0].3), (session.id.0, false, Some(Notice::VoiceNoApiKey)));
+    assert_eq!(done[0].4, None, "one computer: its daemon goes unnamed (D258)");
 
     // Discarded: nothing is sent, nothing is said.
     core.dictation_start(computer.clone(), session.id.0);
@@ -805,6 +814,7 @@ impl Listener for Echo {
         _text: String,
         _delivered: bool,
         _failure: Option<Notice>,
+        _daemon_on: Option<String>,
     ) {
     }
 }
@@ -1043,7 +1053,7 @@ fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
     let (first, second) = (start(free_port()), start(free_port()));
     let ((desk1, _), (desk2, _)) = (desk(&first), desk(&second));
     let storage = Arc::new(MemoryStorage::default());
-    let (core, _) = phone(storage.clone());
+    let (core, noted) = phone(storage.clone());
     let one = core.pair(link_of(&desk1)).expect("paired");
     let two = core.pair(link_of(&desk2)).expect("paired");
     assert!(until(|| core.computers().iter().all(|h| h.status.kind == ComputerKind::Connected)));
@@ -1065,7 +1075,19 @@ fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
     core.set_voice_computer(Some(two.clone()));
     assert_eq!(core.dictation_computer(one.clone()), Some(two.clone()), "the chosen one");
     let name = core.computers().into_iter().find(|h| h.id == two).unwrap().name;
-    assert_eq!(core.runs_on(), Some(RunsOn::There { name }));
+    assert_eq!(core.runs_on(), Some(RunsOn::There { name: name.clone() }));
+    // What the hearer's daemon refuses names the hearer, not the session's
+    // computer (D258).
+    if std::env::var_os(molf_voice::API_KEY_VARIABLE).is_none() {
+        let folder = first.dirs.state.parent().unwrap().to_path_buf();
+        let session = spawn(&desk1, &folder, "dictate");
+        assert!(until(|| !names(&core, &one).is_empty()));
+        core.dictation_start(one.clone(), session.id.0);
+        core.dictation_feed(vec![0; 3200]);
+        core.dictation_stop();
+        let done = noted.dictations.lock().unwrap().clone();
+        assert_eq!((done[0].3, done[0].4.clone()), (Some(Notice::VoiceNoApiKey), Some(name)));
+    }
     assert!(core.computers().iter().any(|h| h.id == two && h.voice_computer));
     drop(core);
     let (again, _) = phone(storage);

@@ -235,6 +235,7 @@ impl<K: Key> Sessions<K> {
                 // the list before the daemon's echo, and neither the echo
                 // nor an update older than it is a flip.
                 let flipped = list.flips(&session);
+                let added = !list.contains(session.id);
                 list.upsert(session);
                 if flipped {
                     let incoming = self.incoming();
@@ -242,7 +243,11 @@ impl<K: Key> Sessions<K> {
                     out.push(Effect::OrderChanged);
                 }
                 out.push(Effect::Rows(computer));
-                self.arrange(out);
+                // A change in place moves no row: an agent's state comes
+                // far more often than a new session or a pin.
+                if added || flipped {
+                    self.arrange(out);
+                }
             }
             Update::SessionRemoved { session } => {
                 let key = K::new(computer.clone(), session);

@@ -3,6 +3,7 @@
 
 use molf_client::View;
 use molf_proto::{AgentState, CursorShape, ExtraKey, SessionInfo};
+use serde::{Deserialize, Serialize};
 
 use crate::showing::Showing;
 
@@ -161,6 +162,125 @@ pub struct SessionRow {
     pub agent: Option<AgentRow>,
 }
 
+/// What home shows (D149, spec/remote.md RM16): one computer's sessions,
+/// or every computer's, a section each.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum Current {
+    /// Every computer: only while there are two or more.
+    All,
+    /// One computer, by its fingerprint.
+    Host { id: String },
+}
+
+impl Current {
+    /// The computer home shows (D149): the one asked for, else the one
+    /// kept, else the first — each only while it still stands: a computer
+    /// still paired, "all" while there are two or more to put together.
+    /// `None` only while nothing is paired.
+    pub fn resolve(wanted: Option<Current>, kept: Option<Current>, hosts: &[String]) -> Option<Current> {
+        let stands = |c: &Current| match c {
+            Current::All => hosts.len() > 1,
+            Current::Host { id } => hosts.contains(id),
+        };
+        wanted
+            .filter(stands)
+            .or_else(|| kept.filter(stands))
+            .or_else(|| hosts.first().map(|id| Current::Host { id: id.clone() }))
+    }
+}
+
+/// What Stop does to a session (S2): `molf_core`'s answer, as Kotlin sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Stop {
+    /// An agent ends with it: the person is asked first, and a yes ends
+    /// this incarnation — not a shell that replaced it meanwhile.
+    Ask { incarnation: u32 },
+    /// It ends at once.
+    Kill { incarnation: u32 },
+}
+
+impl From<molf_core::sessions::Stop> for Stop {
+    fn from(stop: molf_core::sessions::Stop) -> Self {
+        match stop {
+            molf_core::sessions::Stop::Ask { incarnation } => Stop::Ask { incarnation },
+            molf_core::sessions::Stop::Kill { incarnation } => Stop::Kill { incarnation },
+        }
+    }
+}
+
+/// A row as the list shows it while one is carried: its section as it was
+/// when the carried row was picked up (S3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ShownRow {
+    pub id: u64,
+    pub pinned: bool,
+}
+
+/// What a carried row is over, as the gesture reads it: the geometry is
+/// the interface's, the place `carry`'s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Over {
+    /// Another row: before it, or after it with `after`.
+    Row { id: u64, after: bool },
+    /// The Pinned heading or its empty slot.
+    Top,
+    /// The line between the sections, the carried row below it or above.
+    Line { below: bool },
+}
+
+/// Where a carried row stands: its index among the rows with it taken
+/// out, and its section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct Slot {
+    pub index: u32,
+    pub pinned: bool,
+}
+
+/// Something that did not happen, for the person to hear (D91): what was
+/// refused, not the wire's code — the same refusal reads differently for a
+/// rename and for a keystroke. The interface finds the words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Notice {
+    /// The terminal did not take what was typed or pasted.
+    InputRejected,
+    /// The session is gone: whatever was asked of it.
+    NoSuchSession,
+    /// The rows moved before the selection was read: nothing was copied
+    /// rather than other text (T5).
+    SelectionMoved,
+    /// The selection could not be read.
+    CopyFailed,
+    /// The daemon did not rename the session.
+    RenameRefused,
+    /// The daemon did not take the pin.
+    PinRefused,
+    /// A new session did not start.
+    SpawnFailed,
+    /// A dictation: nothing was recognised.
+    VoiceNothingHeard,
+    /// A dictation: its terminal is gone; the text is the interface's to
+    /// keep.
+    VoiceTerminalGone,
+    /// A dictation: the computer has no key for the speech service.
+    VoiceNoApiKey,
+    /// A dictation: voice input is off on the computer.
+    VoiceDisabled,
+    /// A dictation: longer than one request carries.
+    VoiceTooLong,
+    /// A dictation: the speech service refused it.
+    VoiceRefused,
+    /// A dictation: it could not be sent, or no answer came.
+    VoiceFailed,
+}
+
+impl Notice {
+    /// A refusal of `error` to something the person did: a session that
+    /// is gone says so whatever was asked of it; anything else is `what`.
+    pub fn refused(error: &molf_proto::CallError, what: Notice) -> Notice {
+        if error.code == molf_proto::ErrorCode::NoSuchSession { Notice::NoSuchSession } else { what }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum CoreError {
@@ -234,6 +354,32 @@ impl KeyRole {
 impl From<&ExtraKey> for ExtraKeyInfo {
     fn from(key: &ExtraKey) -> Self {
         ExtraKeyInfo { key: key.key.clone(), popup: key.popup.clone(), role: KeyRole::of(&key.key) }
+    }
+}
+
+impl ExtraKeyRow {
+    /// The rows as a daemon sends them.
+    pub fn rows(rows: &[Vec<ExtraKey>]) -> Vec<ExtraKeyRow> {
+        rows.iter().map(|row| ExtraKeyRow { keys: row.iter().map(ExtraKeyInfo::from).collect() }).collect()
+    }
+
+    /// The rows of daemon.jsonc's defaults (MB6): a computer that has not
+    /// sent its own shows these, as a daemon left at its defaults would.
+    pub fn defaults() -> Vec<ExtraKeyRow> {
+        molf_settings::daemon::Mobile::defaults()
+            .extra_keys
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|key| ExtraKeyInfo {
+                        key: key.key().to_string(),
+                        popup: key.popup().map(str::to_string),
+                        role: KeyRole::of(key.key()),
+                    })
+                    .collect()
+            })
+            .map(|keys| ExtraKeyRow { keys })
+            .collect()
     }
 }
 
@@ -342,5 +488,31 @@ mod tests {
         assert_eq!(KeyRole::of("ctrl"), KeyRole::Ctrl);
         assert_eq!(KeyRole::of("UP"), KeyRole::Engine);
         assert_eq!(KeyRole::of("-"), KeyRole::Text);
+    }
+
+    /// MB6: before a daemon's rows, daemon.jsonc's, with their roles.
+    #[test]
+    fn the_default_rows_are_the_daemons_defaults() {
+        let rows = ExtraKeyRow::defaults();
+        assert_eq!(rows.len(), 2);
+        let first = &rows[0].keys;
+        assert_eq!((first[0].key.as_str(), first[0].role), ("ESC", KeyRole::Engine));
+        assert_eq!((first[2].key.as_str(), first[2].popup.as_deref(), first[2].role), ("-", Some("|"), KeyRole::Text));
+        assert_eq!(rows[1].keys[1].role, KeyRole::Ctrl);
+    }
+
+    /// D149: the computer home shows — asked, else kept, else the first;
+    /// "all" only while there are two or more.
+    #[test]
+    fn the_current_computer_falls_back_to_one_that_stands() {
+        let host = |id: &str| Current::Host { id: id.into() };
+        let two = ["a".to_string(), "b".to_string()];
+        assert_eq!(Current::resolve(Some(host("b")), Some(host("a")), &two), Some(host("b")), "asked");
+        assert_eq!(Current::resolve(Some(host("x")), Some(host("b")), &two), Some(host("b")), "asked is gone: kept");
+        assert_eq!(Current::resolve(None, Some(host("x")), &two), Some(host("a")), "kept is gone: the first");
+        assert_eq!(Current::resolve(Some(Current::All), None, &two), Some(Current::All));
+        let one = ["a".to_string()];
+        assert_eq!(Current::resolve(Some(Current::All), Some(Current::All), &one), Some(host("a")), "all of one");
+        assert_eq!(Current::resolve(Some(host("a")), None, &[]), None, "nothing paired");
     }
 }

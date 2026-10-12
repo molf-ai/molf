@@ -44,9 +44,8 @@ pub trait Listener: Send + Sync {
     fn screen_changed(&self, host: String, session: u64);
     /// The host's extra key rows arrived or changed (MB6).
     fn settings_changed(&self, host: String);
-    /// Something did not happen, as a code (D91): `input_rejected`,
-    /// `no_such_session`; the interface finds the words.
-    fn notice(&self, host: String, code: String);
+    /// Something did not happen (D91); the interface finds the words.
+    fn notice(&self, host: String, notice: Notice);
     /// An agent waits for an answer or has finished, unseen (MB9): the
     /// interface posts a notification, one per session, replaced.
     fn attention(&self, host: String, session: u64, name: String, state: AgentDot);
@@ -55,10 +54,9 @@ pub trait Listener: Send + Sync {
     /// A dictation ended (MB12): `text` recognised, or empty when nothing
     /// was; `delivered` is whether it went into its session — otherwise
     /// the text is the interface's to keep in the clipboard. `notice` is
-    /// what to tell the person, as a code (`voice_nothing_heard`,
-    /// `voice_terminal_gone`, `voice_no_api_key`, `voice_too_long`,
-    /// `voice_refused`, `voice_failed`), or empty when there is nothing to.
-    fn dictation_done(&self, host: String, session: u64, text: String, delivered: bool, notice: String);
+    /// what to tell the person, one of the `Voice…` ones, or `None` when
+    /// there is nothing to.
+    fn dictation_done(&self, host: String, session: u64, text: String, delivered: bool, notice: Option<Notice>);
 }
 
 pub(crate) struct Inner {
@@ -228,13 +226,19 @@ impl Core {
             return Ok(id);
         }
         let identity = self.identity();
-        let config = molf_tls::client_config(&identity, link.fingerprint).map_err(|_| CoreError::Failed)?;
+        let config = molf_tls::client_config(&identity, link.fingerprint).map_err(|error| {
+            tracing::warn!("pairing: no TLS configuration: {error}");
+            CoreError::Failed
+        })?;
         let name = format!("molf-android/{} {}", env!("CARGO_PKG_VERSION"), self.inner.device_name);
         let (framed, hello) = connect_first(&link.addrs, config, &name).map_err(|failure| {
             tracing::info!("pairing: {failure}");
             CoreError::Unreachable
         })?;
-        let client = Client::start(framed, hello, Box::new(|_| {})).map_err(|_| CoreError::Failed)?;
+        let client = Client::start(framed, hello, Box::new(|_| {})).map_err(|error| {
+            tracing::warn!("pairing: the connection did not start: {error}");
+            CoreError::Failed
+        })?;
         let paired = client.call_blocking(
             Call::Pair { secret: link.secret.clone(), name: self.inner.device_name.clone() },
             crate::host::CONNECT_TIMEOUT,
@@ -245,7 +249,10 @@ impl Core {
                 tracing::warn!("pairing refused: {error}");
                 return Err(CoreError::PairingRefused);
             }
-            _ => return Err(CoreError::Failed),
+            other => {
+                tracing::warn!(?other, "pairing: an answer that is not one");
+                return Err(CoreError::Failed);
+            }
         }
         drop(client);
         let fallback = if link.name.is_empty() { id[..8].to_string() } else { link.name.clone() };
@@ -295,23 +302,38 @@ impl Core {
         self.inner.listener.hosts_changed();
     }
 
-    /// The computer home shows, as the interface last said (D149): kept
-    /// with the hosts, and opaque here — the interface checks it is still
-    /// one of them.
-    pub fn current_host(&self) -> Option<String> {
-        self.inner.stored.lock().unwrap().current.clone()
+    /// What home shows (D149): `wanted` while it stands, else the one
+    /// kept, else the first computer; "all" only while there are two or
+    /// more. `None` only while nothing is paired. A read only — the
+    /// interface asks it from inside its callbacks; it keeps what it shows
+    /// with [`set_current`](Self::set_current).
+    pub fn current(&self, wanted: Option<Current>) -> Option<Current> {
+        let (kept, hosts) = {
+            let stored = self.inner.stored.lock().unwrap();
+            (stored.current.clone(), stored.hosts.iter().map(|h| h.fingerprint.clone()).collect::<Vec<_>>())
+        };
+        Current::resolve(wanted, kept, &hosts)
     }
 
-    pub fn set_current_host(&self, host: String) {
+    /// What home shows now, kept for the next launch.
+    pub fn set_current(&self, current: Current) {
         let write = {
             let mut stored = self.inner.stored.lock().unwrap();
-            if stored.current.as_deref() == Some(host.as_str()) {
+            if stored.current.as_ref() == Some(&current) {
                 return;
             }
-            stored.current = Some(host);
+            stored.current = Some(current);
             self.inner.snapshot(&stored)
         };
         self.inner.write(write);
+    }
+
+    /// Where a new session can open (S5): the paired computers whose line
+    /// serves, in the order they were paired.
+    pub fn spawn_targets(&self) -> Vec<String> {
+        let hosts: Vec<String> =
+            self.inner.stored.lock().unwrap().hosts.iter().map(|h| h.fingerprint.clone()).collect();
+        self.inner.lists.lock().unwrap().sessions().spawn_targets(hosts)
     }
 
     /// The app is in front: every host is connected and kept so.
@@ -385,7 +407,8 @@ impl Core {
     // ---------------------------------------------------------------- managing (MB-4)
 
     /// A new shell in the daemon's home, at this many cells (the phone's
-    /// screen). Blocks for the answer; the session's id.
+    /// screen). Blocks for the answer; the session's id. A failure is told
+    /// as a notice too: the interface has nothing to add to it.
     pub fn spawn(&self, host: String, cols: u16, rows: u16) -> Result<u64, CoreError> {
         let spawn = molf_proto::Spawn {
             cwd: molf_proto::WirePath::new(std::path::Path::new("~")),
@@ -402,22 +425,29 @@ impl Core {
         let answer = self
             .with_link_value(&host, HostLink::client)
             .map(|client| client.map(|client| client.call_blocking(Call::Spawn(spawn), crate::host::CONNECT_TIMEOUT)));
-        match answer {
-            None => Err(CoreError::Failed),
-            Some(None) => Err(CoreError::Unreachable),
-            Some(Some(CallResult::Spawned { session })) => Ok(session.id.0),
+        let failed = match answer {
+            Some(Some(CallResult::Spawned { session })) => return Ok(session.id.0),
+            None => {
+                tracing::warn!("spawn: no such computer");
+                CoreError::Failed
+            }
+            Some(None) => CoreError::Unreachable,
             Some(Some(CallResult::Error(error))) => {
                 tracing::warn!("spawn refused: {error}");
-                self.inner.listener.notice(host, code_name(&error));
-                Err(CoreError::Failed)
+                CoreError::Failed
             }
-            Some(Some(_)) => Err(CoreError::Failed),
-        }
+            Some(Some(other)) => {
+                tracing::warn!(?other, "spawn: an answer that is not one");
+                CoreError::Failed
+            }
+        };
+        self.inner.listener.notice(host, Notice::SpawnFailed);
+        Err(failed)
     }
 
     /// A name of the person's; `None` puts the automatic one back (P10).
     pub fn rename(&self, host: String, session: u64, name: Option<String>) {
-        self.call(&host, Call::Rename { session: SessionId(session), name });
+        self.inner.call(&host, Call::Rename { session: SessionId(session), name }, Notice::RenameRefused);
     }
 
     /// Into the pinned section or out of it (D115): the row goes to the line
@@ -442,14 +472,19 @@ impl Core {
         self.inner.lists_did(effects);
     }
 
-    /// Ends the process and the session (DM10). The question about a
-    /// living agent is the interface's to ask first.
-    pub fn stop_session(&self, host: String, session: u64) {
-        if let Some(incarnation) = self.incarnation(&host, session) {
-            self.with_link(&host, |link| {
-                link.send(Call::Kill { session: SessionId(session), incarnation, if_idle: false })
-            });
-        }
+    /// What Stop does to this session (S2): ask first when an agent ends
+    /// with it, else end it. `None` when it is gone. A question: nothing
+    /// is sent.
+    pub fn stop_of(&self, host: String, session: u64) -> Option<Stop> {
+        self.inner.lists.lock().unwrap().sessions().stop(&(host, session)).map(Stop::from)
+    }
+
+    /// Ends this incarnation of the session (DM10) — the one `stop_of`
+    /// named: a shell that replaced it meanwhile lives on.
+    pub fn stop_session(&self, host: String, session: u64, incarnation: u32) {
+        self.with_link(&host, |link| {
+            link.send(Call::Kill { session: SessionId(session), incarnation, if_idle: false })
+        });
     }
 
     /// The person looked at this session (P36): told once until its daemon
@@ -469,11 +504,6 @@ impl Core {
         links.get(&fingerprint).map(f)
     }
 
-    /// A call whose refusal is a notice; its success needs no answer.
-    fn call(&self, host: &str, call: Call) {
-        self.inner.call(host, call);
-    }
-
     pub(crate) fn with_link(&self, host: &str, f: impl FnOnce(&HostLink)) {
         let Some(fingerprint) = Fingerprint::parse(host) else { return };
         let links = self.inner.links.lock().unwrap();
@@ -482,9 +512,9 @@ impl Core {
         }
     }
 
-    /// Something to tell the person, by its code (D91).
-    pub(crate) fn notify(&self, host: String, code: String) {
-        self.inner.listener.notice(host, code);
+    /// Something to tell the person (D91).
+    pub(crate) fn notify(&self, host: String, notice: Notice) {
+        self.inner.listener.notice(host, notice);
     }
 
     /// What the person typed or pasted: it goes to the pty and ends a
@@ -636,7 +666,7 @@ impl Inner {
             };
             match effect {
                 sessions::Effect::SetPinned { key: (host, session), pinned } => {
-                    self.call(&host, Call::SetPinned { session: SessionId(session), pinned })
+                    self.call(&host, Call::SetPinned { session: SessionId(session), pinned }, Notice::PinRefused)
                 }
                 sessions::Effect::Rows(host) | sessions::Effect::Refused(host) => {
                     if !changed.contains(&host) {
@@ -686,8 +716,9 @@ impl Inner {
         }
     }
 
-    /// A call whose refusal is a notice; its success needs no answer.
-    fn call(&self, host: &str, call: Call) {
+    /// A call whose refusal is `refused`, told; its success needs no
+    /// answer.
+    fn call(&self, host: &str, call: Call, refused: Notice) {
         let Some(fingerprint) = Fingerprint::parse(host) else { return };
         let client = self.links.lock().unwrap().get(&fingerprint).and_then(HostLink::client);
         let (listener, host) = (self.listener.clone(), host.to_string());
@@ -695,17 +726,32 @@ impl Inner {
             client.request_with(call, move |result| {
                 if let CallResult::Error(error) = result {
                     tracing::warn!("refused: {error}");
-                    listener.notice(host, code_name(&error));
+                    listener.notice(host, Notice::refused(&error, refused));
                 }
             });
         }
     }
 }
 
-/// The wire's name of an error code (`no_such_session`), as the notice
-/// carries it: the interface finds the words by it (D91).
-pub(crate) fn code_name(error: &molf_proto::CallError) -> String {
-    serde_json::to_value(error.code).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+/// Where a row carried across the list stands while it is carried (S3):
+/// `molf_core`'s rule over the rows as shown, asked when what the row is
+/// over changes — not on every frame of the gesture. `None`: it stays.
+#[uniffi::export]
+pub fn carry(rows: Vec<ShownRow>, moving: u64, over: Over) -> Option<Slot> {
+    let rows: Vec<(u64, bool)> = rows.iter().map(|r| (r.id, r.pinned)).collect();
+    let over = match over {
+        Over::Row { id, after } => sessions::Over::Row { key: id, after },
+        Over::Top => sessions::Over::Top,
+        Over::Line { below } => sessions::Over::Line { below },
+    };
+    sessions::carry(&rows, &moving, over).map(|(index, pinned)| Slot { index: index as u32, pinned })
+}
+
+/// The extra key rows of daemon.jsonc's defaults (MB6): what a computer
+/// that has not sent its own shows.
+#[uniffi::export]
+pub fn default_extra_keys() -> Vec<ExtraKeyRow> {
+    ExtraKeyRow::defaults()
 }
 
 fn init_logging() {

@@ -35,7 +35,7 @@ use molf_tls::{Fingerprint, Identity};
 use crate::{
     api::Inner,
     showing::{SelectionRead, Showing, Swipe},
-    types::HostState,
+    types::{HostState, Notice},
 };
 
 /// How long one address gets to answer: connect and both handshakes.
@@ -324,17 +324,17 @@ impl HostLink {
     /// come back as the one line they are, and rows the phone never held
     /// are there (T6). Blocks for the answer. Without a connection, the rows
     /// the phone held are the text; a history renumbered since is `Err`
-    /// with the notice's code — nothing is copied rather than other text.
+    /// with the notice — nothing is copied rather than other text.
     /// The connection is handed in, taken out of the link beforehand: the
     /// answer is waited for with no lock of the core held.
     pub fn read_selection(
         client: Option<Arc<Client>>,
         session: SessionId,
         read: SelectionRead,
-    ) -> Result<String, String> {
+    ) -> Result<String, Notice> {
         let SelectionRead { start, end, revision, incarnation, here } = read;
         let (Some(client), Some(incarnation)) = (client, incarnation) else {
-            return here.ok_or_else(|| "failed".into());
+            return here.ok_or(Notice::CopyFailed);
         };
         let call = Call::ReadSelection {
             session,
@@ -345,14 +345,12 @@ impl HostLink {
         };
         match client.call_blocking(call, ANSWER) {
             CallResult::Text { text } => Ok(text),
-            CallResult::Error(error) if error.code == molf_proto::ErrorCode::Stale => {
-                Err(crate::api::code_name(&error))
-            }
+            CallResult::Error(error) if error.code == molf_proto::ErrorCode::Stale => Err(Notice::SelectionMoved),
             CallResult::Error(error) => {
                 tracing::warn!(session = session.0, "selection not read: {error}");
-                here.ok_or_else(|| crate::api::code_name(&error))
+                here.ok_or(Notice::refused(&error, Notice::CopyFailed))
             }
-            _ => here.ok_or_else(|| "failed".into()),
+            _ => here.ok_or(Notice::CopyFailed),
         }
     }
 
@@ -694,7 +692,7 @@ impl Worker {
             }
             Update::InputRejected { session, error, .. } => {
                 tracing::warn!(session = session.0, "input rejected: {error}");
-                self.inner.listener.notice(self.host.clone(), crate::api::code_name(&error));
+                self.inner.listener.notice(self.host.clone(), Notice::refused(&error, Notice::InputRejected));
             }
             update @ (Update::SessionAdded { .. }
             | Update::SessionChanged { .. }
@@ -747,7 +745,7 @@ impl Worker {
                     tracing::warn!(session = session.0, ?other, "attach refused");
                     model.showings.remove(&session);
                     drop(model);
-                    self.inner.listener.notice(self.host.clone(), "no_such_session".into());
+                    self.inner.listener.notice(self.host.clone(), Notice::NoSuchSession);
                     return;
                 }
             }

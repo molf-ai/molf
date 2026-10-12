@@ -77,11 +77,22 @@ pub struct Stored {
     /// host's id (D210): the phone's own, not the window's.
     #[serde(default)]
     pub order: molf_core::order::Order<(String, u64)>,
-    /// The computer home shows, by fingerprint, or the interface's word for
-    /// all of them (D149): the app opens on it. Which one it is is no
+    /// What home shows (D149): the app opens on it. Which one it is is no
     /// secret, but one keeper of the phone's choices beats two (D239).
-    #[serde(default)]
-    pub current: Option<String>,
+    /// Kept as an earlier build wrote it — a bare fingerprint, or its word
+    /// for all of them — it is read as nothing: home opens on the first
+    /// computer once, and the blob with the identity in it still loads.
+    #[serde(default, deserialize_with = "lenient")]
+    pub current: Option<crate::types::Current>,
+}
+
+/// A value that does not read is no value, rather than a blob that does
+/// not load.
+fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 impl Stored {
@@ -162,6 +173,19 @@ mod tests {
         let stored = Stored::load(MemoryStorage::with(kept.to_vec()).as_ref());
         assert_eq!(stored.hosts.len(), 1);
         assert_eq!((stored.voice_host, stored.current), (None, None));
+    }
+
+    /// The current computer as an earlier build kept it — a bare string —
+    /// is no choice, and the hosts with it are still read; one kept now
+    /// comes back as it was.
+    #[test]
+    fn a_current_of_an_earlier_build_is_no_choice() {
+        let kept = br#"{"version":1,"hosts":[{"fingerprint":"ab","name":"desk","addrs":[]}],"current":"*all*"}"#;
+        let stored = Stored::load(MemoryStorage::with(kept.to_vec()).as_ref());
+        assert_eq!((stored.hosts.len(), stored.current), (1, None));
+        let now = Stored { current: Some(crate::types::Current::All), ..stored };
+        let again = Stored::load(MemoryStorage::with(now.bytes().unwrap()).as_ref());
+        assert_eq!(again.current, Some(crate::types::Current::All));
     }
 
     struct Unopenable;

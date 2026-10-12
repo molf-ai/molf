@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import molf.app.R
+import molf.core.Current
 import molf.core.HostInfo
 import molf.core.HostState
 import molf.core.SessionRow
@@ -81,7 +82,7 @@ fun HomeScreen(
     hosts: List<HostInfo>,
     current: HostInfo?,
     sessions: List<SessionRow>,
-    onChoose: (String) -> Unit,
+    onChoose: (Current) -> Unit,
     onPair: () -> Unit,
     onLink: (String) -> Unit,
     onForget: (String) -> Unit,
@@ -97,6 +98,8 @@ fun HomeScreen(
     computers: Boolean = false,
     /// Try again on a computer out of reach (D250).
     onRetry: (String) -> Unit = {},
+    /// The computers a new session can open on, as the core says (S5).
+    targets: List<String> = emptyList(),
 ) {
     if (current == null && !all) {
         ConnectScreen(onScan = onPair, onLink = onLink)
@@ -122,7 +125,7 @@ fun HomeScreen(
             ComputersSheet(hosts, null, onPick = { sheet = false; onChoose(it) }, onPair = { sheet = false; onPair() }, onForget = {}, onDismiss = { sheet = false })
         }
         if (asking) {
-            NewSessionOn(hosts.filter { it.state == HostState.CONNECTED }, onPick = { asking = false; onNew(it) }, onDismiss = { asking = false })
+            NewSessionOn(hosts.filter { it.id in targets }, onPick = { asking = false; onNew(it) }, onDismiss = { asking = false })
         }
         return
     }
@@ -259,7 +262,7 @@ private fun ComputersSheet(
     hosts: List<HostInfo>,
     /// `null` while all computers are shown.
     current: HostInfo?,
-    onPick: (String) -> Unit,
+    onPick: (Current) -> Unit,
     onPair: () -> Unit,
     onForget: () -> Unit,
     onDismiss: () -> Unit,
@@ -279,7 +282,7 @@ private fun ComputersSheet(
     ) {
         Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 16.dp).testTag("computers")) {
             // On top while there are two to put together (spec/remote.md RM16).
-            if (hosts.size > 1) AllComputersRow(selected = current == null, onClick = { onPick(molf.app.ALL_COMPUTERS) })
+            if (hosts.size > 1) AllComputersRow(selected = current == null, onClick = { onPick(Current.All) })
             current?.let { CurrentComputer(it, onForget) }
             hosts.filter { it.id != current?.id }.forEach { host ->
                 Row(
@@ -287,7 +290,7 @@ private fun ComputersSheet(
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = { onPick(host.id) })
+                        .clickable(onClick = { onPick(Current.Host(host.id)) })
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                         .testTag("host"),
                     verticalAlignment = Alignment.CenterVertically,

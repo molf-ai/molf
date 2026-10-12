@@ -4,7 +4,7 @@
 
 use molf_proto::{Call, CallResult, InputEvent, SessionId};
 
-use crate::api::Core;
+use crate::{api::Core, types::Notice};
 
 /// A recording under way.
 pub(crate) struct Dictation {
@@ -79,8 +79,8 @@ impl Core {
     pub fn dictation_stop(&self) {
         let Some(Dictation { host, session, pcm }) = self.inner.dictation.lock().unwrap().take() else { return };
         let listener = self.inner.listener.clone();
-        let done = |text: String, delivered: bool, notice: &str| {
-            listener.dictation_done(host.clone(), session, text, delivered, notice.to_string());
+        let done = |text: String, delivered: bool, notice: Option<Notice>| {
+            listener.dictation_done(host.clone(), session, text, delivered, notice);
         };
         let audio = molf_voice::wav::wrap(&pcm);
         // Heard by the host chosen for it (D203); the text goes into the
@@ -88,10 +88,12 @@ impl Core {
         let hearer = self.dictation_host(host.clone());
         let Some(listening) = hearer.and_then(|h| self.with_link_value(&h, crate::host::HostLink::client).flatten())
         else {
-            return done(String::new(), false, "voice_failed");
+            return done(String::new(), false, Some(Notice::VoiceFailed));
         };
         match listening.call_blocking(Call::Transcribe { audio }, TRANSCRIBE_WAIT) {
-            CallResult::Text { text } if text.trim().is_empty() => done(String::new(), false, "voice_nothing_heard"),
+            CallResult::Text { text } if text.trim().is_empty() => {
+                done(String::new(), false, Some(Notice::VoiceNothingHeard))
+            }
             CallResult::Text { text } => {
                 // Into the session the recording began in (V2); gone
                 // meanwhile, the text is the interface's to keep.
@@ -104,22 +106,23 @@ impl Core {
                             incarnation,
                             InputEvent::Paste { data: text.clone().into_bytes() },
                         );
-                        done(text, true, "");
+                        done(text, true, None);
                     }
-                    None => done(text, false, "voice_terminal_gone"),
+                    None => done(text, false, Some(Notice::VoiceTerminalGone)),
                 }
             }
             CallResult::Error(error) => {
                 let notice = match error.voice_failure() {
-                    Some(molf_proto::VoiceFailure::NoApiKey) => "voice_no_api_key",
-                    Some(molf_proto::VoiceFailure::TooLong) => "voice_too_long",
-                    Some(molf_proto::VoiceFailure::Refused { .. }) => "voice_refused",
-                    _ => "voice_failed",
+                    Some(molf_proto::VoiceFailure::NoApiKey) => Notice::VoiceNoApiKey,
+                    Some(molf_proto::VoiceFailure::Disabled) => Notice::VoiceDisabled,
+                    Some(molf_proto::VoiceFailure::TooLong) => Notice::VoiceTooLong,
+                    Some(molf_proto::VoiceFailure::Refused { .. }) => Notice::VoiceRefused,
+                    Some(molf_proto::VoiceFailure::Transport { .. }) | None => Notice::VoiceFailed,
                 };
                 tracing::warn!("dictation refused: {error}");
-                done(String::new(), false, notice);
+                done(String::new(), false, Some(notice));
             }
-            _ => done(String::new(), false, "voice_failed"),
+            _ => done(String::new(), false, Some(Notice::VoiceFailed)),
         }
     }
 }

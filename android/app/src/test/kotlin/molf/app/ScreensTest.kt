@@ -30,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertTrue
-import molf.app.ui.DefaultExtraKeys
 import molf.app.ui.TerminalActions
 import molf.app.ui.TerminalScreen
 import molf.core.CursorSnapshot
@@ -41,6 +40,8 @@ import molf.core.SelectionSnapshot
 import molf.core.SpanSnapshot
 import molf.core.AgentDot
 import molf.core.AgentRow
+import molf.core.Current
+import molf.core.defaultExtraKeys
 import molf.core.HostInfo
 import molf.core.HostState
 import molf.core.SessionRow
@@ -102,6 +103,9 @@ class ScreensTest {
         SessionRow(4u, 1u, "build", "/home/me/projects/molf", pinned = false, running = true, agent = null),
         SessionRow(5u, 1u, "~", "/home/me", pinned = false, running = true, agent = null),
     )
+    /// The rows a computer shows before its daemon's: daemon.jsonc's, from
+    /// the core (MB6).
+    private val defaultKeys = defaultExtraKeys()
     private val noMenu = SessionMenu(onRename = {}, onPin = { _, _ -> }, onResetName = {}, onStop = {})
 
     @Composable
@@ -109,7 +113,7 @@ class ScreensTest {
         hosts: List<HostInfo> = listOf(workstation),
         current: HostInfo? = hosts.firstOrNull(),
         sessions: List<SessionRow> = homeRows,
-        onChoose: (String) -> Unit = {},
+        onChoose: (Current) -> Unit = {},
         onOpen: (SessionRow) -> Unit = {},
         menu: SessionMenu = noMenu,
         onReorder: (SessionRow, Int, Boolean) -> Unit = { _, _, _ -> },
@@ -191,7 +195,7 @@ class ScreensTest {
     /// their state in words, Pair last; a pick switches.
     @Test
     fun homeComputers() {
-        val chosen = mutableListOf<String>()
+        val chosen = mutableListOf<Current>()
         compose.setContent { Home(hosts = listOf(workstation, laptop2, mac), onChoose = { chosen += it }, computers = true) }
         compose.onNodeWithTag("current-computer").assertIsDisplayed()
         compose.onNodeWithText("Waiting for you · 3 sessions").assertIsDisplayed()
@@ -199,7 +203,7 @@ class ScreensTest {
         captureScreenRoboImage("screenshots/home-computers.png")
         compose.onNodeWithText("Waiting for you · 3 sessions").performClick()
         compose.waitForIdle()
-        assertEquals(listOf(laptop2.id), chosen)
+        assertEquals(listOf<Current>(Current.Host(laptop2.id)), chosen)
         compose.onAllNodesWithTag("computers").assertCountEquals(0)
     }
 
@@ -606,7 +610,7 @@ class ScreensTest {
     fun terminalSelected() {
         val actions = Selecting()
         compose.setContent {
-            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = actions, onBack = {}, textLine = false, onTextLine = {}) }
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = defaultKeys, actions = actions, onBack = {}, textLine = false, onTextLine = {}) }
         }
         compose.waitForIdle()
         val view = compose.onNodeWithTag("terminal")
@@ -635,7 +639,7 @@ class ScreensTest {
     @Test
     fun terminal() {
         compose.setContent {
-            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}) }
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = defaultKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}) }
         }
         compose.onNodeWithTag("key-ESC").assertIsDisplayed()
         compose.onNodeWithText("Waiting for you").assertIsDisplayed()
@@ -647,7 +651,7 @@ class ScreensTest {
     fun terminalWithoutVoice() {
         compose.setContent {
             MolfTheme {
-                TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}, voice = false)
+                TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = defaultKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}, voice = false)
             }
         }
         compose.onNodeWithTag("text-line-key").assertIsDisplayed()
@@ -659,7 +663,7 @@ class ScreensTest {
         compose.setContent {
             MolfTheme {
                 TerminalScreen(menu = noMenu, 
-                    session = fixing, screen = terminal, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {},
+                    session = fixing, screen = terminal, extraKeys = defaultKeys, actions = noActions, onBack = {},
                     textLine = false, onTextLine = {}, dictation = Dictation("ab".repeat(32), 1u, seconds = 7f, level = 0.6f),
                 )
             }
@@ -672,7 +676,7 @@ class ScreensTest {
     fun terminalTextLine() {
         var screen by androidx.compose.runtime.mutableStateOf(terminal)
         compose.setContent {
-            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = screen, extraKeys = DefaultExtraKeys, actions = noActions, onBack = {}, textLine = true, onTextLine = {}) }
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = screen, extraKeys = defaultKeys, actions = noActions, onBack = {}, textLine = true, onTextLine = {}) }
         }
         compose.onNodeWithTag("text-line").assertIsDisplayed()
         // Opened means typed in: the field has the keyboard, and a new

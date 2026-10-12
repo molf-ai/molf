@@ -13,11 +13,16 @@ use std::{
 };
 
 use molf_client::{Client, Event};
-use molf_mobile::{Core, HostState, Listener, MemoryStorage};
+use molf_mobile::{Core, Current, HostState, Listener, MemoryStorage, Notice, Stop};
 use molf_platform::Dirs;
 use molf_proto::*;
 
 const WAIT: Duration = Duration::from_secs(15);
+
+/// Whether `host`'s daemon has voice input on, as the phone heard (V8).
+fn voice(core: &Core, host: &str) -> bool {
+    core.hosts().iter().any(|h| h.id == host && h.voice)
+}
 
 struct Daemon {
     hub: molf_server::InProcess,
@@ -100,15 +105,19 @@ fn devices(desk: &Client) -> usize {
     }
 }
 
+/// A dictation's end as told: the session, the text, whether it went in,
+/// and what the person is told.
+type Dictated = (u64, String, bool, Option<Notice>);
+
 #[derive(Default)]
 struct Noted {
     hosts: Mutex<u32>,
     sessions: Mutex<Vec<String>>,
     screens: Mutex<Vec<u64>>,
     settings: Mutex<Vec<String>>,
-    notices: Mutex<Vec<String>>,
+    notices: Mutex<Vec<Notice>>,
     attention: Mutex<Vec<(u64, String, Option<molf_mobile::AgentDot>)>>,
-    dictations: Mutex<Vec<(u64, String, bool, String)>>,
+    dictations: Mutex<Vec<Dictated>>,
 }
 
 impl Listener for Noted {
@@ -124,8 +133,8 @@ impl Listener for Noted {
     fn settings_changed(&self, host: String) {
         self.settings.lock().unwrap().push(host);
     }
-    fn notice(&self, _host: String, code: String) {
-        self.notices.lock().unwrap().push(code);
+    fn notice(&self, _host: String, notice: Notice) {
+        self.notices.lock().unwrap().push(notice);
     }
     fn attention(&self, _host: String, session: u64, name: String, state: molf_mobile::AgentDot) {
         self.attention.lock().unwrap().push((session, name, Some(state)));
@@ -133,7 +142,7 @@ impl Listener for Noted {
     fn attention_gone(&self, _host: String, session: u64) {
         self.attention.lock().unwrap().push((session, String::new(), None));
     }
-    fn dictation_done(&self, _host: String, session: u64, text: String, delivered: bool, failure: String) {
+    fn dictation_done(&self, _host: String, session: u64, text: String, delivered: bool, failure: Option<Notice>) {
         self.dictations.lock().unwrap().push((session, text, delivered, failure));
     }
 }
@@ -268,7 +277,7 @@ fn the_stored_state_brings_identity_and_hosts_back() {
     let (core, _) = phone(storage.clone());
     let host = core.pair(link_of(&desk)).expect("paired");
     let fingerprint = core.fingerprint().unwrap();
-    core.set_current_host(host.clone());
+    core.set_current(Current::Host { id: host.clone() });
     core.stop();
     drop(core);
 
@@ -276,7 +285,7 @@ fn the_stored_state_brings_identity_and_hosts_back() {
     assert_eq!(again.fingerprint(), Some(fingerprint), "a new identity: a second device");
     assert_eq!(again.hosts().len(), 1);
     assert_eq!(again.hosts()[0].id, host);
-    assert_eq!(again.current_host(), Some(host.clone()), "the app opens on it (D149)");
+    assert_eq!(again.current(None), Some(Current::Host { id: host.clone() }), "the app opens on it (D149)");
     // And it logs in with the certificate alone: no pairing, one device.
     assert!(until(|| again.hosts()[0].state == HostState::Connected), "{:?}", again.hosts());
     assert_eq!(devices(&desk), 1);
@@ -393,10 +402,9 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     assert!(until(|| !names(&core, &host).is_empty()));
 
     // The extra key rows came with the connection (MB6).
-    assert!(until(|| core.extra_keys(host.clone()).is_some()));
-    assert_eq!(core.extra_keys(host.clone()).unwrap()[0].keys[0].key, "ESC");
-    assert!(noted.settings.lock().unwrap().contains(&host));
-    assert!(!core.voice_enabled(host.clone()), "voice is off until daemon.json says (V8)");
+    assert!(until(|| noted.settings.lock().unwrap().contains(&host)));
+    assert_eq!(core.extra_keys(host.clone())[0].keys[0].key, "ESC");
+    assert!(!voice(&core, &host), "voice is off until daemon.json says (V8)");
 
     core.attach(host.clone(), session.id.0, 40, 12);
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some()), "no screen");
@@ -499,7 +507,7 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     core.detach(host.clone(), session.id.0);
     assert!(core.screen(host.clone(), session.id.0).is_none());
     core.attach(host.clone(), 12345, 40, 12);
-    assert!(until(|| noted.notices.lock().unwrap().contains(&"no_such_session".to_string())));
+    assert!(until(|| noted.notices.lock().unwrap().contains(&Notice::NoSuchSession)));
 }
 
 /// DM13: a new daemon has none of the old sessions. The phone connects to
@@ -540,6 +548,7 @@ fn the_phone_starts_names_pins_and_stops_sessions() {
 
     // A new shell in the daemon's home, at the phone's size: the desk
     // sees it too. The phone shows it from `~`, the daemon's.
+    assert_eq!(core.spawn_targets(), vec![host.clone()], "a new session can open there (S5)");
     let id = core.spawn(host.clone(), 40, 12).expect("spawned");
     assert!(until(|| daemon.hub.has_session(SessionId(id))));
     assert!(until(|| core.sessions(host.clone()).iter().any(|s| s.id == id && s.cwd == "~")));
@@ -567,13 +576,17 @@ fn the_phone_starts_names_pins_and_stops_sessions() {
     core.reorder(host.clone(), other.id.0, 1, false);
     assert!(until(|| core.sessions(host.clone()).last().is_some_and(|s| s.id == other.id.0 && !s.pinned)));
 
-    core.stop_session(host.clone(), id);
+    // A shell at its prompt goes without a question (S2), and Stop names
+    // the process the row showed.
+    let Some(Stop::Kill { incarnation }) = core.stop_of(host.clone(), id) else { panic!("a shell is asked about") };
+    core.stop_session(host.clone(), id, incarnation);
     assert!(until(|| !daemon.hub.has_session(SessionId(id))));
     assert!(until(|| core.sessions(host.clone()).len() == 1));
-    // A stop of a session that is gone is a notice, not silence.
-    core.stop_session(host.clone(), id);
+    assert_eq!(core.stop_of(host.clone(), id), None, "gone: nothing to stop");
+    // A rename of a session that is gone says that, not that the
+    // terminal did not take some input.
     core.rename(host.clone(), id, Some("gone".into()));
-    assert!(until(|| noted.notices.lock().unwrap().contains(&"no_such_session".to_string())));
+    assert!(until(|| noted.notices.lock().unwrap().contains(&Notice::NoSuchSession)));
 }
 
 /// D244: a pin needs the daemon. While the host is not connected, neither
@@ -593,6 +606,7 @@ fn a_pin_waits_for_the_host() {
     assert!(until(|| core.hosts()[0].state != HostState::Connected));
     let before = core.sessions(host.clone());
     assert_eq!(before.len(), 2, "the rows stay while the host is away");
+    assert!(core.spawn_targets().is_empty(), "nothing opens on a computer away (S5)");
 
     core.set_pinned(host.clone(), two.id.0, true);
     core.reorder(host.clone(), two.id.0, 0, true);
@@ -725,10 +739,10 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     assert!(until(|| !names(&core, &host).is_empty()));
 
     // Off until daemon.json says so (V8), and the phone hears of it live.
-    assert!(!core.voice_enabled(host.clone()));
+    assert!(!voice(&core, &host));
     let port = daemon.hub.net_addrs()[0].port();
     daemon_json_with(&daemon.dirs.config, port, r#", "voice": { "enabled": true }"#);
-    assert!(until(|| core.voice_enabled(host.clone())), "voice was not switched on");
+    assert!(until(|| voice(&core, &host)), "voice was not switched on");
 
     core.dictation_start(host.clone(), session.id.0);
     let loud: Vec<u8> = (0..16_000u32).flat_map(|i| ((i % 40) as i16 * 800 - 16_000).to_le_bytes()).collect();
@@ -740,7 +754,7 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     core.dictation_stop();
     let done = noted.dictations.lock().unwrap().clone();
     assert_eq!(done.len(), 1);
-    assert_eq!((done[0].0, done[0].2, done[0].3.as_str()), (session.id.0, false, "voice_no_api_key"));
+    assert_eq!((done[0].0, done[0].2, done[0].3), (session.id.0, false, Some(Notice::VoiceNoApiKey)));
 
     // Discarded: nothing is sent, nothing is said.
     core.dictation_start(host.clone(), session.id.0);
@@ -757,7 +771,7 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     core.dictation_stop();
     let done = noted.dictations.lock().unwrap().clone();
     assert_eq!(done.len(), 2);
-    assert_ne!(done[1].3, "voice_too_long", "the ceiling was not kept");
+    assert_ne!(done[1].3, Some(Notice::VoiceTooLong), "the ceiling was not kept");
 }
 
 /// Asks the core back from inside its callback, as the app does: Kotlin's
@@ -776,10 +790,10 @@ impl Listener for Echo {
     fn sessions_changed(&self, _host: String) {}
     fn screen_changed(&self, _host: String, _session: u64) {}
     fn settings_changed(&self, _host: String) {}
-    fn notice(&self, _host: String, _code: String) {}
+    fn notice(&self, _host: String, _notice: Notice) {}
     fn attention(&self, _host: String, _session: u64, _name: String, _state: molf_mobile::AgentDot) {}
     fn attention_gone(&self, _host: String, _session: u64) {}
-    fn dictation_done(&self, _host: String, _session: u64, _text: String, _delivered: bool, _failure: String) {}
+    fn dictation_done(&self, _host: String, _session: u64, _text: String, _delivered: bool, _failure: Option<Notice>) {}
 }
 
 #[test]
@@ -1019,12 +1033,12 @@ fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
 
     let port = second.hub.net_addrs()[0].port();
     daemon_json_with(&second.dirs.config, port, r#", "voice": { "enabled": true }"#);
-    assert!(until(|| core.voice_enabled(two.clone())));
+    assert!(until(|| voice(&core, &two)));
     assert_eq!(core.dictation_host(one.clone()), Some(two.clone()), "the first that hears");
 
     let port = first.hub.net_addrs()[0].port();
     daemon_json_with(&first.dirs.config, port, r#", "voice": { "enabled": true }"#);
-    assert!(until(|| core.voice_enabled(one.clone())));
+    assert!(until(|| voice(&core, &one)));
     assert_eq!(core.dictation_host(one.clone()), Some(one.clone()), "the session's own first");
 
     core.set_voice_host(Some(two.clone()));
@@ -1037,7 +1051,7 @@ fn a_dictation_is_heard_by_the_computer_chosen_for_it() {
     // The chosen computer forgotten: back to Automatic, and the session's
     // own computer hears again — not nobody, for ever.
     again.forget(two.clone());
-    assert!(until(|| again.voice_enabled(one.clone())));
+    assert!(until(|| voice(&again, &one)));
     assert_eq!(again.dictation_host(one.clone()), Some(one.clone()), "Automatic again");
 }
 
@@ -1113,7 +1127,7 @@ impl molf_mobile::Storage for Asking {
         if let Some(core) = self.core.get().and_then(std::sync::Weak::upgrade) {
             let (tell, told) = channel();
             std::thread::spawn(move || {
-                let _ = core.current_host();
+                let _ = core.current(None);
                 let _ = tell.send(());
             });
             self.answered.lock().unwrap().push(told.recv_timeout(Duration::from_secs(2)).is_ok());
@@ -1129,7 +1143,7 @@ fn the_state_is_read_while_the_blob_is_written() {
     let storage = Arc::new(Asking::default());
     let core = Core::new(storage.clone(), Arc::new(Noted::default()), "Pixel 8".into());
     storage.core.set(Arc::downgrade(&core)).ok();
-    core.set_current_host("a".into());
+    core.set_current(Current::Host { id: "a".into() });
     core.set_voice_host(Some("a".into()));
     assert_eq!(*storage.answered.lock().unwrap(), vec![true, true]);
 }
@@ -1138,14 +1152,22 @@ fn the_state_is_read_while_the_blob_is_written() {
 /// that stay are the last state's, never an older one's landing late.
 #[test]
 fn the_last_state_is_what_stays_written() {
-    let storage = Arc::new(MemoryStorage::default());
+    // Every name a writer chooses is a computer kept: what home shows is
+    // read back as it was kept.
+    let names = |t: u32| (0..200).map(move |i| format!("{t}-{i}"));
+    let hosts: Vec<serde_json::Value> = (0..8)
+        .flat_map(names)
+        .map(|name| serde_json::json!({ "fingerprint": name, "name": name, "addrs": [] }))
+        .collect();
+    let kept = serde_json::json!({ "version": 1, "hosts": hosts });
+    let storage = MemoryStorage::with(serde_json::to_vec(&kept).unwrap());
     let core = Core::new(storage.clone(), Arc::new(Noted::default()), "Pixel 8".into());
     let threads: Vec<_> = (0..8)
         .map(|t| {
             let core = core.clone();
             std::thread::spawn(move || {
-                for i in 0..200 {
-                    core.set_current_host(format!("{t}-{i}"));
+                for name in names(t) {
+                    core.set_current(Current::Host { id: name });
                 }
             })
         })
@@ -1154,5 +1176,5 @@ fn the_last_state_is_what_stays_written() {
         thread.join().unwrap();
     }
     let kept = molf_mobile::Stored::load(MemoryStorage::with(storage.bytes().unwrap()).as_ref());
-    assert_eq!(kept.current, core.current_host());
+    assert_eq!(kept.current, core.current(None));
 }

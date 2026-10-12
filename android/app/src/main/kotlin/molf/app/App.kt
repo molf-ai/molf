@@ -14,10 +14,11 @@ import molf.app.ui.HomeScreen
 import molf.app.ui.MolfTheme
 import molf.app.ui.PairScreen
 import molf.app.ui.SessionMenu
-import molf.app.ui.DefaultExtraKeys
 import molf.app.ui.RenameDialog
 import molf.app.ui.StopDialog
 import molf.app.ui.TerminalScreen
+import molf.core.Current
+import molf.core.Notice
 
 /// The whole interface: one screen at a time from the bridge's state.
 @OptIn(ExperimentalComposeUiApi::class)
@@ -42,7 +43,7 @@ fun App(bridge: CoreBridge) {
     }
     MolfTheme {
         BackHandler(enabled = state.screen != Screen.Home) { bridge.back() }
-        state.notice?.let { code -> Notice(code, onShown = bridge::noticeShown) }
+        state.notice?.let { notice -> NoticeToast(notice, onShown = bridge::noticeShown) }
         // Test tags reach uiautomator as resource ids: what the live layer
         // taps by (spec/mobile.md, layer 3).
         androidx.compose.foundation.layout.Box(
@@ -66,7 +67,8 @@ fun App(bridge: CoreBridge) {
             }
             when (val screen = state.screen) {
                 Screen.Home -> {
-                    val current = state.hosts.firstOrNull { it.id == state.current }
+                    val shown = state.current
+                    val current = (shown as? Current.Host)?.let { c -> state.hosts.firstOrNull { it.id == c.id } }
                     HomeScreen(
                         hosts = state.hosts,
                         current = current,
@@ -79,10 +81,11 @@ fun App(bridge: CoreBridge) {
                         onOpen = { host, row -> bridge.openTerminal(host, row.id) },
                         menuFor = menuFor,
                         onReorder = { host, session, index, pinned -> bridge.reorder(host, session.id, index, pinned) },
-                        all = state.current == ALL_COMPUTERS,
+                        all = shown is Current.All,
                         sessionsOf = { state.sessions[it].orEmpty() },
                         onSettings = { bridge.show(Screen.Settings) },
                         onRetry = bridge::retry,
+                        targets = state.targets,
                     )
                 }
                 Screen.Settings -> molf.app.ui.SettingsScreen(
@@ -99,7 +102,7 @@ fun App(bridge: CoreBridge) {
                         bridge = bridge,
                         shown = screen,
                         session = state.sessions[screen.host].orEmpty().firstOrNull { it.id == screen.session },
-                        extraKeys = state.extraKeys[screen.host] ?: DefaultExtraKeys,
+                        extraKeys = state.extraKeys[screen.host].orEmpty(),
                         textLine = state.textLine,
                         menu = menuFor(screen.host),
                         dictation = dictation,
@@ -127,9 +130,9 @@ fun App(bridge: CoreBridge) {
                     RenameDialog(session = row, onDismiss = bridge::dismissDialog, onRename = { bridge.rename(ref.host, row.id, it) })
                 }
             }
-            state.stopping?.let { ref ->
-                bridge.sessionRow(ref)?.let { row ->
-                    StopDialog(session = row, onDismiss = bridge::dismissDialog, onStop = { bridge.stop(ref.host, row.id) })
+            state.stopping?.let { stopping ->
+                bridge.sessionRow(stopping.session)?.let { row ->
+                    StopDialog(session = row, onDismiss = bridge::dismissDialog, onStop = { bridge.stop(stopping.session.host, row.id, stopping.incarnation) })
                 }
             }
         }
@@ -168,25 +171,30 @@ private fun ShownTerminal(
     )
 }
 
-/// A short toast for a code the core reported (D91): the words are the
-/// interface's.
+/// A short toast for what the core told (D91): the words are the
+/// interface's, one for each thing that can go wrong.
 @Composable
-private fun Notice(code: String, onShown: () -> Unit) {
+private fun NoticeToast(notice: Notice, onShown: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val text = when (code) {
-        "no_such_session" -> androidx.compose.ui.res.stringResource(R.string.notice_no_such_session)
-        "failed" -> androidx.compose.ui.res.stringResource(R.string.notice_failed)
-        "stale" -> androidx.compose.ui.res.stringResource(R.string.notice_stale)
-        "voice_nothing_heard" -> androidx.compose.ui.res.stringResource(R.string.voice_nothing_heard)
-        "voice_terminal_gone" -> androidx.compose.ui.res.stringResource(R.string.voice_terminal_gone)
-        "voice_no_api_key" -> androidx.compose.ui.res.stringResource(R.string.voice_no_api_key)
-        "voice_disabled" -> androidx.compose.ui.res.stringResource(R.string.voice_disabled)
-        "voice_too_long" -> androidx.compose.ui.res.stringResource(R.string.voice_too_long)
-        "voice_refused" -> androidx.compose.ui.res.stringResource(R.string.voice_refused)
-        "voice_failed" -> androidx.compose.ui.res.stringResource(R.string.voice_failed)
-        else -> androidx.compose.ui.res.stringResource(R.string.notice_input_rejected)
-    }
-    androidx.compose.runtime.LaunchedEffect(code) {
+    val text = androidx.compose.ui.res.stringResource(
+        when (notice) {
+            Notice.INPUT_REJECTED -> R.string.notice_input_rejected
+            Notice.NO_SUCH_SESSION -> R.string.notice_no_such_session
+            Notice.SELECTION_MOVED -> R.string.notice_stale
+            Notice.COPY_FAILED -> R.string.notice_copy_failed
+            Notice.RENAME_REFUSED -> R.string.notice_rename_refused
+            Notice.PIN_REFUSED -> R.string.notice_pin_refused
+            Notice.SPAWN_FAILED -> R.string.notice_spawn_failed
+            Notice.VOICE_NOTHING_HEARD -> R.string.voice_nothing_heard
+            Notice.VOICE_TERMINAL_GONE -> R.string.voice_terminal_gone
+            Notice.VOICE_NO_API_KEY -> R.string.voice_no_api_key
+            Notice.VOICE_DISABLED -> R.string.voice_disabled
+            Notice.VOICE_TOO_LONG -> R.string.voice_too_long
+            Notice.VOICE_REFUSED -> R.string.voice_refused
+            Notice.VOICE_FAILED -> R.string.voice_failed
+        },
+    )
+    androidx.compose.runtime.LaunchedEffect(notice) {
         android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
         onShown()
     }

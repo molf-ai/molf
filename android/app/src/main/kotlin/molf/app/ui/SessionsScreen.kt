@@ -58,7 +58,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.flow.collectLatest
 import molf.app.R
+import molf.core.Over
 import molf.core.SessionRow
+import molf.core.ShownRow
+import molf.core.carry
 
 /// The sessions of one computer: Pinned and Sessions as the desktop's
 /// list has them (D115), each row with the agent's dot, the name, the
@@ -180,6 +183,10 @@ private val SCROLL_STEP = 10.dp
 /// keep a neighbour from swapping back and forth: the row takes a
 /// neighbour's slot only once its middle is past the neighbour's middle,
 /// and no new move is judged until the layout shows the last one.
+///
+/// What the row is over is this geometry's; where it then stands — which
+/// section, the pinned first, the line — is the core's (`carry`), asked
+/// only when what it is over changes, not on every frame of the finger.
 private class DragState(private val listState: LazyListState) {
     /// The daemon's list as the screen last drew it.
     var sessions: List<SessionRow> = emptyList()
@@ -197,6 +204,9 @@ private class DragState(private val listState: LazyListState) {
     private var pinnedOf: Map<ULong, Boolean> = emptyMap()
     /// The list as dropped, until the daemon's own replaces it.
     var settled by mutableStateOf<List<SessionRow>?>(null)
+    /// What the core was last asked: what the row was over, in which
+    /// order and section. The same again needs no answer.
+    private var asked: Triple<Over, List<ULong>, Boolean>? = null
 
     fun shown(): List<SessionRow> {
         val me = id ?: return settled ?: sessions
@@ -225,6 +235,7 @@ private class DragState(private val listState: LazyListState) {
         fingerAt = y
         size = item.size
         travelled = 0f
+        asked = null
         id = row.id
         return true
     }
@@ -274,34 +285,33 @@ private class DragState(private val listState: LazyListState) {
             ?: others.lastOrNull()?.takeIf { middle >= it.offset + it.size }
             ?: return
         val centre = under.offset + under.size / 2f
-        val without = order.filter { it != me }
-        val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-        when (val key = under.key) {
+        val over = when (val key = under.key) {
             is Long -> {
-                val other = key.toULong()
-                val at = without.indexOf(other)
-                if (at < 0) return
                 val above = under.offset < mine.offset
                 when {
-                    above && middle < centre -> place(without.toMutableList().apply { add(at, me) }, pinnedOf[other] ?: false, atTop)
-                    !above && middle > centre -> place(without.toMutableList().apply { add(at + 1, me) }, pinnedOf[other] ?: false, atTop)
+                    above && middle < centre -> Over.Row(key.toULong(), false)
+                    !above && middle > centre -> Over.Row(key.toULong(), true)
+                    else -> return
                 }
             }
             // The slot opens at the height of the row that was on top, so
             // the row goes in only once it is carried up past the slot's
             // middle, not at the first twitch of the finger.
-            PINNED, PIN_ZONE -> if (middle < centre) place(listOf(me) + without, true, atTop)
+            PINNED, PIN_ZONE -> if (middle < centre) Over.Top else return
+            // The line between the sections — the gap and the Sessions
+            // heading — is crossed at the heading's middle.
             else -> {
-                // The line between the sections — the gap and the Sessions
-                // heading — is crossed at the heading's middle.
                 val line = items.firstOrNull { it.key == SESSIONS }?.let { it.offset + it.size / 2f } ?: centre
-                val firstLoose = without.indexOfFirst { pinnedOf[it] == false }.let { if (it < 0) without.size else it }
-                when {
-                    pinned && middle > line -> place(without.toMutableList().apply { add(firstLoose, me) }, false, atTop)
-                    !pinned && middle < line -> place(without.toMutableList().apply { add(firstLoose, me) }, true, atTop)
-                }
+                Over.Line(middle > line)
             }
         }
+        val asking = Triple(over, order, pinned)
+        if (asking == asked) return
+        asked = asking
+        val rows = order.map { ShownRow(it, if (it == me) pinned else pinnedOf[it] ?: false) }
+        val slot = carry(rows, me, over) ?: return
+        val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+        place(order.filter { it != me }.toMutableList().apply { add(slot.index.toInt(), me) }, slot.pinned, atTop)
     }
 
     private fun place(newOrder: List<ULong>, newPinned: Boolean, atTop: Boolean) {
@@ -413,8 +423,9 @@ private fun Modifier.dashed(color: Color, radius: Dp) = drawBehind {
     )
 }
 
-/// A row one step up or down without dragging, for TalkBack. The step
-/// past the line between the sections is the section changing, in place.
+/// A row one step up or down without dragging, for TalkBack: over the
+/// row above or below, or over the line when that is the next step — the
+/// section changing, in place. Where it lands is the core's, as for a drag.
 private fun moves(
     session: SessionRow,
     shown: List<SessionRow>,
@@ -426,16 +437,23 @@ private fun moves(
     if (index < 0) return emptyList()
     val above = shown.getOrNull(index - 1)
     val below = shown.getOrNull(index + 1)
-    val actions = mutableListOf<CustomAccessibilityAction>()
-    when {
-        !session.pinned && (above == null || above.pinned) -> CustomAccessibilityAction(up) { onReorder(session, index, true); true }
-        above != null -> CustomAccessibilityAction(up) { onReorder(session, index - 1, session.pinned); true }
+    val step = { over: Over ->
+        val slot = carry(shown.map { ShownRow(it.id, it.pinned) }, session.id, over)
+        if (slot != null) onReorder(session, slot.index.toInt(), slot.pinned)
+        slot != null
+    }
+    val upOver = when {
+        !session.pinned && (above == null || above.pinned) -> Over.Line(false)
+        above != null -> Over.Row(above.id, false)
         else -> null
-    }?.let(actions::add)
-    when {
-        session.pinned && (below == null || !below.pinned) -> CustomAccessibilityAction(down) { onReorder(session, index, false); true }
-        below != null -> CustomAccessibilityAction(down) { onReorder(session, index + 1, session.pinned); true }
+    }
+    val downOver = when {
+        session.pinned && (below == null || !below.pinned) -> Over.Line(true)
+        below != null -> Over.Row(below.id, true)
         else -> null
-    }?.let(actions::add)
-    return actions
+    }
+    return listOfNotNull(
+        upOver?.let { over -> CustomAccessibilityAction(up) { step(over) } },
+        downOver?.let { over -> CustomAccessibilityAction(down) { step(over) } },
+    )
 }

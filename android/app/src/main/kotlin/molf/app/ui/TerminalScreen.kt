@@ -78,24 +78,6 @@ interface TerminalActions {
     fun copy(done: (String?) -> Unit)
 }
 
-/// The rows as Termux has them, until the daemon sends its own (MB6).
-val DefaultExtraKeys: List<ExtraKeyRow> = listOf(
-    ExtraKeyRow(
-        listOf(
-            ExtraKeyInfo("ESC", null, KeyRole.ENGINE), ExtraKeyInfo("/", null, KeyRole.TEXT), ExtraKeyInfo("-", "|", KeyRole.TEXT),
-            ExtraKeyInfo("HOME", null, KeyRole.ENGINE), ExtraKeyInfo("UP", null, KeyRole.ENGINE), ExtraKeyInfo("END", null, KeyRole.ENGINE),
-            ExtraKeyInfo("PGUP", null, KeyRole.ENGINE),
-        ),
-    ),
-    ExtraKeyRow(
-        listOf(
-            ExtraKeyInfo("TAB", null, KeyRole.ENGINE), ExtraKeyInfo("CTRL", null, KeyRole.CTRL), ExtraKeyInfo("ALT", null, KeyRole.ALT),
-            ExtraKeyInfo("LEFT", null, KeyRole.ENGINE), ExtraKeyInfo("DOWN", null, KeyRole.ENGINE), ExtraKeyInfo("RIGHT", null, KeyRole.ENGINE),
-            ExtraKeyInfo("PGDN", null, KeyRole.ENGINE),
-        ),
-    ),
-)
-
 /// The Terminal screen (mockups 3 and 4): the session in the bar with its
 /// agent's state, the screen, the text line when asked for, and the two
 /// rows of extra keys right above the keyboard.

@@ -27,6 +27,11 @@ uniffi = "0.32"
 molf-proto.workspace = true
 molf-client = { workspace = true, features = ["tls"] }
 molf-core.workspace = true
+# The extra key rows before a daemon sends its own (MB6): the defaults of
+# daemon.jsonc, read where they live. Without the directory watch: the
+# parser and the schema types weigh ~120 KB of the stripped library, `notify`
+# would be the rest of a file watcher the phone never runs.
+molf-settings = { path = "../molf-settings", default-features = false }
 molf-tls.workspace = true
 # The WAV around the phone's PCM and the ceiling of one request (V3, V6).
 molf-voice.workspace = true

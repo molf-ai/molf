@@ -109,7 +109,10 @@
     <string name="voice_failed">The speech could not be sent for recognition.</string>
     <string name="notice_input_rejected">The terminal did not take that input.</string>
     <string name="notice_no_such_session">That session is gone.</string>
-    <string name="notice_failed">That did not work.</string>
+    <string name="notice_copy_failed">The text could not be copied.</string>
+    <string name="notice_rename_refused">The session could not be renamed.</string>
+    <string name="notice_pin_refused">The pin could not be changed.</string>
+    <string name="notice_spawn_failed">A new session could not be started.</string>
     <string name="notice_stale">The text moved before it was copied. Select it again.</string>
 
     <!-- Pair -->

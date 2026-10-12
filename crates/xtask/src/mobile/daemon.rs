@@ -99,7 +99,7 @@ impl Daemon {
         std::fs::write(
             self.dirs.daemon_file(),
             format!(
-                r#"{{ "tray": false, "remote": {{ "enabled": true, "listen": ["127.0.0.1:{}"] }}, "voice": {{ "enabled": {voice} }}{mobile} }}"#,
+                r#"{{ "tray": false, "net": {{ "enabled": true, "listen": ["127.0.0.1:{}"] }}, "voice": {{ "enabled": {voice} }}{mobile} }}"#,
                 self.port
             ),
         )
@@ -234,7 +234,7 @@ impl Daemon {
 }
 
 /// A scenario that failed returns early, past its `stop`: the daemon is
-/// stopped here all the same. With `remote.enabled` it never leaves by
+/// stopped here all the same. With `net.enabled` it never leaves by
 /// itself (MB11), and every failed run left one behind — dozens of them
 /// were found running. A second `--stop` after the scenario's own finds no
 /// daemon and changes nothing.

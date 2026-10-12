@@ -167,8 +167,8 @@ impl StandIn {
                 (CallResult::Ok, vec![Update::DaemonSettings(self.daemon_settings())])
             }
             Call::Agents { .. } => (CallResult::Agents { agents: Vec::new() }, Vec::new()),
-            Call::RemoteStatus => (
-                CallResult::RemoteStatus(molf_proto::RemoteStatus {
+            Call::NetStatus => (
+                CallResult::NetStatus(molf_proto::NetStatus {
                     listening: Vec::new(),
                     connected: 0,
                     interfaces: vec![

@@ -54,11 +54,11 @@ pub enum RefusedReason {
     /// A call only a window of the daemon's own machine may make: one not
     /// on the phone's list (spec/mobile.md, "Что можно удалённому
     /// клиенту"), or the seat asked for by a window afar (D234). Not
-    /// "remote": that word is the phone's network (`remote.*` in
-    /// daemon.json, `RemoteDisabled`) and nothing else.
+    /// "remote": that word is another computer by `ssh`; the phone's
+    /// network is `net` (`net.*` in daemon.json, `NetDisabled`, D250).
     LocalOnly,
-    /// `OpenPairing` while `remote.enabled` is `false` in daemon.json.
-    RemoteDisabled,
+    /// `OpenPairing` while `net.enabled` is `false` in daemon.json.
+    NetDisabled,
     /// `Pair` with no window open, or with the wrong secret. A phone the
     /// daemon already knows may pair again (D130).
     PairingClosed,

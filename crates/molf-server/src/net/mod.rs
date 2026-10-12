@@ -2,7 +2,7 @@
 //! own identity, the paired devices, the listeners on the named
 //! interfaces, and the pairing window.
 //!
-//! One thread reconciles what `remote.listen` asks for with what is bound,
+//! One thread reconciles what `net.listen` asks for with what is bound,
 //! every five seconds and whenever daemon.json is reread: an interface that
 //! gets an address is listened on then, one that loses it is closed, and
 //! `enabled: false` closes everything and ends every phone's connection.
@@ -19,11 +19,10 @@
 //! The connections themselves are `accept`'s up to the protocol, and the
 //! server's from there on.
 //!
-//! Called `net` and not `remote`: "remote" now also means a window on another
-//! machine, through ssh (D206), which has nothing to do with this. Names the
-//! person or the wire sees keep their word — daemon.json's `remote` section,
-//! `remote/` in the state folder, `RemoteStatus` and the `Remote*` problems in
-//! the protocol — and the daemon's own code says `net`.
+//! Called `net` and not `remote`: "remote" means another computer reached by
+//! `ssh` (D201, D206), which has nothing to do with this. The name is one
+//! everywhere (D250): daemon.json's `net` section, `net/` in the state
+//! folder, `NetStatus` and the `Net*` problems in the protocol.
 
 pub mod accept;
 pub mod devices;
@@ -116,9 +115,10 @@ pub struct Net {
 
 impl Net {
     pub fn new(hub: Weak<Hub>, dirs: &Dirs, addresses: Box<dyn AddressSource>) -> Self {
-        // `remote/` on disk, as the daemon has always kept it: renaming the
-        // folder would unpair every phone.
-        let dir = dirs.state.join("remote");
+        // The key and the devices. A folder an earlier build kept as
+        // `remote/` is moved here by hand, once, or the phones pair anew
+        // (D250; no compatibility before the first release, D209).
+        let dir = dirs.state.join("net");
         Self {
             handshakes: Arc::default(),
             hub,
@@ -149,7 +149,7 @@ impl Net {
     }
 
     /// New values from daemon.json: applied by the thread, now.
-    pub fn configure(&self, settings: &molf_settings::daemon::Remote) {
+    pub fn configure(&self, settings: &molf_settings::daemon::Net) {
         let mut state = self.state.lock().unwrap();
         state.enabled = settings.enabled;
         state.listen = settings.listen.clone();
@@ -190,11 +190,11 @@ impl Net {
         addrs
     }
 
-    /// Each `remote.listen` entry and what it is bound to now, with the
+    /// Each `net.listen` entry and what it is bound to now, with the
     /// interfaces there are to choose from (C13). Read from the listeners
     /// the thread keeps, not worked out again: a port that is taken shows
     /// as bound to nothing, which is the truth.
-    pub fn status(&self, connected: u32) -> molf_proto::RemoteStatus {
+    pub fn status(&self, connected: u32) -> molf_proto::NetStatus {
         let state = self.state.lock().unwrap();
         let bound: Vec<SocketAddr> = state.listeners.keys().copied().collect();
         let listening = state
@@ -216,7 +216,7 @@ impl Net {
             .into_iter()
             .map(|(name, addrs)| molf_proto::Interface { name, addrs: addrs.iter().map(ToString::to_string).collect() })
             .collect();
-        molf_proto::RemoteStatus { listening, connected, interfaces }
+        molf_proto::NetStatus { listening, connected, interfaces }
     }
 
     pub fn problems(&self) -> Vec<DaemonProblem> {
@@ -281,7 +281,7 @@ impl Net {
                 let identity = Identity::generate("molf");
                 if let Err(error) = identity.save(&self.dir) {
                     tracing::error!("network identity not written: {error}");
-                    state.identity_problem = Some(DaemonProblem::RemoteIdentity {
+                    state.identity_problem = Some(DaemonProblem::NetIdentity {
                         path: WirePath::new(self.dir.join("key.pem")),
                         detail: error.to_string(),
                     });
@@ -292,7 +292,7 @@ impl Net {
             }
             Err(error) => {
                 tracing::error!("network identity unreadable: {error}");
-                state.identity_problem = Some(DaemonProblem::RemoteIdentity {
+                state.identity_problem = Some(DaemonProblem::NetIdentity {
                     path: WirePath::new(self.dir.join("key.pem")),
                     detail: error.to_string(),
                 });
@@ -311,7 +311,7 @@ impl Net {
             }
             Err(error) => {
                 tracing::error!("network tls configuration failed: {error}");
-                state.identity_problem = Some(DaemonProblem::RemoteIdentity {
+                state.identity_problem = Some(DaemonProblem::NetIdentity {
                     path: WirePath::new(self.dir.join("cert.pem")),
                     detail: error.to_string(),
                 });
@@ -326,7 +326,7 @@ impl Net {
             match ListenSpec::parse(entry) {
                 Ok(spec) => wanted.extend(spec.resolve(self.addresses.as_ref())),
                 Err(detail) => {
-                    problems.push(DaemonProblem::RemoteListen { listen: entry.clone(), detail });
+                    problems.push(DaemonProblem::NetListen { listen: entry.clone(), detail });
                 }
             }
         }
@@ -348,7 +348,7 @@ impl Net {
                 }
                 Err(error) => {
                     // Tried again at the next look: a port in use frees up.
-                    problems.push(DaemonProblem::RemoteListen { listen: addr.to_string(), detail: error.to_string() });
+                    problems.push(DaemonProblem::NetListen { listen: addr.to_string(), detail: error.to_string() });
                 }
             }
         }
@@ -413,10 +413,10 @@ impl Net {
     pub fn open_pairing(self: &Arc<Self>, opener: u64) -> Result<CallResult, CallError> {
         let mut state = self.state.lock().unwrap();
         if !state.enabled {
-            return Err(CallError::refused(RefusedReason::RemoteDisabled));
+            return Err(CallError::refused(RefusedReason::NetDisabled));
         }
         let Some(identity) = state.identity.clone() else {
-            return Err(CallError::failed("the daemon's remote identity is not available"));
+            return Err(CallError::failed("the daemon's network identity is not available"));
         };
         let mut addrs: Vec<SocketAddr> = state.listeners.values().map(|l| l.local).collect();
         addrs.sort();

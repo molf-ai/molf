@@ -201,8 +201,8 @@ pub fn pair(dirs: &Dirs, typed: Typed) -> i32 {
         }
         CallResult::Error(error) => {
             let text = match error.reason() {
-                Some(RefusedReason::RemoteDisabled) => {
-                    t!("cli-pair-remote-disabled", path = dirs.daemon_file().display().to_string())
+                Some(RefusedReason::NetDisabled) => {
+                    t!("cli-pair-net-disabled", path = dirs.daemon_file().display().to_string())
                 }
                 Some(RefusedReason::NoAddress) => t!("cli-pair-no-address"),
                 _ => t!("cli-pair-error", error = error.to_string()),

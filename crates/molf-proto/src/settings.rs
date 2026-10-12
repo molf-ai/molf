@@ -60,11 +60,11 @@ pub enum AgentHooks {
     Failed { detail: String },
 }
 
-/// The network side as it stands (MB5): what each `remote.listen` entry is
+/// The network side as it stands (MB5): what each `net.listen` entry is
 /// bound to, how many phones are connected, and the interfaces this computer
 /// has, for choosing a new entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RemoteStatus {
+pub struct NetStatus {
     pub listening: Vec<ListenStatus>,
     pub connected: u32,
     pub interfaces: Vec<Interface>,
@@ -72,10 +72,10 @@ pub struct RemoteStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListenStatus {
-    /// As written in `remote.listen`.
+    /// As written in `net.listen`.
     pub entry: String,
     /// What it is bound to now; empty while its interface has no address or
-    /// the port is taken (then a `RemoteListen` problem says why).
+    /// the port is taken (then a `NetListen` problem says why).
     pub bound: Vec<String>,
 }
 

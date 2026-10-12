@@ -540,7 +540,7 @@ fn the_top_bar_says_every_computers_problems(cx: &mut TestAppContext) {
     let (devbox, window) = with_devbox(cx);
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_computer(devbox, cx)));
     assert!(!has(cx, window, "config-problems"));
-    let problem = molf_proto::DaemonProblem::RemoteListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
+    let problem = molf_proto::DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
     let say = |cx: &mut TestAppContext, computer, problems: Vec<molf_proto::DaemonProblem>| {
         cx.update(|cx| {
             shell::shell(cx).update(cx, |shell, cx| shell.on_update(computer, Update::Problems { problems }, cx))

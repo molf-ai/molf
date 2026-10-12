@@ -1,4 +1,4 @@
-//! `remote/devices.json`: the paired phones (MB4). Written by the same kind
+//! `net/devices.json`: the paired phones (MB4). Written by the same kind
 //! of background writer as `windows.json` (W12), and read once at start.
 
 use std::{

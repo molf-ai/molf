@@ -816,7 +816,7 @@ impl Connection {
                 hub.rescan_agents(move |agents| outbox.reply(id, CallResult::Agents { agents }));
                 return None;
             }
-            Call::RemoteStatus => CallResult::RemoteStatus(hub.net_status()),
+            Call::NetStatus => CallResult::NetStatus(hub.net_status()),
             Call::Shutdown => {
                 tracing::info!("shutting down on request");
                 // The answer means "heard"; the end itself is announced to

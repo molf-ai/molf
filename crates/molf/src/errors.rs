@@ -46,7 +46,7 @@ pub fn describe_on(error: &CallError, host: Option<&str>) -> String {
             Some(RefusedReason::ShuttingDown) => t!("error-refused-shutting-down"),
             Some(RefusedReason::Observer) => t!("error-refused-observer"),
             Some(RefusedReason::LocalOnly) => t!("error-refused-local-only"),
-            Some(RefusedReason::RemoteDisabled) => t!("error-refused-remote-disabled"),
+            Some(RefusedReason::NetDisabled) => t!("error-refused-net-disabled"),
             Some(RefusedReason::PairingClosed) => t!("error-refused-pairing-closed"),
             Some(RefusedReason::NoSuchDevice) => t!("error-refused-no-such-device"),
             Some(RefusedReason::NoAddress) => t!("error-refused-no-address"),

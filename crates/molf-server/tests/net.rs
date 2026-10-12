@@ -38,7 +38,7 @@ fn daemon_json(temp: &std::path::Path, body: &str) {
 /// `daemon.json` with the network on and the loopback interface at a port
 /// of the kernel's choosing, plus `more` — a `, "key": …` tail or nothing.
 fn loopback_json(more: &str) -> String {
-    format!(r#"{{ "remote": {{ "enabled": true, "listen": ["{LOOPBACK}:0"] }}{more} }}"#)
+    format!(r#"{{ "net": {{ "enabled": true, "listen": ["{LOOPBACK}:0"] }}{more} }}"#)
 }
 
 /// A daemon with the network on, listening on the loopback interface at a
@@ -452,7 +452,7 @@ fn socket_name(name: rustls::pki_types::ServerName<'static>) -> rustls::pki_type
 fn a_named_interface_is_listened_on_as_its_addresses_come_and_go() {
     let addresses = FakeAddresses::default();
     let daemon =
-        start_remote_with(r#"{ "remote": { "enabled": true, "listen": ["fake0:0"] } }"#, Box::new(addresses.clone()));
+        start_remote_with(r#"{ "net": { "enabled": true, "listen": ["fake0:0"] } }"#, Box::new(addresses.clone()));
     let desk = connect(&daemon);
     subscribe(&desk);
     let _ = problems(&desk);
@@ -477,14 +477,14 @@ fn a_named_interface_is_listened_on_as_its_addresses_come_and_go() {
 #[test]
 fn a_wildcard_is_a_problem_and_not_a_port() {
     let daemon = start_remote_with(
-        &format!(r#"{{ "remote": {{ "enabled": true, "listen": ["0.0.0.0:0", "{LOOPBACK}:0"] }} }}"#),
+        &format!(r#"{{ "net": {{ "enabled": true, "listen": ["0.0.0.0:0", "{LOOPBACK}:0"] }} }}"#),
         Box::new(molf_server::SystemAddresses),
     );
     let desk = connect(&daemon);
     subscribe(&desk);
     let found = until(|| {
         let problems = problems(&desk);
-        problems.iter().any(|p| matches!(p, DaemonProblem::RemoteListen { listen, .. } if listen == "0.0.0.0:0"))
+        problems.iter().any(|p| matches!(p, DaemonProblem::NetListen { listen, .. } if listen == "0.0.0.0:0"))
     });
     assert!(found, "no problem about the wildcard");
     // The good entry is served all the same.
@@ -495,7 +495,7 @@ fn a_wildcard_is_a_problem_and_not_a_port() {
 #[test]
 fn an_unreadable_key_is_a_problem_and_never_a_new_key() {
     let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
-    let remote_dir = temp.path().join("state").join("remote");
+    let remote_dir = temp.path().join("state").join("net");
     std::fs::create_dir_all(&remote_dir).unwrap();
     std::fs::write(remote_dir.join("key.pem"), "garbage").unwrap();
     std::fs::write(remote_dir.join("cert.pem"), "garbage").unwrap();
@@ -505,7 +505,7 @@ fn an_unreadable_key_is_a_problem_and_never_a_new_key() {
     let daemon = Daemon { hub, dirs, _temp: temp };
     let desk = connect(&daemon);
     subscribe(&desk);
-    let found = until(|| problems(&desk).iter().any(|p| matches!(p, DaemonProblem::RemoteIdentity { .. })));
+    let found = until(|| problems(&desk).iter().any(|p| matches!(p, DaemonProblem::NetIdentity { .. })));
     assert!(found, "no problem about the key");
     std::thread::sleep(Duration::from_millis(300));
     assert!(daemon.hub.net_addrs().is_empty(), "listened without an identity");
@@ -523,13 +523,13 @@ fn switching_the_network_off_closes_the_port_and_every_phone() {
 
     daemon_json(
         daemon.dirs.config.parent().unwrap(),
-        &format!(r#"{{ "remote": {{ "enabled": false, "listen": ["{LOOPBACK}:0"] }} }}"#),
+        &format!(r#"{{ "net": {{ "enabled": false, "listen": ["{LOOPBACK}:0"] }} }}"#),
     );
     assert!(live.closed(), "the phone's connection survived enabled: false");
     assert!(until(|| daemon.hub.net_addrs().is_empty()));
     assert!(until(|| std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_err()));
     let error = desk.error(Call::OpenPairing);
-    assert_eq!(error.reason(), Some(RefusedReason::RemoteDisabled));
+    assert_eq!(error.reason(), Some(RefusedReason::NetDisabled));
     // And the device is still known: on again, it logs in.
     daemon_json(daemon.dirs.config.parent().unwrap(), &loopback_json(""));
     let addr = listening(&daemon);
@@ -539,7 +539,7 @@ fn switching_the_network_off_closes_the_port_and_every_phone() {
 #[test]
 fn with_the_network_on_the_daemon_outlives_its_last_window() {
     let daemon = start_remote_with(
-        &format!(r#"{{ "idle_exit_seconds": 1, "remote": {{ "enabled": true, "listen": ["{LOOPBACK}:0"] }} }}"#),
+        &format!(r#"{{ "idle_exit_seconds": 1, "net": {{ "enabled": true, "listen": ["{LOOPBACK}:0"] }} }}"#),
         Box::new(molf_server::SystemAddresses),
     );
     let addr = listening(&daemon);
@@ -655,7 +655,7 @@ fn transcribe_from_the_phone_reaches_the_daemons_service() {
     subscribe(&live);
     daemon_json(
         daemon.dirs.config.parent().unwrap(),
-        r#"{ "remote": { "enabled": true, "listen": ["lo:0"] }, "voice": { "enabled": true } }"#,
+        r#"{ "net": { "enabled": true, "listen": ["lo:0"] }, "voice": { "enabled": true } }"#,
     );
     assert_eq!(live.wait_for(|u| matches!(u, Update::Voice { enabled: true }).then_some(())), Some(()));
     let error = live.error(Call::Transcribe { audio: molf_voice::wav::wrap(&[0; 3200]) });

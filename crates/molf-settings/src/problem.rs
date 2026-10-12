@@ -71,6 +71,12 @@ pub enum ProblemKind {
         key: String,
         near: Option<String>,
     },
+    /// A section of an earlier molf, now under another name (D209): said,
+    /// with the new name, and applied to nothing until it is renamed.
+    Renamed {
+        key: String,
+        now: String,
+    },
     /// A value of the wrong type or out of range. The key keeps its last
     /// valid value.
     BadValue {

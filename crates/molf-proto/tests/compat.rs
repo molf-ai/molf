@@ -150,8 +150,8 @@ fn every_error_code_round_trips_and_a_code_nobody_knows_is_an_error() {
 fn daemon_problems_round_trip_and_a_kind_nobody_knows_is_an_error() {
     let update = ServerMessage::Update(Update::Problems {
         problems: vec![
-            DaemonProblem::RemoteListen { listen: "*:7600".into(), detail: "a wildcard".into() },
-            DaemonProblem::RemoteListen { listen: "wlan0:7600".into(), detail: "port taken".into() },
+            DaemonProblem::NetListen { listen: "*:7600".into(), detail: "a wildcard".into() },
+            DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() },
         ],
     });
     for back in round_trip(&update) {

@@ -93,7 +93,7 @@ fn the_pairing_dialog_ignores_the_closing_of_another_code(cx: &mut TestAppContex
 fn the_pairing_dialog_says_when_the_network_is_off(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     *daemon.0.pairing.borrow_mut() =
-        Some(CallResult::Error(molf_proto::CallError::refused(molf_proto::RefusedReason::RemoteDisabled)));
+        Some(CallResult::Error(molf_proto::CallError::refused(molf_proto::RefusedReason::NetDisabled)));
     let window = start_with(cx, 1, daemon);
     cx.dispatch_action(window, molf_keymap::actions::daemon::PairPhone);
     cx.run_until_parked();
@@ -104,7 +104,7 @@ fn the_pairing_dialog_says_when_the_network_is_off(cx: &mut TestAppContext) {
 
 /// `PairedDevices` is the Devices page, which names each phone.
 #[gpui_kit::test]
-fn the_paired_phones_are_on_the_remote_page(cx: &mut TestAppContext) {
+fn the_paired_phones_are_on_the_devices_page(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     daemon.0.devices.borrow_mut().push(molf_proto::DeviceInfo {
         fingerprint: "ef".repeat(32),
@@ -122,9 +122,9 @@ fn the_paired_phones_are_on_the_remote_page(cx: &mut TestAppContext) {
 }
 
 /// D220: the networks are named and ticked; a tick is an entry of
-/// `remote.listen` on the computer's port, Tailscale listed first.
+/// `net.listen` on the computer's port, Tailscale listed first.
 #[gpui_kit::test]
-fn a_network_is_ticked_into_remote_listen(cx: &mut TestAppContext) {
+fn a_network_is_ticked_into_net_listen(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     let window = start_with(cx, 1, daemon.clone());
     let settings = open_settings(cx, window, "nav-computer-0");
@@ -133,5 +133,5 @@ fn a_network_is_ticked_into_remote_listen(cx: &mut TestAppContext) {
     // Tailscale is ticked by the defaults; the local network joins it.
     press(cx, settings, "network-1");
     let json = daemon.0.daemon_json.borrow().clone().unwrap();
-    assert_eq!(json["remote"]["listen"], serde_json::json!(["tailscale0:7337", "wlan0:7337"]));
+    assert_eq!(json["net"]["listen"], serde_json::json!(["tailscale0:7337", "wlan0:7337"]));
 }

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use molf_proto::{DeviceInfo, RemoteStatus, Update};
+use molf_proto::{DeviceInfo, NetStatus, Update};
 
 use super::Hub;
 use crate::net::{Net, Peer};
@@ -15,7 +15,7 @@ impl Hub {
     }
 
     /// What the network side does now (MB5), for the settings window.
-    pub fn net_status(&self) -> RemoteStatus {
+    pub fn net_status(&self) -> NetStatus {
         let connected = self.registry.lock().unwrap().devices_connected();
         self.net.status(connected)
     }

@@ -1,8 +1,8 @@
 //! A computer's Devices (C13, MB4, MB5, D220; was Remote access): whether
 //! paired devices get in, the networks they reach it on, the paired ones
-//! and pairing another. The switch and the networks are `remote` in its
+//! and pairing another. The switch and the networks are `net` in its
 //! `daemon.json` — a network ticked is an `<interface>:<port>` entry of
-//! `remote.listen`, so a hand edit and a tick are the same thing; what is
+//! `net.listen`, so a hand edit and a tick are the same thing; what is
 //! bound and who is connected is asked of the daemon when the page opens
 //! and after each change — the network side settles on its own thread, so
 //! a moment later.
@@ -23,7 +23,7 @@ use gpui_kit::{
     AnyElement, ClipboardItem, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, Subscription, Window, div, prelude::*,
 };
-use molf_proto::{Call, CallResult, DeviceInfo, Interface, RemoteStatus};
+use molf_proto::{Call, CallResult, DeviceInfo, Interface, NetStatus};
 
 use super::{
     SettingsView, daemon_set, mono,
@@ -42,7 +42,7 @@ const DEFAULT_PORT: u16 = 7337;
 
 pub struct State {
     port: Entity<InputState>,
-    status: Option<RemoteStatus>,
+    status: Option<NetStatus>,
     devices: Option<Vec<DeviceInfo>>,
     /// The revision of `daemon.json` the status was asked after.
     seen: u64,
@@ -64,10 +64,10 @@ impl State {
         let view = cx.weak_entity();
         shell::later(cx, move |shell, _| {
             let status = view.clone();
-            shell.request(shell.settings_computer(), Call::RemoteStatus, move |_, result, cx| {
-                if let CallResult::RemoteStatus(found) = result {
+            shell.request(shell.settings_computer(), Call::NetStatus, move |_, result, cx| {
+                if let CallResult::NetStatus(found) = result {
                     let _ = status.update(cx, |view, cx| {
-                        view.remote.status = Some(found);
+                        view.devices.status = Some(found);
                         cx.notify();
                     });
                 }
@@ -75,7 +75,7 @@ impl State {
             shell.request(shell.settings_computer(), Call::ListDevices, move |_, result, cx| {
                 if let CallResult::Devices { devices } = result {
                     let _ = view.update(cx, |view, cx| {
-                        view.remote.devices = Some(devices);
+                        view.devices.devices = Some(devices);
                         cx.notify();
                     });
                 }
@@ -87,7 +87,7 @@ impl State {
     pub fn ask_soon(&mut self, cx: &mut Context<SettingsView>) {
         cx.spawn(async move |view, cx| {
             cx.background_executor().timer(Duration::from_millis(400)).await;
-            let _ = view.update(cx, |view, cx| view.remote.ask(cx));
+            let _ = view.update(cx, |view, cx| view.devices.ask(cx));
         })
         .detach();
     }
@@ -133,34 +133,34 @@ impl SettingsView {
     /// A new port for every entry: one port per computer is what a person
     /// thinks of.
     fn commit_port(&mut self, cx: &mut Context<Self>) {
-        let Ok(port) = self.remote.port.read(cx).value().trim().parse::<u16>() else { return };
+        let Ok(port) = self.devices.port.read(cx).value().trim().parse::<u16>() else { return };
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return };
-        let listen = daemon.settings.remote.listen.clone();
+        let listen = daemon.settings.net.listen.clone();
         if listen.iter().all(|entry| split(entry).1 == Some(port)) {
             return;
         }
         let moved: Vec<String> = listen.iter().map(|entry| format!("{}:{port}", split(entry).0)).collect();
-        with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["remote", "listen"], moved)], cx));
+        with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["net", "listen"], moved)], cx));
     }
 
-    pub(super) fn remote_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn devices_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
         let revision = shell.read(cx).daemon_settings_revision_of(self.about(cx));
-        if revision != self.remote.seen {
-            self.remote.seen = revision;
-            self.remote.ask_soon(cx);
+        if revision != self.devices.seen {
+            self.devices.seen = revision;
+            self.devices.ask_soon(cx);
         }
         let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else {
             return div().text_sm().text_color(colors.description).child(t!("settings-daemon-away")).into_any_element();
         };
-        let remote = daemon.settings.remote.clone();
+        let net = daemon.settings.net.clone();
         let font = mono(cx);
-        let status = self.remote.status.clone();
-        let port = remote.listen.iter().find_map(|entry| split(entry).1).unwrap_or(DEFAULT_PORT);
-        let focused = self.remote.port.read(cx).focus_handle(cx).is_focused(window);
-        if !focused && self.remote.port.read(cx).value() != port.to_string().as_str() {
-            self.remote.port.update(cx, |input, cx| input.set_value(port.to_string(), window, cx));
+        let status = self.devices.status.clone();
+        let port = net.listen.iter().find_map(|entry| split(entry).1).unwrap_or(DEFAULT_PORT);
+        let focused = self.devices.port.read(cx).focus_handle(cx).is_focused(window);
+        if !focused && self.devices.port.read(cx).value() != port.to_string().as_str() {
+            self.devices.port.update(cx, |input, cx| input.set_value(port.to_string(), window, cx));
         }
 
         // Every network the computer has, best known first, and any entry
@@ -172,7 +172,7 @@ impl SettingsView {
             // No phone comes in by a container's bridge: one is shown only
             // when it is already listened on.
             .filter(|interface| {
-                kind(interface) != Kind::Docker || remote.listen.iter().any(|entry| split(entry).0 == interface.name)
+                kind(interface) != Kind::Docker || net.listen.iter().any(|entry| split(entry).0 == interface.name)
             })
             .cloned()
             .collect();
@@ -186,7 +186,7 @@ impl SettingsView {
                     Kind::Docker => t!("devices-network-docker"),
                     Kind::Other => interface.name.clone(),
                 };
-                let entry = remote.listen.iter().find(|entry| split(entry).0 == interface.name).cloned();
+                let entry = net.listen.iter().find(|entry| split(entry).0 == interface.name).cloned();
                 // The IPv4 address is the one a person recognises; the
                 // IPv6 ones only when there is nothing else.
                 let v4: Vec<&str> =
@@ -195,7 +195,7 @@ impl SettingsView {
                 (interface.name.clone(), label, addrs, entry)
             })
             .collect();
-        for entry in &remote.listen {
+        for entry in &net.listen {
             if !rows.iter().any(|(_, _, _, e)| e.as_deref() == Some(entry.as_str())) {
                 let name = split(entry).0.to_string();
                 rows.push((name.clone(), name, String::new(), Some(entry.clone())));
@@ -208,13 +208,13 @@ impl SettingsView {
                     status.listening.iter().any(|listen| listen.entry == *entry && !listen.bound.is_empty())
                 })
             });
-            let state = match (ticked, remote.enabled, bound) {
+            let state = match (ticked, net.enabled, bound) {
                 (false, _, _) => None,
                 (true, false, _) => Some((t!("settings-listen-off"), colors.description)),
                 (true, true, true) => Some((t!("settings-listen-bound"), colors.success)),
                 (true, true, false) => Some((t!("settings-listen-not-bound"), colors.warning)),
             };
-            let listen = remote.listen.clone();
+            let listen = net.listen.clone();
             // The whole line is the target, not only the box.
             let toggle = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
                 let mut listen = listen.clone();
@@ -223,7 +223,7 @@ impl SettingsView {
                     (None, true) => listen.push(format!("{name}:{port}")),
                     _ => return,
                 }
-                with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["remote", "listen"], listen)], cx));
+                with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["net", "listen"], listen)], cx));
             };
             h_flex()
                 .id(("network-row", index))
@@ -254,7 +254,7 @@ impl SettingsView {
             colors,
             t!("devices-port"),
             None,
-            div().w(rems_from_px(100.)).debug_selector(|| "devices-port".into()).child(Input::new(&self.remote.port)),
+            div().w(rems_from_px(100.)).debug_selector(|| "devices-port".into()).child(Input::new(&self.devices.port)),
         );
         let top = card(
             colors,
@@ -262,19 +262,19 @@ impl SettingsView {
                 colors,
                 t!("devices-let-in"),
                 Some(t!("devices-let-in-about").into()),
-                switch("remote-enabled", t!("devices-let-in"), remote.enabled, |on, _, cx| {
-                    with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["remote", "enabled"], on)], cx))
+                switch("devices-enabled", t!("devices-let-in"), net.enabled, |on, _, cx| {
+                    with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["net", "enabled"], on)], cx))
                 }),
             )],
         );
         let reachable = v_flex()
             .gap_2()
-            .when(!remote.enabled, |this| this.opacity(0.45))
+            .when(!net.enabled, |this| this.opacity(0.45))
             .child(caption_text(colors, t!("devices-reachable-on")))
             .child(card(colors, networks.chain(std::iter::once(port_row))))
             .child(note(colors, t!("devices-reachable-note")));
 
-        let devices = self.remote.devices.clone();
+        let devices = self.devices.devices.clone();
         let device_rows: Vec<AnyElement> = match devices {
             None => Vec::new(),
             Some(devices) if devices.is_empty() => vec![
@@ -412,7 +412,7 @@ fn confirm_revoke(
                                         if let CallResult::Error(error) = result {
                                             shell.notice(crate::errors::describe(&error), cx);
                                         }
-                                        view.update(cx, |view, cx| view.remote.ask(cx));
+                                        view.update(cx, |view, cx| view.devices.ask(cx));
                                     },
                                 );
                             });

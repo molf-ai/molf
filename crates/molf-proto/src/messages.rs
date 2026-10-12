@@ -19,10 +19,10 @@ use crate::{
     error::CallError,
     input::Input,
     path::WirePath,
-    remote::{DeviceInfo, ExtraKey, PairingClosedReason},
+    net::{DeviceInfo, ExtraKey, PairingClosedReason},
     screen::ScreenDelta,
     session::{SessionId, SessionInfo, SessionMeta},
-    settings::{DaemonSettingsState, InstalledAgent, RemoteStatus, SettingEdit},
+    settings::{DaemonSettingsState, InstalledAgent, NetStatus, SettingEdit},
 };
 
 // ---------------------------------------------------------------- client → daemon
@@ -283,11 +283,11 @@ pub enum Call {
         rescan: bool,
     },
     /// What the network side listens on now, and who is connected.
-    RemoteStatus,
+    NetStatus,
     // ---- the phone (spec/mobile.md, MB4)
     /// Opens the pairing window for five minutes: the answer is the link
     /// the QR shows. A second one replaces the first, whose secret is then
-    /// dead. Local clients only; refused with `remote_disabled` while the
+    /// dead. Local clients only; refused with `net_disabled` while the
     /// network is off in daemon.json.
     OpenPairing,
     /// The one call an unknown certificate may make, and only while the
@@ -482,7 +482,7 @@ pub enum CallResult {
     Agents {
         agents: Vec<InstalledAgent>,
     },
-    RemoteStatus(RemoteStatus),
+    NetStatus(NetStatus),
     Error(CallError),
 }
 
@@ -591,13 +591,13 @@ pub enum Update {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DaemonProblem {
-    /// An entry of `remote.listen` in daemon.json is not listened on: a
+    /// An entry of `net.listen` in daemon.json is not listened on: a
     /// wildcard, a spelling that is neither `<interface>:<port>` nor
     /// `<ip>:<port>`, or a port that is taken (MB5). The other entries
     /// are served.
-    RemoteListen { listen: String, detail: String },
-    /// The daemon's own key or certificate under `remote/` cannot be read.
+    NetListen { listen: String, detail: String },
+    /// The daemon's own key or certificate under `net/` cannot be read.
     /// It is not replaced — a new key would unpair every phone at once —
     /// and nothing is listened on until it is readable again.
-    RemoteIdentity { path: WirePath, detail: String },
+    NetIdentity { path: WirePath, detail: String },
 }

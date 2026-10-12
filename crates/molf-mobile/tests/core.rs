@@ -34,7 +34,7 @@ fn daemon_json_with(config: &Path, port: u16, extra: &str) {
     std::fs::create_dir_all(config).unwrap();
     std::fs::write(
         config.join("daemon.json"),
-        format!(r#"{{ "remote": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{extra} }}"#),
+        format!(r#"{{ "net": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{extra} }}"#),
     )
     .unwrap();
 }

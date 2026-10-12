@@ -17,7 +17,7 @@ impl Hub {
 
     pub fn set_config(&self, config: DaemonSettings) {
         self.tray.want(config.tray);
-        self.net.configure(&config.remote);
+        self.net.configure(&config.net);
         let (extra_keys_changed, voice_changed, name_changed) = {
             let mut current = self.config.write().unwrap();
             let changed = (

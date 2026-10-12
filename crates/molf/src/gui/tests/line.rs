@@ -54,8 +54,8 @@ fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
         });
     };
     let not_written =
-        molf_proto::DaemonProblem::RemoteListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
-    let set_aside = molf_proto::DaemonProblem::RemoteIdentity {
+        molf_proto::DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
+    let set_aside = molf_proto::DaemonProblem::NetIdentity {
         path: molf_proto::WirePath::new("/state/remote/key.pem"),
         detail: "EOF".into(),
     };

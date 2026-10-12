@@ -448,10 +448,10 @@ impl SettingsView {
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return self.waiting(colors, cx) };
         let (tray, idle, remote) =
-            (daemon.settings.tray, daemon.settings.idle_exit_seconds, daemon.settings.remote.enabled);
+            (daemon.settings.tray, daemon.settings.idle_exit_seconds, daemon.settings.net.enabled);
         show(&self.daemon.idle, idle.to_string(), window, cx);
         let font = mono(cx);
-        let about = if remote { t!("settings-idle-remote") } else { t!("settings-idle-about") };
+        let about = if remote { t!("settings-idle-net") } else { t!("settings-idle-about") };
         // The tray is this machine's: another computer's daemon has no
         // desktop to put an icon on (spec/remote.md RM13).
         let here = shell.read(cx).settings_computer() == crate::gui::table::HERE;

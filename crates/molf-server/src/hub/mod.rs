@@ -206,7 +206,7 @@ impl Hub {
         let hub = Arc::downgrade(self);
         self.clock.after(Duration::from_secs(self.config().idle_exit_seconds), move || {
             let Some(hub) = hub.upgrade() else { return };
-            if hub.config().remote.enabled {
+            if hub.config().net.enabled {
                 return;
             }
             // Checked under the same lock a new client is counted under, so a

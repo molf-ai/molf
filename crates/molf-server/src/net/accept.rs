@@ -57,7 +57,7 @@ fn run(stream: TcpStream, hub: Arc<Hub>, slot: Slot) -> Result<(), ProtocolError
     // holds up only its own thread, and not for ever (A7).
     stream.set_write_timeout(Some(HANDSHAKE_WAIT))?;
     let Some(config) = hub.net().server_config() else {
-        return Err(ProtocolError::Handshake("the daemon has no remote identity".into()));
+        return Err(ProtocolError::Handshake("the daemon has no network identity".into()));
     };
     let connection = rustls::ServerConnection::new(config).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let mut tls = ServerStream::new(connection, stream);

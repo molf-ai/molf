@@ -22,14 +22,14 @@ pub struct DaemonSettings {
     pub terminal: TerminalService,
     pub agents: Agents,
     pub voice: Voice,
-    pub remote: Remote,
+    pub net: Net,
     pub mobile: Mobile,
 }
 
 /// The network listener for the phone (MB5, D126). Off by default: there
 /// is no TCP port at all, and the daemon behaves as before.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
-pub struct Remote {
+pub struct Net {
     pub enabled: bool,
     /// `<interface>:<port>` or `<ip>:<port>`, each. A wildcard address is
     /// not an address here: the daemon reports it and does not listen.
@@ -172,6 +172,8 @@ impl Document for DaemonSettings {
     const FILE_NAME: &'static str = "daemon.json";
     const DEFAULTS: &'static str = include_str!("defaults/daemon.jsonc");
     const TITLE: &'static str = "molf daemon settings";
+    // The phone's network (D250): "remote" means another computer by `ssh`.
+    const RENAMED: &'static [(&'static str, &'static str)] = &[("remote", "net")];
 
     fn absent_on(platform: Platform) -> &'static [&'static str] {
         match platform {

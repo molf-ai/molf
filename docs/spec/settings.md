@@ -76,7 +76,7 @@
   "agents": { "track": true, "names_from_prompt": true, "names_from_agent": true },
   "voice": { "enabled": false, "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
              "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } },
-  "remote": { "enabled": false, "listen": ["tailscale0:7337"] },
+  "net": { "enabled": false, "listen": ["tailscale0:7337"] },
   "mobile": { "extra_keys": [["ESC", "/", { "key": "-", "popup": "|" }, "HOME", "UP", "END", "PGUP"],
                              ["TAB", "CTRL", "ALT", "LEFT", "DOWN", "RIGHT", "PGDN"]] }
 }
@@ -102,7 +102,7 @@ RM14, D203, D214); `computers` — другие компьютеры окна, �
 действует ([terminal.md](terminal.md#настройки-терминала),
 [sessions.md](sessions.md), [windowing.md](windowing.md#окна),
 [voice.md](voice.md#настройки), [tray.md](tray.md#настройки),
-[mobile.md](mobile.md) — `remote` и `mobile`, решено D126).
+[mobile.md](mobile.md) — `net` и `mobile`, решено D126; раздел назывался `remote` до D250).
 
 ## Клавиши
 
@@ -268,8 +268,8 @@ devices in», «Reachable on» — сети машины строками с г�
 `eth*`), Docker bridge (только уже отмеченный), остальные именем
 интерфейса; `lo` и интерфейсы без адреса не предлагаются; адрес — IPv4, а
 IPv6 — только если IPv4 нет; галочка — запись `<интерфейс>:<порт>` в
-`remote.listen`, справа «Listening» / «Not listening» / «Off» по
-`RemoteStatus`; запись, не совпавшая ни с одним интерфейсом, — своей
+`net.listen`, справа «Listening» / «Not listening» / «Off» по
+`NetStatus`; запись, не совпавшая ни с одним интерфейсом, — своей
 строкой; Port — один на все записи. Ниже спаренные телефоны с ⋮ (Copy
 fingerprint, Revoke… с вопросом) и Pair a phone ([mobile.md](mobile.md) MB4). Под именем
 телефона — «Paired 2 days ago · Last seen 3 hours ago», а подключённый
@@ -330,7 +330,7 @@ Codex к хукам (плашка «has not trusted molf's hooks yet») не с�
     забирает её у Split right.
 16. Sessions → Restart… → Restart — новый демон, окно на месте, сессии
     закрылись, в окне одна новая оболочка (DM13).
-17. Devices: включить, отметить сеть — запись в `remote.listen` и
+17. Devices: включить, отметить сеть — запись в `net.listen` и
     «Listening» у строки; Pair a phone — диалог с шагами и кодом.
 18. `ctrl-=` дважды — терминал и интерфейс крупнее, в `settings.json`
     `"zoom": 1.25`, окно настроек показывает 125 %; `ctrl-0` — 100 %, ключа

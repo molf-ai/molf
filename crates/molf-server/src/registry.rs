@@ -139,7 +139,7 @@ pub struct Registry {
     /// natural exits (DM4). Set as well when the daemon decides to leave for
     /// being idle: from then on nobody new is served.
     pub shutting_down: bool,
-    /// What the network side reports: an entry of `remote.listen` not
+    /// What the network side reports: an entry of `net.listen` not
     /// listened on, an unreadable key (MB5).
     net_problems: Vec<DaemonProblem>,
 }

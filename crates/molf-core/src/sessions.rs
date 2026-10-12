@@ -65,6 +65,7 @@ impl Key for (String, u64) {
     }
 }
 
+#[derive(Debug, Clone)]
 pub enum Event<K: Key> {
     /// The whole list of a computer, as `SubscribeSessions` answers it.
     Listed(K::Computer, Vec<SessionInfo>),

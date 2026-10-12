@@ -183,6 +183,12 @@ impl SessionTable {
         changes(self.sessions.apply(sessions::Event::Move { key, to, pinned, among: None }), Vec::new())
     }
 
+    /// A row's move the window's rules decided (`molf_core::window`).
+    #[must_use]
+    pub fn arrange(&mut self, event: sessions::Event<Key>) -> Vec<Change> {
+        changes(self.sessions.apply(event), Vec::new())
+    }
+
     /// Pinned or not (D115).
     #[must_use]
     pub fn pin(&mut self, key: Key, pinned: bool) -> Vec<Change> {

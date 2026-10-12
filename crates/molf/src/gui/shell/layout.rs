@@ -12,7 +12,10 @@ use std::{
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, WindowBounds, WindowOptions, point, px, size,
 };
-use molf_core::layout::{Effect, Saved};
+use molf_core::{
+    layout::{Effect, Saved},
+    window,
+};
 use molf_layout::{GroupId, Place, WindowId, Workspace};
 use molf_platform::persist::{self, Loaded, Versioned, Writer};
 use serde::{Deserialize, Serialize};
@@ -20,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     gui::{
         shell::{Dragged, Shell, ShellEvent, notices::show_notices, shell},
-        table::{Computer, HERE, Key},
+        table::{Computer, Key},
         terminal::TerminalView,
         window::WindowView,
     },
@@ -166,11 +169,11 @@ impl Shell {
             Dragged::Tab(tab) => self.model().tab(tab).and_then(|t| t.session()),
             Dragged::Session(session) => Some(session),
         };
-        let slot =
-            moving.and_then(|moving| self.layout.core.slot(moving, group, index, on_line, self.table.sessions()));
-        self.drop_at(dragged, Place::Group { group, index: Some(index) }, cx);
-        if let Some((session, at, pinned)) = slot {
-            self.reorder(session, at, pinned, cx);
+        let drop = window::drop_in_strip(&self.layout.core, self.table.sessions(), moving, group, index, on_line);
+        self.drop_at(dragged, drop.place, cx);
+        if let Some(row) = drop.row {
+            let changes = self.table.arrange(row);
+            self.carry_out_table(changes, cx);
         }
     }
 
@@ -277,21 +280,24 @@ impl Shell {
     /// The computer a new terminal of `window` goes to (D201): the one its
     /// active tab is on, this machine from an empty window.
     pub fn computer_for(&self, window: WindowId) -> Computer {
-        self.layout.model().selected_session(window).map_or(HERE, |session| session.computer)
+        window::front_computer(&self.layout.core, window)
     }
 
-    /// The folder a new terminal opens in, from where the person is (S5):
-    /// the active tab's live folder, or home from an empty window.
+    /// The folder a new terminal opens in, from where the person is (S5).
+    #[cfg(test)]
     pub fn cwd_for(&self, window: WindowId) -> PathBuf {
-        let computer = self.computer_for(window);
-        self.layout
-            .model()
-            .selected_session(window)
-            .and_then(|session| self.session(session))
-            // Not checked here: the folder is on the daemon's machine, and
-            // the daemon refuses one that is gone (DM9, S5).
-            .map(|info| info.cwd.as_path().to_path_buf())
-            .unwrap_or_else(|| self.home_or_root(computer))
+        self.new_terminal_at(window, None).1
+    }
+
+    /// Where a new terminal of `window` opens (S5, D201): on `on`, or on
+    /// the computer of the tab in front, and in which folder
+    /// (`molf_core::window::new_terminal`).
+    pub fn new_terminal_at(&self, window: WindowId, on: Option<Computer>) -> (Computer, PathBuf) {
+        let home = |computer| {
+            let line = self.lines.get(&computer)?;
+            Some(line.machine.home.as_ref()?.as_path().to_path_buf())
+        };
+        window::new_terminal(&self.layout.core, self.table.sessions(), window, on, home)
     }
 
     /// Show a session at `place`: a new tab if it has none, or its tab moved

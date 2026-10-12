@@ -254,7 +254,7 @@ impl WindowView {
             let Some(window) = shell.model().window(id) else { return };
             let place = place(window);
             // On the computer of the tab in front, where the person is.
-            let (computer, cwd) = (shell.computer_for(id), shell.cwd_for(id));
+            let (computer, cwd) = shell.new_terminal_at(id, None);
             shell.spawn_at(computer, cwd, place, cx);
         });
     }
@@ -285,7 +285,7 @@ impl WindowView {
             move |value, cx| {
                 let Ok(computer) = value.parse() else { return };
                 shell::later(cx, move |shell, cx| {
-                    let home = shell.home_of(computer).map(std::path::Path::to_path_buf).unwrap_or_else(|| "/".into());
+                    let home = shell.home_or_root(computer);
                     shell.spawn_at(computer, home, Place::Window(id), cx);
                 });
             },
@@ -929,14 +929,7 @@ impl WindowView {
                                 menu = menu.item(PopupMenuItem::new(name).checked(computer == front).on_click(
                                     move |_, _, cx| {
                                         shell::later(cx, move |shell, cx| {
-                                            let cwd = if computer == shell.computer_for(window) {
-                                                shell.cwd_for(window)
-                                            } else {
-                                                shell
-                                                    .home_of(computer)
-                                                    .map(std::path::Path::to_path_buf)
-                                                    .unwrap_or_else(|| "/".into())
-                                            };
+                                            let (computer, cwd) = shell.new_terminal_at(window, Some(computer));
                                             shell.spawn_at(computer, cwd, Place::Window(window), cx);
                                         })
                                     },

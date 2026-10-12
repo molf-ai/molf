@@ -1,0 +1,259 @@
+//! The rules of the window that stand between its layout and its list
+//! (D259): what closing a tab does, where a new terminal opens, and what a
+//! row dropped in a strip does to both. Neither automaton holds them alone
+//! — a tab is the layout's, the session and its pin are the list's, the
+//! line to the computer is the computer's — so they are here, read over
+//! both, and the window carries out what they answer from its own thread.
+//!
+//! Not an automaton: nothing is kept here. Each rule reads `&Layout` and
+//! `&Sessions` and says what to do; the changes are the automata's own
+//! operations and events, which the window applies as it does any other.
+
+use std::path::{Path, PathBuf};
+
+use molf_layout::{GroupId, Place, SessionId as Key, TabId, WindowId};
+use molf_proto::{CallError, RefusedReason};
+
+use crate::{
+    layout::{HERE, Layout},
+    sessions::{self, Sessions},
+};
+
+/// What closing a tab does (D115).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Close {
+    /// The tab goes; the session, if any, lives on out of sight: the list's
+    /// tab, a pinned session's, or one whose computer is out of reach —
+    /// without its daemon nothing can end.
+    Hide,
+    /// The session ends with its tab: at once when only a shell at its
+    /// prompt goes with it (`if_idle`), otherwise the daemon refuses and
+    /// says what runs. The daemon checks, not the window: it is the one
+    /// that knows what runs, at the moment it would end it.
+    Kill { session: Key, incarnation: u32, if_idle: bool },
+}
+
+/// What a refused close is (D115).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CloseRefused {
+    /// A program runs there: the person is asked what to do with it.
+    Ask { program: String },
+    /// Anything else is said, as any refusal is.
+    Say,
+}
+
+/// Closing `tab`. `confirm`: the person wants a question before a program
+/// ends with its tab (`terminal.confirm_close`); off, the tab closes
+/// whatever runs in it.
+pub fn close_tab(layout: &Layout, sessions: &Sessions<Key>, tab: TabId, confirm: bool) -> Close {
+    let session = layout.model().tab(tab).and_then(|t| t.session()).filter(|s| sessions.online(&s.computer));
+    match session.and_then(|s| Some((s, sessions.get(&s)?))) {
+        Some((session, info)) if !info.pinned => Close::Kill { session, incarnation: info.incarnation, if_idle: confirm },
+        _ => Close::Hide,
+    }
+}
+
+/// What the daemon's refusal of a close asks of the window.
+pub fn close_refused(error: &CallError) -> CloseRefused {
+    let program = error.details.as_ref().and_then(|d| d.program.as_deref().map(str::to_string));
+    match program {
+        Some(program) if error.reason() == Some(RefusedReason::ProgramRunning) => CloseRefused::Ask { program },
+        _ => CloseRefused::Say,
+    }
+}
+
+/// Where a terminal opens when nothing better is known: the daemon's home,
+/// or the root, a folder that surely exists.
+pub fn home_or_root(home: Option<&Path>) -> PathBuf {
+    home.map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
+}
+
+/// The computer of `window`'s tab in front (D201); this machine from an
+/// empty window.
+pub fn front_computer(layout: &Layout, window: WindowId) -> u16 {
+    layout.model().selected_session(window).map_or(HERE, |session| session.computer)
+}
+
+/// Where a new terminal of `window` opens (S5, D201): on `on`, or on the
+/// computer of the tab in front; in that tab's live folder when it is on
+/// that computer, otherwise in the computer's home — `home` says each
+/// daemon's, as its hello did. The folder is not checked: it is on the
+/// daemon's machine, and the daemon refuses one that is gone (DM9).
+pub fn new_terminal(
+    layout: &Layout,
+    sessions: &Sessions<Key>,
+    window: WindowId,
+    on: Option<u16>,
+    home: impl Fn(u16) -> Option<PathBuf>,
+) -> (u16, PathBuf) {
+    let front = front_computer(layout, window);
+    let computer = on.unwrap_or(front);
+    let live = (computer == front)
+        .then(|| layout.model().selected_session(window))
+        .flatten()
+        .and_then(|session| sessions.get(&session))
+        .map(|info| info.cwd.as_path().to_path_buf());
+    let cwd = live.unwrap_or_else(|| home_or_root(home(computer).as_deref()));
+    (computer, cwd)
+}
+
+/// A row or a tab let go in a gap of a strip (D123).
+#[derive(Debug, Clone)]
+pub struct StripDrop {
+    /// Where the tab goes: into the group, at the gap.
+    pub place: Place,
+    /// The row's move in the list, when it has one: a strip is the list
+    /// laid on its side, so the gap is a place in the list.
+    pub row: Option<sessions::Event<Key>>,
+}
+
+/// `moving` — the session of what was dragged, if any — let go in a gap of
+/// `group`'s strip: before its `index`-th tab, past the end, or with
+/// `on_line` on the line between the sections. The place in the list is
+/// read before anything moves (`Layout::slot`).
+pub fn drop_in_strip(
+    layout: &Layout,
+    sessions: &Sessions<Key>,
+    moving: Option<Key>,
+    group: GroupId,
+    index: usize,
+    on_line: bool,
+) -> StripDrop {
+    let row = moving
+        .and_then(|moving| layout.slot(moving, group, index, on_line, sessions))
+        .map(|(key, index, pinned)| sessions::Event::Place { key, index, pinned, among: None });
+    StripDrop { place: Place::Group { group, index: Some(index) }, row }
+}
+
+#[cfg(test)]
+mod tests {
+    use molf_proto::{ErrorCode, ErrorDetails, Lifecycle, SessionId, SessionInfo, WirePath};
+
+    use super::*;
+    use crate::sessions::Event;
+
+    fn info(id: u64, cwd: &str) -> SessionInfo {
+        SessionInfo {
+            id: SessionId(id),
+            incarnation: 3,
+            name: format!("s{id}"),
+            user_name: None,
+            cwd: WirePath::new(cwd),
+            title: String::new(),
+            cols: 80,
+            rows: 24,
+            lifecycle: Lifecycle::Running,
+            agent: None,
+            pinned: false,
+        }
+    }
+
+    /// One window, this machine's sessions 1 and 2 and computer 4's
+    /// session 1, each with a tab, the last opened in front.
+    fn window() -> (Layout, Sessions<Key>, WindowId) {
+        let mut sessions = Sessions::default();
+        sessions.apply(Event::Listed(HERE, vec![info(1, "/here/one"), info(2, "/here/two")]));
+        sessions.apply(Event::Online(HERE, true));
+        sessions.apply(Event::Listed(4, vec![info(1, "/far/one")]));
+        sessions.apply(Event::Online(4, true));
+        let mut layout = Layout::default();
+        let window = layout.model().windows()[0].id;
+        let _ = layout.op(&sessions, |ws| {
+            for key in [Key::new(HERE, 1), Key::new(HERE, 2), Key::new(4, 1)] {
+                ws.open(key, Place::Window(window)).unwrap();
+            }
+        });
+        (layout, sessions, window)
+    }
+
+    fn tab(layout: &Layout, key: Key) -> TabId {
+        layout.model().tab_of(key).unwrap()
+    }
+
+    fn homes(computer: u16) -> Option<PathBuf> {
+        (computer == 4).then(|| PathBuf::from("/home/far"))
+    }
+
+    /// D115, D244: a tab ends its session — asking the daemon to, only if
+    /// idle when the person wants a question — unless it is pinned, or its
+    /// computer is out of reach; the list's tab only closes.
+    #[test]
+    fn a_closed_tab_ends_its_session_unless_it_lives_on() {
+        let (layout, mut sessions, _) = window();
+        let one = Key::new(HERE, 1);
+        assert_eq!(
+            close_tab(&layout, &sessions, tab(&layout, one), true),
+            Close::Kill { session: one, incarnation: 3, if_idle: true }
+        );
+        assert_eq!(
+            close_tab(&layout, &sessions, tab(&layout, one), false),
+            Close::Kill { session: one, incarnation: 3, if_idle: false },
+            "no question wanted: whatever runs"
+        );
+        sessions.apply(Event::Pin(one, true));
+        assert_eq!(close_tab(&layout, &sessions, tab(&layout, one), true), Close::Hide, "pinned");
+        let far = Key::new(4, 1);
+        sessions.apply(Event::Online(4, false));
+        assert_eq!(close_tab(&layout, &sessions, tab(&layout, far), true), Close::Hide, "out of reach");
+        let mut layout = layout;
+        let window = layout.model().windows()[0].id;
+        let (list, _) = layout.op(&sessions, |ws| ws.show_list(window, molf_layout::ListEdge::Left).unwrap());
+        assert_eq!(close_tab(&layout, &sessions, list, true), Close::Hide, "the list's tab");
+    }
+
+    /// D115: only a program named by its refusal is asked about.
+    #[test]
+    fn a_program_running_is_asked_about() {
+        let mut busy = CallError::refused(RefusedReason::ProgramRunning);
+        busy.details = Some(ErrorDetails {
+            reason: Some(RefusedReason::ProgramRunning),
+            program: Some("npm run dev".into()),
+            ..ErrorDetails::default()
+        });
+        assert_eq!(close_refused(&busy), CloseRefused::Ask { program: "npm run dev".into() });
+        let unnamed = CallError::refused(RefusedReason::ProgramRunning);
+        assert_eq!(close_refused(&unnamed), CloseRefused::Say);
+        let gone = CallError::new(ErrorCode::NoSuchSession);
+        assert_eq!(close_refused(&gone), CloseRefused::Say);
+    }
+
+    /// S5, D201: a new terminal opens where the person is — the computer
+    /// and the live folder of the tab in front; on another computer, in its
+    /// home; with no home known, at the root; from an empty window, this
+    /// machine.
+    #[test]
+    fn a_new_terminal_opens_where_the_person_is() {
+        let (mut layout, sessions, window) = window();
+        assert_eq!(new_terminal(&layout, &sessions, window, None, homes), (4, PathBuf::from("/far/one")));
+        assert_eq!(new_terminal(&layout, &sessions, window, Some(4), homes), (4, PathBuf::from("/far/one")));
+        assert_eq!(new_terminal(&layout, &sessions, window, Some(HERE), homes), (HERE, PathBuf::from("/")));
+        let _ = layout.op(&sessions, |ws| ws.select(ws.tab_of(Key::new(HERE, 2)).unwrap()));
+        assert_eq!(new_terminal(&layout, &sessions, window, None, homes), (HERE, PathBuf::from("/here/two")));
+        assert_eq!(new_terminal(&layout, &sessions, window, Some(4), homes), (4, PathBuf::from("/home/far")));
+
+        let empty = Layout::default();
+        let window = empty.model().windows()[0].id;
+        assert_eq!(front_computer(&empty, window), HERE);
+        assert_eq!(new_terminal(&empty, &sessions, window, None, homes), (HERE, PathBuf::from("/")));
+    }
+
+    /// D123: a tab let go in a gap goes into the group there, and its row
+    /// to the place in the list the gap stands for; a tab dropped on itself
+    /// moves no row.
+    #[test]
+    fn a_drop_in_a_strip_moves_the_tab_and_the_row() {
+        let (layout, sessions, window) = window();
+        let group = layout.model().window(window).unwrap().active_group();
+        let tabs = layout.model().window(window).unwrap().active().tabs().len();
+        let far = Key::new(4, 1);
+        let drop = drop_in_strip(&layout, &sessions, Some(far), group, tabs - 3, false);
+        assert_eq!(drop.place, Place::Group { group, index: Some(tabs - 3) });
+        assert!(matches!(drop.row, Some(Event::Place { key, index: 0, pinned: false, among: None }) if key == far));
+        let drop = drop_in_strip(&layout, &sessions, Some(far), group, tabs - 1, false);
+        assert!(drop.row.is_none(), "on itself");
+        let one = Key::new(HERE, 1);
+        let drop = drop_in_strip(&layout, &sessions, Some(one), group, 0, true);
+        assert!(matches!(drop.row, Some(Event::Place { key, index: 0, pinned: true, among: None }) if key == one));
+        assert!(drop_in_strip(&layout, &sessions, None, group, 0, false).row.is_none(), "nothing of the list");
+    }
+}

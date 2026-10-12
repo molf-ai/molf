@@ -66,10 +66,10 @@ impl Shell {
         self.line(computer).machine.home.as_ref().map(|home| home.as_path())
     }
 
-    /// Where a terminal opens when nothing better is known: the daemon's
-    /// home, or the root, a folder that surely exists.
+    /// Where a terminal opens when nothing better is known
+    /// (`molf_core::window::home_or_root`).
     pub(in crate::gui) fn home_or_root(&self, computer: Computer) -> PathBuf {
-        self.home_of(computer).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/"))
+        molf_core::window::home_or_root(self.home_of(computer))
     }
 
     /// What a computer is called (D218): the name its daemon gives itself,

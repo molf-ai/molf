@@ -7,10 +7,14 @@ use std::path::PathBuf;
 use futures::StreamExt as _;
 use gpui_kit::{AppContext as _, Context, Entity};
 use molf_layout::Place;
-use molf_proto::{Call, CallResult, RefusedReason, SessionInfo, Spawn, WirePath};
+use molf_proto::{Call, CallResult, SessionInfo, Spawn, WirePath};
 use molf_settings::gui::Sound;
 
-use molf_core::{attention::Ask, sessions};
+use molf_core::{
+    attention::Ask,
+    sessions,
+    window::{Close, CloseRefused},
+};
 use molf_proto::Update;
 
 use crate::{
@@ -250,34 +254,20 @@ impl Shell {
     /// would end it. Without the daemon nothing can end, and the tab is
     /// only hidden.
     pub fn close_tab(&mut self, tab: molf_layout::TabId, cx: &mut Context<Self>) {
-        let target = self
-            .layout
-            .model()
-            .tab(tab)
-            .and_then(|t| t.session())
-            .filter(|s| self.connected_to(s.computer))
-            .and_then(|s| Some((s, self.session(s)?)))
-            .filter(|(_, info)| !info.pinned)
-            .map(|(s, info)| (s, info.incarnation));
-        let Some((session, incarnation)) = target else {
-            self.apply(cx, |ws| drop(ws.close_tab(tab)));
-            return;
-        };
-        // Off in the settings, the tab closes whatever runs in it.
-        let if_idle = self.settings().terminal.confirm_close;
-        let call = Call::Kill { session: wire(session), incarnation, if_idle };
-        self.request(session.computer, call, move |shell, result, cx| {
-            let CallResult::Error(error) = result else { return };
-            let program = error
-                .details
-                .as_ref()
-                .and_then(|d| d.program.as_deref().map(str::to_string))
-                .filter(|_| error.reason() == Some(RefusedReason::ProgramRunning));
-            match program {
-                Some(program) => shell.ask_close(session, incarnation, program, cx),
-                None => shell.fail(session.computer, &error, cx),
+        let confirm = self.settings().terminal.confirm_close;
+        match molf_core::window::close_tab(&self.layout.core, self.table.sessions(), tab, confirm) {
+            Close::Hide => self.apply(cx, |ws| drop(ws.close_tab(tab))),
+            Close::Kill { session, incarnation, if_idle } => {
+                let call = Call::Kill { session: wire(session), incarnation, if_idle };
+                self.request(session.computer, call, move |shell, result, cx| {
+                    let CallResult::Error(error) = result else { return };
+                    match molf_core::window::close_refused(&error) {
+                        CloseRefused::Ask { program } => shell.ask_close(session, incarnation, program, cx),
+                        CloseRefused::Say => shell.fail(session.computer, &error, cx),
+                    }
+                });
             }
-        });
+        }
     }
 
     /// The question of a close that would end a program (D115), in the

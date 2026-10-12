@@ -41,7 +41,6 @@ use crate::{
             link::{self, Backend},
             origin::Origin,
         },
-        folders::home_or_root,
         notify::Desktop,
         settings::SettingsView,
         table::{Computer, HERE, Key, SessionTable, key},
@@ -181,7 +180,9 @@ impl Shell {
         let start_dir = std::env::current_dir()
             .ok()
             .and_then(|d| std::fs::canonicalize(d).ok())
-            .unwrap_or_else(|| home_or_root(&dirs));
+            // Not the window process's own working directory, which is
+            // whatever the launcher happened to use.
+            .unwrap_or_else(|| molf_core::window::home_or_root(dirs.home.as_deref()));
         let launch = Launch { cwd: launch_cwd, start_dir };
         let remote: RemoteBackend =
             Box::new(|name, dirs, encoding| Box::new(link::Remote::new(name.to_string(), dirs, encoding)));

@@ -17,6 +17,9 @@
 //! - [`attention`] — what agents ask of the person: notes and "seen";
 //! - [`layout`] — the window's windows and tabs against the sessions: the
 //!   saved layout restored, a computer's list reconciled;
+//! - [`window`] — not an automaton: the window's rules over its layout and
+//!   its list together — closing a tab, where a new terminal opens, a row
+//!   dropped in a strip;
 //! - [`computers`] — the window's other computers against `computers` in
 //!   its settings, and its own changes to that list.
 //!
@@ -33,3 +36,4 @@ pub mod retry;
 pub mod sessions;
 pub mod status;
 pub mod voice;
+pub mod window;

@@ -3,7 +3,6 @@
 
 pub(crate) mod computer;
 mod control;
-mod folders;
 mod look;
 mod notify;
 mod pairing;

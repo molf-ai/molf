@@ -216,8 +216,12 @@ impl Shell {
                     // new content in by now, and these edits set values
                     // outright, so they mean the same against it.
                     Err(ApplyError::Conflict(_)) if !retry => return shell.write_settings(true, cx),
-                    // Not saved is never shown as saved.
-                    Err(error) => shell.notice(crate::gui::problems::not_saved(&error), cx),
+                    // Not saved is never shown as saved: what the window
+                    // wrote of its computers is not expected any more.
+                    Err(error) => {
+                        shell.notice(crate::gui::problems::not_saved(&error), cx);
+                        shell.drive_computers(molf_core::computers::Event::WriteFailed, cx);
+                    }
                     Ok(()) => {}
                 }
                 shell.config.writing = None;

@@ -15,12 +15,15 @@
 //!   order and the pin;
 //! - [`attention`] — what agents ask of the person: notes and "seen";
 //! - [`layout`] — the window's windows and tabs against the sessions: the
-//!   saved layout restored, a computer's list reconciled.
+//!   saved layout restored, a computer's list reconciled;
+//! - [`computers`] — the window's other computers against `computers` in
+//!   its settings, and its own changes to that list.
 //!
 //! No GPUI, UniFFI, threads, sockets or clock here: time comes in as
 //! events, and a try's number makes news of an older one stale by type.
 
 pub mod attention;
+pub mod computers;
 pub mod layout;
 pub mod line;
 mod list;

@@ -104,9 +104,10 @@ pub struct Shell {
     pub(super) batch: Duration,
     /// MessagePack or JSON, for every line (PR1).
     pub(super) encoding: Encoding,
-    /// The number the next computer gets; never given twice in a run, so a
-    /// key never names a computer it did not name before.
-    pub(super) next_computer: Computer,
+    /// The other computers against `computers` (`molf_core::computers`),
+    /// which numbers them: never a number twice in a run, so a key never
+    /// names a computer it did not name before.
+    pub(in crate::gui) others: molf_core::computers::Computers,
     /// How a line to another computer is made: `ssh` in the window, a
     /// stand-in in the tests (TS2).
     pub(super) remote_backend: RemoteBackend,
@@ -223,7 +224,7 @@ impl Shell {
                 settings_computer: HERE,
                 batch,
                 encoding,
-                next_computer: HERE + 1,
+                others: molf_core::computers::Computers::new(HERE + 1),
                 remote_backend,
                 layout: Layout {
                     core: molf_core::layout::Layout::default(),

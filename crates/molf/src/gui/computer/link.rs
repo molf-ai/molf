@@ -941,12 +941,19 @@ mod tests {
         assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", copy.display()), "the window's copy first");
     }
 
-    /// A stand-in for `ssh`: a script that ignores its arguments.
+    /// A stand-in for `ssh`: a script that ignores its arguments. Written
+    /// by a child, not by the test: a neighbour test forking while this
+    /// process held the file open for writing would carry the descriptor
+    /// into its child, and the exec here would fail with `ETXTBSY` ("Text
+    /// file busy") — a child's descriptor dies with the child.
     fn fake_ssh(dir: &std::path::Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt as _;
         let path = dir.join("ssh");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", r#"printf '%s\n' '#!/bin/sh' "$1" > "$2" && chmod 755 "$2""#, "sh", body])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(written.success());
         path
     }
 

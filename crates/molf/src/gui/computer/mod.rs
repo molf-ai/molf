@@ -1,7 +1,8 @@
 //! The computers of the window (D201): this machine and every other one
-//! `computers` names, each with a line to its daemon. Here the shell keeps
-//! the list of them — follows `computers`, tries a new one, takes one out,
-//! names them — and the files beside say how one is reached (`link`), how
+//! `computers` names, each with a line to its daemon. Here the shell carries
+//! out what `molf_core::computers` decides of the list — follows
+//! `computers`, tries a new one, takes one out — and names them; the files
+//! beside say how one is reached (`link`), how
 //! the window carries out its line (`line`; what the line decides is
 //! `molf_core::line`), which policy it has (`origin`), how it stands in
 //! words (`status`), what its `ssh` asks (`ask`), and the dialog that adds
@@ -17,7 +18,7 @@ pub(crate) mod status;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::Context;
-use molf_core::line::Event;
+use molf_core::{computers, line::Event};
 use molf_proto::Machine;
 use molf_settings::Edit;
 
@@ -142,50 +143,51 @@ impl Shell {
     }
 
     /// A line for every computer `computers` names and none for one it no
-    /// longer does. A computer taken out takes its sessions out of the
-    /// window — their tabs, their rows — and nothing else: they run on.
+    /// longer does, but for the window's own writes not read back yet
+    /// (`molf_core::computers`). A computer taken out takes its sessions out
+    /// of the window — their tabs, their rows — and nothing else: they run
+    /// on.
     pub(in crate::gui) fn follow_computers(&mut self, cx: &mut Context<Self>) {
-        let mut wanted: Vec<String> = Vec::new();
-        for name in &self.settings().computers {
-            let name = name.trim().to_string();
-            if !name.is_empty() && !wanted.contains(&name) {
-                wanted.push(name);
-            }
-        }
-        let gone: Vec<Computer> = self
-            .lines
-            .iter()
-            .filter(|(_, line)| {
-                !line.core.trial() && line.origin.host().is_some_and(|host| !wanted.iter().any(|w| w == host))
-            })
-            .map(|(c, _)| *c)
-            .collect();
-        for computer in gone {
-            self.drop_computer(computer, cx);
-        }
-        for name in wanted {
-            if self.computer_named(&name).is_some() {
-                continue;
-            }
-            self.add_line(name, false, cx);
-        }
+        let settings = self.settings();
+        let configured = computers::Event::Configured {
+            computers: settings.computers.clone(),
+            voice_host: settings.voice.host.clone(),
+        };
+        self.drive_computers(configured, cx);
     }
 
-    /// A line to another computer, `ssh` knowing it as `host`, numbered
-    /// anew and connecting; with `trial`, not one of `computers` yet.
-    fn add_line(&mut self, host: String, trial: bool, cx: &mut Context<Self>) -> Computer {
-        let computer = self.next_computer;
-        self.next_computer += 1;
+    /// An event of the window's computers, and what the core says to do.
+    pub(in crate::gui) fn drive_computers(&mut self, event: computers::Event, cx: &mut Context<Self>) {
+        let effects = self.others.apply(event);
+        let mut edits = Vec::new();
+        for effect in effects {
+            match effect {
+                computers::Effect::Add { computer, host, trial } => self.add_line(computer, host, trial, cx),
+                computers::Effect::Drop(computer) => self.drop_computer(computer, cx),
+                computers::Effect::Adopted { computer, name } => self.drive(computer, Event::Adopted { name }, cx),
+                computers::Effect::WriteComputers(list) => edits.push(Edit::set(&["computers"], list)),
+                computers::Effect::WriteVoiceHost(host) => edits.push(Edit::set(&["voice", "host"], host)),
+            }
+        }
+        // One write for what one change asked.
+        if !edits.is_empty() {
+            self.edit_settings(edits, cx);
+        }
+        cx.notify();
+    }
+
+    /// A line to another computer, `ssh` knowing it as `host`, connecting;
+    /// with `trial`, not one of `computers` yet.
+    fn add_line(&mut self, computer: Computer, host: String, trial: bool, cx: &mut Context<Self>) {
         let backend = (self.remote_backend)(&host, &self.dirs, self.encoding);
         let machine = link::unknown(&host);
         let platform = self.platform.clone();
         let line = Line::new(Origin::Ssh { host }, trial, platform, backend, machine, self.batch, computer, cx);
         self.lines.insert(computer, line);
         self.drive(computer, Event::Start, cx);
-        computer
     }
 
-    pub(in crate::gui) fn drop_computer(&mut self, computer: Computer, cx: &mut Context<Self>) {
+    fn drop_computer(&mut self, computer: Computer, cx: &mut Context<Self>) {
         self.close_questions(computer);
         // Its line goes first: nothing it still says is taken in.
         self.lines.remove(&computer);
@@ -201,13 +203,9 @@ impl Shell {
     /// "Add a computer" (D221): a line to `host` that is not in `computers`
     /// yet. `None` when the window already has it.
     pub fn try_computer(&mut self, host: String, cx: &mut Context<Self>) -> Option<Computer> {
-        let host = host.trim().to_string();
-        if host.is_empty() || self.computer_named(&host).is_some() {
-            return None;
-        }
-        let computer = self.add_line(host, true, cx);
-        cx.notify();
-        Some(computer)
+        let before = self.lines.len();
+        self.drive_computers(computers::Event::Try(host.clone()), cx);
+        (self.lines.len() > before).then(|| self.others.named(host.trim())).flatten()
     }
 
     /// How a computer being tried came out, once it has: in, or out with
@@ -232,41 +230,12 @@ impl Shell {
         replacing: Option<Computer>,
         cx: &mut Context<Self>,
     ) {
-        let Some(line) = self.lines.get(&computer).filter(|line| line.core.trial()) else { return };
-        let Some(host) = line.origin.host().map(str::to_string) else { return };
-        let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
-        self.drive(computer, Event::Adopted { name }, cx);
-        let mut list = self.settings().computers.clone();
-        match replacing.and_then(|old| self.lines.get(&old)).and_then(|line| line.origin.host().map(str::to_string)) {
-            Some(old) => {
-                for entry in &mut list {
-                    if entry.trim() == old {
-                        *entry = host.clone();
-                    }
-                }
-                let mut edits = vec![Edit::set(&["computers"], list)];
-                if self.settings().voice.host.as_deref() == Some(old.as_str()) {
-                    edits.push(Edit::set(&["voice", "host"], host.clone()));
-                }
-                if let Some(old) = replacing {
-                    self.drop_computer(old, cx);
-                }
-                self.edit_settings(edits, cx);
-            }
-            None => {
-                list.push(host);
-                self.edit_settings(vec![Edit::set(&["computers"], list)], cx);
-            }
-        }
-        cx.notify();
+        self.drive_computers(computers::Event::Adopt { computer, replacing, name }, cx);
     }
 
     /// The person gave up on a computer being tried: its line goes.
     pub fn drop_trial(&mut self, computer: Computer, cx: &mut Context<Self>) {
-        if self.lines.get(&computer).is_some_and(|line| line.core.trial()) {
-            self.drop_computer(computer, cx);
-            cx.notify();
-        }
+        self.drive_computers(computers::Event::GiveUp(computer), cx);
     }
 
     /// "Remove" in a computer's menu: out of `computers`, which takes it out
@@ -274,11 +243,7 @@ impl Shell {
     /// `settings.json` while a picker that named it was open — is nothing
     /// to do.
     pub fn remove_computer(&mut self, computer: Computer, cx: &mut Context<Self>) {
-        let Some(name) = self.lines.get(&computer).and_then(|line| line.origin.host()).map(str::to_string) else {
-            return;
-        };
-        let left: Vec<String> = self.settings().computers.iter().filter(|n| n.trim() != name).cloned().collect();
-        self.edit_settings(vec![Edit::set(&["computers"], left)], cx);
+        self.drive_computers(computers::Event::Remove(computer), cx);
     }
 
     /// Try again, Start, Restart: a try now and the quick tries again

@@ -25,7 +25,7 @@ use super::{
     with_shell,
 };
 use crate::gui::{
-    computer::status::Level,
+    computer::status::Kind,
     scale::rems_from_px,
     shell,
     table::{Computer, HERE},
@@ -50,13 +50,13 @@ impl State {
     }
 }
 
-/// The colour of a computer's dot on its page, by its level (D157).
-fn color(level: Level, colors: Colors) -> Hsla {
-    match level {
-        Level::Done => colors.success,
-        Level::Info => colors.faint,
-        Level::Attention => colors.warning,
-        Level::Error => colors.danger,
+/// The colour of a computer's dot on its page, by its kind: the attention
+/// colour only for what the person has to settle (D260).
+fn color(kind: Kind, colors: Colors) -> Hsla {
+    match kind {
+        Kind::Connected => colors.success,
+        Kind::NotConnected => colors.faint,
+        Kind::ActionNeeded => colors.warning,
     }
 }
 
@@ -109,7 +109,7 @@ impl SettingsView {
                 .py(rems_from_px(10.))
                 .gap_3()
                 .items_center()
-                .child(div().flex_none().size(rems_from_px(8.)).rounded_full().bg(color(status.level, colors)))
+                .child(div().flex_none().size(rems_from_px(8.)).rounded_full().bg(color(status.kind, colors)))
                 .child(
                     v_flex()
                         .flex_1()
@@ -122,6 +122,14 @@ impl SettingsView {
                                 .debug_selector(|| "computer-standing".into())
                                 .child(status.head),
                         )
+                        // The reason, under the kind; connected has none.
+                        .children((status.kind != Kind::Connected).then(|| {
+                            div()
+                                .text_xs()
+                                .line_height(rems_from_px(17.))
+                                .text_color(colors.description)
+                                .child(status.title)
+                        }))
                         .children(status.detail.into_iter().map(|body| {
                             div().text_xs().line_height(rems_from_px(17.)).text_color(colors.description).child(body)
                         }))

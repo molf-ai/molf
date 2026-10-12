@@ -253,28 +253,15 @@ sessions-pinned-empty = Drag a session here to pin it
 ## Other computers in the list (spec/remote.md RM11)
 
 computer-line = { $host }: { $state }
-computer-connecting = Connecting…
 computer-connecting-to = Connecting to { $host }…
-computer-cant-reach = Can't reach
 computer-cant-reach-title = molf can't reach { $host }
-computer-offline-body = molf tries again in a few seconds.
-computer-tried = { $count ->
-    [one] Tried once, now every minute.
-   *[other] Tried { $count } times, now every minute.
-}
 computer-settings = Settings…
-computer-stopped = Stopped
 computer-stopped-title = molf was stopped on { $host }
 computer-start = Start
-computer-needs-molf = Needs molf for { $os }
 computer-needs-molf-title = { $host } needs molf for { $os }
 computer-needs-molf-body = molf can't install itself there. Put molf-server for { $os } of this version at this path by hand, then try again.
 computer-copy = Copy
 computer-retry = Try again
-computer-version-mismatch = Version mismatch
-computer-sign-in-failed = Couldn't sign in
-computer-installing = Installing molf…
-computer-install-failed = Couldn't install molf
 # Why a computer could not be reached, in molf's own words; what ssh
 # itself said is shown as it came, never through these.
 link-failed-no-ssh = ssh could not be run: { $detail }
@@ -436,9 +423,12 @@ settings-group-computers = Computers
 settings-add-computer = Add a computer…
 settings-computer-here-about = This computer
 settings-computer-about = Another computer, reached over SSH
-computer-running = Running
+# The three kinds a computer is in, said beside it (D254, D260): whether
+# to wait or to act. The reason is said where the person looks closer.
 computer-connected = Connected
-computer-not-running = Not running
+computer-not-connected = Not connected
+computer-action-needed = Action needed
+computer-not-connected-since = Not connected since { $time }
 computer-sessions = { $waiting ->
     [0] { $count ->
         [0] No sessions
@@ -450,7 +440,6 @@ computer-sessions = { $waiting ->
        *[other] { $count } sessions
     } · { $waiting } waiting for you
 }
-computer-cant-reach-since = Can't reach since { $time }
 computer-name = Name
 computer-name-about-here = What phones and other computers call this one.
 computer-name-about = In the session list, on tabs and on your phone. The SSH host stays { $host }.

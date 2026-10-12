@@ -82,7 +82,7 @@ fn remote() {
         app.windows_processes().len() == 1 && app.daemons() == local
     });
     // Said at the foot of the list, with a way back (D211).
-    app.wait_for(&live::named(live::role::BUTTON, &format!("{HOST}: Stopped")), SOON);
+    app.wait_for(&live::named(live::role::BUTTON, &format!("{HOST}: Not connected")), SOON);
     if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
         let _ = app.x.screenshot(&std::path::Path::new(&dir).join("remote-stopped.png"));
     }
@@ -94,7 +94,7 @@ fn remote() {
 /// A key behind a passphrase (D201, D213): `ssh` asks through the window's
 /// `SSH_ASKPASS` — `molf` itself, handing the question to the window — and
 /// the window asks it in a sheet: "Passphrase for …", typed there, the
-/// computer is reached. Cancel instead is "Couldn't sign in" at the foot of
+/// computer is reached. Cancel instead is "Action needed" at the foot of
 /// the list, and no question comes back by itself.
 #[test]
 fn a_passphrase_is_asked_in_a_window() {
@@ -117,7 +117,7 @@ fn a_passphrase_is_asked_in_a_window() {
     let (x, y) = live::centre(app.locate(1, &cancel));
     app.x.move_to(x, y);
     app.x.click(1, 1);
-    let line = live::named(live::role::BUTTON, &format!("{HOST}: Couldn't sign in"));
+    let line = live::named(live::role::BUTTON, &format!("{HOST}: Action needed"));
     app.wait_for(&line, SOON);
     live::holds("no question by itself", std::time::Duration::from_secs(7), || app.all(&connect).is_empty());
 

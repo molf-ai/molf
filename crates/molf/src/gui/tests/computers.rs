@@ -180,6 +180,51 @@ fn a_computer_in_trouble_is_a_line_at_the_foot(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("list-foot").is_none(), "back: the line is gone");
 }
 
+/// D254, D260: beside a computer — the foot of the list, the sidebar,
+/// "Disconnect a computer…" — one of three words; the attention colour only
+/// for what the person has to settle. The reason is a sentence of its own,
+/// with one action, where the person looks closer.
+#[gpui_kit::test]
+fn a_computer_says_one_of_three_kinds(cx: &mut TestAppContext) {
+    use crate::gui::computer::status::{Action, Kind};
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox", "old-box"] }"#));
+    let window = cx.windows()[0];
+    let status = |cx: &mut TestAppContext, computer| cx.update(|cx| shell::shell(cx).read(cx).status(computer));
+
+    let connected = status(cx, 1);
+    assert_eq!((connected.kind, connected.word.as_str()), (Kind::Connected, crate::t!("computer-connected").as_str()));
+    assert!(!connected.warns() && !connected.foot);
+
+    let other = status(cx, 2);
+    assert_eq!(other.kind, Kind::ActionNeeded);
+    assert_eq!(other.word, crate::t!("computer-action-needed"));
+    assert_eq!(other.title, crate::t!("computer-restart-title", host = "old-box"));
+    assert_eq!(other.action, Some(Action::Restart));
+    assert!(other.warns() && other.foot);
+
+    let events = Others::get(cx, "devbox").0.events.borrow().clone().expect("connected");
+    events.send(LinkEvent::Closed { intended: true });
+    cx.run_until_parked();
+    let stopped = status(cx, 1);
+    assert_eq!(stopped.kind, Kind::NotConnected);
+    assert_eq!(stopped.word, crate::t!("computer-not-connected"));
+    let name = cx.update(|cx| shell::shell(cx).read(cx).computer_name(1));
+    assert_eq!(stopped.title, crate::t!("computer-stopped-title", host = name.as_str()));
+    assert_eq!(stopped.action, Some(Action::Start));
+    assert!(!stopped.warns() && stopped.foot);
+
+    // Both at the foot, each with its one action in the popover.
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    for (line, action) in [("computer-line-1", "computer-start-1"), ("computer-line-2", "computer-restart-2")] {
+        let at = center(&mut vcx, line);
+        vcx.simulate_click(at, Modifiers::default());
+        vcx.run_until_parked();
+        center(&mut vcx, action);
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+    }
+}
+
 /// What a question's askpass end reads back: the answer, `None` for no.
 fn read_answer(askpass: &std::os::unix::net::UnixStream) -> Option<String> {
     use std::io::BufRead as _;
@@ -701,8 +746,9 @@ fn a_failed_install_says_why_and_tries_again(cx: &mut TestAppContext) {
         cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
         LinkState::InstallFailed { .. }
     ));
-    assert_eq!(status.word, crate::t!("computer-install-failed"));
-    assert!(status.detail.iter().any(|d| d.contains("No space left on device")), "{status:?}");
+    assert_eq!(status.word, crate::t!("computer-action-needed"));
+    assert_eq!(status.title, crate::t!("computer-install-failed-title", host = "bare-devbox"));
+    assert!(status.detail.as_ref().is_some_and(|d| d.contains("No space left on device")), "{status:?}");
     assert_eq!(status.action, Some(Action::Retry));
 
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));

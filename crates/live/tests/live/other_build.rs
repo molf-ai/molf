@@ -49,7 +49,7 @@ fn other_build_without_sessions() {
     app.command("echo replaced-quietly");
     app.wait_output("replaced-quietly", SOON);
     let host = molf_platform::host::name().to_string();
-    let line = live::named(role::BUTTON, &format!("{host}: Version mismatch"));
+    let line = live::named(role::BUTTON, &format!("{host}: Action needed"));
     assert!(app.all(&line).is_empty(), "nothing was asked");
 }
 
@@ -62,7 +62,7 @@ fn other_build_with_sessions() {
 
     app.relaunch();
     let host = molf_platform::host::name().to_string();
-    let line = live::named(role::BUTTON, &format!("{host}: Version mismatch"));
+    let line = live::named(role::BUTTON, &format!("{host}: Action needed"));
     wait_until("the line", STARTUP, || (!app.all(&line).is_empty()).then_some(()));
     // The question is in the window itself, not only behind the line.
     let restart = live::named(role::BUTTON, "Restart");

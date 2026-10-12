@@ -27,7 +27,7 @@ use molf_layout::Whereabouts;
 use molf_proto::{AgentState, SessionInfo};
 
 use super::{
-    computer::status::{Action, Level, Status},
+    computer::status::{Action, Status},
     control::control_with_id,
     shell::{self, Dragged, Shell},
     table::{Computer, HERE, Key},
@@ -431,7 +431,7 @@ impl SessionList {
         let theme: &Theme = cx.theme();
         let name = shell.computer_name(computer);
         let word: SharedString = status.word.clone().into();
-        let warn = status.level >= Level::Attention;
+        let warn = status.warns();
         let selector = format!("computer-line-{computer}");
         let spoken = t!("computer-line", host = name.as_str(), state = word.as_ref());
         let line = Button::new(SharedString::from(selector.clone()))
@@ -856,7 +856,9 @@ fn trouble_details(
     let mut actions = Vec::new();
     match status.action {
         // A try again can need a look at how the computer is reached first.
-        Some(Action::Retry) => {
+        // Pairing anew is the phone's; the window, never refused a
+        // handshake, would only try again.
+        Some(Action::Retry | Action::Pair) => {
             actions.push(button("computer-settings".into(), t!("computer-settings")).ghost().on_click({
                 let close = close.clone();
                 move |_, _, cx| {
@@ -876,7 +878,7 @@ fn trouble_details(
     }
     if let Some(action) = status.action {
         let id = match action {
-            Action::Retry => "computer-retry",
+            Action::Retry | Action::Pair => "computer-retry",
             Action::Start => "computer-start",
             Action::Restart => "computer-restart",
         };

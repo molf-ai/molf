@@ -2,19 +2,21 @@
 //! that says it:
 //! the settings sidebar and the computer's page, the foot of the session
 //! list and its popover, the window's own bar, a disconnected terminal, the
-//! "Disconnect a computer…" picker. Each state has one word everywhere; a
-//! place chooses which parts to show, never its own wording.
+//! "Disconnect a computer…" picker. A row says only the kind — Connected,
+//! Not connected, Action needed (D254, D260); where the person looks closer
+//! — the popover, the page, the terminal — the reason is one sentence, with
+//! `ssh`'s words as they came, and one action. A place chooses which parts
+//! to show, never its own wording.
 //!
-//! How bad it is, what to do and where it is said are the core's
+//! The kind, what to do and where it is said are the core's
 //! (`molf_core::status`), the same as the phone's; the words are here.
 
 use std::{path::Path, time::SystemTime};
 
 use chrono::{Local, TimeZone as _};
-pub use molf_core::status::{Action, Level};
+pub use molf_core::status::{Action, Kind};
 use molf_core::{
     line::{Line, LinkState, Refusal},
-    retry::QUICK_TRIES,
     status::Standing,
 };
 use molf_proto::{AgentState, SessionInfo};
@@ -58,23 +60,38 @@ pub fn label(action: Action) -> String {
         Action::Retry => t!("computer-retry"),
         Action::Start => t!("computer-start"),
         Action::Restart => t!("computer-restart"),
+        // Pairing anew is the phone's; the window is never refused a
+        // handshake, and offers it nowhere.
+        Action::Pair => t!("computer-retry"),
+    }
+}
+
+/// The kind in a word.
+fn word(kind: Kind) -> String {
+    match kind {
+        Kind::Connected => t!("computer-connected"),
+        Kind::NotConnected => t!("computer-not-connected"),
+        Kind::ActionNeeded => t!("computer-action-needed"),
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
-    pub level: Level,
-    /// A word or two: beside the computer in the sidebar and at the foot
-    /// of the list.
+    pub kind: Kind,
+    /// The kind in a word: beside the computer in the sidebar, at the foot
+    /// of the list, in "Disconnect a computer…".
     pub word: String,
     /// The word as the heading of the computer's page, with since when,
     /// where that is known (D219).
     pub head: String,
-    /// A sentence that names the computer: the popover's title, the
-    /// window's bar for this machine, a disconnected terminal.
+    /// The reason, as a sentence that names the computer: the popover's
+    /// title, the window's bar for this machine, a disconnected terminal,
+    /// the line under the page's heading. Connected has no reason: the
+    /// word itself.
     pub title: String,
-    /// Sentences of molf's own about it.
-    pub detail: Vec<String>,
+    /// One sentence of molf's own more, where there is one: why the try
+    /// failed, what to do by hand, what a restart closes.
+    pub detail: Option<String>,
     /// What the other side said, shown as it came — `ssh`'s last words —
     /// or the path a server goes to: data, not a sentence of ours.
     pub said: Option<String>,
@@ -89,6 +106,14 @@ pub struct Status {
     pub foot: bool,
 }
 
+impl Status {
+    /// Whether it asks for the attention colour: only what the person has
+    /// to settle (D260).
+    pub fn warns(&self) -> bool {
+        self.kind == Kind::ActionNeeded
+    }
+}
+
 /// What is known around the line: what the computer is called, its
 /// sessions, where this machine's daemon logs.
 pub struct Context<'a> {
@@ -99,13 +124,14 @@ pub struct Context<'a> {
 
 pub fn of(line: &Line, facts: &Context) -> Status {
     let (here, host) = (line.policy().local, facts.host);
-    let Standing { level, action, bar, foot } = molf_core::status::of(line, !facts.sessions.is_empty());
-    let blank = |word: String, title: String| Status {
-        level,
+    let Standing { kind, action, bar, foot, .. } = molf_core::status::of(line, !facts.sessions.is_empty());
+    let word = word(kind);
+    let blank = |title: String| Status {
+        kind,
         head: word.clone(),
-        word,
+        word: word.clone(),
         title,
-        detail: Vec::new(),
+        detail: None,
         said: None,
         action,
         progress: None,
@@ -117,38 +143,28 @@ pub fn of(line: &Line, facts: &Context) -> Status {
         |failure: &Failure| (failure.said().is_none().then(|| failure.describe()), failure.said().map(str::to_string));
     match line.state() {
         LinkState::Connected => {
-            let word = if here { t!("computer-running") } else { t!("computer-connected") };
             let waiting = facts
                 .sessions
                 .iter()
                 .filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Waiting))
                 .count();
-            let detail = vec![t!("computer-sessions", count = facts.sessions.len(), waiting = waiting)];
-            Status { detail, ..blank(word.clone(), word) }
+            let detail = Some(t!("computer-sessions", count = facts.sessions.len(), waiting = waiting));
+            Status { detail, ..blank(word.clone()) }
         }
         LinkState::Connecting => {
-            let title = if here { t!("daemon-connecting") } else { t!("computer-connecting-to", host = host) };
-            blank(t!("computer-connecting"), title)
+            blank(if here { t!("daemon-connecting") } else { t!("computer-connecting-to", host = host) })
         }
-        // Out of sight is the phone's; the window says it as away.
+        // Out of sight is the phone's; the window says it as away. How
+        // many tries there were is not said (D254): Try again is the same
+        // after one or after ten.
         LinkState::Reconnecting | LinkState::Paused => {
             let title = if here { t!("daemon-reconnecting") } else { t!("computer-cant-reach-title", host = host) };
-            let (ours, said) = line.last_said().map(split).unwrap_or_default();
-            let tried = if line.tries() >= QUICK_TRIES {
-                t!("computer-tried", count = line.tries())
-            } else {
-                t!("computer-offline-body")
-            };
+            let (detail, said) = line.last_said().map(split).unwrap_or_default();
             let head = match line.away_since().and_then(clock) {
-                Some(time) => t!("computer-cant-reach-since", time = time),
-                None => t!("computer-cant-reach"),
+                Some(time) => t!("computer-not-connected-since", time = time),
+                None => word.clone(),
             };
-            Status {
-                head,
-                detail: ours.into_iter().chain([tried]).collect(),
-                said,
-                ..blank(t!("computer-cant-reach"), title)
-            }
+            Status { head, detail, said, ..blank(title) }
         }
         LinkState::Failed(failure) => {
             let title = if here {
@@ -156,22 +172,21 @@ pub fn of(line: &Line, facts: &Context) -> Status {
             } else {
                 t!("computer-cant-reach-title", host = host)
             };
-            let (ours, said) = split(failure);
-            Status { detail: ours.into_iter().collect(), said, ..blank(t!("computer-not-running"), title) }
+            let (detail, said) = split(failure);
+            Status { detail, said, ..blank(title) }
         }
-        LinkState::SeatTaken => blank(t!("computer-not-running"), t!("daemon-seat-taken")),
+        LinkState::SeatTaken => blank(t!("daemon-seat-taken")),
         LinkState::NoSessionList(error) => {
             let reason = match error {
                 Some(error) => crate::errors::describe(error),
                 None => t!("error-unsupported"),
             };
-            blank(t!("computer-not-running"), t!("daemon-no-session-list", reason = reason.as_str()))
+            blank(t!("daemon-no-session-list", reason = reason.as_str()))
         }
-        LinkState::Stopped => blank(t!("computer-stopped"), t!("computer-stopped-title", host = host)),
-        LinkState::Refused(Refusal::OtherBuild { sessions, .. }) => Status {
-            detail: vec![restart_body(*sessions)],
-            ..blank(t!("computer-version-mismatch"), t!("computer-restart-title", host = host))
-        },
+        LinkState::Stopped => blank(t!("computer-stopped-title", host = host)),
+        LinkState::Refused(Refusal::OtherBuild { sessions, .. }) => {
+            Status { detail: Some(restart_body(*sessions)), ..blank(t!("computer-restart-title", host = host)) }
+        }
         // Only where it goes, not a command: what this machine has does
         // not run there (one that would was put there already, D212), and
         // the server for that system comes from wherever the person gets
@@ -179,42 +194,27 @@ pub fn of(line: &Line, facts: &Context) -> Status {
         LinkState::Refused(Refusal::ServerMissing { platform, path, .. }) => {
             let os = molf_client::machine::system_name(platform);
             Status {
-                detail: vec![t!("computer-needs-molf-body", os = os.as_str())],
+                detail: Some(t!("computer-needs-molf-body", os = os.as_str())),
                 said: Some(path.clone()),
-                ..blank(
-                    t!("computer-needs-molf", os = os.as_str()),
-                    t!("computer-needs-molf-title", host = host, os = os.as_str()),
-                )
+                ..blank(t!("computer-needs-molf-title", host = host, os = os.as_str()))
             }
         }
         LinkState::SignInFailed(failure) => {
-            let (ours, said) = split(failure);
-            Status {
-                detail: ours.into_iter().collect(),
-                said,
-                ..blank(t!("computer-sign-in-failed"), t!("computer-sign-in-title", host = host))
-            }
+            let (detail, said) = split(failure);
+            Status { detail, said, ..blank(t!("computer-sign-in-title", host = host)) }
         }
         // Its own words: what keeps the server from getting there, and
         // Try again, which copies it again.
         LinkState::InstallFailed { failure, .. } => {
-            let (ours, said) = split(failure);
-            Status {
-                detail: ours.into_iter().collect(),
-                said,
-                ..blank(t!("computer-install-failed"), t!("computer-install-failed-title", host = host))
-            }
+            let (detail, said) = split(failure);
+            Status { detail, said, ..blank(t!("computer-install-failed-title", host = host)) }
         }
         LinkState::Installing { done, missing } => {
             let path = match missing {
                 Refusal::ServerMissing { path, .. } => Some(path.clone()),
                 Refusal::OtherBuild { .. } => None,
             };
-            Status {
-                said: path,
-                progress: Some(*done),
-                ..blank(t!("computer-installing"), t!("computer-installing-title", host = host))
-            }
+            Status { said: path, progress: Some(*done), ..blank(t!("computer-installing-title", host = host)) }
         }
     }
 }
@@ -260,19 +260,22 @@ mod tests {
         line
     }
 
-    /// A computer away says one word wherever it is shown, and only another
-    /// computer with no rows has a line at the foot.
+    /// A computer away says its kind wherever it is shown — a wait, not in
+    /// the attention colour — and only another computer with no rows has a
+    /// line at the foot.
     #[test]
     fn a_state_has_one_word() {
         let status = of(&lost(Origin::Ssh { host: "devbox".into() }), &facts());
-        assert_eq!(status.word, t!("computer-cant-reach"));
-        assert_eq!(status.level, Level::Attention);
+        assert_eq!(status.word, t!("computer-not-connected"));
+        assert_eq!(status.kind, Kind::NotConnected);
+        assert!(!status.warns());
+        assert_eq!(status.title, t!("computer-cant-reach-title", host = "devbox"));
         assert_eq!(status.action, Some(Action::Retry));
         assert!(status.foot && !status.bar);
         assert_ne!(status.head, status.word, "the page says since when");
 
         let status = of(&lost(Origin::Here), &facts());
-        assert_eq!(status.word, t!("computer-cant-reach"));
+        assert_eq!(status.word, t!("computer-not-connected"));
         assert!(status.bar && !status.foot, "this machine's bar says it");
     }
 
@@ -285,13 +288,13 @@ mod tests {
         far.apply(Event::Failed(1, said, SystemTime::now()));
         let status = of(&far, &facts());
         assert_eq!(status.said.as_deref(), Some("devbox: Permission denied (publickey)."));
-        assert!(status.detail.is_empty());
+        assert_eq!(status.detail, None);
         let policy = Policy { quick: Duration::ZERO, ..Origin::Ssh { host: "x".into() }.policy(None) };
         let mut far = window::Line::new(policy, true);
         far.apply(Event::Start);
         far.apply(Event::Failed(1, Failure::NoAnswer, SystemTime::now()));
         let status = of(&far, &facts());
-        assert_eq!((status.said, status.detail), (None, vec![Failure::NoAnswer.describe()]));
+        assert_eq!((status.said, status.detail), (None, Some(Failure::NoAnswer.describe())));
     }
 
     /// The restart of another build is the one action that replaces.
@@ -303,7 +306,9 @@ mod tests {
             Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) },
         ));
         let status = of(&here, &facts());
-        assert_eq!(status.word, t!("computer-version-mismatch"));
+        assert_eq!(status.word, t!("computer-action-needed"));
+        assert!(status.warns());
+        assert_eq!(status.detail, Some(t!("computer-restart-body", count = 2)));
         assert!(status.action.is_some_and(Action::replaces));
         assert!(status.foot && !status.bar);
     }

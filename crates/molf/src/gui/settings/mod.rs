@@ -35,7 +35,7 @@ use molf_proto::SettingEdit;
 use serde::Serialize;
 
 use super::{
-    computer::status::Level,
+    computer::status::Kind,
     shell::{self, Shell},
     table::HERE,
 };
@@ -198,7 +198,8 @@ type Word = (String, bool);
 /// and whether it is a warning: a computer that is plainly there has none.
 fn state_word(shell: &Shell, computer: u16) -> Option<Word> {
     let status = shell.status(computer);
-    (status.level != Level::Done).then(|| (status.word, status.level >= Level::Attention))
+    let warns = status.warns();
+    (status.kind != Kind::Connected).then_some((status.word, warns))
 }
 
 /// The last item of the group: a computer comes in through its dialog.

@@ -37,7 +37,7 @@ use molf_settings::{GuiSettings, Store, gui::Bell};
 use crate::{
     gui::{
         computer::{
-            line::Line,
+            line::{self, Line},
             link::{self, Backend},
             origin::Origin,
         },
@@ -83,6 +83,17 @@ const BATCH: Duration = Duration::from_millis(4);
 
 /// A line's backend for another computer, by its name.
 pub type RemoteBackend = Box<dyn Fn(&str, &Dirs, Encoding) -> Box<dyn Backend>>;
+
+/// How the shell reaches daemons: this machine's backend, the maker of
+/// another computer's, how long news is gathered before it is taken in (the
+/// tests' clock does not move by itself, so they gather nothing), and how
+/// calls are encoded.
+pub(super) struct Wiring {
+    pub(super) here: Box<dyn Backend>,
+    pub(super) remote: RemoteBackend,
+    pub(super) batch: Duration,
+    pub(super) encoding: Encoding,
+}
 
 /// How this window process came to be (W12, A1).
 pub(super) struct Launch {
@@ -186,7 +197,8 @@ impl Shell {
         let launch = Launch { cwd: launch_cwd, start_dir };
         let remote: RemoteBackend =
             Box::new(|name, dirs, encoding| Box::new(link::Remote::new(name.to_string(), dirs, encoding)));
-        let shell = Self::new(dirs, settings, keymap, (backend, remote), launch, BATCH, encoding, cx);
+        let wiring = Wiring { here: backend, remote, batch: BATCH, encoding };
+        let shell = Self::new(dirs, settings, keymap, wiring, launch, cx);
         // Layer 2 of the tests watches no files: a watcher's thread would
         // wake the test scheduler from outside.
         shell.update(cx, |shell, cx| {
@@ -196,23 +208,21 @@ impl Shell {
         shell
     }
 
-    /// The one constructor. `batch` is how long news is gathered before it is
-    /// taken in; the tests' clock does not move by itself, so they gather
-    /// nothing.
-    #[allow(clippy::too_many_arguments)]
+    /// The one constructor.
     pub(super) fn new(
         dirs: Dirs,
         settings: Store<GuiSettings>,
         keymap: molf_keymap::Keymap,
-        (backend, remote_backend): (Box<dyn Backend>, RemoteBackend),
+        wiring: Wiring,
         launch: Launch,
-        batch: Duration,
-        encoding: Encoding,
         cx: &mut App,
     ) -> Entity<Shell> {
+        let Wiring { here: backend, remote: remote_backend, batch, encoding } = wiring;
         let shell = cx.new(|cx| {
             let machine = molf_client::machine::local(&dirs);
-            let line = Line::new(Origin::Here, false, None, backend, machine, batch, HERE, cx);
+            let parts =
+                line::Parts { computer: HERE, origin: Origin::Here, trial: false, platform: None, backend, machine };
+            let line = Line::new(parts, batch, cx);
             Shell {
                 dirs,
                 config: Config {
@@ -288,7 +298,8 @@ impl Shell {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
         let launch = Launch { cwd, start_dir };
-        Self::new(dirs, settings, keymap, (backend, remote), launch, Duration::ZERO, Encoding::MessagePack, cx)
+        let wiring = Wiring { here: backend, remote, batch: Duration::ZERO, encoding: Encoding::MessagePack };
+        Self::new(dirs, settings, keymap, wiring, launch, cx)
     }
 
     pub fn dirs(&self) -> &Dirs {

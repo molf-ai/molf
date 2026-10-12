@@ -59,20 +59,25 @@ pub(in crate::gui) struct Line {
     pub(in crate::gui) settings_asked: bool,
 }
 
+/// What a line is made of: which computer, how it is reached, and over
+/// what.
+pub(in crate::gui) struct Parts {
+    pub computer: Computer,
+    pub origin: Origin,
+    /// A computer being tried before it joins `computers`.
+    pub trial: bool,
+    /// What `uname -sm` says here (`Origin::policy`).
+    pub platform: Option<String>,
+    pub backend: Box<dyn Backend>,
+    pub machine: Machine,
+}
+
 impl Line {
-    /// A line over `backend`, its news taken in by the shell, tagged with
-    /// the computer it came from. Not connected yet: `Event::Start` is.
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::gui) fn new(
-        origin: Origin,
-        trial: bool,
-        platform: Option<String>,
-        backend: Box<dyn Backend>,
-        machine: Machine,
-        batch: Duration,
-        computer: Computer,
-        cx: &mut Context<Shell>,
-    ) -> Self {
+    /// A line over `backend`, its news taken in by the shell every `batch`,
+    /// tagged with the computer it came from. Not connected yet:
+    /// `Event::Start` is.
+    pub(in crate::gui) fn new(parts: Parts, batch: Duration, cx: &mut Context<Shell>) -> Self {
+        let Parts { computer, origin, trial, platform, backend, machine } = parts;
         let (link, mut events) = Link::new(backend);
         // The one place a foreign thread's news enters GPUI (A5).
         cx.spawn(async move |this, cx| {

@@ -218,7 +218,8 @@ impl Shell {
         let backend = (self.remote_backend)(&host, &self.dirs, self.encoding);
         let machine = link::unknown(&host);
         let platform = self.platform.clone();
-        let line = Line::new(Origin::Ssh { host }, trial, platform, backend, machine, self.batch, computer, cx);
+        let parts = line::Parts { computer, origin: Origin::Ssh { host }, trial, platform, backend, machine };
+        let line = Line::new(parts, self.batch, cx);
         self.lines.insert(computer, line);
         self.drive(computer, Event::Start, cx);
     }

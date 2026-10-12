@@ -15,7 +15,7 @@ use std::{
     collections::HashMap,
     net::SocketAddr,
     sync::{
-        Arc, Mutex,
+        Arc,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     time::{Duration, Instant, SystemTime},
@@ -31,6 +31,7 @@ use molf_proto::{
     SessionId, StateChange, Update,
 };
 use molf_tls::{Fingerprint, Identity};
+use parking_lot::Mutex;
 
 use crate::{
     api::Inner,
@@ -165,13 +166,13 @@ impl ComputerLink {
     /// (D254, D260).
     pub fn status(&self) -> ComputerStatus {
         // Listed or not is the window's foot; the phone has none.
-        molf_core::status::of(&self.model.lock().unwrap().line, true).into()
+        molf_core::status::of(&self.model.lock().line, true).into()
     }
 
     /// Asks for the screen of `session` at this size: a new showing, or a
     /// full screen again for one that fell out of step.
     pub fn attach(&self, session: SessionId, cols: u16, rows: u16) {
-        let mut model = self.model.lock().unwrap();
+        let mut model = self.model.lock();
         let showing = model.showings.entry(session).or_insert_with(|| Showing::new(cols, rows));
         showing.cols = cols;
         showing.rows = rows;
@@ -190,7 +191,7 @@ impl ComputerLink {
     /// that waits (spawn, dictation): the caller waits for the answer after
     /// letting go of `links`, never under it.
     pub fn client(&self) -> Option<Arc<Client>> {
-        self.model.lock().unwrap().serving()
+        self.model.lock().serving()
     }
 
     /// A call whose answer nobody waits for; dropped without a connection.
@@ -201,37 +202,37 @@ impl ComputerLink {
     }
 
     pub fn extra_keys(&self) -> Option<Vec<Vec<ExtraKey>>> {
-        self.model.lock().unwrap().extra_keys.clone()
+        self.model.lock().extra_keys.clone()
     }
 
     /// This computer as the rule of who carries out a service sees it
     /// (`molf_core::provider`), under `key`: on the line when there is a
     /// client to ask, voice as its daemon last said.
     pub fn candidate<K>(&self, key: K) -> molf_core::provider::Candidate<K> {
-        let voice = self.model.lock().unwrap().voice;
+        let voice = self.model.lock().voice;
         molf_core::provider::Candidate { key, connected: self.client().is_some(), voice }
     }
 
     /// The computer's own name, once its daemon has said it (D218).
     pub fn name(&self) -> Option<String> {
-        self.model.lock().unwrap().name.clone()
+        self.model.lock().name.clone()
     }
 
     /// The daemon's home, what session folders are shown from.
     pub fn home(&self) -> Option<std::path::PathBuf> {
-        self.model.lock().unwrap().home.clone()
+        self.model.lock().home.clone()
     }
 
     /// Reads a showing that has had its first screen; reading moves a
     /// picture the daemon has since caught up with back to its viewport.
     pub fn showing<T>(&self, session: SessionId, read: impl FnOnce(&mut Showing) -> T) -> Option<T> {
-        let mut model = self.model.lock().unwrap();
+        let mut model = self.model.lock();
         model.showings.get_mut(&session).filter(|s| s.replica.generation > 0).map(read)
     }
 
     /// Stops showing a session.
     pub fn detach(&self, session: SessionId) {
-        self.model.lock().unwrap().showings.remove(&session);
+        self.model.lock().showings.remove(&session);
         self.send(Call::Detach { session });
     }
 
@@ -239,7 +240,7 @@ impl ComputerLink {
     /// the pty takes the phone's size (MB3).
     pub fn resize(&self, session: SessionId, cols: u16, rows: u16) {
         {
-            let mut model = self.model.lock().unwrap();
+            let mut model = self.model.lock();
             let Some(showing) = model.showings.get_mut(&session) else { return };
             if (showing.cols, showing.rows) == (cols, rows) {
                 return;
@@ -257,7 +258,7 @@ impl ComputerLink {
     /// swipe went to the program as the wheel; `incarnation` is the
     /// session's process the wheel is for.
     pub fn swipe(&self, session: SessionId, incarnation: Option<u32>, rows: f32, col: u16, row: u16) -> Option<View> {
-        let swipe = self.model.lock().unwrap().showings.get_mut(&session)?.swipe(rows);
+        let swipe = self.model.lock().showings.get_mut(&session)?.swipe(rows);
         match swipe {
             Swipe::Moved(view, ask) => {
                 if let Some(to) = ask {
@@ -319,7 +320,7 @@ impl ComputerLink {
     /// kept — taken at once, under the lock, so that nothing the view
     /// draws next can bring it back.
     pub fn take_selection(&self, session: SessionId, incarnation: Option<u32>) -> Option<SelectionRead> {
-        let mut model = self.model.lock().unwrap();
+        let mut model = self.model.lock();
         let showing = model.showings.get_mut(&session)?;
         let here = showing.selected_here();
         let selection = showing.selection.take().filter(|s| !s.is_empty())?;
@@ -364,7 +365,7 @@ impl ComputerLink {
     /// The finger is off and no fling carries the picture: it comes to rest
     /// on a whole row.
     pub fn settle(&self, session: SessionId) -> Option<View> {
-        let (view, ask) = self.model.lock().unwrap().showings.get_mut(&session)?.settle();
+        let (view, ask) = self.model.lock().showings.get_mut(&session)?.settle();
         if let Some(to) = ask {
             self.send(Call::Scroll { session, to });
         }
@@ -382,7 +383,7 @@ fn attach(
     session: SessionId,
 ) {
     let (cols, rows) = {
-        let mut model = model.lock().unwrap();
+        let mut model = model.lock();
         let Some(showing) = model.showings.get_mut(&session) else { return };
         showing.attaching = true;
         showing.detached = false;
@@ -451,12 +452,12 @@ impl Worker {
                 });
             }
         }
-        self.model.lock().unwrap().client = None;
+        self.model.lock().client = None;
         self.inner.online(&self.computer, false);
     }
 
     fn take(&mut self, msg: Msg) {
-        let current = |model: &Mutex<ComputerModel>, attempt| model.lock().unwrap().line.current(attempt);
+        let current = |model: &Mutex<ComputerModel>, attempt| model.lock().line.current(attempt);
         match msg {
             Msg::Line(event) => self.line(event),
             Msg::Reached(attempt, connection) if current(&self.model, attempt) => self.reached(attempt, *connection),
@@ -465,7 +466,7 @@ impl Worker {
             }
             Msg::Client(attempt, ClientEvent::Closed { intended }) if current(&self.model, attempt) => {
                 tracing::info!(computer = %self.fingerprint.short(), "connection lost");
-                self.model.lock().unwrap().client = None;
+                self.model.lock().client = None;
                 self.line(common::Event::Closed { attempt, intended, at: SystemTime::now() }.into());
             }
             Msg::Synced(attempt, result) if current(&self.model, attempt) => self.synced(attempt, result),
@@ -478,7 +479,7 @@ impl Worker {
     /// An event of the line, and what its core says to do.
     fn line(&mut self, event: Event) {
         let (before, effects, after) = {
-            let mut model = self.model.lock().unwrap();
+            let mut model = self.model.lock();
             let shown = |line: &molf_core::line::Line| ComputerStatus::from(molf_core::status::of(line, true));
             let before = shown(&model.line);
             let effects = model.line.apply(event);
@@ -502,9 +503,9 @@ impl Worker {
             Effect::Line(common::Effect::Schedule(timer, wait)) => {
                 self.timers.push((Instant::now() + wait, Due::Line(timer)))
             }
-            Effect::Line(common::Effect::Disconnect) => self.model.lock().unwrap().client = None,
+            Effect::Line(common::Effect::Disconnect) => self.model.lock().client = None,
             Effect::Line(common::Effect::Subscribe(attempt)) => {
-                let Some(client) = self.model.lock().unwrap().client.clone() else { return };
+                let Some(client) = self.model.lock().client.clone() else { return };
                 // Answered through the connection's own order: nothing that
                 // follows the snapshot is taken in before it.
                 let to_self = self.to_self.clone();
@@ -513,7 +514,7 @@ impl Worker {
                 });
             }
             Effect::Ping(attempt) => {
-                let Some(client) = self.model.lock().unwrap().client.clone() else { return };
+                let Some(client) = self.model.lock().client.clone() else { return };
                 // A half-open socket on Android says it is open and is not
                 // (MB7, orca's issue 5049): the answer is what proves it.
                 let to_self = self.to_self.clone();
@@ -523,7 +524,7 @@ impl Worker {
                 });
             }
             Effect::Line(common::Effect::Changed) => {
-                let online = self.model.lock().unwrap().line.connected();
+                let online = self.model.lock().line.connected();
                 self.inner.online(&self.computer, online);
             }
             Effect::Resume { whole } => self.resume(whole),
@@ -579,7 +580,7 @@ impl Worker {
         };
         let name = Some(machine.name).filter(|name| !name.is_empty());
         {
-            let mut model = self.model.lock().unwrap();
+            let mut model = self.model.lock();
             model.client = Some(client);
             model.home = machine.home.map(|home| home.0);
             model.name = name.clone();
@@ -598,7 +599,7 @@ impl Worker {
             CallResult::State(state) => {
                 let sessions = &state.sessions;
                 tracing::info!(computer = %self.fingerprint.short(), sessions = sessions.len(), "state received");
-                self.model.lock().unwrap().showings.retain(|id, _| sessions.iter().any(|s| s.id == *id));
+                self.model.lock().showings.retain(|id, _| sessions.iter().any(|s| s.id == *id));
                 self.take_state(StateChange {
                     problems: None,
                     voice: Some(state.voice),
@@ -619,14 +620,14 @@ impl Worker {
     fn take_state(&mut self, change: StateChange) {
         if let Some(name) = change.name.filter(|name| !name.is_empty()) {
             self.inner.named(&self.computer, &name);
-            self.model.lock().unwrap().name = Some(name);
+            self.model.lock().name = Some(name);
             self.inner.listener.computers_changed();
         }
         if change.voice.is_none() && change.extra_keys.is_none() {
             return;
         }
         {
-            let mut model = self.model.lock().unwrap();
+            let mut model = self.model.lock();
             if let Some(voice) = change.voice {
                 model.voice = voice;
             }
@@ -641,7 +642,7 @@ impl Worker {
     /// on a new connection, the ones let go for the background on a return.
     fn resume(&self, whole: bool) {
         let (client, attempt, sessions) = {
-            let model = self.model.lock().unwrap();
+            let model = self.model.lock();
             let sessions: Vec<SessionId> =
                 model.showings.iter().filter(|(_, s)| whole || s.detached).map(|(id, _)| *id).collect();
             (model.client.clone(), model.line.attempt(), sessions)
@@ -656,7 +657,7 @@ impl Worker {
     /// sending screens; the copies stay for the return.
     fn detach(&self) {
         let (client, sessions) = {
-            let mut model = self.model.lock().unwrap();
+            let mut model = self.model.lock();
             let sessions: Vec<SessionId> = model
                 .showings
                 .iter_mut()
@@ -679,7 +680,7 @@ impl Worker {
         match update {
             Update::Screen { delta } => {
                 let outcome = {
-                    let mut model = self.model.lock().unwrap();
+                    let mut model = self.model.lock();
                     let Some(showing) = model.showings.get_mut(&delta.session) else {
                         tracing::debug!(session = delta.session.0, "a screen of a session not shown");
                         return;
@@ -702,7 +703,7 @@ impl Worker {
                     // Out of step: a full screen is the way back (PR3).
                     Err(()) => {
                         tracing::info!(session = delta.session.0, "screen out of step, attaching again");
-                        let client = self.model.lock().unwrap().client.clone();
+                        let client = self.model.lock().client.clone();
                         if let Some(client) = client {
                             attach(&self.model, &self.to_self, &client, attempt, delta.session);
                         }
@@ -719,7 +720,7 @@ impl Worker {
             | Update::SessionRemoved { .. }
             | Update::Meta(_)) => {
                 if let Update::SessionRemoved { session } = &update {
-                    self.model.lock().unwrap().showings.remove(session);
+                    self.model.lock().showings.remove(session);
                 }
                 self.inner.updated(&self.computer, update);
             }
@@ -738,7 +739,7 @@ impl Worker {
     fn attached(&self, session: SessionId, result: CallResult) {
         tracing::info!(session = session.0, ok = matches!(result, CallResult::Screen { .. }), "attached");
         {
-            let mut model = self.model.lock().unwrap();
+            let mut model = self.model.lock();
             let Some(showing) = model.showings.get_mut(&session) else { return };
             showing.attaching = false;
             match result {

@@ -39,6 +39,9 @@ rustls = { version = "0.23.45", default-features = false, features = ["ring", "s
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+# No poisoning (D259, assumption 5): one panic under a lock — which uniffi
+# turns into a Kotlin exception — must not make every later call a panic.
+parking_lot.workspace = true
 tracing-subscriber.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

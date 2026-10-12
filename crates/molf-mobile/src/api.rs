@@ -4,11 +4,7 @@
 //! sessions. A showing's screen and keys are `terminal.rs`, dictation is
 //! `dictation.rs`, the records they hand out `types.rs`.
 
-use std::{
-    collections::HashMap,
-    net::SocketAddr,
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 
 use molf_client::Client;
 use molf_core::{
@@ -19,6 +15,7 @@ use molf_core::{
 };
 use molf_proto::{Call, CallResult, DaemonState, InputEvent, SessionId, Update};
 use molf_tls::{Fingerprint, Identity, PairingLink};
+use parking_lot::Mutex;
 
 use crate::{
     computer::{ComputerLink, connect_first},
@@ -136,7 +133,7 @@ impl Core {
 
     /// The phone's own fingerprint, once it has an identity.
     pub fn fingerprint(&self) -> Option<String> {
-        self.inner.stored.lock().unwrap().identity().map(|i| i.fingerprint.to_string())
+        self.inner.stored.lock().identity().map(|i| i.fingerprint.to_string())
     }
 
     pub fn computers(&self) -> Vec<ComputerInfo> {
@@ -144,12 +141,12 @@ impl Core {
         // `stored` is taken: the two are never held together (see `Inner`).
         type Live = (Option<String>, ComputerStatus, Candidate<()>);
         let live: HashMap<Fingerprint, Live> = {
-            let links = self.inner.links.lock().unwrap();
+            let links = self.inner.links.lock();
             links.iter().map(|(fp, link)| (*fp, (link.name(), link.status(), link.candidate(())))).collect()
         };
         // How many sessions each has, and how many agents wait unseen.
         let counts: HashMap<String, (usize, usize)> = {
-            let lists = self.inner.lists.lock().unwrap();
+            let lists = self.inner.lists.lock();
             live.keys()
                 .map(|fp| {
                     let computer = fp.to_string();
@@ -167,7 +164,7 @@ impl Core {
         // a callback inside a callback on the core's thread, which the JVM
         // aborts on. The name is remembered where it arrives (`Inner::named`).
         let (stored, voice_computer) = {
-            let stored = self.inner.stored.lock().unwrap();
+            let stored = self.inner.stored.lock();
             (stored.computers.clone(), stored.voice_computer.clone())
         };
         stored
@@ -198,7 +195,7 @@ impl Core {
     /// pinned elsewhere is at the line (D115, D233).
     pub fn sessions(&self, computer: String) -> Vec<SessionRow> {
         let home = self.with_link_value(&computer, ComputerLink::home).flatten();
-        let lists = self.inner.lists.lock().unwrap();
+        let lists = self.inner.lists.lock();
         lists
             .sessions()
             .arranged_of(&computer)
@@ -215,14 +212,14 @@ impl Core {
         let link = PairingLink::parse(&link).map_err(|_| CoreError::NotAPairingLink)?;
         let id = link.fingerprint.to_string();
         let addrs: Vec<String> = link.addrs.iter().map(ToString::to_string).collect();
-        let known = self.inner.stored.lock().unwrap().computers.iter().any(|h| h.fingerprint == id);
+        let known = self.inner.stored.lock().computers.iter().any(|h| h.fingerprint == id);
         // A daemon that no longer lets this phone in (D250) wants the
         // secret again: Pair again is a pairing, not new addresses.
         let not_paired =
             self.with_link_value(&id, ComputerLink::status).is_some_and(|s| s.reason == ComputerReason::NotPaired);
         if known && !not_paired {
             let write = {
-                let mut stored = self.inner.stored.lock().unwrap();
+                let mut stored = self.inner.stored.lock();
                 if let Some(computer) = stored.computers.iter_mut().find(|h| h.fingerprint == id) {
                     computer.addrs = addrs;
                     if !link.name.is_empty() {
@@ -270,7 +267,7 @@ impl Core {
         drop(client);
         let fallback = if link.name.is_empty() { id[..8].to_string() } else { link.name.clone() };
         let write = {
-            let mut stored = self.inner.stored.lock().unwrap();
+            let mut stored = self.inner.stored.lock();
             match stored.computers.iter_mut().find(|h| h.fingerprint == id) {
                 Some(computer) => {
                     computer.addrs = addrs;
@@ -297,7 +294,7 @@ impl Core {
         // Out of the store first: a return to the front meanwhile starts a
         // line for every stored computer, and would start this one again.
         let write = {
-            let mut stored = self.inner.stored.lock().unwrap();
+            let mut stored = self.inner.stored.lock();
             stored.computers.retain(|h| h.fingerprint != computer);
             // Runs on named it: a choice of a computer the phone no longer
             // has would leave dictation with nobody, everywhere, for good.
@@ -309,7 +306,7 @@ impl Core {
         };
         self.inner.write(write);
         self.disconnect_computer(fingerprint);
-        let effects = self.inner.lists.lock().unwrap().apply(lists::Event::Dropped(computer.clone()));
+        let effects = self.inner.lists.lock().apply(lists::Event::Dropped(computer.clone()));
         // Its notes go with it.
         self.inner.lists_did(effects);
         self.inner.listener.computers_changed();
@@ -322,7 +319,7 @@ impl Core {
     /// with [`set_current`](Self::set_current).
     pub fn current(&self, wanted: Option<Current>) -> Option<Current> {
         let (kept, computers) = {
-            let stored = self.inner.stored.lock().unwrap();
+            let stored = self.inner.stored.lock();
             (stored.current.clone(), stored.computers.iter().map(|h| h.fingerprint.clone()).collect::<Vec<_>>())
         };
         Current::resolve(wanted, kept, &computers)
@@ -331,15 +328,14 @@ impl Core {
     /// Whether "All computers" can be shown — the rule `current` keeps
     /// it by: two computers or more.
     pub fn all_stands(&self) -> bool {
-        let computers: Vec<String> =
-            self.inner.stored.lock().unwrap().computers.iter().map(|h| h.fingerprint.clone()).collect();
+        let computers: Vec<String> = self.inner.stored.lock().computers.iter().map(|h| h.fingerprint.clone()).collect();
         Current::All.stands(&computers)
     }
 
     /// What home shows now, kept for the next launch.
     pub fn set_current(&self, current: Current) {
         let write = {
-            let mut stored = self.inner.stored.lock().unwrap();
+            let mut stored = self.inner.stored.lock();
             if stored.current.as_ref() == Some(&current) {
                 return;
             }
@@ -352,16 +348,15 @@ impl Core {
     /// Where a new session can open (S5): the paired computers whose line
     /// serves, in the order they were paired.
     pub fn spawn_targets(&self) -> Vec<String> {
-        let computers: Vec<String> =
-            self.inner.stored.lock().unwrap().computers.iter().map(|h| h.fingerprint.clone()).collect();
-        self.inner.lists.lock().unwrap().sessions().spawn_targets(computers)
+        let computers: Vec<String> = self.inner.stored.lock().computers.iter().map(|h| h.fingerprint.clone()).collect();
+        self.inner.lists.lock().sessions().spawn_targets(computers)
     }
 
     /// The app is in front: every computer is connected and kept so.
     pub fn start(&self) {
         self.inner.active.store(true, std::sync::atomic::Ordering::Release);
         let computers: Vec<Fingerprint> =
-            self.inner.stored.lock().unwrap().computers.iter().filter_map(StoredComputer::fingerprint).collect();
+            self.inner.stored.lock().computers.iter().filter_map(StoredComputer::fingerprint).collect();
         for computer in computers {
             self.connect_computer(computer);
         }
@@ -373,7 +368,7 @@ impl Core {
     /// grace (`background`).
     pub fn stop(&self) {
         self.inner.active.store(false, std::sync::atomic::Ordering::Release);
-        let links: Vec<ComputerLink> = self.inner.links.lock().unwrap().drain().map(|(_, l)| l).collect();
+        let links: Vec<ComputerLink> = self.inner.links.lock().drain().map(|(_, l)| l).collect();
         for link in links {
             link.stop();
         }
@@ -386,7 +381,7 @@ impl Core {
     /// kills the sockets underneath.
     pub fn background(&self) {
         self.inner.active.store(false, std::sync::atomic::Ordering::Release);
-        let links = self.inner.links.lock().unwrap();
+        let links = self.inner.links.lock();
         for link in links.values() {
             link.tell(line::phone::Event::Backgrounded);
         }
@@ -400,7 +395,7 @@ impl Core {
     pub fn foreground(&self) {
         self.inner.active.store(true, std::sync::atomic::Ordering::Release);
         {
-            let links = self.inner.links.lock().unwrap();
+            let links = self.inner.links.lock();
             for link in links.values() {
                 link.tell(line::phone::Event::Foreground);
             }
@@ -413,7 +408,7 @@ impl Core {
     /// rather than trusted to a socket that may only look open, and a computer
     /// out of reach is tried now.
     pub fn network_changed(&self) {
-        let links = self.inner.links.lock().unwrap();
+        let links = self.inner.links.lock();
         for link in links.values() {
             link.tell(line::phone::Event::NetworkChanged);
         }
@@ -477,7 +472,7 @@ impl Core {
     /// computer is not connected (D244).
     pub fn set_pinned(&self, computer: String, session: u64, pinned: bool) {
         let pin = sessions::Event::Pin(Key::new(computer, session), pinned);
-        let effects = self.inner.lists.lock().unwrap().apply(lists::Event::Sessions(pin));
+        let effects = self.inner.lists.lock().apply(lists::Event::Sessions(pin));
         self.inner.lists_did(effects);
     }
 
@@ -493,7 +488,7 @@ impl Core {
             pinned,
             among: Some(computer),
         };
-        let effects = self.inner.lists.lock().unwrap().apply(lists::Event::Sessions(place));
+        let effects = self.inner.lists.lock().apply(lists::Event::Sessions(place));
         self.inner.lists_did(effects);
     }
 
@@ -501,7 +496,7 @@ impl Core {
     /// with it, else end it. `None` when it is gone. A question: nothing
     /// is sent.
     pub fn stop_of(&self, computer: String, session: u64) -> Option<Stop> {
-        self.inner.lists.lock().unwrap().sessions().stop(&Key::new(computer, session)).map(Stop::from)
+        self.inner.lists.lock().sessions().stop(&Key::new(computer, session)).map(Stop::from)
     }
 
     /// Ends this incarnation of the session (DM10) — the one `stop_of`
@@ -516,7 +511,7 @@ impl Core {
     /// answers.
     pub fn mark_seen(&self, computer: String, session: u64) {
         let looked = attention::Event::Looked(Key::new(computer, session));
-        let effects = self.inner.lists.lock().unwrap().apply(lists::Event::Attention(looked));
+        let effects = self.inner.lists.lock().apply(lists::Event::Attention(looked));
         self.inner.lists_did(effects);
     }
 }
@@ -525,13 +520,13 @@ impl Core {
     /// Runs `f` on the computer's link under `links`: `f` does not wait.
     pub(crate) fn with_link_value<T>(&self, computer: &str, f: impl FnOnce(&ComputerLink) -> T) -> Option<T> {
         let fingerprint = Fingerprint::parse(computer)?;
-        let links = self.inner.links.lock().unwrap();
+        let links = self.inner.links.lock();
         links.get(&fingerprint).map(f)
     }
 
     pub(crate) fn with_link(&self, computer: &str, f: impl FnOnce(&ComputerLink)) {
         let Some(fingerprint) = Fingerprint::parse(computer) else { return };
-        let links = self.inner.links.lock().unwrap();
+        let links = self.inner.links.lock();
         if let Some(link) = links.get(&fingerprint) {
             f(link);
         }
@@ -554,14 +549,14 @@ impl Core {
 
     /// The incarnation input to this session is stamped with (PR12).
     pub(crate) fn incarnation(&self, computer: &str, session: u64) -> Option<u32> {
-        self.inner.lists.lock().unwrap().sessions().incarnation(&Key::new(computer, session))
+        self.inner.lists.lock().sessions().incarnation(&Key::new(computer, session))
     }
 
     /// The phone's identity, made at the first pairing (D126).
     fn identity(&self) -> Identity {
         // Made under the lock: two callers at once must not each make one.
         let (identity, write) = {
-            let mut stored = self.inner.stored.lock().unwrap();
+            let mut stored = self.inner.stored.lock();
             if let Some(identity) = stored.identity() {
                 return identity;
             }
@@ -580,16 +575,16 @@ impl Core {
         if !self.inner.active.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
-        if self.inner.links.lock().unwrap().contains_key(&fingerprint) {
+        if self.inner.links.lock().contains_key(&fingerprint) {
             return;
         }
         let addrs: Vec<SocketAddr> = {
-            let stored = self.inner.stored.lock().unwrap();
+            let stored = self.inner.stored.lock();
             let Some(computer) = stored.computers.iter().find(|h| h.fingerprint() == Some(fingerprint)) else { return };
             computer.addrs.iter().filter_map(|a| a.parse().ok()).collect()
         };
         let identity = self.identity();
-        let mut links = self.inner.links.lock().unwrap();
+        let mut links = self.inner.links.lock();
         // Made meanwhile by another caller: that one stands.
         if links.contains_key(&fingerprint) {
             return;
@@ -598,7 +593,7 @@ impl Core {
     }
 
     fn disconnect_computer(&self, fingerprint: Fingerprint) {
-        let link = self.inner.links.lock().unwrap().remove(&fingerprint);
+        let link = self.inner.links.lock().remove(&fingerprint);
         if let Some(link) = link {
             link.stop();
         }
@@ -616,7 +611,7 @@ impl Inner {
     /// The state as it stands, to be written once `stored` is let go. The
     /// guard is asked for so the number is taken under the lock: numbers
     /// then follow the order of the changes.
-    pub(crate) fn snapshot(&self, stored: &std::sync::MutexGuard<'_, Stored>) -> Option<Snapshot> {
+    pub(crate) fn snapshot(&self, stored: &parking_lot::MutexGuard<'_, Stored>) -> Option<Snapshot> {
         let bytes = stored.bytes()?;
         let number = self.made.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         Some(Snapshot { number, bytes })
@@ -629,7 +624,7 @@ impl Inner {
     /// would put the older one back.
     pub(crate) fn write(&self, snapshot: Option<Snapshot>) {
         let Some(Snapshot { number, bytes }) = snapshot else { return };
-        let mut written = self.written.lock().unwrap();
+        let mut written = self.written.lock();
         if number < *written {
             return;
         }
@@ -642,7 +637,7 @@ impl Inner {
     /// computer's thread, never from inside a callback of the interface.
     pub(crate) fn named(&self, computer: &str, name: &str) {
         let write = {
-            let mut stored = self.stored.lock().unwrap();
+            let mut stored = self.stored.lock();
             let Some(kept) = stored.computers.iter_mut().find(|h| h.fingerprint == computer) else { return };
             if kept.name == name {
                 return;
@@ -671,7 +666,7 @@ impl Inner {
 
     /// One event of the lists, under their lock; its effects after it.
     fn lists_take(&self, event: lists::Event<Key>) {
-        let effects = self.lists.lock().unwrap().apply(event);
+        let effects = self.lists.lock().apply(event);
         self.lists_did(effects);
     }
 
@@ -703,9 +698,9 @@ impl Inner {
             }
         }
         if order {
-            let order = self.lists.lock().unwrap().sessions().order().clone();
+            let order = self.lists.lock().sessions().order().clone();
             let write = {
-                let mut stored = self.stored.lock().unwrap();
+                let mut stored = self.stored.lock();
                 stored.order = order;
                 self.snapshot(&stored)
             };
@@ -717,7 +712,7 @@ impl Inner {
         for effect in notes {
             match effect {
                 attention::Effect::Note(key, ask) => {
-                    let name = self.lists.lock().unwrap().sessions().get(&key).map(|s| s.name.clone());
+                    let name = self.lists.lock().sessions().get(&key).map(|s| s.name.clone());
                     let Key { computer, id: session } = key;
                     let dot = match ask {
                         Ask::Waiting => AgentDot::Waiting,
@@ -735,7 +730,7 @@ impl Inner {
 
     fn send(&self, computer: &str, call: Call) {
         let Some(fingerprint) = Fingerprint::parse(computer) else { return };
-        let client = self.links.lock().unwrap().get(&fingerprint).and_then(ComputerLink::client);
+        let client = self.links.lock().get(&fingerprint).and_then(ComputerLink::client);
         if let Some(client) = client {
             client.send(call);
         }
@@ -745,7 +740,7 @@ impl Inner {
     /// answer.
     fn call(&self, computer: &str, call: Call, refused: Notice) {
         let Some(fingerprint) = Fingerprint::parse(computer) else { return };
-        let client = self.links.lock().unwrap().get(&fingerprint).and_then(ComputerLink::client);
+        let client = self.links.lock().get(&fingerprint).and_then(ComputerLink::client);
         let (listener, computer) = (self.listener.clone(), computer.to_string());
         if let Some(client) = client {
             client.request_with(call, move |result| {

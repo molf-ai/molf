@@ -142,24 +142,24 @@ impl Stored {
 
 /// In memory, for tests and for the JVM screenshots.
 #[derive(Default)]
-pub struct MemoryStorage(std::sync::Mutex<Option<Vec<u8>>>);
+pub struct MemoryStorage(parking_lot::Mutex<Option<Vec<u8>>>);
 
 impl Storage for MemoryStorage {
     fn load(&self) -> Result<Option<Vec<u8>>, StorageError> {
-        Ok(self.0.lock().unwrap().clone())
+        Ok(self.0.lock().clone())
     }
     fn save(&self, bytes: Vec<u8>) {
-        *self.0.lock().unwrap() = Some(bytes);
+        *self.0.lock() = Some(bytes);
     }
 }
 
 impl MemoryStorage {
     pub fn bytes(&self) -> Option<Vec<u8>> {
-        self.0.lock().unwrap().clone()
+        self.0.lock().clone()
     }
 
     pub fn with(bytes: Vec<u8>) -> Arc<Self> {
-        Arc::new(Self(std::sync::Mutex::new(Some(bytes))))
+        Arc::new(Self(parking_lot::Mutex::new(Some(bytes))))
     }
 }
 

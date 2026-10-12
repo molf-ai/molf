@@ -1,0 +1,130 @@
+//! A request and its answer. `call` only says which kind a call is; the
+//! calls about one showing are in `screen`, speech in `voice`, and the rest —
+//! the list, the daemon, its settings, the phones — are short enough to stay
+//! here.
+
+use std::sync::Arc;
+
+use molf_proto::{Call, CallError, CallResult, RefusedReason, SessionId};
+
+use super::Connection;
+use crate::net::Peer;
+
+fn ok(result: Result<(), CallError>) -> CallResult {
+    match result {
+        Ok(()) => CallResult::Ok,
+        Err(error) => CallResult::Error(error),
+    }
+}
+
+impl Connection {
+    /// `None` means the reply is sent later by whoever finishes the work.
+    pub(super) fn call(&mut self, id: u32, call: Call) -> Option<CallResult> {
+        let hub = self.hub.clone();
+        Some(match call {
+            Call::ConnectionStats => {
+                let (pending_messages, high_water_messages) = self.outbox.stats();
+                CallResult::ConnectionStats { pending_messages, high_water_messages }
+            }
+
+            // The list and what is done to a session as a whole.
+            Call::ListSessions => CallResult::Sessions { sessions: hub.snapshot() },
+            Call::Subscribe => {
+                hub.subscribe(self.client, id);
+                return None;
+            }
+            Call::Spawn(spawn) => match hub.spawn(spawn) {
+                Ok(session) => CallResult::Spawned { session },
+                Err(error) => CallResult::Error(error),
+            },
+            Call::Rename { session, name } => ok(hub.rename(session, name)),
+            Call::SetPinned { session, pinned } => ok(hub.set_pinned(session, pinned)),
+            Call::Kill { session, incarnation, if_idle } => self.kill(session, incarnation, if_idle),
+            Call::MarkSeen { session } => ok(hub.mark_seen(session)),
+            Call::SetColors { session, fg, bg, palette } => {
+                ok(hub.find(session).map(|entry| hub.set_colors(&entry, fg, bg, palette)))
+            }
+
+            // One showing of a session: `screen`.
+            Call::Attach { session, cols, rows, interval_ms, observer, overscan } => {
+                match self.attach(session, cols, rows, interval_ms, observer, overscan) {
+                    Ok(result) => result,
+                    Err(error) => CallResult::Error(error),
+                }
+            }
+            Call::Detach { session } => self.detach(session),
+            Call::Resize { session, cols, rows, overscan } => ok(self.resize(session, cols, rows, overscan)),
+            Call::Scroll { session, to } => ok(self.scroll(session, to)),
+            Call::Search { session, incarnation, query, query_revision, direction } => {
+                self.search(session, incarnation, &query, query_revision, direction)
+            }
+            Call::SearchClose { session } => ok(self.search_close(session)),
+            Call::ReadSelection { session, incarnation, history_revision, start, end } => {
+                self.read_selection(session, incarnation, history_revision, start, end)
+            }
+
+            // The daemon itself.
+            Call::RegisterGui => ok(hub.register_gui(self.client)),
+            Call::OpenWindow { request_id, cwd } => return hub.open_window(self.client, id, request_id, cwd),
+            Call::WindowOpened { request_id } => {
+                hub.window_opened(&request_id);
+                CallResult::Ok
+            }
+            Call::Shutdown => {
+                tracing::info!("shutting down on request");
+                // The answer means "heard"; the end itself is announced to
+                // everyone and happens once the ptys are gone (DM4).
+                let hub = Arc::clone(&hub);
+                std::thread::spawn(move || hub.shutdown());
+                CallResult::Ok
+            }
+
+            // The settings window (C13).
+            Call::SubscribeDaemonSettings => {
+                hub.subscribe_settings(self.client, id);
+                return None;
+            }
+            Call::EditDaemonSettings { edits } => ok(hub.settings().edit(edits)),
+            Call::Agents { rescan: false } => CallResult::Agents { agents: hub.agents() },
+            Call::Agents { rescan: true } => {
+                // `--version` of a node CLI takes a while: answered from the
+                // thread that asks it.
+                let outbox = self.outbox.clone();
+                hub.rescan_agents(move |agents| outbox.reply(id, CallResult::Agents { agents }));
+                return None;
+            }
+            Call::NetStatus => CallResult::NetStatus(hub.net_status()),
+
+            // The phones (MB4).
+            Call::OpenPairing => match hub.net().open_pairing(self.client) {
+                Ok(result) => result,
+                Err(error) => CallResult::Error(error),
+            },
+            // A paired phone that has forgotten this computer pairs again
+            // through the window like anyone else: the code is the proof, and
+            // the daemon remembering the phone is no reason to strand it
+            // (D130). The window itself has nothing to pair.
+            Call::Pair { secret, name } => match self.peer {
+                Some(Peer::Device(fingerprint)) => ok(hub.net().pair(fingerprint, &secret, name).map(drop)),
+                _ => CallResult::Error(CallError::refused(RefusedReason::PairingClosed)),
+            },
+            Call::ListDevices => CallResult::Devices { devices: hub.devices() },
+            Call::RevokeDevice { fingerprint } => ok(hub.net().revoke(&fingerprint)),
+
+            // Speech: `voice`.
+            Call::Transcribe { audio } => return self.transcribe(id, audio),
+        })
+    }
+
+    fn kill(&mut self, session: SessionId, incarnation: u32, if_idle: bool) -> CallResult {
+        // Refused before anything is let go: the screen stays attached for
+        // the question the window asks next.
+        if if_idle && let Err(error) = self.hub.refuse_if_busy(session, incarnation) {
+            return CallResult::Error(error);
+        }
+        if let Some(attachment) = self.attachments.remove(&session) {
+            attachment.entry.remove_watcher(self.client);
+        }
+        ok(self.hub.kill(session, incarnation))
+    }
+}

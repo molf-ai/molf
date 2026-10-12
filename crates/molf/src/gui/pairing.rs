@@ -52,8 +52,12 @@ impl EventEmitter<()> for PairingView {}
 /// dialog over it.
 pub fn pair_phone(cx: &mut App) {
     super::settings::open(Some(super::settings::Section::Devices), cx);
-    let Some((handle, _)) = shell::shell(cx).read(cx).settings_window() else { return };
-    let _ = handle.update(cx, |_, window, cx| open_pairing(window, cx));
+    // The window opens once the handler asking is over (W6): the dialog
+    // goes over it after that.
+    cx.defer(|cx| {
+        let Some((handle, _)) = shell::shell(cx).read(cx).settings_window() else { return };
+        let _ = handle.update(cx, |_, window, cx| open_pairing(window, cx));
+    });
 }
 
 pub fn open_pairing(window: &mut Window, cx: &mut App) {

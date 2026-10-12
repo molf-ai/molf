@@ -34,6 +34,9 @@ use crate::t;
 #[derive(Clone, PartialEq)]
 enum Phase {
     Idle,
+    /// Connect was pressed; the shell has not yet said which line tries
+    /// it — it says so from outside this view's update (W6).
+    Asking,
     /// The host is being tried, as this line.
     Trying(Computer),
     /// It did not answer: why — `ssh`'s words or molf's own — for which
@@ -133,7 +136,7 @@ pub fn open_add(change: Option<Computer>, window: &mut Window, cx: &mut App) {
 
 impl AddComputer {
     fn connect(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.phase, Phase::Trying(_)) {
+        if matches!(self.phase, Phase::Asking | Phase::Trying(_)) {
             return;
         }
         let host = self.host.read(cx).value().trim().to_string();
@@ -145,20 +148,42 @@ impl AddComputer {
         if self.change.is_some_and(|c| shell.read(cx).computer_key(c) == host) {
             return;
         }
-        let tried = shell.update(cx, |shell, cx| shell.try_computer(host.clone(), cx));
-        self.phase = match tried {
-            Some(computer) => Phase::Trying(computer),
-            None => Phase::Known(host),
-        };
+        self.phase = Phase::Asking;
         cx.notify();
+        let view = cx.weak_entity();
+        shell::later(cx, move |shell, cx| {
+            let tried = shell.try_computer(host.clone(), cx);
+            // Cancelled meanwhile, or the dialog gone: the line tried is
+            // nobody's, and goes.
+            let taken = view
+                .update(cx, |view, cx| {
+                    if view.phase != Phase::Asking {
+                        return false;
+                    }
+                    view.phase = match tried {
+                        Some(computer) => Phase::Trying(computer),
+                        None => Phase::Known(host),
+                    };
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if let (false, Some(computer)) = (taken, tried) {
+                shell.drop_trial(computer, cx);
+            }
+        });
     }
 
     /// Cancel, Escape, the close button: a line being tried goes.
     fn give_up(&mut self, cx: &mut Context<Self>) {
-        if let Phase::Trying(computer) = self.phase {
-            self.phase = Phase::Idle;
-            shell::later(cx, move |shell, cx| shell.drop_trial(computer, cx));
+        match self.phase {
+            Phase::Trying(computer) => shell::later(cx, move |shell, cx| shell.drop_trial(computer, cx)),
+            // The answer finds the dialog not asking any more, and drops
+            // the line itself.
+            Phase::Asking => {}
+            _ => return,
         }
+        self.phase = Phase::Idle;
     }
 
     /// The line being tried moved: in, out, or on to the next step.
@@ -172,11 +197,11 @@ impl AddComputer {
             let name = (self.change.is_none() && !name.is_empty()).then_some(name);
             let change = self.change;
             self.phase = Phase::Idle;
-            shell.update(cx, |shell, cx| shell.adopt_trial(computer, name, change, cx));
+            shell::later(cx, move |shell, cx| shell.adopt_trial(computer, name, change, cx));
             window.close_dialog(cx);
         } else if let Err(failure) = outcome {
             self.phase = Phase::Failed { host, failure };
-            shell.update(cx, |shell, cx| shell.drop_trial(computer, cx));
+            shell::later(cx, move |shell, cx| shell.drop_trial(computer, cx));
         }
         cx.notify();
     }
@@ -217,7 +242,7 @@ impl Render for AddComputer {
         let mono = theme.mono_font_family.clone();
         let label = |text: String| div().text_sm().child(text);
         let hint = |text: String| div().text_xs().text_color(muted).child(text);
-        let trying = matches!(self.phase, Phase::Trying(_));
+        let trying = matches!(self.phase, Phase::Asking | Phase::Trying(_));
 
         let suggestions = self.suggestions(cx);
         let host_input = self.host.clone();
@@ -289,6 +314,7 @@ impl Render for AddComputer {
                     .child(step)
                     .into_any_element()
             }),
+            Phase::Asking => None,
             Phase::Idle => Some(hint(t!("add-computer-about")).into_any_element()),
         };
 

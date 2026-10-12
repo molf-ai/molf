@@ -152,7 +152,15 @@ pub fn open(section: Option<Section>, cx: &mut App) {
 
 /// [`open`], its Daemon pages about `computer`: the one of the tab the
 /// window was opened from (spec/remote.md RM13).
+///
+/// Asked from a view's handler, inside that window's update: the shell is
+/// touched only once the update is over, as [`shell::later`] would (W6),
+/// and the window opens outside the shell's update all the same.
 pub fn open_on(section: Option<Section>, computer: Option<u16>, cx: &mut App) {
+    cx.defer(move |cx| open_now(section, computer, cx));
+}
+
+fn open_now(section: Option<Section>, computer: Option<u16>, cx: &mut App) {
     let shell = shell::shell(cx);
     if let Some(computer) = computer {
         shell.update(cx, |shell, cx| shell.set_settings_computer(computer, cx));

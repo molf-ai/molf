@@ -169,6 +169,13 @@ pub fn shell(cx: &App) -> Entity<Shell> {
 /// gesture and command goes through here: a window handler runs inside its
 /// window's update, and a window in its own update is out of GPUI's table —
 /// touching it from there fails silently (W6).
+///
+/// Two calls are made in place, and only two: `begin_drag` and
+/// `take_drag`. The drag's start must be noted before the pointer can leave
+/// the window, where only the shell finds it again; its end answers the
+/// drop at once with what was dragged, which the drop then places — through
+/// here. Neither touches a window nor notifies: they change the shell's
+/// note of the drag and nothing else.
 pub fn later(cx: &mut App, f: impl FnOnce(&mut Shell, &mut Context<Shell>) + 'static) {
     cx.defer(move |cx| {
         let shell = shell(cx);
